@@ -21,7 +21,7 @@ MMIO grant and `kos_reply`s the result. There are TWO status channels, and they 
 distinct:
 
 - **`kos_call`'s return** -- the kernel-level outcome (delivery, `ECONNREFUSED`,
-  `EPIPE`, `EMFILE`, ...),
+  `EPIPE`, `ENOTSUP`, ...),
   per `ipc-call-reply.md`. A call of the SPI class outside a transaction waits its turn, however long, a
   restartable driver being away included. In a transaction, and in its begin, the kernel ends the wait at the
   deadline with `-KOS_ETIMEDOUT`. The call is refused `-KOS_ECONNREFUSED` once no receiver can come. A
@@ -356,12 +356,12 @@ falls with the first word, not at the begin.
 
 ## Service-side discipline (invariant)
 
-**The reply cap is consumed on EVERY loop path.** A malformed request (bad `proto` / `op`
+**Every call is answered on EVERY loop path.** A malformed request (bad `proto` / `op`
 / `nseg`, segment lengths exceeding the message, a reply that would not fit the wire) gets an immediate
 `kos_reply` carrying `status = -KOS_EINVAL`, and a chip select outside the caller's badge, or a right the op
-needs that its badge lacks, one carrying `-KOS_EACCES`. A leaked reply cap parks the client forever (until the
+needs that its badge lacks, one carrying `-KOS_EACCES`. A call left unanswered parks the client forever (until the
 driver dies). The service loop is: `kos_reply_recv` a request, reading the `kos_recv_info`
-nested in its opts; if `reply_cap` is `KOS_CAP_NONE` it is a plain send (not this protocol) --
+nested in its opts; if `reply_to` is `KOS_REPLY_NONE` it is a plain send (not this protocol) --
 ignore;
 otherwise run the class transaction under the MMIO grant and answer a `kos_bus_rsp` on the
 next pass.
@@ -370,12 +370,12 @@ next pass.
 
 The service is a THIN TRANSPORT over the SPI class and there is no engine interface and no
 template: `kickos::spi::serve_loop(bus)` blocks on the delegated WAIT caps, the first endpoint or in a
-transaction the hold endpoint, drops plain sends (no reply cap), and hands every call to
+transaction the hold endpoint, drops plain sends (no reply address), and hands every call to
 `serve_one` with the badge its `kos_recv_info` carried, which parses the `kos_bus_req` / `seg`
 framing, enforces the inline budget, refuses a chip select the badge does not grant and an op
 whose right it does not carry, calls the class, and builds the `kos_bus_rsp` reply OVER the
 request in the loop's one buffer, ALWAYS answering a length (the invariant above: an arm
-answering zero would leak the reply capability). The LOOP completes the call, on the
+answering zero would leave the client parked). The LOOP completes the call, on the
 `KOS_SYS_REPLY_RECV` that takes the next request, and returns when its receive fails
 (`n < 0`) so the driver thread can exit and let root respawn. `-KOS_EFAULT`, a copy a client's
 buffer refused, is the exception, as is the end of a transaction's time: the loop goes on to the next call.

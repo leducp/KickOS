@@ -58,16 +58,18 @@ namespace kickos
         unreached("endpoint_call");
     }
 
-    __attribute__((weak)) int32_t endpoint_reply_recv(uint32_t, uintptr_t, uintptr_t, uintptr_t)
+    __attribute__((weak)) int32_t endpoint_reply_recv(kos_reply_t reply_to, uintptr_t,
+                                                       uintptr_t, uintptr_t)
     {
         testfix::g_reply_recvs++;
+        testfix::g_reply_to = reply_to;
         return testfix::STUB_REPLY_RECV_RC;
     }
 
-    __attribute__((weak)) int endpoint_reply(uint32_t reply_cap, uintptr_t buf, size_t len)
+    __attribute__((weak)) int endpoint_reply(kos_reply_t reply_to, uintptr_t buf, size_t len)
     {
         testfix::g_replies++;
-        testfix::g_reply_cap = reply_cap;
+        testfix::g_reply_to = reply_to;
         testfix::g_reply_buf = buf;
         testfix::g_reply_len = len;
         return -KOS_ESRCH;
@@ -104,7 +106,7 @@ namespace kickos
     {
         uint32_t g_reboot_outcome = REBOOT_NONE;
         uint32_t g_replies = 0;
-        uint32_t g_reply_cap = 0;
+        kos_reply_t g_reply_to = 0;
         uintptr_t g_reply_buf = 0;
         size_t g_reply_len = 0;
         uint32_t g_reply_recvs = 0;

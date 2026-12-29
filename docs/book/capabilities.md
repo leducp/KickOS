@@ -142,9 +142,7 @@ that was not already held.
 - **Narrowed.** `kos_cap_narrow` drops rights from a capability in place. Given
   the pseudo-handle `KOS_CAP_AUTHORITY`, it drops bits from the caller's
   authority word.
-- **Minted by the kernel.** When a client calls a server, the kernel places a
-  one-shot **reply capability** in the server's table, naming the waiting client.
-  When a console driver is published, the kernel writes one entry of its own, a
+- **Seated by the kernel.** When a console driver is published, the kernel writes one entry of its own, a
   send-only capability on the driver's endpoint, and capability 0,
   `KOS_CAP_STDOUT`, names it in every thread outside the driver's task.
 - **Closed.** `kos_handle_close` empties the slot, changes its generation so the
@@ -167,10 +165,10 @@ with no buffer of its own. Whichever side arrives first waits. Chapter 8.3,
 rendezvous](endpoints-synchronous-ipc-by-rendezvous.md)*, explains why KickOS
 chose this rendezvous over a buffered channel.
 
-A driver answers requests. `kos_call` sends and waits; the reply capability the
-kernel mints for the server carries the answer back, and the waiting client
+A driver answers requests. `kos_call` sends and waits; the request
+carries a reply address, the number the server answers to, and the waiting client
 lends its priority to the server meanwhile. Chapter 8.5, *[Synchronous
-call/reply: the reply capability](synchronous-call-and-reply.md)*, explains why
+call/reply: the reply address](synchronous-call-and-reply.md)*, explains why
 the waiting caller can itself be the reply object.
 
 The endpoint capability is what makes a connection an act of authority: a client

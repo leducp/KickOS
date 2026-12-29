@@ -43,7 +43,7 @@ reference to a kernel object.
   separate capability tables. Memory is the thing a group is formed to share; the right to
   name a kernel object is not, and it is handed to a thread at spawn.
 - **Typed.** An entry records what kind of object it names (IPC endpoint, interrupt
-  binding, notification, reply). A handle to a notification cannot be used where an
+  binding, notification). A handle to a notification cannot be used where an
   endpoint is expected.
 - **Rights-bearing.** An entry carries a small set of rights bits (WAIT, SIGNAL,
   TRANSFER). Holding a handle is not blanket authority over the object; it is exactly the
@@ -62,23 +62,16 @@ struct CapEntry
     int32_t obj;                    // the GLOBAL generational object handle this cap names
     uint32_t obj_gen;               // the pool slot's whole generation, checked at resolve
     uint8_t type   : KCAP_TYPE_BITS;   // CapType -- checked at resolve
-    uint8_t seq_lo : KCAP_REPLY_SEQ_LO_BITS;
     uint8_t rights : KCAP_RIGHTS_BITS; // WAIT / SIGNAL at resolve; TRANSFER at the delegate site
-    uint8_t seq_hi : KCAP_REPLY_SEQ_HI_BITS;
+    uint8_t watch_decl;             // for a watch, which declaration it watches
     uint16_t gen;                   // per-slot cap generation, bumped on close
     uint32_t badge;                 // what this copy's holder is known by, or 0 for none
 };
 ```
 
 Read the four properties, then read the fields that are not any of them. Type and
-rights each need four bits and share a byte with the four bits left over beside each, which
-are not padding: one capability type, the one-shot reply capability of [Chapter 8.5](synchronous-call-and-reply.md),
-needs somewhere to keep the call sequence that tells a late reply from a live one, and
-its `obj` field is already full to the last bit with a thread handle. Those spare bits
-are where that sequence goes. [Chapter 8.7](stale-handles-generation-width-and-allocation-policy.md) works the case through, because the general
-move is worth having: when a field is exactly full, look for unspent bits in its
-neighbours before concluding that the width is the constraint. For every other capability
-type those bits are simply unused. The badge is a value the party handing a copy out chooses,
+rights each need four bits and share a byte. The byte beside them serves one capability type, a
+watch, and is unused by the others. The badge is a value the party handing a copy out chooses,
 which every message sent through an endpoint copy delivers to the receiver, or the one bit a
 signal through a notification copy raises. It is what lets a server tell its clients apart. The
 object generation beside the handle is the slot's whole generation, of which the handle carries
@@ -103,8 +96,7 @@ an error test on one. [Chapter 8.7](stale-handles-generation-width-and-allocatio
 
 It does cost something, though, and this is the part worth internalising: once every bit
 pattern can be a live handle, a sentinel can no longer be "a negative number". "No
-capability" -- what a full table refuses with, and what a message arrival carries when there
-is no reply capability to hand over -- has to be a *value the codec provably cannot mint*.
+capability" -- what a full table refuses with -- has to be a *value the codec provably cannot mint*.
 That is bought with a capacity rule rather than with arithmetic: one index value (all ones)
 is reserved and never seated as a table slot, so every word carrying it as its index is
 unmintable at any index/generation split. `KOS_CAP_NONE` and the authority pseudo-handle

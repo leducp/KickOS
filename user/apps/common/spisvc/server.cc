@@ -52,13 +52,13 @@ int main(int, char**)
     unsigned char msg[KOS_EP_MSG_MAX];
     while (true)
     {
-        opts.info.reply_cap = KOS_CAP_NONE;
-        long const n = kos_reply_recv(KOS_CAP_NONE, msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
-        if (n < 0 or opts.info.reply_cap == KOS_CAP_NONE)
+        opts.info.reply_to = KOS_REPLY_NONE;
+        long const n = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
+        if (n < 0 or opts.info.reply_to == KOS_REPLY_NONE)
         {
             continue;
         }
         size_t const len = kickos::spi::serve_one(&bus, hold, EVERY_SELECT_AND_RIGHT, msg, static_cast<size_t>(n));
-        (void)kos_reply(opts.info.reply_cap, msg, len);
+        (void)kos_reply(opts.info.reply_to, msg, len);
     }
 }

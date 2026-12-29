@@ -197,18 +197,6 @@ namespace kickos
             detach(n);
         }
 
-        // False means `n` was not on this list, which is NOT an error here; see
-        // reply_donor_unpark. O(members), bounded by one server's outstanding callers.
-        bool unlink_if_present(ListNode* n)
-        {
-            if (not list_contains(head, n))
-            {
-                return false;
-            }
-            detach(n);
-            return true;
-        }
-
     private:
         void detach(ListNode* n)
         {

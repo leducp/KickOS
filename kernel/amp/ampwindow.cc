@@ -10,6 +10,7 @@
 #include <kickos/endpoint.h>
 #include <kickos/irqlock.h>
 #include <kickos/kruntime.h>
+#include <kickos/reply.h>
 #include <kickos/sync.h>
 #include <kickos/time.h>
 #include <kickos/sys/errno.h>
@@ -184,8 +185,7 @@ namespace kickos
             }
 
             // A RECORD'S TOKEN: the table index in the low half, the record's generation in
-            // the high one. kickos::ThreadPool::far_reply_handle carries the pair through a
-            // reply capability, whose own index field is exactly this low half wide.
+            // the high one.
             constexpr uint32_t RECORD_BITS = 16u;
             constexpr uint32_t RECORD_MASK = (1u << RECORD_BITS) - 1u;
             constexpr uint32_t RECORD_MAX = NODE_MAX * NODE_MAX * RING_SLOTS;
@@ -228,11 +228,27 @@ namespace kickos
                 return &r;
             }
 
+            // A far call's reply address: REPLY_FAR, the record's index among this node's in the
+            // next byte, and the record's generation above. The index leaves the node out, so no
+            // address names another node's record.
+            constexpr uint32_t ADDRESS_INDEX_SHIFT = 8u;
+            constexpr uint32_t ADDRESS_GEN_SHIFT = 16u;
+            constexpr uint32_t NODE_RECORDS = NODE_MAX * RING_SLOTS;
+            static_assert(NODE_RECORDS <= 1u << (ADDRESS_GEN_SHIFT - ADDRESS_INDEX_SHIFT),
+                          "a node's records must be told apart by one byte of a reply address");
+
+            kos_reply_t record_address(uint32_t at, Inbound const& r)
+            {
+                return (static_cast<kos_reply_t>(r.gen) << ADDRESS_GEN_SHIFT)
+                       | (at << ADDRESS_INDEX_SHIFT) | REPLY_FAR;
+            }
+
             // The generation moves on EVERY death, so a token still naming this record is
             // refused rather than resolving to whatever seats here next.
             void record_drop(Inbound& r)
             {
                 r.live = 0u;
+                r.taker = 0u;
                 r.pending = Inbound::PENDING_NONE;
                 r.gen++;
             }
@@ -243,6 +259,7 @@ namespace kickos
             void record_defer(Inbound& r, uint8_t state, uint32_t answer)
             {
                 r.pending = state;
+                r.taker = 0u;
                 r.defers = 0u;
                 r.word = static_cast<uint8_t>(answer);
                 r.gen++;
@@ -680,7 +697,7 @@ namespace kickos
             // TOOK WHERE ONE MORE CALL MAY BE TAKEN, else RESERVE. Every taken call owes exactly
             // one reply and the reply ring toward that sender is the only place it can go, so a
             // take that leaves no slot for its own reply publishes one the send must refuse, and
-            // the answer's own bytes are then lost, the reply capability being consumed by
+            // the answer's own bytes are then lost, the reply address being spent by
             // then. What survives such a refusal is the obligation alone (inbound_reply).
             //
             // Each lane's held run is tail..taken, of which the slots already flagged in
@@ -1155,14 +1172,45 @@ namespace kickos
             return record_of(token);
         }
 
-        uint32_t inbound_generation(uint32_t token)
+        kos_reply_t inbound_take(uint32_t token, uint8_t taker)
         {
-            uint32_t const index = token_index(token);
-            if (index >= RECORD_MAX)
+            Inbound* const r = record_of(token);
+            if (r == nullptr)
             {
-                return 0;
+                return KOS_REPLY_NONE;
             }
-            return (&g_inbound[0][0][0])[index].gen;
+            r->taker = taker;
+            return record_address(token_index(token) - record_index(self(), 0u, 0u), *r);
+        }
+
+        uint32_t inbound_of(kos_reply_t reply_to, uint8_t taker)
+        {
+            uint32_t const at = static_cast<uint8_t>(reply_to >> ADDRESS_INDEX_SHIFT);
+            if (at >= NODE_RECORDS)
+            {
+                return FAR_RECORD_NONE;
+            }
+            uint32_t const index = record_index(self(), 0u, 0u) + at;
+            Inbound const& r = (&g_inbound[0][0][0])[index];
+            if (r.taker != taker or record_address(at, r) != reply_to)
+            {
+                return FAR_RECORD_NONE;
+            }
+            return record_token(index, static_cast<uint16_t>(r.gen));
+        }
+
+        uint32_t inbound_owed_by(uint8_t taker)
+        {
+            uint32_t const first = record_index(self(), 0u, 0u);
+            for (uint32_t index = first; index < first + NODE_RECORDS; index++)
+            {
+                Inbound const& r = (&g_inbound[0][0][0])[index];
+                if (r.taker == taker)
+                {
+                    return record_token(index, static_cast<uint16_t>(r.gen));
+                }
+            }
+            return FAR_RECORD_NONE;
         }
 
         void inbound_forget(uint32_t token)
@@ -1206,7 +1254,7 @@ namespace kickos
                 // for this answer and every reply since has spent one reservation for one slot,
                 // so the room cannot have gone. What reaches this is a peer whose reply tail
                 // regressed under the reservation. The answer's BYTES are lost with no path
-                // holding the capability to remake them, and this is what tells that loss apart
+                // holding an address to remake them for, and this is what tells that loss apart
                 // from a caller's own refused call, KOS_AMP_COUNT_SEND_REFUSED.
                 count_up(self(), KOS_AMP_COUNT_REPLY_UNSENT);
                 // THE OBLIGATION OUTLIVES THE ANSWER. The token dies here as on the sent path, so

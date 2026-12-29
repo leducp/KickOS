@@ -85,17 +85,6 @@ namespace
             ep_->recv_waiters.push_back(&receiver_->link);
         }
 
-        // Every reply capability the receiver may hold, taken.
-        void fill_the_reply_bound()
-        {
-            IrqLock lock;
-            uint32_t cap = KCAP_INVALID;
-            while (cap_can_take_reply(receiver_))
-            {
-                ASSERT_EQ(cap_install_reply(receiver_, caller_, &cap), 0);
-            }
-        }
-
         int32_t send(uint64_t deadline)
         {
             return endpoint_send(cap_, reinterpret_cast<uintptr_t>(g_tx), sizeof(g_tx), deadline);
@@ -147,7 +136,7 @@ TEST_F(Rendezvous, a_send_to_a_waiting_receiver_is_taken_whatever_its_deadline)
         EXPECT_EQ(send(deadline), static_cast<int32_t>(sizeof(g_tx)));
         EXPECT_EQ(receiver_->wait_result, static_cast<intptr_t>(sizeof(g_tx)));
         EXPECT_EQ(g_rx[0], 0x5A);
-        EXPECT_EQ(g_info.reply_cap, KOS_CAP_NONE) << "a send leaves nothing to answer";
+        EXPECT_EQ(g_info.reply_to, KOS_REPLY_NONE) << "a send leaves nothing to answer";
     }
 }
 
@@ -166,14 +155,10 @@ TEST_F(Rendezvous, a_call_answers_its_deadline_ahead_of_what_the_receiver_lacks)
     expect_receiver_untouched();
 }
 
-TEST_F(Rendezvous, a_call_to_a_receiver_without_metadata_is_refused_ahead_of_its_reply_bound)
+TEST_F(Rendezvous, a_call_to_a_receiver_without_metadata_is_refused)
 {
     ASSERT_NO_FATAL_FAILURE(park_receiver(false));
-    ASSERT_NO_FATAL_FAILURE(fill_the_reply_bound());
     EXPECT_EQ(call(KOS_LIMIT_NONE), -KOS_ENOTSUP);
-    expect_receiver_untouched();
-    receiver_->ipc.badge_out = reinterpret_cast<uintptr_t>(&g_info);
-    EXPECT_EQ(call(KOS_LIMIT_NONE), -KOS_EMFILE);
     expect_receiver_untouched();
 }
 

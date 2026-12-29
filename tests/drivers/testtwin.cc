@@ -20,19 +20,19 @@ namespace
         {
             struct kos_reply_recv_opts opts;
             kos_reply_recv_opts_init(&opts, KOS_SPAWN_DELEGATED_CAP0, 0u, KOS_NEVER);
-            opts.info.reply_cap = KOS_CAP_NONE;
+            opts.info.reply_to = KOS_REPLY_NONE;
             int32_t const n =
-                kos_reply_recv(KOS_CAP_NONE, nullptr, kos_call_lens_pack(0u, 0u), &opts);
+                kos_reply_recv(KOS_REPLY_NONE, nullptr, kos_call_lens_pack(0u, 0u), &opts);
             if (n < 0)
             {
                 drv::trap();
             }
-            if (opts.info.reply_cap == KOS_CAP_NONE)
+            if (opts.info.reply_to == KOS_REPLY_NONE)
             {
                 continue;
             }
             uint32_t const index = instance->lines[0].index;
-            int const rc = kos_reply(opts.info.reply_cap, &index, sizeof(index));
+            int const rc = kos_reply(opts.info.reply_to, &index, sizeof(index));
             if (rc < 0 and rc != -KOS_ESRCH)
             {
                 drv::trap();

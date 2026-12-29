@@ -39,13 +39,13 @@ int main(int, char**)
     }
 
     struct kos_reply_recv_opts opts;
-    kos_cap_t reply = KOS_CAP_NONE;
+    kos_reply_t reply = KOS_REPLY_NONE;
     struct sample s = {};
     while (true)
     {
         kos_reply_recv_opts_init(&opts, served, 0u, KOS_NEVER);
         int32_t const n = kos_reply_recv(reply, &s, kos_call_lens_pack(sizeof(s), 0u), &opts);
-        reply = KOS_CAP_NONE;
+        reply = KOS_REPLY_NONE;
         if (kos::serve_transaction_failed(n))
         {
             continue;
@@ -54,7 +54,7 @@ int main(int, char**)
         {
             return 0;
         }
-        reply = opts.info.reply_cap;
+        reply = opts.info.reply_to;
         s.value = *reinterpret_cast<uint32_t volatile const*>(rtc + RTCDR);
         history_append(hist, s.value);
     }

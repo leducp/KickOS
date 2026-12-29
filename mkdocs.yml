@@ -65,7 +65,7 @@ nav:
       - "8.2 Adding a kernel object type: the additive recipe": book/adding-a-kernel-object-type-the-additive-recipe.md
       - "8.3 Endpoints: synchronous IPC by rendezvous": book/endpoints-synchronous-ipc-by-rendezvous.md
       - "8.4 The fast path is the capability: why a chip-select toggle is direct MMIO, not a syscall": book/the-fast-path-is-the-capability-gpio-direct-mmio.md
-      - "8.5 Synchronous call/reply: the reply capability": book/synchronous-call-and-reply.md
+      - "8.5 Synchronous call/reply: the reply address": book/synchronous-call-and-reply.md
       - "8.6 Rebooting into the bootloader, and who may ask": book/rebooting-into-the-bootloader-and-who-may-ask.md
       - "8.7 A stale handle must not be usable: generations, width, and allocation policy": book/stale-handles-generation-width-and-allocation-policy.md
       - "Porting an RTOS to a New ISA: a RISC-V Worked Example": book/porting-a-new-isa-riscv.md
@@ -76,7 +76,7 @@ nav:
       - "2. The first syscall: trap, dispatch, the handle resolve, return": journey/02-first-syscall.md
       - "3. Sleep: the time base, the one-shot timer, the park, the wake": journey/03-sleep.md
       - "4. A mutex: uncontended, contended, priority inheritance": journey/04-mutex.md
-      - "5. Call and reply: endpoints, the rendezvous, the reply capability": journey/05-call-and-reply.md
+      - "5. Call and reply: endpoints, the rendezvous, the reply address": journey/05-call-and-reply.md
       - "6. Shared memory: arena blocks, grants, and the MPU commit": journey/06-shared-memory.md
       - "7. An interrupt to a driver in user space": journey/07-interrupt-to-a-driver.md
       - "8. Spawn and capabilities: making threads and tasks, granting and resolving": journey/08-spawn-and-caps.md
@@ -99,7 +99,7 @@ nav:
       - "The kernel console": reference/console.md
       - "The GPIO class": reference/gpio.md
       - "KickOS invariants": reference/invariants.md
-      - "Synchronous call/reply IPC: the reply capability": reference/ipc-call-reply.md
+      - "Synchronous call/reply IPC: the reply address": reference/ipc-call-reply.md
       - "KickOS porting guide": reference/porting.md
       - "How the project works": reference/process.md
       - "House style": reference/style.md

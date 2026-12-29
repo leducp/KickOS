@@ -140,7 +140,7 @@ namespace kickos
             kos_reply_recv_opts_init(&opts, ep_cap, KOS_RECV_NO_INFO, KOS_NEVER);
             watch(ep);
             int32_t const n =
-                endpoint_reply_recv(KOS_CAP_NONE, reinterpret_cast<uintptr_t>(recv_buf),
+                endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(recv_buf),
                                     kos_call_lens_pack(0, sizeof(recv_buf)),
                                     reinterpret_cast<uintptr_t>(&opts));
 

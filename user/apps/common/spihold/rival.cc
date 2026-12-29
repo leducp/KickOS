@@ -76,12 +76,12 @@ int main(int, char**)
     while (true)
     {
         uint32_t order = 0u;
-        kos_cap_t reply = KOS_CAP_NONE;
+        kos_reply_t reply = KOS_REPLY_NONE;
         if (spihold::take("/svc/rival", &order, &reply) < 0)
         {
             return 1;
         }
-        if (reply != KOS_CAP_NONE)
+        if (reply != KOS_REPLY_NONE)
         {
             (void)kos_reply(reply, &last, sizeof(last));
             continue;

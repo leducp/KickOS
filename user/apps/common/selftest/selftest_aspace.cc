@@ -1354,7 +1354,7 @@ namespace selftest
         char msg[sizeof(uint64_t)] = {};
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, DX_EP, 0, KOS_NEVER);
-        (void)kos_reply_recv(KOS_CAP_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
+        (void)kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
     }
 
     // main joins the donor instead of waiting for a post.
@@ -1840,7 +1840,7 @@ namespace selftest
         PI_N = 2,         // what its own IPC call returned
         PI_SEEN = 3,      // payload bytes matching the pattern its role expects
         PI_BADGE = 4,
-        PI_RCAP = 5,
+        PI_REPLY_TO = 5,
         PI_REPLY_RC = 6, // the call arm's server only
         PI_WORDS = 7
     };
@@ -1858,7 +1858,7 @@ namespace selftest
             g_pi_msg[i] = static_cast<char>(first + i);
         }
         g_pi_info.badge = PI_GUARD;
-        g_pi_info.reply_cap = PI_GUARD;
+        g_pi_info.reply_to = PI_GUARD;
         out[PI_ADDR] = reinterpret_cast<uintptr_t>(&g_pi_msg[0]);
         out[PI_INFO_ADDR] = reinterpret_cast<uintptr_t>(&g_pi_info);
     }
@@ -1876,7 +1876,7 @@ namespace selftest
         }
         out[PI_SEEN] = seen;
         out[PI_BADGE] = g_pi_info.badge;
-        out[PI_RCAP] = g_pi_info.reply_cap;
+        out[PI_REPLY_TO] = g_pi_info.reply_to;
     }
 
     void pi_server(void* arg) // caps: E(WAIT)@0
@@ -1885,7 +1885,7 @@ namespace selftest
         pi_mine(out, '\0');
         struct kos_reply_recv_opts o;
         kos_reply_recv_opts_init(&o, child_cap(0), 0, KOS_NEVER);
-        int32_t const n = kos_reply_recv(KOS_CAP_NONE, const_cast<char*>(&g_pi_msg[0]),
+        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, const_cast<char*>(&g_pi_msg[0]),
                                          kos_call_lens_pack(0, PI_MSG), &o);
         *const_cast<kos_recv_info*>(&g_pi_info) = o.info;
         pi_report(out, n, 'A');
@@ -1906,7 +1906,7 @@ namespace selftest
         pi_mine(out, '\0');
         struct kos_reply_recv_opts o;
         kos_reply_recv_opts_init(&o, child_cap(0), 0, KOS_NEVER);
-        int32_t const n = kos_reply_recv(KOS_CAP_NONE, const_cast<char*>(&g_pi_msg[0]),
+        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, const_cast<char*>(&g_pi_msg[0]),
                                          kos_call_lens_pack(0, PI_MSG), &o);
         *const_cast<kos_recv_info*>(&g_pi_info) = o.info;
         pi_report(out, n, 'A');
@@ -1917,7 +1917,7 @@ namespace selftest
             g_pi_msg[i] = static_cast<char>('a' + i);
         }
         out[PI_REPLY_RC] = static_cast<uint64_t>(static_cast<int64_t>(
-            kos_reply(g_pi_info.reply_cap, const_cast<char*>(&g_pi_msg[0]), PI_MSG)));
+            kos_reply(g_pi_info.reply_to, const_cast<char*>(&g_pi_msg[0]), PI_MSG)));
     }
 
     void pi_call_client(void* arg) // caps: E(SIGNAL)@0
@@ -2008,13 +2008,13 @@ namespace selftest
             g_pi_msg[i] = static_cast<char>('R' + i);
         }
         g_pi_info.badge = PI_GUARD;
-        g_pi_info.reply_cap = PI_GUARD;
+        g_pi_info.reply_to = PI_GUARD;
     }
 
     // main's own copies of both, which no member's IPC may reach.
     bool pi_root_intact()
     {
-        bool ok = g_pi_info.badge == PI_GUARD and g_pi_info.reply_cap == PI_GUARD;
+        bool ok = g_pi_info.badge == PI_GUARD and g_pi_info.reply_to == PI_GUARD;
         for (int i = 0; i < PI_MSG; i++)
         {
             ok = ok and g_pi_msg[i] == static_cast<char>('R' + i);
@@ -2042,18 +2042,18 @@ namespace selftest
         TAP_CHECK(oa[PI_INFO_ADDR] == ob[PI_INFO_ADDR] and oa[PI_INFO_ADDR] != own_info);
         TAP_CHECK(static_cast<int32_t>(oa[PI_N]) == PI_MSG);
         TAP_CHECK(oa[PI_SEEN] == PI_MSG);
-        // A plain send: badge 0 and no reply cap.
+        // A plain send: badge 0 and no reply address.
         TAP_CHECK(oa[PI_BADGE] == 0);
-        TAP_CHECK(static_cast<uint32_t>(oa[PI_RCAP]) == KOS_CAP_NONE);
+        TAP_CHECK(oa[PI_REPLY_TO] == KOS_REPLY_NONE);
         // The sender's same-address buffer and receive-info must remain untouched.
         TAP_CHECK(static_cast<int32_t>(ob[PI_N]) == PI_MSG);
         TAP_CHECK(ob[PI_SEEN] == PI_MSG);
         TAP_CHECK(ob[PI_BADGE] == PI_GUARD);
-        TAP_CHECK(static_cast<uint32_t>(ob[PI_RCAP]) == PI_GUARD);
+        TAP_CHECK(ob[PI_REPLY_TO] == PI_GUARD);
         TAP_CHECK(pi_root_intact());
     }
 
-    // With CALL: the request and reply cap land in the server's space, then the reply in the
+    // With CALL: the request and reply address land in the server's space, then the reply in the
     // parked caller's.
     void t_process_call_reply()
     {
@@ -2070,19 +2070,19 @@ namespace selftest
                   static_cast<int>(static_cast<int32_t>(oa[PI_REPLY_RC])),
                   static_cast<int>(static_cast<int32_t>(ob[PI_N])));
         TAP_CHECK(oa[PI_ADDR] == ob[PI_ADDR] and oa[PI_ADDR] != own);
-        // Server side: the whole request and a reply cap, in its own space.
+        // Server side: the whole request and a reply address, in its own space.
         TAP_CHECK(static_cast<int32_t>(oa[PI_N]) == PI_MSG);
         TAP_CHECK(oa[PI_SEEN] == PI_MSG);
         TAP_CHECK(oa[PI_BADGE] == 0);
-        TAP_CHECK(static_cast<uint32_t>(oa[PI_RCAP]) != KOS_CAP_NONE
-                  and static_cast<uint32_t>(oa[PI_RCAP]) != PI_GUARD);
+        TAP_CHECK(oa[PI_REPLY_TO] != KOS_REPLY_NONE
+                  and oa[PI_REPLY_TO] != PI_GUARD);
         TAP_CHECK(static_cast<int32_t>(oa[PI_REPLY_RC]) == 0);
         // Caller side: the reply landed in ITS copy of the one address, and its own
         // out-pointer was never a target.
         TAP_CHECK(static_cast<int32_t>(ob[PI_N]) == PI_MSG);
         TAP_CHECK(ob[PI_SEEN] == PI_MSG);
         TAP_CHECK(ob[PI_BADGE] == PI_GUARD);
-        TAP_CHECK(static_cast<uint32_t>(ob[PI_RCAP]) == PI_GUARD);
+        TAP_CHECK(ob[PI_REPLY_TO] == PI_GUARD);
         TAP_CHECK(pi_root_intact());
     }
 
@@ -2266,7 +2266,7 @@ namespace selftest
     {
         struct kos_reply_recv_opts o;
         kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, until);
-        return kos_reply_recv(KOS_CAP_NONE, buf, kos_call_lens_pack(0, len), &o);
+        return kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, len), &o);
     }
     uint64_t pw_flags_after_syscall()
     {
@@ -2471,7 +2471,7 @@ namespace selftest
         *seen = {-99, -99, 0, 0, -99};
         struct kos_reply_recv_opts o;
         kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        (void)kos_reply_recv(KOS_CAP_NONE, seen, kos_call_lens_pack(0, sizeof(*seen)), &o);
+        (void)kos_reply_recv(KOS_REPLY_NONE, seen, kos_call_lens_pack(0, sizeof(*seen)), &o);
     }
     void t_window_addr()
     {
@@ -2512,7 +2512,7 @@ namespace selftest
         char late = 0;
         struct kos_reply_recv_opts o;
         kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(20000));
-        TAP_CHECK(kos_reply_recv(KOS_CAP_NONE, &late, kos_call_lens_pack(0, 1), &o)
+        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, &late, kos_call_lens_pack(0, 1), &o)
                   == -KOS_ETIMEDOUT);
         TAP_CHECK(task_end(&t) == 0);
         TAP_CHECK(first.rc == 0 and first.moved == 1u and first.value != 0);
@@ -2596,7 +2596,7 @@ namespace selftest
         {
             struct kos_reply_recv_opts o;
             kos_reply_recv_opts_init(&o, CH_UA_EP, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-            g_ua_got[r] = kos_reply_recv(KOS_CAP_NONE, g_ua_dst[r],
+            g_ua_got[r] = kos_reply_recv(KOS_REPLY_NONE, g_ua_dst[r],
                                          kos_call_lens_pack(0, UA_LEN), &o);
         }
     }
@@ -2878,9 +2878,9 @@ namespace selftest
     {
         struct kos_reply_recv_opts opts = {};
         opts.until = after_us(STALL_TOLERANT_US);
-        opts.info.reply_cap = KOS_CAP_NONE;
+        opts.info.reply_to = KOS_REPLY_NONE;
         opts.ep = CH_RU_EP;
-        g_ru_got = kos_reply_recv(KOS_CAP_NONE, arg, kos_call_lens_pack(0, RU_LEN), &opts);
+        g_ru_got = kos_reply_recv(KOS_REPLY_NONE, arg, kos_call_lens_pack(0, RU_LEN), &opts);
     }
     void ru_puller(void* arg) // caps: E(SIGNAL)@0, frame@1, space@2
     {
@@ -3004,10 +3004,9 @@ namespace selftest
         TAP_CHECK(mapped == minted);
     }
 
-    // A failed reply-cap write-back revokes the cap and returns EFAULT to both ends. Site A uses
-    // an already-unmapped opts page (boundary validation); site B unmaps after parking (rollback
-    // after a successful validation). KICKOS_CAP_REPLY_MAX failures precede the control, so it
-    // sees both the slot and the reply-cap budget recovered.
+    // A failed write of the receive info returns EFAULT to both ends. Site A uses an
+    // already-unmapped opts page (boundary validation); site B unmaps after parking, past a
+    // successful validation. One failure precedes the control.
     constexpr size_t LU_LEN = 8;
     constexpr int CH_LU_EP = KOS_SPAWN_DELEGATED_CAP0;
     kos_sem_t g_lu_gate = KOS_SEM_INIT(0);
@@ -3017,7 +3016,8 @@ namespace selftest
     Atomic<int32_t, Order::RELAXED> g_lu_call{99};
     Atomic<int32_t, Order::RELAXED> g_lu_reply{-1};
     Atomic<uint32_t, Order::RELAXED> g_lu_rounds{0};
-    int32_t g_lu_got[KICKOS_CAP_REPLY_MAX + 1];
+    constexpr uint32_t LU_FAULTS = 1;
+    int32_t g_lu_got[LU_FAULTS + 1];
 
     // Parked on send_waiters before main receives, which reaches the receiver scan instead of
     // the fastpath.
@@ -3026,27 +3026,27 @@ namespace selftest
         g_lu_call = kos_call(CH_LU_EP, g_lu_req, LU_LEN, LU_LEN, after_us(STALL_TOLERANT_US));
     }
 
-    // One receiver across the failures and the control, so they spend one cap budget. main maps
+    // One receiver across the failure and the control. main maps
     // opts before each gate and unmaps it only once the receiver parked, so the failure is at
     // delivery and not at syscall entry.
     void lu_receiver(void*) // caps: E(WAIT)@0
     {
-        for (uint32_t i = 0; i <= KICKOS_CAP_REPLY_MAX; i++)
+        for (uint32_t i = 0; i <= LU_FAULTS; i++)
         {
             kos_sem_wait(&g_lu_gate, KOS_NEVER);
-            // Place opts on the mapped page so unmapping invalidates the reply-cap output.
+            // Place opts on the mapped page so unmapping invalidates the info output.
             struct kos_reply_recv_opts* const o =
                 reinterpret_cast<struct kos_reply_recv_opts*>(g_lu_info);
             kos_reply_recv_opts_init(o, CH_LU_EP, 0, KOS_NEVER);
             int32_t const got =
-                kos_reply_recv(KOS_CAP_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN), o);
+                kos_reply_recv(KOS_REPLY_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN), o);
             g_lu_got[i] = got;
             g_lu_rounds = i + 1u;
             // Only in the round main left mapped, and never decided by got: a wrong success
             // would fault.
-            if (i == KICKOS_CAP_REPLY_MAX)
+            if (i == LU_FAULTS)
             {
-                g_lu_reply = kos_reply(o->info.reply_cap, g_lu_rx, LU_LEN);
+                g_lu_reply = kos_reply(o->info.reply_to, g_lu_rx, LU_LEN);
             }
         }
     }
@@ -3077,9 +3077,9 @@ namespace selftest
         }
 
         // Site A validates and writes the output under one lock without parking, so only boundary
-        // validation is reachable; site B and tests/unit/capbadge cover capability rollback.
+        // validation is reachable.
         int32_t const a_entry =
-            kos_reply_recv(KOS_CAP_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN),
+            kos_reply_recv(KOS_REPLY_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN),
                            reinterpret_cast<struct kos_reply_recv_opts*>(va));
 
         // Control: the same receiver scan with a valid output page.
@@ -3093,19 +3093,19 @@ namespace selftest
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, ep, 0, after_us(STALL_TOLERANT_US));
         int32_t const a_ctl =
-            kos_reply_recv(KOS_CAP_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN), &opts);
+            kos_reply_recv(KOS_REPLY_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN), &opts);
         struct kos_recv_info const a_info = opts.info;
         int a_reply = -1;
-        if (a_info.reply_cap != KOS_CAP_NONE)
+        if (a_info.reply_to != KOS_REPLY_NONE)
         {
-            a_reply = kos_reply(a_info.reply_cap, g_lu_rx, LU_LEN);
+            a_reply = kos_reply(a_info.reply_to, g_lu_rx, LU_LEN);
         }
         TAP_CHECK(thread_end(&caller) == 0);
 
-        // Site B: endpoint_call's fastpath, minting into a PARKED RECEIVER's table.
+        // Site B: endpoint_call's fastpath, writing a PARKED RECEIVER's info.
         g_lu_rounds = 0;
         g_lu_reply = -1;
-        for (uint32_t i = 0; i <= KICKOS_CAP_REPLY_MAX; i++)
+        for (uint32_t i = 0; i <= LU_FAULTS; i++)
         {
             g_lu_got[i] = 99;
         }
@@ -3116,7 +3116,7 @@ namespace selftest
                                             1, KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0,
                                             TAP_PIN_CORE);
         TAP_CHECK(receiver.valid());
-        for (uint32_t i = 0; i < KICKOS_CAP_REPLY_MAX; i++)
+        for (uint32_t i = 0; i < LU_FAULTS; i++)
         {
             TAP_CHECK(map_at(s.frame, s.space, va, 0) == 0);
             mapped_at = va;
@@ -3133,7 +3133,7 @@ namespace selftest
             TAP_CHECK(await_pinned_park());
             TAP_CHECK(g_lu_rounds.load() == i + 1u);
         }
-        // Mapped this time: the control needs the budget the failed mints returned.
+        // Mapped this time.
         TAP_CHECK(map_at(s.frame, s.space, va, 0) == 0);
         mapped_at = va;
         kos_sem_post(&g_lu_gate);
@@ -3144,7 +3144,7 @@ namespace selftest
         TAP_CHECK(kos_frame_unmap(s.frame, s.space, va) == 0);
         mapped_at = 0;
         bool b_recv_faulted = true;
-        for (uint32_t i = 0; i < KICKOS_CAP_REPLY_MAX; i++)
+        for (uint32_t i = 0; i < LU_FAULTS; i++)
         {
             if (g_lu_got[i] != -KOS_EFAULT)
             {
@@ -3155,22 +3155,22 @@ namespace selftest
                   "fastpath refusal(s), call control %ld, receiver round(s) %u last %ld "
                   "replied %ld, call saw %ld", static_cast<long>(a_entry),
                   static_cast<long>(a_ctl), a_reply,
-                  static_cast<unsigned>(KICKOS_CAP_REPLY_MAX), static_cast<long>(b_ctl),
+                  static_cast<unsigned>(LU_FAULTS), static_cast<long>(b_ctl),
                   static_cast<unsigned>(g_lu_rounds.load()),
-                  static_cast<long>(g_lu_got[KICKOS_CAP_REPLY_MAX]),
+                  static_cast<long>(g_lu_got[LU_FAULTS]),
                   static_cast<long>(g_lu_reply.load()), static_cast<long>(b_call_saw));
-        // Site A: an unmapped out-pointer never reaches the mint, and the ordinary
+        // Site A: an unmapped out-pointer never reaches the delivery, and the ordinary
         // rendezvous through that same arm still lands.
         TAP_CHECK(a_entry == -KOS_EFAULT);
         TAP_CHECK(a_ctl == static_cast<int32_t>(LU_LEN));
-        TAP_CHECK(a_info.reply_cap != KOS_CAP_NONE);
+        TAP_CHECK(a_info.reply_to != KOS_REPLY_NONE);
         TAP_CHECK(a_reply == 0);
         TAP_CHECK(g_lu_call.load() == static_cast<int32_t>(LU_LEN));
-        // Site B: the same, with the mint on the other table.
-        TAP_CHECK(g_lu_rounds.load() == KICKOS_CAP_REPLY_MAX + 1u);
+        // Site B: the same, delivered from the caller's side.
+        TAP_CHECK(g_lu_rounds.load() == LU_FAULTS + 1u);
         TAP_CHECK(b_recv_faulted);
         TAP_CHECK(b_call_faulted);
-        TAP_CHECK(g_lu_got[KICKOS_CAP_REPLY_MAX] == static_cast<int32_t>(LU_LEN));
+        TAP_CHECK(g_lu_got[LU_FAULTS] == static_cast<int32_t>(LU_LEN));
         TAP_CHECK(g_lu_reply.load() == 0);
         TAP_CHECK(b_ctl == static_cast<int32_t>(LU_LEN));
     }

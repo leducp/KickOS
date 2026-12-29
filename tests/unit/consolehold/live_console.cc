@@ -355,23 +355,6 @@ TEST_F(ConsoleLive, a_serve_passes_over_a_dying_receiver_to_a_live_one)
     dying->dying = false;
 }
 
-// A receiver with no room for a reply capability refuses the call -KOS_EMFILE and takes the next
-// line, as a receive does.
-TEST_F(ConsoleLive, a_serve_refuses_a_call_to_a_receiver_with_no_reply_room)
-{
-    ASSERT_NO_FATAL_FAILURE(stage_ended());
-    Thread* const full = park_receiver_at(2, PRIO_WRITER, g_live.ep, &g_parked_bufs[0], true);
-    Thread* const caller = park_caller(3, PRIO_WRITER + 2, g_live.ep);
-    Thread* const writer = park_sender(4, PRIO_WRITER, g_live.ep, LINE_FIRST);
-
-    serve_again();
-
-    EXPECT_EQ(caller->wait_result, -KOS_EMFILE);
-    EXPECT_EQ(writer->wait_result, 4);
-    EXPECT_EQ(full->wait_result, 4);
-    EXPECT_EQ(memcmp(g_parked_bufs[0].buf, LINE_FIRST, 4), 0);
-}
-
 // A caller taken by a receiver other than the endpoint's server leaves no boost on that server.
 TEST_F(ConsoleLive, a_serve_settles_the_donation_a_taken_caller_gave_the_server)
 {
@@ -488,7 +471,7 @@ namespace
     {
         kos_reply_recv_opts_init(&g_opts, g_wait_cap, 0u, g_until);
         g_opts.notify = g_admit;
-        g_own_rc = endpoint_reply_recv(KOS_CAP_NONE, reinterpret_cast<uintptr_t>(g_own_buf),
+        g_own_rc = endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_own_buf),
                                        kos_call_lens_pack(0, sizeof(g_own_buf)),
                                        reinterpret_cast<uintptr_t>(&g_opts));
     }
@@ -694,7 +677,7 @@ TEST_F(ConsoleLive, a_writer_parked_on_a_replaced_console_moves_to_the_new_one)
         ASSERT_EQ(sched::current(), g_next_receiver);
         kos_reply_recv_opts opts{};
         kos_reply_recv_opts_init(&opts, wait_cap, KOS_RECV_NO_INFO, KOS_NEVER);
-        g_next_rc = endpoint_reply_recv(KOS_CAP_NONE, reinterpret_cast<uintptr_t>(g_next_buf),
+        g_next_rc = endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_next_buf),
                                         kos_call_lens_pack(0, sizeof(g_next_buf)),
                                         reinterpret_cast<uintptr_t>(&opts));
     });

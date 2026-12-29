@@ -135,7 +135,7 @@ extern "C"
     }
 
     // The service's receive loop runs in no case here.
-    int kos_reply_recv(kos_cap_t, void*, uintptr_t, struct kos_reply_recv_opts*)
+    int kos_reply_recv(kos_reply_t, void*, uintptr_t, struct kos_reply_recv_opts*)
     {
         abort();
     }

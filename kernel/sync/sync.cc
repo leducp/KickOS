@@ -144,8 +144,7 @@ namespace kickos
     }
 
     // Unchecked preconditions: `caller` is already off the ready set and off every other
-    // queue, so its `link` is free; and its CAP_REPLY is already installed in `server`'s
-    // table. The cap entry and this membership must move together or the funnel miscounts.
+    // queue, so its `link` is free.
     [[gnu::hot]]
     void reply_donor_park(Thread* server, Thread* caller)
     {
@@ -155,24 +154,12 @@ namespace kickos
         caller->wait_obj = server;
     }
 
-    // Must run wherever a CAP_REPLY entry is consumed (reply, voluntary close, exit teardown)
-    // and BEFORE the funnel recompute that follows, else the donor is counted after its cap is
-    // gone. Membership is TESTED, not assumed: cap_reply_caller matches only the low 8 bits of
-    // the call sequence, so a stale reply cap held by A can resolve to a caller parked on B.
-    // The false return must be branched on: `link` is ready-list XOR wait-queue XOR
-    // reply-donor, so completing a transaction against a caller this did not unlink would
-    // walk two lists through one node.
+    // Must run BEFORE the funnel recompute that follows, else the donor is still counted.
     [[gnu::hot]]
-    bool reply_donor_unpark(Thread* server, Thread* caller)
+    void reply_donor_unpark(Thread* caller)
     {
-        // The clear rides the unlink: clearing on a miss would erase a live edge while the
-        // caller stays linked on that other server's list.
-        if (not server->reply_waiters.unlink_if_present(&caller->link))
-        {
-            return false;
-        }
+        caller->wait_server()->reply_waiters.unlink(&caller->link);
         caller->clear_wait_edge();
-        return true;
     }
 
     void endpoint_server_clear(Endpoint* ep)

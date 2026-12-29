@@ -11,7 +11,7 @@
 
 #include <stdint.h>
 
-#include <kickos/config/cap_width.h> // KCAP_CHUNK_TARGET, KICKOS_CAP_REPLY_MAX (generated)
+#include <kickos/config/cap_width.h> // KCAP_CHUNK_TARGET (generated)
 #include <kickos/config/system.h>       // KICKOS_MAX_SPAWN_GRANTS
 #include <kickos/sys/cap_index.h>       // KICKOS_CAP_FIRST_DYNAMIC, KOS_CAP_AUTHORITY
 #include <kickos/sys/cap_rights.h>      // the KOS_CAP_* rights and KOS_AUTH_* bits aliased below
@@ -61,33 +61,15 @@ namespace kickos
     static_assert((KOS_CAP_AUTHORITY & KCAP_INDEX_MASK) == KCAP_RESERVED_INDEX,
                   "KOS_CAP_AUTHORITY must carry the reserved index");
 
-    // CAP_REPLY names the parked caller by generational THREAD handle, and that handle gets
-    // the WHOLE of CapEntry::obj. The caller's call_seq low byte rides the spare bits beside
-    // the type and the rights instead (CapEntry below), so no width of the thread index can
-    // truncate the thread generation.
-    static constexpr int KCAP_REPLY_SEQ_BITS = 8;
-    static constexpr int KCAP_REPLY_SEQ_LO_BITS = 4; // spare beside CapType's 4
-    static constexpr int KCAP_REPLY_SEQ_HI_BITS = 4; // spare beside CapRights' 4
-    static_assert(KCAP_REPLY_SEQ_LO_BITS + KCAP_REPLY_SEQ_HI_BITS == KCAP_REPLY_SEQ_BITS,
-                  "the two halves of the packed call sequence must exhaust it");
-    // What a LOCAL arm may ask cap_reply_thread to compare, which is narrower than the whole
-    // of Thread::call_seq: the entry carries no more than this. A far node's tag carries the
-    // field whole and asks for amp::REPLY_SEQ_MASK instead.
-    static constexpr uint32_t KCAP_REPLY_SEQ_MASK = (1u << KCAP_REPLY_SEQ_BITS) - 1u;
-
     static constexpr int KCAP_TYPE_BITS = 4;
     static constexpr int KCAP_RIGHTS_BITS = 4;
-    static_assert(KCAP_RIGHTS_BITS + KCAP_REPLY_SEQ_HI_BITS == 8,
-                  "the rights and the high half of the call sequence must fill exactly one byte");
-    static_assert(KCAP_TYPE_BITS + KCAP_REPLY_SEQ_LO_BITS == 8,
-                  "type plus its share of the call sequence must fill exactly one byte");
+    static_assert(KCAP_TYPE_BITS + KCAP_RIGHTS_BITS == 8,
+                  "the type and the rights must fill exactly one byte");
 
     enum class CapType : uint8_t
     {
         CAP_EMPTY = 0, // an unused slot: must be 0 so a zeroed TCB is an empty table
         CAP_ENDPOINT, // synchronous IPC endpoint object pool
-        CAP_REPLY,    // one-shot L4-style reply cap; obj NAMES the parked caller by
-                      // generational thread handle (no object pool, no refcount)
         CAP_IRQ,      // a tier-1 interrupt-line binding; `obj` names a slot in the
                       // binding pool
         CAP_FRAME,    // a RUN of physical frames; `obj` names a frame-run pool slot, and the
@@ -97,16 +79,15 @@ namespace kickos
         CAP_NOTIFY,   // a notification object; `obj` names a slot in the notification pool.
                       // CapEntry::badge carries this cap's BADGE (cap_badge_seat below)
         CAP_WATCH,    // an INSTANCE watch (kernel/task/start_watch.cc): `obj` names the
-                      // notification it raises, by a counted reference; the badge and the spare
-                      // sequence bits carry its bit and declaration, and `obj_gen` holds its
-                      // links on that declaration's list, armed or raised
+                      // notification it raises, by a counted reference; the badge carries its
+                      // bit, `watch_decl` its declaration, and `obj_gen` holds its links on
+                      // that declaration's list, armed or raised
         CAP_KIND_MAX  // never stored: STAYS LAST, and the assert below reads it
     };
     // Keyed on the sentinel and never on the last kind by name: an assert naming CAP_IRQ
     // passes over every kind added after it.
     static_assert(static_cast<uint8_t>(CapType::CAP_KIND_MAX) <= (1u << KCAP_TYPE_BITS),
-                  "a CapType no longer fits the entry's type field: the call sequence packed "
-                  "beside it would be overwritten");
+                  "a CapType no longer fits the entry's type field");
 
     // Rights bits enforced at cap_resolve_e ((rights & need) == need); CAP_TRANSFER is
     // enforced at the delegate site instead.
@@ -121,8 +102,7 @@ namespace kickos
     // of this mask is one the assert below cannot see.
     static constexpr uint8_t CAP_RIGHTS_ALL = CAP_WAIT | CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT;
     static_assert(CAP_RIGHTS_ALL < (1u << KCAP_RIGHTS_BITS),
-                  "a rights bit no longer fits the entry's rights field: the call sequence "
-                  "packed beside it would be overwritten");
+                  "a rights bit no longer fits the entry's rights field");
 
     // The thread's authority word, held in Thread::authority.
     enum CapAuthority : uint32_t
@@ -152,9 +132,8 @@ namespace kickos
     // badge or payload.
     struct alignas(8) CapEntry
     {
-        // A full 32-bit generational handle: an object-pool one, or a THREAD one for a
-        // CAP_REPLY. A DEAD entry holds the run's free-list links here instead
-        // (kcap_free_link below).
+        // A full 32-bit generational handle. A DEAD entry holds the run's free-list links here
+        // instead (kcap_free_link below).
         int32_t obj;
         // The whole generation of the object `obj` names, at the install; a pool handle
         // carries its low 16 bits. Read through cap_resolve_e, cap_obj_live or cap_obj. A
@@ -162,12 +141,9 @@ namespace kickos
         // armed or raised.
         uint32_t obj_gen;
         uint8_t type : KCAP_TYPE_BITS;
-        // CAP_REPLY's call sequence, low half. cap_install_at zeroes both halves, so no entry
-        // inherits the slot's last occupant.
-        uint8_t seq_lo : KCAP_REPLY_SEQ_LO_BITS;
         uint8_t rights : KCAP_RIGHTS_BITS;
-        uint8_t seq_hi : KCAP_REPLY_SEQ_HI_BITS; // the same field's high half
-        uint16_t gen;                            // per-slot cap generation
+        uint8_t watch_decl; // a CAP_WATCH's declaration index, stale on any other kind
+        uint16_t gen;       // per-slot cap generation
         // CAP_ENDPOINT's badge, or CAP_NOTIFY's and CAP_WATCH's as bit + 1; KCAP_BADGE_NONE
         // unbadged. Seated by cap_install_at and never inherited.
         uint32_t badge;
@@ -183,34 +159,6 @@ namespace kickos
     // that can never resolve.
     static_assert(KCAP_GEN_BITS == 8 * sizeof(CapEntry::gen),
                   "the cap generation field must be exactly its uint16_t storage width");
-
-    // CAP_REPLY's packing, in one place: `obj` holds the caller's thread handle whole and
-    // unshifted, and only the call sequence is split.
-    inline void cap_reply_seq_seat(CapEntry* e, uint8_t seq8)
-    {
-        e->seq_lo = static_cast<uint8_t>(seq8 & ((1u << KCAP_REPLY_SEQ_LO_BITS) - 1u));
-        e->seq_hi = static_cast<uint8_t>(seq8 >> KCAP_REPLY_SEQ_LO_BITS);
-    }
-    inline uint8_t cap_reply_seq(CapEntry const& e)
-    {
-        uint32_t const hi = static_cast<uint32_t>(e.seq_hi) << KCAP_REPLY_SEQ_LO_BITS;
-        return static_cast<uint8_t>(static_cast<uint32_t>(e.seq_lo) | hi);
-    }
-    inline uint32_t cap_reply_handle(CapEntry const& e)
-    {
-        return static_cast<uint32_t>(e.obj);
-    }
-
-    // A CAP_WATCH carries its declaration index in the spare bits a CAP_REPLY packs its call
-    // sequence into.
-    inline void cap_watch_decl_seat(CapEntry* e, uint8_t decl)
-    {
-        cap_reply_seq_seat(e, decl);
-    }
-    inline uint8_t cap_watch_decl(CapEntry const& e)
-    {
-        return cap_reply_seq(e);
-    }
 
     // One badge field for both kinds. A CAP_ENDPOINT's is the 32-bit value its minter chose
     // and every message it sends delivers; a CAP_NOTIFY's is stored as `bit + 1`. Either way the
@@ -228,8 +176,8 @@ namespace kickos
     }
 
     // Allocate each thread's capability chunks at spawn and return them at the end of its
-    // capability sweep. cap_install never grows a table: clients must not allocate server memory
-    // by causing reply-cap installs. Only attach and detach change the chunk list.
+    // capability sweep. cap_install never grows a table: only attach and detach change the chunk
+    // list.
     //
     // A thread's chunk DIRECTORY lives in the pools' storage, one row per thread-pool slot, and
     // the TCB holds a pointer to its row. The row's length is the system's (cap_dir_length), so
@@ -480,13 +428,13 @@ namespace kickos
     // The width travels with the head: a capacity left naming a run this call did not build has
     // cap_lookup index a null chunk pointer. O(the seated width).
     [[nodiscard]] bool cap_slab_attach(CapEntry** dir, uint32_t width, uint16_t* free_head,
-                                       uint16_t* out_width);
+                                       uint8_t* out_width);
 
     // Return the run `dir` holds to the slab and clear `*free_head` AND `*out_width`.
     // A run holding nothing is a no-op, so an unwind path may call it unconditionally. A head
     // left naming a slot in a chunk this call gave away answers cap_run_peek_free for a table
     // that no longer exists. O(the directory's chunks).
-    void cap_slab_detach(CapEntry** dir, uint16_t* free_head, uint16_t* out_width);
+    void cap_slab_detach(CapEntry** dir, uint16_t* free_head, uint8_t* out_width);
 
     // Carve the slab and thread the free list. Call once, before any thread exists.
     void cap_slab_init();
@@ -530,10 +478,9 @@ namespace kickos
     // handle in *out_cap (cap-gen << KCAP_INDEX_BITS | index), or -KOS_EMFILE with *out_cap left
     // KCAP_INVALID when the table is full.
     //
-    // Allocates nothing, and must not start: a client drives this on a SERVER's table, so a full
-    // run has to refuse rather than reach for a chunk. Does not touch the object refcount, which
-    // the caller owns. Indices 0 .. KICKOS_CAP_FIRST_DYNAMIC-1 are the reserved range, which the
-    // free list never holds.
+    // Allocates nothing: a full run refuses rather than reach for a chunk. Does not touch the object
+    // refcount, which the caller owns. Indices 0 .. KICKOS_CAP_FIRST_DYNAMIC-1 are the reserved
+    // range, which the free list never holds.
     [[nodiscard]] int cap_install(Thread* c, int obj_handle, CapType type, uint8_t rights,
                                   uint32_t* out_cap);
 
@@ -552,41 +499,14 @@ namespace kickos
     //
     // `badge` is NOT defaulted, and that is the whole of it: a released entry keeps the badge
     // its last occupant left, so every install site has to say what this one carries.
-    // KCAP_BADGE_NONE for every kind but a badged CAP_ENDPOINT or CAP_NOTIFY; a CAP_REPLY's
-    // sequence is seated by cap_install_reply straight after.
+    // KCAP_BADGE_NONE for every kind but a badged CAP_ENDPOINT or CAP_NOTIFY.
     CapEntry* cap_install_at(Thread* c, int index, int obj_handle, CapType type, uint8_t rights,
                              uint32_t badge);
 
-    // Mint a one-shot CAP_REPLY into c's table naming parked caller `caller`: its whole
-    // 32-bit generational thread handle in the entry's obj, its call_seq low byte in the
-    // entry's spare bits (cap_reply_seq_seat). Refuses -KOS_EMFILE with *out_cap left
-    // KCAP_INVALID when the table is full OR c already holds KICKOS_CAP_REPLY_MAX live reply
-    // caps. `caller` MUST be a thread-pool slot, which every thread that can reach a syscall
-    // is: idle is the one TCB outside the pool and it issues none.
-    [[nodiscard]] int cap_install_reply(Thread* c, Thread* caller, uint32_t* out_cap);
-
-    // Undo that mint where the handle was never disclosed to `c`, so nothing can ever spend
-    // it. NOT handle_close, whose CAP_REPLY arm answers the parked caller: here the minter
-    // answers `caller` itself, with the fault that stopped the disclosure. False where `cap`
-    // no longer names the reply for `caller`, which nothing between the mint and the undo can
-    // cause.
-    bool cap_uninstall_reply(Thread* c, uint32_t cap, Thread* caller);
-
-    // Live inbound CAP_REPLY entries in c's table. Caller holds IrqLock: a peer increments the
-    // counter.
-    uint32_t cap_reply_live(Thread const* c);
-
-    // Empty the live entry `e` at `index` of c's table, stale its handle and settle the reply
-    // and IRQ counts it held. EVERY path that empties a live entry goes through here, or c's
-    // next caller is refused against a reply capability that is already gone. The free-list
-    // links overwrite `obj`, so a caller reads what it needs of the entry first.
+    // Empty the live entry `e` at `index` of c's table, stale its handle and settle the IRQ count
+    // it held. EVERY path that empties a live entry goes through here. The free-list links
+    // overwrite `obj`, so a caller reads what it needs of the entry first.
     void cap_slot_vacate(Thread* c, uint32_t index, CapEntry* e);
-
-    // The probe-before-mint predicate for the reply cap: never pop a receiver a reply cap cannot
-    // be minted into. True iff c has a free dynamic slot AND is below KICKOS_CAP_REPLY_MAX live
-    // reply caps. Must not grow a cap_run_held test: a runless thread's head is already
-    // KCAP_FREE_NONE.
-    bool cap_can_take_reply(Thread* c);
 
     // Type-agnostic close: bump the slot's cap-gen (stale the handle), empty the entry,
     // then drop one reference to the named object (freeing it at refs -> 0). Returns 0,
@@ -602,8 +522,8 @@ namespace kickos
                   "teardown chunk must not span the narrowest table, or no board ever exercises "
                   "the preemption point");
 
-    // Close all capabilities before reclaiming the TCB. If zero refs would
-    // strand a waiter, retain one reference.
+    // Close all capabilities before reclaiming the TCB, and answer -KOS_EPIPE to every caller still
+    // waiting for a reply from `c`. If zero refs would strand a waiter, retain one reference.
     // Caller must not hold IrqLock: teardown releases it between chunks.
     // c->dying must be set to prevent new installs and reclaim during the sweep.
     // Release every CAP_IRQ before the first gap so peers can reclaim those
@@ -755,31 +675,6 @@ namespace kickos
     // -KOS_EBADF (c holds no authority, or the handle names no cap), or -KOS_EPERM (a reserved
     // index).
     int cap_narrow(Thread* c, uint32_t cap_handle, uint32_t mask, Held held);
-
-#if KICKOS_AMP_NODE
-    // Mint the one-shot reply capability for a caller in ANOTHER kernel. `record` names an AMP
-    // inbound record, and the handle it is stored under lies in the thread pool's reserved
-    // band, so cap_reply_thread's first clause refuses it.
-    int cap_install_far_reply(Thread* c, uint32_t record, uint32_t* out_cap);
-
-    // Undo that mint where the capability was never disclosed to `c`. NOT handle_close: the
-    // CAP_REPLY close protocol answers the record and releases its call slot, and the one
-    // caller here is about to release that slot itself. False where `cap` no longer names the
-    // far reply for `record`, which nothing between the mint and the undo can cause.
-    bool cap_uninstall_far_reply(Thread* c, uint32_t cap, uint32_t record);
-#endif
-
-    // Resolve a thread handle and call sequence to a blocked REPLY_WAIT caller.
-    // Check index, thread generation, state, and sequence under seq_mask.
-    // Use unsigned shifts to preserve high generation bits.
-    // seq_mask matches the storage width: KCAP_REPLY_SEQ_MASK for capabilities
-    // and amp::REPLY_SEQ_MASK for far tags. Zero skips sequence checking in tests.
-    // A zeroed ThreadPool rejects all handles.
-    Thread* cap_reply_thread(uint32_t handle, uint32_t seq, uint32_t seq_mask);
-
-    // The guard above over what a CAP_REPLY entry carries. Used by kos_reply and the
-    // reply-cap death arm.
-    Thread* cap_reply_caller(CapEntry const& e);
 }
 
 #endif

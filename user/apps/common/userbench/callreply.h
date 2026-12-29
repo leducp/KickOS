@@ -42,26 +42,26 @@ namespace bench
         memset(&opts, 0, sizeof(opts));
         opts.ep = child_cap(0);
         opts.until = KOS_NEVER;
-        kos_cap_t reply_cap = KOS_CAP_NONE;
+        kos_reply_t reply_to = KOS_REPLY_NONE;
         size_t reply_len = 0;
         for (uint32_t i = 0; i < CALLREPLY_REPS; i++)
         {
-            opts.info.reply_cap = KOS_CAP_NONE;
-            long const n = kos_reply_recv(reply_cap, buf,
+            opts.info.reply_to = KOS_REPLY_NONE;
+            long const n = kos_reply_recv(reply_to, buf,
                                           kos_call_lens_pack(reply_len, sizeof(buf)), &opts);
-            reply_cap = KOS_CAP_NONE;
-            if (n < 0 or opts.info.reply_cap == KOS_CAP_NONE)
+            reply_to = KOS_REPLY_NONE;
+            if (n < 0 or opts.info.reply_to == KOS_REPLY_NONE)
             {
                 // A reply-less message is measure_callreply's stop sentinel: a parked
                 // receiver pins its own WAIT cap, so nothing but a message ends that park.
                 break;
             }
-            reply_cap = opts.info.reply_cap;
+            reply_to = opts.info.reply_to;
             reply_len = static_cast<size_t>(n);
         }
-        if (reply_cap != KOS_CAP_NONE)
+        if (reply_to != KOS_REPLY_NONE)
         {
-            kos_reply(reply_cap, buf, reply_len);
+            kos_reply(reply_to, buf, reply_len);
         }
     }
     inline void callreply_caller(void* arg) // caps: E(SIGNAL)@0

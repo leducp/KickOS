@@ -125,12 +125,12 @@ namespace kickos
     // kickos/aspace.h. ep_copy's payloads here are bounded (<= KOS_EP_MSG_MAX) and copied
     // under IrqLock at the copy site.
 
-    // Write badge and reply_cap to out in ospace; out == 0 skips metadata.
-    // KCAP_INVALID marks a plain send. Return whether the write succeeded.
+    // Write badge and reply_to to out in ospace; out == 0 skips metadata.
+    // KOS_REPLY_NONE marks a plain send. Return whether the write succeeded.
     // Do not assert on failure: fault reporting uses this path and a panic would
     // re-enter console output. It would also add console stack use to syscall paths.
     [[nodiscard]] bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge,
-                                       uint32_t reply_cap);
+                                       kos_reply_t reply_to);
 
     // --- A create's out word ----------------------------------------------------
     // Checked BEFORE the object is created: a create that cannot deliver its handle leaves
@@ -193,11 +193,11 @@ namespace kickos
     // The deadline bounds BOTH call phases: the send-side park and the reply-side park.
     int32_t endpoint_call(uint32_t cap, uintptr_t buf, size_t send_len, size_t recv_cap,
                           uint64_t deadline);
-    int endpoint_reply(uint32_t reply_cap, uintptr_t buf, size_t len);
+    int endpoint_reply(kos_reply_t reply_to, uintptr_t buf, size_t len);
     // KOS_SYS_REPLY_RECV. `lens` is kos_call_lens_pack(reply_len, recv_cap) and `opts` names a
     // kos_reply_recv_opts the kernel reads and writes back; the dispatch answers a null one with
     // endpoint_reply, so it never arrives here.
-    int32_t endpoint_reply_recv(uint32_t reply_cap, uintptr_t buf, uintptr_t lens,
+    int32_t endpoint_reply_recv(kos_reply_t reply_to, uintptr_t buf, uintptr_t lens,
                                 uintptr_t opts);
 
     constexpr size_t ipc_len_min(size_t a, size_t b)
@@ -225,7 +225,7 @@ namespace kickos
         t->ipc.buf = buf;
         t->ipc.len = recv_cap;
         t->ipc.badge_out = 0;
-        t->call_rx_cap = recv_cap;
+        t->call_rx_cap = static_cast<uint16_t>(recv_cap);
         t->call_state = CALL_REPLY_WAIT;
     }
 

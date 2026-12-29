@@ -107,14 +107,14 @@ int main(void)
     }
     char msg[KOS_EP_MSG_MAX];
     struct kos_reply_recv_opts opts;
-    kos_cap_t reply = KOS_CAP_NONE;
+    kos_reply_t reply = KOS_REPLY_NONE;
     size_t answer = 0;
     while (true)
     {
         kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
         int32_t const n =
             kos_reply_recv(reply, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
-        reply = KOS_CAP_NONE;
+        reply = KOS_REPLY_NONE;
         answer = 0;
         if (n == -KOS_ECANCELED)
         {
@@ -126,8 +126,8 @@ int main(void)
             say_error(REFUSED, sizeof(REFUSED) - 1u, n);
             return 1;
         }
-        reply = opts.info.reply_cap;
-        if (reply != KOS_CAP_NONE)
+        reply = opts.info.reply_to;
+        if (reply != KOS_REPLY_NONE)
         {
             // A refused forward is answered empty, which its caller reads as no answer.
             int32_t const got = kos_call(KOS_CAP_STDOUT, msg, (size_t)n, sizeof(msg), KOS_NEVER);

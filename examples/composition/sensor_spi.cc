@@ -72,13 +72,13 @@ int main(int, char**)
 
     uint32_t counter = 0;
     struct kos_reply_recv_opts opts;
-    kos_cap_t reply = KOS_CAP_NONE;
+    kos_reply_t reply = KOS_REPLY_NONE;
     struct sample s = {};
     while (true)
     {
         kos_reply_recv_opts_init(&opts, served, 0u, KOS_NEVER);
         int32_t const n = kos_reply_recv(reply, &s, kos_call_lens_pack(sizeof(s), 0u), &opts);
-        reply = KOS_CAP_NONE;
+        reply = KOS_REPLY_NONE;
         if (kos::serve_transaction_failed(n))
         {
             continue;
@@ -87,19 +87,15 @@ int main(int, char**)
         {
             return 0;
         }
-        reply = opts.info.reply_cap;
+        reply = opts.info.reply_to;
 
         bool ok = false;
         s.value = measure(&dev, counter++, &ok);
+        s.error = -KOS_EIO;
         if (ok)
         {
+            s.error = 0;
             history_append(hist, s.value);
-        }
-        else
-        {
-            // Say nothing about why: the consumer judges the reading, not this task.
-            kos_handle_close(reply);
-            reply = KOS_CAP_NONE;
         }
     }
 }

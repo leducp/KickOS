@@ -181,7 +181,7 @@ foreach(_row IN LISTS _selftest_cases)
     list(GET _row 1 _selftest_case)
   endif()
 endforeach()
-# reply_abandoned_cap creates two endpoints of main's own beside each one main holds: every
+# task_exit_member_exit creates two endpoints of main's own beside each one main holds: every
 # crossing the partition names and, under a console driver, the console's.
 set(_selftest_main_endpoints ${KICKOS_AMP_PORT_COUNT})
 if(_selftest_consoles)
@@ -746,7 +746,7 @@ foreach(_img IN LISTS _selftest_images)
   list(GET _img_budgets 3 _img_cap_width)
   if(_img_endpoints LESS _selftest_endpoint_peak)
     message(FATAL_ERROR
-      "selftest: main holds up to ${_selftest_main_endpoints} endpoint(s) and reply_abandoned_cap "
+      "selftest: main holds up to ${_selftest_main_endpoints} endpoint(s) and task_exit_member_exit "
       "creates 2 more, past the endpoints budget ${_img_endpoints} ${_img_composition} states")
   endif()
   set_target_properties(${_img} PROPERTIES KICKOS_SELFTEST_ENDPOINTS ${_img_endpoints}

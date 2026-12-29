@@ -27,25 +27,25 @@ namespace
         } msg;
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, KOS_SPAWN_DELEGATED_CAP0, 0u, KOS_NEVER);
-        kos_cap_t reply_cap = KOS_CAP_NONE;
+        kos_reply_t reply_to = KOS_REPLY_NONE;
         size_t reply_len = 0;
         int32_t total = 0;
         while (true)
         {
             // Seated: a zeroed one is stdout's reserved index rather than the empty capability.
-            opts.info.reply_cap = KOS_CAP_NONE;
+            opts.info.reply_to = KOS_REPLY_NONE;
             opts.info.badge = KOS_BADGE_NONE;
-            int32_t const n = kos_reply_recv(reply_cap, msg.bytes,
+            int32_t const n = kos_reply_recv(reply_to, msg.bytes,
                                              kos_call_lens_pack(reply_len, sizeof(msg)), &opts);
-            reply_cap = KOS_CAP_NONE;
+            reply_to = KOS_REPLY_NONE;
             reply_len = 0;
             if (n < 0)
             {
                 break;
             }
-            if (opts.info.reply_cap != KOS_CAP_NONE)
+            if (opts.info.reply_to != KOS_REPLY_NONE)
             {
-                reply_cap = opts.info.reply_cap;
+                reply_to = opts.info.reply_to;
                 // The count answers the endpoint's creator alone, whose copy is unbadged.
                 if (n == 1 and msg.bytes[0] == 'Q' and opts.info.badge == KOS_BADGE_NONE)
                 {

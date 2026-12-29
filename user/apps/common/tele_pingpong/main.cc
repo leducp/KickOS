@@ -56,7 +56,7 @@ namespace
         kos_reply_recv_opts_init(&opts, KOS_SPAWN_DELEGATED_CAP0, 0, KOS_NEVER);
         while (true)
         {
-            (void)kos_reply_recv(opts.info.reply_cap, &word,
+            (void)kos_reply_recv(opts.info.reply_to, &word,
                                  kos_call_lens_pack(sizeof(word), sizeof(word)), &opts);
         }
     }

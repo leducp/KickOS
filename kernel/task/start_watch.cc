@@ -211,7 +211,7 @@ namespace kickos
             uint32_t const index = *out_cap & KCAP_INDEX_MASK;
             e = cap_slot(c->caps, index);
             cap_badge_seat(e, bit + 1u);
-            cap_watch_decl_seat(e, static_cast<uint8_t>(decl));
+            e->watch_decl = static_cast<uint8_t>(decl);
             self = link_of(slot, index);
         }
         push(decl, e, self);
@@ -225,7 +225,7 @@ namespace kickos
 
     void start_watch_close(CapEntry& e, Held held)
     {
-        size_t const decl = cap_watch_decl(e);
+        size_t const decl = e.watch_decl;
         bool const lent = armed(e);
         unlink(decl, &e);
         if (not lent)

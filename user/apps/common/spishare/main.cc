@@ -21,13 +21,13 @@ int main(int, char**)
         struct spishare::Report r = {};
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
-        long const n = kos_reply_recv(KOS_CAP_NONE, &r, kos_call_lens_pack(0u, sizeof(r)), &opts);
+        long const n = kos_reply_recv(KOS_REPLY_NONE, &r, kos_call_lens_pack(0u, sizeof(r)), &opts);
         if (n != static_cast<long>(sizeof(r)))
         {
             ok = false;
             break;
         }
-        (void)kos_reply(opts.info.reply_cap, &r, 0u);
+        (void)kos_reply(opts.info.reply_to, &r, 0u);
         reports++;
         ok = ok and r.rc == 0 and r.bad == 0u and r.good != 0u;
         char m[96];

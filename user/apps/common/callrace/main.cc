@@ -61,14 +61,14 @@ namespace
         struct kos_reply_recv_opts opts = {};
         opts.ep = child_cap(0);
         opts.until = KOS_NEVER;
-        kos_cap_t reply_cap = KOS_CAP_NONE;
+        kos_reply_t reply_to = KOS_REPLY_NONE;
         while (true)
         {
-            opts.info.reply_cap = KOS_CAP_NONE;
-            int const n = kos_reply_recv(reply_cap, buf,
+            opts.info.reply_to = KOS_REPLY_NONE;
+            int const n = kos_reply_recv(reply_to, buf,
                                          kos_call_lens_pack(sizeof(buf), sizeof(buf)), &opts);
-            reply_cap = KOS_CAP_NONE;
-            if (n < 0 or opts.info.reply_cap == KOS_CAP_NONE)
+            reply_to = KOS_REPLY_NONE;
+            if (n < 0 or opts.info.reply_to == KOS_REPLY_NONE)
             {
                 break; // main's reply-less stop
             }
@@ -81,7 +81,7 @@ namespace
                 kos::print(msg);
             }
             buf[0] = buf[0] + 1u;
-            reply_cap = opts.info.reply_cap;
+            reply_to = opts.info.reply_to;
         }
     }
 

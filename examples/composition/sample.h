@@ -13,6 +13,7 @@
 struct sample
 {
     uint32_t value;
+    int32_t error; // 0, or the negative KOS_E* that kept the sensor from a reading
 };
 
 // /shm/history: the sensor's last readings, which the health checker reads after a death to

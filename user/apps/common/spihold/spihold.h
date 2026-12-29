@@ -111,13 +111,13 @@ namespace spihold
     }
 
     // Takes one message, a send or a call, whose capability goes in `reply`.
-    inline int32_t take(char const* path, uint32_t* order, kos_cap_t* reply)
+    inline int32_t take(char const* path, uint32_t* order, kos_reply_t* reply)
     {
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, kos_grant_endpoint(path), 0u, KOS_NEVER);
         int32_t const n =
-            kos_reply_recv(KOS_CAP_NONE, order, kos_call_lens_pack(0u, sizeof(*order)), &opts);
-        *reply = opts.info.reply_cap;
+            kos_reply_recv(KOS_REPLY_NONE, order, kos_call_lens_pack(0u, sizeof(*order)), &opts);
+        *reply = opts.info.reply_to;
         return n;
     }
 }

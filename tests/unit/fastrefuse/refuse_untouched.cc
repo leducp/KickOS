@@ -70,11 +70,7 @@ namespace kickos
             constexpr int FX_RECEIVER = 1;
             constexpr int FX_PEER = 2;
 
-            constexpr uint32_t REPLY_MAX = KICKOS_CAP_REPLY_MAX;
-            // Wide enough that cap_can_take_reply is satisfied by slack rather than by luck.
-            constexpr uint32_t TABLE_WIDTH = KICKOS_CAP_FIRST_DYNAMIC + REPLY_MAX + 2;
-            // Exactly one dynamic slot, so one mint empties the free list.
-            constexpr uint32_t TABLE_NARROW = KICKOS_CAP_FIRST_DYNAMIC + 1;
+            constexpr uint32_t TABLE_WIDTH = KICKOS_CAP_FIRST_DYNAMIC + 3;
             static_assert(TABLE_WIDTH <= KICKOS_SEAM_ROOT_WIDTH,
                           "the arms below ask the slab for a table wider than the codec's "
                           "ceiling, which cap_slab_attach asserts on");
@@ -285,12 +281,12 @@ namespace kickos
         TEST_F(FastRefuse, take_completes)
         {
             Stage s = stage();
-            uint16_t const seq = s.c->call_seq;
+            kos_reply_t const last = s.c->call_id;
 
             struct arch_context* const ctx = kickos_ipc_fastpath(g_scratch.args);
 
             ASSERT_NE(ctx, nullptr) << "the staging every arm below shares must COMPLETE";
-            EXPECT_EQ(s.c->call_seq, static_cast<uint16_t>(seq + 1u)) << "and open one call epoch";
+            EXPECT_EQ(s.c->call_id, last + REPLY_CALL_STEP) << "and count one call";
             EXPECT_EQ(ctx, &s.w->ctx) << "the context handed back is the receiver's";
             EXPECT_EQ(s.c->call_state, CALL_REPLY_WAIT) << "the caller parks on the reply";
             EXPECT_EQ(s.c->call_frame_parked, 1u)
@@ -300,8 +296,8 @@ namespace kickos
             EXPECT_EQ(s.w->wait_result, static_cast<intptr_t>(SEND_BYTES))
                 << "the receiver is told how many bytes arrived";
             EXPECT_EQ(g_scratch.recv_buf[0], 0xA0A00003u) << "the request landed";
-            EXPECT_NE(g_scratch.info.reply_cap, KCAP_INVALID)
-                << "and the receiver holds a reply capability";
+            EXPECT_EQ(g_scratch.info.reply_to, s.c->call_id)
+                << "and the receiver is told the call's address";
             EXPECT_EQ(wq_peek_highest(s.ep->recv_waiters), s.peer)
                 << "the peer is still parked, and is now the highest";
         }
@@ -447,35 +443,6 @@ namespace kickos
             }
             g_switches = 0;
             trace_reset();
-
-            expect_refused(s);
-        }
-
-        // The RECEIVER's table, and its reply bound, are what refuse: no side effect has
-        // happened yet when the probe answers no.
-        TEST_F(FastRefuse, a_receiver_whose_table_is_full)
-        {
-            Stage s = stage(TABLE_NARROW);
-            uint32_t spent = KCAP_INVALID;
-            ASSERT_EQ(cap_install_reply(s.w, s.c, &spent), 0)
-                << "fixture: the one dynamic slot is taken by hand";
-            ASSERT_FALSE(cap_can_take_reply(s.w)) << "fixture: the table is full";
-
-            expect_refused(s);
-        }
-
-        TEST_F(FastRefuse, a_receiver_at_its_reply_bound)
-        {
-            Stage s = stage();
-            for (uint32_t i = 0; i < REPLY_MAX; i++)
-            {
-                uint32_t spent = KCAP_INVALID;
-                ASSERT_EQ(cap_install_reply(s.w, s.c, &spent), 0)
-                    << "fixture: filling to the bound is not itself a refusal";
-            }
-            ASSERT_NE(s.w->cap_free_head, KCAP_FREE_NONE)
-                << "fixture: slots are still free, so the BOUND is the only clause left";
-            ASSERT_FALSE(cap_can_take_reply(s.w));
 
             expect_refused(s);
         }

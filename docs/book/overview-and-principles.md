@@ -207,7 +207,7 @@ boot.
 - capability-based authority, through a per-thread table of typed,
   rights-bearing capabilities named by handles
 - drivers, file systems and network stacks as unprivileged servers reached by IPC
-- synchronous endpoints with a one-shot reply capability
+- synchronous endpoints whose calls carry a reply address
 - services wired at start by a root task that hands each thread the capabilities
   it needs
 

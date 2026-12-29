@@ -454,7 +454,7 @@ on each other forever.
 
 **What the lock protects.** Every shared kernel transaction: resolving a capability, an endpoint
 rendezvous, the wait queues, the timer delta list, thread state changes, object pools. A whole
-CALL (resolve, copy, mint a reply capability, park the caller, wake the server) is one span under
+CALL (resolve, copy, tell the reply address, park the caller, wake the server) is one span under
 one lock. Functions that need it take a `Held` token, which only an `IrqLock` can produce, so a
 call made without the lock does not compile. The per-core ready queues are edited under the lock
 too, but their real rule is ownership: only a queue's own core edits it (Stop 9).
@@ -1109,14 +1109,13 @@ usual and then branches:
 `far_rendezvous` builds the reply tag and publishes, or parks for a lane slot:
 
 ```cpp
-            uint16_t const seq = static_cast<uint16_t>(c->call_seq + 1u);
-            uint32_t route = amp::reply_seq(seq);
+            kos_reply_t const call_id = c->call_id + REPLY_CALL_STEP;
+            amp::ReplyTag tag = amp::reply_tag(call_id);
             if (send)
             {
-                route = route | amp::REPLY_SEND;
+                tag.seq = tag.seq | amp::REPLY_SEND;
                 recv_cap = len;
             }
-            amp::ReplyTag const tag = {kernel().threads.handle_for(idx), route};
             int32_t const sent =
                 far_send_or_park(c, e, buf, len, tag, badge, limit, ask, out_epoch, held);
             if (sent == PARKED)
@@ -1127,11 +1126,11 @@ usual and then branches:
             }
 ```
 
-Once the message is published, it commits the sequence, seats the reply and parks for it with
+Once the message is published, it commits the call id, seats the reply and parks for it with
 `WAIT_EP_FAR_REPLY`.
 
-The message goes onto the call ring with a **reply tag**: the caller's thread handle and a call
-sequence number, which is how the reply finds its way back. No capability crosses between
+The message goes onto the call ring with a **reply tag**: the number a local server would hold as
+its reply address, the caller's slot and its count of calls, which is how the reply finds its way back. No capability crosses between
 kernels, only names. And no priority crosses either: two kernels' priority scales are not
 comparable, so there is no priority inheritance across nodes.
 

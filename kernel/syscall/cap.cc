@@ -36,7 +36,6 @@ namespace kickos
             NO_OBJECT, // a kind this build has no object of
             POOL,      // the slot of the row's pool
             DOMAIN,    // the domain slot, whose space an address-space capability names
-            THREAD,    // the parked caller's thread slot, or a far caller's reply record
             PINNED     // the entry's own reference keeps its object: live while it exists
         };
 
@@ -56,7 +55,6 @@ namespace kickos
             {CapType::CAP_EMPTY, CapGen::NONE, NO_BUDGET, nullptr},
             {CapType::CAP_ENDPOINT, CapGen::POOL, BudgetKind::ENDPOINTS,
              &kickos_kernel_pools.endpoints.arrays},
-            {CapType::CAP_REPLY, CapGen::THREAD, NO_BUDGET, nullptr},
             {CapType::CAP_IRQ, CapGen::POOL, BudgetKind::IRQ_BINDINGS,
              &kickos_kernel_pools.irq_bindings.arrays},
 #if KICKOS_HAVE_ASPACE
@@ -249,10 +247,6 @@ namespace kickos
                 KICKOS_ASSERT(ep->server == nullptr);
                 k.endpoints.free(obj_handle);
                 return;
-            }
-            case CapType::CAP_REPLY:
-            {
-                return; // names a thread by generational handle: holds no pool refcount
             }
             case CapType::CAP_IRQ:
             {
@@ -473,60 +467,6 @@ namespace kickos
             case CapType::CAP_WATCH:
             {
                 start_watch_close(e, held);
-                return;
-            }
-            case CapType::CAP_REPLY:
-            {
-                // Run the SAME full stale-resolve as kos_reply before waking. Fires on
-                // both voluntary close of a reply cap AND server-death teardown. If the
-                // caller is still parked, EPIPE it; the one-shot consume (empty + gen bump)
-                // happens at the shared close/teardown site after this returns. A dying
-                // closer skips its recompute: it has only the rest of its own sweep left.
-#if KICKOS_AMP_NODE
-                // A caller in ANOTHER kernel, answered the empty reply here or never: the wire
-                // carries no errno, so a service that died and a service that answered nothing
-                // both reach that caller the same way. Where the reply ring refuses the
-                // publication the obligation is left pending on this node's own bound.
-                if (ThreadPool::far_reply_is(cap_reply_handle(e)))
-                {
-                    // A record that died and seated again since the install is a stranger's.
-                    if (cap_obj(e) == e.obj)
-                    {
-                        amp::inbound_reply(ThreadPool::far_reply_record(cap_reply_handle(e)),
-                                           nullptr, 0u);
-                    }
-                    if (not teardown)
-                    {
-                        sched::set_prio(closer, thread_effective_prio(closer), held);
-                    }
-                    return;
-                }
-#endif
-                Thread* caller = cap_reply_caller(e);
-                // The unlink DECIDES, and so must precede every other write: a stale reply
-                // cap can resolve to a caller parked on a DIFFERENT server, and this arm
-                // owns nothing of that thread (not its call_state, not its wait_result, and
-                // least of all its `link`, which is that server's list).
-                if (caller != nullptr and not reply_donor_unpark(closer, caller))
-                {
-                    caller = nullptr;
-                }
-                if (caller != nullptr)
-                {
-                    caller->call_state = CALL_NONE; // stop the funnel counting this donor
-                    caller->wait_result = -KOS_EPIPE;
-                }
-                // Deflate BEFORE waking: the wake's reschedule must run against our
-                // reverted priority, else the woken high-prio caller cannot preempt the
-                // still-boosted closer. Mirrors endpoint_reply's deflate-then-wake order.
-                if (not teardown)
-                {
-                    sched::set_prio(closer, thread_effective_prio(closer), held);
-                }
-                if (caller != nullptr)
-                {
-                    sched::wake(caller, held);
-                }
                 return;
             }
             default:
@@ -1126,26 +1066,6 @@ namespace kickos
         return &e;
     }
 
-    namespace
-    {
-        uint32_t thread_generation(uint32_t handle)
-        {
-#if KICKOS_AMP_NODE
-            if (ThreadPool::far_reply_is(handle))
-            {
-                return amp::inbound_generation(ThreadPool::far_reply_record(handle));
-            }
-#endif
-            ThreadPool const& tp = kernel().threads;
-            uint32_t const at = handle & ((1u << ThreadPool::INDEX_BITS) - 1u);
-            if (at >= static_cast<uint32_t>(tp.next))
-            {
-                return 0;
-            }
-            return tp.wide_gen(static_cast<int>(at));
-        }
-    }
-
     [[gnu::hot]]
     uint32_t cap_obj_generation(CapType type, int obj_handle)
     {
@@ -1184,10 +1104,6 @@ namespace kickos
             }
 #endif
             return 0;
-        }
-        case CapGen::THREAD:
-        {
-            return thread_generation(raw);
         }
         }
         return 0;
@@ -1359,7 +1275,7 @@ namespace kickos
         }
     }
 
-    bool cap_slab_attach(CapEntry** dir, uint32_t width, uint16_t* free_head, uint16_t* out_width)
+    bool cap_slab_attach(CapEntry** dir, uint32_t width, uint16_t* free_head, uint8_t* out_width)
     {
         *free_head = KCAP_FREE_NONE;
         *out_width = 0;
@@ -1380,11 +1296,11 @@ namespace kickos
         // tail could hand out is one cap_install would refuse.
         uint32_t const capacity = width;
         *free_head = cap_run_free_build(dir, capacity);
-        *out_width = static_cast<uint16_t>(capacity);
+        *out_width = static_cast<uint8_t>(capacity);
         return true;
     }
 
-    void cap_slab_detach(CapEntry** dir, uint16_t* free_head, uint16_t* out_width)
+    void cap_slab_detach(CapEntry** dir, uint16_t* free_head, uint8_t* out_width)
     {
         // A TCB no create has seated names no directory, and holds no run.
         if (dir != nullptr)
@@ -1421,10 +1337,9 @@ namespace kickos
         e.obj_gen = cap_obj_generation(type, obj_handle);
         e.type = static_cast<uint8_t>(type);
         e.rights = rights;
-        // A released entry keeps the badge and the sequence its last occupant left, so both
-        // are SEATED here and never inherited: an unbadged install has to say so.
+        // A released entry keeps the badge its last occupant left, so it is SEATED here and never
+        // inherited: an unbadged install has to say so.
         cap_badge_seat(&e, badge);
-        cap_reply_seq_seat(&e, 0u);
         if (type == CapType::CAP_IRQ)
         {
             c->cap_irq_live++;
@@ -1435,8 +1350,6 @@ namespace kickos
     int cap_install(Thread* c, int obj_handle, CapType type, uint8_t rights, uint32_t* out_cap)
     {
         *out_cap = KCAP_INVALID;
-        // TAKES NO CHUNK. A full run refuses here, and that refusal is the containment
-        // boundary a client's reply mint runs into on a server's table (cap.h).
         uint32_t const index = cap_run_peek_free(c->cap_free_head);
         if (index == KCAP_NO_SLOT)
         {
@@ -1468,43 +1381,8 @@ namespace kickos
     }
 
     [[gnu::hot]]
-    int cap_install_reply(Thread* c, Thread* caller, uint32_t* out_cap)
-    {
-        *out_cap = KCAP_INVALID;
-        int const idx = kernel().threads.index_of(caller);
-        // Every thread that can issue a syscall holds a slot: idle is the one TCB outside the
-        // pool, and kmain creates it with no directory, so its capacity is 0 and every
-        // cap_lookup fails -KOS_EBADF ahead of any mint or park. Give idle a run and this
-        // assert becomes reachable.
-        KICKOS_ASSERT(idx >= 0);
-        if (cap_reply_live(c) >= KICKOS_CAP_REPLY_MAX)
-        {
-            return -KOS_EMFILE; // at c's reply bound: the same shape as a full table
-        }
-        uint32_t const index = cap_run_peek_free(c->cap_free_head);
-        if (index == KCAP_NO_SLOT)
-        {
-            return -KOS_EMFILE;
-        }
-        // CapEntry::obj stores the full handle width; thread.h checks the sizes.
-        CapEntry* const e =
-            cap_install_at(c, static_cast<int>(index),
-                           static_cast<int>(kernel().threads.handle_for(idx)),
-                           CapType::CAP_REPLY, 0, KCAP_BADGE_NONE);
-        cap_reply_seq_seat(e, static_cast<uint8_t>(caller->call_seq & 0xFF));
-        *out_cap = (static_cast<uint32_t>(e->gen) << KCAP_INDEX_BITS) | index;
-        c->cap_reply_live++;
-        return 0;
-    }
-
-    [[gnu::hot]]
     void cap_slot_vacate(Thread* c, uint32_t index, CapEntry* e)
     {
-        if (e->type == static_cast<uint8_t>(CapType::CAP_REPLY))
-        {
-            KICKOS_ASSERT(c->cap_reply_live > 0);
-            c->cap_reply_live--;
-        }
         if (e->type == static_cast<uint8_t>(CapType::CAP_IRQ))
         {
             KICKOS_DEBUG_ASSERT(c->cap_irq_live > 0);
@@ -1514,145 +1392,6 @@ namespace kickos
         e->type = static_cast<uint8_t>(CapType::CAP_EMPTY);
         e->rights = 0;
         cap_run_free_release(c->caps, index, e, &c->cap_free_head);
-    }
-
-    bool cap_uninstall_reply(Thread* c, uint32_t cap, Thread* caller)
-    {
-        CapEntry* const e = cap_lookup(c, cap);
-        if (e == nullptr or e->type != static_cast<uint8_t>(CapType::CAP_REPLY))
-        {
-            return false;
-        }
-        // The stored HANDLE and not cap_reply_caller, whose guard also requires the caller to
-        // be BLOCKED in CALL_REPLY_WAIT: neither call site has seated that state yet when it
-        // retracts, so resolving through it would refuse every legitimate undo. The handle
-        // carries the thread's generation, which is the whole of the identity question here.
-        int const idx = kernel().threads.index_of(caller);
-        if (idx < 0)
-        {
-            return false;
-        }
-        if (cap_reply_handle(*e) != static_cast<uint32_t>(kernel().threads.handle_for(idx)))
-        {
-            return false; // not the reply this caller's mint seated
-        }
-        // After the read above. CAP_REPLY holds no object reference, so nothing is dropped.
-        cap_slot_vacate(c, cap & KCAP_INDEX_MASK, e);
-        return true;
-    }
-
-#if KICKOS_AMP_NODE
-    // The same one-shot capability for a caller in ANOTHER kernel, whose handle names a reply
-    // RECORD in the pool's reserved band rather than a thread. No sequence is seated: the
-    // record holds the far caller's token, and the capability's own generation is what refuses
-    // a stale handle.
-    int cap_install_far_reply(Thread* c, uint32_t record, uint32_t* out_cap)
-    {
-        *out_cap = KCAP_INVALID;
-        if (cap_reply_live(c) >= KICKOS_CAP_REPLY_MAX)
-        {
-            return -KOS_EMFILE;
-        }
-        uint32_t const index = cap_run_peek_free(c->cap_free_head);
-        if (index == KCAP_NO_SLOT)
-        {
-            return -KOS_EMFILE;
-        }
-        CapEntry const* const e =
-            cap_install_at(c, static_cast<int>(index),
-                           static_cast<int>(ThreadPool::far_reply_handle(record)),
-                           CapType::CAP_REPLY, 0, KCAP_BADGE_NONE);
-        *out_cap = (static_cast<uint32_t>(e->gen) << KCAP_INDEX_BITS) | index;
-        c->cap_reply_live++;
-        return 0;
-    }
-
-    bool cap_uninstall_far_reply(Thread* c, uint32_t cap, uint32_t record)
-    {
-        CapEntry* const e = cap_lookup(c, cap);
-        if (e == nullptr or e->type != static_cast<uint8_t>(CapType::CAP_REPLY))
-        {
-            return false;
-        }
-        uint32_t const handle = cap_reply_handle(*e);
-        if (not ThreadPool::far_reply_is(handle) or ThreadPool::far_reply_record(handle) != record)
-        {
-            return false;
-        }
-        // After the read above. CAP_REPLY holds no object reference, so nothing is dropped.
-        cap_slot_vacate(c, cap & KCAP_INDEX_MASK, e);
-        return true;
-    }
-#endif
-
-    uint32_t cap_reply_live(Thread const* c)
-    {
-        return c->cap_reply_live;
-    }
-
-    [[gnu::hot]]
-    bool cap_can_take_reply(Thread* c)
-    {
-        if (c->cap_free_head == KCAP_FREE_NONE)
-        {
-            return false;
-        }
-        return cap_reply_live(c) < KICKOS_CAP_REPLY_MAX;
-    }
-
-    namespace
-    {
-        // `t` while it still waits for the reply to the call `seq` counts, else nullptr.
-        [[gnu::hot]]
-        Thread* reply_awaiting(Thread* t, uint32_t seq, uint32_t seq_mask)
-        {
-            if (t->state != ThreadState::BLOCKED or t->call_state != CALL_REPLY_WAIT)
-            {
-                return nullptr; // not parked in a call anymore (replied / aborted)
-            }
-            // The WIDTH IS THE ARM'S, so the narrow local entry and the whole-field far tag run
-            // this one clause: an arm comparing more bits than its storage carries would refuse
-            // every live call.
-            if (((static_cast<uint32_t>(t->call_seq) ^ seq) & seq_mask) != 0u)
-            {
-                return nullptr; // a newer call rolled the seq (late-reply ABA guard)
-            }
-            return t;
-        }
-    }
-
-    Thread* cap_reply_thread(uint32_t handle, uint32_t seq, uint32_t seq_mask)
-    {
-        uint32_t const index = handle & ((1u << ThreadPool::INDEX_BITS) - 1u);
-        // The FULL high bits, not truncated to the generation's storage width: a handle
-        // carrying anything above the field must fail to resolve rather than alias a live
-        // slot.
-        uint32_t const gen = handle >> ThreadPool::INDEX_BITS;
-        ThreadPool& tp = kernel().threads;
-        if (index >= static_cast<uint32_t>(tp.next))
-        {
-            return nullptr;
-        }
-        if (static_cast<uint32_t>(tp.gen()[index]) != gen)
-        {
-            return nullptr; // slot reclaimed under the cap: stale
-        }
-        return reply_awaiting(&tp.slots()[index], seq, seq_mask);
-    }
-
-    [[gnu::hot]]
-    Thread* cap_reply_caller(CapEntry const& e)
-    {
-        // The thread slot's whole generation: the handle and the 8-bit sequence both come
-        // round on a slot reused often enough.
-        uint32_t const index = handle_index(cap_reply_handle(e));
-        ThreadPool& tp = kernel().threads;
-        if (index >= static_cast<uint32_t>(tp.next)
-            or tp.wide_gen(static_cast<int>(index)) != e.obj_gen)
-        {
-            return nullptr;
-        }
-        return reply_awaiting(&tp.slots()[index], cap_reply_seq(e), KCAP_REPLY_SEQ_MASK);
     }
 
     int handle_close(Thread* c, uint32_t cap_handle, Held held)
@@ -1692,6 +1431,31 @@ namespace kickos
             CapEntry const detached = e;
             cap_slot_vacate(c, i, &e);
             obj_ref_drop(detached, /*teardown=*/true, held);
+        }
+
+        // Answers one of the callers dying server `c` still owes a reply: -KOS_EPIPE, or to one in
+        // ANOTHER kernel the empty reply, the wire carrying no errno. False where none is left. `c`
+        // takes no recompute, having only the rest of its own sweep left.
+        bool reply_orphan_one(Thread* c, Held held)
+        {
+            Thread* const caller = thread_of(c->reply_waiters.head);
+            if (caller != nullptr)
+            {
+                reply_donor_unpark(caller);
+                caller->call_state = CALL_NONE;
+                caller->wait_result = -KOS_EPIPE;
+                sched::wake(caller, held);
+                return true;
+            }
+#if KICKOS_AMP_NODE
+            uint32_t const record = amp::inbound_owed_by(reply_who(c->call_id));
+            if (record != amp::FAR_RECORD_NONE)
+            {
+                amp::inbound_reply(record, nullptr, 0u);
+                return true;
+            }
+#endif
+            return false;
         }
     }
 
@@ -1798,22 +1562,34 @@ namespace kickos
                 teardown_entry(c, i, lock);
             }
         }
-        IrqLock lock;
-        // Verify complete teardown: no capabilities, reply/IRQ counts, donors, or
-        // served endpoints remain. Full-table checks are debug-only; the others
-        // are constant-time or bounded by a capability chunk.
-#if KICKOS_DEBUG
-        for (uint32_t k = 0; k < cap_end; k++)
+        while (true)
         {
-            KICKOS_DEBUG_ASSERT(cap_slot(c->caps, k)->type
-                                == static_cast<uint8_t>(CapType::CAP_EMPTY));
-        }
+            IrqLock lock;
+            int answered = 0;
+            while (answered < KCAP_TEARDOWN_CHUNK and reply_orphan_one(c, lock))
+            {
+                answered++;
+            }
+            if (answered == KCAP_TEARDOWN_CHUNK)
+            {
+                continue;
+            }
+            // Verify complete teardown: no capabilities, IRQ count, donors, or
+            // served endpoints remain. Full-table checks are debug-only; the others
+            // are constant-time or bounded by a capability chunk.
+#if KICKOS_DEBUG
+            for (uint32_t k = 0; k < cap_end; k++)
+            {
+                KICKOS_DEBUG_ASSERT(cap_slot(c->caps, k)->type
+                                    == static_cast<uint8_t>(CapType::CAP_EMPTY));
+            }
 #endif
-        KICKOS_ASSERT(cap_reply_live(c) == 0);
-        KICKOS_ASSERT(c->cap_irq_live == 0);
-        KICKOS_ASSERT(c->reply_waiters.empty());
-        KICKOS_ASSERT(c->served_head == EP_SERVED_NONE);
-        cap_state().teardown_depth--;
+            KICKOS_ASSERT(c->cap_irq_live == 0);
+            KICKOS_ASSERT(c->reply_waiters.empty());
+            KICKOS_ASSERT(c->served_head == EP_SERVED_NONE);
+            cap_state().teardown_depth--;
+            return;
+        }
     }
 
     namespace

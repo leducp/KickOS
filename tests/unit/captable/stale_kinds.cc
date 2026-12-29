@@ -37,11 +37,10 @@ namespace kickos
     {
         namespace
         {
-            static_assert(static_cast<int>(CapType::CAP_KIND_MAX) == 8,
+            static_assert(static_cast<int>(CapType::CAP_KIND_MAX) == 7,
                           "a new capability kind needs its stale-entry case here");
 
             constexpr uint32_t WRAP = 1u << 16;
-            uint8_t g_reply_buf[16];
 
             // Every other free slot of `pool` taken, the slot `handle` names freed, then taken and
             // freed until its generation has come round to the handle's 16 bits. The slot is left
@@ -132,16 +131,6 @@ namespace kickos
                     EXPECT_EQ(refs, before) << "closing the kept capability dropped a reference of the new occupant";
                     IrqLock lock;
                     EXPECT_EQ(cap_lookup(main_, cap), nullptr);
-                }
-
-                // `t` parked in a call, as endpoint_call leaves its caller once a receiver took it.
-                static void park_in_call(Thread* t)
-                {
-                    t->ipc.buf = reinterpret_cast<uintptr_t>(g_reply_buf);
-                    t->call_rx_cap = sizeof(g_reply_buf);
-                    t->call_state = CALL_REPLY_WAIT;
-                    t->wait_kind = WAIT_EP_REPLY;
-                    t->wait_result = WAIT_RESULT_POISON;
                 }
             };
         }
@@ -287,40 +276,6 @@ namespace kickos
             uint16_t const holds = d->refcount;
             EXPECT_EQ(close(main_, cap), 0);
             EXPECT_EQ(d->refcount, holds);
-        }
-
-        TEST_F(StaleKind, a_reply)
-        {
-            Thread* const caller = seat_pool(2, MAIN_PRIO - 1);
-            int const slot = kernel().threads.index_of(caller);
-            uint32_t cap = KCAP_INVALID;
-            {
-                IrqLock lock;
-                seat_blocked(caller);
-                policy_on_remove(caller);
-                park_in_call(caller);
-                ASSERT_EQ(cap_install_reply(main_, caller, &cap), 0);
-            }
-            // The call ends without a reply, and the caller's slot is reclaimed until the handle's
-            // 16 bits come round; its new occupant is parked in a call at the same sequence.
-            for (uint32_t i = 0; i < WRAP; i++)
-            {
-                kernel().threads.gen_step(slot);
-            }
-            {
-                IrqLock lock;
-                park_in_call(caller);
-                CapEntry const* const e = cap_lookup(main_, cap);
-                ASSERT_NE(e, nullptr);
-                ASSERT_EQ(cap_reply_thread(cap_reply_handle(*e), caller->call_seq, KCAP_REPLY_SEQ_MASK),
-                          caller)
-                    << "fixture: the handle and the sequence name the new occupant";
-                EXPECT_FALSE(cap_obj_live(*e));
-                EXPECT_EQ(cap_reply_caller(*e), nullptr) << "the kept reply named the new occupant";
-            }
-            EXPECT_EQ(close(main_, cap), 0);
-            EXPECT_EQ(caller->state, ThreadState::BLOCKED) << "closing the kept reply woke the new occupant";
-            EXPECT_EQ(caller->wait_result, WAIT_RESULT_POISON);
         }
 
         // An INSTANCE watch holds a reference on its notification, so the object outlives every

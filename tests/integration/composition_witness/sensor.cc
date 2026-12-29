@@ -87,19 +87,19 @@ int main(int, char**)
     }
 
     struct kos_reply_recv_opts opts;
-    kos_cap_t reply = KOS_CAP_NONE;
+    kos_reply_t reply = KOS_REPLY_NONE;
     struct sample s = {};
     uint32_t count = 0;
     while (count < READINGS)
     {
         kos_reply_recv_opts_init(&opts, served, 0u, KOS_NEVER);
         int32_t const n = kos_reply_recv(reply, &s, kos_call_lens_pack(sizeof(s), 0u), &opts);
-        reply = KOS_CAP_NONE;
+        reply = KOS_REPLY_NONE;
         if (n < 0)
         {
             continue;
         }
-        reply = opts.info.reply_cap;
+        reply = opts.info.reply_to;
         value++;
         s.value = value;
         history_append(hist, value);

@@ -1752,9 +1752,10 @@ staged by a thread that leaves inside its call, which its exit gives back whole 
 (`presync_exit`); a space's release, which frees every frame its ranges and tables hold
 (`aspace_release`); a receive's pick of the highest parked sender (`wq_pop_highest`), one scan
 linear in the threads parked on the endpoint's send queue; a receive that cannot take a call (no
-info word, or the receiver at its reply-capability bound), which refuses every caller queued
+info word), which refuses every caller queued
 ahead of the plain send it takes in two passes over that queue, linear in the threads parked
-there. A region chip's clear of a
+there; a server's priority recompute at each reply (`thread_effective_prio`), linear in the callers
+it keeps unanswered. A region chip's clear of a
 new arena block (`ram_block_clear`) is no masked span: it runs outside the kernel lock in the
 system call's trampoline, with interrupts open.
 

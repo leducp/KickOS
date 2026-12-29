@@ -537,6 +537,7 @@ namespace kickos
 #if KICKOS_KERNEL_CORES > 1
         uint8_t const reseat_owed = t->reseat_owed;
 #endif
+        kos_reply_t const call_id = t->call_id;
         kmemset(t, 0, sizeof(*t));
 #if KICKOS_KERNEL_CORES > 1
         t->reseat_owed = reseat_owed;
@@ -555,6 +556,7 @@ namespace kickos
         if (pslot >= 0)
         {
             t->lock_id = kernel().threads.lock_id_for(pslot);
+            t->call_id = call_id | static_cast<uint32_t>(pslot + 1);
             kernel().threads.child_link(attr.spawner_tag, pslot);
         }
         // attr.name does not outlive this call: copy, never alias.

@@ -12,7 +12,7 @@ namespace
 {
     constexpr uint8_t PRIO = 4;
 
-    void answer(kos_cap_t reply, int32_t rc)
+    void answer(kos_reply_t reply, int32_t rc)
     {
         struct spihold::Outcome const out = {rc, kos_monotonic_now().ns};
         (void)kos_reply(reply, &out, sizeof(out));
@@ -55,7 +55,7 @@ int main(int, char**)
     while (true)
     {
         uint32_t fate = 0u;
-        kos_cap_t reply = KOS_CAP_NONE;
+        kos_reply_t reply = KOS_REPLY_NONE;
         (void)spihold::take("/svc/victim", &fate, &reply);
         if (fate == spihold::LIVING)
         {

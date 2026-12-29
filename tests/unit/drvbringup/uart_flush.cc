@@ -65,7 +65,7 @@ namespace
 
     // The service thread's script: what each receive delivers, a plain send or a KOS_UART_DRAIN
     // call, and what the device held when the receive after the last message was reached.
-    constexpr kos_cap_t REPLY_CAP = 40;
+    constexpr kos_reply_t REPLY_TO = 40;
     char const* const DRAIN = "drain";
     char const* const DRAIN_ONCE = "drain once";
     char const* const DRAIN_UNKNOWN = "drain with an unknown flag";
@@ -172,9 +172,9 @@ namespace
 
 extern "C"
 {
-    int kos_reply_recv(kos_cap_t reply_cap, void* buf, uintptr_t, struct kos_reply_recv_opts* opts)
+    int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t, struct kos_reply_recv_opts* opts)
     {
-        if (reply_cap == REPLY_CAP)
+        if (reply_to == REPLY_TO)
         {
             struct kos_uart_rsp rsp;
             memcpy(&rsp, buf, sizeof(rsp));
@@ -206,13 +206,13 @@ extern "C"
                 req.flags = KOS_UART_F_NONBLOCK | 0x80u;
             }
             memcpy(buf, &req, sizeof(req));
-            opts->info.reply_cap = REPLY_CAP;
+            opts->info.reply_to = REPLY_TO;
             return static_cast<int>(sizeof(req));
         }
         if (i < g_script_len and g_script[i] == CONFIGURE)
         {
             memcpy(buf, &g_configure, sizeof(g_configure));
-            opts->info.reply_cap = REPLY_CAP;
+            opts->info.reply_to = REPLY_TO;
             return static_cast<int>(sizeof(g_configure));
         }
         if (i < g_script_len)

@@ -445,9 +445,10 @@
   - *applies:* wait queues, timed waits; kernel (all arches)
   - *source:* kernel/sync/sync.cc (wq_block, wq_pop_highest); kernel/sched/sched.cc (wake_no_resched); kernel/time/time.cc (ktime_on_timer); kernel/syscall/syscall_ipc.cc (the timed parks)
 
-- **`abandoned-reply-cap-cannot-reach-a-later-call`** -- A call that timed out can leave a reply capability behind. This capability can never reach a later call of the same caller. A reply through it answers -KOS_ESRCH, and a close of it answers 0. Either one consumes the capability and touches nothing of the caller.
-  - *applies:* IPC call/reply, capability layer; kernel (all arches)
-  - *source:* kernel/syscall/cap.cc (cap_reply_caller); kernel/syscall/syscall_ipc.cc (endpoint_reply); kernel/thread/park.cc (thread_abort_park); selftest (t_reply_abandoned_cap, t_reply_stale_caller)
+- **`abandoned-reply-cannot-reach-a-later-call`** -- A server may keep the reply address of a call for as long as it likes, and use it after that call timed out or its caller died. The address then reaches nobody: not a later call of the same thread, not a thread that took the dead one's place, not a caller that waits for another thread. The reply touches nothing and answers -KOS_ESRCH.
+  - A server does not learn that a caller on another node gave up. Its reply to that one answers 0, and the caller's node drops it.
+  - *applies:* IPC call/reply, local and far; kernel (all arches)
+  - *source:* kernel/include/kickos/reply.h; kernel/syscall/syscall_ipc.cc (reply_caller, endpoint_far_reply_deliver); kernel/thread/thread.cc (thread_create); kernel/amp/ampwindow.cc (inbound_of); tests/unit/fusedwake/reply_address.cc; tests/unit/amphold; selftest (t_reply_abandoned, t_reply_slot_reuse, t_reply_stale_caller)
 
 - **`a-blocked-send-is-a-rendezvous`** -- A blocked send or call is a rendezvous, local or far.
   - It is refused -KOS_ECONNREFUSED only when its endpoint can never be served again: no receiver is left, and no holder of `CAP_WAIT` or HANDOUT is left. Otherwise it parks under its own deadline. When the last such holder goes, every sender parked there is refused.

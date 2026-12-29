@@ -271,13 +271,13 @@ int main(int, char**)
         {
             opts.notify = NOTE_BIT;
         }
-        opts.info.reply_cap = KOS_CAP_NONE;
-        int32_t const length = kos_reply_recv(KOS_CAP_NONE, &g_message, kos_call_lens_pack(0u, sizeof(g_message)), &opts);
+        opts.info.reply_to = KOS_REPLY_NONE;
+        int32_t const length = kos_reply_recv(KOS_REPLY_NONE, &g_message, kos_call_lens_pack(0u, sizeof(g_message)), &opts);
         if (broken == 0)
         {
             serve_line();
         }
-        if (length < 0 or opts.info.reply_cap == KOS_CAP_NONE)
+        if (length < 0 or opts.info.reply_to == KOS_REPLY_NONE)
         {
             continue;
         }
@@ -290,6 +290,6 @@ int main(int, char**)
             g_report.rc = broken;
         }
         g_message.report = g_report;
-        (void)kos_reply(opts.info.reply_cap, &g_message, sizeof(loop::Report));
+        (void)kos_reply(opts.info.reply_to, &g_message, sizeof(loop::Report));
     }
 }

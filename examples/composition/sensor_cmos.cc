@@ -54,13 +54,13 @@ int main(int, char**)
     }
 
     struct kos_reply_recv_opts opts;
-    kos_cap_t reply = KOS_CAP_NONE;
+    kos_reply_t reply = KOS_REPLY_NONE;
     struct sample s = {};
     while (true)
     {
         kos_reply_recv_opts_init(&opts, served, 0u, KOS_NEVER);
         int32_t const n = kos_reply_recv(reply, &s, kos_call_lens_pack(sizeof(s), 0u), &opts);
-        reply = KOS_CAP_NONE;
+        reply = KOS_REPLY_NONE;
         if (kos::serve_transaction_failed(n))
         {
             continue;
@@ -69,7 +69,7 @@ int main(int, char**)
         {
             return 0;
         }
-        reply = opts.info.reply_cap;
+        reply = opts.info.reply_to;
 
         // A read during the clock's once-a-second update can tear, so wait for it to finish.
         uint8_t status = STATUS_A_UPDATING;
@@ -79,15 +79,12 @@ int main(int, char**)
         {
             ok = read_register(rtc_ports, REG_STATUS_A, &status);
         }
+        s.error = -KOS_EIO;
         if (ok and (status & STATUS_A_UPDATING) == 0 and read_register(rtc_ports, REG_SECONDS, &seconds))
         {
+            s.error = 0;
             s.value = seconds;
             history_append(hist, s.value);
-        }
-        else
-        {
-            kos_handle_close(reply);
-            reply = KOS_CAP_NONE;
         }
     }
 }

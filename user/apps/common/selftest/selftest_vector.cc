@@ -432,7 +432,7 @@ namespace selftest
         memset(&v, 0xA5, sizeof(v));
         struct kos_reply_recv_opts o;
         kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        int32_t const n = kos_reply_recv(KOS_CAP_NONE, &v, kos_call_lens_pack(0, sizeof(v)), &o);
+        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, &v, kos_call_lens_pack(0, sizeof(v)), &o);
         TAP_CHECK(n == static_cast<int32_t>(sizeof(v)));
         TAP_CHECK(peer_dead_status(task) == 0);
         TAP_CHECK(vec_clean_ok(v, "another task"));
@@ -447,22 +447,22 @@ namespace selftest
     constexpr uint32_t VEC_ZE = 1u << 2;
 
 #if KICKOS_SELFTEST_PEER
-    // Takes main's call, so a death from here on answers it -KOS_EPIPE. KOS_CAP_NONE when no
+    // Takes main's call, so a death from here on answers it -KOS_EPIPE. KOS_REPLY_NONE when no
     // call came.
-    kos_cap_t vf_take_call()
+    kos_reply_t vf_take_call()
     {
         uint32_t word = 0;
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, KOS_SPAWN_DELEGATED_CAP0, 0, KOS_NEVER);
-        if (kos_reply_recv(KOS_CAP_NONE, &word, kos_call_lens_pack(0, sizeof(word)), &opts) < 0)
+        if (kos_reply_recv(KOS_REPLY_NONE, &word, kos_call_lens_pack(0, sizeof(word)), &opts) < 0)
         {
-            return KOS_CAP_NONE;
+            return KOS_REPLY_NONE;
         }
-        return opts.info.reply_cap;
+        return opts.info.reply_to;
     }
     void vf_xm_victim(void*) // caps: E(WAIT)@0
     {
-        kos_cap_t const call = vf_take_call();
+        kos_reply_t const call = vf_take_call();
         uint32_t const word = selftest_vec_fault_xm();
         // Reached only where the divide raised nothing.
         (void)kos_reply(call, &word, sizeof(word));
@@ -470,7 +470,7 @@ namespace selftest
     }
     void vf_mf_victim(void*) // caps: E(WAIT)@0
     {
-        kos_cap_t const call = vf_take_call();
+        kos_reply_t const call = vf_take_call();
         uint32_t const word = selftest_vec_fault_mf();
         (void)kos_reply(call, &word, sizeof(word));
         kos_exit(1);

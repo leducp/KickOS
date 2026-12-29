@@ -41,29 +41,20 @@ int main(void)
         unsigned char msg[16];
         struct kos_reply_recv_opts opts = {0};
         opts.until = kos_after(kos_monotonic_now(), kos_us(AMPPING_RECV_US));
-        // KOS_CAP_NONE is all-ones and zero is KOS_CAP_STDOUT: a path where the kernel never
-        // writes the info leaves exactly what is here.
-        opts.info.reply_cap = KOS_CAP_NONE;
         opts.ep = ep;
-        int32_t const got = kos_reply_recv(KOS_CAP_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
+        int32_t const got = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
         if (got < 0)
         {
-            // A reply capability can outlive a refused arrival, and a far caller with no deadline
-            // waits on it.
-            if (opts.info.reply_cap != KOS_CAP_NONE)
-            {
-                (void)kos_reply(opts.info.reply_cap, msg, 0);
-            }
             kos_sleep_for(kos_ns(AMPPING_IDLE_NS));
             continue;
         }
-        if (opts.info.reply_cap == KOS_CAP_NONE)
+        if (opts.info.reply_to == KOS_REPLY_NONE)
         {
             continue;
         }
         if (got < 1)
         {
-            (void)kos_reply(opts.info.reply_cap, msg, 0);
+            (void)kos_reply(opts.info.reply_to, msg, 0);
             continue;
         }
         unsigned char rep[4];
@@ -76,6 +67,6 @@ int main(void)
         served++;
         atomic_store_explicit(&row->served, served, memory_order_release);
         ampping_gate_served(row, served);
-        (void)kos_reply(opts.info.reply_cap, rep, sizeof(rep));
+        (void)kos_reply(opts.info.reply_to, rep, sizeof(rep));
     }
 }

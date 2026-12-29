@@ -22,13 +22,13 @@ namespace
 
     // The next holder's answer to the mux of its own pin, KOS_EIO where none called, and the
     // reply that lets it end.
-    int next_holder(kos_cap_t turn, kos_cap_t* reply)
+    int next_holder(kos_cap_t turn, kos_reply_t* reply)
     {
         int rc = KOS_EIO;
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, turn, 0u, kos::after(BOUND));
-        int32_t const got = kos_reply_recv(KOS_CAP_NONE, &rc, kos_call_lens_pack(0, sizeof(rc)), &opts);
-        *reply = opts.info.reply_cap;
+        int32_t const got = kos_reply_recv(KOS_REPLY_NONE, &rc, kos_call_lens_pack(0, sizeof(rc)), &opts);
+        *reply = opts.info.reply_to;
         if (got != static_cast<int32_t>(sizeof(rc)))
         {
             return KOS_EIO;
@@ -36,9 +36,9 @@ namespace
         return rc;
     }
 
-    void let_end(kos_cap_t reply)
+    void let_end(kos_reply_t reply)
     {
-        if (reply != KOS_CAP_NONE)
+        if (reply != KOS_REPLY_NONE)
         {
             (void)kos_reply(reply, nullptr, 0);
         }
@@ -48,7 +48,7 @@ namespace
 int main(int, char**)
 {
     kos_cap_t const turn = kos_grant_endpoint("/svc/turn");
-    kos_cap_t reply = KOS_CAP_NONE;
+    kos_reply_t reply = KOS_REPLY_NONE;
     harness.check(next_holder(turn, &reply) == 0, "a task the init started muxes its pin");
     harness.check(kos_pinmux_set(KICKOS_PIN_GPIO0, 0u) == -KOS_EACCES, "another live task's pin is refused");
     harness.check(kos_pinmux_set(KICKOS_PIN_GPIO1, 0u) == 0, "a task muxes the pin it holds");

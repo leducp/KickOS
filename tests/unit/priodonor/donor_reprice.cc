@@ -132,7 +132,7 @@ TEST_F(PrioDonor, the_funnel_falls_back_to_the_anchor_when_the_donor_unlinks)
     raise_donor_through_its_own_service(caller, 2);
     EXPECT_EQ(thread_effective_prio(server), PRIO_URGENT);
 
-    EXPECT_TRUE(reply_donor_unpark(server, caller));
+    reply_donor_unpark(caller);
     caller->call_state = CALL_NONE;
 
     EXPECT_EQ(thread_effective_prio(server), PRIO_DONEE)

@@ -40,10 +40,10 @@ if(KICKOS_KERNEL_CORES GREATER 1)
     fifo_order preempt_on_ready irq_thread_ctx sleep_order
     mutex_pi_donation mutex_chain_boost mutex_deadlock
     prio_self_raise_lower prio_self_boosted
-    reply_abandoned_cap call_timeout_revert call_infoless_revert call_close_reply
+    call_timeout_revert call_infoless_revert
     call_donation_hold call_donation_slow call_donation_pending
     reply_recv_notify reply_recv_notify_park
-    cap_reply_bound_fast cap_reply_bound_slow thread_slay_timeout
+    thread_slay_timeout
     mutex_owner_died_nowaiter image_preempts_creator)
 endif()
 

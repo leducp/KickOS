@@ -298,7 +298,7 @@ namespace
         int32_t call_rc;
         int32_t recv_rc;
         int reply_rc;
-        unsigned had_reply_cap;
+        unsigned was_a_call;
         Flag server_done;
         Flag client_done;
     };
@@ -314,18 +314,18 @@ namespace
         g_fast.server_addr = errno_addr();
         g_fast.server_provoked = provoke(1); // EINVAL
         unsigned char buf[KOS_CALL_REG_BYTES];
-        struct kos_recv_info info = {0, KOS_CAP_NONE};
+        struct kos_recv_info info = {};
         g_fast_ready.post();
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, FAST_EP, 0, KOS_NEVER);
-        g_fast.recv_rc = kos_reply_recv(KOS_CAP_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+        g_fast.recv_rc = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
         info = opts.info;
         // The first thing this thread does after the fastpath put it back on the CPU.
         g_fast.server_in_dispatch = errno;
-        if (info.reply_cap != KOS_CAP_NONE)
+        if (info.reply_to != KOS_REPLY_NONE)
         {
-            g_fast.had_reply_cap = 1;
-            g_fast.reply_rc = kos_reply(info.reply_cap, buf, 4);
+            g_fast.was_a_call = 1;
+            g_fast.reply_rc = kos_reply(info.reply_to, buf, 4);
         }
         g_fast.server_done = 1;
         g_fast_done.post();
@@ -383,9 +383,9 @@ namespace
             verdict = "AN END NEVER RAN";
             g_bad++;
         }
-        else if (g_fast.had_reply_cap == 0)
+        else if (g_fast.was_a_call == 0)
         {
-            verdict = "NO REPLY CAP, so this was not a call at all";
+            verdict = "NO REPLY ADDRESS, so this was not a call at all";
             g_bad++;
         }
         else if (g_fast.reply_rc != 0)

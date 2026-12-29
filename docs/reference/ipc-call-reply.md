@@ -1,13 +1,14 @@
 <!-- SPDX-License-Identifier: CECILL-C -->
 <!-- Copyright (c) 2026 Philippe Leduc -->
-# Synchronous call/reply IPC -- the reply capability
+# Synchronous call/reply IPC -- the reply address
 
 The exact contract for the L4-style call/reply fastpath layered on the endpoint
 rendezvous (`../book/endpoints-synchronous-ipc-by-rendezvous.md` narrates the endpoint;
 `../book/synchronous-call-and-reply.md` narrates the why of this layer). Code source of
 truth: `kernel/syscall/syscall_ipc.cc` (`endpoint_call` / `endpoint_reply` /
 `endpoint_reply_recv` / `endpoint_recv_locked`),
-`kernel/syscall/cap.cc` (the `CAP_REPLY` arm + `cap_reply_thread` / `cap_reply_caller`),
+`kernel/include/kickos/reply.h` (what the number holds), `kernel/syscall/cap.cc`
+(`cap_teardown`, a server's death),
 `kernel/sync/sync.cc` (`thread_effective_prio`), `kernel/thread/park.cc`
 (`thread_abort_park`), `kernel/amp/ampwindow.cc` (the far reply's route),
 `kernel/irq/irq.cc` (the notification word, its bind and its post),
@@ -15,65 +16,58 @@ truth: `kernel/syscall/syscall_ipc.cc` (`endpoint_call` / `endpoint_reply` /
 `user/include/kickos/sys.h` (the C stubs). If a page and the code disagree, the page is
 the bug.
 
-## The reply capability (`CAP_REPLY`)
+## The reply address (`kos_reply_t`)
 
-A call parks the CALLER until a reply arrives. While parked it cannot run, so its TCB
-(ipc descriptor, priority, generation) is stable kernel-visible state. The design
-exploits this: **there is no reply-object pool.** A `CAP_REPLY` entry in the SERVER's
-handle table names the parked caller by generational thread handle; the caller's own
-parked TCB is the reply object.
+A call parks the CALLER until a reply arrives. While parked it cannot run, so its TCB is stable
+kernel-visible state and is itself the reply object. A received call carries its REPLY ADDRESS, a
+64-bit number naming the caller and which of its calls this is. The server keeps it in its own
+memory, as many as it likes, and answers in any order. It is no capability: no table slot holds
+it, nothing is minted and nothing is to be closed. `KOS_REPLY_NONE` (0) names no call.
 
-- **`CapType::CAP_REPLY`** (`kernel/include/kickos/cap.h`) -- one arm beside `CAP_ENDPOINT` /
-  `CAP_IRQ` / `CAP_NOTIFY`.
-- **`CapEntry.obj` packing** (in the frozen 16-byte `CapEntry`): `obj` holds
-  `ThreadPool::handle_for(caller)` WHOLE and UNSHIFTED, all 32 bits of it
-  (`gen:16 | index:16`, since `ThreadPool::INDEX_BITS` is 16) -- read it back with
-  `cap_reply_handle`. The caller's 8-bit `call_seq` low byte is NOT in `obj`: it is split
-  across the two spare bitfields beside the type and the rights -- `seq_lo`
-  (`KCAP_REPLY_SEQ_LO_BITS` = 4, beside `CapType`'s 4) and `seq_hi`
-  (`KCAP_REPLY_SEQ_HI_BITS` = 4, beside `CapRights`' 4) -- seated by `cap_reply_seq_seat`
-  and read by `cap_reply_seq`. The entry's `badge` field is not the sequence's: it is
-  `KCAP_BADGE_NONE` on a reply capability. Giving `obj` to the whole handle is what makes it impossible
-  for any width of the thread index to truncate the thread generation.
-- **Decode the handle with UNSIGNED shifts** (`cap_reply_caller`): a fully aged thread
-  generation sets bit 31, so `obj` is routinely negative and an arithmetic shift would
-  corrupt the generation. The high bits are compared in FULL, not truncated to the
-  generation's storage width, so a handle carrying anything above the field fails to
-  resolve rather than aliasing a live slot.
-- **`CapEntry.rights = 0`** -- no `WAIT` / `SIGNAL` / `TRANSFER`. A reply cap is not
-  delegable, not dupable, and usable only by the reply half of `KOS_SYS_REPLY_RECV` and by
-  `KOS_SYS_HANDLE_CLOSE`.
-- **No `ThreadPool` refcount.** The cap does NOT pin the caller's thread slot; staleness
-  is generation-guarded (mirrors how thread handles already behave). `obj_ref_inc` /
-  `obj_ref_drop` are no-ops for `CAP_REPLY`.
-- **One-shot.** The cap is consumed exactly once (entry emptied + slot cap-gen bumped) on
-  EVERY exit from the in-flight state (see the death matrix). A second `kos_reply` on the
-  same handle fails resolve.
+The number is opaque to a program. What the kernel puts in it (`kickos/reply.h`):
 
-**Stale-resolve (`cap_reply_thread`, `cap.cc`).** Decoding the obj word to a live caller
-requires, under one `IrqLock`: index in range, thread-slot gen match, `state == BLOCKED`,
-`call_state == CALL_REPLY_WAIT`, and `((call_seq ^ seq) & seq_mask) == 0`. ANY mismatch resolves
-to `nullptr` (a stale caller). This is the late-reply ABA guard (see limits).
-**`seq_mask` is the width the CALLING ARM's own storage carries and not a policy knob**: a
-`CAP_REPLY` entry holds `KCAP_REPLY_SEQ_BITS` of the sequence in its spare bitfields and asks for
-those 8 bits, a far node's reply tag carries `call_seq` whole and asks for all 16
-(`amp::REPLY_SEQ_MASK`). An arm comparing more bits than its storage carries would refuse every
-live call, so the width travels with the arm and the body does not branch on it. A mask of zero
-drops the clause, which is what an arm asserting that an EARLIER clause refused wants.
-`cap_reply_caller` is that body over what a `CAP_REPLY` entry carries; the far-call section
-below runs the SAME body over a peer node's reply token, which is why the clauses have one
-home and not two.
+| | bits 0-7 | above |
+|---|---|---|
+| a call of this node | the caller's pool slot plus one, 1 to 254 | 56 bits: the calls that slot ever made |
+| a call from another node | `REPLY_FAR` (255) | bits 8-15 the call's record among this node's, then 48 bits: how often that record died |
+
+- **It is `Thread::call_id`**, moved on by each call before it is delivered
+  (`REPLY_CALL_STEP`). The count belongs to the thread SLOT and not to the thread: `thread_create`
+  clears the TCB and keeps it, so a thread that takes a dead one's slot makes calls of its own.
+- **The count never comes round.** At one call each microsecond, 56 bits last more than two
+  thousand years and 48 bits almost nine.
+- **It tells the server how many calls that client's slot has made**, and which slot it is: a server
+  that reads the number learns both.
+- **A build where a pool slot does not fit the low byte does not compile** (`kickos/reply.h`, and
+  `NODE_RECORDS` in `kernel/amp/ampwindow.cc` for the records).
+
+**Resolving it (`reply_caller`, `syscall_ipc.cc`).** The number is the server's own, so nothing in it
+is trusted. Under one `IrqLock`: the slot is in range, its `call_id` is exactly this number, and that
+thread waits in `WAIT_EP_REPLY` on the thread that replies. Anything else is `-KOS_ESRCH` and touches
+nothing. A made-up number is harmless: a server can only answer a caller that waits on it, and only
+in the call that caller is in. Only the thread that received a call can answer it.
+
+**Every kept caller lends its priority until it is answered or gives up** (*Priority donation*
+below), so a server that keeps many runs at the highest of theirs, and each reply looks through the
+ones still kept to find what is left of it, with interrupts off. A thread waits in one call at a time,
+so both the callers of this node a server can keep and that walk are bounded by the system's thread
+slots, and by nothing smaller: a server that wants less bounds how many requests it keeps. The
+simplest bound is to stop receiving; later
+callers then wait in the kernel's queue, the highest priority first.
+
+**To refuse a call, answer it** with an error of the service's own protocol. A request dropped with
+no answer leaves its caller parked to its deadline, or under `KOS_NEVER` until the server dies.
 
 ## TCB call state
 
 `Thread` carries, valid only while parked in a call:
 
 - `call_rx_cap` -- reply capacity (the in-place buffer size).
-- `call_seq` (`uint16_t`) -- bumped per call BEFORE the reply cap is packed; its low byte
-  rides the entry's `seq_lo` / `seq_hi` spare bits.
 - `call_state` -- `CALL_NONE` / `CALL_SEND_WAIT` (still parked on the endpoint's
-  `send_waiters`) / `CALL_REPLY_WAIT` (queue-less, bound to the reply cap, or to a far
-  node's reply token where the park is `WAIT_EP_FAR_REPLY`).
+  `send_waiters`) / `CALL_REPLY_WAIT` (waiting for the server that took the call, on its
+  `reply_waiters`, or for a far node where the park is `WAIT_EP_FAR_REPLY`).
+
+`call_id`, the reply address of the thread's latest call, outlives the call.
 
 `call_state` is single-writer-clean at every park/unpark: `rendezvous_once` sets
 `CALL_NONE` before parking a plain sender, and `rendezvous`, which a send and a call share, sets
@@ -101,7 +95,7 @@ returned, and what it stores there before the call returns may be overwritten.
 - `send_len > KOS_EP_MSG_MAX` (256) -> `-KOS_EINVAL` (never clamped). `recv_cap` above the
   bound is clamped (harmless). Reply truncation into `recv_cap` follows datagram semantics
   (not an error).
-- The caller is named by its thread-pool slot handle in the reply cap, so any thread the
+- The caller is named by its thread-pool slot in the reply address, so any thread the
   pool seats may call, root included. Idle is the one TCB outside the pool and it issues no
   syscall at all.
 - Returns reply bytes (`>= 0`), or a negative error:
@@ -115,7 +109,6 @@ returned, and what it stores there before the call returns may be overwritten.
 | `-KOS_EACCES` | missing `CAP_SIGNAL` |
 | `-KOS_ECONNREFUSED` | the endpoint is dead for good, whatever the deadline, and nothing was sent: none holds `CAP_WAIT` (`recv_holders == 0`) and none holds `KOS_CAP_HANDOUT` (`handout_holders == 0`), so no receiver can come (`endpoint_servable`). A far call's is the serving node's answer (the far-call section) |
 | `-KOS_EPIPE` | the server died holding the request, mid-transaction; for a far call, also a peer ring whose index this node cannot believe, or a reply slot a resynchronisation took back |
-| `-KOS_EMFILE` | the server cannot take a reply cap: its handle table has no free slot, or it already holds `KICKOS_CAP_REPLY_MAX` live ones (1, `cmake/cap_geometry.cmake`) |
 | `-KOS_ENOTSUP` | the receiver took an info-less recv and cannot host a call |
 | `-KOS_EAGAIN` | `KOS_POLL`, under which a call, always waiting for its reply, is refused; nothing was sent |
 | `-KOS_ETIMEDOUT` | any other deadline passed; no reply was received and none can arrive later |
@@ -124,13 +117,12 @@ returned, and what it stores there before the call returns may be overwritten.
 Both buffer bound-checks run up front, in caller context, once. Two paths:
 
 - **Fastpath** (a receiver is already parked in recv): under one `IrqLock`, PROBE before
-  popping: reject an info-less receiver (`ipc.badge_out == 0` -> `ENOTSUP`) or a full
-  receiver table (`EMFILE`) with NO side effects, THEN pop, copy the request into the
-  receiver's buffer, mint the reply cap into the receiver's table, deliver its
-  `kos_recv_info`, repurpose the caller's `ipc` to the reply target, park the caller
+  popping: reject an info-less receiver (`ipc.badge_out == 0` -> `ENOTSUP`) with NO side
+  effects, THEN pop, copy the request into the receiver's buffer, deliver its
+  `kos_recv_info` with the reply address, repurpose the caller's `ipc` to the reply target, park the caller
   queue-less in `CALL_REPLY_WAIT`, donate (D1), and wake the server (switches to it now).
 - **Slowpath** (no receiver parked in recv, and the endpoint can still be served): park on
-  `send_waiters` in `CALL_SEND_WAIT`; the mint + transfer + donation happen later in server
+  `send_waiters` in `CALL_SEND_WAIT`; the transfer + donation happen later in server
   context inside `endpoint_recv_locked`. Boost the conventional server now (D2) if this caller
   outranks it. **A call is a RENDEZVOUS (ruled 2026-11-25)**: an endpoint with no receiver at
   all, its server dead and restartable or not yet started, parks the caller exactly as a busy one
@@ -161,43 +153,33 @@ half then high (`kos_limit_word`, all ones for no limit).
   It is armed once, at the call, and survives the handoff between the two: that transition
   moves the caller through `link` while the timer delta list uses `tnext`, and the cancel
   lives in `sched::wake`, which a park-to-park migration never reaches.
-- **A timeout is not an abort.** If a server already took the request, it keeps its reply
-  cap; its later `kos_reply` gets `-KOS_ESRCH` and consumes the cap. Reclaiming that entry
-  would reach across a containment boundary, so it is left alone; the residue is bounded by
-  `KICKOS_CAP_REPLY_MAX` against `Thread::cap_reply_live`. That bound is 1, so a server holding
-  an abandoned cap takes no further call until it replies to it or closes it: a call meeting it
-  is answered `-KOS_EMFILE`. A server loop that replies before it receives spends the cap first.
+- **A timeout is not an abort.** If a server already took the request, it keeps the address; its
+  later `kos_reply` gets `-KOS_ESRCH`, and reaches no later call of that thread. The caller stops
+  lending its priority at the timeout.
 
 ## The reply alone: `KOS_SYS_REPLY_RECV` with no options
 
-    kos_reply(kos_cap_t reply_cap, void const* buf, size_t len) -> int
+    kos_reply(kos_reply_t reply_to, void const* buf, size_t len) -> int
 
 Completes a call: hand the reply to the parked caller and wake it. The stub issues
-`KOS_SYS_REPLY_RECV` with `lens` packing `len` and a receive capacity of 0, and `opts` null. The
+`KOS_SYS_REPLY_RECV` with the address in two argument slots, its low word in the first and its high
+word in the fifth, `lens` packing `len` and a receive capacity of 0, and `opts` null. The
 dispatch answers a null `opts` with the reply alone, at the top of the arm and before any of the
-receive's validation, so it receives nothing and never parks. The cap is consumed on EVERY exit
-(one-shot). `len > KOS_EP_MSG_MAX` is clamped (the caller's `call_rx_cap` clamps it anyway).
+receive's validation, so it receives nothing and never parks. An address answers once. `len > KOS_EP_MSG_MAX` is clamped (the caller's `call_rx_cap` clamps it anyway).
 
 | Return | Meaning |
 |---|---|
 | `0` | the reply is on its way and the caller woken; the bytes are in its buffer once its `kos_call` returns, and may never be if it is killed before that |
-| `-KOS_EBADF` | the handle is not a live `CAP_REPLY` cap |
-| `-KOS_EFAULT` | `buf` not readable by the server for `len`, or the reply copy was refused (see below). The cap is consumed either way |
-| `-KOS_ESRCH` | the caller is gone/aborted/reused (stale resolve); the cap is still consumed |
+| `-KOS_EFAULT` | `buf` not readable by the server for `len`, or the reply copy was refused (see below). The caller is answered `-KOS_EFAULT` too |
+| `-KOS_ESRCH` | no call of that address waits for this thread: it was answered, timed out, was killed, is another thread's to answer, or the number never was an address. Nothing is touched |
 
-`ESRCH` is REACHABLE by every route that ends a caller's reply wait before the reply: a
-`kos_call` deadline, and a kill or slay of the parked caller (`thread_abort_park`, its
-`WAIT_EP_REPLY` arm). The caller is unwound out of `CALL_REPLY_WAIT` and left `CALL_NONE`,
-while the server keeps the reply cap it was minted; the server's eventual
-`kos_reply` then resolves the cap, finds no caller in `CALL_REPLY_WAIT`, consumes the cap and
-answers `-KOS_ESRCH`. The full
-stale-resolve in `cap_reply_caller` is what makes that safe: it rejects on four independent
-grounds (index out of pool range, thread-slot generation mismatch, the `CALL_REPLY_WAIT`
-test, and a rolled `call_seq`) before anything is consumed.
+`ESRCH` is POSIX's answer for an identifier that names nobody, and it is the one answer for every
+address that reaches no caller, `KOS_REPLY_NONE` included: the kernel cannot tell a number a server
+made up from one whose caller has gone.
 
 ## `KOS_SYS_REPLY_RECV = 68`
 
-    kos_reply_recv(kos_cap_t reply_cap, void* buf, uintptr_t lens,
+    kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens,
                    struct kos_reply_recv_opts* opts)
         -> int32_t
 
@@ -214,11 +196,11 @@ the tree open-code that adjacency; the fused form pays one trap, one `IrqLock`, 
 - `buf` is ONE buffer used IN PLACE: the reply goes out of it and the next request comes back
   into it. Safe for the reason `kos_call`'s in-place buffer is: the reply is fully copied into
   the caller before this body parks, so nothing in flight reads `buf` afterwards.
-- `reply_cap == KOS_CAP_NONE` is the first pass of a loop, and the notify-only pass: nothing to
+- `reply_to == KOS_REPLY_NONE` is the first pass of a loop, and the notify-only pass: nothing to
   answer, receive only.
 - `opts == NULL` is the reply alone, `kos_reply` (above): nothing is received.
 
-**`struct kos_reply_recv_opts`**, 32 bytes with the nested info at offset 24:
+**`struct kos_reply_recv_opts`**, 40 bytes with the nested info at offset 24:
 
     struct kos_reply_recv_opts {
         kos_monotonic_t until;     // IN:  the receive's deadline, KOS_NEVER for none
@@ -230,7 +212,7 @@ the tree open-code that adjacency; the fused form pays one trap, one `IrqLock`, 
         struct kos_recv_info info; // OUT: the arrival, whole-struct
     };
 
-The deadline leads, so the layout is one on every target, RX's 64-bit integer aligning to 4.
+Every 64-bit field sits at a multiple of 8, so the layout is one on every target, RX's aligning to 4.
 
 It is IN-OUT, so it is checked readable AND writable, and it NESTS `kos_recv_info` rather than
 widening it: a caller then has no input field to leave uninitialised, and the kernel's
@@ -245,24 +227,21 @@ link being the per-thread bind and nothing else. The input mask puts the link wh
 written, and it lets a thread bound to several lines wait on one of them. **A bit the caller did
 not accept is LEFT STANDING** for a later wait, never consumed and dropped.
 
-**The endpoint has to be passed, and that is not redundant.** A `CAP_REPLY` names the CALLER
-and not the endpoint (see the death matrix: an endpoint destroyed under an outstanding reply
-changes nothing), so the receive half has no way to derive where to listen from the reply
-capability.
+**The endpoint has to be passed, and that is not redundant.** A reply address names the CALLER
+and not the endpoint, so the receive half has no way to derive where to listen from it.
 
 **THE REPLY HALF'S FAILURES ARE NOT SYMMETRIC, and this is the one place the fused form is not
 the concatenation of its two halves.**
 
 | reply-half return | the receive half |
 |---|---|
-| `-KOS_EBADF` | does NOT run: the server's own argument is wrong, and receiving on top of it would hide the fault behind a park |
-| `-KOS_EFAULT` | does NOT run, but for a DIFFERENT reason: the code has to reach the server, and a receive on top of it would overwrite the code with its own. The cap is consumed either way |
-| `-KOS_ESRCH` | DOES run: the transaction the cap named is already over, which says nothing about this server's ability to receive and nothing a caller has to be told |
+| `-KOS_EFAULT` | does NOT run: the code has to reach the server, and a receive on top of it would overwrite the code with its own |
+| `-KOS_ESRCH` | DOES run, and the code is not reported: no caller waits for that reply, which says nothing about this server's ability to receive. A server that has to know answers with `kos_reply` |
 
 A refused `opts` (misaligned, not accessible, an undefined flag, or an entry write to
-`opts->notify` refused) is answered before the reply half runs, and the cap stays live. A `buf`
+`opts->notify` refused) is answered before the reply half runs, and the call stays open. A `buf`
 the server cannot read for `reply_len` or write for `recv_cap` is a reply-half `-KOS_EFAULT`: the
-cap is consumed and the caller is answered `-KOS_EFAULT`, as `kos_reply` does for a `buf` it
+caller is answered `-KOS_EFAULT`, as `kos_reply` does for a `buf` it
 cannot read.
 
 **A REPLY-HALF `-KOS_EFAULT` NAMES THE CLIENT AND NOT THE SERVER**, so it ends a transaction
@@ -287,6 +266,10 @@ Receive-half returns, the whole set a receive can answer:
 | `-KOS_EAGAIN` | `KOS_POLL`, and nothing to receive |
 | `-KOS_ETIMEDOUT` | any other deadline, `opts->until`, passed |
 | `-KOS_ECANCELED` | the caller was cancelled before or during the park |
+
+**A MESSAGE AND NOTIFICATION BITS CAN COME BACK TOGETHER.** A bit raised while the server is parked,
+or as a message is handed to it, is consumed by the same return, so a byte count says nothing about
+the bits: a server looks at `opts->notify` after every return and at the message too.
 
 **`opts->notify` READS WHAT THE CALL CONSUMED ON EVERY EXIT.** IN is the mask the caller
 ACCEPTS and OUT is the mask this call CONSUMED. Where a line is accepted, the kernel writes 0
@@ -395,7 +378,7 @@ The resulting server loop:
     while (true)
     {
         opts.notify = my_lines; // IN, and overwritten by the OUT on return
-        long n = kos_reply_recv(reply_cap, buf, lens, &opts);
+        long n = kos_reply_recv(reply_to, buf, lens, &opts);
         // BEFORE the return code is classified. Every exit that could have consumed a bit
         // writes the bits it really took, zero included, so a negative code carries no stale
         // accepted mask. The two exits that leave the field alone refuse `opts` itself, which
@@ -406,19 +389,19 @@ The resulting server loop:
         }
         if (n == -KOS_ENOTIFY)
         {
-            reply_cap = KOS_CAP_NONE;
+            reply_to = KOS_REPLY_NONE;
             continue;
         }
         if (n < 0)
         {
             if (kos::serve_transaction_failed(n)) // <kickos/kos.h>
             {
-                reply_cap = KOS_CAP_NONE;
+                reply_to = KOS_REPLY_NONE;
                 continue;
             }
             break;
         }
-        reply_cap = serve(buf, n, opts.info.reply_cap);
+        reply_to = serve(buf, n, opts.info.reply_to);
     }
 
 **WITNESSED AT ONE KERNEL CORE ONLY, and that is a coverage statement and not a caveat about
@@ -429,11 +412,6 @@ this path with no multicore run behind it. What IS witnessed above one core is t
 costs nothing there: the binding, the bind and the post all compile and link on every preset,
 and the rest of the IPC suite is green on four cores.
 
-**The notification bound and the reply bound do not interact.** `cap_can_take_reply` gates on a
-free dynamic slot and on `cap_reply_live(c) < KICKOS_CAP_REPLY_MAX`. A raise is not a capability
-and consumes no slot, so a wait that returns one alone mints nothing and leaves the table as it
-found it.
-
 ## The receive out-struct
 
 **There is no plain receive syscall.** A receive is `KOS_SYS_REPLY_RECV` with nothing to reply
@@ -442,23 +420,21 @@ server loop, a first pass and a pure listener alike, and keeping the split pair 
 them a call frame slower than the fused form for no reason but that they existed. The
 out-struct they carried survives, nested in `kos_reply_recv_opts`:
 
-    struct kos_recv_info { uint32_t badge; kos_cap_t reply_cap; };   // 8 bytes, 4-aligned
+    struct kos_recv_info { kos_reply_t reply_to; uint32_t badge; uint32_t rsv0; };   // 16 bytes
 
 - `badge` is the badge of the capability the sender sent or called through, and
   `KOS_BADGE_NONE` (0) for an unbadged one (*The sender's badge* below).
-- A plain `kos_send` arrival delivers `reply_cap == KOS_CAP_NONE`.
-- A `kos_call` arrival delivers a real one-shot `CAP_REPLY` handle in the receiver's
-  table; the receiver must eventually `kos_reply` it or `kos_handle_close` it. Test it
-  against `KOS_CAP_NONE`: a handle fills all 32 bits, so no sign test works.
-- **Info-less receive** (`KOS_RECV_NO_INFO`): the receiver is NOT minted a reply cap and
+- A plain `kos_send` arrival delivers `reply_to == KOS_REPLY_NONE`.
+- A `kos_call` arrival delivers the call's reply address, which the receiver answers with
+  `kos_reply` or its next `kos_reply_recv`.
+- **Info-less receive** (`KOS_RECV_NO_INFO`): the receiver is told no reply address and
   REJECTS calls, so the caller's `kos_call` fails `-KOS_ENOTSUP`. Plain sends are unaffected.
   It is a FLAG and not a null out-pointer because an opts struct always has an address, so
   without one the info-less posture and every other thing that struct carries would be
   mutually exclusive.
 
-This is a deliberate DoS closure: a service that must not have its handle table filled by
-untrusted callers receives info-less, so hostile `kos_call`s bounce with `ENOTSUP` instead of
-burning cap slots and pinning the server's priority. The console does not: it serves framed calls
+A service that answers no call receives info-less, so a `kos_call` made to it bounces with `ENOTSUP`
+instead of waiting for a reply and pinning the server's priority. The console does not: it serves framed calls
 from every task's standard output and tells what each caller may do by the rights its badge carries,
 one holding `write` alone (`console.md`, *The two protocols a published console endpoint
 carries*).
@@ -516,28 +492,17 @@ capability at all.
 a sender whose copy into a parked receiver is refused answers `-KOS_EFAULT`, and that
 receiver is WOKEN with `-KOS_EFAULT` rather than a byte count, because it is already off
 `recv_waiters` and nothing else would ever wake it. The same holds in the other direction
-(a receiver's scan over parked senders), for the fastpath call, and for `kos_reply`, whose
-cap is consumed regardless. `endpoint_recv_locked`'s scan STOPS at the refusal instead of
-continuing to the next sender, unlike the `ENOTSUP`/`EMFILE` bounces: a bool does not say
+(a receiver's scan over parked senders), for the fastpath call, and for `kos_reply`.
+`endpoint_recv_locked`'s scan STOPS at the refusal instead of
+continuing to the next sender, unlike the `ENOTSUP` bounce: a bool does not say
 which end went away, so a scan that continued could pop and fault every queued sender on the
 receiver's own lost buffer.
 
-**A refused `kos_recv_info` write RETRACTS the reply capability it was about to disclose.** A call
-arm mints the one-shot `CAP_REPLY` into the receiver's table and only then writes the handle out,
-so a refused `write_recv_info` would leave a capability installed whose holder was never told the
-number of it: nothing can ever spend it, and the caller it names parks to its deadline or, untimed,
-forever. `message_move`, the one transfer of a call whichever end runs it, undoes the mint
-with `cap_uninstall_reply`, and its caller answers both ends `-KOS_EFAULT`. That retraction is SILENT,
-unlike `handle_close`'s `CAP_REPLY` arm, which answers the parked caller as a
-close-instead-of-reply: here the minter is itself the one answering that caller, and a second
-answer would be a second wake. The scan stops here as it stops at a refused copy, and with less
-ambiguity than there: the out-pointer is the RECEIVER's own, so every sender queued behind this one
-would meet the same fault.
-
-An info-less receive has nothing to retract. `write_recv_info` answers true for `out == 0` and
-moves no byte, and `endpoint_recv_locked` bounces a `CALL_SEND_WAIT` sender `-KOS_ENOTSUP` ahead of
-any
-mint, so the retraction above is reached only where a real out-pointer was named.
+**A refused `kos_recv_info` write ends the call as a refused copy does**: both ends are answered
+`-KOS_EFAULT` (`message_move`, the one transfer of a call whichever end runs it). The receiver was
+told no address, and nothing is kept for it. The scan stops here as it stops at a refused copy, and
+with less ambiguity than there: the out-pointer is the RECEIVER's own, so every sender queued behind
+this one would meet the same fault.
 
 **A refusal is not a no-op.** The copy stops at the first granule refused, so a prefix has
 already landed: a buffer the kernel answers `EFAULT` about holds a head of the new bytes over
@@ -555,13 +520,10 @@ On a board that describes regions instead of translating, `access_copy` is a bar
 and cannot fail -- the unmap route does not exist there, the frame syscalls being
 `KICKOS_HAVE_ASPACE`-only. The overlap refusal is reachable on every board.
 
-**Which is why `kernel/syscall/syscall_ipc_fast.cc` discards its `write_recv_info` answer, and is
-not a second undisclosed mint.** A reader counting the sites that mint a local caller's reply cap and
-then disclose its handle finds two, and only `message_move` carries the retraction above. That file compiles under
-`KICKOS_ARCH_HAS_IPC_FASTPATH` alone, which the armv6m, armv7m, rxv3 and rv32imac arch
-stanzas select in `arch/Kconfig` and no translating arch does, the two capability families being
-exclusive. So `write_recv_info` there reduces to that `kmemcpy` and cannot refuse, and a retraction arm
-beside it would be code no board can enter.
+**Which is why `kernel/syscall/syscall_ipc_fast.cc` discards its `write_recv_info` answer.** That
+file compiles under `KICKOS_ARCH_HAS_IPC_FASTPATH` alone, which the armv6m, armv7m, rxv3 and rv32imac
+arch stanzas select in `arch/Kconfig` and no translating arch does, the two capability families being
+exclusive. So `write_recv_info` there reduces to that `kmemcpy` and cannot refuse.
 
 ## Priority donation
 
@@ -579,8 +541,7 @@ sole effective-priority writer):
   on a mutex passes the boost on to its holder, along the whole chain (`pi_raise`). A receive that
   changes `Endpoint::server` recomputes both threads (`endpoint_recv_locked`): the callers still
   queued lend to the new server from there on, and the server before keeps nothing of theirs.
-- **D3 -- revert by recompute, through ONE funnel.** On reply (and on reply-cap
-  close/teardown) the server's priority is recomputed by `thread_effective_prio`, never
+- **D3 -- revert by recompute, through ONE funnel.** On reply, and when a caller stops waiting, the server's priority is recomputed by `thread_effective_prio`, never
   restored-to-base. `mutex_unlock`'s revert is rebased onto the SAME funnel -- two live
   recomputes would let a driver that unlocks a mutex mid-transaction deflate below its call
   donation.
@@ -599,12 +560,12 @@ server's next log entry. It is the only arm that fails when that line goes.
 
     effective(t) = max( t->base_prio,
                         highest waiter across t's held mutexes,               // PI mutex term
-                        prio of the caller behind each live CAP_REPLY in t's table,
+                        prio of each caller waiting for a reply from t,
                         highest parked CALL_SEND_WAIT caller on each endpoint
                           where ep->server == t )
 
-Neither term scans the handle table. The `CAP_REPLY` donors come from `Thread::reply_waiters`,
-one entry per live reply capability `t` holds, and the endpoint-server term from the chain
+Neither term scans the handle table. The callers waiting for a reply come from
+`Thread::reply_waiters`, one entry per call `t` keeps unanswered, and the endpoint-server term from the chain
 through `Endpoint::next_served` -- both O(donors) rather than O(table), and
 `kernel/include/kickos/thread.h` forbids a table walk here in as many words. A capacity-bounded
 scan would in any case be wrong now that width is per task: the init's width is ROOT's,
@@ -628,6 +589,10 @@ root before root's first instruction. An entry's position in that
 list is its capability handle, `KOS_CAP_FIRST_DYNAMIC + i`, and `<kickos/amp.h>` is how an app
 spells it: `kos_amp_port(node, port)` answers the handle, or `KOS_CAP_NONE` for a crossing the
 partition does not name. No syscall is involved and nothing is minted at run time.
+
+**All the nodes of a partition are built from one version of KickOS.** The shared window's layout, and
+the words its slots carry, belong to that version. They hold no version number, and at run time no node
+checks another's.
 
 **A NODE THAT SERVES MUST NOT RETURN FROM `main`.** Root returning ends the system
 (`<kickos/sys/init.h>`), and the nodes of an AMP partition share one machine, so a serving
@@ -670,21 +635,19 @@ index this node cannot believe, and `-KOS_EINVAL`.
 handed straight back to the taker; nothing in `kernel/amp/ampwindow.cc` spends either,
 which is the whole of why an unvalidated one may cross.
 
-- `tag.thread` -- the caller's generational thread handle, `ThreadPool::handle_for`,
-  whole and unshifted, exactly as a `CAP_REPLY` entry's `obj` carries it.
-- `tag.seq` -- the caller's `call_seq` WHOLE, all 16 bits of it, through `amp::reply_seq`, the
-  ONE conversion to the wire width (`amp::REPLY_SEQ_MASK`). The same late-reply ABA guard as the
-  local arm's, over the whole field rather than a byte of it, so no retry count aliases a live
-  call: the sequence comes round only once the caller has wrapped its own field.
-- `amp::REPLY_SEND` -- bit 16 of `tag.seq`, outside the 16 bits `reply_seq` carries: the route
-  of a SEND. It is the calling node's own writing, read by the serving node's landing alone, which
-  then installs no reply capability and answers the record with the count its receiver took.
-  A malformed peer flipping it costs its own caller alone: a call read as a send is answered a
-  count and no bytes, a send read as a call hands its receiver a reply whose answer reaches a
-  sender that copies nothing.
+The two words are the halves of the caller's own `call_id` (`amp::reply_tag`), the number a local
+server would hold as its reply address:
 
-`endpoint_send` and `endpoint_call` both decide `call_seq + 1`, build the tag from it, the send
-marking it `REPLY_SEND`, publish, and COMMIT the sequence only once the publication is taken, so
+- `tag.thread` -- the low half: the caller's pool slot, and the low bits of its count of calls.
+- `tag.seq` -- the high half of that count, but for its top bit.
+- `amp::REPLY_SEND` -- that top bit: the route of a SEND. It is the calling node's own writing, read
+  by the serving node's landing alone, which then discloses no reply address and answers the record
+  with the count its receiver took. A malformed peer flipping it costs its own caller alone: a call
+  read as a send is answered a count and no bytes, a send read as a call hands its receiver a reply
+  whose answer reaches a sender that copies nothing.
+
+`endpoint_send` and `endpoint_call` both decide the next `call_id`, build the tag from it, the send
+marking it `REPLY_SEND`, publish, and COMMIT the number only once the publication is taken, so
 a refused request, and one still waiting for a slot, leaves the caller exactly as it found it.
 
 **The answer to a far send is the smallest one the call's reply path already carries**: an
@@ -705,22 +668,16 @@ server took reads `-KOS_ETIMEDOUT`.
 
 **Delivering it (`endpoint_far_reply_deliver`).** The window's `PORT_REPLY` route runs it
 from inside the doorbell service body, so this core's interrupts are masked and that mask
-is the exclusion; no `IrqLock` is taken. FIVE clauses, and any failure counts
+is the exclusion; no `IrqLock` is taken. Any failed clause counts
 `KOS_AMP_COUNT_REPLY_DROP` and the service releases the reply's slot itself, nobody landing it:
 
-- **Clauses 1 to 4**: `cap_reply_thread(tag.thread, amp::reply_seq(tag.seq),
-  amp::REPLY_SEQ_MASK)`, the same body `cap_reply_caller` runs over a `CAP_REPLY` entry: index
-  in range, thread-slot gen match, `state == BLOCKED` with `call_state == CALL_REPLY_WAIT`, and
-  the sequence match under the mask this arm's storage carries (all 16 bits here, the 8 a
-  `CAP_REPLY` entry can hold there). One body, so there is one answer to whether a reply may
-  land. A node whose `ThreadPool` is zeroed has `next == 0` and refuses every index at the
-  first clause, which is what makes the same call inert on a peer that runs no kernel of its
-  own.
-- **Clause 5, the cross-node clause**, which the four above cannot carry: the resolved caller
-  must be parked for an answer of the node whose RING the reply arrived on
-  (`caller->ipc.far_node`, `WAIT_EP_FAR_REPLY`). The four above are satisfied by any
-  caller parked in a call, a LOCAL one included, so without this node 2 can complete a call
-  node 0 made to node 1.
+- **The slot is in range.** A node whose `ThreadPool` is zeroed has `next == 0` and refuses every tag
+  here, which is what makes the same call inert on a peer that runs no kernel of its own.
+- **The tag is exactly that thread's `call_id`**, `REPLY_SEND` left out: a late answer names a
+  call its caller has left, whoever holds the slot by now.
+- **The thread waits for an answer of the node whose RING the reply arrived on**
+  (`WAIT_EP_FAR_REPLY`, `ipc.far_node`). A caller parked in a LOCAL call is refused here, and
+  without the node test node 2 could complete a call node 0 made to node 1.
 
 On success NOTHING IS COPIED: the caller is handed the reply's slot as a hold
 (`Thread::far_hold`), the length clamped into `call_rx_cap` as its `wait_result`, or the errno
@@ -745,14 +702,15 @@ resynchronisation, and never by the take, which moves nothing.
 
 **The register fastpath is what the landing relies on, twice.** A far endpoint falls through it to
 `endpoint_call`, whose far arm parks the caller WITH a continuation to land in; and the fastpath's
-own park, which has none, parks only a local caller, so clause 5 refuses any far reply naming it.
+own park, which has none, parks only a local caller, so the last clause refuses any far reply naming
+it.
 
 **The park.** `WAIT_EP_FAR_REPLY`, no `wait_obj`, queue-less on no list at all, `ipc.far_node`,
 `ipc.far_lane` and `ipc.far_at` naming the slot its call took. Nothing pins the far `Endpoint`: a
 console publish may drop a far standard output while a writer waits for its answer.
 `thread_abort_park` unwinds it with no donor list to unlink and no server to deflate, withdraws
-the call (the serving-side step 2 below). `call_seq` stays: `CALL_NONE` refuses a reply still in
-flight until the caller's next call, whose own number refuses it from then on.
+the call (the serving-side step 2 below). A reply still in flight is refused by the cleared wait
+until the caller's next call, and by that call's own number from then on.
 
 **A call ring is split into one lane per port of its receiving node, and each port fills its own
 lane alone.** The ports are those the partition names the receiving node (`amp::call_ports`); each
@@ -772,7 +730,7 @@ lane is full parks until a slot of it frees (`WAIT_EP_FAR_SEND`, queue-less on n
 `ipc.far_node` and `ipc.far_lane` naming the lane and no `wait_obj`: nothing pins the far
 `Endpoint` while it waits,
 and the woken caller resolves its capability again), then publishes again, with nothing published
-and no sequence committed while it waits. A deadline bounds that wait: one already passed
+and no call id committed while it waits. A deadline bounds that wait: one already passed
 answers before the lane is read, as a local call does, `KOS_POLL` `-KOS_EAGAIN` and any other
 `-KOS_ETIMEDOUT`, and one that passes during the wait `-KOS_ETIMEDOUT`. A far send waits the same
 way. With no deadline the wait lasts for as long as the lane stays full.
@@ -813,7 +771,7 @@ would hand the peer back a slot this node is still being served on.
 
 **AN ANSWER THE REPLY RING REFUSES ANYWAY LOSES ITS BYTES AND NOT AT ONCE ITS CALLER**, and the two
 halves of that are separate mechanisms. It is reachable only where a peer regressed a tail under a
-reservation it had already granted. The BYTES are gone: the reply capability was spent to reach the
+reservation it had already granted. The BYTES are gone: the reply address was spent to reach the
 publication, so nothing holds what would remake them, and `KOS_AMP_COUNT_REPLY_UNSENT` counts one,
 readable from userspace as `kos_amp_count(node, KOS_AMP_COUNT_REPLY_UNSENT, &out)`. That count is
 the only signal outside the kernel that an answer was lost, which is why the counter and its read
@@ -848,7 +806,7 @@ price of measuring in passes rather than in a time this path has no clock for.
 the keeper of an answer's staleness, which is the workload's property and nobody else's; an empty reply carries no such policy, saying "no answer", which is
 as true a tick later as it was at the refusal. And in the case that motivates the retry at all, a
 peer that regressed or restarted that tail, the caller the payload would be delivered to may no
-longer exist: the tag then resolves to nothing at the far end, or past a 65536 wrap to a stranger.
+longer exist, and the tag then resolves to nothing at the far end.
 The obligation-only shape is correct in both sub-cases and costs one byte per record.
 
 **THE PRODUCER HAS THE SAME STRIKE BOUND THE CONSUMER HAS, AND IT IS THE REPLY RING'S ALONE.** A
@@ -880,7 +838,6 @@ caller reads as the errno the local rendezvous answers for the same cause:
 |---|---|---|
 | `amp::REPLY_REFUSED` | the port is bound to nothing, or its endpoint is dead for good, now or while the request was held | `-KOS_ECONNREFUSED` |
 | `amp::REPLY_FAULTED` | a copy was refused: the receiver's landing of the request, or the server's reply buffer read by `kos_reply` | `-KOS_EFAULT` |
-| `amp::REPLY_NO_ROOM` | the receiver the call met can take no reply capability: its table is full, or it holds `KICKOS_CAP_REPLY_MAX` | `-KOS_EMFILE` |
 | `amp::REPLY_NO_CALLS` | the receiver the call met takes no metadata | `-KOS_ENOTSUP` |
 
 Every other word reads as an answer. A deferred answer keeps its word (`amp::Inbound::word`). A
@@ -888,10 +845,9 @@ zero-length answer is still a genuine empty answer, a call its receiver died hol
 whose route a resynchronisation stopped believing, or a deferred answer whose bytes were lost, and
 a caller cannot tell those apart.
 
-*Why the reason rides the badge word and not the tag.* `ReplyTag::seq` has a spare half, and it
-stays spare: writing it would make the SERVING node an author of the CALLING node's own route word,
-and the whole of why an unvalidated tag may cross is that the serving node spends neither field and
-hands both back exactly as they arrived. The badge word of a reply
+*Why the reason rides the badge word and not the tag.* The whole of why an unvalidated tag may cross
+is that the serving node spends neither field and hands both back exactly as they arrived; writing
+one would make the SERVING node an author of the CALLING node's own route word. The badge word of a reply
 was always the serving node's own writing, and the calling node spends it through one comparison: a
 malformed peer can forge a refusal there as it can forge an empty answer, which costs its own caller
 nothing more.
@@ -921,8 +877,8 @@ it, and could not fill its buffer.
 abandons a sender's whole held run at once, which is what makes it memory-safe (`amp::Inbound`'s
 generation), and every live record in that run names a far caller parked on an answer. Each is
 published an empty `PORT_REPLY` carrying its own tag before its record dies, read out of the record
-while it can still be named; each counts `KOS_AMP_COUNT_REPLY_UNSENT`, the service holding that
-capability being about to find its token dead. A publication refused there defers exactly as
+while it can still be named; each counts `KOS_AMP_COUNT_REPLY_UNSENT`. A server that still keeps the address of such a call finds
+its record dead: its reply is `-KOS_ESRCH`, and reaches no call that took the slot since. A publication refused there defers exactly as
 `amp::inbound_reply`'s does.
 
 **Donation does not cross.** There is no thread on the far side to raise and no seam by
@@ -933,17 +889,21 @@ which the first paragraph of this section rules out. The sharper half is that th
 unrelated number lines, so meeting a deadline across nodes is a system-integration act
 across two configurations and neither kernel can check the result.
 
-**The CALLING node holds no reply capability.** Its whole route is the tag, so there is no
-one-shot cap to consume and no `reply_waiters` membership on this side; what makes the delivery
-one-shot is `call_state`, the wake setting `CALL_NONE` so that clause 3 refuses every later reply
-carrying the same tag. **The SERVING node's receiver holds an ordinary `CAP_REPLY`.** What is
-forbidden is naming a far kernel's own handle table, and nothing here does: the record lives in the
-SERVING node's table (`amp::inbound_seat`), and the capability `cap_install_far_reply` seats into
-the receiver's own run carries a handle in the thread pool's RESERVED BAND
-(`ThreadPool::far_reply_handle`) rather than a thread handle. That band is how a far reply
-capability exists without a far table being named, and `cap_reply_thread`'s first clause is what
-keeps a band handle from resolving to a local thread -- the pool's `next` never reaches
-`FAR_REPLY_BASE`, asserted at compile time. So `kos_reply` IS on this path, on the serving side.
+**The CALLING node keeps nothing but the wait.** Its whole route is the tag, and the caller is on no
+`reply_waiters` list on this side; what makes the delivery one-shot is the wake, which ends the wait
+every clause above asks for. **The SERVING node's receiver holds an ordinary reply address**, with
+`REPLY_FAR` in its low byte, that names the call's record (`amp::inbound_take`) and carries the
+record's own count of deaths, moved on by every answer, withdrawal and resynchronisation. The record
+remembers which thread took it, and answers that thread alone (`amp::inbound_of`): any other, or a
+number naming a dead record, reads `-KOS_ESRCH`. The index in the number is the record's among this
+node's own, so no number names another node's.
+
+**A server that never answers a far call keeps a record of the shared window in use.** The record is
+the call's slot in its port's lane, and the caller giving up does not free it: only an answer, the
+server's death or a resynchronisation does. With as many such calls as the lane has slots, that port
+takes no further send or call from that node until one of them is answered. So a server of a far port
+answers every call it takes, one whose caller may have gone included. The serving node does not learn
+that a caller whose call it took gave up: that reply answers 0, and the calling node drops it.
 
 **The serving side (`endpoint_far_call_deliver`, `kernel/syscall/syscall_ipc.cc`).** The doorbell
 service takes one CALL and HOLDS its ring slot: that slot IS this node's record of the far caller
@@ -988,10 +948,9 @@ in order:
 3. a record is seated for the held slot (`amp::inbound_seat`) BEFORE any receiver is popped, so a
    seat that fails refuses the call on the spot and leaves the receiver parked. Every popped
    receiver's call is therefore a record.
-4. a call whose receiver can answer none, taking no metadata or at its reply-capability bound, is
-   refused through that record (`far_call_refusal`, `amp::inbound_refuse`), the receiver still
+4. a call whose receiver can answer none, taking no metadata, is refused through that record (`far_call_refusal`, `amp::inbound_refuse`), the receiver still
    parked, as a local call is before its pop. A receive that meets a held call it cannot answer
-   refuses it the same way and goes on to the next request held. A send asks for no capability and
+   refuses it the same way and goes on to the next request held. A send asks for no answer and
    is always taken.
 5. `wq_pop_highest(e->recv_waiters)` takes the receiver, which carries the record on its TCB
    (`Thread::far_hold`) and is woken with the payload length truncated to its `ipc.len`, as any
@@ -1004,20 +963,18 @@ in order:
 slot its record holds. It snapshots the payload with interrupts open, checks the record on both
 sides of that copy, then copies the private snapshot to its buffer. The record is settled under the
 lock afterwards. `kos_recv_info` carries the badge the call's slot carried, which its record keeps
-(`amp::Inbound::badge`), beside a `CAP_REPLY` installed for the record (`cap_install_far_reply`)
-**only where the bytes landed**: a capability is disclosed only beside the bytes it answers for, which is the rule
-the local rendezvous keeps by minting only after its own copy. Where no capability reaches the
-receiver, for a send, a refused copy or a refused info write, the landing ANSWERS THE RECORD itself
+(`amp::Inbound::badge`), beside the record's reply address
+**only where the bytes landed**: an address is disclosed only beside the bytes it answers for. Where
+none reaches the receiver, for a send, a refused copy or a refused info write, the landing ANSWERS THE RECORD itself
 (a `PORT_REPLY` carrying the tag, the count taken for a send landed, which releases the slot).
-**A refused copy and a refused info write are ONE fault with ONE answer**: the receiver is told `-KOS_EFAULT` with `reply_cap`
-reading `KOS_CAP_NONE`, a capability already installed is undone (`cap_uninstall_far_reply`), and
-the record is answered `REPLY_FAULTED` (`amp::inbound_fault`). A receiver that never
+**A refused copy and a refused info write are ONE fault with ONE answer**: the receiver is told `-KOS_EFAULT` with `reply_to`
+reading `KOS_REPLY_NONE`, and the record is answered `REPLY_FAULTED` (`amp::inbound_fault`). A receiver that never
 lands, the slay exit and every `exit_current` included, gives the record back in `cap_teardown`,
 which answers it the same way. A resynchronisation that frees the record before or during the
 snapshot has already answered its caller, so the landing returns `-KOS_EPIPE` without copying a
-later call's bytes or disclosing a reply capability. If it runs while the private snapshot is
+later call's bytes or disclosing an address. If it runs while the private snapshot is
 copied to the user, those bytes still belong to the old call; the final record check refuses the
-reply capability and returns `-KOS_EPIPE`. A peer can still overwrite a live held slot outside the
+address and returns `-KOS_EPIPE`. A peer can still overwrite a live held slot outside the
 protocol; the validation does not defend against a hostile peer.
 
 The receiver then answers with an ordinary `kos_reply`. The record routes it to
@@ -1041,28 +998,23 @@ refusal is live and not folded.
 
 ## Lifecycle / death matrix
 
-The cap is consumed exactly once per unpark:
+A caller is answered exactly once per park:
 
 | Event | Mechanism | Caller outcome |
 |---|---|---|
-| `kos_reply` success | consume, copy reply, wake | woken, reply bytes |
-| `kos_reply` to a stale caller | consume anyway, `-KOS_ESRCH` to server | n/a (already timed out) |
-| `kos_reply` on an abandoned cap whose caller is mid-call elsewhere | consume; the reply-waiter unlink misses, so complete as if gone | untouched: its live call is another server's |
+| `kos_reply` success | copy reply, wake | woken, reply bytes |
+| `kos_reply` with the address of a call that is over, whoever its caller waits on now | refused by the number or the wait, `-KOS_ESRCH` to server | untouched |
 | `kos_call` deadline expires in `CALL_SEND_WAIT` | timer unwinds `send_waiters`, reverts D2 | woken, `-KOS_ETIMEDOUT`, never taken |
-| `kos_call` deadline expires in `CALL_REPLY_WAIT` | timer unwinds the donor list, reverts D3 | woken, `-KOS_ETIMEDOUT`; server keeps the cap |
-| second `kos_reply` / bad handle | resolve fails at lookup | unaffected |
-| server `handle_close`s the reply cap | `CAP_REPLY` close arm: EPIPE-wake caller, consume | woken, `-KOS_EPIPE` |
-| server dies mid-transaction (fault -> exit) | `cap_teardown` hits the same close arm | woken, `-KOS_EPIPE` |
+| `kos_call` deadline expires in `CALL_REPLY_WAIT` | timer unwinds the donor list, reverts D3 | woken, `-KOS_ETIMEDOUT`; the server still keeps the address |
+| server dies with calls unanswered (fault -> exit) | `cap_teardown` answers each one on `reply_waiters`, and each far record it took | every one woken, `-KOS_EPIPE`; a far one, an empty answer |
 | server dies while caller still in `CALL_SEND_WAIT`, a `CAP_WAIT` or `KOS_CAP_HANDOUT` holder remaining | nothing: the endpoint can still be served | stays parked under its deadline |
 | the last `CAP_WAIT` and `KOS_CAP_HANDOUT` holder goes while caller still in `CALL_SEND_WAIT` | the drop drains `send_waiters` | woken, `-KOS_ECONNREFUSED` |
-| endpoint destroyed while a reply is outstanding | nothing -- the cap names the CALLER, not the endpoint | server can still reply; woken normally |
-| mint fails, fastpath | fail the call `-KOS_EMFILE` BEFORE any side effect | error return, no state change |
-| mint fails, slowpath (pop at recv) | wake the popped caller `-KOS_EMFILE`, recv retries | woken, `-KOS_EMFILE` |
+| endpoint destroyed while a reply is outstanding | nothing -- the address names the CALLER, not the endpoint | server can still reply; woken normally |
 | info-less receiver hit at recv (slowpath) | wake the popped caller `-KOS_ENOTSUP`, recv keeps scanning | woken, `-KOS_ENOTSUP` |
 | server closes / loses its `WAIT` cap while `ep->server == it` | close arm clears `ep->server` + recomputes | any lingering D2 donation dropped |
 
-The `CAP_REPLY` close arm runs the SAME full stale-resolve as `kos_reply` before waking,
-which is load-bearing because a timed call can leave a stale cap behind. A teardown wake runs with
+A server may keep any number of callers, so its death answers them `KCAP_TEARDOWN_CHUNK` (4) to one
+hold of the lock, as it sweeps its capabilities. A teardown wake runs with
 the closer `dying` and still `RUNNING`: `EXITED` is set only after `cap_teardown` returns.
 `sched::wake` defers the switch for a woken caller that does not outrank the closer and ADMITS one
 that does, so what makes this safe is that the sweep is RESUMABLE, not that it is uninterrupted. The
@@ -1082,7 +1034,7 @@ walks a shorter chain and never a torn one.
   deadline, and an endpoint that can still be served keeps it parked, whether or not a server
   ever comes back; a finite timeout is the bounded form, and its deadline covers both phases (the wait on `send_waiters` and
   the wait for the reply). A timeout does not abort the transaction: a request a server has
-  already taken stays taken, and that server still holds the reply cap.
+  already taken stays taken, and that server still keeps its reply address.
 - **A caller may be root, and an UNTIMED root park is terminal for the whole system.** A pool
   caller holding a valid `CAP_SIGNAL` on an endpoint whose receiver never takes the request is
   parked forever, and
@@ -1106,7 +1058,7 @@ walks a shorter chain and never a torn one.
   receiver already parked, or through the held arm of the driver's own receive. Either one that
   cannot copy into the driver's buffer answers it `-KOS_EFAULT`, and the record is taken all the
   same: left held, every receive into that buffer would refuse it again.
-- **No cross-call state hold.** A reply cap lives across exactly one transaction; there is
+- **No cross-call state hold.** A reply address answers exactly one transaction; there is
   no bus-claim/session that spans multiple calls (a coherent multi-phase transaction is
   expressed as one call with multiple segments -- see `bus-service.md`).
 - **The far call's checks stop a broken peer, not a hostile one.** Each node validates what it reads from

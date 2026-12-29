@@ -13,7 +13,7 @@
 #define KICKOS_ERRNO_TABLE(X)                                                                     \
     X(KOS_EPERM,      "privilege or authority denied, or not the owner")                          \
     X(KOS_ENOENT,     "no program or declared instance of that name")                             \
-    X(KOS_ESRCH,      "reply target gone: the caller is stale")                                   \
+    X(KOS_ESRCH,      "no caller waits for this reply")                                           \
     X(KOS_EIO,        "the device or its controller failed the transfer")                         \
     X(KOS_ENXIO,      "no such device or address")                                                \
     X(KOS_EBADF,      "handle names nothing valid")                                               \

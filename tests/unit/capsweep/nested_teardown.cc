@@ -83,6 +83,10 @@ namespace kickos
             Thread* g_line_owner = nullptr;
             uint8_t g_line_slot_type = 0xFFu;
 
+            void nothing_in_the_gap()
+            {
+            }
+
             void sweep_the_inner_thread()
             {
                 trace_add("nest-in");
@@ -248,6 +252,39 @@ namespace kickos
             EXPECT_EQ(last_sender->wait_result, -KOS_ECONNREFUSED)
                 << "the cap past the boundary was released after the nest";
             EXPECT_FALSE(cap_teardown_active()) << "both sweeps balanced their depth";
+        }
+
+        // A server keeps as many callers as it likes, so its death answers them a chunk to a
+        // masked window: one full here, and the two others in the sweep's last.
+        TEST_F(CapSweep, a_dying_server_answers_every_caller_it_kept_in_chunks)
+        {
+            constexpr int KEPT = KCAP_TEARDOWN_CHUNK + 2;
+            Thread* const server = dying_sweeper(0, KICKOS_CAP_FIRST_DYNAMIC + 1);
+            Thread* kept[KEPT];
+            for (int i = 0; i < KEPT; i++)
+            {
+                kept[i] = spawn(1 + i, PRIO_PEER);
+                IrqLock lock;
+                testfix::seat_blocked(kept[i]);
+                policy_on_remove(kept[i]);
+                kept[i]->call_state = CALL_REPLY_WAIT;
+                kept[i]->wait_result = WAIT_RESULT_POISON;
+                reply_donor_park(server, kept[i]);
+            }
+            trace_reset();
+            run_in_chunk_gap(nothing_in_the_gap, 1u);
+
+            cap_teardown(server);
+
+            EXPECT_STREQ(trace(), "gap1 gap2 gap3 gap4")
+                << "the masked windows grew with the callers kept";
+            for (Thread* const t : kept)
+            {
+                EXPECT_EQ(t->wait_result, -KOS_EPIPE);
+                EXPECT_EQ(t->call_state, CALL_NONE);
+                EXPECT_NE(t->state, ThreadState::BLOCKED);
+            }
+            EXPECT_TRUE(server->reply_waiters.empty());
         }
 
         // --- the line a peer respawns into ---------------------------------------------

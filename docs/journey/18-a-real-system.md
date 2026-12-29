@@ -451,7 +451,7 @@ enters `serve_loop` and never leaves it while the system runs:
 
 ```cpp
     // Send this reply when receiving the next request.
-    kos_cap_t reply_cap = KOS_CAP_NONE;
+    kos_reply_t reply_to = KOS_REPLY_NONE;
     size_t reply_len = 0;
     while (true)
     {
@@ -462,19 +462,19 @@ enters `serve_loop` and never leaves it while the system runs:
             // The other clients wait on the first endpoint, in the kernel's queue.
             kos_reply_recv_opts_init(&opts, KOS_SPI_CAP_HOLD, 0u, hold.until);
         }
-        opts.info.reply_cap = KOS_CAP_NONE;
+        opts.info.reply_to = KOS_REPLY_NONE;
         // Never the previous client's: a receive that wrote no info grants nothing.
         opts.info.badge = KOS_BADGE_NONE;
-        long const n = kos_reply_recv(reply_cap, msg,
+        long const n = kos_reply_recv(reply_to, msg,
                                       kos_call_lens_pack(reply_len, sizeof(msg)), &opts);
         // ...
         reply_len = serve_one(bus, hold, opts.info.badge, msg, static_cast<size_t>(n));
-        reply_cap = opts.info.reply_cap;
+        reply_to = opts.info.reply_to;
     }
 ```
 
 `kos_reply_recv` is the fused "reply to the last caller, then wait for the next one" syscall. On
-the first pass there is no caller yet (`reply_cap` is `KOS_CAP_NONE`), so it only waits, on the
+the first pass there is no caller yet (`reply_to` is `KOS_REPLY_NONE`), so it only waits, on the
 endpoint at `KOS_SPI_CAP_EP`, which is `KOS_SPAWN_DELEGATED_CAP0`: the slot the task's create
 put it in. The thread parks ([05, Stop 3](05-call-and-reply.md)). This client opens no transaction, so
 `hold` is never active here and the loop stays on that endpoint. `hold` is the one thing the service
@@ -634,15 +634,15 @@ through `KOS_SYS_CALL_REG` ([05, Stop 11](05-call-and-reply.md)), as long as the
 CONFIG of 12 bytes fits. A transfer never does: its reply capacity is 256. So it
 takes `kos_call_generic`, the `KOS_SYS_CALL` syscall, and the path [05](05-call-and-reply.md)
 walks from Stop 4 to Stop 8: the kernel finds the driver parked in its receive, copies the 27
-bytes straight into the driver's `msg`, mints a one-shot **reply capability** into the driver's
-handle table, parks the client and switches to the driver.
+bytes straight into the driver's `msg`, tells the driver the call's **reply address**,
+parks the client and switches to the driver.
 
 The client runs at priority 9 and the driver at 12, so the driver already outranks its caller.
 The priority the call lends ([05, Stop 6](05-call-and-reply.md)) changes nothing here; it matters
 when a higher-priority client calls a lower-priority service.
 
-The driver wakes in `kos_reply_recv` with `n = 27` and the reply capability in
-`opts.info.reply_cap`, and calls `serve_one`. It checks the header (`proto`, `op`), and that the request's
+The driver wakes in `kos_reply_recv` with `n = 27` and the reply address in
+`opts.info.reply_to`, and calls `serve_one`. It checks the header (`proto`, `op`), and that the request's
 badge grants the chip select it names (`select_granted`) and the right it needs (`kos_badge_grants`): a request
 naming a chip select the composition did not give this client is answered `-KOS_EACCES` before any segment is
 read. It then makes a device handle from the setting in the request, with the class's own
@@ -743,16 +743,15 @@ interrupt-paced alternative)
 
 `serve_one` writes a `kos_bus_rsp` over the start of the same buffer: `status = 0`, `len = 7`,
 followed by the 7 received bytes already in place. It returns 11, the reply's length. The reply is
-not sent from `serve_one`: `serve_loop` keeps the reply capability and the length, and sends them
+not sent from `serve_one`: `serve_loop` keeps the reply address and the length, and sends them
 as the first half of its next `kos_reply_recv`. One syscall answers this client and waits for the
 next one. The kernel copies the 11 bytes into the client's `msg` (a call is in place: the reply
-lands in the buffer the request left from), consumes the reply capability, wakes the client and
+lands in the buffer the request left from), wakes the client and
 parks the driver ([05, Stop 8](05-call-and-reply.md)).
 
 Every path through `serve_one` returns a length, the error paths included (`reply_error` builds a
 header with a negative status and no payload). That is the service's half of the call contract:
-a reply capability the loop forgot to answer would leave its client parked for good, and the driver
-unable to take another call.
+a call the loop forgot to answer would leave its client parked for good.
 
 The client now holds two answers, and they mean different things:
 
@@ -886,8 +885,8 @@ capability](../book/the-fast-path-is-the-capability-gpio-direct-mmio.md)
 
 ### Stop 11: when the client fails
 **Where:** `user/include/kickos/sys/spi_service.h`, `serve_loop`; `user/include/kickos/kos.h`,
-`serve_transaction_failed`; `kernel/thread/park.cc`, `thread_abort_park`; `kernel/syscall/cap.cc`,
-`cap_reply_thread`, `endpoint_rights_dropped`; `system/init/compose/walk.cc`, `Walk::wake`, `Walk::end`
+`serve_transaction_failed`; `kernel/thread/park.cc`, `thread_abort_park`; `kernel/syscall/syscall_ipc.cc`,
+`reply_caller`; `kernel/syscall/cap.cc`, `endpoint_rights_dropped`; `system/init/compose/walk.cc`, `Walk::wake`, `Walk::end`
 
 Ask what a broken client can do to the driver when the bus is served. Read it from the driver's
 side: everything the client can reach is its `SIGNAL` capability, so everything it can do is
@@ -904,9 +903,8 @@ call, or stop calling.
   trusts a length it was sent: it checks the framing fits the message and the total fits the
   class ceiling before it copies.
 - **The client dies mid-call.** Its parked thread is unwound by `thread_abort_park`, which leaves
-  the driver holding the reply capability (reaching into the driver's table to take it back would
-  cross the boundary between the two tasks). The driver's next `kos_reply_recv` resolves the capability in `cap_reply_thread`, finds no caller
-  parked on that call, answers the reply half `-KOS_ESRCH`, and, for that code, still runs the
+  the driver with the address of a call that is over. The driver's next `kos_reply_recv` finds no caller
+  waiting in that call (`reply_caller`), answers the reply half `-KOS_ESRCH`, and, for that code, still runs the
   receive half. The service just takes the next request.
 - **The client's capability closes.** It is a `SIGNAL` capability, so closing it does not touch
   the endpoint's receiver count. `endpoint_rights_dropped` acts only when a `WAIT`-bearing
@@ -935,7 +933,7 @@ are not symmetric)](../reference/ipc-call-reply.md), [09](09-fault-and-kill.md)
 
 ### Stop 12: when the driver dies
 **Where:** `system/driver/mk64f/k64dspi/k64dspi.cc`, `bus_thread`; `user/src/driver_service.cc`,
-`trap`; `kernel/syscall/cap.cc`, `obj_close_protocol` (the `CAP_REPLY` arm), `endpoint_rights_dropped`,
+`trap`; `kernel/syscall/cap.cc`, `cap_teardown`, `reply_orphan_one`, `endpoint_rights_dropped`,
 `refuse_senders`; `kernel/include/kickos/endpoint.h`, `endpoint_servable`;
 `system/init/compose/walk.cc`, `Walk::wake`, `Walk::death`, `Walk::drop`, `Walk::propagate`
 
@@ -945,11 +943,11 @@ an illegal instruction in a loop. Its task then dies by the fault path, the same
 bring-up failure in Stop 4 (`kos_spi_bus_open_window` refused) takes that road, and so does the end of
 `serve_loop`.
 
-The kernel's teardown of the dying driver closes every capability it held ([09, Stop
-7](09-fault-and-kill.md)). Two of them matter to the client.
+The kernel's teardown of the dying driver closes every capability it held and answers every caller it
+had not ([09, Stop 7](09-fault-and-kill.md)). Two things matter to the client.
 
-1. **A reply capability, if the driver died holding a request.** The `CAP_REPLY` arm of
-   `obj_close_protocol` finds the parked caller, sets its result to `-KOS_EPIPE` and wakes it.
+1. **Its own call, if the driver died holding a request.** `reply_orphan_one` finds the parked caller on
+   the driver's `reply_waiters`, sets its result to `-KOS_EPIPE` and wakes it.
    EPIPE means "the server died holding your request": the client knows the transaction may have
    half-run.
 2. **The endpoint capability with `WAIT`.** It was the only receive-bearing capability (Stop 3:

@@ -852,13 +852,13 @@ every kernel line after them.
 ## The two protocols a published console endpoint carries
 
 A published console endpoint carries **two** protocols on one capability, told apart by
-whether the message arrived with a reply capability:
+whether the message arrived with a reply address:
 
 - a **plain send** is raw console bytes (this is the route a publish puts libc stdout on), and
 - a **`kos_call`** is a `struct kos_uart_req` frame from `<kickos/sys/uart.h>`.
 
 A driver must therefore receive with `kos_reply_recv` asking for a `struct kos_recv_info`,
-and branch on `info.reply_cap`. **A driver that drains the endpoint without separating them
+and branch on `info.reply_to`. **A driver that drains the endpoint without separating them
 writes the request frame to the wire as though it were text AND never replies, so the caller
 parks forever on a reply that cannot come.** An unimplemented op is refused, never ignored:
 refusing costs the caller an error, ignoring costs it the system.
