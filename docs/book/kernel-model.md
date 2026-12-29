@@ -112,7 +112,8 @@ urgent, from `KICKOS_PRIO_MIN` to `KICKOS_PRIO_MAX`, and the idle thread sits be
 them all. The highest-priority ready thread always runs. Within one level, each thread
 picks its own policy: FIFO, or RR with its own quantum. A FIFO thread runs until it
 blocks, yields or is preempted by a more urgent one. An RR thread also gives way to an
-equal-priority peer when its quantum ends. This is the classic real-time model, and its
+equal-priority peer when its quantum ends. Only the time it runs counts: preempted by a more urgent
+thread, it comes back to the rest of its quantum. This is the classic real-time model, and its
 behaviour is easy to state, which is what predictability needs.
 
 A task also carries a **priority ceiling**, granted when the task is created. Its

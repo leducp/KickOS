@@ -141,8 +141,12 @@ namespace kickos
     // something other than what was last armed comes through here.
     void ktime_disarm(Held held);
 
-    // Settles the landing a booking left owed: stamps the landed thread's slice and rearms the
-    // comparator for it. A no-op when none is owed.
+    // Starts or resumes the slice of `t`, a policy_sliced thread this core now runs, and arms the
+    // comparator for it.
+    void ktime_slice_start(Thread* t, Held held);
+
+    // Settles the landing a booking left owed: ktime_slice_start for the landed thread. A no-op
+    // when none is owed.
     void ktime_land(Held held);
 
     // Where the arch performs a switch booked in an interrupt at that interrupt's exit, the end of

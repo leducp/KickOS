@@ -137,9 +137,8 @@ namespace kickos
     namespace
     {
         // The soonest event the core must wake for once `incoming` runs: the sleep queue's
-        // head, or its policy deadline. A booked thread whose switch lands later contributes no
-        // slice until ktime_land stamps it; sched::tick_rr skips it on the same flag.
-        uint64_t next_event(Thread const* incoming)
+        // head, or the end of the slice.
+        uint64_t next_event([[maybe_unused]] Thread const* incoming)
         {
             uint64_t next = UINT64_MAX;
             Thread const* const head = kernel().sleepq(kickos_kernel_core());
@@ -147,13 +146,7 @@ namespace kickos
             {
                 next = head->deadline_ns;
             }
-#if KICKOS_ARCH_SWITCH_LANDS_LATER
-            if (kernel().switch_landing_owed[kickos_kernel_core()] != 0)
-            {
-                incoming = nullptr;
-            }
-#endif
-            uint64_t const event = sched::next_timed_event(incoming);
+            uint64_t const event = sched::next_timed_event();
             if (event < next)
             {
                 next = event;
@@ -180,24 +173,19 @@ namespace kickos
             return next;
         }
 
-        // Floored against the clock read here: the work between a deadline's birth and this
-        // call can outlast the min delta, and a comparator programmed in the past raises again
-        // before its handler returns, so the handler runs back to back and no thread is ever
-        // resumed.
-        void program(uint64_t next)
+        // `now` is a clock read this span has just made: the work between a deadline's birth and
+        // this call can outlast the min delta, and a comparator programmed in the past raises
+        // again before its handler returns, so the handler runs back to back and no thread is
+        // ever resumed.
+        void program(uint64_t next, uint64_t now)
         {
             kernel().timer_armed_ns[kickos_kernel_core()] = next;
-            if (next == UINT64_MAX)
-            {
-                arch_timer_disarm();
-                return;
-            }
-            arch_timer_arm(ktime_floored(ktime_now(), next));
+            arch_timer_arm(ktime_floored(now, next));
         }
     }
 
     [[gnu::hot]]
-    void ktime_rearm(Thread const* incoming, Held)
+    void ktime_rearm(Thread const* incoming, Held held)
     {
         uint64_t const next = next_event(incoming);
         // The dedup key is `next` itself, never a value re-derived from the clock: this runs on
@@ -206,12 +194,28 @@ namespace kickos
         {
             return;
         }
-        program(next);
+        if (next == UINT64_MAX)
+        {
+            ktime_disarm(held);
+            return;
+        }
+        program(next, ktime_now());
     }
 
-    // Stamped from the clock read here, so the landed thread runs at least the min delta whatever
-    // the switch cost before this point. Armed through the dedup: a reprogram on every landing
-    // holds off a deadline inside the min-delta window for as long as landings keep coming.
+    // Stamped from the clock read here, so the thread runs at least the min delta whatever the
+    // switch cost before this point. Armed through the dedup: a reprogram on every switch holds
+    // off a deadline inside the min-delta window for as long as switches keep coming.
+    void ktime_slice_start(Thread* t, Held)
+    {
+        uint64_t const now = ktime_now();
+        policy_on_switch_in(t, now);
+        uint64_t const next = next_event(t);
+        if (next != kernel().timer_armed_ns[kickos_kernel_core()])
+        {
+            program(next, now);
+        }
+    }
+
     void ktime_land(Held held)
     {
         KernelCore const me = kickos_kernel_core();
@@ -220,9 +224,7 @@ namespace kickos
             return;
         }
         kernel().switch_landing_owed[me] = 0;
-        Thread* const t = sched::current();
-        policy_on_switch_in(t);
-        ktime_rearm(t, held);
+        ktime_slice_start(sched::current(), held);
     }
 
     [[gnu::hot]]

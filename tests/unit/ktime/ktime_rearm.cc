@@ -41,9 +41,12 @@ namespace
     uint64_t g_armed = UINT64_MAX; // last deadline handed to arch_timer_arm
     uint32_t g_arms = 0;
     uint32_t g_disarms = 0;
-    uint64_t g_slice = UINT64_MAX; // the policy deadline next_timed_event answers for a thread
+    uint64_t g_slice = UINT64_MAX;      // the slice end policy_on_switch_in publishes
+    uint64_t g_slice_live = UINT64_MAX; // the slice end next_timed_event answers
+    uint64_t g_switch_in_now = 0;
     uint32_t g_switch_ins = 0;
     uint32_t g_irq_saves = 0;
+    uint32_t g_clock_reads = 0;
     bool g_expiry_staged = false; // an arm that expects ktime_on_timer to unwind a park
     kickos::Thread* g_expired = nullptr;
 }
@@ -58,7 +61,11 @@ extern "C"
     }
     void arch_irq_restore(arch_irq_state_t) {}
 
-    uint64_t arch_clock_now(void) { return g_now; }
+    uint64_t arch_clock_now(void)
+    {
+        g_clock_reads++;
+        return g_now;
+    }
 
     void arch_timer_arm(uint64_t deadline_ns)
     {
@@ -134,9 +141,11 @@ namespace kickos
         return c->switch_count;
     }
 
-    void policy_on_switch_in(Thread*)
+    void policy_on_switch_in(Thread*, uint64_t now)
     {
         g_switch_ins++;
+        g_switch_in_now = now;
+        g_slice_live = g_slice;
     }
 
     namespace sched
@@ -165,13 +174,9 @@ namespace kickos
 
         // The seam reports "no timed event" and the reschedule only arms the timer as the
         // switch would, which leaves the sleeper on the sleepq for an arm to read.
-        uint64_t next_timed_event(Thread const* t)
+        uint64_t next_timed_event()
         {
-            if (t == nullptr)
-            {
-                return UINT64_MAX;
-            }
-            return g_slice;
+            return g_slice_live;
         }
         Thread* current()
         {
@@ -213,6 +218,8 @@ namespace
         g_arms = 0;
         g_disarms = 0;
         g_slice = UINT64_MAX;
+        g_slice_live = UINT64_MAX;
+        g_switch_in_now = 0;
         g_switch_ins = 0;
         g_expiry_staged = false;
         g_expired = nullptr;
@@ -448,28 +455,20 @@ TEST(KTime, a_fired_comparator_is_reprogrammed_for_the_same_deadline)
 }
 
 #if KICKOS_ARCH_SWITCH_LANDS_LATER
-// A switch booked for a later exception: until it lands, the comparator holds no slice, so no
-// expiry can be taken against a thread that has not run. The landing stamps the slice and
-// programs it from the clock read there, however long the landing took.
-TEST(KTime, a_booked_switch_arms_no_slice_until_it_lands)
+// The landing starts the slice from the clock it reads, however long the switch took to land.
+TEST(KTime, a_landing_starts_the_slice_from_its_own_clock_read)
 {
     reset();
     g_now = 5000000;
-    g_slice = g_now + 2 * KICKOS_TIMER_MIN_DELTA_NS; // the incoming thread's live deadline
+    g_slice = g_now + 2 * KICKOS_TIMER_MIN_DELTA_NS;
     kernel().switch_landing_owed[kickos_kernel_core()] = 1;
-    {
-        IrqLock lock;
-        ktime_rearm(sched::current(), lock);
-    }
-    EXPECT_EQ(g_arms, 0u) << "the slice of a thread not yet landed was armed";
-    EXPECT_EQ(g_armed, UINT64_MAX);
-
     g_now += 3 * KICKOS_TIMER_MIN_DELTA_NS; // a slow switcher exception
     {
         IrqLock lock;
         ktime_land(lock);
     }
-    EXPECT_EQ(g_switch_ins, 1u) << "the landing did not stamp the landed thread's slice";
+    EXPECT_EQ(g_switch_ins, 1u) << "the landing did not start the landed thread's slice";
+    EXPECT_EQ(g_switch_in_now, g_now);
     EXPECT_EQ(kernel().switch_landing_owed[kickos_kernel_core()], 0u);
     EXPECT_EQ(g_armed, g_now + KICKOS_TIMER_MIN_DELTA_NS)
         << "the landed thread's comparator was not programmed from the landing";
@@ -499,6 +498,22 @@ TEST(KTime, a_landed_slice_after_the_armed_deadline_writes_no_comparator)
     EXPECT_EQ(g_armed, armed);
 }
 #endif
+
+// One clock read stamps the slice and floors the comparator: on some parts a read is a multiply,
+// and this is on every switch to a round-robin thread.
+TEST(KTime, a_slice_start_reads_the_clock_once)
+{
+    reset();
+    g_now = 5000000;
+    g_slice = g_now + 10 * KICKOS_TIMER_MIN_DELTA_NS;
+    uint32_t const reads = g_clock_reads;
+    {
+        IrqLock lock;
+        ktime_slice_start(sched::current(), lock);
+    }
+    EXPECT_EQ(g_armed, g_slice);
+    EXPECT_EQ(g_clock_reads - reads, 1u);
+}
 
 #if not KICKOS_ARCH_SWITCH_LANDS_LATER
 // Every device interrupt's exit asks, and with nothing owed it must cost no lock: on a kernel

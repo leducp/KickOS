@@ -219,6 +219,9 @@ namespace kickos
         uint8_t cap_irq_live = 0;
         // A TaskRole, set at spawn: whether this thread's exit ends its group (task_end).
         uint8_t task_role = 0;
+        // The slice in slice_left_ns began under a lent priority and is not in use at the
+        // thread's own yet, so it holds no turn there.
+        bool slice_lent = false;
 
 #if KICKOS_KERNEL_CORES > 1
         // Allowed cores: one bit pins the thread, multiple bits allow migration.
@@ -258,11 +261,11 @@ namespace kickos
         // Written under IrqLock.
         int32_t notify_bound = KOS_NOTIFY_UNBOUND;
         // CapAuthority (AUTH_*) bits, read by cap_check_authority without IrqLock (cap.h), so it
-        // stays one aligned word: seated before the thread first runs, then only narrowed. It
-        // takes the padding before slice_deadline_ns wherever uint64_t aligns to 8; RXv3 pays
-        // its four bytes.
+        // stays one aligned word: seated before the thread first runs, then only narrowed.
         uint32_t authority = 0;
-        uint64_t slice_deadline_ns = 0;
+        // What is left of a round-robin slice while the thread is switched out, and what it was
+        // while the thread runs. 0 is no slice: the next run starts a whole one.
+        uint32_t slice_left_ns = 0;
         // The reply address of this thread's latest call (kickos/reply.h), moved on by each call
         // before it is delivered. It belongs to the SLOT: a zeroing for the next occupant keeps it,
         // or an address a server kept would name that occupant's calls.

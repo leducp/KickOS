@@ -709,7 +709,8 @@ struct kos_thread_params
                          // Above KICKOS_MAX_SPAWN_GRANTS: -KOS_EINVAL. That bound is the
                          // spawn stager's, NOT the child table's ceiling.
     uint8_t flags;       // enum kos_thread_flags; a bit none names: -KOS_EINVAL
-    // RR slice; 0 => none. Below 0 or above UINT32_MAX nanoseconds: -KOS_EINVAL.
+    // RR slice, in time the thread runs: one preempted comes back to the rest of it. 0 => none.
+    // Below 0 or above UINT32_MAX nanoseconds: -KOS_EINVAL.
     kos_duration_t quantum;
     // The windows this thread holds, each its own and none its task's (0 => none), read
     // once at the spawn. More than KICKOS_MAX_THREAD_WINDOWS entries: -KOS_EINVAL.

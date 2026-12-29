@@ -103,21 +103,21 @@ namespace kickos
     // and the ready structure; the core touches ready state only through these.
     Thread* policy_pick_next();
     // Links `t` behind its equals, or with `lowered`, for a thread whose priority fell while it
-    // was linked, ahead of them where it is FIFO.
+    // was linked, ahead of them where it still holds its turn: FIFO, or inside a slice it began,
+    // or was preempted in ahead of them, at its own priority.
     void policy_on_ready(Thread* t, bool lowered = false);
     void policy_on_remove(Thread* t);
     void policy_on_yield(Thread* t);
-    void policy_on_slice_expire(Thread* t);
 
-    // The core owns the clock, the policy the deadline. on_switch_in arms the incoming thread;
-    // next_timed_event is its earliest deadline (UINT64_MAX = none), answered for the thread named
-    // rather than the current one: the switch path knows the incoming thread before it is seated.
-    void policy_on_switch_in(Thread* t);
-    uint64_t policy_next_timed_event(Thread const* t);
-    // on_switch_in where a switch is booked to land later: true when the booking settled it, with
-    // no slice to stamp or a live deadline the switch keeps; false, writing nothing, when the
-    // stamp waits for the landing.
-    bool policy_on_switch_in_booked(Thread* t);
+    // The timed-event seam, for a `sliced` thread alone. on_switch_in starts or resumes the slice
+    // of the thread this core runs from `now`, next_timed_event is when it ends (UINT64_MAX =
+    // none), on_slice_expire takes that end, and on_switch_out, while next_timed_event names one
+    // and ahead of the thread leaving RUNNING, keeps the rest.
+    bool policy_sliced(Thread const* t);
+    void policy_on_switch_in(Thread* t, uint64_t now);
+    void policy_on_switch_out(Thread* t);
+    void policy_on_slice_expire(Thread* t, uint64_t now);
+    uint64_t policy_next_timed_event();
 
 #if KICKOS_KERNEL_CORES > 1
     // Cross-core placement, answered over the policy's own ready structure. `place` names where
@@ -234,8 +234,8 @@ namespace kickos
         // threads through policy hooks before changing prio, which indexes their lists.
         // BLOCKED threads need no reorder because wait queues scan priorities at pop.
         // Does not reschedule the calling core or apply the task priority ceiling; inherited
-        // priority is kernel-controlled. A lowering puts a FIFO thread ahead of the threads ready
-        // at its new priority, as an inherited priority ending must not cost it its turn; a
+        // priority is kernel-controlled. A lowering puts a thread that holds its turn ahead of the
+        // threads ready at its new priority, as an inherited priority ending must not cost it; a
         // lowering the thread asked for is owed a policy_on_yield after. Above one core a READY
         // thread linked here is placed again, and a thread linked on a peer, or handed toward one,
         // is re-seated by that peer's dispatch.
@@ -272,8 +272,8 @@ namespace kickos
             return t->base_prio == KICKOS_PRIO_IDLE;
         }
 
-        // The policy's earliest timed event for `t` (ns), or UINT64_MAX for none. `t` may be null.
-        uint64_t next_timed_event(Thread const* t);
+        // The policy's earliest timed event on this core (ns), or UINT64_MAX for none.
+        uint64_t next_timed_event();
         // Runs in the timer ISR on every expiry: if the policy has a timed event due at `now`
         // (an RR slice), let it act, then reschedule. The expiry body takes the exclusion before
         // reading the queue.

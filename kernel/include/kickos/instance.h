@@ -248,10 +248,12 @@ namespace kickos
         PerCore<Thread*> sleepqs;
         // What each core's one-shot comparator is programmed for, and the sole authority for
         // it. UINT64_MAX means disarmed. Zero-initialised deliberately: 0 is a value no
-        // computation here can produce (arm_slice answers UINT64_MAX for a FIFO thread,
-        // a deadline is floored at now + MIN_DELTA), so the first rearm always programs
-        // whatever a bring-up probe left in the hardware.
+        // computation here can produce (a deadline is floored at now + MIN_DELTA), so the first
+        // rearm always programs whatever a bring-up probe left in the hardware.
         uint64_t timer_armed_ns[KICKOS_KERNEL_CORES] = {};
+        // When the slice of the thread each core runs ends, 0 for none: a FIFO thread, or one
+        // whose switch has not landed.
+        uint64_t slice_end_ns[KICKOS_KERNEL_CORES] = {};
 #if KICKOS_SCHED_PERIODIC_TICK
         // Each core's next tick, absolute, moved only by the timer once it has passed; 0 is unset.
         uint64_t tick_next_ns[KICKOS_KERNEL_CORES] = {};
