@@ -157,7 +157,8 @@ namespace
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
 
         EXPECT_EQ(start_of("console", 0), CONSOLE_START);
-        EXPECT_EQ(fake::calls_of("kos_endpoint_create").size(), 3u) << "every endpoint the init's, made at boot";
+        EXPECT_EQ(fake::calls_of("kos_endpoint_create").size(), 4u)
+            << "every endpoint the init's, made at boot: one per server, and the bus's hold endpoint";
 
         // The ring block the init reserved and self-granted at boot, after the shared region.
         std::vector<fake::Block> const& r = fake::reservations();
@@ -201,6 +202,32 @@ namespace
         EXPECT_EQ(caps[2].rights, static_cast<uint32_t>(KOS_CAP_SIGNAL));
         EXPECT_EQ(fake::objects()[caps[3].object].kind, fake::Kind::ENDPOINT);
         EXPECT_EQ(caps[4].object, caps[0].object);
+    }
+
+    TEST_F(Driver, the_host_of_a_bus_driver_is_passed_both_endpoints_the_driver_serves)
+    {
+        use("watched_hosted");
+        fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+
+        kickos::init::TaskRecord const& bus = harness::record(harness::index_of(*system_, "xmcssc"));
+        uint32_t seen = 0u;
+        for (fake::Cap const& cap : fake::spawned("sensor").at(0)->caps)
+        {
+            int64_t const object = static_cast<int64_t>(cap.object);
+            if (object == fake::object_of(bus.endpoint) and (cap.rights & KOS_CAP_WAIT) != 0u)
+            {
+                EXPECT_EQ(cap.rights, KOS_CAP_WAIT | KOS_CAP_TRANSFER | KOS_CAP_SIGNAL);
+                seen++;
+            }
+            if (object == fake::object_of(bus.hold) and (cap.rights & KOS_CAP_WAIT) != 0u)
+            {
+                EXPECT_EQ(cap.rights, KOS_CAP_WAIT | KOS_CAP_TRANSFER);
+                seen++;
+            }
+        }
+        EXPECT_EQ(seen, 2u);
     }
 
     TEST_F(Driver, a_task_watching_a_driver_it_runs_may_signal_its_own_events)
@@ -256,7 +283,8 @@ namespace
                   std::string::npos)
             << fake::console();
         EXPECT_TRUE(fake::calls_of("kos_notify_create").size() >= 4u);
-        EXPECT_EQ(fake::calls_of("kos_notify_create").size(), fake::calls_of("kos_handle_close").size()
+        // Past those, what spi0 served is closed for good, two endpoints against the two notifications kept.
+        EXPECT_EQ(fake::calls_of("kos_notify_create").size(), fake::calls_of("kos_handle_close").size() - 1u
                                                                    - fake::calls_of("kos_notify_badge").size()
                                                                    - fake::calls_of("kos_irq_claim").size())
             << "every notification and line a refused start made goes back";

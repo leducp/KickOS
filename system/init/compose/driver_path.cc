@@ -44,7 +44,7 @@ namespace kickos::init::driver_path
         }
         if (rc == 0)
         {
-            rc = driver_stage::stage(grants, t.grant_count, r.endpoint, console, &st);
+            rc = driver_stage::stage(grants, t.grant_count, r.endpoint, r.hold, console, &st);
         }
         // Past every claim but one of the console's own line: a driver whose other lines are held is
         // refused with the console still the kernel's.
@@ -75,7 +75,7 @@ namespace kickos::init::driver_path
                 uint16_t const at = static_cast<uint16_t>(g.cap_slot - KOS_SPAWN_DELEGATED_CAP0);
                 caps[at].source_cap = st.at[at];
                 caps[at].rights_mask = KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER;
-                if (g.kind == KOS_GRANT_ENDPOINT_SERVE)
+                if (g.kind == KOS_GRANT_ENDPOINT_SERVE or g.kind == KOS_GRANT_HOLD_SERVE)
                 {
                     caps[at].rights_mask = KOS_CAP_WAIT | KOS_CAP_TRANSFER;
                 }
@@ -155,6 +155,13 @@ namespace kickos::init::driver_path
         for (uint16_t k = 0; k < t.grant_count; k++)
         {
             kos_table_grant const& g = walk.grant(task, k);
+            if (g.kind == KOS_GRANT_HOLD_HOSTED)
+            {
+                kos_cap_grant& hold = caps[g.cap_slot - KOS_SPAWN_DELEGATED_CAP0];
+                hold.source_cap = walk.record(g.target).hold;
+                hold.rights_mask = KOS_CAP_WAIT | KOS_CAP_TRANSFER;
+                continue;
+            }
             if (g.kind != KOS_GRANT_ENDPOINT_HOSTED)
             {
                 continue;

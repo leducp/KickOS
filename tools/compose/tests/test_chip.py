@@ -617,6 +617,20 @@ class Generated(unittest.TestCase):
         self.assertIn("{1u, 0x2u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PA1 alt2: usic.ch0.sclk */", text)
         self.assertIn("        {2u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PA2 */", text)
 
+    def test_a_controller_s_own_chip_select_line_takes_its_place_among_the_pins(self):
+        board = self.small_board("PA1: { alt2: usic.ch0.sclk, gpio: port.0.1 }")
+        with open(self.path, encoding="utf-8") as f:
+            text = f.read()
+        self.write(self.path, text.replace("classes: { spi: [] },", "classes: { spi: [] }, select_lines: [selo0, selo1],"))
+        with open(board, encoding="utf-8") as f:
+            text = f.read()
+        self.write(board, text.replace("chip_selects: [PA2]", "chip_selects: [selo1, PA2, selo0]"))
+        text = chip.generate(self.view(board))["board_devices.h"]
+        self.assertIn('{"/dev/spi0", "/raw/usic/ch0", spi0_pins, 1u, spi0_chip_selects, 3u},', text)
+        self.assertIn("        {PIN_NONE, 1u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* selo1 */\n"
+                      "        {2u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PA2 */\n"
+                      "        {PIN_NONE, 0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* selo0 */\n", text)
+
     def test_a_device_pin_carrying_its_device_twice_is_refused(self):
         board = self.small_board("PA1: { alt1: usic.ch0.dout0, alt2: usic.ch0.sclk, gpio: port.0.1 }")
         with self.assertRaisesRegex(chip.Failure, "device `/dev/spi0` pin `PA1` carries `/raw/usic/ch0` at the "

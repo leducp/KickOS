@@ -31,7 +31,7 @@ kickos_add_unit_test(NAME drv_thread_trap
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The SPI service's device slots over a mock SPI class. HOST-ONLY: spi_serve.cc defines the
+# The SPI service's requests and its loop over a mock SPI class. HOST-ONLY: spi_serve.cc defines the
 # public kos_spi_* and kos_* names.
 kickos_add_unit_test(NAME drv_spi_serve
   SOURCES spi_serve.cc

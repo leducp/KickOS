@@ -635,6 +635,18 @@ def gpio_rows(chip, entry, pins):
                    for pin in pins)
 
 
+def select_rows(chip, entry):
+    """The device_pin rows of an SPI device's chip selects, the number of each its place here."""
+    rows = []
+    for name in entry.chip_selects:
+        if name in entry.select_lines:
+            rows.append("        {PIN_NONE, %du, 0x0u, INPUT_SELECT_NONE, nullptr},%s\n"
+                        % (entry.select_lines[name], comment(name, "c")))
+        else:
+            rows.append(gpio_rows(chip, entry, [name]))
+    return "".join(rows)
+
+
 PULL_NAMES = ("none", "up", "down", "keeper", "up_47k", "up_22k")
 
 
@@ -770,19 +782,21 @@ def emit_devices(view):
     if view.board is not None:
         banner += " and platform/%s/%s.yaml" % (chip.name, view.board.name)
         for entry in view.board.devices:
-            if chip.pad is None and (entry.pins or entry.chip_selects):
+            if chip.pad is None and (entry.pins or entry.select_pins()):
                 raise Failure("device `%s` names pins, and chip `%s` states no `pad` to make their words from"
                               % (entry.name, chip.name))
         entries = [entry for entry in view.board.devices if view.reaches(chip.devices[entry.path.split("/")[2]])]
     lines = ["// %s\n// %s\n" % (banner, chip.manual),
              "\n#ifndef KICKOS_BOARD_DEVICES_H\n#define KICKOS_BOARD_DEVICES_H\n\n#include <stdint.h>\n\n",
              "namespace %s::board\n{\n" % namespace(chip),
-             "    // pin is the number kos_pinmux_set names it by.\n"
+             "    // pin is the number kos_pinmux_set names it by, or PIN_NONE for a chip select that is a line of\n"
+             "    // the controller's own, whose number there is then select.\n"
              "    // select is the whole kos_pinmux_set word, pad bits included; release returns the pin to an\n"
              "    // undriven input. input_select is NONE where the pin states none, since 0 is a selector.\n"
              "    // The select of a chip select and of a GPIO device's pin is its pad's settings alone, to which the\n"
              "    // GPIO class adds the function.\n"
-             "    inline constexpr uint32_t INPUT_SELECT_NONE = 0xFFFFFFFFu;\n\n"
+             "    inline constexpr uint32_t INPUT_SELECT_NONE = 0xFFFFFFFFu;\n"
+             "    inline constexpr uint32_t PIN_NONE = 0xFFFFFFFFu;\n\n"
              "    struct device_pin\n    {\n        uint32_t pin;\n"
              "        uint32_t select;\n        uint32_t release;\n        uint32_t input_select;\n"
              "        char const* role;\n    };\n\n"
@@ -817,7 +831,7 @@ def emit_devices(view):
         if entry.chip_selects:
             selects = "%s_chip_selects" % stem
             lines.append("    inline constexpr device_pin %s[] = {\n%s    };\n"
-                         % (selects, gpio_rows(chip, entry, entry.chip_selects)))
+                         % (selects, select_rows(chip, entry)))
         window = window_of(chip, entry.path)
         if window is None:
             raise Failure("device `%s` raw device `%s` has no window of its own" % (entry.name, entry.path))

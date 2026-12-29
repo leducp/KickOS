@@ -7,7 +7,7 @@
 import os
 import re
 
-from ruamel.yaml.nodes import MappingNode, SequenceNode
+from ruamel.yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 from .subset import (
     ACCESS, C_IDENTIFIER, FILE_NAME, FUNCTION, GPIO_FUNCTION, IDENTIFIER, LINE_ENUM, NAMESPACE, PIN, REGION,
@@ -47,7 +47,7 @@ CLUSTER_FIELDS = ("arch", "count", "smp", "protection", "line_offset", "release"
 CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
     "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "owner", "sysreg", "host",
-    "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "pins",
+    "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "select_lines", "pins",
     "pin_names", "group", "drives",
 )
 PIN_NAMES_FIELDS = ("format", "ports", "first", "bits", "ref")
@@ -183,6 +183,8 @@ class Device:
         self.gate_register_node = None
         # {class: {role: signal}} of the classes it can run, each role in its class's order.
         self.classes = {}
+        # An SPI controller's own chip-select lines, by name, line k at place k.
+        self.select_lines = []
         # {channel or line: Named}
         self.channel_names = {}
         self.line_names = {}
@@ -278,7 +280,10 @@ class BoardDevice:
         self.path = path
         self.function_prefix = function_prefix
         self.pins = pins
+        # In the board file's order, which is a chip select's number: each a pin, or a line of the
+        # controller's own, which `select_lines` maps to its number there.
         self.chip_selects = chip_selects
+        self.select_lines = {}
         # The class its name states.
         self.device_class = None
         # The class whose roles its pins take, or None for an entry of a class with none.
@@ -288,6 +293,9 @@ class BoardDevice:
         self.roles = []
         # {pin: {setting: value}} of the pads the row states something of.
         self.settings = {}
+
+    def select_pins(self):
+        return [name for name in self.chip_selects if name not in self.select_lines]
 
 
 class Pad:
@@ -1391,6 +1399,16 @@ def check_device(f, chip, key, value, windows):
         device.gate_register_node = values["gate_register"]
     if "classes" in values:
         check_classes(f, values["classes"], device, what)
+    if "select_lines" in values:
+        if "spi" not in device.classes:
+            f.refuse(values["select_lines"], "form.inapplicable",
+                     "%s has `select_lines`, the chip selects a controller of class `spi` drives itself" % what)
+        for item in f.sequence(values["select_lines"], "%s select_lines" % what) or ():
+            line = f.name(item, "a line in %s select_lines" % what, IDENTIFIER)
+            if line in device.select_lines:
+                f.refuse(item, "form.duplicate-entry", "%s select_lines lists `%s` twice" % (what, line))
+            elif line is not None:
+                device.select_lines.append(line)
     return device
 
 
@@ -2382,24 +2400,38 @@ def check_board(path, text, report, chips, boards):
                 elif "pins" in values and (signals is not None or not isinstance(values["pins"], MappingNode)):
                     check_pin_list(f, chip, values["pins"], "%s pin" % what, device, used, settings)
                 pins = [pin for pin, node, pin_what in used[first:]]
-                first = len(used)
+                chip_selects = []
+                select_lines = {}
                 if "chip_selects" in values:
                     if device_class is not None and device_class != "spi":
                         f.refuse(values["chip_selects"], "form.inapplicable",
                                  "%s is of class `%s`, which has no chip select" % (what, device_class))
                     items = f.sequence(values["chip_selects"], "%s chip selects" % what)
+                    own_lines = []
+                    if device is not None and chip is not None:
+                        own_lines = chip.devices[values["device"].value.split("/")[2]].select_lines
                     for item in items or ():
+                        if isinstance(item, ScalarNode) and item.value in own_lines:
+                            if item.value in select_lines:
+                                f.refuse(item, "form.duplicate-entry",
+                                         "%s chip selects list `%s` twice" % (what, item.value))
+                                continue
+                            select_lines[item.value] = own_lines.index(item.value)
+                            chip_selects.append(item.value)
+                            continue
                         pin_node, stated = split_pin(f, item, "%s chip select" % what)
                         if pin_node is not None:
+                            first = len(used)
                             pin = check_gpio_pin(f, chip, pin_node, "%s chip select" % what, used)
                             check_pad_settings(f, chip, stated, "%s chip select" % what, pin, "gpio", settings)
-                chip_selects = [pin for pin, node, pin_what in used[first:]]
+                            chip_selects.extend(pin for pin, node, pin_what in used[first:])
                 for pin, node, pin_what in used[entry_first:]:
                     device_pins[id(node)] = (device, entry_name)
                 if device is not None and device_class is not None:
                     entry = BoardDevice(entry_name, f.path(values["device"], "%s device" % what), device, pins,
                                         chip_selects)
                     entry.device_class = device_class
+                    entry.select_lines = select_lines
                     entry.settings = settings
                     if signals:
                         entry.role_class = device_class

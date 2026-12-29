@@ -211,7 +211,7 @@ def manifest(facts, knobs):
     }
 
     abi = dict(facts["abi"])
-    abi["slot_bits"], abi["rights"] = badge_layout(RIGHTS_HEADER)
+    abi["select_bits"], abi["client_bits"], abi["rights"] = badge_layout(RIGHTS_HEADER)
     document = {
         "version": MANIFEST_VERSION,
         "abi": abi,

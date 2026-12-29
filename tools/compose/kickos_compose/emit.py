@@ -25,7 +25,8 @@ STRINGS_LIMIT = 0xFFFFFFFF
 PIN_LIMIT = 0xFF
 EVENTS = "/init/events"
 STATUS = "/init/status"
-CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "endpoint_hosted", "watcher")
+CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "endpoint_hosted", "watcher",
+                    "hold_serve", "hold_use", "hold_hosted")
 WINDOW_KINDS = ("window", "ports", "region", "status")
 # The window kinds a task's declaration carries, which the kernel seats for a packaged driver.
 DECL_WINDOW_KINDS = ("window", "ports")
@@ -109,7 +110,7 @@ class GrantEntry:
         self.size = 0
         self.line_index = None
         self.line = None
-        # An endpoint use's badge, a bus client's slot mask, or, plus one, the bit a driver's doorbell, a
+        # The badge of an endpoint use or a hold use, or, plus one, the bit a driver's doorbell, a
         # watcher's signal or a line its holder watches raises; 0 for none.
         self.badge = 0
 
@@ -355,6 +356,10 @@ def build(admitted):
                         made = grant("endpoint_use", used, used)
                         made.target = served[used]
                         made.badge = task.use_badges.get(used, 0)
+                        if used in task.bus_uses:
+                            made = grant("hold_use", used, used)
+                            made.target = served[used]
+                            made.badge = task.use_badges[used]
             elif field == "watches" and task.watches:
                 grant("notification", EVENTS, EVENTS)
                 made = grant("status", STATUS, STATUS)
@@ -405,6 +410,9 @@ def build(admitted):
             if other.serves is not None:
                 made = grant("endpoint_hosted", other.serves[0], other.serves[0])
                 made.target = other.index
+                if other.catalogue is not None and other.catalogue.bus:
+                    made = grant("hold_hosted", other.serves[0], other.serves[0])
+                    made.target = other.index
 
         # The signal of each task that watches what this one serves. A driver's thread 0 finds them past
         # its own capabilities.
@@ -472,11 +480,16 @@ def entry_place(task, token):
 
 def driver_caps(task, entry, grant, served):
     """A packaged driver's delegated capabilities at the places its entry thread's layout states:
-    the endpoint it serves, then the notification and its doorbell copy the init makes for each
-    start, the doorbell badged with the first bit above the lines."""
+    the endpoint it serves, a bus service's hold endpoint, then the notification and its doorbell copy
+    the init makes for each start, the doorbell badged with the first bit above the lines."""
     layout = task.catalogue.entry
     served.cap_slot = entry_place(task, "ep")
     made = [served]
+    if "hold" in layout:
+        hold = grant("hold_serve", task.serves[0], task.serves[0])
+        hold.target = task.index
+        hold.cap_slot = entry_place(task, "hold")
+        made.append(hold)
     if "notify" in layout:
         note = grant("notification", "notify", "notify")
         note.cap_slot = entry_place(task, "notify")

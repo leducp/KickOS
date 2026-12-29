@@ -8,6 +8,9 @@
 // The block's own chip select cannot bracket a transaction: it pulses high between two frames when
 // SPH is 0, and rises whenever the transmit FIFO runs dry (4.4.3.10, 4.4.3.11). A chip select is a GPIO.
 //
+// CLEANUP, past the deadline of a transfer: nothing after it but stores. The next transfer first clocks out
+// what the block still holds, eight frames at most at the rate they were queued at, two sleeps of 96 bit clocks.
+//
 // Sections and tables are those of the RP2040 datasheet, RP-008371-DS-1.
 
 #include <kickos/driver/board_lookup.h>
@@ -148,8 +151,9 @@ namespace
         return static_cast<uint32_t>((static_cast<uint64_t>(clocks) * 1000000u + hz - 1u) / hz);
     }
 
-    // Waits for the last clock edge, which no interrupt reports: up to two sleeps of `clocks`.
-    bool goes_idle(uintptr_t regs, uint32_t hz, uint32_t clocks)
+    // Waits for the last clock edge, which no interrupt reports: up to two sleeps of `clocks`, none past
+    // `until`.
+    bool goes_idle(uintptr_t regs, uint32_t hz, uint32_t clocks, kos_monotonic_t until)
     {
         for (uint32_t slept = 0u; slept < 2u; slept++)
         {
@@ -157,9 +161,24 @@ namespace
             {
                 return true;
             }
-            kos_sleep_for(kos_us(clocks_us(hz, clocks)));
+            kos_monotonic_t wake = kos_after(kos_monotonic_now(), kos_us(clocks_us(hz, clocks)));
+            if (wake.ns > until.ns)
+            {
+                wake = until;
+            }
+            kos_sleep_until(wake);
         }
         return (r32(regs + pl022::SR) & pl022::SR_BSY) == 0u;
+    }
+
+    // Why a wait of the engine ended with nothing to show.
+    int32_t gave_up(kos_monotonic_t until)
+    {
+        if (kos_monotonic_now().ns >= until.ns)
+        {
+            return -KOS_ETIMEDOUT;
+        }
+        return -KOS_EIO;
     }
 
     // The bit clock (4.4.3.6.1), rounded down.
@@ -197,7 +216,7 @@ namespace
         {
             uint32_t const hz = rate_in_place(b);
             r32(regs + pl022::CR1) = pl022::CR1_SSE;
-            if (hz == 0u or not goes_idle(regs, hz, pl022::FIFO_DEPTH * FRAME_CLOCKS))
+            if (hz == 0u or not goes_idle(regs, hz, pl022::FIFO_DEPTH * FRAME_CLOCKS, KOS_NEVER))
             {
                 stop(regs);
                 return false;
@@ -214,15 +233,15 @@ namespace
 
     // Clocks fewer frames than INT_RX waits for. INT_RT would cover them, but it comes a timeout after
     // the last one, and QEMU's PL022 never raises it.
-    int32_t clock_few(uintptr_t regs, uint32_t hz, unsigned char* buf, uint32_t len)
+    int32_t clock_few(uintptr_t regs, uint32_t hz, unsigned char* buf, uint32_t len, kos_monotonic_t until)
     {
         for (uint32_t i = 0u; i < len; i++)
         {
             r32(regs + pl022::DR) = buf[i];
         }
-        if (not goes_idle(regs, hz, len * FRAME_CLOCKS))
+        if (not goes_idle(regs, hz, len * FRAME_CLOCKS, until))
         {
-            return -KOS_EIO;
+            return gave_up(until);
         }
         for (uint32_t i = 0u; i < len; i++)
         {
@@ -236,13 +255,14 @@ namespace
     }
 
     // Clocks RX_LEVEL frames or more on INT_RX.
-    int32_t clock_paced(struct kos_spi_bus const* b, uint32_t hz, unsigned char* buf, uint32_t len)
+    int32_t clock_paced(struct kos_spi_bus const* b, uint32_t hz, unsigned char* buf, uint32_t len,
+                        kos_monotonic_t until)
     {
         uintptr_t const regs = b->regs;
         uint32_t const bit = 1u << b->notify_bit;
         kos_duration_t const bound = kos_us(static_cast<int64_t>(clocks_us(hz, pl022::FIFO_DEPTH * FRAME_CLOCKS))
                                             + SLACK_US);
-        kos_monotonic_t until = {};
+        kos_monotonic_t stall = {};
         uint32_t sent = 0u;
         uint32_t got = 0u;
         bool moved = true;
@@ -257,15 +277,19 @@ namespace
             }
             if (moved)
             {
-                until = kos_after(kos_monotonic_now(), bound);
+                stall = kos_after(kos_monotonic_now(), bound);
+                if (stall.ns > until.ns)
+                {
+                    stall = until;
+                }
             }
-            int const waited = kos_notify_wait(bit, until, nullptr);
+            int const waited = kos_notify_wait(bit, stall, nullptr);
             // The interrupt may have raced the expiry.
             if (waited != 0 and kos_notify_wait(bit, KOS_POLL, nullptr) != 0)
             {
                 if (waited == -KOS_ETIMEDOUT)
                 {
-                    return -KOS_EIO;
+                    return gave_up(until);
                 }
                 return waited;
             }
@@ -288,15 +312,17 @@ namespace
             }
             moved = got != before;
             // A line another block of the chip holds up wakes this thread for ever.
-            if (not moved and kos_monotonic_now().ns >= until.ns)
+            if (not moved and kos_monotonic_now().ns >= stall.ns)
             {
-                return -KOS_EIO;
+                return gave_up(until);
             }
         }
     }
 
     // The divider of the fastest rate at or under `hz`, in whole hertz so that a rate this engine
     // reported is its own answer: CPSDVSR even, times 1 + SCR. False where the slowest is above it.
+    // A served bus runs this for every transfer: no divider is under `want` made even, so the first pass ends
+    // it for every rate from 1/512 of the clock up.
     bool derive_divider(uint32_t clk, uint32_t hz, uint32_t* cpsr, uint32_t* scr)
     {
         uint32_t const want = static_cast<uint32_t>(clk / (static_cast<uint64_t>(hz) + 1u)) + 1u;
@@ -310,6 +336,10 @@ namespace
                 best = divider;
                 *cpsr = c;
                 *scr = s;
+            }
+            if (best <= want + (want & 1u))
+            {
+                break;
             }
         }
         return best != UINT32_MAX;
@@ -381,11 +411,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
 
 int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
 {
-    if (cfg->slot >= KOS_BUS_DEV_MAX)
-    {
-        return -KOS_EINVAL;
-    }
-    if (cfg->rsv[0] != 0u or cfg->rsv[1] != 0u or cfg->rsv[2] != 0u)
+    if (cfg->rsv != 0u)
     {
         return -KOS_EINVAL;
     }
@@ -411,16 +437,7 @@ int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_
     {
         return -KOS_ENOTSUP;
     }
-    if (cfg->cs_policy == KOS_BUS_CS_HW)
-    {
-        return -KOS_ENOTSUP;
-    }
-    if (cfg->cs_policy != KOS_BUS_CS_GPIO and cfg->cs_policy != KOS_BUS_CS_NONE)
-    {
-        return -KOS_EINVAL;
-    }
-    if (cfg->cs_policy == KOS_BUS_CS_GPIO
-        and (row_of(b) == nullptr or cfg->cs_index >= row_of(b)->chip_select_count))
+    if (cfg->cs != KOS_SPI_CS_NONE and (row_of(b) == nullptr or cfg->cs >= row_of(b)->chip_select_count))
     {
         return -KOS_ENOTSUP; // a chip select the board file does not wire to this bus
     }
@@ -452,22 +469,14 @@ int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_
     d->hz = rate_of(clk, cpsr, scr);
     d->prog[PROG_CR0] = cr0;
     d->prog[PROG_CPSR] = cpsr;
-    d->slot = cfg->slot;
+    d->cs = cfg->cs;
     d->mode = cfg->mode;
     d->word_bits = bits;
-    d->cs_policy = cfg->cs_policy;
-    d->cs_index = cfg->cs_index;
     return static_cast<int32_t>(d->hz);
 }
 
-int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg, unsigned char* buf,
-                 uint32_t len)
+int32_t select(struct kos_spi_device* d)
 {
-    int32_t const bad = kos_spi_seg_check(seg, nseg, len);
-    if (bad != 0)
-    {
-        return bad;
-    }
     struct kos_spi_bus const* const b = d->bus;
     uintptr_t const regs = b->regs;
     if (not settle(b))
@@ -478,39 +487,43 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
     r32(regs + pl022::CR0) = d->prog[PROG_CR0];
     r32(regs + pl022::CPSR) = d->prog[PROG_CPSR];
     r32(regs + pl022::CR1) = pl022::CR1_SSE;
-
-    bool const selects = d->cs_policy == KOS_BUS_CS_GPIO;
-    if (selects)
+    if (d->cs != KOS_SPI_CS_NONE)
     {
-        chip_select_assert(b, d->cs_index);
+        chip_select_assert(b, d->cs);
     }
+    return 0;
+}
+
+int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_monotonic_t until, bool)
+{
+    struct kos_spi_bus const* const b = d->bus;
     int32_t rc = 0;
     if (len < pl022::RX_LEVEL)
     {
-        rc = clock_few(regs, d->hz, buf, len);
+        rc = clock_few(b->regs, d->hz, buf, len, until);
     }
     else
     {
-        rc = clock_paced(b, d->hz, buf, len);
+        rc = clock_paced(b, d->hz, buf, len, until);
     }
     // The last frame is received half a bit clock or more before its last edge (4.4.3.10).
-    if (rc == 0 and not goes_idle(regs, d->hz, TAIL_CLOCKS))
+    if (rc == 0 and not goes_idle(b->regs, d->hz, TAIL_CLOCKS, until))
     {
-        rc = -KOS_EIO;
+        rc = gave_up(until);
     }
     if (rc != 0)
     {
-        stop(regs);
+        stop(b->regs);
     }
-    if (selects)
+    return rc;
+}
+
+void release(struct kos_spi_device* d)
+{
+    if (d->cs != KOS_SPI_CS_NONE)
     {
-        chip_select_release(b, d->cs_index);
+        chip_select_release(d->bus, d->cs);
     }
-    if (rc != 0)
-    {
-        return rc;
-    }
-    return static_cast<int32_t>(len);
 }
 
 int32_t bus_close(struct kos_spi_bus* b)

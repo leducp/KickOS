@@ -5,9 +5,9 @@
 // (<kickos/driver/k64dspi.h>). A client reaches it through the SPI class
 // <kickos/driver/spi.h>.
 //
-// Chip select is the controller's own HARDWARE line (KOS_BUS_CS_HW). SCTR.FLE=63 hands the frame
+// Chip select is the controller's own HARDWARE line, one the board file names. SCTR.FLE=63 hands the frame
 // end to the software TCSR.SOF/EOF markers, so MSLS asserts on the first word and releases only
-// after the last. PCR.FEM (RM 18.4.5.1) is what holds it in between, however late software is with
+// after the last, or at the end of a transaction. PCR.FEM (RM 18.4.5.1) is what holds it in between, however late software is with
 // the next word: on the board, a frame of 4 words gives 2 edges of MSLS with FEM set, and 8 with
 // FEM clear, one pulse for each word.
 //

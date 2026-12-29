@@ -23,6 +23,7 @@
 [spiloop] multi-byte loopback: MISMATCH
 [spiloop] zero-tx loopback: PASS
 [spiloop] two-segment transaction (one CS bracket): MISMATCH
+[spiloop] two transfers in a transaction: MISMATCH
 [spiloop] longest transfer: MISMATCH
 [spiloop] bit clock 62500000 Hz
 [spiloop] device open at the fastest: PASS

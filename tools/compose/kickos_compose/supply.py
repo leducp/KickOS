@@ -77,7 +77,7 @@ def check_chip_select_ports(f, task, driver, chip, board):
     rows = [row for row in board.devices if row.path == task.grants[0].path]
     ports = {}
     for row in rows[:1]:
-        for pin in row.chip_selects:
+        for pin in row.select_pins():
             ports.setdefault(chip.gpio_window(pin), pin)
     held = task.grants[len(driver.windows):]
     for path, pin in ports.items():
@@ -191,6 +191,13 @@ def copy(held):
     return made
 
 
+def host_endpoints(driver):
+    """The endpoints a task is passed for a driver it runs."""
+    if driver.catalogue is None:
+        return 1
+    return driver.catalogue.endpoints
+
+
 def held_by(task):
     held = Held()
     held.lines = len(task.lines)
@@ -203,7 +210,8 @@ def held_by(task):
     if task.serves is not None:
         held.endpoints = 1
     # Its spawn passes it the endpoint of each driver it runs.
-    held.endpoints = held.endpoints + len(task.uses) + len(task.hosts)
+    held.endpoints = (held.endpoints + len(task.uses) + len(task.bus_uses)
+                      + sum(host_endpoints(other) for other in task.hosts))
     if task.watches:
         held.notifications = 1
     held.copies = len(task.watchers)
@@ -234,7 +242,7 @@ def start_of(task):
     """What the init holds past what it keeps while it starts or restarts `task`: the badged copy of
     the init's notification and of each notification of a task that watches it, and for a user task its
     lines, the copy each line it watches is bound through, one at a time, and the badged copy of
-    each endpoint whose use names slots; for a driver, its lines, its notification with its doorbell
+    each endpoint a use of it is badged on, two for a bus; for a driver, its lines, its notification with its doorbell
     copy, and the copy each line is bound through, one at a time. The init never starts a driver
     inside a task."""
     held = Held()
@@ -243,7 +251,7 @@ def start_of(task):
     held.copies = 1 + len(task.watchers)
     held.lines = len(task.lines)
     if task.catalogue is None:
-        held.copies = held.copies + len([badge for badge in task.use_badges.values() if badge])
+        held.copies = held.copies + len([badge for badge in task.use_badges.values() if badge]) + len(task.bus_uses)
         # Its lines come first, and the copy a watched one is bound through is closed before the next.
         watched = {id(line) for lines in task.watched_lines.values() for line in lines}
         bound = [k + 1 for k, line in enumerate(task.lines) if id(line) in watched]
@@ -502,8 +510,8 @@ def check_caps(f, task, tasks, manifest, cap_defaults):
     # The entry thread also holds, until the driver's threads have taken theirs, the driver's whole layout.
     staged = staged_for(task)
     for other in task.hosts:
-        # The endpoint is the task's own already, and each line is bound through one more copy.
-        staged = max(staged, runs[0][3] + staged_for(other) - 1 + int(bool(other.lines)))
+        # Its endpoints are the task's own already, and each line is bound through one more copy.
+        staged = max(staged, runs[0][3] + staged_for(other) - host_endpoints(other) + int(bool(other.lines)))
     if (manifest.cap_reserved or 0) + staged > width:
         f.refuse(node, "supply.cap-width",
                  "%s takes capability tables %d slots wide, and its entry thread holds %d capabilities above the "

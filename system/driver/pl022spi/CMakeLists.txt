@@ -7,9 +7,9 @@
 kickos_add_driver(pl022spi SOURCES pl022spi.cc spi_pl022.cc "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc"
                   REGDIR "arch/arm/chip/${KICKOS_CHIP}"
                   WINDOWS regs CHIP_SELECTS LINES irq:level BLOCK none BARRIER none
-                  POSTURE retain START pl022spi_start SLOTS 4
-                  RIGHTS transfer config
-                  THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait notify:wait irq:wait)
+                  POSTURE retain START pl022spi_start BUS
+                  RIGHTS transfer
+                  THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait hold:wait notify:wait irq:wait)
 if(KICKOS_CHIP_GPIO)
   target_link_libraries(kickos_pl022spi PUBLIC KickOS::kickos_gpio)
 endif()

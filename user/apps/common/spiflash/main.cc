@@ -63,12 +63,18 @@ namespace
         kos::print(m);
     }
 
-    struct kos_spi_device_config device_at(uint32_t hz, uint8_t cs_policy)
+    kos_monotonic_t soon()
+    {
+        return kos_after(kos_monotonic_now(), kos_ms(500));
+    }
+
+    // The emulator's flash is selected for good.
+    struct kos_spi_device_config device_at(uint32_t hz, uint8_t cs = KOS_SPI_CS_NONE)
     {
         struct kos_spi_device_config cfg = {};
         cfg.hz = hz;
         cfg.word_bits = 8u;
-        cfg.cs_policy = cs_policy;
+        cfg.cs = cs;
         return cfg;
     }
 
@@ -82,7 +88,7 @@ namespace
     int32_t whole(struct kos_spi_device* dev, uint8_t* buf, uint32_t len)
     {
         struct kos_bus_seg const seg = {static_cast<uint16_t>(len), 0u, 0u};
-        return kos_spi_transfer(dev, &seg, 1u, buf, len);
+        return kos_spi_transfer(dev, &seg, 1u, buf, len, soon());
     }
 
     // The identity at the head of a transaction of `len` bytes, the rest of which clocks zeros. The
@@ -91,7 +97,7 @@ namespace
     {
         uint8_t buf[24] = {READ_IDENTITY};
         struct kos_bus_seg const seg[] = {{1u, 0u, 0u}, {static_cast<uint16_t>(len - 1u), 0u, 0u}};
-        int32_t const rc = kos_spi_transfer(dev, seg, 2u, buf, len);
+        int32_t const rc = kos_spi_transfer(dev, seg, 2u, buf, len, soon());
         for (uint32_t i = 0u; i < ID_BYTES; i++)
         {
             id[i] = buf[1u + i];
@@ -119,38 +125,36 @@ namespace
         verdict("read data", rc == KOS_SPI_XFER_MAX, rc);
         for (uint32_t i = 0u; i < DATA_BYTES; i += LINE_BYTES)
         {
-            hex("data", buf + COMMAND_BYTES + i, LINE_BYTES);
+            uint32_t n = DATA_BYTES - i;
+            if (n > LINE_BYTES)
+            {
+                n = LINE_BYTES;
+            }
+            hex("data", buf + COMMAND_BYTES + i, n);
         }
     }
 
     void run(struct kos_spi_bus* bus)
     {
         struct kos_spi_device dev = {};
-        // A board that wires no chip select to this bus has its one device selected for good.
-        uint8_t cs = KOS_BUS_CS_GPIO;
-        int32_t hz = 0;
-        {
-            struct kos_spi_device_config const cfg = device_at(WORKING_HZ, cs);
-            hz = kos_spi_device_open(&dev, bus, &cfg);
-        }
-        if (hz == -KOS_ENOTSUP)
-        {
-            cs = KOS_BUS_CS_NONE;
-            struct kos_spi_device_config const cfg = device_at(WORKING_HZ, cs);
-            hz = kos_spi_device_open(&dev, bus, &cfg);
-        }
+        struct kos_spi_device_config cfg = device_at(WORKING_HZ);
+        int32_t hz = kos_spi_device_open(&dev, bus, &cfg);
         verdict("device open at 1000000 Hz", hz > 0 and hz <= static_cast<int32_t>(WORKING_HZ), hz);
         if (hz <= 0)
         {
             return;
         }
 
-        struct kos_spi_device_config cfg = device_at(WORKING_HZ, cs);
         cfg.mode = KOS_BUS_MODE_LSB_FIRST;
         refused("least significant bit first refused", bus, cfg, -KOS_ENOTSUP);
-        refused("the block's own chip select refused", bus, device_at(WORKING_HZ, KOS_BUS_CS_HW), -KOS_ENOTSUP);
-        refused("a rate under the slowest refused", bus, device_at(1u, cs), -KOS_ENOTSUP);
-        refused("no rate refused", bus, device_at(0u, cs), -KOS_EINVAL);
+        // The engine has none on this board, and the service grants its client none.
+#if SPIFLASH_LOCAL
+        refused("a chip select refused", bus, device_at(WORKING_HZ, 0u), -KOS_ENOTSUP);
+#else
+        refused("a chip select refused", bus, device_at(WORKING_HZ, 0u), -KOS_EACCES);
+#endif
+        refused("a rate under the slowest refused", bus, device_at(1u), -KOS_ENOTSUP);
+        refused("no rate refused", bus, device_at(0u), -KOS_EINVAL);
 
         // 20 bytes: past the FIFO, twice.
         uint8_t id[ID_BYTES] = {};
@@ -169,7 +173,7 @@ namespace
         rc = whole(&dev, rest, sizeof(rest));
         verdict("three bytes", rc == 3, rc);
 
-        cfg = device_at(PAST_THE_FASTEST_HZ, cs);
+        cfg = device_at(PAST_THE_FASTEST_HZ);
         cfg.mode = KOS_BUS_MODE_CPOL | KOS_BUS_MODE_CPHA; // a serial flash takes mode 3 as mode 0
         hz = kos_spi_device_open(&dev, bus, &cfg);
         verdict("device open at the fastest", hz > static_cast<int32_t>(WORKING_HZ), hz);

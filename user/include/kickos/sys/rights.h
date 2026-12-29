@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A service endpoint badge: the device-slot mask in the low KOS_BADGE_SLOT_BITS bits, one right per
-// bit above it.
+// A service endpoint badge, from bit 0: the chip selects a client of a bus may name, bit d for the d-th of
+// the board's row, the last of these bits for no chip select at all; the client's number on that bus, so
+// that no two clients hold one badge; then one right per bit.
 //
-// THE ONE LIST: tools/manifest/genmanifest.py and cmake/driver_metadata.cmake parse it as text, so
-// keep each X(NAME, name, bit) on its own line and KOS_BADGE_SLOT_BITS a plain `<n>u`.
+// THE ONE LIST: tools/manifest/genmanifest.py parses it as text, so keep each X(NAME, name, bit) on its
+// own line and each KOS_BADGE_*_BITS a plain `<n>u`.
 
 #ifndef KICKOS_SYS_RIGHTS_H
 #define KICKOS_SYS_RIGHTS_H
 
 #include <stdint.h>
 
-#define KOS_BADGE_SLOT_BITS 24u
+#define KOS_BADGE_SELECT_BITS 16u
+#define KOS_BADGE_CLIENT_BITS 8u
 
 #define KOS_RIGHTS(X)          \
     X(WRITE, write, 0)         \
@@ -21,7 +23,8 @@
     X(CONFIG, config, 3)       \
     X(TRANSFER, transfer, 4)
 
-#define KOS_RIGHT_ENUMERATOR(NAME, name, bit) KOS_RIGHT_##NAME = 1u << (KOS_BADGE_SLOT_BITS + (bit)),
+#define KOS_RIGHT_ENUMERATOR(NAME, name, bit) \
+    KOS_RIGHT_##NAME = 1u << (KOS_BADGE_SELECT_BITS + KOS_BADGE_CLIENT_BITS + (bit)),
 
 enum kos_right
 {

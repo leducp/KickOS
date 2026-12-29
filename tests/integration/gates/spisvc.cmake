@@ -8,4 +8,4 @@ if(NOT TARGET spisvc)
 endif()
 kickos_add_qemu_test(TARGET spisvc
   SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_app_arms.sh"
-  ARGS spisvc 7 "failed to start")
+  ARGS spisvc 8 "failed to start")

@@ -76,14 +76,14 @@ must hold the pins.
 ## 11. Devices that push the class
 
 - **M24M02E-F, a 2 Mbit EEPROM, answers at five addresses:** four for its array, whose top address bits sit
-  in the device address, and one for its identification page. A bus service has four slots. A write on one
+  in the device address, and one for its identification page. A write on one
   address makes all five NACK for up to 4 ms.
 - **The same part has a read that can write.** Its lock-status instruction answers in the ACK of one data
   byte. A plain STOP after that byte starts a write of it into the identification page. The safe end is a
   repeated START then a STOP: a zero-length write segment last.
 - **VEML7700, a light sensor, states a lowest bus rate.** Nothing in the class carries one.
-- **A PMBus fan controller's fault log** is 255 bytes in one block that cannot be split, over the 212-byte
-  inline budget. It needs the shared-buffer path the wire reserves. The part also answers a read past its
+- **A PMBus fan controller's fault log** is 255 bytes in one block that cannot be split, over the 204-byte
+  budget of one message. It needs a buffer shared with the service, which the wire has no field for. The part also answers a read past its
   length with a fault, then stops answering until an alert-response cycle.
 - **A slot at address 0x00 reaches every device that answers the general call,** and the SHT3x resets on it.
   The service must refuse the reserved addresses at CONFIG, unless the board grants them.

@@ -46,6 +46,7 @@ namespace kickos::init
         kos_task_t handle;  // the current instance, or KOS_TASK_NONE
         kos_task_t ready;   // the instance that last became ready and has not ended since
         kos_cap_t endpoint; // the endpoint it serves, kept with HANDOUT
+        kos_cap_t hold;     // a bus service's second one, kept likewise
         kos_cap_t notify;   // a watcher's notification
         kos_cap_t startwait; // the INSTANCE watch a STARTWAIT record holds, or KOS_CAP_NONE
         void* block;        // its reserved stack or a packaged driver's ring block, or null
@@ -167,6 +168,8 @@ namespace kickos::init
         void end_if_cancelled();
         [[noreturn]] void end(int status);
         void close(kos_cap_t cap, char const* step, uint16_t task);
+        // A new endpoint of task `i`, narrowed to what the init keeps for life unless `keeps_wait`.
+        kos_cap_t endpoint(uint16_t i, bool keeps_wait);
         kos_table_grant const* grant_of(uint16_t i, uint8_t kind) const;
 
         kos_table_header const* header_;

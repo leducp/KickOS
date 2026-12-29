@@ -148,7 +148,9 @@ inside a device window only privilege can write; `module_gate: true` when a regi
 channel's window reaches the whole module; `classes`, on a device a board may wire, a mapping
 from each class the device can run (`i2c`, `spi`, `uart`) to the roles of its pins, in the
 order the class reads them, each the device's signal of that name or `{ role: signal }`, and an
-empty list for a device that states no role, a class with roles needing the chip's `pad`. An I2C
+empty list for a device that states no role, a class with roles needing the chip's `pad`;
+`select_lines`, on a device of class `spi`, the chip-select lines the controller drives itself, line `k` at
+place `k`, which a board may name among its `chip_selects`. An I2C
 device's roles are `scl` and `sda`; an SPI one's `sck`, `mosi` and `miso`; a UART's are `tx` and `rx`, then `rts` and `cts` where the device
 has them, and none on a machine whose UART has no pins; and
 `cluster` on a multi-architecture part. Every limitation that makes a grant
@@ -249,7 +251,7 @@ that makes its own word reaches them.
 | `console` | mapping | yes | the kernel console's device and, where wired, its pins, each role the device's signal its pin carries (`tx`, or the USIC's `dout0`), or `semihosting: true` where the console is semihosting and so no device |
 | `leds` | mapping | no | each LED's pin, `kind` and owner, at most one being `owner: kernel`, the LED the kernel drives, whose `kind` is the chip file's `c` `led`; `kind: level`, the default, states the `active` level that lights it, and `kind: addressable`, an LED sent its state as data, states none |
 | `parts` | mapping | no | a soldered part: the bus it hangs on, its chip select, its pins |
-| `devices` | mapping | no | a class device as this board wires it, keyed by the path a class opens it as, `/dev/<class><number>`: its `device`, the `/raw` path it runs on, its `pins`, and an SPI device's `chip_selects`. The class is the name less its number; an unknown class and a class the raw device's `classes` does not list are refused. A class with roles takes `pins` as a mapping, each role and its pin, `{ tx: PC10, rx: PC11 }`: an I2C device needs both its pins, an SPI one names those the board wires of `sck`, `mosi` and `miso`, and a UART names those the board wires of `tx`, `rx`, `rts` and `cts`, `tx` alone where it only sends, or no `pins` at all. Two roles that are one signal of the device, as `rts` and `cts` of an RX72M SCI, are refused together. A device that states none, as the K64F's DSPI, takes a list. A GPIO device, `/dev/gpio0`, is a group of pins one register access reaches, on the device whose window drives them; its settings are taken in the direction that has them. Several entries may name one raw device, one per use the board is wired for, and share pins. A program that opens a UART by its name gets the pins of that entry. A driver the composition starts, and an I2C or SPI open, take the first entry over the device in file order, and no key of a composition picks another. The task holding the device holds the pins of every entry over it |
+| `devices` | mapping | no | a class device as this board wires it, keyed by the path a class opens it as, `/dev/<class><number>`: its `device`, the `/raw` path it runs on, its `pins`, and an SPI device's `chip_selects`, each a pin or a line of the device's `select_lines`; a chip select's number is its place there. The class is the name less its number; an unknown class and a class the raw device's `classes` does not list are refused. A class with roles takes `pins` as a mapping, each role and its pin, `{ tx: PC10, rx: PC11 }`: an I2C device needs both its pins, an SPI one names those the board wires of `sck`, `mosi` and `miso`, and a UART names those the board wires of `tx`, `rx`, `rts` and `cts`, `tx` alone where it only sends, or no `pins` at all. Two roles that are one signal of the device, as `rts` and `cts` of an RX72M SCI, are refused together. A device that states none, as the K64F's DSPI, takes a list. A GPIO device, `/dev/gpio0`, is a group of pins one register access reaches, on the device whose window drives them; its settings are taken in the direction that has them. Several entries may name one raw device, one per use the board is wired for, and share pins. A program that opens a UART by its name gets the pins of that entry. A driver the composition starts, and an I2C or SPI open, take the first entry over the device in file order, and no key of a composition picks another. The task holding the device holds the pins of every entry over it |
 | `reserved_pins` | mapping | no | pins the board has spent, with the reason: a task holds one only by naming it |
 | `system_pins` | mapping | no | pins the running system needs, with the reason, as the flash an image executes from: no task holds one |
 | `emulator` | mapping | no | where QEMU runs the board: the `qemu` binary, its `machine`, the `gicv3_machine` a GICv3 build runs instead, the `options` the command line carries, each a word, and `ram_global`, a QOM global set to the RAM link region's length |
@@ -330,8 +332,8 @@ a packaged driver's being derived instead; optionally `core`; `devices`, a list 
 device paths, each a register window or a port range, so one task can hold a DMA engine beside
 its peripheral; `lines`, a mapping from the names the task looks up to line paths; `serves`, an
 endpoint path of the composition's choice or a crossing `/amp/<port>` the partition names this node's; `uses`, endpoint paths
-or crossings, a use of a bus service written `{ path: <path>, slots: [<slot>...] }` with the
-device slots it reaches, and a use of a service whose driver declares rights written
+or crossings, a use of a bus service written `{ path: <path>, chip_selects: [<name>...] }` with the
+chip selects it reaches, each named as the board file names it, or `none` for a device nothing selects, and a use of a service whose driver declares rights written
 `{ path: <path>, rights: [<right>...] }` with the rights of `<kickos/sys/rights.h>` it holds over
 the service, which it must name, both minted into its badge; `maps`, shared region paths each `ro`
 or `rw`;
@@ -383,8 +385,8 @@ the driver's notification among them, and so the thread that receives on its end
 it uses a notification, its ring block, a power of two, the block's memory type, `BLOCK_CACHE
 cached` or `uncached`, and its initialiser, its endpoint posture, its readiness barrier and latch,
 whether it takes the console, `START`, the C function the init calls to bring it up, at which a
-driver task's `entry` points, and `SLOTS`, the device slots a bus service keys on each client's
-badge, which makes every use of it name its slots. The build emits it twice, as the driver's
+driver task's `entry` points, and `BUS`, a bus service, each use of which names the chip selects it
+reaches and which takes a client's transaction on a second endpoint, its thread's `hold:wait`. The build emits it twice, as the driver's
 generated `Descriptor` and as its entry in the manifest's catalogue, since a value the build reads
 is never read back out of C. A driver task's `devices` bind in
 order to its window roles, as many as it declares, and its `lines` name exactly its line roles.
@@ -507,10 +509,10 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   which, where a failing driver thread's trap ends the system. `restart.ends`,
   `restart.no-isolation`.
 - **Ownership**: a window, a line or a gate around them held twice; a kernel-owned device named
-  in a grant; the board's console device granted to a task `stdout` does not name; a device slot
-  of a bus two of its clients name. Within a chip file, no window or port range overlaps another.
+  in a grant; the board's console device granted to a task `stdout` does not name. Within a chip file, no
+  window or port range overlaps another.
   `ownership.device`, `ownership.line`, `ownership.gate`, `ownership.kernel`, `ownership.console`,
-  `ownership.slot`, `ownership.pin`, `chip.overlap`.
+  `ownership.pin`, `chip.overlap`.
 - **Encoding**: a table holding more than the 65,535 entries of a kind a 16-bit index reaches,
   or a value that reads as none where none may stand; a window the unit cannot encode and more
   windows for a task than `KICKOS_MAX_THREAD_WINDOWS`, its region budget, a watcher's
@@ -570,7 +572,8 @@ things is `name.*`, a packaged driver's roles and authority are `driver.*`, a po
 them included, since a driver's descriptor takes every window role as a device window
 (`driver.port-window`), and a driver task on a chip that holds one task (`driver.one-task`), and a
 use naming a right its server's driver does not declare (`driver.right`) or naming none of a driver
-that declares some (`driver.rights-missing`), and a manifest's own are
+that declares some (`driver.rights-missing`), a use of a bus naming a chip select the board does not wire
+to it (`driver.chip-select`), and a manifest's own are
 `manifest.*`, a driver declaring a right `<kickos/sys/rights.h>` does not list among them
 (`manifest.right`) and a console driver declaring no `write`, the right every stdout seat carries
 (`manifest.console`, which also holds a console driver to the `handover` posture and a USB device
@@ -618,13 +621,15 @@ task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port, endpoint_hosted: the endpoint of hosted driver `target`, passed to its
           host; watcher: a signal on the `/init/events` of task `target`, which watches the endpoint
-          this task serves), flags u8 (ro, uncached; a packaged driver's line: level), cap_slot u16 (the slot a capability-bearing grant
+          this task serves; hold_serve, hold_use, hold_hosted: the second endpoint of a bus service, as the
+          three endpoint kinds), flags u8 (ro, uncached; a packaged driver's line: level), cap_slot u16 (the slot a capability-bearing grant
           lands at, or none), name u32 (what the task looks it up by), path u32,
           target u16 (the served endpoint's task, or the region), window u16 (a window-kind
           grant's place in the spawn's window list, or none),
           base u64 (a window's PHYSICAL base, or a port range's first port),
           size u32 (bytes, or ports), line_index u16, line u16 (the source number the kernel
-          takes), badge u32 (an endpoint use's badge, its slot mask and its rights, which the init
+          takes), badge u32 (an endpoint use's badge, for a bus its chip selects and the client's number
+          on it, then its rights, which the init
           mints the delegated copy with; for a watcher, and for a line of a device its holder
           watches, the bit it raises plus one; 0 for none), rsv0 u32 (zero)
 
@@ -657,8 +662,8 @@ refused.
 
 A task's grants are contiguous and in declaration order: the order its entry writes its fields
 in, and each field's items in theirs. `serves` is an endpoint served, each of `uses` an endpoint
-used whose target is the serving task and whose badge is the slot mask its `slots` name and the
-rights it holds, `watches` one notification named `/init/events` and the
+used whose target is the serving task and whose badge carries the chip selects it names and the
+rights it holds, one of a bus followed by its hold endpoint under the same badge, `watches` one notification named `/init/events` and the
 read-only status window `/init/status`, the watcher's own status block, a crossing served or used a
 `port` grant whose flags are the right the init delegates from the port the kernel seated in root,
 `KOS_CAP_WAIT` to its server and `KOS_CAP_SIGNAL` to a user, its base the port and its target the
@@ -703,7 +708,7 @@ installed beside the package's CMake files, where `kickos_compose` finds it.
 | `descriptions` | the board's chip and board files, by their path beside the manifest, on a board that has them; admission and emission against the manifest read the board and chip there and nowhere else | `platform/<chip>/<board>.yaml` and its chip file, copied beside the manifest |
 | `default` | `composition`, the board's default composition, by its path beside the manifest, on a board that has one, which needs its descriptions | `boards/<board>/composition.yaml`, copied beside the manifest |
 | `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/init/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake` beside `cmake/driver_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
-| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console and whether that console is a USB device controller (`usb_device`), its start, and the device slots a bus service keys on a client's badge (`slots`, 0 for none) | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
+| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console and whether that console is a USB device controller (`usb_device`), its start, and whether it is a bus service (`bus`) | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
 
 The catalogue lists the drivers this build declares, and a composition naming a `driver` the
 catalogue does not list is refused.

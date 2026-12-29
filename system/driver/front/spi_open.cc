@@ -7,6 +7,7 @@
 #include <kickos/driver/spi.h>
 
 #include <kickos/driver/spi_calls.h>
+#include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
 #include "class_name.h"
@@ -18,9 +19,62 @@ namespace
 {
     namespace engine = kickos::spi::engine;
 
+    // The select can wait for frames an earlier transfer left in the controller, past `until`.
+    int32_t select_by(struct kos_spi_device* d, kos_monotonic_t until)
+    {
+        int32_t const rc = engine::select(d);
+        if (rc == 0 and until.ns <= kos_monotonic_now().ns)
+        {
+            engine::release(d);
+            return -KOS_ETIMEDOUT;
+        }
+        return rc;
+    }
+
+    int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const*, uint8_t, unsigned char* buf,
+                     uint32_t len, kos_monotonic_t until)
+    {
+        bool const alone = d->bus->held == nullptr;
+        if (alone)
+        {
+            int32_t const rc = select_by(d, until);
+            if (rc != 0)
+            {
+                return rc;
+            }
+        }
+        int32_t const rc = engine::clock(d, buf, len, until, alone);
+        if (alone or rc != 0)
+        {
+            engine::release(d);
+        }
+        if (rc != 0)
+        {
+            return rc;
+        }
+        return static_cast<int32_t>(len);
+    }
+
+    int32_t begin(struct kos_spi_device* d, kos_monotonic_t until)
+    {
+        return select_by(d, until);
+    }
+
+    int32_t end(struct kos_spi_device* d, kos_monotonic_t until)
+    {
+        engine::release(d);
+        if (until.ns <= kos_monotonic_now().ns)
+        {
+            return -KOS_ETIMEDOUT;
+        }
+        return 0;
+    }
+
     constexpr struct kos_spi_calls ENGINE = {
         .device_open = engine::device_open,
-        .transfer = engine::transfer,
+        .transfer = transfer,
+        .begin = begin,
+        .end = end,
         .bus_close = engine::bus_close,
     };
 }

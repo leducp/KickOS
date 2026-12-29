@@ -60,13 +60,13 @@ namespace
                                    + kickos::driver::KOS_DRV_READY_WAIT));
     }
 
-    // The endpoint of the driver record `index` names among what the init passed task `t`.
-    kos_cap_t endpoint_of(Table const& tb, kos_table_task const& t, uint16_t index)
+    // The endpoint of `kind` of the driver record `index` names among what the init passed task `t`.
+    kos_cap_t endpoint_of(Table const& tb, kos_table_task const& t, uint16_t index, uint8_t kind)
     {
         for (uint16_t j = 0; j < t.grant_count; j++)
         {
             kos_table_grant const& e = tb.grants[t.first_grant + j];
-            if (e.kind == KOS_GRANT_ENDPOINT_HOSTED and e.target == index)
+            if (e.kind == kind and e.target == index)
             {
                 return static_cast<kos_cap_t>(e.cap_slot);
             }
@@ -127,11 +127,12 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
         // Its lines are claimed on the host's core, which admission makes the driver's.
         driver_stage::Stage st;
         driver_stage::clear(&st);
-        kos_cap_t const ep = endpoint_of(tb, tb.tasks[host], i);
+        kos_cap_t const ep = endpoint_of(tb, tb.tasks[host], i, KOS_GRANT_ENDPOINT_HOSTED);
+        kos_cap_t const hold = endpoint_of(tb, tb.tasks[host], i, KOS_GRANT_HOLD_HOSTED);
         int rc = stage_watchers(tb, tb.tasks[host], h, &st);
         if (rc == 0)
         {
-            rc = driver_stage::stage(tb.grants + h.first_grant, h.grant_count, ep, false, &st);
+            rc = driver_stage::stage(tb.grants + h.first_grant, h.grant_count, ep, hold, false, &st);
         }
         if (rc != 0)
         {
@@ -157,6 +158,10 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
         }
         driver_stage::unstage(st);
         (void)kos_handle_close(ep);
+        if (hold != KOS_CAP_NONE)
+        {
+            (void)kos_handle_close(hold);
+        }
         if (rc != 0)
         {
             kos_exit(1);

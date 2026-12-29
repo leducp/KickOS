@@ -246,17 +246,11 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 - [ ] **The class front serves one engine per image.** A chip with two I2C block types (RIIC
       and SCI simple-I2C, I2C0 and LP_I2C, I2C and FMPI2C) needs the class dispatcher. It comes with the
       second engine, in the RX72M's pull request.
-- [ ] **M11.9: several tasks share the devices of one served bus, beside a bus a task drives itself.** One
-      image already holds both kinds of bus (`spiboth`): a bus with a service is reached only through it, by
-      everyone, and a bus without one is driven by the task that holds it.
-      - **Acceptance scenario:** a KickCAT slave task drives SPI1 itself. SPI0 carries a fan
-        controller, a temperature sensor, an IMU and an EEPROM, shared through the service by three
-        tasks (fan control, IMU reading, fan safety check), and all four tasks read the EEPROM at
-        startup.
-      - **What KickOS owes for it:** a grant of a DEVICE with its chip select taken
-        from the board and not from CONFIG, each client with its own mode and speed on it; a
-        transaction of several transfers under one chip select, its worst wait stated as one whole
-        transaction; and a deadline on a client's request.
+- [ ] **The shared SPI bus on a board.** `spishare` runs the scenario on QEMU: a task on its own bus, and a
+      served bus whose one flash four tasks read in transactions. QEMU wires no chip select, so a board owes:
+      `spiloop` and `k64dspi` with their transaction of two transfers, `k64dspi_selects`, and a scope on a
+      chip select held between two transfers. The XMC4800 runs its programs, but its loop-back is inside the
+      chip and shows nothing of the line.
 - [ ] **The other I2C engines** (K64, F411, ESP32, C6, RT1062 LPI2C, XMC USIC, RP DesignWare) move onto
       the class front at their chip PRs: a folder `system/driver/<chip>/i2c/`, a namespace per hardware
       block, `i2c_engine.h` naming it, and a composition for `i2cscan`. The XMC one also needs the

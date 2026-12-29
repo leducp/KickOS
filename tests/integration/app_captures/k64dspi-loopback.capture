@@ -22,4 +22,5 @@
 [k64dspi] multi-byte loopback: PASS
 [k64dspi] zero-tx loopback: PASS
 [k64dspi] two-segment transaction (one CS bracket): PASS
+[k64dspi] two transfers in a transaction: PASS
 [k64dspi] loopback PASS (the SPI bus echoes tx == rx)

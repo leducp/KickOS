@@ -28,12 +28,12 @@
 
 namespace
 {
-    // The single device on the bench's bus; a slot is per device and opened once.
-    constexpr uint8_t SPI_SLOT = 0;
+    // The board device's one chip select: D9, PTC4.
+    constexpr uint8_t D9 = 0u;
 
     // Open the bus and issue the one device handle this app uses. Returns the achieved bit
     // clock, or a negative kos_errno; *dev is valid on success only.
-    int32_t open_device(struct kos_spi_bus* bus, struct kos_spi_device* dev, uint32_t hz, uint8_t cs_policy)
+    int32_t open_device(struct kos_spi_bus* bus, struct kos_spi_device* dev, uint32_t hz, uint8_t cs)
     {
 #if K64DSPI_LOCAL
         struct kos_spi_bus_config bcfg = {};
@@ -48,17 +48,11 @@ namespace
             return brc;
         }
 
-        struct kos_spi_device_config dcfg;
+        struct kos_spi_device_config dcfg = {};
         dcfg.hz = hz;
-        dcfg.slot = SPI_SLOT;
+        dcfg.cs = cs;
         dcfg.mode = 0u; // SPI mode 0, MSB first
         dcfg.word_bits = 8u;
-        dcfg.cs_policy = cs_policy;
-        // A position among the board device's chip selects, not a pin number: 0 is D9/PTC4.
-        dcfg.cs_index = 0u;
-        dcfg.rsv[0] = 0u;
-        dcfg.rsv[1] = 0u;
-        dcfg.rsv[2] = 0u;
         return kos_spi_device_open(dev, bus, &dcfg);
     }
 
@@ -93,7 +87,7 @@ namespace
     {
         struct kos_spi_bus bus;
         struct kos_spi_device dev;
-        int32_t const hz = open_device(&bus, &dev, /*hz=*/1000000u, KOS_BUS_CS_NONE);
+        int32_t const hz = open_device(&bus, &dev, /*hz=*/1000000u, KOS_SPI_CS_NONE);
         kickos::apps::spi_loopback::Run run("k64dspi");
         run.report("device open", print_open(hz, &dev), true);
         run.transfers(&dev);
@@ -124,7 +118,7 @@ namespace
 
         struct kos_bus_seg seg[2] = {{3u, 0u, 0u}, {4u, 0u, 0u}};
         *rc = kickos::apps::spi_loopback::xfer_rc(
-            kos_spi_transfer(dev, seg, 2u, buf, sizeof(buf)), sizeof(buf));
+            kos_spi_transfer(dev, seg, 2u, buf, sizeof(buf), kickos::apps::spi_loopback::deadline()), sizeof(buf));
 
         uint32_t val = static_cast<uint32_t>(buf[3]);
         val |= static_cast<uint32_t>(buf[4]) << 8;
@@ -138,7 +132,7 @@ namespace
     {
         struct kos_spi_bus bus;
         struct kos_spi_device dev;
-        int32_t const hz = open_device(&bus, &dev, /*hz=*/10000000u, KOS_BUS_CS_GPIO);
+        int32_t const hz = open_device(&bus, &dev, /*hz=*/10000000u, D9);
         print_open(hz, &dev);
 
         bool pass = false;

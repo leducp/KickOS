@@ -9,6 +9,12 @@
 // rx == tx on-chip and SELO0 is armed but never routed to a pin. A board that wires this
 // channel to a real device needs that pin-mux and a DX0 selection change.
 //
+// A CHIP SELECT is one of the channel's own lines, SELO0 to SELO7, which the board row names. It falls with
+// the first word of a frame. With PCR.FEM set the frame stays open while the transmit buffer is empty, however
+// long, until software clears PSR.MSLS (RM 18.4.3.6, p.18-95), which is how a transaction holds it.
+//
+// CLEANUP, past the deadline of a transfer: stop_channel, a fixed sequence of stores and one system call.
+//
 // FDR, BRG and CCR are Write = PV at the bus and an unprivileged store to them is silently
 // discarded with NO fault (measured: user/apps/xmc4800-relax/pvprobe), so those three go
 // through kos_periph_reg_write and are READ BACK; a discarded store is invisible otherwise.
@@ -19,6 +25,7 @@
 
 #include "../../front/spi_engine.h"
 
+#include <kickos/driver/board_lookup.h>
 #include <kickos/driver/spi.h>
 #include <kickos/driver/window.h> // kos_device_block_regs
 
@@ -27,13 +34,18 @@
 #include <kickos/sys/errno.h>
 #include <kickos/sys/table.h> // KOS_TABLE_NONE
 
+#include <board_devices.h>
 #include <regs/usic.h>
 
 #include <stdint.h>
 
 namespace
 {
+    namespace board = KICKOS_CHIP_NAMESPACE::board;
     namespace ru = kickos::xmc::reg::usic;
+
+    // PCR.SELO (RM p.18-169) has a bit for each of the channel's lines.
+    constexpr uint32_t SELECT_LINES = 8u;
 
     // The fixed 72 MHz baud profile this channel is brought up on. A device cannot retune it:
     // BRG also pins the clock polarity and phase, so refolding it per device would change
@@ -53,8 +65,7 @@ namespace
     constexpr uint32_t TCSR_BASE = ru::TCSR_TDEN_TDV | ru::TCSR_TDSSM;
 
     // FEM holds the CS across a multi-word frame (RM 18.4.5.1).
-    constexpr uint32_t PCR_CS_HW = ru::PCR_MSLSEN | ru::PCR_SELCTR_DIRECT | ru::PCR_SELINV_LOW
-                                 | ru::PCR_SELO0 | ru::PCR_FEM;
+    constexpr uint32_t PCR_CS = ru::PCR_MSLSEN | ru::PCR_SELCTR_DIRECT | ru::PCR_SELINV_LOW | ru::PCR_FEM;
 
     // Clear both RX-complete flags (a single-word frame lands in AIF, RM 18.4.2.7).
     constexpr uint32_t PSCR_CLEAR_RX = ru::PSCR_CRIF | ru::PSCR_CAIF;
@@ -171,7 +182,7 @@ namespace
 namespace kickos::spi::engine
 {
 
-int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const*,
+int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                         struct kos_spi_bus_config const* cfg)
 {
     if (cfg->irq == KOS_CAP_NONE)
@@ -208,6 +219,14 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const*,
     found.irq = cfg->irq;
     found.notify = cfg->notify;
     found.notify_bit = cfg->notify_bit;
+    if (device != nullptr)
+    {
+        found.board = kickos::driver::board_device_over(board::devices, board::device_count, device);
+        if (found.board == nullptr)
+        {
+            return -KOS_ENOENT;
+        }
+    }
 
     // The RM fixes the ORDER: KSCFG first (with MODEN=0 the channel is inaccessible except
     // through KSCFG), then every configuration register while CCR.MODE=0, then CCR last.
@@ -258,11 +277,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const*,
 
 int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
 {
-    if (cfg->slot >= KOS_BUS_DEV_MAX)
-    {
-        return -KOS_EINVAL;
-    }
-    if (cfg->rsv[0] != 0u or cfg->rsv[1] != 0u or cfg->rsv[2] != 0u)
+    if (cfg->rsv != 0u)
     {
         return -KOS_EINVAL;
     }
@@ -295,28 +310,25 @@ int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_
         return -KOS_ENOTSUP;
     }
 
-    // ONE CS LINE, SELO0: a non-zero cs_index is a line this channel does not arm.
-    if (cfg->cs_index != 0u)
+    uint32_t pcr = ru::PCR_MSLSEN;
+    if (cfg->cs != KOS_SPI_CS_NONE)
     {
-        return -KOS_ENOTSUP;
-    }
-    if (cfg->cs_policy == KOS_BUS_CS_GPIO)
-    {
-        return -KOS_ENOTSUP; // no GPIO belongs to this channel's grant
-    }
-    if (cfg->cs_policy != KOS_BUS_CS_HW and cfg->cs_policy != KOS_BUS_CS_NONE)
-    {
-        return -KOS_EINVAL;
-    }
-    bool cs_hw = false;
-    if (cfg->cs_policy == KOS_BUS_CS_HW)
-    {
-        cs_hw = true;
+        auto const row = static_cast<board::device const*>(b->board);
+        if (row == nullptr or cfg->cs >= row->chip_select_count)
+        {
+            return -KOS_ENOTSUP; // a line the board file does not name on this channel
+        }
+        uint32_t const line = row->chip_selects[cfg->cs].select;
+        if (row->chip_selects[cfg->cs].pin != board::PIN_NONE or line >= SELECT_LINES)
+        {
+            return -KOS_ENOTSUP; // no GPIO belongs to this channel's grant
+        }
+        pcr = PCR_CS | (ru::PCR_SELO0 << line);
     }
 
     uint32_t sctr = ru::SCTR_TRM_ACTIVE
                   | ((static_cast<uint32_t>(bits - 1u) & 0xFu) << SCTR_WLE_SHIFT);
-    if (cs_hw)
+    if (cfg->cs != KOS_SPI_CS_NONE)
     {
         // FLE=63: the frame is NOT terminated by a bit count, the software TCSR.SOF/EOF
         // markers govern the frame end (RM 18.4.3.6), so MSLS brackets every word the
@@ -341,41 +353,18 @@ int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_
     d->bus = b;
     d->hz = static_cast<uint32_t>(rate);
     d->prog[PROG_SCTR] = sctr;
-    d->prog[PROG_PCR] = ru::PCR_MSLSEN;
-    if (cs_hw)
-    {
-        d->prog[PROG_PCR] = PCR_CS_HW;
-    }
-    d->slot = cfg->slot;
+    d->prog[PROG_PCR] = pcr;
+    d->cs = cfg->cs;
     d->mode = cfg->mode;
     d->word_bits = bits;
-    d->cs_policy = cfg->cs_policy;
-    d->cs_index = cfg->cs_index;
-    d->rsv[0] = 0u;
-    d->rsv[1] = 0u;
-    d->rsv[2] = 0u;
+    d->rsv = 0u;
     return rate;
 }
 
-int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg, unsigned char* buf,
-                 uint32_t len)
+int32_t select(struct kos_spi_device* d)
 {
-    int32_t const bad = kos_spi_seg_check(seg, nseg, len);
-    if (bad != 0)
-    {
-        return bad;
-    }
-    struct kos_spi_bus* const b = d->bus;
-    if (d->hz == 0u)
-    {
-        return -KOS_EINVAL;
-    }
-
+    struct kos_spi_bus const* const b = d->bus;
     uintptr_t const win = b->regs;
-    kos_cap_t const irq = b->irq;
-    uint32_t const note_bit = 1u << b->notify_bit;
-    bool const cs_hw = (d->cs_policy == KOS_BUS_CS_HW);
-    kos_duration_t const bound = word_bound(d->hz);
 
     // A stalled transfer left the channel stopped.
     if (r32(win + ru::off::CCR) != CCR_WORD)
@@ -388,19 +377,30 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
 
     r32(win + ru::off::SCTR) = d->prog[PROG_SCTR];
     r32(win + ru::off::PCR) = d->prog[PROG_PCR];
+    return 0;
+}
+
+int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_monotonic_t until, bool last)
+{
+    struct kos_spi_bus const* const b = d->bus;
+    uintptr_t const win = b->regs;
+    kos_cap_t const irq = b->irq;
+    uint32_t const note_bit = 1u << b->notify_bit;
+    bool const framed = d->cs != KOS_SPI_CS_NONE;
+    kos_duration_t const bound = word_bound(d->hz);
 
     for (uint32_t i = 0; i < len; i++)
     {
         // Frame markers must be set BEFORE the TBUF write; they are sampled when TDV goes
-        // valid. Only meaningful for CS_HW (FLE=63), harmless otherwise.
+        // valid. MSLS set is the frame an earlier transfer of the transaction left open.
         uint32_t tcsr_val = TCSR_BASE;
-        if (cs_hw)
+        if (framed)
         {
-            if (i == 0u)
+            if (i == 0u and (r32(win + ru::off::PSR) & ru::PSR_MSLS) == 0u)
             {
                 tcsr_val |= ru::TCSR_SOF;
             }
-            if (i == (len - 1u))
+            if (last and i == (len - 1u))
             {
                 tcsr_val |= ru::TCSR_EOF;
             }
@@ -411,7 +411,12 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
 
         // The wait rearms the line itself, so the ack below is the EARLY rearm and not the only
         // one. A failed wait whose word did land, its event racing the expiry, is still progress.
-        int const waited = kos_notify_wait(note_bit, kos_after(kos_monotonic_now(), bound), nullptr);
+        kos_monotonic_t stall = kos_after(kos_monotonic_now(), bound);
+        if (stall.ns > until.ns)
+        {
+            stall = until;
+        }
+        int const waited = kos_notify_wait(note_bit, stall, nullptr);
         if (waited != 0 and (r32(win + ru::off::PSR) & (ru::PSR_RIF | ru::PSR_AIF)) == 0u)
         {
             int32_t const stopped = stop_channel(b);
@@ -425,6 +430,10 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
             if (waited != -KOS_ETIMEDOUT)
             {
                 return waited;
+            }
+            if (stall.ns == until.ns)
+            {
+                return -KOS_ETIMEDOUT;
             }
             return -KOS_EIO;
         }
@@ -441,11 +450,14 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
         kos_irq_ack(irq); // unmask the line (flag already clear -> no storm)
     }
 
-    if (cs_hw)
-    {
-        r32(win + ru::off::PSCR) = ru::PSCR_MSLS; // defensively force MSLS inactive after the EOF word
-    }
-    return static_cast<int32_t>(len);
+    return 0;
+}
+
+void release(struct kos_spi_device* d)
+{
+    // With no chip select too: MSLS stays set through the trailing delay of the last word (RM 18.4.3.2), and the
+    // next transfer would take that frame for one of its own.
+    r32(d->bus->regs + ru::off::PSCR) = ru::PSCR_MSLS;
 }
 
 int32_t bus_close(struct kos_spi_bus* b)

@@ -66,7 +66,12 @@ enum kos_grant_kind
     KOS_GRANT_ENDPOINT_HOSTED = 9,
     // For the server of an endpoint task `target` watches: a signal on that task's /init/events,
     // `badge` naming the bit, plus one (kos_grant_watcher).
-    KOS_GRANT_WATCHER = 10
+    KOS_GRANT_WATCHER = 10,
+    // The second endpoint of a bus service, on which it takes the requests of a transaction: its server's,
+    // a client's under the badge of its use, and that of the hosted driver `target`, for its host.
+    KOS_GRANT_HOLD_SERVE = 11,
+    KOS_GRANT_HOLD_USE = 12,
+    KOS_GRANT_HOLD_HOSTED = 13
 };
 
 // kos_table_region.flags, beside KOS_MEM_NOCACHE
@@ -187,7 +192,7 @@ struct kos_table_grant
     uint32_t size; // bytes, or ports
     uint16_t line_index;
     uint16_t line;
-    // What the init mints its copy with: an endpoint use's badge, or KOS_BADGE_NONE. For a watcher, and
+    // What the init mints its copy with: the badge of an endpoint use or a hold use, or KOS_BADGE_NONE. For a watcher, and
     // for a line whose device its holder watches, the bit of /init/events it raises, plus one; 0 for none.
     uint32_t badge;
     uint32_t rsv0;

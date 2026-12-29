@@ -22,9 +22,9 @@ distinct:
 
 - **`kos_call`'s return** -- the kernel-level outcome (delivery, `ECONNREFUSED`,
   `EPIPE`, `EMFILE`, ...),
-  per `ipc-call-reply.md`. The class calls with `KOS_NEVER`, so it waits for as long
-  as a receiver can still come, a restartable driver included, and is refused
-  `-KOS_ECONNREFUSED` once none can. A driver that dies holding the request answers
+  per `ipc-call-reply.md`. Each call of the SPI class but the device open takes a deadline, and the
+  kernel ends the wait there with `-KOS_ETIMEDOUT`, a restartable driver being away included. The call is
+  refused `-KOS_ECONNREFUSED` once no receiver can come. A driver that dies holding the request answers
   `-KOS_EPIPE`, and the client cannot tell whether the transfer clocked.
 - **`kos_bus_rsp.status`** -- the SERVICE-level outcome (the driver's own result), only
   meaningful once `kos_call` returned `>= 0`.
@@ -35,14 +35,18 @@ Fixed-width, naturally aligned, no compiler pragmas; native endianness (the payl
 kernel-copied within one machine and never crosses a link). Sizes are locked by
 `static_assert` in the header.
 
-    struct kos_bus_req            // 12 bytes -- every request starts here
+    struct kos_bus_req            // 20 bytes -- every request starts here
     {
         uint8_t  proto;           // enum kos_bus_proto: KOS_BUS_SPI=0 / KOS_BUS_I2C=1
-        uint8_t  op;              // enum kos_bus_op:    KOS_BUS_OP_XFER=0 / KOS_BUS_OP_CONFIG=1
-        uint8_t  device;          // device slot, < KOS_BUS_DEV_MAX (4) (CS index / I2C addr slot)
-        uint8_t  nseg;            // 1 .. KOS_BUS_SEG_MAX (8)
-        int32_t  region_cap;      // -1 = inline payload follows; else granted region (DEFERRED)
-        uint32_t offset;          // byte offset into the region (region path); 0 inline
+        uint8_t  op;              // enum kos_bus_op: XFER=0 / CONFIG=1 / BEGIN=2 / END=3
+        uint8_t  device;          // SPI: the chip select, or KOS_SPI_CS_NONE (15); I2C: 0
+        uint8_t  nseg;            // 1 .. KOS_BUS_SEG_MAX (8), 0 where the op clocks nothing
+        uint32_t hz;              // the device's setting: target clock, rounded DOWN
+        uint16_t addr;            // I2C 7/10-bit address (width in mode); SPI 0
+        uint8_t  mode;            // enum kos_bus_mode
+        uint8_t  word_bits;       // SPI frame size, 0 for 8
+        uint32_t until_lo;        // the deadline, a kos_monotonic_t in two words
+        uint32_t until_hi;
     };
 
     struct kos_bus_seg            // 4 bytes -- nseg of these follow the header
@@ -58,36 +62,17 @@ kernel-copied within one machine and never crosses a link). Sizes are locked by
         uint16_t len;             // rx bytes following
     };
 
-    struct kos_bus_cfg            // 12 bytes -- op == KOS_BUS_OP_CONFIG payload
-    {
-        uint32_t hz;              // target clock; driver rounds DOWN, replies achieved hz
-        uint16_t addr;            // I2C 7/10-bit address (width in mode); SPI 0
-        uint8_t  mode;            // enum kos_bus_mode
-        uint8_t  word_bits;       // SPI frame size (8 default)
-        uint8_t  cs_policy;       // enum kos_bus_cs_policy
-        uint8_t  cs_index;        // HW PCS/SELO line index, or the driver's GPIO pin slot
-        uint8_t  rsv[2];
-    };
-
-Enums (`bus.h`): `KOS_BUS_SEG_MAX = 8`; `KOS_BUS_DEV_MAX = 4`;
-`KOS_BUS_SEG_RD = 1<<0` / `KOS_BUS_SEG_STOP = 1<<1`;
-`KOS_BUS_CS_NONE=0` / `CS_HW=1` / `CS_GPIO=2`; mode bits `CPOL=1<<0` / `CPHA=1<<1` /
-`LSB_FIRST=1<<2` (SPI) and `ADDR_10BIT=1<<0` (I2C -- overlaps CPOL; distinct protos).
-`proto` is a sanity tag: a driver rejects a mismatch with `status = -KOS_EINVAL`.
+Enums (`bus.h`): `KOS_BUS_SEG_MAX = 8`; `KOS_BUS_SEG_RD = 1<<0` / `KOS_BUS_SEG_STOP = 1<<1`; mode
+bits `CPOL=1<<0` / `CPHA=1<<1` / `LSB_FIRST=1<<2` (SPI) and `ADDR_10BIT=1<<0` (I2C -- overlaps CPOL;
+distinct protos). `proto` is a sanity tag: a driver rejects a mismatch with `status = -KOS_EINVAL`.
 
 ## Framing and the inline budget
 
-A request is `kos_bus_req` (12 B) + `nseg * kos_bus_seg` (4 B each) + the inline payload
-bytes, all in one message capped by `KOS_EP_MSG_MAX` (256). Worst-case framing is
-12 + 8*4 = 44 B, leaving 212 B of inline data. The SPI service and the class both cap a
-transfer at that 212 B (`KOS_SPI_XFER_MAX`) whatever its segment count, and refuse a longer one
-with `-KOS_EINVAL`. This covers every first consumer (LAN9252 CSR ops are <= 7 B; sensor/EEPROM
-traffic is tens of bytes).
-
-The inline path is selected by **`region_cap == -1`**. The region path (a granted shared
-buffer named by `region_cap` + `offset`, lifting the byte bound) is DEFERRED: the fields
-exist in the struct so it lands later without an ABI break, and a driver returns
-`status = -KOS_ENOSYS` for any `region_cap != -1` today.
+A request is `kos_bus_req` (20 B) + `nseg * kos_bus_seg` (4 B each) + the payload bytes, all in one message
+capped by `KOS_EP_MSG_MAX` (256). Worst-case framing is 20 + 8*4 = 52 B, leaving 204 B of data. The SPI
+service and the class both cap a transfer at that 204 B (`KOS_SPI_XFER_MAX`) whatever its segment count, and
+refuse a longer one with `-KOS_EINVAL`. A longer exchange under one chip select is a transaction of several
+transfers. There is no shared-buffer path.
 
 A client must size `recv_cap` (its `kos_call` reply capacity) at least
 `sizeof(kos_bus_rsp) + expected_rx`.
@@ -100,8 +85,8 @@ A client must size `recv_cap` (its `kos_call` reply capacity) at least
   CS spans the whole message (no per-segment SPI flag is defined). The inline request
   bytes are the tx bytes for every segment concatenated; the reply rx bytes are the
   full-duplex data for all segments concatenated (same total length).
-- **I2C** treats each segment as one addressed phase: START + the `device` slot's
-  configured address + direction (`KOS_BUS_SEG_RD` set = read, absent = write) + `len`
+- **I2C** treats each segment as one addressed phase: START + the request's
+  address + direction (`KOS_BUS_SEG_RD` set = read, absent = write) + `len`
   bytes. `KOS_BUS_SEG_STOP` closes the transaction after that segment; its absence means a
   repeated START into the next segment. Only write segments carry inline request bytes;
   read segments carry none. The reply rx bytes are the read-segment data concatenated.
@@ -125,7 +110,7 @@ dedicated RIICa block (`system/driver/rx72m/i2c/riic.cc`), a local engine behind
 front rather than a service. The many-modes blocks the SPI services use (XMC USIC IIC mode, RX SCI
 simple-I2C) can carry it too, and there mode-select resolves inside the class, not the wire.
 
-**An I2C service checks its client's rights as the contract below states** (*Device slots*):
+**An I2C service checks its client's rights so** (what its badge says of addresses comes with the first one):
 `KOS_BUS_OP_CONFIG` needs `config`, and a transfer needs `write` if any segment writes and `read`
 if any reads, so a client holding `read` alone cannot write a register. Its driver declares
 `RIGHTS read write config`, and it checks them with `kickos::bus::request_rights`
@@ -161,8 +146,8 @@ refuse the probe unless it reads this.
 > `user/include/kickos/driver/i2c.h` lists every code. A bus service serialising this contract
 > puts the same code in `kos_bus_rsp.status`.
 >
-> **An SPI controller that stops moving bytes is `-KOS_EIO`**: the client
-> named no deadline, so `KOS_ETIMEDOUT` would name one it never set. The K64F DSPI engine ends a
+> **An SPI controller that stops moving bytes is `-KOS_EIO`**, and `-KOS_ETIMEDOUT` is the caller's
+> deadline alone. The K64F DSPI engine ends a
 > transfer once `KICKOS_POLL_SPIN_MAX` (1,000,000) polls plus one frame's bus clocks, its CTAR
 > delays included, have moved no byte, with the module halted, both FIFOs flushed and the chip
 > select released, and the next transfer starts the module again. The XMC USIC engine waits for
@@ -178,127 +163,166 @@ addresses (a PMBus group command), is driven through the class by the task that 
 client of a device that remembers a register pointer or a command between transactions writes it again on
 every access.
 
-## Chip-select policy (SPI, driver-internal)
+## Chip selects
 
-CS is chosen per DEVICE in `kos_bus_cfg.cs_policy` and `cs_index`, which the slot's owner sends in
-its CONFIG; the client never drives CS itself. The service picks a mechanism it can realise on
-its controller:
+**A device names a chip select of the board.** `kos_spi_device_config.cs` is its place in the
+`chip_selects` of the bus's row in the board file, 0 for the first, or `KOS_SPI_CS_NONE` for a device that
+nothing selects. Whether that line is a GPIO or the controller's own is a fact of the board file, so no client
+says it. An engine refuses `-KOS_ENOTSUP` one the board does not wire to its bus.
 
-- **`CS_HW`** -- the controller's own chip-select line spanning the message. The XMC USIC
-  service holds MSLS/SELO0 across the software-paced multi-word frame via `PCR.FEM = 1`
-  (Frame End Mode) + `SCTR.FLE = 63` (software SOF/EOF govern the frame end), so the line
-  does not drop between TBUF refills. A DSPI HW-PCS `CONT` window is the K64F equivalent,
-  but its release clocks a trailing dummy byte -- HW CS on DSPI is for per-frame-CS-tolerant
-  devices only.
-- **`CS_GPIO`** -- a software GPIO the driver owns, asserted before the first clock and
-  released after the last drain (the coherent-transaction answer). The K64F DSPI engine and the
-  PL022 engine drive the chip select the device's `cs_index` names among those the board file wires to its
-  bus, each a handle of the GPIO class (`gpio.md`), whose set and clear are one store. The service's task
-  holds the window of each port a chip select is on, after its controller's: `devices: [/raw/dspi0, /raw/gpio/2]`.
-  The build names the one that is missing. A thread holds four windows at most (`KICKOS_MAX_THREAD_WINDOWS`), one
-  of them the controller's, so the chip selects of one bus are on three ports at most. Each of those ports is then
-  closed to every other task.
+- **A GPIO**, on the K64F DSPI and the PL022. The board file names the pin, `chip_selects: [PTC4]`. The
+  service's task holds the window of each port a chip select is on, after its controller's:
+  `devices: [/raw/dspi0, /raw/gpio/2]`. The build names the one that is missing. A thread holds four windows at
+  most (`KICKOS_MAX_THREAD_WINDOWS`), one of them the controller's, so the chip selects of one bus are on
+  three ports at most. Each of those ports is then closed to every other task.
   On the RP2040 and the RP2350 one window drives every pin: `devices: [/raw/spi0, /raw/sio_gpio]`.
-- **`CS_NONE`** -- no chip-select managed.
+- **The controller's own line**, on the XMC USIC. The chip file lists the lines a channel has,
+  `select_lines: [selo0, ...]`, and the board file names one, `chip_selects: [selo0]`. No pin is spent.
+- **None.** A board that wires no chip select, as the QEMU MPS2 ones, or a loopback with no device.
 
-The PL022 engine refuses `CS_HW` with `-KOS_ENOTSUP`. The block pulses its own chip select high between
-two frames when `CPHA` is 0, and raises it whenever its transmit FIFO runs dry (RP2040 datasheet
-4.4.3.10 and 4.4.3.11), so it cannot hold one transaction together.
+The DSPI's own lines cannot be used: they have no release without a clock, so the end of a transaction would
+clock one more byte. Neither can the PL022's: the block raises its own between two frames when `CPHA` is 0, and
+whenever its transmit FIFO runs dry (RP2040 datasheet 4.4.3.10 and 4.4.3.11).
 
-## Device slots
+## What a client may name
 
-`kos_bus_req.device` names one of `KOS_BUS_DEV_MAX` (4) slots on that bus -- the multi-drop
-case, a flash on slot 0 and a sensor on slot 1. A service keeps ONE folded profile per slot
-and re-applies the named slot's profile at the head of every transfer, because a controller
-has a single live profile register set (DSPI `CTAR0`/`MCR`; USIC `SCTR`/`PCR`): a slot table
-that were only written at CONFIG time would still let the last CONFIG win.
+**A client reaches the chip selects its BADGE names, and no other.** A use of a path that a bus driver
+serves names them as the board file does:
 
-**A client reaches the slots its BADGE names, and no other.** Each client of a bus holds a copy of
-the service endpoint carrying a badge (`kos_endpoint_badge`, `ipc-call-reply.md`, *The sender's
-badge*), and its low bits are its slot mask: bit `d` grants slot `d`. The service reads the badge out
-of the `kos_recv_info` of every request and checks `req.device` against it
-(`kickos::spi::slot_granted`) before it acts on the request's op, so a client
-naming a slot outside its mask is refused whatever it sends, and an unbadged client reaches no
-slot at all. The device byte still selects the profile: the badge decides who may name it.
+    uses: [{ path: /dev/spi0, chip_selects: [PTC4], rights: [transfer] }]
 
-**A SLOT IS A PROFILE ITS OWNER NAMES AND CONFIGURES, NOT AN ISOLATED PHYSICAL DEVICE.** The owner
-picks the chip select in its CONFIG, so two slot owners can select the same physical device;
-isolating mutually untrusting owners needs the device grant `TODO.md` plans for M11, where the
-slot's chip select comes from the board and composition rather than from the client.
+`chip_selects: [none]` is a device nothing selects. Several tasks may name the same chip select, and share its
+device. Admission refuses a use of a bus that names none (`form.missing`) and a chip select that the board does
+not wire to that bus (`driver.chip-select`).
 
-The composition hands out the masks. A use of a path whose server is a bus names its slots,
-`uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]`; admission refuses a use of a
-bus that names none, a
-slot past the slots the driver declares (`kickos_add_driver(... SLOTS 4)`, `KICKOS_DRIVER_SLOTS`,
-which the service asserts equal to `KOS_BUS_DEV_MAX`, at most `KOS_BADGE_SLOT_BITS`), and a slot
-two clients name
-(`ownership.slot`). The init mints each client's copy with `kos_endpoint_badge` from the endpoint
-it keeps `HANDOUT` on, delegates it `SIGNAL` only, and closes its own copy once the spawn holds
-it, so it keeps no client's badge. A client cannot pass its copy on, spawn-time delegation
-refusing a source without `CAP_TRANSFER`, and a copy cannot mint another badge. Several devices
-behind one client are several slots of its mask; several mutually untrusting clients on one bus
-each hold slots of their own.
+The badge (`<kickos/sys/rights.h>`) holds, from bit 0:
 
-**A client does what its badge's RIGHTS allow.** Above the slot mask, the badge carries one bit
-per right of `<kickos/sys/rights.h>` (`kos_endpoint_badge`, `ipc-call-reply.md`, *The sender's
-badge*). A bus service checks them with `kickos::bus::request_rights` and `kos_badge_grants`
-right after the slot: `KOS_BUS_OP_CONFIG` needs `config`; an SPI `KOS_BUS_OP_XFER` needs
-`transfer`; an I2C one needs `write` for any segment that writes and `read` for any that reads.
-The driver declares the rights it checks (`kickos_add_driver(... RIGHTS transfer config)`), a use
-names the ones it holds, `uses: [{ path: /dev/spi0, slots: [0], rights: [transfer] }]`, and must
-name them: admission refuses a use naming none (`driver.rights-missing`), an empty list, and a
-right the driver does not declare (`driver.right`).
+- bit `d` for the board's chip select `d`, 15 of them, and bit 15 for `none`;
+- the client's number among the uses of that bus, from 1, in 8 bits. Two clients with the same chip selects
+  and rights so hold two badges, and the service knows which one holds the bus;
+- one bit per right. A bus service checks one for SPI, `transfer`, which every op needs. `rights: [transfer]`
+  must be written, as for every service that checks rights.
 
-Refusals: `device >= KOS_BUS_DEV_MAX` is `status = -KOS_EINVAL`; a slot outside the caller's
-badge, or a right the op needs that the badge does not carry, is `-KOS_EACCES`, on
-`KOS_BUS_OP_CONFIG` and `KOS_BUS_OP_XFER` alike; and a
-`KOS_BUS_OP_XFER` naming a granted slot that has had no `KOS_BUS_OP_CONFIG` yet is
-`-KOS_EINVAL` -- there is no profile to apply, and a service must never clock a device on another
-device's profile.
+The init mints each client's copies with `kos_endpoint_badge` from the endpoints it keeps `HANDOUT` on,
+delegates them `SIGNAL` only, and closes its own once the spawn holds them. A client cannot pass its copy on,
+spawn-time delegation refusing a source without `CAP_TRANSFER`, and a copy cannot mint another badge.
 
-## The `KOS_BUS_OP_CONFIG` op
+A chip select outside the caller's badge, or a missing right, is `status = -KOS_EACCES`, whatever the op.
 
-Stores the profile for `kos_bus_req.device`; the service re-applies it before every transfer
-naming that slot. The driver folds `{hz, mode, word_bits}` into its controller registers
-(DSPI CTAR, USIC BRG/FDR + SCTR, ...), re-derives dividers from `KOS_SYS_PERIPH_CLOCK_HZ`
-(base-keyed, never a baked-in clock), rounds the bit clock DOWN, and replies the ACHIEVED hz
-truthfully. Wire shape of the reply: a `kos_bus_rsp` header (`status = 0`, `len = 4`)
-immediately followed by a 4-byte `uint32_t` achieved-hz value. Every SPI service emits exactly
-this.
+## One setting per task and device
 
-What is actually per-device depends on where the controller keeps each field, because the
-driver thread is UNPRIVILEGED:
+**Each request carries the setting of its device**: rate, mode and word size. The service turns it into
+controller words for that request and keeps nothing, so:
 
-- **K64F DSPI0** -- rate, CPOL/CPHA, word size and bit order are ALL in `CTAR0`, inside the
-  granted window once AIPS slot 44 is open, so all four are per-device. A device opened at
-  `cfg.hz == 0` is refused `-KOS_EINVAL` before the clock is asked: `CTAR0` holds the last
-  transferred slot's profile, so the live rate is another device's. The RX72M RIICa engine
-  refuses `cfg.hz == 0` the same way, through `kos_i2c_device_cfg_check`.
-- **XMC4800 USIC0-CH1** -- word size, bit order and the CS framing are in `SCTR`/`PCR` and
-  are per-device. Rate (`FDR`, `BRG`) and CPOL/CPHA (`BRG.SCLKCFG`) are NOT: those registers
-  are write-privileged-only at the bus and an unprivileged store to them is silently
-  discarded (measured on silicon: archived `M4_unprivileged_root_record.md` section 9,
-  `user/apps/xmc4800-relax/pvprobe`). `kos_spi_bus_open` fixes them, and every device on that
-  bus shares one rate and mode 0, so the engine REFUSES (`-KOS_ENOTSUP`) any non-zero `cfg.hz`
-  and any `CPOL`/`CPHA` bit rather than dropping them. `cfg.hz == 0` asks for the rate the
-  channel is already programmed to, which it reads back out of FDR + BRG.
+- a task never clocks a device on another task's setting, both naming the same chip select included;
+- a service that restarted serves the next transfer with no new `kos_spi_device_open`;
+- the number of clients and devices costs the service no memory.
 
+The price is that work once per transfer outside a transaction, and once per transaction inside one. The PL022
+engine asks the kernel for its clock, one system call, and divides twice for any rate from 1/512 of the clock up.
+The DSPI engine asks too, and tries eight dividers.
+
+`KOS_BUS_OP_CONFIG` is `kos_spi_device_open` on a served bus: the service checks the request's setting and
+answers the bit clock it gives, rounded DOWN, as a `kos_bus_rsp` header (`status = 0`, `len = 4`) and a
+`uint32_t`. It stores nothing and touches no register. No highest speed and no mode is enforced: what suits a
+device is its clients' to know.
+
+What is per device depends on where the controller keeps each field, because the driver thread is UNPRIVILEGED:
+
+- **K64F DSPI0** -- rate, CPOL/CPHA and bit order are all in `CTAR0`, inside the granted window once AIPS
+  slot 44 is open, so all are per device. A device opened at `hz == 0` is refused `-KOS_EINVAL` before the
+  clock is asked: `CTAR0` holds the last transfer's setting. The RX72M RIICa engine refuses it the same way,
+  through `kos_i2c_device_cfg_check`.
+- **XMC4800 USIC0-CH1** -- word size, bit order and the chip select are in `SCTR`/`PCR` and are per device.
+  Rate (`FDR`, `BRG`) and CPOL/CPHA (`BRG.SCLKCFG`) are NOT: those registers are write-privileged-only at the
+  bus and an unprivileged store to them is silently discarded (measured on silicon: archived
+  `M4_unprivileged_root_record.md` section 9, `user/apps/xmc4800-relax/pvprobe`). `kos_spi_bus_open` fixes
+  them, and every device on that bus shares one rate and mode 0, so the engine REFUSES (`-KOS_ENOTSUP`) any
+  non-zero `hz` and any `CPOL`/`CPHA` bit rather than dropping them. `hz == 0` asks for the rate the channel
+  is already programmed to, which it reads back out of FDR + BRG.
 - **PL022** (RP2040, RP2350, QEMU MPS2) -- rate, CPOL/CPHA and word size are in `SSPCR0` and
-  `SSPCPSR` and are per-device. The rate is the block's clock over an even number from 2 to 254, times
+  `SSPCPSR` and are per device. The rate is the block's clock over an even number from 2 to 254, times
   1 to 256: off 125 MHz, from 62.5 MHz down to 1922 Hz. The engine takes the fastest one at or under
   the request, and refuses (`-KOS_ENOTSUP`) a request under the slowest. Frames are 4 to 8 bits: the
   part goes to 16, and the class buffer has one byte per frame. `LSB_FIRST` is `-KOS_ENOTSUP`: the part
-  sends the most significant bit first only. `cfg.hz == 0` is refused `-KOS_EINVAL`, as on the K64F.
+  sends the most significant bit first only. `hz == 0` is refused `-KOS_EINVAL`, as on the K64F.
 
-Re-applying costs 2 register writes on XMC and 3 on K64F per transfer -- orders of magnitude
-under one SPI byte time -- so no dirty-tracking of the live slot is worth its state.
+## Deadlines
+
+`kos_spi_transfer` and `kos_spi_begin` take a mandatory absolute deadline, at most `KOS_SPI_DEADLINE_MAX_MS`
+(1000) out. A further one, `KOS_NEVER` included, is `-KOS_EINVAL`, and one already passed `-KOS_ETIMEDOUT`.
+At a slow clock the longest transfer does not fit: 204 bytes take a second at about 1.7 kHz.
+
+- **Before it starts.** A request still queued when its deadline passes is taken off the queue by the kernel,
+  and the service never sees it. One the service took and has not started is refused before a clock edge, the
+  wait for an earlier transfer's frames included. Inside a transaction the kernel's limit is the deadline of the
+  transaction, so there the service alone refuses a transfer that comes too late.
+- **While it runs.** The engine stops the controller at the deadline and releases the chip select. The device
+  saw a part of the bytes. The service has the deadline in the request, so it stops with no client left to tell
+  it.
+
+The engine's cleanup past the deadline is a fixed sequence, stated at its definition. The PL022 keeps up to eight
+frames it cannot drop: the next transfer clocks them out first, with no chip select asserted.
+
+## A transaction of several transfers
+
+    kos_spi_begin(&flash, until);
+    kos_spi_transfer(&flash, ...);
+    kos_spi_transfer(&flash, ...);
+    kos_spi_end(&flash);
+
+The chip select stays asserted from the first clock to the end, and no other client's bytes come between.
+`until` bounds the whole of it, the wait for the bus included. `kos::SpiTransaction` is the same as a C++ scope.
+The calls work on an own bus too.
+
+**How the service holds the bus.** The init gives a bus driver a second endpoint, the HOLD endpoint, and each
+client a copy of it under the badge of its use. `KOS_BUS_OP_BEGIN` comes on the first endpoint. From then to
+the `KOS_BUS_OP_END` or the deadline, the service receives on the hold endpoint alone, with the deadline of the
+transaction as the deadline of its receive. The requests of the other clients stay in the kernel's queue on the
+first endpoint, in its priority order, neither copied nor answered. A call on the hold endpoint always has a
+deadline, so nobody waits there for good.
+
+**What it costs the others.** A client waits, whatever its priority, for the longest transaction of any other
+client: its deadline plus the engine's cleanup. The priority of a waiting client is lent to the service, never to
+the holder, so a task between the two in priority can use up the holder's time. The deadline bounds that too.
+
+| Case | Answer |
+|---|---|
+| a second begin on the same bus handle | `-KOS_EDEADLK` |
+| an end with no begin | `-KOS_EPERM` |
+| a transfer to another device, a device open or a bus close meanwhile | `-KOS_EBUSY` |
+| a transfer or the end past the deadline | `-KOS_ETIMEDOUT`, and the bus is already another client's |
+| a transfer after one that failed | the code of the one that failed, nothing clocked |
+| a request on the hold endpoint by a client that does not hold the bus | `-KOS_EPERM`, and the holder goes on |
+| a holder that dies | the others get the bus at its deadline |
+| a service that dies with a transfer in hand | `-KOS_EPIPE` |
+| a service that dies between two transfers, and another client holds the bus on the new one | `-KOS_EPIPE`, at once |
+| a service that dies between two transfers, and nobody does | `-KOS_ETIMEDOUT`, at the deadline of the transaction |
+| a transfer whose own deadline passes on the way to the service | `-KOS_ETIMEDOUT`, nothing clocked, and the transaction ends |
+| a call on a second handle of the same path, in the same task | it waits as another client does |
+| a bus that a program serves, with no hold endpoint | `-KOS_ENOTSUP` from the begin |
+
+The service says `-KOS_EPERM` to whoever does not hold the bus. The class turns it into `-KOS_EPIPE` for a client
+that had begun: the service that knew it is gone.
+
+A transaction ends at its first failure, because the device has seen a part of a command: the rest must not reach
+it as a new one. The state is in the class (`user/src/spi_calls.cc`), the same on both kinds of bus, and the
+service runs its own bus through it.
+
+**On an own bus nothing runs between two calls.** A chip select held past the deadline is released by the next
+transfer or by the end.
+
+**What each engine does.** It offers three steps, `select`, `clock` and `release` (`spi_engine.h`), and a
+transfer alone is the three in turn. The K64F and PL022 engines assert the GPIO in `select`. The XMC USIC keeps
+its line asserted between two transfers too: with `PCR.FEM` set, MSLS stays active while the transmit buffer
+is empty, and software ends the frame by clearing `PSR.MSLS` (RM V1.3, 18.4.3.6, p.18-94 and 18-95). Its line
+falls with the first word, not at the begin.
 
 ## Service-side discipline (invariant)
 
 **The reply cap is consumed on EVERY loop path.** A malformed request (bad `proto` / `op`
-/ `nseg`, segment lengths exceeding the message, a reply that would not fit the wire, a
-`region_cap != -1`) gets an immediate `kos_reply` carrying `status = -KOS_EINVAL` (or
-`-KOS_ENOSYS` for the region path), and a slot outside the caller's badge, or a right the op
+/ `nseg`, segment lengths exceeding the message, a reply that would not fit the wire) gets an immediate
+`kos_reply` carrying `status = -KOS_EINVAL`, and a chip select outside the caller's badge, or a right the op
 needs that its badge lacks, one carrying `-KOS_EACCES`. A leaked reply cap parks the client forever (until the
 driver dies). The service loop is: `kos_reply_recv` a request, reading the `kos_recv_info`
 nested in its opts; if `reply_cap` is `KOS_CAP_NONE` it is a plain send (not this protocol) --
@@ -309,27 +333,24 @@ next pass.
 ## The transport (`<kickos/sys/spi_service.h>`)
 
 The service is a THIN TRANSPORT over the SPI class and there is no engine interface and no
-template: `kickos::spi::serve_loop(bus)` blocks on the delegated WAIT recv cap
-(`KOS_SPAWN_DELEGATED_CAP0`), drops plain sends (no reply cap), and hands every call to
-`serve_one` with the badge its `kos_recv_info` carried, which parses the `kos_bus_req` / `seg` /
-`cfg` framing, enforces the inline budget, refuses a slot the badge does not grant and an op
-whose right it does not carry, routes
-`req.device` to its slot, calls the class, and builds the `kos_bus_rsp` reply OVER the
+template: `kickos::spi::serve_loop(bus)` blocks on the delegated WAIT caps, the first endpoint or in a
+transaction the hold endpoint, drops plain sends (no reply cap), and hands every call to
+`serve_one` with the badge its `kos_recv_info` carried, which parses the `kos_bus_req` / `seg`
+framing, enforces the inline budget, refuses a chip select the badge does not grant and an op
+whose right it does not carry, calls the class, and builds the `kos_bus_rsp` reply OVER the
 request in the loop's one buffer, ALWAYS answering a length (the invariant above: an arm
 answering zero would leak the reply capability). The LOOP completes the call, on the
 `KOS_SYS_REPLY_RECV` that takes the next request, and returns when its receive fails
 (`n < 0`) so the driver thread can exit and let root respawn. `-KOS_EFAULT`, a copy a client's
-buffer refused, is the exception: the loop goes on to the next call. The loop serves
-one call at a time, so a call waits behind every call queued ahead of it, each bounded only by
-its own transfer. **The wire is
-unchanged**: the same `kos_bus_rsp` and the same payload, composed in a different buffer. It owns the slot store (`kickos::spi::SlotTable`, a `serve_loop`
-local, so per-slot state costs driver STACK and no `.bss`) and nothing else.
+buffer refused, is the exception, as is the end of a transaction's time: the loop goes on to the next call.
+It reads the clock before each receive of a transaction, since a receive takes a message already queued
+without looking at its deadline.
 
-The slot store holds one `kos_spi_device` HANDLE per slot, and every transfer names its handle:
-with one live profile register set, a transfer that did not name its device would silently clock
-on the previous one's profile, which is exactly the bug the slots fix. The class it calls is the
-image's own: the driver thread opened its bus by window, so each call goes to the engine, the one a
-task that drives a bus itself runs too. `k64dspi`, `xmcssc` and `pl022spi` are the services in the tree.
+Its only state is the open transaction (`kickos::spi::Hold`): the holder's badge, the deadline and the device it
+began with. The holder's transfers run on that device, whatever setting they name: the class refuses another
+device before it sends, and a client that goes round the class misleads itself alone. The class it calls is the image's own: the driver thread opened its bus by window, so each
+call goes to the engine, the one a task that drives a bus itself runs too. `k64dspi`, `xmcssc` and `pl022spi`
+are the services in the tree.
 A new bus driver writes an engine against `system/driver/front/spi_engine.h`, builds it with
 `system/driver/front/spi_open.cc` and calls `serve_loop`.
 
@@ -350,7 +371,8 @@ then runs thread 0's body; a failing step traps the driver thread. A thread that
 `lines[0].index`, line 0's index among its device's lines, which the engine is handed as
 `kos_spi_bus_config::irq_index`. A driver's badge space therefore starts at bit `line_count`, and leg L13 refuses
 a doorbell badge below it: a badge inside the lines' range would read as a device interrupt. A bus takes
-the `KOS_DRV_EP_RETAIN` posture: the init keeps SIGNAL, TRANSFER and HANDOUT on the endpoint, so
+the `KOS_DRV_EP_RETAIN` posture and is declared `BUS`, with a `hold:wait` beside its `ep:wait`: the init keeps
+SIGNAL, TRANSFER and HANDOUT on both endpoints, so
 it can delegate a narrowed copy per client, and never receives; a failing step traps the driver
 thread and never exits it. The per-class bring-up is
 the engine's open, on the thread that holds the window: `kos_spi_bus_open_window` muxes the pins the
@@ -407,20 +429,22 @@ On a served bus the calls and the messages are 1:1:
 |---|---|
 | `kos_spi_bus_connect` / `kos_spi_bus_close` | nothing on the wire: the peripheral's lifecycle belongs to whoever holds its window grant, and the driver thread performs it before `serve_loop` |
 | `kos_spi_device_open` | `KOS_BUS_OP_CONFIG`, replying the achieved bit clock |
-| `kos_spi_transfer` | `KOS_BUS_OP_XFER` |
+| `kos_spi_transfer` | `KOS_BUS_OP_XFER`, in a transaction on the hold endpoint |
+| `kos_spi_begin` / `kos_spi_end` | `KOS_BUS_OP_BEGIN` / `KOS_BUS_OP_END`, the second on the hold endpoint |
 
-The wire has exactly those two ops and the class exactly those calls on a served bus, so neither side can
-express something the other cannot. `kos_bus_req.device` is the slot, which is
-`kos_spi_device_config.slot`; a transfer naming a slot no `CONFIG` opened is refused. A client
-holds a `SIGNAL`-bearing cap on the service endpoint; any thread may call, root included. A call
-takes a deadline (`ipc-call-reply.md`), but the SPI class calls name none, so the class calls
-with `KOS_NEVER`: a transfer parks its caller until the service replies, dies holding the
-request (`-KOS_EPIPE`) or can no longer come (`-KOS_ECONNREFUSED`).
+The wire has exactly those ops and the class exactly those calls on a served bus, so neither side can
+express something the other cannot. A client holds a `SIGNAL`-bearing cap on each endpoint. Outside a
+transaction a call ends at its own deadline. Inside one, the service enforces the deadline of the transfer and the
+client waits for its answer, to the deadline of the transaction at the latest: a client that had left earlier
+could not tell whether the service still holds the bus for it. `kos_spi_device_open` has no deadline and calls
+with `KOS_NEVER`.
 
-`KOS_SPI_XFER_MAX` (212 B) is this protocol's inline budget stated in the class header, and a longer
+`KOS_SPI_XFER_MAX` (204 B) is this protocol's inline budget stated in the class header, and a longer
 transfer is refused on both kinds of bus. That is what keeps an API written
-against the class serialisable: an SPI transaction cannot be resumed after its chip select has
-been released, so there is no short-count answer to give.
+against the class serialisable.
+
+`spishare` has four tasks read one flash on a served bus while one of them drives another bus itself, and
+`spihold` runs the cases of the table above over an engine in software, on every emulated board.
 
 ## K64F DSPI0 -- the register map behind the reference service
 
@@ -473,10 +497,10 @@ peripheral, the second could re-mux SPI onto or off arbitrary pins.
 The shipped service deviates from the design brief in two places, and the CODE is the contract:
 the granted window is **`0x40`**, not `0x100` (it still covers `MCR..SR` and the `PUSHR`/`POPR`
 pair the transfer path uses, and it is pow2 and 32-aligned so the same grant encodes on
-PMSA/PMP too), and CS is **`CS_GPIO`** on a chip select the board file wires (`PTC4` on
+PMSA/PMP too), and CS is a **GPIO**, a chip select the board file wires (`PTC4` on
 `frdmk64f`), not hardware `PCS0`, since a DSPI HW-PCS `CONT`
 window clocks a trailing dummy byte on release, so it suits only per-frame-CS-tolerant devices
-(see *Chip-select policy* above). The transfer path is polled on `SR.RXCTR` rather than blocking
+(see *Chip selects* above). The transfer path is polled on `SR.RXCTR` rather than blocking
 on IRQ 26; the IRQ row above is the silicon fact, not a claim that this service arms it.
 
 ## The PL022 engine
@@ -510,19 +534,13 @@ the first of the five controllers it finds, whatever `bus=` says, so the four ot
 
 ## Neutrality
 
-Nothing in the wire names a FIFO depth, a CTAR, a PCS count, or a shift unit: those are all
-engine-internal. The abstraction leaks are `cs_index` and `cs_policy`, and both are REFUSED
-rather than interpreted loosely. `k64dspi` bounds `cs_index` by the chip selects the board file
-wires to its bus (one, `PTC4`, on `frdmk64f`) and `xmcssc` drives one fixed `SELO0`, accepting
-`cs_index == 0` only; each answers `-KOS_ENOTSUP` past its bound. `pl022spi` bounds it as `k64dspi`
-does. `cs_policy` is the real leak: the
-engines accept DISJOINT subsets of it (`KOS_BUS_CS_HW` on the XMC, `KOS_BUS_CS_GPIO` on the
-K64F and the PL022, each refusing the other with `-KOS_ENOTSUP`), so a consumer moving between them changes
-that one field.
+Nothing in the wire names a FIFO depth, a CTAR, a PCS count, a shift unit or the kind of a chip select: those
+are engine-internal or the board file's. What still differs between controllers is what they REFUSE: the
+XMC service takes no rate and no mode, and the PL022 no bit order.
 
 ## Cross-references
 
 - The call/reply transport + its error codes: `ipc-call-reply.md`.
-- The per-instance bring-up config (base/window/prio/cs as DATA, distinct from the
-  per-device `kos_bus_cfg`): `architecture.md` (the init's compositions) and `kos_driver_instance` in `user/include/kickos/sys/table.h`.
+- The per-instance bring-up config (base/window/prio as DATA, distinct from the
+  per-device setting): `architecture.md` (the init's compositions) and `kos_driver_instance` in `user/include/kickos/sys/table.h`.
 - The GPIO-CS direct-MMIO reasoning: `../book/the-fast-path-is-the-capability-gpio-direct-mmio.md`.

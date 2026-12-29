@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# /dev/spi1 driven by the slave itself. /dev/spi0, with the emulator's flash on it, served to four tasks. The
+# board wires no chip select to it, the flash being selected for good, so each use names `none`.
+
+version: 1
+stdout: kernel
+ends: main
+heap: 0
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: main
+    program: main
+    priority: 3
+    ceiling: 3
+    serves: /svc/verdict
+    budgets: { threads: 1 }
+
+  - name: bus
+    driver: pl022spi
+    devices: [/raw/spi4]
+    lines: { irq: /raw/spi4/irq }
+    serves: /dev/spi0
+    priority: 12
+
+  - name: slave
+    program: spishare_slave
+    priority: 10
+    ceiling: 10
+    devices: [/raw/spi2]
+    lines: { irq: /raw/spi2/irq }
+    uses: [{ path: /dev/spi0, chip_selects: [none], rights: [transfer] }, /svc/verdict]
+    budgets: { threads: 1 }
+
+  - name: imu
+    program: spishare_client
+    priority: 8
+    ceiling: 8
+    uses: [{ path: /dev/spi0, chip_selects: [none], rights: [transfer] }, /svc/verdict]
+    budgets: { threads: 1 }
+
+  - name: safety
+    program: spishare_client
+    priority: 6
+    ceiling: 6
+    uses: [{ path: /dev/spi0, chip_selects: [none], rights: [transfer] }, /svc/verdict]
+    budgets: { threads: 1 }
+
+  - name: fan
+    program: spishare_client
+    priority: 5
+    ceiling: 5
+    uses: [{ path: /dev/spi0, chip_selects: [none], rights: [transfer] }, /svc/verdict]
+    budgets: { threads: 1 }

@@ -23,4 +23,4 @@ tasks:
     ceiling: 9
     devices: [/raw/spi4]
     lines: { irq: /raw/spi4/irq }
-    uses: [{ path: /dev/spi1, slots: [0], rights: [transfer, config] }]
+    uses: [{ path: /dev/spi1, chip_selects: [none], rights: [transfer] }]

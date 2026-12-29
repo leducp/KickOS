@@ -96,7 +96,7 @@ namespace
             struct kos_spi_device_config device_cfg = {};
             device_cfg.hz = hz;
             device_cfg.word_bits = 8u;
-            device_cfg.cs_policy = KOS_BUS_CS_NONE;
+            device_cfg.cs = KOS_SPI_CS_NONE;
             rc = kos_spi_device_open(&device, &bus, &device_cfg);
             verdict("device open", rc > 0, rc);
             return rc > 0;
@@ -105,7 +105,7 @@ namespace
         int32_t transfer(uint8_t* buf, uint32_t len)
         {
             struct kos_bus_seg const seg = {static_cast<uint16_t>(len), 0u, 0u};
-            return kos_spi_transfer(&device, &seg, 1u, buf, len);
+            return kos_spi_transfer(&device, &seg, 1u, buf, len, kos_after(kos_monotonic_now(), kos_ms(500)));
         }
     };
 

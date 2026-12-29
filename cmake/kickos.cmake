@@ -535,7 +535,7 @@ endfunction()
 #                   [LINES <role>:edge|level...]
 #                   [BLOCK <bytes>|none] [BLOCK_CACHE cached|uncached] [INIT <function>]
 #                   [POSTURE handover|retain] [BARRIER <threads before the poll>|none] [READY <expr>]
-#                   [START <symbol>] [CONSOLE [USB_DEVICE]] [SLOTS <count>]
+#                   [START <symbol>] [CONSOLE [USB_DEVICE]] [BUS]
 #                   [RIGHTS <right>...] [LOCAL]
 #                   [THREAD <role> [PRIORITY <offset>] ENTRY <function>
 #                           [ARG none|block|instance] [WINDOW <role>] [CAPS <grant>...]]...)
@@ -549,7 +549,7 @@ endfunction()
 #   A THREAD makes it a packaged driver, a composition's `driver:`, and requires BLOCK, POSTURE,
 #   BARRIER and START, the C function the init calls to bring it up. Each THREAD is one spawn, in
 #   order, named by its role but the role `service`, which takes its task's name. A grant is
-#   <ep|notify|line role>:<wait|signal>, or notify:signal:doorbell for the badged copy whose bit
+#   <ep|hold|notify|line role>:<wait|signal>, or notify:signal:doorbell for the badged copy whose bit
 #   sits above the lines; the thread granted ep:wait receives on the endpoint. TAG prefixes the
 #   diagnostics, the name by default; DEVICE is the /raw device its first window role drives,
 #   and the tool refuses another device bound to that role;
@@ -559,11 +559,12 @@ endfunction()
 #   capabilities it holds past its CAPS;
 #   READY is the latch's offset in the block, polled after BARRIER threads. BLOCK_CACHE uncached
 #   types the ring block KOS_MEM_NOCACHE. USB_DEVICE marks a console served over the board's USB
-#   device controller, whose clock tree chip init brings up in an image whose stdout it is. SLOTS
-#   is the device slots a bus service keys on each client's badge, which the composition hands
-#   each client as a slot mask (KICKOS_DRIVER_SLOTS in the generated header).
+#   device controller, whose clock tree chip init brings up in an image whose stdout it is. BUS
+#   makes it a bus service: each use of it names the board's chip selects it reaches, which the
+#   composition mints as the low bits of the client's badge, and it takes the client in a transaction
+#   on a second endpoint, its thread's hold:wait.
 #   RIGHTS names the rights of <kickos/sys/rights.h> the service checks on each client's badge,
-#   which the composition mints above the slot mask, the ones each use names.
+#   which the composition mints as the badge's high bits, the ones each use names.
 #   ENTRY, INIT and READY are C++ expressions: the driver's TU expands
 #   KICKOS_DRIVER_DESCRIPTOR from the generated <kickos/driver/declared/<name>.h> where they are in
 #   scope. The catalogue entry joins the KICKOS_DRIVER_CATALOGUE global property for the manifest.

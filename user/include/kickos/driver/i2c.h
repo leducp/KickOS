@@ -442,12 +442,7 @@ extern "C"
     // transaction, not the segment, is the unit the client asked for. `status` carries the codes
     // of kos_i2c_transfer unchanged, the NACK phase included.
     //
-    // The call blocks, and `until` does not cross the wire: struct kos_bus_req has no deadline
-    // field, so a proxy cannot forward its caller's. The deadline a service enforces is the
-    // service's own policy; the caller's argument bounds only its local work, its own kos_call
-    // included, which takes a deadline. A caller parked in a call with none is woken with
-    // -KOS_ECONNREFUSED only when the endpoint is dead for good: no receiver left and no holder
-    // able to seat one.
+    // `until` crosses the wire in struct kos_bus_req, and bounds the caller's kos_call too.
 
 #ifdef __cplusplus
 }
