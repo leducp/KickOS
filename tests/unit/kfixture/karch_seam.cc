@@ -11,6 +11,7 @@
 #include <kickos/domain.h>
 #include <kickos/instance.h>
 #include <kickos/irq.h>
+#include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 #include <kickos/klock.h>
 #include <kickos/sched.h>
@@ -510,14 +511,29 @@ namespace kickos
     {
     }
 
-    void ktime_land(Held)
+    void ktime_slice_start(Thread* t, Held)
     {
+        policy_on_switch_in(t, testfix::g_now_ns);
+    }
+
+    void ktime_land(Held held)
+    {
+        if (kernel().switch_landing_owed[kickos_kernel_core()] == 0)
+        {
+            return;
+        }
         kernel().switch_landing_owed[kickos_kernel_core()] = 0;
+        ktime_slice_start(kernel().current(kickos_kernel_core()), held);
     }
 
     void ktime_land_at_isr_exit()
     {
-        kernel().switch_landing_owed[kickos_kernel_core()] = 0;
+        if (kernel().switch_landing_owed[kickos_kernel_core()] == 0)
+        {
+            return;
+        }
+        IrqLock lock;
+        ktime_land(lock);
     }
 #endif
 }

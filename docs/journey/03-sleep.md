@@ -385,11 +385,11 @@ why the cast works.) `BASEPRI` is 32, 0x20: the kernel lock is still held.
 `switch_book`; `arch/arm/common/arch_arm_common.cc`, `arch_timer_arm`
 
 `switch_book` calls `ktime_rearm(next)` on the way to `arch_switch`. On this core it does so at
-once for a thread with no round-robin slice to stamp, which is every thread here; a thread whose
-slice must be stamped is armed where its switch lands instead (`kickos_switch_landed`, then
-`ktime_land`), so the switch itself is charged to no slice. `ktime_rearm` works out the soonest
-event the core must wake for: the head of this core's sleep queue, or the end of the incoming
-thread's round-robin time slice if it has one.
+once for a thread with no round-robin slice, which is every thread here; a thread with one starts
+or resumes it where its switch lands instead (`kickos_switch_landed`, then `ktime_land`), so the
+switch itself is charged to no slice. `ktime_rearm` works out the soonest event the core must wake
+for: the head of this core's sleep queue, or the end of the running thread's round-robin time slice
+if it has one.
 
 ```
             uint64_t next = UINT64_MAX;
@@ -399,7 +399,7 @@ thread's round-robin time slice if it has one.
                 next = head->deadline_ns;
             }
             // ...
-            uint64_t const event = sched::next_timed_event(incoming);
+            uint64_t const event = sched::next_timed_event();
             if (event < next)
             {
                 next = event;
@@ -407,7 +407,7 @@ thread's round-robin time slice if it has one.
 ```
 
 ```
-    void ktime_rearm(Thread const* incoming, Held)
+    void ktime_rearm(Thread const* incoming, Held held)
     {
         uint64_t const next = next_event(incoming);
         // ...
@@ -415,20 +415,20 @@ thread's round-robin time slice if it has one.
         {
             return;
         }
-        program(next);
+        if (next == UINT64_MAX)
+        {
+            ktime_disarm(held);
+            return;
+        }
+        program(next, ktime_now());
     }
 ```
 
 ```
-        void program(uint64_t next)
+        void program(uint64_t next, uint64_t now)
         {
             kernel().timer_armed_ns[kickos_kernel_core()] = next;
-            if (next == UINT64_MAX)
-            {
-                arch_timer_disarm();
-                return;
-            }
-            arch_timer_arm(ktime_floored(ktime_now(), next));
+            arch_timer_arm(ktime_floored(now, next));
         }
 ```
 
@@ -522,7 +522,7 @@ until the timer fired.
 
 **Why, and the contract:** [Book: the time base](../book/the-time-base-a-monotonic-clock-you-can-trust.md)
 ("Tickless vs the periodic tick"), [Reference: invariants](../reference/invariants.md)
-(`rr-quantum-is-wall-clock`, `timer-min-delta-guard`,
+(`rr-quantum-is-run-time`, `timer-min-delta-guard`,
 `timer-delta-clamp-before-convert`)
 
 ### Stop 8: the switch happens when the lock opens
@@ -668,7 +668,8 @@ enters `SysTick_Handler`, which calls `kickos_isr_timer`, which calls `ktime_on_
 
 First it forgets what was armed (`ktime_disarm` sets `timer_armed_ns` to `UINT64_MAX` and stops the
 counter), because the record no longer matches the hardware. Then it reads the clock once,
-charges the running thread's time slice (`tick_rr`, which matters only for round-robin threads),
+ends the running thread's time slice if its time is up (`tick_rr`, which matters only for
+round-robin threads),
 and takes every thread whose deadline has passed off the front of the sorted queue. If the timer
 fired early, because a long sleep was clamped in Stop 7, the loop finds nobody due and the final
 `ktime_rearm` arms the remainder. At the end it arms the timer for whatever is next, or leaves it
@@ -688,7 +689,7 @@ gdb shows the exception entry as `<signal handler called>`; below it is the code
 interrupted, idle's loop. `xPSR` ends in 0xf, exception 15.
 
 **Why, and the contract:** [Book: interrupts and traps](../book/interrupts-and-traps.md),
-[Reference: invariants](../reference/invariants.md) (`timer-disarm-clears-pend`, `rr-quantum-is-wall-clock`)
+[Reference: invariants](../reference/invariants.md) (`timer-disarm-clears-pend`, `rr-quantum-is-run-time`)
 
 ### Stop 11: the wake
 **Where:** `kernel/thread/park.cc`, `thread_abort_park`, `thread_abort_park_no_resched`;

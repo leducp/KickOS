@@ -75,6 +75,12 @@ if("${KICKOS_QEMU_CPU}" STREQUAL "")
 else()
   list(APPEND _selftest_defs KICKOS_SELFTEST_E0_PAUTH=1)
 endif()
+# The core has user-level trap CSRs, which a switch clears (arch/riscv/rv32imac/switch.S).
+if(KICKOS_CHIP STREQUAL "esp32c6")
+  list(APPEND _selftest_defs KICKOS_SELFTEST_U_TRAP_CSRS=1)
+else()
+  list(APPEND _selftest_defs KICKOS_SELFTEST_U_TRAP_CSRS=0)
+endif()
 # A bus master no driver of the selftest's composition holds: virtio-mmio slots 0 to 7.
 if(KICKOS_CHIP STREQUAL "virt_arm64")
   list(APPEND _selftest_defs KICKOS_SELFTEST_BUS_MASTER_DEV=0x0A000000)

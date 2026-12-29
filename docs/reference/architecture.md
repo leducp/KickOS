@@ -517,8 +517,8 @@ RX MPU) must fit the same seam with no signature changes.
 
 **TCB:** saved SP/context ptr, `state` (INACTIVE/READY/RUNNING/BLOCKED/EXITED, plus HANDED above one core, where BLOCKED covers a wait queue, the timer delta list and a queue-less park alike -- `wait_kind` is what says which), `prio`
 (+ `base_prio`, the assignment anchor PI raises `prio` above), `policy` (FIFO|RR), `quantum_ns` +
-`slice_deadline_ns` (an ABSOLUTE deadline: the RR quantum is wall-clock, see
-`invariants.md` `rr-quantum-is-wall-clock`), intrusive
+`slice_left_ns` (what a preempted thread's slice has left, see `invariants.md`
+`rr-quantum-is-run-time`; the end of the RUNNING slice is one absolute deadline per core), intrusive
 links (ready/wait/timer lists), stack bounds, **MPU region descriptors**, privilege flag.
 
 **Ready queue:** one structure per kernel core, each an array of per-priority FIFO lists + a
@@ -526,8 +526,9 @@ priority bitmap, and a thread on exactly one, named by `Thread::queue_core`; a c
 its own. Highest = find-first-set, written **once and arch-neutrally** as `31 - __builtin_clz(bm)`
 in `top_prio()` (`kernel/sched/policy_fifo_rr.cc`). There is no per-arch variant: on ARMv7-M the
 builtin is a `CLZ` instruction, and on ARMv6-M, which has none, the compiler lowers it to a
-libgcc helper. A thread is linked behind its equals, except a FIFO thread whose inherited priority
-ends: it goes ahead of them, so a boost costs it no turn. Above one core, a READY thread never
+libgcc helper. A thread is linked behind its equals, except one whose inherited priority ends while
+it holds its turn, FIFO or inside a slice it began, or was preempted in ahead of them, at its own
+priority: it goes ahead of them, so a boost costs it no turn. Above one core, a READY thread never
 waits behind equal or higher priority while a started core in its mask runs strictly below it (a
 same-core handoff is had by pinning): the pass that declines it moves it there, and a core whose
 level falls asks the holder to push it
@@ -548,11 +549,11 @@ not several: *Why one kernel lock*, below.
 **Policy interface (RTEMS-style).** The core owns *mechanism* (run state, context switch); the
 *policy* (which thread runs next, and the ready structure) sits behind a small set of functions
 declared in `kernel/include/kickos/sched.h`: `policy_pick_next()`, `policy_on_ready(t)`,
-`policy_on_remove(t)`, `policy_on_yield(t)`, `policy_on_slice_expire(t)`, plus the **tickless
-timed-event seam**: `policy_on_switch_in(t)` arms the incoming thread and
-`policy_next_timed_event(t)` reports the earliest policy deadline (`UINT64_MAX` = none), so the core
-owns the clock and the policy owns the deadline. The set also holds `policy_on_switch_in_booked(t)`
-and, above one core, `policy_place`, `policy_push_candidate`, `policy_declined` and
+`policy_on_remove(t)`, `policy_on_yield(t)`, plus the **tickless timed-event seam** of a thread
+`policy_sliced(t)` names: `policy_on_switch_in(t, now)` starts or resumes its slice,
+`policy_on_switch_out(t)` keeps the rest, `policy_on_slice_expire(t, now)` ends it, and
+`policy_next_timed_event()` reports the core's earliest policy deadline (`UINT64_MAX` = none), so
+the core owns the clock and the policy owns the deadline. The set also holds, above one core, `policy_place`, `policy_push_candidate`, `policy_declined` and
 `policy_on_start`; another policy supplies all of them. **FIFO + RR ship first**
 (`kernel/sched/policy_fifo_rr.cc`: priority bitmap + per-priority FIFO, optional per-thread
 quantum); **EDF / rate-monotonic** would supply the same functions without touching
@@ -599,10 +600,10 @@ longer quantum still gets its whole slice, higher priorities and interrupts are 
 lower priorities starve as they do under any CPU-bound thread at that priority.
 No progress guarantee is given for a very small slice either (maintainer, 2026-11-05: "really
 small slice is not a thing in real life"): a progress token per thread over a growing window was
-rejected. Two limits stay: a slice close to the cost of the switch and the timer handler makes
-slow progress, and a live slice's remainder shorter than the switch may expire before its thread
-runs. A fresh slice never expires against a thread that has not run, since it is stamped and
-armed where its switch lands.
+rejected. One limit stays: a slice close to the cost of the switch and the timer handler makes slow
+progress, and a preemption that leaves less of it than the timer's minimum delta ends the turn. A
+slice, fresh or kept, never expires against a thread that has not run, since it starts and is armed
+where its switch lands.
 
 **Thread lifecycle past the exit: cancel, join, wait-until-last.** `KOS_SYS_THREAD_CANCEL` takes
 a kind. `KOS_CANCEL_KILL` is a COOPERATIVE cancel: it marks the target and wakes it out of WHATEVER park it is in; the abort is
@@ -1882,8 +1883,7 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   `KOS_CAP_STDOUT` (the standard output, send-only). A service is reached by
   path, never by a well-known index. Axis-3 authority is deliberately **not** one of them: the
   authority word names no pool object, holds no refcount and bumps no generation, so it lives in
-  the TCB as `Thread::authority` (one 32-bit word in the padding before `slice_deadline_ns`;
-  RXv3 pays its 4 bytes) and costs no index on any board.
+  the TCB as `Thread::authority` (one 32-bit word) and costs no index on any board.
   `KOS_CAP_AUTHORITY` survives as a **pseudo-handle** -- `0x7FFFFFFF`, whose index field is the
   all-ones value the codec's capacity rule keeps out of every table, pinned by a `cap.h`
   static_assert -- so `kos_cap_narrow` still has a name for the word without the word owning a

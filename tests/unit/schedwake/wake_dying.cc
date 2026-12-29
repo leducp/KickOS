@@ -106,7 +106,7 @@ TEST_F(SchedWake, a_dying_thread_defers_an_equal_priority_peer_that_pick_next_wo
     Thread* c = running_thread();
     Thread* ahead = spawn(2, PRIO_DYING); // a second equal-priority thread, left READY
     Thread* p = blocked_peer(1, PRIO_DYING);
-    policy_on_slice_expire(c); // rotates c behind `ahead`
+    policy_on_slice_expire(c, g_now_ns); // rotates c behind `ahead`
     c->dying = true;
 
     {
@@ -154,7 +154,7 @@ TEST_F(SchedWake, a_second_wake_under_the_pended_peer_does_not_switch_again)
     // Rotated off the ready head: without it pick_next declines an equal-priority peer on its
     // own and the second wake proves nothing.
     Thread* ahead = spawn(3, PRIO_DYING);
-    policy_on_slice_expire(c);
+    policy_on_slice_expire(c, g_now_ns);
     c->dying = true;
 
     {
@@ -198,9 +198,9 @@ TEST_F(SchedWake, a_second_wake_above_the_pended_peer_supersedes_it)
     EXPECT_EQ(c->state, ThreadState::READY) << "the sweep is still runnable";
 }
 
-// The price of that supersede: a peer that never ran keeps the switch_count and the RR slice
-// its publication armed, so its first quantum starts short. Undoing either needs a fact the
-// kernel does not have, whether the pended switch has already fired.
+// The price of that supersede: a peer that never ran keeps the switch_count its publication
+// gave it. Undoing it needs a fact the kernel does not have, whether the pended switch has
+// already fired.
 TEST_F(SchedWake, a_superseded_peer_keeps_the_switch_in_it_never_ran)
 {
     Thread* c = running_thread();
@@ -221,8 +221,7 @@ TEST_F(SchedWake, a_superseded_peer_keeps_the_switch_in_it_never_ran)
     }
 
     EXPECT_EQ(first->switch_count.load(), 1u) << "charged a switch-in it never ran";
-    EXPECT_EQ(first->slice_deadline_ns, g_now_ns + first->quantum_ns)
-        << "and holding a slice armed before it ran";
+    EXPECT_EQ(first->slice_left_ns, first->quantum_ns) << "its slice is still whole";
 }
 
 // --- the early returns --------------------------------------------------------------------
@@ -330,7 +329,7 @@ TEST_F(SchedWake, the_guard_compares_the_effective_priority_not_the_anchor)
     // comparison is unobservable.
     Thread* ahead = spawn(2, PRIO_DYING);
     Thread* p = blocked_peer(1, PRIO_DYING - 1); // between the anchor and the boost
-    policy_on_slice_expire(c);
+    policy_on_slice_expire(c, g_now_ns);
     c->dying = true;
 
     {

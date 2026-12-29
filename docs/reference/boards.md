@@ -177,6 +177,16 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   GDMA, SDIO, MEM_MONITOR and TRACE, the chip file's bus masters, with `-KOS_EPERM`, and the
   composition tool refuses their declaration (`architecture.md`, the APM section). DMA on this
   chip waits for the driver era (`TODO.md`).
+- **`esp32c6-wroom`: every task shares the HP core's dedicated outputs.** The core has 8 outputs that
+  code drives through two of its registers, `cpu_gpio_oen` (`0x803`) and `cpu_gpio_out` (`0x805`)
+  (C6 TRM v1.2, 1.14, pp.85-87). Nothing protects them: user mode reads and writes both, there is one
+  set for the whole core, and the kernel does not save or clear them at a switch. A pin outputs one
+  of them when its `kos_pinmux_set` word selects output signal 28 to 35 (Table 7.11-1). From then on
+  any task can move that pin, whichever task holds it, and any two tasks can pass data through the
+  registers, with or without such a pin. The core's performance counter is shared the same way
+  through `0x800` to `0x802`, which the TRM does not list and which user mode reads and writes on the
+  part. An ordinary GPIO output is not affected: it goes through the GPIO block, which only the
+  holder of its window reaches.
 - **`imx8mp-evk` IS THE FLEET'S FIRST MODEL OF A REAL PART RATHER THAN OF A BOARD, and every
   number below is emulator-grade.** There is no i.MX8MP on this bench; the witness is
   `qemu-system-aarch64 -M imx8mp-evk` (11.1.0) and nothing else. The board is `arch/arm64` /

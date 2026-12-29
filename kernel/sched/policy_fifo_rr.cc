@@ -3,7 +3,7 @@
 //
 // The FIFO + round-robin scheduling policy. This TU owns the ready structure (per-priority
 // intrusive FIFO lists plus a priority bitmap) and the RR slice, reached only through the
-// policy_* functions sched.h declares. A FIFO thread has quantum_ns == 0 and never arms a slice.
+// policy_* functions sched.h declares. A thread is sliced where it is RR with a quantum.
 
 #include <kickos/sched.h>
 #include <kickos/instance.h>
@@ -112,17 +112,16 @@ namespace kickos
             l.push_back(&t->link);
         }
 
-        void arm_slice(Thread* t)
+        bool rq_first(Thread const* t)
         {
-            if (t->policy == Policy::RR and t->quantum_ns > 0)
-            {
-                uint64_t const now = ktime_now();
-                t->slice_deadline_ns = ktime_floored(now, now + t->quantum_ns);
-            }
-            else
-            {
-                t->slice_deadline_ns = UINT64_MAX;
-            }
+            return kernel().ready[queue_core_of(t)][rq_key(t)].head == &t->link;
+        }
+
+        // Behind its equals, its next run on a whole slice.
+        void turn_end(Thread* t)
+        {
+            rq_rotate(t);
+            t->slice_left_ns = 0;
         }
 
 #if KICKOS_KERNEL_CORES > 1
@@ -216,92 +215,105 @@ namespace kickos
 #endif
     }
 
+    bool policy_sliced(Thread const* t)
+    {
+        return t->policy == Policy::RR and t->quantum_ns > 0;
+    }
+
     [[gnu::hot]]
     void policy_on_ready(Thread* t, bool lowered)
     {
-        // Not an RR thread: its slice is armed again when it runs out under a lent priority, so
-        // one put back ahead of its equals could keep the core from them for good.
-        rq_push(t, lowered and (t->policy != Policy::RR or t->quantum_ns == 0));
+        // A slice that ran out under a lent priority was followed by another, so a thread put
+        // back ahead of its equals on one could keep the core from them for good.
+        rq_push(t, lowered
+                       and (not policy_sliced(t)
+                            or (t->slice_left_ns != 0 and not t->slice_lent)));
     }
 
     [[gnu::hot]]
     void policy_on_remove(Thread* t)
     {
         rq_remove(t);
-        // A park or an exit forfeits the slice remainder: the deadline is absolute, so a
-        // park shorter than the quantum would otherwise resume on a spent slice. READY or
-        // RUNNING here is a re-seat (priority change or cross-core move), which re-adds at
-        // once and keeps the deadline.
+        // A park or an exit gives up the slice. READY or RUNNING here is a re-seat (priority
+        // change or cross-core move), which re-adds at once and keeps it.
         if (t->state != ThreadState::READY and t->state != ThreadState::RUNNING)
         {
-            t->slice_deadline_ns = UINT64_MAX;
+            t->slice_left_ns = 0;
         }
     }
 
     void policy_on_yield(Thread* t)
     {
         rq_rotate(t);
-        // As at an expiry: a deadline kept across a yield to a peer is spent by the next resume.
         if (policy_pick_next() != t)
         {
-            t->slice_deadline_ns = UINT64_MAX;
+            t->slice_left_ns = 0;
+            kernel().slice_end_ns[kickos_kernel_core()] = 0;
         }
     }
 
-    void policy_on_slice_expire(Thread* t)
+    void policy_on_slice_expire(Thread* t, uint64_t now)
     {
-        rq_rotate(t);
-        // Arming here is only correct when t keeps the CPU: the deadline is absolute, so
-        // arming a thread that is about to rotate behind a peer leaves it a spent sliver by
-        // the time it runs again, and that sliver keeps shrinking the pair's slices. With no
-        // peer, reschedule() keeps t running with no on_switch_in call to arm it instead.
+        turn_end(t);
+        kernel().slice_end_ns[kickos_kernel_core()] = 0;
+        // With no peer, reschedule() keeps t running and no switch starts its next slice.
         if (policy_pick_next() == t)
         {
-            arm_slice(t);
-            return;
+            policy_on_switch_in(t, now);
         }
-        t->slice_deadline_ns = UINT64_MAX; // the next switch-in arms a full slice
     }
 
-    void policy_on_switch_in(Thread* t)
+    void policy_on_switch_in(Thread* t, uint64_t now)
     {
-        // A slice deadline set before the switch must survive it: re-arming here would refund
-        // the whole quantum on every resume, starving an equal-priority peer across repeated
-        // preemptions. One that passed while t was preempted is spent, and expires as soon as
-        // the timer can take it. Zero is a fresh TCB's deadline and arms like none.
-        if (t->policy == Policy::RR and t->quantum_ns > 0
-            and t->slice_deadline_ns != UINT64_MAX and t->slice_deadline_ns != 0)
+        bool const lent = t->prio != t->base_prio;
+        if (t->slice_left_ns == 0 or (t->slice_lent and not lent))
         {
-            t->slice_deadline_ns = ktime_floored(ktime_now(), t->slice_deadline_ns);
-            return;
+            t->slice_left_ns = t->quantum_ns;
+            if (t->slice_left_ns < KICKOS_TIMER_MIN_DELTA_NS)
+            {
+                t->slice_left_ns = static_cast<uint32_t>(KICKOS_TIMER_MIN_DELTA_NS);
+            }
+            t->slice_lent = lent;
         }
-        arm_slice(t);
+        kernel().slice_end_ns[kickos_kernel_core()] = now + t->slice_left_ns;
+    }
+
+    void policy_on_switch_out(Thread* t)
+    {
+        uint64_t& end = kernel().slice_end_ns[kickos_kernel_core()];
+        // A thread that parked or exited gave its slice up already.
+        if (t->state == ThreadState::RUNNING)
+        {
+            uint64_t const now = ktime_now();
+            // A rest the timer cannot time is no rest: kept, a thread preempted again and again
+            // inside the min delta would never use it up.
+            if (now + KICKOS_TIMER_MIN_DELTA_NS > end)
+            {
+                turn_end(t);
+            }
+            else
+            {
+                t->slice_left_ns = static_cast<uint32_t>(end - now);
+                // Ahead of its equals at its own priority, it is already using its turn there: a
+                // whole slice at its resume would make one of them wait for two.
+                if (t->slice_lent and rq_key(t) == t->base_prio and rq_first(t))
+                {
+                    t->slice_lent = false;
+                }
+            }
+        }
+        end = 0;
     }
 
     [[gnu::hot]]
-    bool policy_on_switch_in_booked(Thread* t)
+    uint64_t policy_next_timed_event()
     {
-        if (t->policy != Policy::RR or t->quantum_ns == 0)
-        {
-            t->slice_deadline_ns = UINT64_MAX;
-            return true;
-        }
-        uint64_t const d = t->slice_deadline_ns;
-        if (d == UINT64_MAX or d == 0)
-        {
-            return false;
-        }
-        return ktime_floored(ktime_now(), d) == d;
-    }
-
-    [[gnu::hot]]
-    uint64_t policy_next_timed_event(Thread const* t)
-    {
-        if (t == nullptr or t->policy != Policy::RR or t->quantum_ns == 0)
+        uint64_t const end = kernel().slice_end_ns[kickos_kernel_core()];
+        if (end == 0)
         {
             return UINT64_MAX;
         }
-        return t->slice_deadline_ns;
+        return end;
     }
 
 #if KICKOS_KERNEL_CORES > 1

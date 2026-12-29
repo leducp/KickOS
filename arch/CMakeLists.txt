@@ -6,6 +6,13 @@ if(KICKOS_CHIP STREQUAL "esp32c6" AND KICKOS_AMP_OWN_IMAGE AND KICKOS_AMP_NODE_I
 else()
   add_compile_definitions(KICKOS_RV32_LP=0)
 endif()
+# The ESP32-C6 HP core keeps the user-level trap CSRs, which user code reads and writes. The LP
+# core has no user mode, and a core without them traps on the access.
+if(KICKOS_CHIP STREQUAL "esp32c6" AND NOT (KICKOS_AMP_OWN_IMAGE AND KICKOS_AMP_NODE_ID EQUAL 1))
+  add_compile_definitions(KICKOS_RV32_U_TRAP_CSRS=1)
+else()
+  add_compile_definitions(KICKOS_RV32_U_TRAP_CSRS=0)
+endif()
 
 # --- Seam fallbacks: the lone-TU rule ----------------------------------------
 # A seam whose backend is optional gets its fallback in a translation unit of its own,

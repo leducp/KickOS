@@ -54,13 +54,6 @@ another test red, or the entry says what is lost.
 - [ ] **Attaching an interrupt line to a notification needs `CAP_WAIT`.** `watch_irq` (`kernel/notify/watch.cc`)
       asks for `CAP_SIGNAL` alone, so a holder of a signal copy can put its own line on another task's
       notification: the waiter's waits then answer `-KOS_EPERM` above one core, or it wakes at interrupt rate.
-- [ ] **A round-robin thread keeps the rest of its slice when it is preempted**, as POSIX `SCHED_RR` does. Today
-      a slice is wall-clock time and the preempted part is lost. It needs a hook at the switch out and the time
-      left in place of a deadline; measure what the switch pays. `rr-quantum-is-wall-clock` changes. A thread
-      with time left could then also keep its turn when a lent priority ends.
-- [ ] **The ESP32-C6 clears its U-mode trap registers on a switch** (`uscratch`, `utvec`, `uepc`, `ucause`, `uie`,
-      `uip`). No switch saves or clears them today, so two tasks that cooperate can pass data through them.
-      Nothing in `arch/riscv/rv32imac` writes `mideleg` either. Measure what the switch pays.
 - [ ] **A lender that dies before the borrower has finished an uncached mapping of its memory.** The note that a
       cache sync is owed goes with the lender's record, and nobody has traced what the frame pool does with
       such frames: the next user might read stale data. A finished uncached mapping has the same question.
@@ -221,8 +214,6 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       switch rate and `sem-handoff`, on QEMU and on silicon.
 - [ ] **Swapping `Thread::privileged` and `Thread::dying`** puts `state` and `dying` side by side, so
       `resched_after_wake` could read both with one load. No size change.
-- [ ] **One clock read per switch.** A round-robin switch reads the clock to stamp the slice and again
-      to arm the timer (`policy_on_switch_in`, `ktime_rearm`), and a read costs a multiply on RX.
 - [ ] **The lx6 cooperative switch runs with interrupts masked** (`kickos_lx6_switch`), where the other
       MCU backends save and restore in an unmasked handler. High risk: it touches the register windows.
 - [ ] **The arm64 exception frame is 800 bytes and a syscall moves about 1.6 KiB of it.** A smaller

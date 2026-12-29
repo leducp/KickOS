@@ -41,7 +41,6 @@ namespace
         Thread* const t = spawn(slot, PRIO_PAIR);
         t->policy = Policy::RR;
         t->quantum_ns = QUANTUM_NS;
-        t->slice_deadline_ns = UINT64_MAX;
         return t;
     }
 
@@ -163,14 +162,14 @@ TEST_F(RrLanding, every_rotated_in_thread_runs_the_min_delta_before_its_expiry)
 #if KICKOS_ARCH_SWITCH_LANDS_LATER
 namespace
 {
-    // A thread booked with `deadline` and not landed yet takes the timer with its peer ready: it
-    // must still be the one the core returns into, and its landing must grant it a live slice.
-    void booked_thread_takes_the_timer(uint64_t deadline)
+    // A thread booked with `left` of a slice and not landed yet takes the timer with its peer
+    // ready: it must still be the one the core returns into, and its landing must start its slice.
+    void booked_thread_takes_the_timer(uint32_t left)
     {
         g_pair[0] = rr(0);
         g_pair[1] = rr(1);
-        g_pair[0]->slice_deadline_ns = deadline;
-        g_pair[1]->slice_deadline_ns = deadline;
+        g_pair[0]->slice_left_ns = left;
+        g_pair[1]->slice_left_ns = left;
         g_now_ns = 1000000u;
         uint32_t const before = g_switches;
         {
@@ -186,8 +185,8 @@ namespace
         EXPECT_EQ(running(), booked) << "rotated out before its switch landed";
         EXPECT_EQ(g_switches, booked_at);
         kickos_switch_landed(&booked->ctx);
-        EXPECT_GT(booked->slice_deadline_ns, g_now_ns);
-        EXPECT_GT(due(), g_now_ns);
+        EXPECT_GE(kernel().slice_end_ns[kickos_kernel_core()], g_now_ns + MIN_NS);
+        EXPECT_GE(due(), g_now_ns + MIN_NS);
     }
 }
 
@@ -196,9 +195,9 @@ TEST_F(RrLanding, a_timer_before_the_landing_takes_no_expiry_against_a_fresh_boo
     booked_thread_takes_the_timer(0u);
 }
 
-TEST_F(RrLanding, a_timer_before_the_landing_takes_no_expiry_against_a_stale_booked_thread)
+TEST_F(RrLanding, a_timer_before_the_landing_takes_no_expiry_against_a_resumed_booked_thread)
 {
-    booked_thread_takes_the_timer(1000u);
+    booked_thread_takes_the_timer(static_cast<uint32_t>(MIN_NS));
 }
 
 namespace
@@ -233,12 +232,18 @@ TEST_F(RrLanding, a_fifo_switch_lands_with_no_lock_and_no_comparator_write)
     lands_for_free(spawn(0, PRIO_PAIR));
 }
 
-TEST_F(RrLanding, a_live_slice_lands_with_no_lock_and_no_comparator_write)
+TEST_F(RrLanding, a_slice_kept_across_a_switch_starts_again_at_the_landing)
 {
     Thread* const t = rr(0);
-    t->slice_deadline_ns = 1000000u + 10u * MIN_NS;
-    lands_for_free(t);
-    EXPECT_EQ(t->slice_deadline_ns, 1000000u + 10u * MIN_NS) << "the live slice was refunded";
-    EXPECT_EQ(due(), t->slice_deadline_ns) << "the booking did not arm the live slice";
+    t->slice_left_ns = static_cast<uint32_t>(10u * MIN_NS);
+    g_now_ns = 1000000u;
+    {
+        IrqLock lock;
+        sched::reschedule(nullptr, lock);
+    }
+    ASSERT_EQ(running(), t);
+    g_now_ns += SLOW_NS;
+    kickos_switch_landed(&t->ctx);
+    EXPECT_EQ(due(), g_now_ns + 10u * MIN_NS) << "the switch was charged to the slice";
 }
 #endif

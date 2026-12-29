@@ -374,6 +374,10 @@ namespace kickos
 #if KICKOS_KERNEL_CORES > 1
             Thread* displaced = nullptr;
 #endif
+            if (kernel().slice_end_ns[me] != 0)
+            {
+                policy_on_switch_out(prev);
+            }
             if (prev->state == ThreadState::RUNNING)
             {
                 prev->state.to<ThreadState::READY>();
@@ -405,32 +409,22 @@ namespace kickos
             }
             seat_level(next, me, held);
 #endif
-#if KICKOS_ARCH_SWITCH_LANDS_LATER
-            // A slice the switch must stamp is stamped, and the comparator armed, where the arch
-            // lands it (kickos_switch_landed): what runs before that point, the switcher
-            // exception included, is charged to no slice.
-            if (policy_on_switch_in_booked(next))
+            // After the seating, or its cost eats the slice. A slice whose switch lands later, at
+            // the arch's landing hook or at this interrupt's exit, starts there: what runs before
+            // that point is charged to no slice.
+            kernel().switch_landing_owed[me] = 0;
+            if (not policy_sliced(next))
             {
-                kernel().switch_landing_owed[me] = 0;
                 ktime_rearm(next, held);
+            }
+            else if (KICKOS_ARCH_SWITCH_LANDS_LATER or arch_in_isr() != 0)
+            {
+                kernel().switch_landing_owed[me] = 1;
             }
             else
             {
-                kernel().switch_landing_owed[me] = 1;
+                ktime_slice_start(next, held);
             }
-#else
-            // Stamp after the seating, or its cost eats the slice.
-            policy_on_switch_in(next);
-            // Must arm for the incoming thread before the jump: nothing else programs its
-            // policy deadline (RR slice).
-            ktime_rearm(next, held);
-            if (arch_in_isr() != 0)
-            {
-                // Deferred to this interrupt's exit, which stamps it again where it lands
-                // (ktime_land_at_isr_exit).
-                kernel().switch_landing_owed[me] = 1;
-            }
-#endif
             // Redirect only the incoming context before arch_switch; deferred switches
             // overwrite the outgoing context with live registers. dying prevents
             // restarting cap_teardown after it releases IrqLock between chunks.
@@ -756,8 +750,14 @@ namespace kickos
                 aspace_install_boot();
             }
             first->mpu.apply();
-            policy_on_switch_in(first);
-            ktime_rearm(first, lock);
+            if (policy_sliced(first))
+            {
+                ktime_slice_start(first, lock);
+            }
+            else
+            {
+                ktime_rearm(first, lock);
+            }
 #if KICKOS_KERNEL_CORES > 1
             // A core that starts declines what it holds below `first`, and its level falls from
             // nothing to `first`.
@@ -1274,9 +1274,9 @@ namespace kickos
 #endif
         }
         [[gnu::hot]]
-        uint64_t next_timed_event(Thread const* t)
+        uint64_t next_timed_event()
         {
-            return policy_next_timed_event(t);
+            return policy_next_timed_event();
         }
 
         void tick_rr(uint64_t now, Held held)
@@ -1287,19 +1287,11 @@ namespace kickos
             {
                 return;
             }
-#if KICKOS_ARCH_SWITCH_LANDS_LATER
-            // A booked thread is stamped where its switch lands (ktime_land); until then its
-            // deadline is a stale one, or a fresh TCB's 0.
-            if (kernel().switch_landing_owed[kickos_kernel_core()] != 0)
+            if (now < policy_next_timed_event())
             {
                 return;
             }
-#endif
-            if (now < policy_next_timed_event(c))
-            {
-                return;
-            }
-            policy_on_slice_expire(c);
+            policy_on_slice_expire(c, now);
             reschedule(nullptr, held);
         }
 
