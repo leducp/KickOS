@@ -111,7 +111,16 @@ devices:
   dma: { window: [0x40008000, 0x2000], bus_master: true, ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.175" }
   usbotg: { window: [0x40072000, 0x1000], bus_master: true, ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.178" }
   sdhc: { window: [0x400B1000, 0x1000], bus_master: true, ref: "Table 4-3 Peripheral bridge 1 slot assignments, p.180" }
-  enet: { window: [0x400C0000, 0x1000], bus_master: true, ref: "Table 4-3 Peripheral bridge 1 slot assignments, p.180" }
+  enet:
+    window: [0x400C0000, 0x1000]
+    bus_master: true
+    classes: { eth: [] }
+    ref: "Table 4-3 Peripheral bridge 1 slot assignments, p.180"
+    lines:
+      timer: { number: 82, trigger: level, ref: "Table 3-5 Interrupt vector assignments, p.76" }
+      tx: { number: 83, trigger: level, ref: "Table 3-5 Interrupt vector assignments, p.76" }
+      rx: { number: 84, trigger: level, ref: "Table 3-5 Interrupt vector assignments, p.76" }
+      err: { number: 85, trigger: level, ref: "Table 3-5 Interrupt vector assignments, p.76" }
 
   # MCR and channels 0 and 1. Channels 2 and 3 above them share the slot but not the owner.
   pit: { window: [0x40037000, 0x120], owner: kernel, ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.176" }
@@ -173,10 +182,15 @@ pins:
   PTA1: { alt2: uart0.rx }
   PTA2: { alt2: uart0.tx }
   PTA3: { alt2: uart0.rts }
-  PTA14: { alt3: uart0.tx }
-  PTA15: { alt3: uart0.rx }
-  PTA16: { alt3: uart0.cts }
-  PTA17: { alt3: uart0.rts }
+  PTA5: { alt4: enet.rxer }
+  PTA12: { alt4: enet.rxd1 }
+  PTA13: { alt4: enet.rxd0 }
+  PTA14: { alt3: uart0.tx, alt4: enet.crs_dv }
+  PTA15: { alt3: uart0.rx, alt4: enet.txen }
+  PTA16: { alt3: uart0.cts, alt4: enet.txd0 }
+  PTA17: { alt3: uart0.rts, alt4: enet.txd1 }
+  PTB0: { alt4: enet.mdio }
+  PTB1: { alt4: enet.mdc }
   PTB2: { alt3: uart0.rts }
   PTB3: { alt3: uart0.cts }
   PTB8: { alt3: uart3.rts }

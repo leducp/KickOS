@@ -1841,8 +1841,15 @@ def board_device(row, expect, chip_edits=K64F_I2C, name="/dev/i2c0"):
         chip_path = os.path.join(root, "mk64f", "chip.yaml")
         board_path = os.path.join(root, "mk64f", "frdmk64f.yaml")
         write(chip_path, mutate(read(chip_path), chip_edits)[0])
-        write(board_path, mutate(read(board_path), [("  /dev/spi0:\n" + K64F_SPI_ROW, "  %s:\n%s" % (name, row))])[0])
-        expected = [(board_path, line_starting(board_path, prefix), rule, names) for prefix, rule, names in expect]
+        entry = "  %s:\n%s" % (name, row)
+        write(board_path, mutate(read(board_path), [("  /dev/spi0:\n" + K64F_SPI_ROW, entry)])[0])
+        # A line is looked for in the entry alone, the board having other rows.
+        text = read(board_path)
+        before = text[:text.index(entry)].count("\n")
+        entry_path = os.path.join(root, "entry")
+        write(entry_path, entry)
+        expected = [(board_path, before + line_starting(entry_path, prefix), rule, names)
+                    for prefix, rule, names in expect]
         return run([chip_path, board_path]), expected
     return scenario
 
@@ -2984,7 +2991,7 @@ SCENARIOS = [
     ("ownership.device", on_k64f([("[/raw/dspi0]", "[/raw/gpio/3]"), ("[/raw/gpio/1] #", "[/raw/gpio/3] #")],
                                  [("    devices: [/raw/gpio/3] #", "ownership.device")])),
     (None, on_k64f([], [], manifest=K64F_MANIFEST)),
-    (None, on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/0] # leds"),
+    (None, on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/4] # leds"),
                     (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n")], [], manifest=K64F_MANIFEST)),
     ("enforcement.device-not-isolated",
      on_k64f([(K64F_LEDS, "# leds\n    accepts: [coarse_gate]\n")],

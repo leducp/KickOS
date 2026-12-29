@@ -634,6 +634,12 @@ void* arch_ram_alloc(size_t size);
 // its blocks. For the boot, on a backend that does not translate.
 void* arch_ram_carve(size_t size, size_t align);
 
+// The bus master behind the device window at `device` was given [base, base + size) as its DMA memory, for the
+// life of the system. A chip with a unit that can hold it there does so, at once and for good: from then on the
+// device reads and writes nothing else. Any other does nothing, the fallback too. For the boot, once per
+// device, on a backend that does not translate.
+void arch_dma_confine(uintptr_t device, uintptr_t base, size_t size);
+
 // Fill up to max shared application regions: code RX and image `image`'s static data RW/NX.
 // Return their count, or zero if none are modeled. The kernel prepends these
 // to each unprivileged thread's domain and stack regions, `image` the thread's task's.

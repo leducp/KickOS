@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // An ENET with its PHY, over the memory the driver gave it: what the engine (system/driver/enet/eth_enet.cc)
-// may rest on, from IMX8MPRM Rev. 3, 11.6 and K64P144M120SF5RM Rev. 4, 45. Offsets and bits are written out.
+// may rest on, from IMX8MPRM Rev. 3, 11.6 and K64P144M120SF5RM Rev. 5, 45. Offsets and bits are written out.
 //
 // The controller moves frames when a case says so (receive, transmit), and at the moment a case plants: every
 // access of the driver to a register, and every barrier, is a step (g_step).
@@ -109,6 +109,7 @@ namespace kickos::test::enet
         uint32_t tx_at = 0u;
         bool rx_active = false;
         bool tx_active = false;
+        uint16_t rx_control = 0u; // of the descriptor the receiver waits at, read as it came to it
         std::vector<Frame> wire;
         uint32_t starts = 0u;
         uint32_t dma_while_off = 0u;
@@ -157,17 +158,27 @@ namespace kickos::test::enet
             EXPECT_LE(whole.size(), room) << "the case sends what FTRL would cut";
             memcpy(at(bd->buffer, room), whole.data(), whole.size());
             bd->len = static_cast<uint16_t>(whole.size());
-            bool const tells = (bd->control & BDX_RX_INT) != 0u;
-            bd->control = static_cast<uint16_t>(bd->control | control);
+            EXPECT_EQ(bd->control, rx_control) << "a descriptor changed after the controller read it";
+            bool const tells = (rx_control & BDX_RX_INT) != 0u;
+            bd->control = static_cast<uint16_t>(rx_control | control);
             uint16_t const wrap = bd->status & BD_W;
             bd->update = 0x8000u;
             bd->status = static_cast<uint16_t>(wrap | BD_L | status);
             rx_at = next(rx_at, wrap);
+            rx_look();
             if (tells)
             {
                 reg[0x04] |= RXF;
             }
             return true;
+        }
+
+        // The receiver reads the descriptor it is at. RDAR clears itself at one that is not empty.
+        void rx_look()
+        {
+            Bd const* const bd = rx_bd(rx_at);
+            rx_active = (bd->status & BD_E) != 0u;
+            rx_control = bd->control;
         }
 
         // Sends up to `frames` of those armed, each failing with `errors`. How many went.
@@ -265,7 +276,10 @@ namespace kickos::test::enet
                 }
                 case 0x10:
                 {
-                    rx_active = enabled();
+                    if (enabled() and not rx_active)
+                    {
+                        rx_look();
+                    }
                     return;
                 }
                 case 0x14:
@@ -291,6 +305,19 @@ namespace kickos::test::enet
                     }
                     if ((value & 2u) == 0u)
                     {
+                        if (rx_active)
+                        {
+                            // The descriptor of a frame it cuts has arbitrary values.
+                            rx_bd(rx_at)->status = static_cast<uint16_t>(BD_L | (rx_bd(rx_at)->status & BD_W));
+                            rx_bd(rx_at)->len = 77u;
+                        }
+                        if (enabled())
+                        {
+                            // Seen on a K64F, and in no manual: RDSR, TDSR and MRBR are lost.
+                            reg[0x180] = 0u;
+                            reg[0x184] = 0u;
+                            reg[0x188] = 0u;
+                        }
                         stop();
                     }
                     reg[offset] = value;

@@ -3,7 +3,7 @@
 # DMA memory
 
 Some devices read and write memory by themselves: a DMA engine, an Ethernet or a USB controller. The chip file marks
-them `bus_master`. No MMU and no MPU sees what they write. If a driver dies with a transfer under way, the device
+them `bus_master`. No MMU and no MPU sees what they write, but the K64F's (below). If a driver dies with a transfer under way, the device
 goes on writing, and the kernel stops no device.
 
 So the memory such a device uses belongs to the **device**, not to the driver. It is set aside at boot, for the life of
@@ -65,9 +65,10 @@ The kernel finds a block by the exact base and size of the window. A thread give
 - **Without an MMU, only the thread that calls reaches the block**, because each thread has its own set of regions. A
   sibling thread does not, and the block cannot be passed to it as a memory window.
 - **A device can use only its own block.** There is no call to give it memory it does not own, such as a client's buffer.
-- **Nothing confines the device itself.** The address a driver writes to its device is the driver's own doing, and a wrong
-  one reaches all of memory. Where a chip has a unit that could hold the device to its block,
-  the kernel does not program it yet.
+- **Only the K64F's ENET is confined to its block.** On that chip the boot programs the SYSMPU for it, once, and a transfer
+  aimed elsewhere is refused (`ethernet.md`). On every other chip, the address a driver writes to its device is the
+  driver's own doing, and a wrong one reaches all of memory. A chip with a unit for it joins with `arch_dma_confine`
+  (`porting.md`).
 - **The ESP32-C6 has none**: its bus gate refuses a bus master in silence, so no task may hold one (`architecture.md`).
 
 ## What shows it
@@ -76,6 +77,9 @@ The kernel finds a block by the exact base and size of the window. A thread give
 is a virtio disk, which writes its answer to memory five seconds later; on the Duo it is the chip's DMA controller, which
 repeats a copy without end. Another task has taken every free frame by then, and finds none of them touched. Then the
 driver's next life, and another task given the window, each get the same block, cleared.
+
+`k64eth`, on the frdmk64f, aims the ENET out of its block, for a frame received and for one sent. Both are refused, and the
+memory there is unchanged.
 
 No emulator models a data cache. On the Duo the driver changes what it has the device copy, and reads the change back:
 through a cached mapping it does not arrive.

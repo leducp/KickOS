@@ -5,7 +5,6 @@
 // joins by:
 //   - a regs/enet.h in its REGDIR, the facts enet_regs.h asks of it;
 //   - a `classes: { eth: [] }` on the device in its chip file, and a `/dev/eth0` with its `phy` in the board's;
-//   - the two coalescing registers, RXIC and TXIC: a chip without them, as the K64F, is not written yet (TODO.md);
 //   - a kos_periph_enable that turns the block on, and a kos_periph_clock_hz that answers its module clock,
 //     which nothing changes while a port is open.
 //
@@ -15,6 +14,13 @@
 // a room empties the slot at `next` of its buffer, and giving one puts it in the oldest empty slot, so buffers
 // may come back in any order and one kept for long stops nothing. The slots that hold a buffer are
 // [next, next + count - lent).
+//
+// COALESCING WITHOUT REGISTERS. A received frame interrupts where its slot carries INT, which is set as the slot is
+// armed and not after: the controller may have read it. So of the armed slots one in every rx_frames carries it, and
+// so does the last, or a ring that fills ahead of the next would never interrupt. Which slot is the last is known only
+// when the program has no more to give back, so the newest one is kept unarmed until the next give, or until the call
+// that finds nothing. A sent frame cannot be counted so: its slot is armed at once, and any may turn out to be the
+// last one ahead of a program that holds the other rooms.
 //
 // THE LINE is EIR and EIMR, a level. Every -KOS_EAGAIN is answered in this order: the event is cleared, the
 // clear is read back, and the slot is looked at again. The descriptor is written ahead of the event (IMX8MPRM
@@ -127,11 +133,27 @@ namespace
         }
 
         // Turns the slots so that `first` becomes slot 0, which is where the controller starts.
-        void rotate(uint32_t first) const
+        void turn(uint32_t first) const
         {
             reverse(0u, first);
             reverse(first, ring->count);
             reverse(0u, ring->count);
+            for (uint32_t i = 0u; i < ring->count; i++)
+            {
+                slot(i)[reg::BD_STATUS] = (slot(i)[reg::BD_STATUS] & ~wrap) | wrap_of(i);
+            }
+            ring->next = static_cast<uint16_t>(after(ring->next, ring->count - first));
+        }
+
+        // How many of the `among` slots from `next` on the controller is done with, `armed` being its bit.
+        uint32_t done(uint32_t among, uint32_t armed) const
+        {
+            uint32_t n = 0u;
+            while (n < among and (slot(after(ring->next, n))[reg::BD_STATUS] & armed) == 0u)
+            {
+                n++;
+            }
+            return n;
         }
 
     private:
@@ -140,9 +162,12 @@ namespace
             while (from + 1u < to)
             {
                 to--;
-                uint32_t const kept = slot(from)[reg::BD_BUFFER];
-                slot(from)[reg::BD_BUFFER] = slot(to)[reg::BD_BUFFER];
-                slot(to)[reg::BD_BUFFER] = kept;
+                for (uint32_t word = reg::BD_STATUS; word <= reg::BD_CONTROL; word++) // the buffer is between
+                {
+                    uint32_t const kept = slot(from)[word];
+                    slot(from)[word] = slot(to)[word];
+                    slot(to)[word] = kept;
+                }
                 from++;
             }
         }
@@ -164,23 +189,69 @@ namespace
         return {e, &e->tx, descriptor_bytes(e->rx.count), buffers + e->rx.count * BUFFER_BYTES, reg::TX_W};
     }
 
-    void rx_arm(Side const& rx, uint32_t i, uint32_t device)
+    // How many received frames the slots count for one interrupt.
+    uint32_t rx_every(struct kos_eth const* e)
     {
+        if (reg::COALESCES or e->coalesce.rx_frames == 0u)
+        {
+            return 1u;
+        }
+        return e->coalesce.rx_frames;
+    }
+
+    // Gives the controller slot `i` and the buffer in it, after every other it has. `last`: none is sure to follow.
+    void rx_arm(Side const& rx, uint32_t i, bool last)
+    {
+        struct kos_eth* const e = rx.e;
         uint32_t volatile* const bd = rx.slot(i);
-        bd[reg::BD_BUFFER] = device;
-        bd[reg::BD_CONTROL] = reg::RXC_INT;
+        uint32_t control = 0u;
+        e->rx_silent++;
+        if (last or e->rx_silent >= rx_every(e))
+        {
+            control = reg::RXC_INT;
+            e->rx_silent = 0u;
+        }
+        bd[reg::BD_CONTROL] = control;
         bd[reg::BD_UPDATE] = 0u;
         dma_order();
         bd[reg::BD_STATUS] = reg::RX_E | rx.wrap_of(i);
+        dma_order();
+    }
+
+    void rx_go(struct kos_eth const* e)
+    {
+        r32(e->regs + reg::RDAR) = reg::DAR_ACTIVE;
     }
 
     // Puts `device` back in the ring, for the controller to fill.
     void rx_return(Side const& rx, uint32_t device)
     {
-        rx_arm(rx, rx.vacant(), device);
+        struct kos_eth* const e = rx.e;
+        uint32_t const i = rx.vacant();
+        rx.slot(i)[reg::BD_BUFFER] = device;
         rx.ring->lent--;
-        dma_order();
-        r32(rx.e->regs + reg::RDAR) = reg::DAR_ACTIVE;
+        if (e->rx_kept != 0u)
+        {
+            rx_arm(rx, rx.after(i, rx.ring->count - 1u), false);
+            rx_go(e);
+        }
+        e->rx_kept = static_cast<uint8_t>(rx_every(e) != 1u and e->rx_waits == 0u);
+        if (e->rx_kept == 0u)
+        {
+            rx_arm(rx, i, true);
+            rx_go(e);
+        }
+    }
+
+    // Arms the slot rx_return keeps, as the last.
+    void rx_release(Side const& rx)
+    {
+        if (rx.e->rx_kept != 0u)
+        {
+            rx.e->rx_kept = 0u;
+            rx_arm(rx, rx.after(rx.vacant(), rx.ring->count - 1u), true);
+            rx_go(rx.e);
+        }
     }
 
     void raise(struct kos_eth const* e)
@@ -196,6 +267,12 @@ namespace
         uint32_t const events = r32(e->regs + reg::EIR);
         dma_order();
         return events;
+    }
+
+    // A bus error stopped the controller, for good: only an open clears it.
+    bool dead(struct kos_eth const* e)
+    {
+        return (r32(e->regs + reg::EIR) & reg::EIR_EBERR) != 0u;
     }
 
     // What a call that found nothing answers, `other` being the event of the other direction that interrupts
@@ -361,11 +438,34 @@ namespace
         r32(at) = word;
     }
 
-    void coalesce_apply(struct kos_eth* e, uint32_t clock_hz, struct kos_eth_coalesce* c)
+    // 0 with *c as it was set, or -KOS_ENOTSUP with nothing changed.
+    int32_t coalesce_apply(struct kos_eth* e, uint32_t clock_hz, struct kos_eth_coalesce* c)
     {
-        coalesce_write(e->regs + reg::RXIC0, coalesce_word(clock_hz, e->rx.count, &c->rx_frames, &c->rx_usecs));
-        coalesce_write(e->regs + reg::TXIC0, coalesce_word(clock_hz, e->tx.count, &c->tx_frames, &c->tx_usecs));
+        if (reg::COALESCES)
+        {
+            coalesce_write(e->regs + reg::RXIC0,
+                           coalesce_word(clock_hz, e->rx.count, &c->rx_frames, &c->rx_usecs));
+            coalesce_write(e->regs + reg::TXIC0,
+                           coalesce_word(clock_hz, e->tx.count, &c->tx_frames, &c->tx_usecs));
+        }
+        else
+        {
+            if (c->rx_usecs != 0u or c->tx_usecs != 0u)
+            {
+                return -KOS_ENOTSUP;
+            }
+            if (c->rx_frames > e->rx.count)
+            {
+                c->rx_frames = e->rx.count;
+            }
+            if (c->rx_frames == 1u)
+            {
+                c->rx_frames = 0u;
+            }
+            c->tx_frames = 0u;
+        }
         e->coalesce = *c;
+        return 0;
     }
 
     // -------------------------------------------------------------------------------------------------
@@ -435,7 +535,7 @@ namespace
         Side const rx = receiver(e);
         for (uint32_t i = 0u; i < rx.ring->count; i++)
         {
-            rx_arm(rx, i, rx.slot(i)[reg::BD_BUFFER]);
+            rx_arm(rx, i, i + 1u == rx.ring->count);
         }
     }
 
@@ -487,36 +587,47 @@ namespace
         // A frame is sent once the FIFO holds it whole, so a slow bus cuts none.
         r32(regs + reg::TFWR) = reg::TFWR_STRFWD;
         r32(regs + reg::FTRL) = BUFFER_BYTES;
-        r32(regs + reg::RDSR) = e->device + receiver(e).slots;
-        r32(regs + reg::TDSR) = e->device + sender(e).slots;
     }
 
-    // Has frames move at the speed and duplex of `state`, the controller starting at slot 0 of both rings.
-    void start(struct kos_eth* e, struct kos_eth_link_state const& state)
+    // Has frames move at the speed and duplex of `state`, the controller starting at slot 0 of both rings. `keep`:
+    // the frames received and not yet taken stay to be taken, and those not yet sent are sent.
+    void start(struct kos_eth* e, struct kos_eth_link_state const& state, bool keep)
     {
         uintptr_t const regs = e->regs;
+        Side const rx = receiver(e);
+        Side const tx = sender(e);
+        uint32_t const filled = static_cast<uint32_t>(rx.ring->count) - rx.ring->lent;
+        // Ahead of the stop, which leaves anything in the descriptor of a frame it cuts (K64 45.5.9.2).
+        uint32_t untaken = 0u;
+        if (keep)
+        {
+            untaken = rx.done(filled - e->rx_kept, reg::RX_E);
+        }
         ecr_write(regs, ECR_IDLE);
 
-        // The buffers of frames not yet taken go back empty, ahead of the empty slots.
-        Side const rx = receiver(e);
-        rx.rotate(rx.ring->next);
-        rx.ring->next = 0u;
-        for (uint32_t i = 0u; i < rx.ring->count; i++)
+        // The empty buffers come first, then the empty slots, then the frames kept.
+        rx.turn(rx.after(rx.ring->next, untaken));
+        e->rx_kept = 0u;
+        e->rx_silent = 0u;
+        uint32_t const empty = filled - untaken;
+        for (uint32_t i = 0u; i < empty; i++)
         {
-            if (i < static_cast<uint32_t>(rx.ring->count) - rx.ring->lent)
-            {
-                rx_arm(rx, i, rx.slot(i)[reg::BD_BUFFER]);
-            }
-            else
-            {
-                rx.slot(i)[reg::BD_STATUS] = rx.wrap_of(i);
-            }
+            rx_arm(rx, i, i + 1u == empty);
         }
-        // The first room given goes in slot 0, so the empty slots come first.
-        Side const tx = sender(e);
-        tx.rotate(tx.vacant());
-        tx.ring->next = static_cast<uint16_t>(tx.after(0u, tx.ring->lent));
-        for (uint32_t i = 0u; i < tx.ring->count; i++)
+        for (uint32_t i = empty; i < static_cast<uint32_t>(rx.ring->count) - untaken; i++)
+        {
+            rx.slot(i)[reg::BD_STATUS] = rx.wrap_of(i);
+        }
+
+        // Slot 0 is the first frame not yet sent, or else the slot the next room given goes in.
+        uint32_t const given = static_cast<uint32_t>(tx.ring->count) - tx.ring->lent;
+        uint32_t sent = given;
+        if (keep)
+        {
+            sent = tx.done(given, reg::TX_R);
+        }
+        tx.turn(tx.after(tx.ring->next, sent));
+        for (uint32_t i = 0u; i < tx.ring->count and not keep; i++)
         {
             tx.slot(i)[reg::BD_CONTROL] = 0u;
             tx.slot(i)[reg::BD_STATUS] = tx.wrap_of(i);
@@ -559,10 +670,19 @@ namespace
         }
         r32(regs + reg::RCR) = rcr;
         r32(regs + reg::TCR) = tcr;
+        // The K64F forgets these three as ETHEREN goes off, which its manual does not say. It then looks for its
+        // descriptors at address 0.
+        r32(regs + reg::RDSR) = e->device + rx.slots;
+        r32(regs + reg::TDSR) = e->device + tx.slots;
+        r32(regs + reg::MRBR) = BUFFER_BYTES;
         r32(regs + reg::EIR) = EVENTS | reg::EIR_TXF; // of the run before (11.6.4.1.6.3, ETHEREN)
         tx_wanted_set(e, false);
         ecr_write(regs, ecr);
-        r32(regs + reg::RDAR) = reg::DAR_ACTIVE;
+        rx_go(e);
+        if (sent != given)
+        {
+            r32(regs + reg::TDAR) = reg::DAR_ACTIVE;
+        }
         e->run = state;
         e->link = state;
         raise(e);
@@ -627,7 +747,12 @@ namespace
         {
             return -KOS_EINVAL;
         }
-        int32_t rc = memory_get(e);
+        int32_t rc = coalesce_apply(e, clock_hz, &cfg->coalesce);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        rc = memory_get(e);
         if (rc != 0)
         {
             return rc;
@@ -643,10 +768,9 @@ namespace
         }
         rings_lay_out(e);
         configure(e);
-        coalesce_apply(e, clock_hz, &cfg->coalesce);
         if (e->loopback != KOS_ETH_LOOP_NONE)
         {
-            start(e, {1u, 1u, 100u});
+            start(e, {1u, 1u, 100u}, false);
         }
         return 0;
     }
@@ -664,6 +788,11 @@ int32_t open(struct kos_eth* e, uint32_t window, char const* name, struct kos_et
     }
     board::eth_port const* const port = port_named(name);
     if (not reg::GIGABIT and port->mode == board::phy_mode::rgmii)
+    {
+        return -KOS_ENOTSUP;
+    }
+    // The MAC loops MII alone, with both of its clocks from the pads (K64 45.5.12), and RMII brings one of its own.
+    if (cfg->loopback == KOS_ETH_LOOP_MAC and port->mode == board::phy_mode::rmii)
     {
         return -KOS_ENOTSUP;
     }
@@ -716,17 +845,25 @@ int32_t rx_take(struct kos_eth* e, void const** frame)
     {
         if (rx.ring->lent == rx.ring->count)
         {
+            e->rx_waits = 1u;
             return nothing(e, events_clear(e, reg::EIR_RXF), tx_event(e));
+        }
+        if (rx.ring->lent + 1u == rx.ring->count)
+        {
+            rx_release(rx); // it is the slot looked at, which reads as a frame until it is armed
         }
         uint32_t volatile const* const bd = rx.slot(rx.ring->next);
         if ((bd[reg::BD_STATUS] & reg::RX_E) != 0u)
         {
+            rx_release(rx);
             uint32_t const events = events_clear(e, reg::EIR_RXF);
             if ((bd[reg::BD_STATUS] & reg::RX_E) != 0u)
             {
+                e->rx_waits = 1u;
                 return nothing(e, events, tx_event(e));
             }
         }
+        e->rx_waits = 0u;
         dma_order();
         uint32_t const status = bd[reg::BD_STATUS];
         uint32_t const control = bd[reg::BD_CONTROL];
@@ -765,7 +902,7 @@ int32_t tx_take(struct kos_eth* e, void** room)
         }
         return -KOS_ENETDOWN;
     }
-    if ((r32(e->regs + reg::EIR) & reg::EIR_EBERR) != 0u)
+    if (dead(e))
     {
         return -KOS_EIO; // it sends nothing from now on, whatever room there is
     }
@@ -830,6 +967,10 @@ int32_t tx_give(struct kos_eth* e, void* room, uint32_t len)
 
 int32_t link(struct kos_eth* e, struct kos_eth_link_state* out)
 {
+    if (dead(e))
+    {
+        return -KOS_EIO; // a restart would hide it
+    }
     if (e->loopback != KOS_ETH_LOOP_NONE)
     {
         *out = e->link;
@@ -843,7 +984,7 @@ int32_t link(struct kos_eth* e, struct kos_eth_link_state* out)
     }
     if (now.up != 0u and (e->run.up == 0u or now.mbps != e->run.mbps or now.full_duplex != e->run.full_duplex))
     {
-        start(e, now);
+        start(e, now, false);
     }
     e->link = now;
     *out = now;
@@ -852,7 +993,23 @@ int32_t link(struct kos_eth* e, struct kos_eth_link_state* out)
 
 int32_t coalesce_set(struct kos_eth* e, struct kos_eth_coalesce* c)
 {
-    coalesce_apply(e, kos_periph_clock_hz(e->window), c);
+    if (dead(e))
+    {
+        return -KOS_EIO;
+    }
+    uint32_t const every = rx_every(e);
+    int32_t const rc = coalesce_apply(e, kos_periph_clock_hz(e->window), c);
+    if (rc != 0)
+    {
+        return rc;
+    }
+    if (rx_every(e) < every and e->run.up != 0u)
+    {
+        struct kos_eth_link_state const link = e->link;
+        start(e, e->run, true); // the armed slots count by the old setting
+        e->link = link;
+        return 0;
+    }
     raise(e);
     return 0;
 }

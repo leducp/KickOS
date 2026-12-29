@@ -64,6 +64,8 @@ extern "C"
         return p;
     }
 
+    void arch_dma_confine(uintptr_t, uintptr_t, size_t) {}
+
     void* arch_ram_carve(size_t size, size_t align)
     {
         using kickos::testfix::g_arena;

@@ -16,6 +16,8 @@ namespace kickos::enet
     constexpr bool GIGABIT = true;
     // Of a frame's buffer and of a ring (Table 11-79, note 1; 11.6.4.1.28).
     constexpr uint32_t DMA_ALIGN = 64;
+    // RXIC and TXIC (11.6.4.1.15, 11.6.4.1.16).
+    constexpr bool COALESCES = true;
 }
 
 #endif

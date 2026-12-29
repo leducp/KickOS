@@ -77,6 +77,14 @@ void arch_diag_led_set(int on)
     (void)on;
 }]])
 
+kickos_seam_default(arch_dma_confine [[
+void arch_dma_confine(uintptr_t device, uintptr_t base, size_t size)
+{
+    (void)device;
+    (void)base;
+    (void)size;
+}]])
+
 kickos_seam_default(arch_irq_line_kernel_owned [[
 bool arch_irq_line_kernel_owned(int line)
 {

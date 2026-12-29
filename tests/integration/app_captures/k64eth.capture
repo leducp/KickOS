@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A real capture on the frdmk64f.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   frdmk64f
+   arch    armv7m
+   cpu     cortex-m4
+   mpu     enforce
+   sched   tickless
+   build   2026-12-29 16:15:01 +0100
+   app     k64eth Dec 29 2026 16:15:07 +0100
+   commit  0b022d024-dirty
+   heap    0 KiB available
+   kstack  1008 B x 5 = 5040 B
+
+[k64eth] ok - the notification
+[k64eth] ok - the port opens over the PHY's loopback
+[k64eth] ok - a frame of every length comes back whole
+[k64eth] ok - a short one is padded with zeroes to 60 bytes
+[k64eth] ok - one for another station is not heard
+[k64eth] ok - a full transmit ring tells of its room, and no frame is lost
+[k64eth] ok - no frame is left behind, given as the last one ends
+[k64eth] ok - nor one that comes as its buffer does
+[k64eth] ok - a loopback in the MAC is refused over RMII
+[k64eth] ok - an open with a time to coalesce by too
+[k64eth] ok - a time to coalesce by is refused
+[k64eth] ok - a count of 4 interrupts with the fourth frame
+[k64eth] ok - a count past the buffers left interrupts with the last of them at the latest
+[k64eth] ok - a smaller count holds from the next frame on, and loses none
+[k64eth] kos_eth_send, 60 bytes: 6041 ns, 6050 at worst
+[k64eth] kos_eth_receive, 60 bytes: 6552 ns, 8700 at worst
+[k64eth] tx_take and tx_give, 60 bytes: 5156 ns, 5167 at worst
+[k64eth] rx_take and rx_give, 60 bytes: 5208 ns, 5217 at worst
+[k64eth] kos_eth_send off a word, 60 bytes: 8159 ns, 10534 at worst
+[k64eth] kos_eth_receive off a word, 60 bytes: 8606 ns, 11083 at worst
+[k64eth] kos_eth_send, 1518 bytes: 27423 ns, 29834 at worst
+[k64eth] kos_eth_receive, 1518 bytes: 27923 ns, 30383 at worst
+[k64eth] tx_take and tx_give, 1518 bytes: 5179 ns, 7434 at worst
+[k64eth] rx_take and rx_give, 1518 bytes: 5231 ns, 7500 at worst
+[k64eth] kos_eth_send off a word, 1518 bytes: 81244 ns, 83467 at worst
+[k64eth] kos_eth_receive off a word, 1518 bytes: 81698 ns, 84000 at worst
+[k64eth] a frame seen by its event: 14688 ns, 14666 to 16966
+[k64eth] from the interrupt to the thread: 22462 ns, 24751 at worst
+[k64eth] ok - a received frame lands where its descriptor says, in the block
+[k64eth]   the port answers rc=-5
+[k64eth] ok - one aimed outside it stops the controller
+[k64eth] ok - and the memory there is unchanged
+[k64eth] ok - until the port is opened again
+[k64eth] ok - a frame is sent from the block
+[k64eth]   the port answers rc=-5
+[k64eth] ok - and none from outside it
+[k64eth] ok - nor from the GPIO ports
+[k64eth] ok - nor does a received one land in the registers of a device
+[k64eth] PASS (22 arms)

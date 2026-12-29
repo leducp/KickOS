@@ -9,6 +9,7 @@
 //   C   those after it with a copy in and a copy out, over the same rings
 //   H   one of a run as long as the receive ring, kept until it is all lent, then echoed and given back, the
 //       last one first
+//   O   the frames ahead of this one overran the ring: the damage counted so far is no failure
 //   Q   the last frame
 //
 // The peer checks the content, the order and the lengths (tests/integration/ethecho_peer.py). Every wait is
@@ -31,6 +32,8 @@ namespace
     constexpr uint16_t DEPTH = 8;
     constexpr uint8_t ETHERTYPE[] = {0x88, 0xB5}; // the first of the two for local experiments, IEEE 802
     constexpr uint32_t HEADER = 14u;
+    // The one the test gives the emulated controller.
+    constexpr uint8_t ADDRESS[KOS_ETH_ADDR_LEN] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x5A};
 
     struct kos_eth g_port;
     uint8_t g_mac[KOS_ETH_ADDR_LEN];
@@ -38,6 +41,7 @@ namespace
     uint32_t g_lent = 0;
     uint32_t g_copied = 0;
     uint32_t g_waits = 0;
+    uint32_t g_overrun = 0; // frames damaged for want of room, which the peer asked for
 
     void wait()
     {
@@ -239,6 +243,10 @@ namespace
                 printf("[ethecho] ERROR: the echo stopped on %d\n", static_cast<int>(rc));
                 return 1;
             }
+            else if (rc == 'O')
+            {
+                g_overrun = g_port.rx_errors;
+            }
             else if (rc == 'C')
             {
                 copies = true;
@@ -265,6 +273,12 @@ int main(int, char**)
     cfg.rx_count = DEPTH;
     cfg.tx_count = DEPTH;
     rc = kos_eth_open(&g_port, "/dev/eth0", &cfg);
+    if (rc == -KOS_EINVAL)
+    {
+        // The controller holds no address: neither a boot loader nor a last driver left it one.
+        memcpy(cfg.mac, ADDRESS, sizeof(ADDRESS));
+        rc = kos_eth_open(&g_port, "/dev/eth0", &cfg);
+    }
     if (rc != 0)
     {
         printf("[ethecho] ERROR: kos_eth_open: %d\n", static_cast<int>(rc));
@@ -273,11 +287,11 @@ int main(int, char**)
     int const failed = run();
     // The last frame leaves the ring before the close drops it.
     kos::sleep_for(std::chrono::milliseconds{10});
-    uint32_t const damaged = g_port.rx_errors + g_port.tx_errors;
+    uint32_t const damaged = g_port.rx_errors - g_overrun + g_port.tx_errors;
     rc = kos_eth_close(&g_port);
-    printf("[ethecho] %u lent, %u copied, %u waits, %u damaged, close %d\n", static_cast<unsigned>(g_lent),
-           static_cast<unsigned>(g_copied), static_cast<unsigned>(g_waits), static_cast<unsigned>(damaged),
-           static_cast<int>(rc));
+    printf("[ethecho] %u lent, %u copied, %u waits, %u cut in an overrun, %u damaged, close %d\n",
+           static_cast<unsigned>(g_lent), static_cast<unsigned>(g_copied), static_cast<unsigned>(g_waits),
+           static_cast<unsigned>(g_overrun), static_cast<unsigned>(damaged), static_cast<int>(rc));
     if (failed != 0 or rc != 0 or damaged != 0u)
     {
         printf("[ethecho] FAIL\n");

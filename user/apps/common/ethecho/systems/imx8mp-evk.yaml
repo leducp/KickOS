@@ -20,6 +20,4 @@ tasks:
     ceiling: 10
     devices: [/raw/enet1]
     accepts: [bus_master]
-    # Source 120 is every event of the MAC; QEMU raises 118 alone. Both raise the one bit.
-    lines: { mac: /raw/enet1/mac, frames: /raw/enet1/frames_a }
     watches: [/dev/eth0]

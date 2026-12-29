@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# main drives the ENET and tries to send its DMA out of the block below.
+
+version: 1
+board: frdmk64f
+stdout: kernel
+ends: main
+heap: 0
+dma: { /raw/enet: 25088 }
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: main
+    program: main
+    stack: 8192
+    priority: 10
+    ceiling: 10
+    devices: [/raw/enet]
+    accepts: [bus_master, coarse_gate, device_not_isolated]
+    watches: [/dev/eth0]

@@ -28,8 +28,7 @@ tasks:
     program: master
     devices: [/raw/enet1]
     accepts: [bus_master]
-    lines: { mac: /raw/enet1/mac, frames: /raw/enet1/frames_a } # both raise the one bit
-    watches: [/dev/eth0]
+    watches: [/dev/eth0] # one bit for every interrupt of the port
 ```
 
 And the program opens it, waits for the link, and moves frames:
@@ -66,7 +65,9 @@ engine runs in the thread that calls it.
 
 - A frame has no FCS, either way: the controller adds it and checks it. A received one keeps its padding.
 - `kos_eth_send` and `kos_eth_receive` copy. They never wait: a full ring and an empty one answer `-KOS_EAGAIN`.
-- `cfg.mac` all zero takes the address the controller holds, which a boot loader or the last driver left there.
+- `cfg.mac` all zero takes the address the controller holds, which a boot loader or the last driver left there. A
+  K64F holds none after a reset, and the open then answers `-KOS_EINVAL`: the program gives one.
+- A buffer of the program that is not on a word boundary is copied by bytes, which on the K64F takes three times as long.
 - The port hears its own address, every broadcast and every group. `promiscuous` hears the rest. There is no filter on
   the EtherType: no controller here has one.
 
@@ -139,19 +140,37 @@ running port.
 written back. A time under one step of the timer turns that direction off. A limit the controller does not have at all is
 refused, `-KOS_ENOTSUP`, and nothing changes.
 
+**The K64F's ENET has no register for it.** A frame interrupts there where its descriptor says so, and that is written
+before the frame comes. So:
+
+- *A time is refused.* A count of received frames then has nothing beside it: the last frames of a burst wait for the next
+  ones.
+- *Received frames are counted*, from 2 to the depth of the ring. One slot in every `rx_frames` interrupts, and so does the
+  last one with a buffer, or a ring that fills ahead of the count would never interrupt. A count that divides the depth of
+  the ring gives the fewest interrupts. While a program takes frames and gives them back, the ring is one slot shorter.
+  A frame given back after a call found nothing interrupts by itself: a program that keeps frames until the ring is empty,
+  then gives them all back, gains nothing from the count.
+- *Sent frames are not*, and `tx_frames` reads back 0. A sent frame is in its slot at once, and any may turn out to be the
+  last one, ahead of a program that holds the other rooms and waits for this one. A sent frame interrupts only
+  while a send was refused, so the cost is at most one wake for each frame of a ring kept full.
+- *A smaller count restarts the controller*, whose armed slots still count by the old one.
+
 ## What each chip has
 
-| | i.MX 8M Plus, ENET1 |
-| --- | --- |
-| engine | `system/driver/enet` |
-| speeds | 10, 100, and 1000 Mbit/s over RGMII |
-| longest frame | 1518 bytes, one VLAN tag included |
-| memory | 1568 bytes for each frame of depth, and 64 |
-| coalescing, frames | 1 to 255, no more than the ring is deep |
-| coalescing, time | steps of 64 clocks, 0.24 us at 266 MHz; 15.7 ms at most |
-| one limit alone | the hardware needs both: the other is set to its largest, and reads back so |
-| confinement of its DMA | none is programmed |
-| manual | IMX8MPRM Rev. 3, 11.6 |
+| | i.MX 8M Plus, ENET1 | K64F |
+| --- | --- | --- |
+| engine | `system/driver/enet` | the same |
+| speeds | 10, 100, and 1000 Mbit/s over RGMII | 10 and 100 Mbit/s |
+| longest frame | 1518 bytes, one VLAN tag included | the same |
+| memory | 1568 bytes for each frame of depth, and 64 | 1568 bytes for each frame of depth |
+| coalescing, frames | 1 to 255, no more than the ring is deep | received: 2 to the depth of the ring; sent: none |
+| coalescing, time | steps of 64 clocks, 0.24 us at 266 MHz; 15.7 ms at most | none |
+| one limit alone | the hardware needs both: the other is set to its largest, and reads back so | a count is always alone |
+| loopback in the MAC | with an MII or RGMII PHY | none over RMII, which has no MII clock |
+| confinement of its DMA | none is programmed | its own block, by the kernel |
+| lines | `mac` | `tx`, `rx` and `err`, all three |
+| run on | QEMU | the frdmk64f |
+| manual | IMX8MPRM Rev. 3, 11.6 | K64P144M120SF5RM Rev. 5, 45 |
 
 A new chip with an ENET joins with `arch/<family>/chip/<chip>/regs/enet.h`, a `classes: { eth: [] }` on the device in its
 chip file, and a `kos_periph_enable` and a `kos_periph_clock_hz` that know the block. A chip with another controller writes
@@ -161,8 +180,16 @@ an engine to `system/driver/front/eth_engine.h`. The PHY's code, the open and th
 
 **The controller writes memory by itself, at addresses the program gives it.** No MMU and no MPU sees them (`dma.md`).
 Where nothing on the chip confines it, the owner of the port can reach all of memory, and the composition says so with
-`accepts: [bus_master]`. A port has one owner. A service that shares one between programs would be one more program over
-this class; there is none yet.
+`accepts: [bus_master]`.
+
+**On the K64F the kernel confines it.** The chip's protection unit, the SYSMPU, checks the ENET's accesses too, and gives it
+nothing at reset. The boot gives it the block of `dma:`, read and write, before any task runs and until the next reset. A
+wrong address in memory is refused. The peripherals and the GPIO ports are not the SYSMPU's to guard, and the chip gives them
+to the core and the DMA engine alone (K64 4.2, note 1; measured). So a wrong address reaches nothing: the access is refused, the controller stops, and the next call answers `-KOS_EIO` until the
+port is opened again. The composition still says `accepts: [bus_master]`, as for every device the chip file marks so.
+
+A port has one owner. A service that shares one between programs would be one more program over this class; there is none
+yet.
 
 The memory belongs to the device and outlives the driver, so a driver that dies with frames under way harms nobody:
 the controller goes on until it meets a slot with no empty buffer, inside its own block. The next open stops it before
@@ -170,7 +197,7 @@ it asks for that block.
 
 ## The limits today
 
-- **Nothing here has run on silicon.** `imx8mp-evk` is an emulated board. What QEMU 11.1.4 was seen to leave out of its
+- **Of the i.MX 8M Plus nothing has run on silicon.** `imx8mp-evk` is an emulated board. What QEMU 11.1.4 was seen to leave out of its
   ENET: the coalescing, the address filter, both loopbacks, the padding of a short frame, and every line but the one of
   source 118. `TODO.md` lists what is owed.
 - A change of the link raises no bit.
@@ -185,3 +212,11 @@ every refusal of the open, and an event planted at each point of a call that fin
 network checks the content, the order and every length from 60 to 1518 bytes, then bursts, and a receive ring held full. QEMU sends at once, so a full transmit ring is
 shown by the unit tests alone. The
 emulator of the CI machines has no such board, so there only the unit tests run.
+
+On the frdmk64f the same program answers a PC over a cable, whose far end is the same script with `cable` behind its
+arguments. A cable holds nothing back, so that end has never more frames under way than the ring takes. Then it overruns
+the ring on purpose: part of a run of short frames is lost, what comes back is whole and in order, and the port goes on.
+
+`k64eth` needs no cable: the PHY returns what it is sent. It moves every length, fills the transmit ring, counts frames, gives
+a frame and a buffer at each point of the end of the one before, and aims the ENET's DMA out of its block. Its last lines
+are timings.

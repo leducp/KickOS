@@ -3,7 +3,7 @@
 //
 // The Ethernet class over the ENET engine (system/driver/front/eth_front.cc, eth_phy.cc and
 // system/driver/enet/eth_enet.cc), over a model of the block (enet/enet_model.h). It is built twice: with the
-// i.MX 8M Plus's facts, and with those of an ENET without gigabit.
+// i.MX 8M Plus's facts, and with the K64F's, which has no gigabit and no coalescing register.
 //
 // What this cannot witness: that the block does what its manual says, a data cache, and the barriers, a host
 // showing the model every store at once.
@@ -19,7 +19,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <deque>
 #include <functional>
+#include <random>
 #include <set>
 #include <vector>
 
@@ -116,6 +119,11 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 {
     EXPECT_EQ(width, 4u);
     step();
+    if (not kickos::enet::COALESCES)
+    {
+        EXPECT_NE(addr - REGS_AT, 0xF0u) << "it has no TXIC";
+        EXPECT_NE(addr - REGS_AT, 0x100u) << "nor RXIC";
+    }
     g_enet->write(static_cast<uint32_t>(addr - REGS_AT), value);
 }
 
@@ -339,9 +347,6 @@ TEST_F(EthEnet, the_open_stops_the_block_takes_its_memory_and_leaves_it_ready_fo
     uint32_t const rings = (4u * 32u + align - 1u) / align * align + (3u * 32u + align - 1u) / align * align;
     EXPECT_EQ(g_dma_asked, rings + 7u * 1536u);
     EXPECT_EQ(g_muxed, (std::vector<kos_pin_t>{7u, 9u}));
-    EXPECT_EQ(enet.reg[0x180], Enet::DEVICE);
-    EXPECT_EQ(enet.reg[0x184] % align, 0u);
-    EXPECT_EQ(enet.reg[0x188], 1536u);
     EXPECT_EQ(enet.reg[0x1B0], 1536u) << "no frame spans two buffers";
     EXPECT_EQ(enet.reg[0xE4], 0x02112233u);
     EXPECT_EQ(enet.reg[0xE8], 0x44550000u);
@@ -410,6 +415,9 @@ TEST_F(EthEnet, the_controller_follows_what_the_two_ends_agreed_on)
         EXPECT_EQ(link.full_duplex, c.full);
         EXPECT_EQ(enet.reg[0x84], c.rcr);
         EXPECT_EQ(enet.reg[0xC4], c.tcr);
+        EXPECT_EQ(enet.reg[0x180], Enet::DEVICE) << "at each start";
+        EXPECT_EQ(enet.reg[0x184] % kickos::enet::DMA_ALIGN, 0u);
+        EXPECT_EQ(enet.reg[0x188], 1536u);
         EXPECT_EQ(enet.reg[0x24], kickos::enet::ECR_FIXED | 1u << 8 | 1u << 4 | 1u << 1);
         EXPECT_TRUE(enet.rx_ready());
     }
@@ -850,6 +858,40 @@ TEST_F(EthEnet, a_restart_for_another_speed_keeps_what_is_lent)
 
 TEST_F(EthEnet, coalescing_is_rounded_to_the_earlier_side_and_written_back)
 {
+    if (not kickos::enet::COALESCES)
+    {
+        struct kos_eth_config cfg = config();
+        cfg.rx_count = 8u;
+        cfg.coalesce = {9999u, 0u, 2u, 0u};
+        up(cfg);
+        for (uint32_t frames : {0u, 1u, 2u, 5u, 8u, 9u, 9999u})
+        {
+            struct kos_eth_coalesce set = {frames, 0u, frames, 0u};
+            ASSERT_EQ(kos_eth_coalesce_set(&port, &set), 0);
+            uint32_t want = std::min(frames, 8u);
+            if (frames == 1u)
+            {
+                want = 0u;
+            }
+            EXPECT_EQ(set.rx_frames, want) << frames;
+            EXPECT_EQ(set.tx_frames, 0u) << "a sent frame is told alone";
+            EXPECT_TRUE(wakes()) << "a change raises the bit";
+            for (struct kos_eth_coalesce timed : {kos_eth_coalesce{4u, 1u, 0u, 0u}, kos_eth_coalesce{4u, 0u, 0u, 1u}})
+            {
+                EXPECT_EQ(kos_eth_coalesce_set(&port, &timed), -KOS_ENOTSUP);
+                struct kos_eth_coalesce got = {};
+                ASSERT_EQ(kos_eth_coalesce_get(&port, &got), 0);
+                EXPECT_EQ(memcmp(&got, &set, sizeof(got)), 0) << "and nothing changed";
+                EXPECT_FALSE(wakes());
+            }
+        }
+        ASSERT_EQ(kos_eth_close(&port), 0);
+        cfg.coalesce = {0u, 100u, 0u, 0u};
+        EXPECT_EQ(open(cfg), -KOS_ENOTSUP);
+        EXPECT_EQ(port.regs, 0u);
+        EXPECT_FALSE(enet.on);
+        return;
+    }
     // 64 clocks are 0.24 us at this clock, and 65535 steps 15.7 ms. The rings are 200 and 300 frames deep.
     struct Case
     {
@@ -910,19 +952,225 @@ TEST_F(EthEnet, coalescing_is_rounded_to_the_earlier_side_and_written_back)
     EXPECT_EQ(enet.reg[0x44], 4u << 1) << "MDC at 2.5 MHz";
 }
 
+// The promise of a count, where the INT bit of a slot is all there is to count with. A program does what it likes
+// with its frames: it keeps some, and gives them back in any order, ahead of the call that finds nothing and after.
+// From that call on, the line is up after the count of frames, or once no buffer is left if that comes first.
+TEST_F(EthEnet, a_count_of_frames_is_kept_whatever_the_program_does_with_them)
+{
+    if (kickos::enet::COALESCES)
+    {
+        return;
+    }
+    std::minstd_rand dice(45u);
+    for (uint32_t depth : {1u, 2u, 3u, 5u, 8u})
+    {
+        for (uint32_t frames = 0u; frames <= depth; frames++)
+        {
+            SetUp();
+            enet = Enet{};
+            enet.memory(32768u);
+            port = {};
+            struct kos_eth_config cfg = config();
+            cfg.rx_count = static_cast<uint16_t>(depth);
+            cfg.coalesce.rx_frames = frames;
+            up(cfg);
+            std::deque<uint32_t> came;
+            std::vector<void const*> kept;
+            uint32_t seed = 0u;
+            auto const comes = [&]() {
+                if (not enet.receive(pattern(60u + seed % 100u, seed)))
+                {
+                    return false;
+                }
+                came.push_back(seed);
+                seed++;
+                return true;
+            };
+            auto const gives = [&](uint32_t most) {
+                for (uint32_t n = dice() % (most + 1u); n != 0u and not kept.empty(); n--)
+                {
+                    size_t const which = dice() % kept.size();
+                    ASSERT_EQ(kos_eth_rx_give(&port, kept[which]), 0);
+                    kept.erase(kept.begin() + static_cast<std::ptrdiff_t>(which));
+                }
+            };
+            for (uint32_t round = 0; round < 400u; round++)
+            {
+                void const* frame = nullptr;
+                int32_t len = kos_eth_rx_take(&port, &frame);
+                while (len != -KOS_EAGAIN)
+                {
+                    ASSERT_FALSE(came.empty());
+                    Frame const want = pattern(60u + came.front() % 100u, came.front());
+                    ASSERT_EQ(len, static_cast<int32_t>(want.size()));
+                    ASSERT_EQ(memcmp(frame, want.data(), want.size()), 0);
+                    came.pop_front();
+                    kept.push_back(frame);
+                    gives(2u);
+                    if (dice() % 4u == 0u)
+                    {
+                        (void)comes(); // under its hands
+                    }
+                    len = kos_eth_rx_take(&port, &frame);
+                }
+                ASSERT_TRUE(came.empty()) << "a frame was there and the call found nothing";
+                gives(3u);
+                (void)wakes();
+                ASSERT_FALSE(enet.line());
+
+                uint32_t const buffers = depth - static_cast<uint32_t>(kept.size());
+                uint32_t const due = std::min(std::max(frames, 1u), buffers);
+                for (uint32_t i = 0; i < due and not enet.line(); i++)
+                {
+                    ASSERT_TRUE(comes()) << "a buffer the controller was not given";
+                }
+                if (due != 0u)
+                {
+                    ASSERT_TRUE(enet.line()) << "depth " << depth << ", count " << frames << ", " << buffers
+                                             << " buffers, round " << round;
+                }
+            }
+        }
+    }
+}
+
+TEST_F(EthEnet, a_count_of_frames_saves_the_interrupts_it_is_for)
+{
+    if (kickos::enet::COALESCES)
+    {
+        return;
+    }
+    for (uint32_t frames : {0u, 2u, 3u, 4u, 8u})
+    {
+        SetUp();
+        enet = Enet{};
+        enet.memory(32768u);
+        port = {};
+        struct kos_eth_config cfg = config();
+        cfg.rx_count = 8u;
+        cfg.coalesce.rx_frames = frames;
+        up(cfg);
+        uint32_t wakeups = 0u;
+        for (uint32_t i = 0; i < 240u; i++)
+        {
+            ASSERT_TRUE(enet.receive(pattern(60u, i)));
+            if (wakes())
+            {
+                wakeups++;
+                while (rx() != Frame{})
+                {
+                }
+            }
+        }
+        // The last slot of the ring interrupts, so a count that does not divide the depth costs one more a turn.
+        uint32_t const count = std::max(frames, 1u);
+        EXPECT_EQ(wakeups, 240u / 8u * ((8u + count - 1u) / count)) << frames;
+    }
+}
+
+// The armed slots count by the setting they were armed under.
+TEST_F(EthEnet, a_smaller_count_holds_from_the_next_frame_on_and_loses_none)
+{
+    if (kickos::enet::COALESCES)
+    {
+        return;
+    }
+    for (uint32_t untaken = 0u; untaken <= 5u; untaken++)
+    {
+        for (uint32_t kept = 0u; kept <= 2u; kept++)
+        {
+            for (uint32_t unsent = 0u; unsent <= 3u; unsent++)
+            {
+                SetUp();
+                enet = Enet{};
+                enet.memory(32768u);
+                port = {};
+                struct kos_eth_config cfg = config();
+                cfg.rx_count = 8u;
+                cfg.coalesce.rx_frames = 8u;
+                up(cfg);
+                // Off slot 0 first, with a slot not armed yet.
+                std::vector<void const*> frames(3u);
+                for (uint32_t i = 0; i < 3u; i++)
+                {
+                    ASSERT_TRUE(enet.receive(pattern(80u + i, i)));
+                    ASSERT_EQ(kos_eth_rx_take(&port, &frames[i]), static_cast<int32_t>(80u + i));
+                }
+                for (uint32_t i = kept; i < 3u; i++)
+                {
+                    ASSERT_EQ(kos_eth_rx_give(&port, frames[i]), 0);
+                }
+                for (uint32_t i = 0; i < 2u; i++)
+                {
+                    ASSERT_EQ(send(pattern(60u, i)), 60);
+                    ASSERT_EQ(enet.transmit(), 1u);
+                }
+                for (uint32_t i = 0; i < untaken; i++)
+                {
+                    ASSERT_TRUE(enet.receive(pattern(100u + i, i)));
+                }
+                for (uint32_t i = 0; i < unsent; i++)
+                {
+                    ASSERT_EQ(send(pattern(120u + i, i)), static_cast<int32_t>(120u + i));
+                }
+                enet.wire.clear();
+                struct kos_eth_coalesce off = {};
+                ASSERT_EQ(kos_eth_coalesce_set(&port, &off), 0);
+                EXPECT_TRUE(wakes());
+                EXPECT_EQ(port.link.up, 1u);
+                for (uint32_t i = 0; i < untaken; i++)
+                {
+                    ASSERT_EQ(rx(), pattern(100u + i, i)) << untaken << " " << kept;
+                }
+                ASSERT_EQ(rx(), Frame{});
+                (void)wakes();
+                expect_no_buffer_twice(kept, 0u);
+                for (uint32_t i = 0; i < 20u; i++)
+                {
+                    ASSERT_TRUE(enet.receive(pattern(60u + i, i)));
+                    ASSERT_TRUE(wakes()) << "each frame interrupts from now on";
+                    ASSERT_EQ(rx(), pattern(60u + i, i));
+                    ASSERT_EQ(rx(), Frame{});
+                }
+                ASSERT_EQ(enet.transmit(), unsent);
+                for (uint32_t i = 0; i < unsent; i++)
+                {
+                    EXPECT_EQ(enet.wire[i], pattern(120u + i, i));
+                }
+                for (uint32_t i = 0; i < 7u; i++)
+                {
+                    ASSERT_EQ(send(pattern(60u + i, i)), static_cast<int32_t>(60u + i));
+                    ASSERT_EQ(enet.transmit(), 1u);
+                    EXPECT_EQ(enet.wire.back(), pattern(60u + i, i));
+                }
+                for (uint32_t i = 0; i < kept; i++)
+                {
+                    EXPECT_EQ(memcmp(frames[i], pattern(80u + i, i).data(), 80u + i), 0);
+                    ASSERT_EQ(kos_eth_rx_give(&port, frames[i]), 0);
+                }
+                expect_no_buffer_twice(0u, 0u);
+            }
+        }
+    }
+}
+
 TEST_F(EthEnet, the_coalescing_of_a_direction_goes_off_while_its_limits_change)
 {
+    if (not kickos::enet::COALESCES)
+    {
+        return;
+    }
     up();
     struct kos_eth_coalesce set = {2u, 100u, 0u, 0u};
     ASSERT_EQ(kos_eth_coalesce_set(&port, &set), 0);
     std::vector<uint32_t> seen;
     struct kos_eth_coalesce again = {3u, 200u, 0u, 0u};
     uint32_t const before = g_step;
-    // RXIC as it stands ahead of each of the first four accesses.
+    // RXIC as it stands ahead of each of the first four accesses, past the one that looks for a bus error.
     for (uint32_t i = 0; i < 4u; i++)
     {
         ASSERT_EQ(kos_eth_coalesce_set(&port, &set), 0);
-        g_plant = g_step + i;
+        g_plant = g_step + 1u + i;
         g_planted = [&]() { seen.push_back(enet.reg[0x100]); };
         ASSERT_EQ(kos_eth_coalesce_set(&port, &again), 0);
     }
@@ -1020,8 +1268,10 @@ TEST_F(EthEnet, promiscuous_and_the_two_loopbacks_reach_the_registers)
     cfg.loopback = KOS_ETH_LOOP_MAC;
     cfg.promiscuous = 1u;
     enet.phy.present = false; // not even asked
-    ASSERT_EQ(open(cfg), 0);
-    EXPECT_EQ(enet.reg[0x84], 1522u << 16 | 1u << 3 | 1u << 2 | 1u << 0) << "PROM, MII_MODE and LOOP, not RMII";
+    EXPECT_EQ(open(cfg), -KOS_ENOTSUP) << "RMII has no MII clock for the MAC to loop by";
+    EXPECT_FALSE(enet.on);
+    ASSERT_EQ(open(cfg, "/dev/eth3"), 0);
+    EXPECT_EQ(enet.reg[0x84], 1522u << 16 | 1u << 3 | 1u << 2 | 1u << 0) << "PROM, MII_MODE and LOOP";
     struct kos_eth_link_state link = {};
     ASSERT_EQ(kos_eth_link(&port, &link), 0);
     EXPECT_EQ(link.up, 1u);
@@ -1066,6 +1316,22 @@ TEST_F(EthEnet, a_bus_error_is_told_to_a_sender_while_there_is_room)
     enet.reg[0x24] &= ~2u;
     EXPECT_EQ(send(pattern(60u, 1u)), -KOS_EIO);
     EXPECT_EQ(port.tx.lent, 0u);
+}
+
+TEST_F(EthEnet, a_bus_error_outlives_a_new_speed_and_a_smaller_count)
+{
+    struct kos_eth_config cfg = config();
+    cfg.coalesce.rx_frames = 4u;
+    up(cfg);
+    enet.reg[0x04] |= EBERR;
+    enet.reg[0x24] &= ~2u;
+    struct kos_eth_coalesce off = {};
+    EXPECT_EQ(kos_eth_coalesce_set(&port, &off), -KOS_EIO);
+    enet.phy.link_up(HALF_10);
+    struct kos_eth_link_state link = {};
+    EXPECT_EQ(kos_eth_link(&port, &link), -KOS_EIO);
+    EXPECT_FALSE(enet.enabled()) << "only an open starts it again";
+    EXPECT_EQ(send(pattern(60u, 1u)), -KOS_EIO);
 }
 
 TEST_F(EthEnet, a_send_refused_for_a_link_gone_down_leaves_the_line_low)

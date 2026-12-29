@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // NXP's ENET block: the registers and the enhanced buffer descriptors of its first ring, which are one on
-// every chip that has it. IMX8MPRM Rev. 3, 11.6.4.1 and 11.6.2.14; K64P144M120SF5RM Rev. 4, 45.4 and 45.5.14.
+// every chip that has it. IMX8MPRM Rev. 3, 11.6.4.1 and 11.6.2.14; K64P144M120SF5RM Rev. 5, 45.4 and 45.5.14.
 // What differs is the chip's <regs/enet.h>.
 //
 // The descriptor's words are as a little-endian core reads them with ECR.DBSWP set (K64 Tables 45-32 and

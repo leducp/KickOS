@@ -50,7 +50,8 @@ namespace kickos
     {
         for (int i = 0; i < kickos_dma_table.count; i++)
         {
-            size_t const bytes = kickos_dma_table.rows[i].bytes;
+            DmaRow const& row = kickos_dma_table.rows[i];
+            size_t const bytes = row.bytes;
             if (dma_block_align(bytes) != align)
             {
                 continue;
@@ -61,6 +62,7 @@ namespace kickos
                 return false;
             }
             dma_block(i).at = reinterpret_cast<uintptr_t>(at);
+            arch_dma_confine(row.base, dma_block(i).at, bytes);
         }
         return true;
     }

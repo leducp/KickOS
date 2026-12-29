@@ -679,6 +679,10 @@ tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||error|swap|ok - an
 tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||arms|drop|[dmawit] ok - clear again|
 tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||verdict|swap|PASS (12 arms)|PASS (11 arms)
 tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||verdict|drop|[dmawit] PASS|
+tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||error|swap|ok - and the memory there is unchanged|ERROR: and the memory there is unchanged
+tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||arms|drop|[k64eth] ok - and none from outside it|
+tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||verdict|swap|PASS (22 arms)|PASS (21 arms)
+tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||verdict|drop|[k64eth] PASS|
 tests/integration/check_qemu_fp.sh|fp_switch.capture||error|after|FP OK: 10 rounds|  FP FAIL: s20 = 7, expected 20 (round 11)
 tests/integration/check_qemu_fp.sh|fp_switch.capture||verdict|drop|FP OK:|
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||error|after|worker parks sp|[trapnest] ERROR: ticker spawn refused
