@@ -57,12 +57,12 @@
  */
 #define GIGAPAGE 0x40000000
 #define MEGAPAGE 0x200000
-#define PTE_LEAF(pa, rights) \
-    ((((pa) >> 12) << 10) + PTE_V + PTE_A + PTE_D + PTE_G + (rights))
+#define PTE_LEAF(pa, rights, type) \
+    ((((pa) >> 12) << 10) + PTE_V + PTE_A + PTE_D + PTE_G + (rights) + (type))
 
 /* Every leaf the boot tables carry: readable, U-clear, and not both writable and executable.
  */
-.macro BOOT_LEAF pa, rights
+.macro BOOT_LEAF pa, rights, type
 .if ((\rights) & PTE_R) == 0
 .error "a boot-table leaf without PTE_R is write-only, which the architecture reserves, or no leaf at all"
 .endif
@@ -72,7 +72,7 @@
 .if ((\rights) & (PTE_W + PTE_X)) == (PTE_W + PTE_X)
 .error "a boot-table leaf is writable and executable at once"
 .endif
-    .quad   PTE_LEAF(\pa, \rights)
+    .quad   PTE_LEAF(\pa, \rights, \type)
 .endm
 
 #define VPN2(va)    KICKOS_RV64_VPN(va, 2)
@@ -1011,7 +1011,7 @@ kickos_rv64_high_l2:
     .fill   MMIO_VPN2, 8, 0
     .set    _dleaf, 0
     .rept   KICKOS_RV64_MMIO_GIGAPAGES
-    BOOT_LEAF _dleaf * GIGAPAGE, PTE_R + PTE_W
+    BOOT_LEAF _dleaf * GIGAPAGE, PTE_R + PTE_W, KICKOS_RV64_PTE_DEVICE
     .set    _dleaf, _dleaf + 1
     .endr
     .fill   KERNEL_VPN2 - MMIO_VPN2 - KICKOS_RV64_MMIO_GIGAPAGES, 8, 0
@@ -1029,11 +1029,11 @@ kickos_rv64_high_l2:
 kickos_rv64_kernel_l1:
     .set    _kleaf, 0
     .rept   KTEXT_MEGAPAGES
-    BOOT_LEAF KICKOS_RV64_DRAM_BASE + _kleaf * MEGAPAGE, PTE_R + PTE_X
+    BOOT_LEAF KICKOS_RV64_DRAM_BASE + _kleaf * MEGAPAGE, PTE_R + PTE_X, KICKOS_RV64_PTE_NORMAL
     .set    _kleaf, _kleaf + 1
     .endr
     .rept   512 - KTEXT_MEGAPAGES
-    BOOT_LEAF KICKOS_RV64_DRAM_BASE + _kleaf * MEGAPAGE, PTE_R + PTE_W
+    BOOT_LEAF KICKOS_RV64_DRAM_BASE + _kleaf * MEGAPAGE, PTE_R + PTE_W, KICKOS_RV64_PTE_NORMAL
     .set    _kleaf, _kleaf + 1
     .endr
 .if _kleaf != 512 || . - kickos_rv64_kernel_l1 != 4096

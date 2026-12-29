@@ -166,10 +166,24 @@ namespace
             reinterpret_cast<uint64_t*>(frame_pointer(((desc >> 10) << GRANULE_SHIFT)));
         return &level1[(va >> 21) & 0x1FFu];
     }
+
+    constexpr uint64_t PTE_ABOVE_PPN = ~((1ull << 54) - 1u);
+
+    // Every entry of the walk to `va`, the leaf last.
+    void entries_of(struct arch_aspace* space, uintptr_t va, uint64_t out[3])
+    {
+        uint64_t const* table = reinterpret_cast<uint64_t const*>(space);
+        for (unsigned step = 0; step < 3; step++)
+        {
+            out[step] = table[(va >> (30u - 9u * step)) & 0x1FFu];
+            uint64_t const ppn = (out[step] & ~PTE_ABOVE_PPN) >> 10;
+            table = reinterpret_cast<uint64_t const*>(frame_pointer(ppn << GRANULE_SHIFT));
+        }
+    }
 }
 
 #define MAP_CONTRACT_FIXTURE MapFenceContract
-#define MAP_CONTRACT_NOCACHE_SEEN false
+#define MAP_CONTRACT_NOCACHE_SEEN true
 #define MAP_CONTRACT_PA_BITS 40u
 // A user-readable megapage over physical 0, inside the seam's window: V, R, U and A.
 #define MAP_CONTRACT_LARGER_LEAF static_cast<uint64_t>(0x53u)
@@ -618,6 +632,40 @@ TEST_F(MapFence, AnEightBitFieldStillTagsBecauseTheRowCountIsTheNarrowerBound)
     EXPECT_LT(last_identifier(), 1u << 8);
 
     arch_aspace_destroy(narrow);
+}
+
+TEST_F(MapFence, ALeafCarriesTheChipsBitsForItsTypeAndNoTableEntryAny)
+{
+    enum arch_map_memtype const types[] = {ARCH_MAP_NORMAL, ARCH_MAP_NOCACHE, ARCH_MAP_DEVICE};
+    for (enum arch_map_memtype const type : types)
+    {
+        ASSERT_EQ(arch_aspace_map(space, VA_DEEP, PA_A, 1, RIGHTS_DATA, type), ARCH_ASPACE_OK);
+        uint64_t walk[3] = {};
+        entries_of(space, VA_DEEP, walk);
+        EXPECT_EQ(walk[0] & PTE_ABOVE_PPN, 0u);
+        EXPECT_EQ(walk[1] & PTE_ABOVE_PPN, 0u);
+        EXPECT_EQ(walk[2] & PTE_ABOVE_PPN, SEAM_TYPE_BITS[type]);
+        EXPECT_EQ(arch_aspace_frame_at(space, VA_DEEP), PA_A);
+        ASSERT_EQ(arch_aspace_unmap(space, VA_DEEP, 1), ARCH_ASPACE_OK);
+    }
+}
+
+TEST_F(MapFence, AChipWithoutTypedEntriesReportsNoUncachedPage)
+{
+    sysops_typed_entries(false);
+    remachine(16);
+    sysops_typed_entries(true);
+    struct arch_aspace* const plain = arch_aspace_create();
+    ASSERT_NE(plain, nullptr);
+    ASSERT_EQ(arch_aspace_map(plain, VA_DEEP, PA_A, 1, RIGHTS_DATA, ARCH_MAP_NOCACHE),
+              ARCH_ASPACE_OK);
+    uint64_t walk[3] = {};
+    entries_of(plain, VA_DEEP, walk);
+    EXPECT_EQ(walk[2] & PTE_ABOVE_PPN, 0u);
+    bool uncached = true;
+    EXPECT_NE(arch_aspace_acquire(plain, VA_DEEP, ARCH_ASPACE_READ, &uncached, nullptr), nullptr);
+    EXPECT_FALSE(uncached);
+    arch_aspace_destroy(plain);
 }
 
 // What kickos_rv64_init reads back after clearing sstatus.SUM: a hart that kept it refuses to

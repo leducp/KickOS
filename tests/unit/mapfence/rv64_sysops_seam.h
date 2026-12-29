@@ -26,6 +26,11 @@ namespace kickos
         // asid_bits sets the implemented low ASID bits before the boot probe runs.
         void sysops_reset(unsigned asid_bits = 16);
 
+        // The leaf bits the chip hands over at the next reset, by arch_map_memtype: these three, or
+        // none, as a chip whose entries carry no memory type.
+        constexpr uint64_t SEAM_TYPE_BITS[3] = {3ull << 61, 1ull << 61, 1ull << 63};
+        void sysops_typed_entries(bool typed);
+
         // First address past the direct RAM window. A pointer into the window past the frame pool
         // has no host backing and must not be dereferenced.
         uint64_t window_pa_hi();

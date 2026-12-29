@@ -10,7 +10,7 @@
 
 extern "C" void kickos_rv64_aspace_boot(uint64_t* user_root, uintptr_t window_delta,
                                         arch_phys_addr_t pa_lo, arch_phys_addr_t pa_hi,
-                                        unsigned phys_bits);
+                                        unsigned phys_bits, uint64_t const* type_bits);
 
 namespace
 {
@@ -42,6 +42,7 @@ namespace
 
     uint64_t g_satp[KICKOS_NUM_CORES] = {};
     unsigned g_asid_bits = SEAM_ASID_BITS;
+    bool g_typed = true;
 
     uint32_t g_frames_freed_at_rendezvous = 0;
 
@@ -115,6 +116,11 @@ namespace kickos
         char const* const OP_WRITE_SATP = "csrw satp";
         char const* const OP_RENDEZVOUS = "translation_rendezvous";
 
+        void sysops_typed_entries(bool typed)
+        {
+            g_typed = typed;
+        }
+
         void sysops_reset(unsigned asid_bits)
         {
             sysops_reset_common(FRAME_POOL_FIRST);
@@ -135,8 +141,14 @@ namespace kickos
             {
                 g_satp[c] = boot_satp();
             }
+            constexpr uint64_t UNTYPED[3] = {};
+            uint64_t const* type_bits = UNTYPED;
+            if (g_typed)
+            {
+                type_bits = SEAM_TYPE_BITS;
+            }
             kickos_rv64_aspace_boot(frame_ptr(FRAME_BOOT_ROOT), reinterpret_cast<uintptr_t>(g_phys), 0,
-                                    SEAM_WINDOW_SIZE, SEAM_PHYS_BITS);
+                                    SEAM_WINDOW_SIZE, SEAM_PHYS_BITS, type_bits);
         }
 
         uint64_t window_pa_hi()

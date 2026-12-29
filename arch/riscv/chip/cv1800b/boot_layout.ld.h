@@ -22,4 +22,10 @@
 /* The peripherals are below 0x3000_0000, the PLIC and the CLINT above 0x7000_0000. */
 #define KICKOS_RV64_MMIO_GIGAPAGES 2
 
+/* Strong order is bit 63, cacheable 62, bufferable 61 (C906 user manual, Table 3.11 and Figure 5.2).
+ * A table entry needs none (measured). */
+#define KICKOS_RV64_PTE_NORMAL     0x6000000000000000
+#define KICKOS_RV64_PTE_NOCACHE    0x2000000000000000
+#define KICKOS_RV64_PTE_DEVICE     0x8000000000000000
+
 #endif

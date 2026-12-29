@@ -863,7 +863,7 @@ Owed to a real part:
   same holds for a missing remote TLB invalidate on rv64.
 - x86_64: a real NMI or machine check at ring 3.
 - Cache maintenance: no emulator models a data cache, so `uncached_alias_sync` can fail only on a real
-  one, and the Teensy 4.1 is the one region board that has it.
+  one: `milkv-duo` is the one board with page tables that has it, the Teensy 4.1 the one region board.
 - The descriptor-budget refusal of the three region backends: no part is near either limit.
 - The sim's `grant_reserved` 4 KiB case: encodability refuses it first.
 - A mutex word whose dead holder's id matches a live thread after 2^24 to 2^29 reuses of one slot

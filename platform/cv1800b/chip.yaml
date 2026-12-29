@@ -11,9 +11,9 @@ chip: cv1800b
 manual: "CV1800B/CV1801B Preliminary Datasheet (full); XuanTie C906 user manual (openc906, 2024-06-27)"
 arch: rv64imac
 
-# Sv39 is the C906's one paging mode. An entry carries no memory type here: the vendor's extension
-# that gives it one is off (arch/riscv/chip/cv1800b/startup.S).
-protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: false }
+# Sv39 is the C906's one paging mode. An entry's memory type is the vendor's extension, which
+# arch/riscv/chip/cv1800b/startup.S keeps on.
+protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: true }
 
 # The main core alone: the second C906 has no MMU documented and shares no cache with it.
 cores: { count: [1, 1] }

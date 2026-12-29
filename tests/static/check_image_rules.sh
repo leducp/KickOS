@@ -6,7 +6,9 @@
 # rule prints one line per finding, and each is run a second time on a planted copy of this
 # image's own listing, which it must refuse, so a rule that has stopped reading is not a pass.
 #
-#   rv64_wx      every valid boot-table entry (.mmu_boot) sets no bit at 54 or above, and every leaf is R, not U and not W+X; kernel_l1's 512 entries are all
+#   rv64_wx      no boot-table entry (.mmu_boot) that points to a table sets a bit at 54 or above, every
+#                leaf holds there what the chip gives kernel_l1's memory and its devices ([memory device],
+#                three hex digits each, 000 by default) and is R, not U and not W+X; kernel_l1's 512 entries are all
 #                valid leaves, the first output a level-2 boundary and entry i outputting it plus
 #                i * 2 MiB; every allocated section in the kernel window lies under kernel_l1
 #                leaves that are X where it is executable and W where it is writable and not TLS
@@ -123,7 +125,7 @@ order() { # <symbol> <open-ere> <need-ere> <close-ere>
 rule_rv64_wx() {
     _l1="$(addr_of kickos_rv64_kernel_l1)"
     [ -n "$_l1" ] || { echo "no kickos_rv64_kernel_l1"; return; }
-    awk -v l1="$_l1" "$AWKLIB"'
+    awk -v l1="$_l1" -v mem="$LEAF_MEM" -v dev="$LEAF_DEV" "$AWKLIB"'
         FNR == NR {
             lo = hex(substr($2, 15, 2))
             i = (hex(substr($1, 9)) - hex(substr(l1, 9))) / 8
@@ -135,7 +137,11 @@ rule_rv64_wx() {
                 else if (lo % 16 < 2) print $1 ": kernel_l1[" i "] points to a table, not a leaf"
             }
             if (!bit(lo, 0)) next
-            if (substr($2, 1, 2) != "00" || hex(substr($2, 3, 1)) >= 4) print $1 ": sets a bit at 54 or above"
+            top = substr($2, 1, 2) int(hex(substr($2, 3, 1)) / 4) * 4
+            want = "000"
+            if (lo % 16 >= 2 && mine) want = mem
+            if (lo % 16 >= 2 && !mine) want = dev
+            if (top != want) print $1 ": holds " top " at bit 54 and above, not " want
             if (lo % 16 < 2) next
             if (!bit(lo, 1)) print $1 ": a leaf without R is write-only"
             if (bit(lo, 4)) print $1 ": a leaf grants the unprivileged level"
@@ -540,6 +546,8 @@ judge() { # <rule>
 
 case "$RULE" in
     rv64_wx)
+        LEAF_MEM="${1:-000}"
+        LEAF_DEV="${2:-000}"
         image_sections "$RE" "$ELF"
         image_words "$OD" "$ELF" 8 -j .mmu_boot > "$W" ;;
     rv32_trap)
