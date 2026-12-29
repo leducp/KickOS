@@ -511,7 +511,8 @@ def check_caps(f, task, tasks, manifest, cap_defaults):
         if need > width:
             f.refuse(node, "supply.cap-width",
                      "%s takes capability tables %d slots wide, and its thread `%s` is passed %d capabilities "
-                     "above the %d reserved indices" % (task.label(), width, name, caps, manifest.cap_reserved or 0))
+                     "above the %d reserved indices%s"
+                     % (task.label(), width, name, caps, manifest.cap_reserved or 0, watched_lines_prose(task)))
     # The entry thread also holds, until the driver's threads have taken theirs, the driver's whole layout.
     staged = staged_for(task)
     for other in task.hosts:
@@ -695,7 +696,8 @@ def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, r
                     thread = " thread `%s`" % name
                 f.refuse(task.node, "supply.spawn-grants",
                          "%s%s is spawned with %d capabilities, and one spawn delegates at most %d, so "
-                         "KICKOS_MAX_SPAWN_GRANTS would have to grow" % (task.label(), thread, caps, bound))
+                         "KICKOS_MAX_SPAWN_GRANTS would have to grow%s"
+                         % (task.label(), thread, caps, bound, watched_lines_prose(task)))
         staged = staged_for(task)
         if bound is not None and staged > bound:
             f.refuse(task.node, "supply.spawn-grants",
@@ -732,6 +734,14 @@ def pool_blocks(tasks, shared, manifest):
     """The bytes of each block a translating boot is sure to take from the frame pool beside the DMA blocks:
     root's stack, the init's reservations and the default stacks."""
     return [size for what, size, figure in arena_blocks(tasks, shared, manifest)[1:] if size]
+
+
+def watched_lines_prose(task):
+    """What a refusal adds for a task a watch gave several lines, which its `lines` could name fewer of."""
+    given = [line for line in task.lines if line.watch is not None]
+    if len(given) < 2:
+        return ""
+    return "; a watched device gives it every line, %d here: name the ones it takes in its `lines`" % len(given)
 
 
 def check_hosted_blocks(f, task, tasks, translating):
@@ -973,7 +983,7 @@ def check_scheduling(f, top, tasks, stdout, manifest):
                      "%s runs drivers as its threads on a build of %d kernel cores, so it declares the one "
                      "`core` they and its entry run on" % (task.label(), kernel))
         if task.lines and task.core is None and kernel is not None and kernel > 1:
-            f.refuse(task.nodes["lines"], "scheduling.line-core",
+            f.refuse(task.lines[0].node, "scheduling.line-core",
                      "%s takes a line on a build of %d kernel cores, so it declares the one `core` its "
                      "line is claimed and waited on" % (task.label(), kernel))
     console = None

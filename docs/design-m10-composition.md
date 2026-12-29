@@ -341,7 +341,8 @@ driver the package ships); on a `program` task `args`, the strings its `main` ta
 priority the task's threads may take, at least its `priority` and within the kernel build's range,
 a packaged driver's being derived instead; optionally `core`; `devices`, a list of
 device paths, each a register window or a port range, so one task can hold a DMA engine beside
-its peripheral; `lines`, a mapping from the names the task looks up to line paths; `serves`, an
+its peripheral; `lines`, a mapping from the names the task looks up to line paths, which a task that watches its
+device needs only to choose among that device's lines (*What a task watches*, below); `serves`, an
 endpoint path of the composition's choice or a crossing `/amp/<port>` the partition names this node's; `uses`, endpoint paths
 or crossings, a use of a bus service written `{ path: <path>, chip_selects: [<name>...] }` with the
 chip selects it reaches, each named as the board file names it, or `none` for a device nothing selects, and a use that holds rights over the service written
@@ -456,8 +457,41 @@ call, whatever the entry is:
   that does not. A program that serves a path tells its watchers with `kos_notify` on
   `kos_grant_watcher(0, &badge)`, `kos_grant_watcher(1, &badge)`, up to `KOS_CAP_NONE`. `badge` is the one
   that watcher's requests carry, so the program tells each only what its rights let it know;
-- the `/dev` path of a device the task drives itself: the bit is raised by the lines of that device the
-  task names in `lines`. Two paths over the same lines are refused, a line raising one bit.
+- a device the task drives itself, one its `devices` name, by its `/dev` or its `/raw` path: the task is given
+  every interrupt line the chip file states for that device, and each of them raises the bit.
+
+```yaml
+- name: gps
+  program: gps
+  devices: [/raw/sci5]
+  watches: [/raw/sci5]
+```
+
+On the RX72M this task gets the three lines of SCI5 on bit 0 and names none. A line given this way is looked up
+under its path, `kos_grant_irq("/raw/sci5/rxi")`, though a task that waits on the bit does not need it. A program
+that polls its device does not watch it, and gets no line.
+
+`lines` is for a task that must choose. Where it names lines of the watched device, the task gets those and no
+others. The XMC4800 needs it: the two channels of a USIC share six lines, and a watched channel gives all six.
+Two tasks that hold a channel each name the ones they take:
+
+```yaml
+- name: gps
+  program: gps
+  devices: [/raw/usic1/ch0]
+  lines: { irq: /raw/usic1/sr0 }
+  watches: [/raw/usic1/ch0]
+```
+
+Each line given is a capability of the task and counts in its `irq_bindings` budget, which grows to hold them
+where the task states none. One start passes at most `KICKOS_MAX_SPAWN_GRANTS` capabilities: the notification,
+what the task serves and uses, each task that watches it, and its lines. A build allows 9 unless its board says
+otherwise, so six lines leave little room, and a task that uses one of them names it.
+
+The tool refuses a watched device whose chip file states no line, since nothing would raise the bit. It refuses one
+with a line another task takes, or a line the kernel takes: `lines` then names the others. It refuses two watched
+paths over the same lines, as the two channels of a USIC in one task are, a line raising one bit: the task watches
+one of them, and the bit speaks for both.
 
 A bit says where to look and not what happened: two events before one wait are one raise.
 `kos_task_status(i, &status)` reads the deaths of the i-th entry's task, so a change of `deaths` tells
@@ -547,8 +581,8 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   backward and no dependency graph is solved; an `ends` naming no task; a use of a driver listed
   under another task's `drivers`. `order.undeclared`, `order.forward`, `order.hosted`. A `uses` or
   `watches` naming a task started on request, which the init never starts; a watched path whose driver
-  signals no watcher; a watched path the task does not use; a watched device the task drives itself and
-  holds no line of, or whose lines another watched one has. `form.inapplicable`.
+  signals no watcher; a watched path the task does not use; a watched device the task drives itself that
+  has no line, or whose lines another watched one has. `form.inapplicable`.
 - **Restart**: `restart` on the task `ends` names, whose one exit ends the system, and on a
   packaged driver of a kernel build without fault isolation, the manifest's `protection` stating
   which, where a failing driver thread's trap ends the system. `restart.ends`,
@@ -837,7 +871,7 @@ spawn delegates, which the entry passes it.
   is its first port. Privileged ports remain outside the task's direct I/O grant and use
   `kos_port_reg_write`, subject to possession, register allowlist and value mask.
 - `kos_grant_irq` returns `kos_line_t`, including its capability and index within the
-  device. `kos_task_status(i, &status)` reports the i-th watched task's name, or that of the task serving
+  device. It takes the name a line has in `lines`, or the path of one a watched device gave. `kos_task_status(i, &status)` reports the i-th watched task's name, or that of the task serving
   the i-th watched path, its
   liveness, deaths, restarts left and dependency-down state. On a chip that holds one task no
   task watches, so it answers `-KOS_EINVAL` for every `i`.

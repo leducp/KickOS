@@ -90,7 +90,10 @@ class Line:
         self.trigger = "edge"
         self.path = path
         self.node = node
+        # What the task looks it up by: its name in `lines`, or its path where a watch gave it.
         self.name = None
+        # The watched path that gave the task every line of its device, None for a line it names in `lines`.
+        self.watch = None
         # The pin whose edges or levels raise it, None for a line of a device.
         self.pin = None
 
@@ -346,7 +349,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     named = {name: task for name, task in name_tasks(f, tasks).items() if task.hosted is None}
     served = serve_endpoints(f, tasks)
     stdout = check_order(f, top, tasks, named, served, shared, manifest)
-    check_watched_paths(f, tasks, served, board)
+    check_watched_paths(f, tasks, served, chip, cluster, board, console_device(board, manifest))
     check_restart(f, top, named)
     if chip is not None:
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
@@ -864,7 +867,9 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
     if "watches" in values:
         items = f.sequence(values["watches"], "%s watches" % what)
         for node in items or ():
-            if isinstance(node, ScalarNode) and node.value.startswith("/"):
+            if isinstance(node, ScalarNode) and node.value.startswith("/raw/"):
+                name = f.path(node, "%s watched path" % what)
+            elif isinstance(node, ScalarNode) and node.value.startswith("/"):
                 name = endpoint_path(f, node, "%s watched path" % what)
             else:
                 name = f.name(node, "%s watches" % what, IDENTIFIER)
@@ -1279,9 +1284,14 @@ def resolve_line(f, chip, cluster, task, node, what, console=None):
     if path is None or chip is None:
         return None
     path = console_line_path(chip, path, console)
-    parts = path.split("/")
-    if parts[1] == "pin":
+    if path.split("/")[1] == "pin":
         return resolve_pin_line(f, chip, cluster, task, node, what, path)
+    return device_line(f, chip, cluster, task, node, what, path)
+
+
+def device_line(f, chip, cluster, task, node, what, path):
+    """The Line of a device's line `path`, or None once refused at `node`."""
+    parts = path.split("/")
     device = chip_device(chip, parts, (4, 5))
     source = None
     if device is not None and reaches(device, cluster):
@@ -1449,9 +1459,9 @@ def name_tasks(f, tasks):
     return named
 
 
-def check_watched_paths(f, tasks, served, board):
-    """Each path a task watches: the board device it drives itself, whose lines it holds raise the bit, or
-    the endpoint of a server that signals its watchers."""
+def check_watched_paths(f, tasks, served, chip, cluster, board, console):
+    """Each path a task watches: a device it drives itself, whose lines raise the bit, or the endpoint of a
+    server that signals its watchers."""
     rows = {}
     if board is not None:
         rows = {row.name: row.path for row in board.devices}
@@ -1460,25 +1470,27 @@ def check_watched_paths(f, tasks, served, board):
             if not path.startswith("/"):
                 continue
             raw = rows.get(path)
-            if raw is not None and any(grant.path == raw for grant in task.grants):
+            if path.startswith("/raw/"):
+                raw = console_path(chip, path, console)
+            held = [grant for grant in task.grants if grant.path == raw]
+            if held:
                 task.watched[path] = task
-                lines = lines_of(task, raw)
-                shared = [other for other, held in task.watched_lines.items()
-                          if any(line is mine for line in held for mine in lines)]
-                task.watched_lines[path] = lines
-                if shared:
-                    f.refuse(node, "form.inapplicable",
-                             "%s watches `%s` and `%s`, whose lines are the same ones, and a line raises one bit: "
-                             "watch one of them" % (task.label(), shared[0], path))
-                if not lines:
-                    f.refuse(node, "form.inapplicable",
-                             "%s watches `%s`, which it drives itself, and its `lines` name none of `%s`, so nothing "
-                             "would raise the bit" % (task.label(), path, raw))
+                watch_device(f, task, path, node, held[0], chip, cluster, board, tasks)
+                continue
+            if path.startswith("/raw/"):
+                # A device it holds and the tool refused is refused on its own.
+                if chip is not None and not task.unresolved:
+                    f.refuse(node, "order.undeclared",
+                             "%s watches `%s`, which its `devices` do not name: a task watches the lines of a device "
+                             "it drives itself" % (task.label(), path))
                 continue
             server = served.get(path)
             if server is None or amp_port(path) is not None:
+                own = ""
+                if raw is not None:
+                    own = ", and its `devices` do not name `%s`, which that is" % raw
                 f.refuse(node, "order.undeclared",
-                         "%s watches `%s`, which no task of this composition serves" % (task.label(), path))
+                         "%s watches `%s`, which no task of this composition serves%s" % (task.label(), path, own))
                 continue
             task.watched[path] = server
             if server is task:
@@ -1512,13 +1524,51 @@ def check_watched_drivers(f, tasks):
                      "under its task's name" % (task.label(), path, server.driver))
 
 
-def lines_of(task, raw):
-    """The lines of the device window `raw` that `task` holds: those under its path, or, for a channel
-    whose lines are its device's, every line of that device."""
-    under_it = [line for line in task.lines if line.path.startswith(raw + "/")]
-    if under_it:
-        return under_it
-    return [line for line in task.lines if line.path.split("/")[2] == raw.split("/")[2]]
+def watch_device(f, task, path, node, grant, chip, cluster, board, tasks):
+    """The lines that raise the bit of watched device `grant`: those of it the task's `lines` name, else every
+    line the chip file states for it, which the watch gives the task."""
+    stem = "/raw/%s" % grant.device.name
+    if grant.device.count is not None:
+        stem = grant.path
+    lines = [line for line in task.lines if line.path.startswith(stem + "/")]
+    task.watched_lines[path] = lines
+    given = not lines
+    if given:
+        lines = every_line(f, task, path, node, grant, stem, chip, cluster, board, tasks)
+        task.watched_lines[path] = lines
+    for other, held in task.watched_lines.items():
+        if other != path and any(line.line == mine.line for line in held for mine in lines):
+            f.refuse(node, "form.inapplicable",
+                     "%s watches `%s` and `%s`, whose lines are the same ones, and a line raises one bit: "
+                     "watch one of them" % (task.label(), other, path))
+            return
+    if given:
+        task.lines.extend(lines)
+
+
+def every_line(f, task, path, node, grant, stem, chip, cluster, board, tasks):
+    """Every line of the device `grant` holds, given by the watch of `path`, or [] once refused."""
+    what = "%s watches `%s`" % (task.label(), path)
+    if not grant.device.sources:
+        f.refuse(node, "form.inapplicable",
+                 "%s, which it drives itself, and chip `%s` states no line for `%s`, so nothing would raise the bit"
+                 % (what, chip.name, grant.path))
+        return []
+    kernel = kernel_console_channel(chip, board, tasks)
+    if kernel is not None and kernel[0] == grant.device.name:
+        f.refuse(node, "ownership.kernel",
+                 "%s, which gives it every line of `%s`, and the kernel's console `%s` is raised on one of them: name "
+                 "the others it takes in its `lines`" % (what, stem, kernel[1]))
+        return []
+    lines = []
+    for name in grant.device.sources:
+        line = device_line(f, chip, cluster, task, node, "a line %s takes by its watch of `%s`" % (task.label(), path),
+                           "%s/%s" % (stem, name))
+        if line is not None:
+            line.name = line.path
+            line.watch = path
+            lines.append(line)
+    return lines
 
 
 def serve_endpoints(f, tasks):
@@ -1810,13 +1860,19 @@ def check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest):
                 break
 
     lines = [line for task in tasks for line in task.lines]
+    told = set()
     for i, later in enumerate(lines):
         for earlier in lines[:i]:
             if earlier.line == later.line:
-                f.refuse(later.node, "ownership.line",
-                         "`%s` of %s is interrupt line %d, which %s takes as `%s` on line %d"
-                         % (later.path, later.task.label(), later.line, earlier.task.label(), earlier.path,
-                            line_of(earlier.node)))
+                # A watch gives every line of its device, and one of them says it for all.
+                told_as = (id(later.node), id(earlier.task))
+                if told_as not in told:
+                    f.refuse(later.node, "ownership.line",
+                             "`%s` of %s is interrupt line %d, which %s takes as `%s` on line %d%s"
+                             % (later.path, later.task.label(), later.line, earlier.task.label(), earlier.path,
+                                line_of(earlier.node), choose_lines(earlier, later)))
+                if later.watch is not None:
+                    told.add(told_as)
                 break
 
     console = None
@@ -1851,6 +1907,15 @@ def check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest):
             holder = "it belongs to %s, which serves `stdout`" % stdout.label()
         f.refuse(grant.node, "ownership.console",
                  "%s holds `%s`, %s console device, and %s" % (grant.task.label(), grant.path, whose, holder))
+
+
+def choose_lines(*lines):
+    """What a refusal adds where a watch gave one of `lines` with the rest of its device's."""
+    for line in lines:
+        if line.watch is not None and len(line.device_lines) > 1:
+            return ("; %s watches `%s`, which gives it every line of that device: name the ones it takes in its `lines`"
+                    % (line.task.label(), line.watch))
+    return ""
 
 
 def check_pins(f, tasks, board, console):

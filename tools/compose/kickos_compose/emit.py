@@ -333,6 +333,8 @@ def build(admitted):
         table.pins.extend(pin_id(admitted.chip, pin) for pin in task.pins)
         entry.first_grant = len(table.grants)
         windows = []
+        bits_of = {id(line): bit + 1 for bit, (watched, node) in enumerate(task.watches)
+                   for line in task.watched_lines.get(watched, ())}
 
         # A packaged driver's descriptor places the capabilities its entry thread receives
         # (driver_caps, and its lines). Its windows are listed in table order.
@@ -372,6 +374,9 @@ def build(admitted):
                 made = grant("status", STATUS, STATUS)
                 made.flags.append("ro")
                 made.size = region_size(status_block(task, manifest), admitted.chip, admitted.cluster, manifest)
+                for line in task.lines:
+                    if line.watch is not None:
+                        line_grant(grant, line, bits_of)
             elif field == "devices":
                 for k, held in enumerate(task.grants):
                     name = held.path
@@ -394,18 +399,11 @@ def build(admitted):
             elif field == "lines":
                 # A packaged driver's lines in the order of its line roles, which its descriptor
                 # numbers its lines in.
-                lines = task.lines
+                lines = [line for line in task.lines if line.watch is None]
                 if task.driver is not None:
                     lines = sorted(task.lines, key=lambda held: task.catalogue.lines.index(held.name))
-                bits_of = {id(line): bit + 1 for bit, (watched, node) in enumerate(task.watches)
-                           for line in task.watched_lines.get(watched, ())}
                 for line in lines:
-                    made = grant("line", line.name, line.path)
-                    made.badge = bits_of.get(id(line), 0)
-                    made.line_index = line.index
-                    made.line = line.line
-                    if line.trigger == "level":
-                        made.flags.append("level")
+                    made = line_grant(grant, line, bits_of)
                     if task.driver is not None:
                         k = task.catalogue.lines.index(line.name)
                         made.cap_slot = entry_place(task, "line:%d" % k)
@@ -452,6 +450,17 @@ def build(admitted):
             offset = admitted.offsets[path]
         table.regions.append(RegionEntry(pool.add(path), size, region.cache == "uncached", offset))
     return table
+
+
+def line_grant(grant, line, bits_of):
+    """The grant of `line`, its badge the bit it raises, plus one, where its holder watches its device."""
+    made = grant("line", line.name, line.path)
+    made.badge = bits_of.get(id(line), 0)
+    made.line_index = line.index
+    made.line = line.line
+    if line.trigger == "level":
+        made.flags.append("level")
+    return made
 
 
 def hosted_authority(task):

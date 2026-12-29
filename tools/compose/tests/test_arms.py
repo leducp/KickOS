@@ -680,7 +680,7 @@ SECOND_SINK = ("    start: on_request\n", "    start: on_request\n\n  - name: si
 ARM64_PROGRAM_CONSOLE = [
     ("stdout: kernel", "stdout: /svc/console"),
     ("\ntasks:\n", "\ntasks:\n  - name: console\n    program: uart\n    stack: 4096\n    priority: 12\n    ceiling: 12\n"
-     "    core: 1\n    devices: [/raw/console]\n    lines: { irq: /raw/console/global }\n    watches: [/dev/uart0]\n"
+     "    core: 1\n    devices: [/raw/console]\n    watches: [/dev/uart0]\n"
      "    serves: /svc/console\n    restart: { max: 1 }\n")]
 # The arm64 golden's `sensor` driving the board's second UART, and watching it.
 ARM64_OWN_UART = ("    devices: [/raw/rtc]\n", "    devices: [/raw/rtc, /raw/uart1]\n    watches: [/dev/uart1]\n")
@@ -829,7 +829,8 @@ COMPOSITION_ARMS = [
     # What a server tells is for its clients.
     ("form.inapplicable", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/svc/sensor]")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/svc/sensors]")], False),
-    ("name.reserved", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/raw/rtc]")], False),
+    ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/raw/rtc]")], False),
+    ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/dev/uart1]")], False),
     ("order.forward", "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/svc/sensor]\n")],
      False),
     ("order.forward", "qemu-arm64.yaml",
@@ -837,7 +838,13 @@ COMPOSITION_ARMS = [
       ("    core: 2\n", "    core: 2\n    serves: /svc/app\n")], False),
     ("order.hosted", "xmc4800-relax.yaml", XMC_HOSTED + [("    watches: [sensor]\n", "    watches: [/dev/spi0]\n")], False),
     ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("watches: [/svc/spare]\n    uses: [/svc/spare]")], True),
-    ("form.inapplicable", "qemu-arm64.yaml", [ARM64_OWN_UART], False),
+    # A device it drives itself gives it its lines, named by its /dev or its /raw path, or as its `lines` choose.
+    (None, "qemu-arm64.yaml", [ARM64_OWN_UART], False),
+    (None, "qemu-arm64.yaml", [ARM64_OWN_UART, ("watches: [/dev/uart1]", "watches: [/raw/uart1, /raw/rtc]")], False),
+    ("form.inapplicable", "qemu-arm64.yaml", [ARM64_OWN_UART, ("watches: [/dev/uart1]", "watches: [/dev/uart1, /raw/uart1]")],
+     False),
+    ("form.inapplicable", "qemu-x86_64.yaml",
+     [("    devices: [/raw/cmos_rtc]", "    watches: [/raw/cmos_rtc]\n    devices: [/raw/cmos_rtc]")], False),
     (None, "qemu-arm64.yaml",
      [ARM64_OWN_UART, ("    watches: [/dev/uart1]\n", "    watches: [/dev/uart1]\n    lines: { irq: /raw/uart1/global }\n")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /shm/histories: ro }")], False),
@@ -1207,6 +1214,8 @@ ADMISSION_ARMS = [
     # has a rate to set.
     (None, "xmc4800-relax.yaml", XMC_UART_BESIDE, [XMC_UART_CONFIG], False),
     ("scheduling.console-driver", "xmc4800-relax.yaml", XMC_UART_BESIDE, [], True),
+    ("scheduling.line-core", "qemu-arm64.yaml",
+     [("    watches: [sensor]\n", "    devices: [/raw/uart1]\n    watches: [sensor, /dev/uart1]\n")], [], False),
     ("supply.hosted-block", "qemu-arm64.yaml", [ARM64_HOSTED, ARM64_CEILING, ARM64_HOSTED_CORE],
      [PLAIN_DRIVER, PLAIN_BLOCK], False),
     ("encoding.window", "xmc4800-relax.yaml", [], [("  smallest_window: 32\n", "  smallest_window: 0x2000\n")], True),
@@ -2420,6 +2429,14 @@ def table_limits(counts, fields, strings, names):
 
 U0C1 = "    devices: [/raw/usic0/ch1]\n"
 
+# The app and `health` each holding and watching a channel of USIC1.
+XMC_BOTH_CHANNELS = [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic1/ch0]\n    watches: [/raw/usic1/ch0]\n"),
+                     ("    watches: [spi0, sensor]\n", "    devices: [/raw/usic1/ch1]\n    watches: [/raw/usic1/ch1]\n")]
+# The app holding and watching USIC0's channel 1, the SPI driver moved off it.
+XMC_BESIDE_KERNEL = [("    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n",
+                      "    devices: [/raw/usic1/ch0]\n    lines: { irq: /raw/usic1/sr0 }\n"),
+                     ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic0/ch1]\n    watches: [/raw/usic0/ch1]\n")]
+
 
 def imx_sai5_line(number):
     """The imx8mp chip file with every source a 16-bit count reaches and SAI5 raising `number`."""
@@ -2858,6 +2875,33 @@ SCENARIOS = [
     ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/lp_tee]")],
                                [("    devices: ", "ownership.kernel")])),
     ("ownership.kernel", on_rx([("[/raw/port]", "[/raw/port, /raw/mpc]")], [("    devices: ", "ownership.kernel")])),
+    # A watched channel gives its task every line of the module, which one task at a time takes.
+    ("ownership.line", on_xmc(XMC_BOTH_CHANNELS, [("    watches: [/raw/usic1/ch1]", "ownership.line")], [], None,
+                              names="name the ones it takes in its `lines`")),
+    (None, on_xmc(XMC_BOTH_CHANNELS + [("    watches: [/raw/usic1/ch0]\n", "    watches: [/raw/usic1/ch0]\n    lines: { irq: /raw/usic1/sr0 }\n"),
+                                       ("    watches: [/raw/usic1/ch1]\n", "    watches: [/raw/usic1/ch1]\n    lines: { irq: /raw/usic1/sr1 }\n")],
+                  [], [], None)),
+    ("form.inapplicable", on_xmc([XMC_APP_USIC1, ("    devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n",
+                                                  "    devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n"
+                                                  "    watches: [/raw/usic1/ch0, /raw/usic1/ch1]\n")],
+                                 [("    watches: [/raw/usic1/ch0, ", "form.inapplicable")], [], None, names="watch one of them")),
+    # The kernel's console, on USIC0's channel 0, is raised on a line of the module.
+    ("ownership.kernel", on_xmc(XMC_KERNEL_CONSOLE + XMC_BESIDE_KERNEL, [("    watches: [/raw/usic0/ch1]", "ownership.kernel")], [],
+                                None, names="the kernel's console `/raw/usic0/ch0`")),
+    (None, on_xmc(XMC_KERNEL_CONSOLE + XMC_BESIDE_KERNEL
+                  + [("    watches: [/raw/usic0/ch1]\n", "    watches: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n")],
+                  [], [], None)),
+    (("supply.cap-width", "supply.spawn-grants"),
+     on_xmc([XMC_APP_USIC1, ("/raw/usic1/ch1]\n", "/raw/usic1/ch1]\n    watches: [/raw/usic1/ch0]\n")],
+            [("  - name: app", "supply.cap-width"),
+             ("  - name: app", "supply.spawn-grants")], [], XMC_MANIFEST,
+            names="a watched device gives it every line, 6 here: name the ones it takes in its `lines`")),
+    ("ownership.kernel", on_arm64([ARM64_OWN_UART], [("    watches: [/dev/uart1]", "ownership.kernel")],
+                                  [("lines: { global: { number: 40, ", "lines: { global: { number: 30, ")])),
+    # Two devices that raise one line.
+    (None, on_imx([("    lines: { irq: /raw/sai5/shared }\n", "    watches: [/raw/sai6]\n")], [])),
+    ("form.inapplicable", on_imx([("    lines: { irq: /raw/sai5/shared }\n", "    watches: [/raw/sai5, /raw/sai6]\n")],
+                                 [("    watches: ", "form.inapplicable")])),
     ("ownership.line", on_imx([("    lines: { irq: /raw/sai5/shared }\n",
                                 "    lines: { irq: /raw/sai5/shared }\n  - name: echo\n    program: echo_main\n"
                                 "    stack: 4096\n    priority: 8\n    ceiling: 8\n    lines: { irq: /raw/sai6/shared }\n")],

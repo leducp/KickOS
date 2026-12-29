@@ -3,6 +3,7 @@
 //
 // The lookups of <kickos/sys.h> over the emitted table.
 
+#include <kickos/driver/held_line.h>
 #include <kickos/driver/served.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -55,6 +56,27 @@ namespace
             i++;
         }
         return false;
+    }
+
+    // Whether line `path` is one of `device`, which is what holds the line or a channel of it.
+    bool line_of(char const* path, char const* device)
+    {
+        size_t holder = 0;
+        for (size_t i = 0; path[i] != '\0'; i++)
+        {
+            if (path[i] == '/')
+            {
+                holder = i;
+            }
+        }
+        for (size_t i = 0; i < holder; i++)
+        {
+            if (path[i] != device[i])
+            {
+                return false;
+            }
+        }
+        return device[holder] == '\0' or device[holder] == '/';
     }
 
     // The first grant of the caller's declaration named `name` whose kind is `kind` or `also`.
@@ -160,6 +182,30 @@ int32_t served_endpoint(char const* path)
 kos_cap_t hold_endpoint(char const* path)
 {
     return cap_of(path, KOS_GRANT_HOLD_USE, KOS_GRANT_HOLD_USE);
+}
+
+uint16_t held_line(char const* device)
+{
+    kos_self_t const* const self = kos_self();
+    if (self == nullptr or device == nullptr)
+    {
+        return 0u;
+    }
+    Table const t = table();
+    uint16_t first = KOS_TABLE_NONE;
+    for (uint16_t i = 0; i < self->grant_count; i++)
+    {
+        kos_table_grant const& grant = t.grant[self->first_grant + i];
+        if (grant.kind == KOS_GRANT_LINE and grant.line_index < first and line_of(&t.strings[grant.path], device))
+        {
+            first = grant.line_index;
+        }
+    }
+    if (first == KOS_TABLE_NONE)
+    {
+        return 0u;
+    }
+    return first;
 }
 
 }

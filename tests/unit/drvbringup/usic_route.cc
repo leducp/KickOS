@@ -3,13 +3,15 @@
 //
 // The XMC4800 USIC engines route their events onto the service request their config's line index
 // names: the SSC engine (system/driver/xmc4800/xmcssc/spi_usic.cc) its receive events, the UART
-// backend (system/driver/xmc4800/uart_usic.cc) its transmit-buffer event. Each opens a host buffer
+// backend (system/driver/xmc4800/uart_usic.cc) its transmit-buffer event, onto the first one its task
+// holds where the config names none. Each opens a host buffer
 // as its window, prefilled with a sentinel, over window_fake.h and the fakes below, which hand the
 // buffer out at one place and take that place in every peripheral call. The SSC engine's open is
 // refused with the handle closed, whichever step refuses it. The UART backend's regs
 // rules ride the same buffer: a refused open leaves regs 0, a close zeroes it, and a close the
 // platform denies keeps it.
 
+#include <kickos/driver/held_line.h>
 #include <kickos/driver/spi.h>
 #include <kickos/driver/uart.h>
 #include <kickos/io/mmio.h>
@@ -80,6 +82,16 @@ namespace
     RegWrite g_reg_write = RegWrite::STORED;
     // Writes stored before g_reg_write applies.
     uint32_t g_stored_first = 0;
+
+    // The first line the task holds, and the device it was asked for.
+    uint16_t g_first_held = 0;
+    char const* g_held_of = nullptr;
+}
+
+uint16_t kickos::driver::held_line(char const* device)
+{
+    g_held_of = device;
+    return g_first_held;
 }
 
 uint32_t mmio_read(uintptr_t addr, uint32_t width)
@@ -217,7 +229,7 @@ namespace
 
     struct kos_uart_stats g_stats;
 
-    int32_t uart_open_on(uint16_t index)
+    int32_t uart_open_on(uint16_t index, char const* device = nullptr)
     {
         prefill();
         g_window[ru::off::FDR / 4u] = ru::FDR_DM_FRACTIONAL | 0x100u;
@@ -230,7 +242,7 @@ namespace
         cfg.stop_bits = 1u;
         cfg.line_index = index;
         struct kos_uart dev = {};
-        return engine::open_window(&dev, PLACE, nullptr, &cfg);
+        return engine::open_window(&dev, PLACE, device, &cfg);
     }
 }
 
@@ -259,6 +271,26 @@ TEST(UsicRoute, the_uart_s_transmit_event_goes_to_the_service_request_the_line_i
         EXPECT_EQ(word(ru::off::INPR),
                   (SENTINEL & ~ru::INPR_TBINP_MASK) | (static_cast<uint32_t>(index) << ru::INPR_TBINP_SHIFT))
             << index;
+    }
+}
+
+TEST(UsicRoute, the_uart_s_transmit_event_goes_to_the_first_line_the_task_holds_where_none_is_named)
+{
+    struct Named
+    {
+        char const* device; // as the open names it
+        char const* asked;  // the raw device whose lines it takes
+    };
+    for (Named const& named : {Named{"/dev/uart4", "/raw/sci12"}, Named{"/raw/usic1/ch0", "/raw/usic1/ch0"}})
+    {
+        g_first_held = 4u;
+        g_held_of = nullptr;
+        EXPECT_GT(uart_open_on(0u, named.device), 0);
+        EXPECT_STREQ(g_held_of, named.asked);
+        EXPECT_EQ(word(ru::off::INPR), (SENTINEL & ~ru::INPR_TBINP_MASK) | (4u << ru::INPR_TBINP_SHIFT));
+        EXPECT_GT(uart_open_on(2u, named.device), 0);
+        EXPECT_EQ(word(ru::off::INPR), (SENTINEL & ~ru::INPR_TBINP_MASK) | (2u << ru::INPR_TBINP_SHIFT));
+        g_first_held = 0u;
     }
 }
 

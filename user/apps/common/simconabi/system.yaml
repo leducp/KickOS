@@ -13,7 +13,6 @@ tasks:
     program: uart
     args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
-    lines: { tx: /raw/console/tx }
     watches: [/dev/uart0]
     serves: /svc/console
     priority: 12

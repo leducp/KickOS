@@ -15,7 +15,6 @@ tasks:
     priority: 12
     ceiling: 12
     devices: [/raw/uart1]
-    lines: { irq: /raw/uart1/irq }
     watches: [/dev/uart1]
     serves: /svc/loop
 

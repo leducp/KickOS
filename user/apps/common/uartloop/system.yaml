@@ -12,7 +12,6 @@ tasks:
     program: uart
     args: [/dev/uart1, /svc/loop]
     devices: [/raw/uart1]
-    lines: { irq: /raw/uart1/irq }
     watches: [/dev/uart1]
     serves: /svc/loop
     priority: 12

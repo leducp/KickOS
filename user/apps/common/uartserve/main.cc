@@ -62,7 +62,12 @@ int main(int, char**)
     cfg.stop_bits = 1u;
     struct kos_uart uart = {};
 
-    int32_t rc = reach(&uart, &cfg);
+    int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    verdict("bind", rc == 0, rc);
+#if UARTSERVE_OWN
+    (void)kos_notify_wait(UART_EVENT, KOS_POLL, nullptr); // arms the line, ahead of the open
+#endif
+    rc = reach(&uart, &cfg);
     verdict("open", rc >= static_cast<int32_t>(BAUD - BAUD_OFF_BY) and rc <= static_cast<int32_t>(BAUD + BAUD_OFF_BY), rc);
     if (rc <= 0)
     {
@@ -83,9 +88,6 @@ int main(int, char**)
 #endif
     rc = kos_uart_flush(&uart);
     verdict("flush", rc == 0, rc);
-
-    rc = kos_notify_bind(kos_grant_notify("/init/events"));
-    verdict("bind", rc == 0, rc);
     kos::print("[uartserve] rx ready\n");
     uint8_t got[WANT] = {};
     uint32_t n = 0u;

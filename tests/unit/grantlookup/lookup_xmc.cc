@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The lookups against xmc4800-relax.yaml as written: two packaged drivers, whose grants record
+// The lookups against xmc4800-relax.yaml with health taking two lines of USIC1: two packaged drivers, whose grants record
 // no slot and whose window sits at place 0, a sensor that uses /dev/spi0 at slots 0 and 1, the second its
 // hold endpoint, before serving /svc/sensor at slot 2, and health watching spi0 then sensor through a 32-byte status block of
 // its own.
@@ -81,6 +81,20 @@ namespace
         }
         EXPECT_EQ(seam::grant_irq(seam::task("console"), "irq").cap, CAP0 + 1u);
         EXPECT_TRUE(seam::asked.empty());
+    }
+
+    TEST_F(Lookup, the_first_line_held_of_a_device_is_the_lowest_whatever_order_names_it)
+    {
+        kos_self_t const* const health = seam::task("health");
+        EXPECT_EQ(seam::held_line(health, "/raw/usic1/ch0"), 2u) << "a channel's lines are its module's";
+        EXPECT_EQ(seam::held_line(health, "/raw/usic1"), 2u);
+        EXPECT_EQ(seam::held_line(seam::task("spi0"), "/raw/usic0/ch1"), 1u);
+        for (char const* other : {"/raw/usic0/ch0", "/raw/usic", "/raw/usic11/ch0", "/raw", ""})
+        {
+            EXPECT_EQ(seam::held_line(health, other), 0u) << other;
+        }
+        EXPECT_EQ(seam::held_line(health, nullptr), 0u);
+        EXPECT_EQ(seam::held_line(nullptr, "/raw/usic1/ch0"), 0u);
     }
 
     TEST_F(Lookup, a_packaged_drivers_window_answers_at_place_0)

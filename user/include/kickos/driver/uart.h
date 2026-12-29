@@ -73,8 +73,8 @@ extern "C"
         uint8_t parity; // enum kos_uart_parity
         uint8_t stop_bits;
         uint8_t rsv; // reserved zero
-        // Which of its device's lines the engine routes its events onto, for an engine that can.
-        // Not used on a served UART.
+        // Which of its device's lines the engine routes its events onto, for an engine that can (the
+        // XMC4800's). 0: the first of them the task holds. Not used on a served UART.
         uint16_t line_index;
     };
 
@@ -104,6 +104,12 @@ extern "C"
     // The board device of that name gives the raw device, and the caller's grant of that device the window
     // (kos_grant_mmio). NOTHING ELSE IS TRIED: a UART of that name another task serves is
     // kos_uart_connect's.
+    //
+    // OPEN THE INTERRUPT FIRST, THEN THE UART. A line the composition gives the task is claimed and not yet
+    // armed: the first wait arms it, and drops what an edge line raised before. So a program that waits
+    // for its UART binds its notification, waits once with KOS_POLL, which returns at once, and then calls
+    // kos_uart_open, which enables the UART. From there the kernel keeps every interrupt until a wait takes
+    // it. In the other order a byte that came between the two raises an interrupt the first wait drops.
     //
     // Returns THE BAUD THE CHANNEL IS ACTUALLY RUNNING AT as a STRICTLY POSITIVE value, or a
     // negative kos_errno. 0 IS NEITHER: a divisor whose achieved rate truncates to zero is

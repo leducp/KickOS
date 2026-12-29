@@ -153,9 +153,7 @@ FIXTURES = {
     "chain": (CHAIN, MANIFESTS["qemu-x86_64.yaml"]),
     # The sensor watching the UART it drives, and health watching the sensor's endpoint.
     "watched_paths": (mutate(golden("qemu-arm64.yaml"),
-                             [ARM64_OWN_UART, ("    watches: [/dev/uart1]\n",
-                                               "    watches: [/dev/uart1]\n    lines: { irq: /raw/uart1/global }\n"),
-                              ("    watches: [sensor]\n",
+                             [ARM64_OWN_UART, ("    watches: [sensor]\n",
                                "    watches: [sensor, /svc/sensor]\n    uses: [/svc/sensor]\n")])[0],
                       MANIFESTS["qemu-arm64.yaml"]),
     # A program holding and serving the console, restarted once.

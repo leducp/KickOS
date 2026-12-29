@@ -214,10 +214,10 @@ application writer.
 
 Root runs the **init**, which reads the system's **composition**: a YAML file
 listing the tasks, and for each its priority, its authority bits (`authority:`),
-the device windows and interrupt lines it holds (`devices:`, `lines:`), the
-endpoint it serves (`serves:`) and the endpoints it calls (`uses:`). The build
-turns the file into a table, after checking it against what the chip can
-enforce. The init creates the endpoints, keeps only the rights it needs on its
+the device windows it holds (`devices:`), those whose interrupts it waits for
+(`watches:`), the endpoint it serves (`serves:`) and the endpoints it calls
+(`uses:`). The build turns the file into a table, after checking it against what
+the chip can enforce. The init creates the endpoints, keeps only the rights it needs on its
 own copies, and spawns each task's first thread with exactly the grants its
 entry lists. A task finds a granted endpoint by the name the composition gave it
 (`kos_grant_endpoint`), not by a number.

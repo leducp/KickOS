@@ -17,7 +17,6 @@ tasks:
     ceiling: 12
     core: 0
     devices: [/raw/console]
-    lines: { irq: /raw/console/global }
     watches: [/dev/uart0]
     serves: /svc/console
 

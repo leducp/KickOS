@@ -14,5 +14,4 @@ tasks:
     ceiling: 2
     core: 0
     devices: [/raw/uart1]
-    lines: { irq: /raw/uart1/global }
     watches: [/dev/uart1]

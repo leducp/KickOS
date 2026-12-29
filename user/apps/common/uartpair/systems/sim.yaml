@@ -13,5 +13,4 @@ tasks:
     priority: 5
     ceiling: 5
     devices: [/raw/uart1, /raw/uart2]
-    lines: { first: /raw/uart1/irq, second: /raw/uart2/irq }
     watches: [/dev/uart1, /dev/uart2]

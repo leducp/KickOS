@@ -952,7 +952,6 @@ tasks:
     program: uart
     args: [/dev/uart1, /svc/gps]
     devices: [/raw/uart1]
-    lines: { irq: /raw/uart1/global }
     watches: [/dev/uart1]
     serves: /svc/gps
     priority: 12
@@ -966,8 +965,8 @@ tasks:
     watches: [/svc/gps]
 ```
 
-- `lines` takes every line of the UART its chip file has for `irq`, `rxi`, `txi` or `eri`, under any name, and
-  `watches` names the UART first, so that one bit of the task's notification is its interrupt.
+- `watches` names the UART first. That gives the task every interrupt line the chip file states for it, on one
+  bit of its notification, and the program waits for that bit.
 - `budgets: { threads: 1 }` is not required. It is all the program uses, and leaving it out sets kernel memory
   aside for the build's default number of threads. `stack` may be stated too: the program's
   own calls take under 1 KiB of it.
@@ -1019,8 +1018,24 @@ A program that opens a UART names the class, `kickos_link_class_backends(<app> u
 `CMakeLists.txt`, before its `KickOS::kernel` line, and links the chip's engine.
 One that only connects names nothing and carries no engine.
 
-A task may drive several UARTs itself. It opens each by its name, names their lines in `lines` and the UARTs
-in `watches`, and one `kos_notify_wait` waits for all of them, each UART raising its own bit.
+A task that drives a UART itself opens its interrupt first, then the UART:
+
+```c
+kos_notify_bind(kos_grant_notify("/init/events"));
+kos_notify_wait(UART_EVENT, KOS_POLL, NULL);
+int32_t rate = kos_uart_open(&uart, "/dev/uart1", &cfg);
+```
+
+Nothing arms the line before the first wait, and that wait drops what an edge line raised earlier. Under
+`KOS_POLL` it returns at once. The open then enables the UART, and from there the kernel keeps every interrupt
+until a wait takes it. With the open first, an interrupt that came between the two would be dropped.
+
+The two channels of an XMC4800 USIC share six lines, so a task that drives one of them names the line it uses,
+`lines: { irq: /raw/usic1/sr0 }`. The open then sends the UART's interrupt to the first line of that USIC the task
+holds, unless `cfg.line_index` says which.
+
+A task may drive several UARTs itself. It names them in `devices` and in `watches`, opens each by its name, and one
+`kos_notify_wait` waits for all of them, each UART raising its own bit.
 
 The sim has three UARTs, fixed at 115200 baud, 8N1. `/dev/uart0` is the console and receives nothing.
 `/dev/uart1` and `/dev/uart2` receive every byte they send. All three write to the host's standard output.
@@ -1068,7 +1083,7 @@ while (st.alive)
 ```
 
 `st.alive` is false once the driver is dead with no restart left: no event comes any more. The loop is the
-same for a UART the task drives itself: it names the UART's lines in `lines`, and they raise the bit. A
+same for a UART the task drives itself, whose lines raise the bit. A
 console driver tells its watchers in the same way, the USB one included, so a shell waits for its keys.
 
 ### `KOS_UART_SET_MODE` and the write policy

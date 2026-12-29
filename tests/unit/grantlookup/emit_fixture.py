@@ -28,8 +28,9 @@ FIXTURES = {
                                   (SENSOR_MAPS, "    maps: { /shm/history: rw, /shm/log: rw }\n    restart")]),
     # A device window and a port range, ahead of the region.
     "x86": ("qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/hpet, /raw/cmos_rtc]")]),
-    # Packaged drivers, and a used endpoint ahead of the served one.
-    "xmc": ("xmc4800-relax.yaml", []),
+    # Packaged drivers, a used endpoint ahead of the served one, and two lines named from the last.
+    "xmc": ("xmc4800-relax.yaml", [("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n"
+                                    "    lines: { late: /raw/usic1/sr4, early: /raw/usic1/sr2 }\n")]),
 }
 
 

@@ -138,6 +138,7 @@ int main(int, char**)
 {
     int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
     verdict("bind", rc == 0, rc);
+    (void)kos_notify_wait(g_one.event | g_two.event, KOS_POLL, nullptr); // arms both lines, ahead of the opens
     rc = open(g_one);
     verdict("the first UART open", rc == 115200, rc);
     rc = open(g_two);

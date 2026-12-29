@@ -11,5 +11,4 @@ tasks:
     priority: 10
     ceiling: 10
     devices: [/raw/uart1]
-    lines: { irq: /raw/uart1/irq }
     watches: [/dev/uart1]

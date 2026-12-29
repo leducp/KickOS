@@ -14,7 +14,6 @@ tasks:
     program: uart
     args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
-    lines: { irq: /raw/console/global }
     watches: [/dev/uart0]
     core: 1
     serves: /svc/console
