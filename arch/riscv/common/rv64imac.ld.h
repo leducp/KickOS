@@ -224,6 +224,10 @@ SECTIONS
     {
         KEEP(*(.text.init))            /* _start: must be the image's lowest load address */
         KEEP(*(.text.privtrap))        /* the trap entry and the restore epilogue */
+        KICKOS_KERNEL_HOT_TEXT
+        /* Every system call runs it here. A Cortex-M has a shorter path for the short calls, and loses
+         * by it in the group. */
+        KICKOS_KERNEL_SECTIONS(.text.syscall_dispatch)
         *libkickos_kernel.a:*(.text .text.*)
         *KICKOS_LD_ARCH_LIB:*(.text .text.*)
         *KICKOS_LD_CHIP_LIB:*(.text .text.*)

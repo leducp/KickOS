@@ -33,6 +33,7 @@ namespace kickos::rv64::plic
     }
 
     // A context's enable words are written by its own hart alone, interrupts masked.
+    [[gnu::hot]]
     inline void gate(uintptr_t base, uint32_t context, uint32_t source, bool open)
     {
         uintptr_t const word = base + ENABLE + ENABLE_STRIDE * context + 4u * (source / 32u);

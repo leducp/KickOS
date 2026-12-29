@@ -422,6 +422,7 @@ namespace kickos
 #endif
 
 #if KICKOS_HAVE_ASPACE
+    [[gnu::hot]]
     bool thread_writable_found(Thread const* c, uintptr_t ptr, size_t len,
                                VirtualRange const* found)
     {
@@ -559,6 +560,7 @@ namespace kickos
 
         // Acquire each granule separately and hold both ends during the copy.
         // Failure leaves the already-copied prefix in place.
+        [[gnu::hot]]
         bool access_copy(UserOwner dspace, uintptr_t dst, UserOwner sspace, uintptr_t src,
                          size_t n)
         {
@@ -661,6 +663,7 @@ namespace kickos
 #endif
 
 #if KICKOS_HAVE_ASPACE
+    [[gnu::hot]]
     UserOwner user_space_of(Thread const* t)
     {
         return domain_space(thread_domain(t));
@@ -673,6 +676,7 @@ namespace kickos
 #endif
 
 #if KICKOS_HAVE_ASPACE or KICKOS_ARCH_ARENA_DCACHE
+    [[gnu::hot]]
     UserOwner ipc_buf_space(Thread const* t)
     {
         if (t == nullptr)
@@ -772,6 +776,7 @@ namespace kickos
         return static_cast<uint32_t*>(p);
     }
 
+    [[gnu::hot]]
     void kaccess_word_put(WordRef const& w)
     {
         alias_admitted(w.space);

@@ -15,6 +15,7 @@
 extern "C"
 {
 
+[[gnu::hot]]
 int kickos_rv64_clzdi2(uint64_t v)
 {
     int n = 0;

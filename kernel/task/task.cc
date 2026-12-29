@@ -502,6 +502,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     Domain* task_domain(Task const* t)
     {
         if (t == nullptr)

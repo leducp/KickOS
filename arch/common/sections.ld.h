@@ -430,8 +430,9 @@
 #endif
 
 /* The kernel functions marked [[gnu::hot]], side by side: spread over the kernel's text, they
- * evict one another from a small flash cache. Named ahead of `.text.*`, which also matches them:
- * a script without this line still places them, wherever their objects fall.
+ * evict one another from a small flash cache, or from an instruction cache of few ways. Named
+ * ahead of `.text.*`, which also matches them: a script without this line still places them,
+ * wherever their objects fall.
  */
 #define KICKOS_KERNEL_HOT_TEXT KICKOS_KERNEL_SECTIONS(.text.hot.*)
 

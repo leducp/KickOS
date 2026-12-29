@@ -134,6 +134,7 @@ void* memcpy(void* dst, void const* src, size_t n)
     return dst;
 }
 
+[[gnu::hot]]
 void* memset(void* dst, int c, size_t n)
 {
     unsigned char* d = static_cast<unsigned char*>(dst);

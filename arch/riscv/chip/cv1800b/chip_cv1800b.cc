@@ -208,6 +208,7 @@ void arch_init(void)
                             KICKOS_RV64_PHYS_ADDR_BITS, LEAF_TYPE_BITS);
 }
 
+[[gnu::hot]]
 uint64_t arch_clock_now(void)
 {
     uint64_t t = 0;
@@ -218,6 +219,7 @@ uint64_t arch_clock_now(void)
 // Dividing rather than multiplying keeps a UINT64_MAX deadline from overflowing. The high word is
 // parked first, so no pair of old and new halves is a deadline already past. Without the settle the
 // core still sees the interrupt the stores have just withdrawn.
+[[gnu::hot]]
 void arch_timer_arm(uint64_t deadline_ns)
 {
     uint64_t const ticks = deadline_ns / NS_PER_TICK;
@@ -227,6 +229,7 @@ void arch_timer_arm(uint64_t deadline_ns)
     device_settle();
 }
 
+[[gnu::hot]]
 void arch_timer_disarm(void)
 {
     r32(STIMECMPH) = STIMECMP_NEVER;
@@ -393,16 +396,19 @@ int arch_rv_hw_init(void)
     return 1;
 }
 
+[[gnu::hot]]
 void arch_rv_hw_mask(int line)
 {
     plic::line_mask(PLIC_BASE, PLIC_CONTEXT, KICKOS_IRQ_FREE_BASE, line);
 }
 
+[[gnu::hot]]
 void arch_rv_hw_unmask(int line)
 {
     plic::line_unmask(PLIC_BASE, PLIC_CONTEXT, KICKOS_IRQ_FREE_BASE, line);
 }
 
+[[gnu::hot]]
 int arch_rv_hw_take(void)
 {
     return plic::line_take(PLIC_BASE, PLIC_CONTEXT);

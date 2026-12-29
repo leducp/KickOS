@@ -65,6 +65,7 @@ namespace kickos
             }
 
             // Off its queue already: no reschedule here, the guard's completion makes it.
+            [[gnu::hot]]
             void wake(Thread* t)
             {
                 if (sched::wake_no_resched(t, held_))
@@ -974,6 +975,7 @@ namespace kickos
 
         // Whether a receiver of `e` is to take a held record. None while the driver is about to end:
         // it would end with the record unwritten, which the reclaim then writes.
+        [[gnu::hot]]
         bool held_waits(Endpoint const* e)
         {
             return e->console == EP_CONSOLE_SERVED and console_held_ready() != 0 and not task_console_ending();

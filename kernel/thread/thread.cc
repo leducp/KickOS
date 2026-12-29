@@ -67,6 +67,7 @@ namespace kickos
     }
 
 #if KICKOS_KERNEL_STACKS
+    [[gnu::hot]]
     void kstack_arm(int index)
     {
         uint32_t* const w = kstack_words(index);

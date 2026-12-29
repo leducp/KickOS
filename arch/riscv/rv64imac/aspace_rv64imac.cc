@@ -124,6 +124,7 @@ namespace
         return reinterpret_cast<uint64_t*>(space);
     }
 
+    [[gnu::hot]]
     uint64_t satp_of(uint64_t const* root)
     {
         return (SATP_MODE << SATP_MODE_SHIFT)
@@ -278,6 +279,7 @@ namespace
         return true;
     }
 
+    [[gnu::hot]]
     bool is_table(uint64_t desc)
     {
         return (desc & PTE_V) != 0 and (desc & PTE_RWX) == 0;
@@ -446,6 +448,7 @@ namespace
 extern "C"
 {
 
+[[gnu::hot]]
 size_t arch_aspace_granule(void)
 {
     return GRANULE;
@@ -577,6 +580,7 @@ enum arch_aspace_result arch_aspace_unmap(struct arch_aspace* space, uintptr_t v
     return rc;
 }
 
+[[gnu::hot]]
 void arch_aspace_activate(struct arch_aspace* space)
 {
     if (space == nullptr)
@@ -610,6 +614,7 @@ struct arch_aspace* arch_aspace_boot(void)
     return reinterpret_cast<struct arch_aspace*>(g_boot_root);
 }
 
+[[gnu::hot]]
 void* arch_aspace_acquire(struct arch_aspace* space, uintptr_t va,
                           enum arch_aspace_access access, bool* uncached,
                           arch_phys_addr_t* frame)
@@ -663,6 +668,7 @@ void* arch_aspace_acquire(struct arch_aspace* space, uintptr_t va,
     return reinterpret_cast<void*>(static_cast<uintptr_t>(out) + g_window_delta + off);
 }
 
+[[gnu::hot]]
 void arch_aspace_release(struct arch_aspace* space, uintptr_t va)
 {
     (void)space;
