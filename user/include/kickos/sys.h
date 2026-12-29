@@ -556,7 +556,8 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //   -KOS_ENOTSUP    IRQ: a disarm.
 //   -KOS_EBUSY      IRQ: the line already signals something.
 //   -KOS_EALREADY   INSTANCE: nothing is in the way of a create, and nothing is armed.
-//   -KOS_EBADF, -KOS_EACCES  no such notification capability, or it lacks KOS_CAP_SIGNAL.
+//   -KOS_EBADF, -KOS_EACCES  no such notification capability, or it lacks KOS_CAP_SIGNAL, or for
+//                   IRQ KOS_CAP_WAIT.
 //   -KOS_EPERM      IRQ: the notification carries a line claimed on another core.
 //   -KOS_EAGAIN     IRQ: a holding task's notification budget.
 //   -KOS_EOVERFLOW  the notification's reference count.
@@ -571,8 +572,10 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     `out_watch` may be NULL.
 //   KOS_WATCH_IRQ: `source` is a line capability with KOS_CAP_WAIT, the event
 //     KOS_IRQ_FIRED. The ISR raises the bit, one signaller among others on the object, so badge
-//     the capability first if the object carries more than one source. ONE-WAY and once per line;
-//     the binding holds a reference on the notification. `out_watch` may be NULL.
+//     the capability first if the object carries more than one source. `notify_cap` needs
+//     KOS_CAP_WAIT beside KOS_CAP_SIGNAL: a line wakes the object's waiter at its own rate and
+//     ties it to the line's core, so a holder of a signal copy may not attach one. ONE-WAY and
+//     once per line; the binding holds a reference on the notification. `out_watch` may be NULL.
 //   KOS_WATCH_INSTANCE: `source` is the number of a declared task (kos_instance_find)
 //     which the caller may create, the event KOS_INSTANCE_STARTABLE. Raised
 //     ONCE, when nothing of a past incarnation is in the way of a create any more: no member

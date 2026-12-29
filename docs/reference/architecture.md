@@ -1866,8 +1866,8 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   (use-after-close, `uint16_t`) plus global **object-gen** (use-after-destroy), the pool slot's
   32-bit generation, of which a handle carries the low 16 bits.
 - **Rights are four bits, each enforced at a real site (no dead field):** `CAP_WAIT` (endpoint
-  receive, notification bind, IRQ ack, discard and bind; a notification wait needs no capability,
-  the bind being its authority), `CAP_SIGNAL` (endpoint send, notification signal, IRQ raise),
+  receive, notification bind, a line's attach to a notification, IRQ ack, discard and bind; a
+  notification wait needs no capability, the bind being its authority), `CAP_SIGNAL` (endpoint send, notification signal, IRQ raise),
   `CAP_TRANSFER` (may be delegated), `CAP_HANDOUT` (endpoint only: a delegation or a console
   publish may seat WAIT from it although it holds none, and a badge mint needs it).
   Memory R/W/X is NOT a cap right --

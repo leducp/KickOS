@@ -283,7 +283,7 @@ by the bits it gets back.
 `kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, note, nullptr)`. In the kernel, `watch_irq`
 checks that the line capability carries `KOS_CAP_WAIT` and that the line raises no notification
 yet (a second watch is `-KOS_EBUSY`), resolves the notification capability, which must carry
-`KOS_CAP_SIGNAL`, and takes its badge bit (an unbadged capability means bit 0). `irq_watch_arm`
+`KOS_CAP_SIGNAL` and `KOS_CAP_WAIT`, and takes its badge bit (an unbadged capability means bit 0). `irq_watch_arm`
 then runs `bind_chain`: it takes a reference on the object so it cannot be freed while the
 binding points at it, stores the bit and a raw pointer to the object in the binding, and links
 the binding into the object's chain of **signallers**. The copy matters: in interrupt context the

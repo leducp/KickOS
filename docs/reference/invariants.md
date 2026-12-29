@@ -375,7 +375,7 @@
   - *applies:* IRQ dispatch, capability layer; kernel
   - *source:* kernel/include/kickos/cap.h (CapType); kernel/irq/irq.cc (irq_claim, irq_ref_drop); kernel/syscall/cap.cc (the CAP_IRQ arms); ipc-call-reply.md
 
-- **`notification-is-the-delivery-object`** -- A raise goes to a notification object, never to a thread. So pending bits survive the death of the bound thread, and a driver handover loses no event. A badged capability reaches its own bit and no other, and it cannot be badged again. The bind and each attached IRQ binding keep the notification alive, and count against the task's budget. No authority bit controls the use of a notification: `CAP_WAIT` binds, `CAP_SIGNAL` signals.
+- **`notification-is-the-delivery-object`** -- A raise goes to a notification object, never to a thread. So pending bits survive the death of the bound thread, and a driver handover loses no event. A badged capability reaches its own bit and no other, and it cannot be badged again. The bind and each attached IRQ binding keep the notification alive, and count against the task's budget. No authority bit controls the use of a notification: `CAP_WAIT` binds, `CAP_SIGNAL` signals, and attaching an interrupt line needs both.
   - *applies:* IRQ dispatch, IPC, capability layer; kernel
   - *source:* kernel/include/kickos/notify.h; kernel/notify/notify.cc; kernel/irq/irq.cc (irq_event_isr); kernel/notify/watch.cc; tests/unit/irqbindown; tests/unit/capbadge
 

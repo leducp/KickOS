@@ -8,7 +8,7 @@
 // calling kos_notify is another. An object with no line attached is a complete notification.
 //
 // Rights: CAP_WAIT to bind, unbind and wait; CAP_SIGNAL to signal and to be installed as a
-// signaller. Claiming a line still needs AUTH_IRQ.
+// signaller; both to attach a line. Claiming a line still needs AUTH_IRQ.
 
 #ifndef KICKOS_NOTIFY_H
 #define KICKOS_NOTIFY_H

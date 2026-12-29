@@ -37,12 +37,13 @@ namespace kickos
             uint8_t bit;
         };
 
-        // The notification every kind raises, with CAP_SIGNAL; the capability's badge is the bit.
-        int target_of(Thread* c, uint32_t notify_cap, Target* out)
+        // The notification a watch raises, `need` being CAP_SIGNAL and more where the source costs
+        // its waiter more than a bit; the capability's badge is the bit.
+        int target_of(Thread* c, uint32_t notify_cap, uint8_t need, Target* out)
         {
             int err = 0;
             Notification* const n = static_cast<Notification*>(
-                cap_resolve_e(c, notify_cap, CapType::CAP_NOTIFY, CAP_SIGNAL, &err));
+                cap_resolve_e(c, notify_cap, CapType::CAP_NOTIFY, need, &err));
             if (n == nullptr)
             {
                 return -err;
@@ -73,7 +74,7 @@ namespace kickos
             }
             // Resolved before the old watch goes, so a refused re-arm keeps it.
             Target to{};
-            int const rc = target_of(c, notify_cap, &to);
+            int const rc = target_of(c, notify_cap, CAP_SIGNAL, &to);
             if (rc != 0)
             {
                 return rc;
@@ -98,8 +99,10 @@ namespace kickos
             {
                 return -KOS_EBUSY;
             }
+            // CAP_WAIT too: the line's core binds the object's waiter, and its rate is not the
+            // waiter's to refuse.
             Target to{};
-            int const rc = target_of(c, notify_cap, &to);
+            int const rc = target_of(c, notify_cap, CAP_SIGNAL | CAP_WAIT, &to);
             if (rc != 0)
             {
                 return rc;
@@ -124,7 +127,7 @@ namespace kickos
                 return -KOS_EALREADY;
             }
             Target to{};
-            int const trc = target_of(c, notify_cap, &to);
+            int const trc = target_of(c, notify_cap, CAP_SIGNAL, &to);
             if (trc != 0)
             {
                 return trc;
