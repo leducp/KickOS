@@ -892,12 +892,20 @@ namespace selftest
         bool const gone = spaces_back(spaces0);
         uint32_t const held = mem_count(KOS_MEM_FRAMES_FREE);
         (void)hold.close(&run);
-        uint32_t const closed = mem_count(KOS_MEM_FRAMES_FREE);
+        // The grandchild's space goes before its capabilities, which another core may still be closing.
+        uint32_t const want = held + MINT_BYTES / ASPACE_GRANULE;
+        kos_monotonic_t const deadline = after_us(STALL_TOLERANT_US);
+        uint32_t closed = mem_count(KOS_MEM_FRAMES_FREE);
+        while (closed < want and kos_monotonic_now().ns < deadline.ns)
+        {
+            kos_sleep_for(kos_ns(SPACES_POLL_NS));
+            closed = mem_count(KOS_MEM_FRAMES_FREE);
+        }
         tap::diag("space capability: a map through it answered %d", static_cast<int>(alive));
         TAP_CHECK(heard_alive and alive == 0);
         TAP_CHECK(ended);
         TAP_CHECK(gone);
-        TAP_CHECK(held != MEM_UNREAD and closed == held + MINT_BYTES / ASPACE_GRANULE);
+        TAP_CHECK(held != MEM_UNREAD and closed == want);
     }
 
     // The build's granule is the map's: a run of one granule takes one frame and a byte more
