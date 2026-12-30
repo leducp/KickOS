@@ -104,6 +104,7 @@ namespace
     }
 
     // The granule leaf at `va`, or null. A larger leaf on the way sets *larger.
+    [[gnu::hot]]
     uint64_t* walk_leaf(uint64_t* root, uintptr_t va, bool* larger)
     {
         uint64_t* table = root;

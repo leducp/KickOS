@@ -581,6 +581,7 @@ namespace kickos
     }
 
     // Null-safe: null for a null thread and for a task holding no domain.
+    [[gnu::hot]]
     inline Domain* thread_domain(Thread const* t)
     {
         if (t == nullptr)

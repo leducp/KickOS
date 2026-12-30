@@ -158,6 +158,7 @@ namespace kickos::aspace
         }
 
         // Keep live rows contiguous so searches stop at the live count.
+        [[gnu::hot]]
         size_t index_of(uint64_t root) const
         {
             ResidencyRow const* const rows = rows_();

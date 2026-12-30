@@ -215,6 +215,7 @@ namespace kickos
 #endif
     }
 
+    [[gnu::hot]]
     bool policy_sliced(Thread const* t)
     {
         return t->policy == Policy::RR and t->quantum_ns > 0;

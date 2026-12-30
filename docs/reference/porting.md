@@ -564,8 +564,13 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    a boot block, `.init`, `.fini`) is kept through `KICKOS_KERNEL_KEEP(<name>)`
    (`arch/common/sections.ld.h`), never a bare `KEEP(*(<name>))`: it selects the kernel's
    inputs alone, so an image's section of the same name is an orphan and the link refuses it.
-   A chip that runs the kernel from flash behind a cache puts `KICKOS_KERNEL_HOT_TEXT`
-   (`arch/common/sections.ld.h`) ahead of the kernel's `.text`, as `cortexm.ld.h` does.
+   A chip that runs the kernel from flash behind a cache, or through an instruction cache of few ways, puts
+   `KICKOS_KERNEL_HOT_TEXT` (`arch/common/sections.ld.h`) ahead of the kernel's `.text`, as `cortexm.ld.h` and
+   `rv64imac.ld.h` do. The arch's and the chip's own functions on those paths need the mark too. On the
+   milkv-duo, whose cache has two ways, an unrelated change of the kernel used to move a call and its reply between 6.3
+   and 7.7 us, and a thread switch between 3.5 and 5.7. They now stay at the lower figure. What still moves is the kernel
+   against the program's own code. So a time taken on such a board needs the kernel's code at several places
+   before two versions are compared.
    The chip's constants and peripheral base addresses go in its chip file
    `platform/<chip>/chip.yaml`, from which configure writes `kickos/chip_limits.h`,
    `kickos/chip_mmap.h`, `irq.h`, `chip_layout.h`, `chip_tables.h` and `chip.cmake`

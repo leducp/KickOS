@@ -267,6 +267,7 @@ namespace kickos
         return at(index_at(base));
     }
 
+    [[gnu::hot]]
     VirtualRange const* VirtualRanges::find(uintptr_t addr, size_t len) const
     {
         if (granule_ == 0 or len == 0)
@@ -327,6 +328,7 @@ namespace kickos
         return n;
     }
 
+    [[gnu::hot]]
     VirtualRange const* VirtualRanges::at(size_t i) const
     {
         if (i >= KICKOS_ASPACE_RANGES or ranges_[i].state == VirtualState::Free)

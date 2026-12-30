@@ -2385,6 +2385,7 @@ namespace kickos
         return domain_space(thread_domain(t));
     }
 
+    [[gnu::hot]]
     struct arch_aspace* aspace_activate_for(Thread const* t)
     {
         struct arch_aspace* const space = space_for(t);

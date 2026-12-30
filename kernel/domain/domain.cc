@@ -254,6 +254,7 @@ namespace kickos
         return d;
     }
 
+    [[gnu::hot]]
     struct arch_aspace* domain_space(Domain const* d)
     {
 #if KICKOS_HAVE_ASPACE
@@ -269,6 +270,7 @@ namespace kickos
     }
 
 #if KICKOS_HAVE_ASPACE
+    [[gnu::hot]]
     VirtualRanges const* domain_ranges(Domain const* d)
     {
         if (d == nullptr or d->space == nullptr)

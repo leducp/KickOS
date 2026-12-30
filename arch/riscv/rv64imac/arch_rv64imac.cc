@@ -472,6 +472,7 @@ void arch_ctx_redirect(struct arch_context* ctx, void (*entry)(void* arg),
 // in kickos_rv64_switch_now are two steps, so an interrupt between them reaches .Lintr with
 // ctx_current already naming `to`, and the booked swap would store a pointer into `from`'s
 // stack as `to`'s saved context.
+[[gnu::hot]]
 void arch_switch(struct arch_context* from, struct arch_context* to)
 {
     if (rv64_percpu()->isr_depth != 0)
@@ -505,6 +506,7 @@ void arch_trace_stamp_id(struct arch_context* ctx, uint16_t id)
 
 // Only the interrupt leg bumps isr_depth, so this reads FALSE inside syscall dispatch, which
 // the kernel's blocking primitives depend on.
+[[gnu::hot]]
 int arch_in_isr(void)
 {
     return rv64_percpu()->isr_depth != 0;
@@ -523,6 +525,7 @@ int arch_bitband_present(void)
 
 // --- Interrupt controller ---------------------------------------------------
 // Each body is self-bracketed as arch.h requires, and reads its hart index inside the bracket.
+[[gnu::hot]]
 void arch_irq_mask(int line)
 {
     if (line < 0 or line >= IRQ_LINES)
@@ -538,6 +541,7 @@ void arch_irq_mask(int line)
     arch_irq_restore(s);
 }
 
+[[gnu::hot]]
 void arch_irq_unmask(int line)
 {
     if (line < 0 or line >= IRQ_LINES)
@@ -560,6 +564,7 @@ void arch_irq_unmask(int line)
 
 // Discards every raise of the line this hart holds: the latch, an undispatched raise, and a
 // peer's untaken post, which the take here turns into one of the other two.
+[[gnu::hot]]
 void arch_irq_clear_pending(int line)
 {
     if (line < 0 or line >= IRQ_LINES)
@@ -671,6 +676,7 @@ int kickos_rv64_inject_owed(void)
 //
 // The timer's STIP must not be cleared here: Sstc drives it from `time >= stimecmp`, so
 // kickos_isr_timer's re-arm or disarm lowers it, and sip.STIP is read-only.
+[[gnu::hot]]
 void kickos_rv64_isr_dispatch(void* frame)
 {
     (void)frame;

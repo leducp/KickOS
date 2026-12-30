@@ -18,6 +18,7 @@ inline constexpr uint32_t ARCH_CAS_U32_STORES = 8u;
 // Stores desired at word if it holds *expected, with acquire and release ordering, and answers
 // whether it did; when it did not, *expected takes what the word held, which is *expected
 // itself when every store was lost.
+[[gnu::hot]]
 inline bool arch_cas_u32(uint32_t* word, uint32_t* expected, uint32_t desired)
 {
     uint32_t const want = *expected;
