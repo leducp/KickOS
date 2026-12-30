@@ -417,7 +417,8 @@ KickOS/
     libc/                           # freestanding: mem/str (string.cc) + a small vsnprintf (fmt.cc)
                                     #   the kickos_string object carries string.cc, and on
                                     #   Arm M also arch/arm/common/aeabi_div0.cc, linked ahead
-                                    #   of the libc's and libgcc's archives
+                                    #   of the libc's and libgcc's archives. On rv64
+                                    #   kickos_string_user carries it, for the programs
     include/kickos/                 # libc/{fmt,string}.h, console_tx.h, rtt.h
     rtt.cc                          # SEGGER RTT backend (console ch0 + telemetry ch1)
   system/                           # kickos_system: fleet-wide system layer
