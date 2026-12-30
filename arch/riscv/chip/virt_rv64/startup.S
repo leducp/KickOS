@@ -11,8 +11,7 @@
 #if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID == 0
 /* Every hart of the machine enters node 0's image. The ones of the other nodes wait here for
  * arch_amp_release_peers to name their own image's entry, which they run as if they had started
- * there. A slice that begins with zeros holds no image, node 0's having been started alone: its hart
- * stays here, where running it would trap into this image's vector. */
+ * there. The hart of a slice that holds no image stays here. */
 .macro rv64_chip_machine_init
     csrr    t0, mhartid
     li      t1, KICKOS_AMP_SELF_CORE
@@ -27,8 +26,9 @@
     slli    t1, s11, 3
     add     s10, s10, t1
     RV64_HART_PARK s11, s10
-    lwu     t1, 0(t0)
-    beqz    t1, 5b
+    ld      t1, KICKOS_RV64_AMP_MARK_AT(t0)
+    li      t2, KICKOS_RV64_AMP_MARK
+    bne     t1, t2, 5b
     jr      t0
 9:
 .endm

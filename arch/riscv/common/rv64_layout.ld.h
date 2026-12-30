@@ -16,6 +16,9 @@
  *                                   what a leaf of each memory type carries in bits 63:54, all 0
  *                                   where the physical address alone gives the type
  *   KICKOS_RV64_TEST_FINISHER_PA    the test finisher, left undefined on a part with none
+ *   KICKOS_RV64_REFUSED_RING_PA, _VALUE
+ *                                   the store by which an AMP node whose boot is refused before its
+ *                                   kernel runs tells node 0, left undefined on a part with none
  *
  * An own-image AMP partition needs a `pmp` partition gate in the chip file: the composition's system
  * target then carries kickos_rv64_pmp_rows, the PMP entries that hold the node
@@ -36,6 +39,11 @@
 #define KICKOS_RV64_DRAM_BASE KICKOS_LAYOUT_DRAM_BASE
 #define KICKOS_RV64_DRAM_SIZE KICKOS_LAYOUT_DRAM_SIZE
 #endif
+
+/* What an own-image AMP node's image begins with, this far into its slice: a slice without it holds no
+ * image, node 0 having been loaded alone. */
+#define KICKOS_RV64_AMP_MARK_AT 8
+#define KICKOS_RV64_AMP_MARK    0x31534f6b63694b7f
 
 /* VA = PA + this, so kernel text links at 0xFFFFFFFF_80000000. The top 2 GiB is the one base
  * the prebuilt medlow libc and libgcc multilibs link against, and it is canonical at every
