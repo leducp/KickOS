@@ -48,28 +48,22 @@ config ARCH_HAS_TLS
 	help
 	  The arch has a per-thread thread pointer reachable from UNPRIVILEGED code:
 	  a register the kernel writes at restore (rv32imac tp, lx6 THREADPTR), or a
-	  leaf the kernel provides that derives it from SP (armv7m, armv6m
-	  __aeabi_read_tp; rxv3 through its emutls anchor).
+	  leaf that finds it from libc's state (armv7m, armv6m __aeabi_read_tp; rxv3
+	  through its emutls anchor).
 
 	  On ARCH_SIM it is the FS base, which the PC's C library uses too: arch/sim/sim.cc
 	  changes it at every passage between a program and the simulator.
 
-config ARCH_TLS_FROM_SP
+config ARCH_TLS_REGISTER
 	bool
 	help
-	  The unprivileged thread pointer is the STACK POINTER masked down to
-	  KICKOS_TLS_STRIDE, so the stride is a real constraint on every stack block:
-	  power-of-two size, natural alignment, and one stride exactly.
+	  The thread pointer is a register, which the kernel seats from the context at every
+	  switch-in (armv8a TPIDR_EL0, lx6 THREADPTR, RISC-V tp, x86-64 and the sim the FS base).
 
-	  armv6m and armv7m have no choice, the M profile offering no per-thread register
-	  to unprivileged code. rxv3 has none either: its emutls anchor runs unprivileged
-	  and SP is the only register that differs per thread there.
-
-	  ARMV8A, LX6, RV32IMAC AND THE SIM DO NOT SELECT IT. Each seats its register (TPIDR_EL0,
-	  THREADPTR, tp, the FS base) from the context at every switch-in, and the context derives that
-	  value from the block by SUBTRACTION, so the stack's low bound owes no alignment
-	  past the ABI's sixteen bytes and a caller may hand in a stack of any size at any
-	  such boundary.
+	  armv6m, armv7m and rxv3 do not select it: none gives unprivileged code a register that
+	  differs per thread. The thread pointer is found from libc's state there, the base of the
+	  running thread's stack block, which the kernel writes into the image's _impure_ptr at
+	  every switch-in. That word is right only while one core runs the threads that share it.
 
 config ARCH_HAS_IPC_FASTPATH
 	bool
@@ -140,7 +134,6 @@ config ARCH_ARMV6M
 	bool
 	select ARCH_HAS_FAULT_ISOLATION
 	select ARCH_HAS_TLS
-	select ARCH_TLS_FROM_SP
 	select ARCH_HAS_KERNEL_STACKS
 	select ARCH_KERNEL_STACKS_MANDATORY
 	select ARCH_HAS_IPC_FASTPATH
@@ -149,7 +142,6 @@ config ARCH_ARMV7M
 	bool
 	select ARCH_HAS_FAULT_ISOLATION
 	select ARCH_HAS_TLS
-	select ARCH_TLS_FROM_SP
 	select ARCH_HAS_KERNEL_STACKS
 	select ARCH_HAS_IPC_FASTPATH
 
@@ -165,6 +157,7 @@ config ARCH_ARMV8A
 	bool
 	select ARCH_HAS_FAULT_ISOLATION
 	select ARCH_HAS_TLS
+	select ARCH_TLS_REGISTER
 	select ARCH_HAS_KERNEL_STACKS
 	select ARCH_KERNEL_STACKS_MANDATORY
 	select ARCH_SMP_COHERENT
@@ -175,7 +168,6 @@ config ARCH_RXV3
 	bool
 	select ARCH_HAS_FAULT_ISOLATION
 	select ARCH_HAS_TLS
-	select ARCH_TLS_FROM_SP
 	select ARCH_HAS_KERNEL_STACKS
 	select ARCH_KERNEL_STACKS_MANDATORY
 	select ARCH_HAS_IPC_FASTPATH
@@ -184,6 +176,7 @@ config ARCH_RV32IMAC
 	bool
 	select ARCH_HAS_FAULT_ISOLATION
 	select ARCH_HAS_TLS
+	select ARCH_TLS_REGISTER
 	select ARCH_HAS_KERNEL_STACKS
 	select ARCH_KERNEL_STACKS_MANDATORY
 	select ARCH_HAS_IPC_FASTPATH
@@ -198,6 +191,7 @@ config ARCH_RV32IMAC
 # which is integrator-chosen.
 config ARCH_RV64IMAC
 	bool
+	select ARCH_TLS_REGISTER
 	select ARCH_HAS_FAULT_ISOLATION
 	select ARCH_HAS_KERNEL_STACKS
 	select ARCH_KERNEL_STACKS_MANDATORY
@@ -218,6 +212,7 @@ config ARCH_RV64IMAC
 config ARCH_LX6
 	bool
 	select ARCH_HAS_TLS
+	select ARCH_TLS_REGISTER
 	select ARCH_SMP_COHERENT
 	select ARCH_SMP_EXCLUSION
 	select ARCH_SMP_IDENTITY
@@ -226,6 +221,7 @@ config ARCH_LX6
 # so no hardware stack exists for a red-zone path to fall back on.
 config ARCH_X86_64
 	bool
+	select ARCH_TLS_REGISTER
 	select ARCH_HAS_FAULT_ISOLATION
 	select ARCH_HAS_KERNEL_STACKS
 	select ARCH_KERNEL_STACKS_MANDATORY
@@ -239,6 +235,7 @@ config ARCH_SIM
 	select ARCH_HAS_KERNEL_STACKS
 	select ARCH_KERNEL_STACKS_MANDATORY
 	select ARCH_HAS_TLS
+	select ARCH_TLS_REGISTER
 
 # kos_monotonic_now reads the counter the kernel's clock reads, in user mode with no kernel entry.
 # Every core opens that read to user mode at bring-up.

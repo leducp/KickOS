@@ -5,10 +5,9 @@
 # No privileged TU may contain a thread-local access.
 #
 # The thread pointer is a property of the UNPRIVILEGED thread that is running. On ARM and RX
-# it is derived from SP, so privileged code executing on a per-thread KERNEL stack masks down
-# to a block that is not any thread's TLS; on RISC-V and Xtensa it is a register the kernel
-# writes for the thread it is about to resume, so privileged code reads whatever the last
-# resume left. None of those faults.
+# it is found from a word of the thread's own image, which its task can write; on RISC-V and
+# Xtensa it is a register the kernel writes for the thread it is about to resume, so privileged
+# code reads whatever the last resume left. None of those faults.
 #
 # It reads RELOCATIONS: a thread_local reached through an inline function in a header leaves no
 # `thread_local` anywhere in the privileged .cc that emitted it.
@@ -300,9 +299,8 @@ done
 
 if [ "$FOUND" -ne 0 ]; then
     fail "privileged code reaches thread-local storage. The thread pointer belongs to
-    the unprivileged thread that is running: on ARM and RX it is derived from SP, so kernel
-    code on a per-thread kernel stack masks down to no thread's block, and on RISC-V and
-    Xtensa it is whatever the last resume wrote. Move the state to the thread's own memory
+    the unprivileged thread that is running: on ARM and RX it is found from a word that
+    the thread's task can write, and on RISC-V and Xtensa it is whatever the last resume wrote. Move the state to the thread's own memory
     or to a per-slot kernel array indexed by kickos::Kernel::threads.index_of()."
 fi
 

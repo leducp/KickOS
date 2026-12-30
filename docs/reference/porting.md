@@ -440,15 +440,16 @@ question each symbol answers and who answers it.
   the thread_locals below the thread pointer, as x86-64's does, the arch's `context.h` states
   `KICKOS_ARCH_TLS_ABOVE`, the bytes above them that its `arch_context_tls` fills
   (`kernel/thread/tls.cc`).
-- **`ARCH_TLS_FROM_SP`** -- the thread pointer is SP masked down to `KICKOS_TLS_STRIDE`, which
-  binds every stack block to one power-of-two stride. Only an arch with NO register that
-  differs per thread for unprivileged code selects it: armv6m and armv7m, because the M profile
-  has none and `__aeabi_read_tp` must derive it from SP, and rxv3, because RX has none either
-  and its emutls anchor runs unprivileged with SP as the only per-thread value. An arch with a
-  thread-pointer register seats it from the context at every switch-in and selects nothing
-  here: armv8a (`TPIDR_EL0`), lx6 (`THREADPTR`), rv32imac (`tp`) and the sim (the FS base). Such an arch carves idle
-  too, so it owes `<kickos/arch/idle_floor.h>`: `KICKOS_ARCH_IDLE_FLOOR`, what an interrupt
-  needs on idle's own stack, which the link checks above idle's thread-local block.
+- **`ARCH_TLS_REGISTER`** -- the thread pointer is a register the kernel seats from the context at
+  every switch-in: armv8a (`TPIDR_EL0`), lx6 (`THREADPTR`), rv32imac (`tp`) and the sim (the FS
+  base). Such an arch carves idle too, so it owes `<kickos/arch/idle_floor.h>`:
+  `KICKOS_ARCH_IDLE_FLOOR`, what an interrupt needs on idle's own stack, which the link checks above
+  idle's thread-local block. armv6m, armv7m and rxv3 have no register that differs per thread for
+  unprivileged code and select nothing here. There `__aeabi_read_tp` and the emutls anchor read
+  `_impure_ptr`, the word of the image that holds the base of the running thread's stack block, which
+  the kernel writes at every switch-in. That word is right only while one core runs the threads that
+  share it, and a program must not write it. Idle's names image 0's shared state, so idle carves nothing and must read no
+  `thread_local`.
 - **`ARCH_HAS_KERNEL_STACKS`** -- the arch's trap entry can transfer to a per-thread kernel
   stack, and its `arch_context` carries the `kernel_sp` that entry loads. NECESSARY AND NOT
   SUFFICIENT: whether a given board actually carves the blocks is `KICKOS_KERNEL_STACKS`,
@@ -473,16 +474,6 @@ Every `KICKOS_WITNESS_*` option in the root `CMakeLists.txt` (`UACCESS`, `REWIND
 `TXIDLE`, `KSTACK`) follows the same rule: its gate's scratch tree only, refused at configure
 anywhere else.
 
-**The escape a too-small part takes is `KICKOS_TLS=n`.** Where the thread pointer is SP masked
-(`ARCH_TLS_FROM_SP`), TLS on aligns every arena block of exactly one stride to that stride, so
-`KICKOS_USER_STACK_SIZE` and `KICKOS_ROOT_STACK_SIZE` must BE powers of two and must be the
-SAME one -- the root `CMakeLists.txt` refuses each failure
-by name at configure, and its message names the two ways out. On a part where that rounding
-costs a thread, turning the knob off costs a `thread_local` and keeps the thread; no board in
-the fleet makes that trade today. There is no equivalent escape from a
-mandatory kernel stack, which is why an arch selects that symbol only once its entry has no
-other path to compile.
-
 **`errno` is neither of these.** It is a member of newlib's reentrant state, and each pool
 thread's `struct _reent` is the base of its own stack block, below its TLS block. The carve is
 `KICKOS_REENT_CARVE` bytes, set per arch and newlib profile in the root `CMakeLists.txt`, and
@@ -494,8 +485,8 @@ thread's lock id. The kernel writes the cell when it creates the thread, the run
 (`reent_cell_seat`), and copies the image's pristine state into the carve under the map that
 admitted the stack (`reent_prime`, `kernel/thread/reent.cc`). Every arch puts its thread pointer
 there: armv8a, lx6 and rv32imac seat it from the context, rv64imac seats `tp`, and x86_64 and the sim
-the FS base, and on armv6m, armv7m and rxv3, whose thread pointer is SP masked to the stride,
-`__aeabi_read_tp` and the emutls leaf add `KICKOS_REENT_CARVE` to the masked base. So no state
+the FS base, and on armv6m, armv7m and rxv3 `__aeabi_read_tp` and the emutls leaf add
+`KICKOS_REENT_CARVE` to the state's address, `_impure_ptr`. So no state
 overlaps a `thread_local`, whatever the arch's TLS variant. Idle's stack carries no state: idle
 runs on image 0's.
 
@@ -553,7 +544,7 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    and invoke `KICKOS_CODE_DEBRIS_SECTIONS`, `KICKOS_NONALLOC_SECTIONS`,
    `KICKOS_STATIC_RELOC_ASSERT`, `KICKOS_TLS_TEMPLATE` and `KICKOS_TLS_FIT_ASSERT` alongside
    the two arena asserts, plus its arch's own: `KICKOS_TLS_EMUTLS_ASSERT` on rxv3,
-   `KICKOS_TLS_IDLE_ASSERT` where `KICKOS_TLS` is on and the thread pointer is not SP masked,
+   `KICKOS_TLS_IDLE_ASSERT` where `KICKOS_TLS` is on and the thread pointer is a register,
    and `KICKOS_KERNEL_CTORS_NONE_ASSERT` on armv7m. Every cross link passes
    `-Wl,--orphan-handling=error`, so an input section no rule names is a LINK failure
    printing a section name and no hint of what is owed, and configure refuses a script
@@ -2616,18 +2607,12 @@ granule and returns 0; the sim returns its host's page.
 Both figures come from the chip file, so a flat build rounds and checks by the same row as an
 enforcing build of the same chip.
 
-**`KICKOS_TLS` is a fourth leg where the arch selects `ARCH_TLS_FROM_SP`, and there it overrides
-the table for one size.** With the knob on, a block whose rounded size is exactly
-`KICKOS_TLS_STRIDE` is aligned to the stride wherever that exceeds the geometry above. The ARM and
-RX thread pointer is SP masked down to the thread's own block, so a stack must sit on a stride or
-the mask lands in a neighbour's block. armv8a, lx6 and rv32imac seat the register from the context
-and take no fourth leg. `microbit` is a no-MPU chip and still strides its 2,048-byte user and root
-stacks by 2,048. The composition tool's `ram_align` (`tools/compose/kickos_compose/region.py`)
-mirrors this leg, and `tests/unit/ramalign` runs the C and Python copies over one table.
+The composition tool's `ram_size` and `ram_align` (`tools/compose/kickos_compose/region.py`) mirror
+this table, and `tests/unit/ramalign` runs the C and Python copies over one table.
 
-The power-of-two mode and the TLS leg pay a natural-alignment run-up, which can cost as much again
-as the request, so compute it rather than add the sizes. A base+limit backend with `KICKOS_TLS`
-off pays at most one granule per block.
+The power-of-two mode pays a natural-alignment run-up, which can cost as much again as the
+request, so compute it rather than add the sizes. A base+limit backend pays at most one granule
+per block.
 
 **The RAM owner table is a second budget on a region board.** Every block
 `kos_ram_alloc` hands out also spends a record of the RAM owner table (`ram_owners` in the system's
@@ -2699,7 +2684,7 @@ Given a new part's program memory and SRAM, in order:
    `KICKOS_NONALLOC_SECTIONS`, `KICKOS_STATIC_RELOC_ASSERT`, `KICKOS_TLS_TEMPLATE` and
    `KICKOS_TLS_FIT_ASSERT` (`arch/CMakeLists.txt`; their bodies are in
    `arch/common/sections.ld.h`), plus `KICKOS_TLS_EMUTLS_ASSERT` on rxv3,
-   `KICKOS_TLS_IDLE_ASSERT` where the thread pointer is not SP masked and
+   `KICKOS_TLS_IDLE_ASSERT` where the thread pointer is a register and
    `KICKOS_KERNEL_CTORS_NONE_ASSERT` on armv7m. Every cross link passes
    `-Wl,--orphan-handling=error`, where an input section no rule names is a link failure naming
    the section and nothing else. **A script must also state the app windows the kernel reads**:

@@ -3,9 +3,7 @@
 
 # The RAM region rule's two copies over one table: arch_ram_region_size and arch_ram_region_align,
 # and the composition tool's (tools/compose/kickos_compose/region.py, evaluated by emit_align.py),
-# which the configure also asks for the boot arena's figures. The C copy is compiled once per
-# stride posture, and each program checks the rows of its own stride. The strided posture, where
-# the thread pointer is SP masked down to the stride, is one no host build is, so it is set here.
+# which the configure also asks for the boot arena's figures.
 set(_ra_table "${CMAKE_CURRENT_BINARY_DIR}/align_table.h")
 file(GLOB _ra_tool CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tools/compose/kickos_compose/*.py")
 add_custom_command(
@@ -22,16 +20,11 @@ add_custom_command(
   COMMENT "Evaluating the composition tool's RAM region rule over the region table"
   VERBATIM)
 
-kickos_add_unit_test(NAME ram_align_copies TEST_PREFIX stride_
+kickos_add_unit_test(NAME ram_align_copies
   SOURCES align_copies.cc "${_ra_table}" "${PROJECT_SOURCE_DIR}/tests/unit/common/region_seam.cc"
   INCLUDES "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/kernel/include"
-  POSTURE KICKOS_HAVE_DMA=1 KICKOS_TLS=1 KICKOS_TLS_FROM_SP=1 KICKOS_TLS_STRIDE=8192 KICKOS_TLS_STRIDE_LOG2=13)
-kickos_add_unit_test(NAME ram_align_copies_unstrided TEST_PREFIX unstrided_
-  SOURCES align_copies.cc "${_ra_table}" "${PROJECT_SOURCE_DIR}/tests/unit/common/region_seam.cc"
-  INCLUDES "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/tests/unit/common"
-           "${PROJECT_SOURCE_DIR}/kernel/include"
-  POSTURE KICKOS_HAVE_DMA=1 KICKOS_TLS=0)
+  POSTURE KICKOS_HAVE_DMA=1)
 
 # The allocator under arch_ram_alloc, and the composition tool's copy of it
 # (kickos_compose/region.py ArenaModel) over seeded block sequences.

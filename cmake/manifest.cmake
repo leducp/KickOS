@@ -89,10 +89,6 @@ function(kickos_export_manifest export_dir)
   endif()
   math(EXPR _free_regions "${KICKOS_MPU_MAX_REGIONS} - ${_root_statics} - 1")
 
-  set(_stride "\"none\"")
-  if(NOT "${KICKOS_STACK_STRIDE}" STREQUAL "")
-    set(_stride ${KICKOS_STACK_STRIDE})
-  endif()
   # Each pool's type ceiling (cmake/pool_geometry.cmake), which the composer refuses a sum of
   # budgets past.
   string(CONCAT _ceilings "{\"threads\": ${KICKOS_THREAD_SLOT_CEILING}, "
@@ -102,7 +98,7 @@ function(kickos_export_manifest export_dir)
          "\"frame_runs\": ${KICKOS_SLOT_POOL_CEILING}, \"ram_owners\": ${KICKOS_SLOT_POOL_CEILING}}")
   set(_facts "{\"config\": ${_config}, \"abi\": {\"table\": ${KICKOS_TABLE_VERSION}, \"cap_reserved\": ${KICKOS_CAP_FIRST_DYNAMIC}, \"cap_chunk\": ${KICKOS_CAP_CHUNK_TARGET}, \"cap_width_max\": ${KICKOS_CAP_WIDTH_MAX}, \"symbol_prefix\": \"${KICKOS_C_SYMBOL_PREFIX}\"}, \
 \"seams\": ${_seams}, \"amp\": ${_amp}, \
-\"priority\": [${KICKOS_PRIO_MIN}, ${KICKOS_PRIO_MAX}], \"stack_align\": ${KICKOS_STACK_ALIGN}, \"stack_stride\": ${_stride}, \
+\"priority\": [${KICKOS_PRIO_MIN}, ${KICKOS_PRIO_MAX}], \"stack_align\": ${KICKOS_STACK_ALIGN}, \
 \"init\": {\"status_record_size\": ${KICKOS_INIT_STATUS_RECORD_SIZE}, \
 \"private_record_size\": ${KICKOS_INIT_PRIVATE_RECORD_SIZE}, \"free_regions\": ${_free_regions}}, \
 \"ceilings\": ${_ceilings}, \"descriptions\": ${_descriptions}, \"default\": ${_default}}")

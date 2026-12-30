@@ -149,8 +149,7 @@ def private_block(tasks, shared, manifest):
 def init_reserved_blocks(tasks, shared, manifest):
     """Each block the init reserves at boot as (what, bytes, the figure that sizes it), in the
     order it reserves them: its private block, each watcher's status block, each shared region
-    and, where the thread pointer is not SP masked, each task's stack. A
-    partition region is the user share's, never reserved."""
+    and each task's stack. A partition region is the user share's, never reserved."""
     reserved = [("the init's private block", private_block(tasks, shared, manifest),
                  "the task and shared region count")]
     for task in watchers(tasks):
@@ -158,10 +157,9 @@ def init_reserved_blocks(tasks, shared, manifest):
     for path, region in shared.items():
         if region.size is not None and not region.partition:
             reserved.append(("shared region `%s`" % path, region.size, "its `size`"))
-    if manifest.stack_stride is None:
-        for task in tasks:
-            if task.stack is not None and not task.on_request:
-                reserved.append(("%s's stack" % task.label(), task.stack, "its `stack`"))
+    for task in tasks:
+        if task.stack is not None and not task.on_request:
+            reserved.append(("%s's stack" % task.label(), task.stack, "its `stack`"))
     return reserved
 
 
@@ -504,7 +502,7 @@ def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, r
 
 def pool_blocks(tasks, shared, manifest):
     """The bytes of each block a translating boot is sure to take from the frame pool beside the DMA blocks:
-    root's stack, the init's reservations and the default stacks."""
+    root's stack and the init's reservations."""
     return [size for what, size, figure in arena_blocks(tasks, shared, manifest)[1:] if size]
 
 
@@ -558,12 +556,6 @@ def check_stack(f, task, manifest):
         f.refuse(task.nodes.get("stack", task.node), "supply.stack",
                  "%s has a %d-byte stack, below the %d bytes, KICKOS_MIN_STACK_SIZE, a thread's exit "
                  "needs" % (task.label(), task.stack, floor))
-    stride = manifest.stack_stride
-    if stride is not None and task.stack > stride:
-        f.refuse(task.nodes.get("stack", task.node), "supply.stack",
-                 "%s asks for a %d-byte stack, and where the thread pointer is SP masked every stack is "
-                 "one %d-byte stride, KICKOS_USER_STACK_SIZE rounded to a power of two"
-                 % (task.label(), task.stack, stride))
     align = manifest.stack_align
     if align and task.stack % align:
         f.refuse(task.nodes.get("stack", task.node), "supply.stack",
@@ -607,16 +599,10 @@ def check_args(f, task, manifest):
 
 def arena_blocks(tasks, shared, manifest):
     """Each block arch_ram_alloc places in the arena as (what, bytes, the figure that sizes it): the
-    boot stacks, the init's reservations in the order it makes them, then the kernel's default
-    stacks in start order."""
+    boot stacks, then the init's reservations in the order it makes them."""
     blocks = [("idle's boot stack", manifest.idle_stack, "KICKOS_IDLE_STACK_SIZE"),
               ("root's boot stack", manifest.root_stack, "KICKOS_ROOT_STACK_SIZE")]
     blocks.extend(init_reserved_blocks(tasks, shared, manifest))
-    if manifest.stack_stride is not None:
-        for task in tasks:
-            if not task.on_request:
-                # arch_ram_alloc(KICKOS_USER_STACK_SIZE).
-                blocks.append(("%s's default stack" % task.label(), manifest.user_stack, "KICKOS_USER_STACK_SIZE"))
     return blocks
 
 
@@ -690,9 +676,8 @@ def check_arena(f, root, shared, tasks, chip, cluster, manifest, dma):
                 beside = ", 0x%X of them set aside with `ram_bytes` and `dma`: %s" % (base + size - top, aside)
             f.refuse(root, "supply.arena",
                      "the composition carves 0x%X bytes from %s, its boot stacks, the init's "
-                     "private block, the watchers' status blocks, shared regions and stacks, and the "
-                     "kernel's default stacks, each rounded and aligned as the allocator places them, and the "
-                     "arena holds 0x%X%s"
+                     "private block, the watchers' status blocks, shared regions and stacks, each rounded "
+                     "and aligned as the allocator places them, and the arena holds 0x%X%s"
                      % (cursor - base, where, size, beside))
             break
 

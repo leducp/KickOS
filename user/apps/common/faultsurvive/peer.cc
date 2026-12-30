@@ -133,11 +133,7 @@ namespace
     // I, U and PM set, IPL 0: what an unprivileged thread's PSW holds, condition flags aside.
     constexpr uint32_t FS_PSW_USER = 0x00130000u;
     constexpr uint32_t FS_PSW_FLAGS = 0x0000000Fu;
-#if KICKOS_TLS
-    constexpr uint32_t FS_FORGE_STACK = KICKOS_TLS_STRIDE;
-#else
     constexpr uint32_t FS_FORGE_STACK = 4096;
-#endif
     // The head arm's endpoint, delegated to the server and the client at the same index.
     constexpr kos_cap_t FS_FORGE_EP = KOS_SPAWN_DELEGATED_CAP0;
 

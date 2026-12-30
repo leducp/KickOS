@@ -110,30 +110,12 @@ size_t tls_libc_carve(size_t image)
 
 namespace
 {
-    bool carve_fits(uintptr_t base, size_t size, size_t carve, size_t image)
+    bool carve_fits(uintptr_t base, size_t size, size_t carve)
     {
-        (void)image;
         if (carve == 0)
         {
             return true;
         }
-#if KICKOS_TLS and KICKOS_TLS_FROM_SP
-        // WHERE THE THREAD POINTER IS SP MASKED down to KICKOS_TLS_STRIDE and a thread_local is
-        // declared, the block must BE one stride and sit on one: two blocks smaller than a
-        // stride mask to the same base, so one thread would read another's thread-local
-        // storage. A caller-supplied pointer is not strided by the allocator.
-        if (tls_block_size(image) != 0)
-        {
-            if ((base & (KICKOS_TLS_STRIDE - 1u)) != 0)
-            {
-                return false;
-            }
-            if (size != KICKOS_TLS_STRIDE)
-            {
-                return false;
-            }
-        }
-#endif
         if ((base & (KICKOS_STACK_ALIGN - 1u)) != 0)
         {
             return false;
@@ -153,14 +135,19 @@ size_t tls_carve_size(Thread const* t)
     size_t const image = task_image(t->task);
     if (sched::is_idle(t))
     {
+#if KICKOS_TLS_REGISTER
         return tls_block_size(image);
+#else
+        // Idle runs on the image's shared libc state, so its thread pointer names no stack.
+        return 0;
+#endif
     }
     return tls_pool_carve_size(image);
 }
 
 bool tls_stack_admissible(uintptr_t base, size_t size, size_t image)
 {
-    return carve_fits(base, size, tls_pool_carve_size(image), image);
+    return carve_fits(base, size, tls_pool_carve_size(image));
 }
 
 void* tls_carve(Thread const* t, void* stack_base, size_t stack_size)
@@ -174,12 +161,8 @@ void* tls_carve(Thread const* t, void* stack_base, size_t stack_size)
     // Keyed on identity and never on size: a caller-supplied stack that skipped the carve would
     // leave the thread pointer answering for a block nobody seated.
     bool const admissible
-        = carve_fits(reinterpret_cast<uintptr_t>(stack_base), stack_size, carve, image);
-    KICKOS_ASSERT(admissible or sched::is_idle(t));
-    if (not admissible)
-    {
-        return nullptr;
-    }
+        = carve_fits(reinterpret_cast<uintptr_t>(stack_base), stack_size, carve);
+    KICKOS_ASSERT(admissible);
     void* home = stack_base;
 #if KICKOS_HAVE_ASPACE
     // A user stack is named in the CHILD's space, not the running one, and ring 0 never writes

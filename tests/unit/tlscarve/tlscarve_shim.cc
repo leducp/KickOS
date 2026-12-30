@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // kernel/thread/tls.cc compiled under a forced TLS configuration. The unit tests' own posture has
-// KICKOS_TLS=0 and no KICKOS_TLS_STRIDE, so without this the target would compile the do-nothing
-// half of the file and gate nothing. The arch header is pulled in FIRST so the sim's own
+// KICKOS_TLS=0, so without this the target would compile the do-nothing half of the file and gate
+// nothing. The arch header is pulled in FIRST so the sim's own
 // KICKOS_ARCH_TLS_TCB and KICKOS_ARCH_TLS_ABOVE are overridden here rather than colliding with the
 // defines below.
 
@@ -22,18 +22,8 @@
 #undef KICKOS_ARCH_TLS_ABOVE
 #define KICKOS_ARCH_TLS_ABOVE TLSCARVE_ABOVE
 
-#ifdef KICKOS_TLS_STRIDE
-#undef KICKOS_TLS_STRIDE
-#endif
-#define KICKOS_TLS_STRIDE TLSCARVE_STRIDE
-
-// The sim build resolves this 0, its arch seating the thread pointer itself, so without the
-// override the shim would compile the seating half of tls_stack_admissible for every case
-// and the stride arms would gate nothing.
-#ifdef KICKOS_TLS_FROM_SP
-#undef KICKOS_TLS_FROM_SP
-#endif
-#define KICKOS_TLS_FROM_SP TLSCARVE_FROM_SP
+#undef KICKOS_TLS_REGISTER
+#define KICKOS_TLS_REGISTER TLSCARVE_REGISTER
 
 #include "../../../kernel/thread/tls.cc"
 

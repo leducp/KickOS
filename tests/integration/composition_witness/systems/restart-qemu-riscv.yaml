@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The restart witness on QEMU RV32 `virt`, a region board whose SP is not masked, so the init
+# The restart witness on QEMU RV32 `virt`, a region board, so the init
 # reserves each stack and spawns on it. Shaped like the golden compositions, with no device:
 # the test sensor reads none.
 

@@ -567,7 +567,7 @@ There are two ways a thread gets a stack from it:
   block goes back on that free list. One size class, so the list never fragments.
 
 **Try it:** `break arch_ram_alloc` and `break kickos::ThreadPool::stack_pop`, then `continue`
-nine times with `bt 2` at each stop. Trimmed to the caller frame:
+eight times with `bt 2` at each stop. Trimmed to the caller frame:
 
 ```
 Breakpoint 1, arch_ram_alloc (size=512)
@@ -575,11 +575,9 @@ Breakpoint 1, arch_ram_alloc (size=512)
 Breakpoint 1, arch_ram_alloc (size=8192)
 #1  kickos::(anonymous namespace)::boot_stack_alloc (size=size@entry=8192, exhausted_msg=... "kmain: no arena for the root stack")
 Breakpoint 1, arch_ram_alloc (size=128)
-#1  kickos::ram_owner_alloc (owner=0x200033cc <...>, size=size@entry=128)
-Breakpoint 2, kickos::ThreadPool::stack_pop (this=<optimized out>)
-#1  kickos::spawn_locked (p=..., kname=... "main", ...)
+#1  kickos::ram_owner_alloc (owner=0x20003308 <...>, size=size@entry=128)
 Breakpoint 1, arch_ram_alloc (size=8192)
-#1  kickos::spawn_locked (p=..., kname=... "main", ...)
+#1  kickos::ram_owner_alloc (owner=0x20003308 <...>, size=size@entry=8192)
 Breakpoint 2, kickos::ThreadPool::stack_pop (this=<optimized out>)
 #1  kickos::spawn_locked (p=..., kname=... "sink", ...)
 Breakpoint 1, arch_ram_alloc (size=8192)
@@ -590,12 +588,11 @@ Breakpoint 1, arch_ram_alloc (size=8192)
 #1  kickos::spawn_locked (p=..., kname=... "worker", ...)
 ```
 
-In order: idle's stack, root's stack, the init's private block (128 bytes), then `main`'s,
-`sink`'s and `worker`'s stacks, each picked by the kernel. On this build the thread pointer is
-found by masking SP, so every stack is one stride the kernel hands out, and the init leaves
-every stack to the kernel (`Build::sp_masked` in `system/init/compose/walk.h`). Before each
-kernel-picked stack, `stack_pop` finds the free list empty, so `arch_ram_alloc` follows:
-nobody has died yet.
+In order: idle's stack, root's stack, the init's private block (128 bytes), then `main`'s stack,
+which the init reserves at boot at the size the composition gives, as it does for every task it
+starts. `sink` starts on request and `worker` is a plain spawn, and neither brings a stack, so the
+kernel picks theirs. Before each of these, `stack_pop` finds the free list empty, so
+`arch_ram_alloc` follows: nobody has died yet.
 
 **Why, and the contract:** [Book: Thread stacks](../book/thread-stacks-and-the-kiss-tension.md),
 [Reference: architecture, "Memory domains (the isolation unit)"](../reference/architecture.md#memory-domains-the-isolation-unit)

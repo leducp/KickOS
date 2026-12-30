@@ -21,7 +21,6 @@ extern "C"
         (void)argv;
         kickos::init::Build build;
         build.translating = KICKOS_HAVE_ASPACE != 0;
-        build.sp_masked = KICKOS_TLS != 0 and KICKOS_TLS_FROM_SP != 0;
         build.multicore = KICKOS_KERNEL_CORES > 1;
         kickos::init::Walk walk{kickos_table, build};
         walk.run();

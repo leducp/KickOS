@@ -943,7 +943,6 @@ threads:
   idle_stack: 512
   root_stack: 4096
   stack_align: 16
-  stack_stride: 4096
 init:
   status_record_size: 8
   private_record_size: 64
@@ -967,7 +966,7 @@ XMC_POOLS = ("  KICKOS_MAX_SPAWN_GRANTS: 6\nbudgets:\n"
              "  endpoints: { default: 4, pool: endpoints }\n  notifications: { default: 7, pool: notifies }\n"
              "  irq_bindings: { default: 7, pool: irq_bindings }\n  frame_runs: none\n"
              "  cap_slots: { default: 64, pool: cap_slab }\n")
-XMC_THREADS = "  min_stack: 960\n  user_stack: 4096\n  idle_stack: 512\n  root_stack: 4096\n  stack_align: 16\n  stack_stride: 4096\n"
+XMC_THREADS = "  min_stack: 960\n  user_stack: 4096\n  idle_stack: 512\n  root_stack: 4096\n  stack_align: 16\n"
 XMC_DESCRIPTIONS = "  chip: platform/xmc4800/chip.yaml\n  board: platform/xmc4800/xmc4800-relax.yaml\n"
 # A node of a two-node partition that names no crossing and states a user share.
 SHARE_AMP = "  amp:\n    node: 0\n    nodes: 2\n    ports: []\n    share: 0x4000\n    share_cache: cached\n"
@@ -1003,14 +1002,14 @@ C6_POOLS = pools_of(16, 3, False)
 
 def manifest_of(board, chip, arch, protection, cores, pools, stacks):
     """MANIFEST as the kernel build of `board` writes it, with `cores` kernel cores and `stacks`
-    (min, user, idle, root, the masked-SP stride or none)."""
+    (min, user, idle, root)."""
     return mutate(MANIFEST, [
         (XMC_TARGET, "  board: %s\n  chip: %s\n  arch: %s\n  cores: %d\n  kernel_cores: %d\n"
          % (board, chip, arch, cores, cores)),
         (XMC_PROTECTION, protection),
         (XMC_POOLS, pools),
         (XMC_THREADS, "  min_stack: %d\n  user_stack: %d\n  idle_stack: %d\n  root_stack: %d\n  stack_align: 16\n"
-         "  stack_stride: %s\n" % stacks),
+         % stacks),
         (XMC_DESCRIPTIONS, "  chip: platform/%s/chip.yaml\n  board: platform/%s/%s.yaml\n" % (chip, chip, board)),
     ])[0]
 
@@ -1018,23 +1017,23 @@ def manifest_of(board, chip, arch, protection, cores, pools, stacks):
 # Each golden system's control manifest, as its preset writes it.
 MANIFESTS = {
     "xmc4800-relax.yaml": manifest_of("xmc4800-relax", "xmc4800", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
-                                        (960, 4096, 512, 4096, "4096")),
+                                        (960, 4096, 512, 4096)),
     "qemu-arm64.yaml": manifest_of("qemu-arm64", "virt_arm64", "armv8a", TRANSLATING, 4, ARM64_POOLS,
-                                     (2816, 12288, 4096, 20480, "none")),
+                                     (2816, 12288, 4096, 20480)),
     "qemu-x86_64.yaml": manifest_of("qemu-x86_64", "q35", "x86_64", TRANSLATING, 2, Q35_POOLS,
-                                      (3328, 65536, 65536, 65536, "none")),
+                                      (3328, 65536, 65536, 65536)),
 }
 XMC_MANIFEST = MANIFESTS["xmc4800-relax.yaml"]
 K64F_MANIFEST = manifest_of("frdmk64f", "mk64f", "armv7m", XMC_PROTECTION.replace("pow2", "granule"), 1, REGION_POOLS,
-                            (960, 8192, 512, 8192, "8192"))
+                            (960, 8192, 512, 8192))
 C6_MANIFEST = manifest_of("esp32c6-wroom", "esp32c6", "rv32imac", XMC_PROTECTION.replace("32", "8"), 1, C6_POOLS,
-                          (1024, 8192, 512, 8192, "none"))
-IMX_MANIFEST = manifest_of("imx8mp-evk", "imx8mp", "armv8a", TRANSLATING, 1, ARM64_POOLS, (2816, 12288, 4096, 20480, "none"))
+                          (1024, 8192, 512, 8192))
+IMX_MANIFEST = manifest_of("imx8mp-evk", "imx8mp", "armv8a", TRANSLATING, 1, ARM64_POOLS, (2816, 12288, 4096, 20480))
 # The M7 cluster's kernel build of the same board.
-IMX_M7_MANIFEST = manifest_of("imx8mp-evk", "imx8mp", "armv7m", XMC_PROTECTION, 1, REGION_POOLS, (960, 8192, 512, 8192, "none"))
+IMX_M7_MANIFEST = manifest_of("imx8mp-evk", "imx8mp", "armv7m", XMC_PROTECTION, 1, REGION_POOLS, (960, 8192, 512, 8192))
 # Two cores of which the kernel schedules one, so no rule of a shared kernel applies.
 IMX_MANIFEST_2 = mutate(IMX_MANIFEST, [("  cores: 1\n  kernel_cores: 1\n", "  cores: 2\n  kernel_cores: 1\n")])[0]
-RV64_MANIFEST = manifest_of("qemu-riscv64", "virt_rv64", "rv64imac", TRANSLATING, 1, ARM64_POOLS, (2304, 12288, 4096, 20480, "none"))
+RV64_MANIFEST = manifest_of("qemu-riscv64", "virt_rv64", "rv64imac", TRANSLATING, 1, ARM64_POOLS, (2304, 12288, 4096, 20480))
 XMC_ENDPOINTS_2 = XMC_MANIFEST.replace("  endpoints: { default: 4,", "  endpoints: { default: 2,")
 XMC_ARENA = "    size: 0x40000\n    arena: true\n"
 UNENFORCED = [("  enforced: true\n", "  enforced: false\n")]
@@ -1246,10 +1245,9 @@ ADMISSION_ARMS = [
     # In UTF-8, two bytes to the letter.
     (None, "qemu-arm64.yaml", [sensor_args('["\\u00e9"]')], [argv_bounds(2, 10)], False),
     ("supply.args", "qemu-arm64.yaml", [sensor_args('["\\u00e9"]')], [argv_bounds(2, 9)], False),
-    ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2056\n    priority: 9\n")], [], False),
-    (None, "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2064\n    priority: 9\n")], [], False),
-    ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 4112\n    priority: 9\n")], [], False),
-    (None, "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 4096\n    priority: 9\n")], [], False),
+    ("supply.stack", "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 9\n", "    stack: 4104\n    priority: 9\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 9\n", "    stack: 4112\n    priority: 9\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 9\n", "    stack: 8192\n    priority: 9\n")], [], False),
     (None, "qemu-arm64.yaml", [("    stack: 4096\n    priority: 9\n", "    stack: 0x10000\n    priority: 9\n")], [], False),
     ("scheduling.line-core", "xmc4800-relax.yaml", [], [("  cores: 1\n  kernel_cores: 1\n", "  cores: 2\n  kernel_cores: 2\n")], True),
     (None, "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    core: 0\n"), ("    priority: 11\n", "    priority: 11\n    core: 1\n")],
@@ -1340,10 +1338,9 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 4\n")], False),
     ("supply.spawn-grants", "qemu-arm64.yaml", [("    watches: [sensor]\n", "    watches: [sensor]\n    uses: [/svc/sensor]\n")],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 1\n")], True),
-    ("supply.stack", "xmc4800-relax.yaml", [], [("  min_stack: 960\n", "  min_stack: 4096\n")], True),
+    ("supply.stack", "xmc4800-relax.yaml", [], [("  min_stack: 960\n", "  min_stack: 8192\n")], True),
     (None, "xmc4800-relax.yaml", [], [("  min_stack: 960\n", "  min_stack: 2048\n")], False),
-    ("supply.arena", "xmc4800-relax.yaml", [], [("  user_stack: 4096\n", "  user_stack: 0x10000\n"),
-                                                 ("  stack_stride: 4096\n", "  stack_stride: 0x10000\n")], True),
+    ("supply.arena", "xmc4800-relax.yaml", [], [("  root_stack: 4096\n", "  root_stack: 0x40000\n")], True),
     (None, "xmc4800-relax.yaml", [], [("  user_stack: 4096\n", "  user_stack: 0x2000\n")], False),
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 0x18000\n")], [], False),
     # What a task states of `ram_bytes` is set aside: past the arena, or with the blocks past it.
@@ -1351,9 +1348,9 @@ ADMISSION_ARMS = [
      [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x10000 }\n")], [], True),
     ("supply.arena", "xmc4800-relax.yaml",
      [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x8000 }\n")],
-     [("  user_stack: 4096\n", "  user_stack: 0x8000\n"), ("  stack_stride: 4096\n", "  stack_stride: 0x8000\n")], True),
+     [("  root_stack: 4096\n", "  root_stack: 0x20000\n")], True),
     (None, "xmc4800-relax.yaml", [],
-     [("  user_stack: 4096\n", "  user_stack: 0x8000\n"), ("  stack_stride: 4096\n", "  stack_stride: 0x8000\n")], False),
+     [("  root_stack: 4096\n", "  root_stack: 0x20000\n")], False),
     (None, "xmc4800-relax.yaml",
      [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x4000 }\n")], [], False),
     # On a translating board it is a ceiling, and no arena is asked.
@@ -1403,11 +1400,9 @@ MANIFEST_ARMS = [
                              "  board: platform/xmc4800/xmc4800-relax.yaml\n  memory: arena\n")], False),
     ("form.missing", [("  arch: armv7m\n", "")], True),
     ("form.missing", [("pools:\n  KICKOS_MAX_SPAWN_GRANTS: 6\n", "")], True),
-    ("form.missing", [("  stack_stride: 4096\n", "")], True),
     ("form.missing", [('  symbol_prefix: ""\n', "")], True),
     ("form.name", [('  symbol_prefix: ""\n', "  symbol_prefix: x\n")], False),
     (None, [('  symbol_prefix: ""\n', "  symbol_prefix: _\n")], False),
-    (None, [("  stack_stride: 4096\n", "  stack_stride: none\n")], False),
     ("form.missing", [("  window_rule: pow2\n", "")], True),
     (None, [("  window_rule: pow2\n  smallest_window: 32\n", "  window_rule: none\n")], False),
     ("form.missing", [("  window_rule: pow2\n  smallest_window: 32\n", "")], True),
@@ -1892,7 +1887,7 @@ def on_c6(edits, expect, chip_edits=(), names=None, manifest=C6_MANIFEST):
 
 
 F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
-                            (960, 4096, 512, 4096, "4096"))
+                            (960, 4096, 512, 4096))
 F411_DEFAULT = read(os.path.join(TREE, "boards", "f411disco", "composition.yaml"))
 F411_DMA = ("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/dma1]\n")
 F411_RAM_BYTES = ("    ceiling: 31\n", "    ceiling: 31\n    budgets: { ram_bytes: 0xC000 }\n")
@@ -2095,18 +2090,13 @@ XMC_UNENFORCED = mutate(XMC_MANIFEST, UNENFORCED)[0]
 # A region build whose seam states no unit: the kernel rounds and encodes at 16 bytes.
 NO_UNIT = UNENFORCED + [("  smallest_window: 32\n", "  smallest_window: 16\n")]
 K64F_NO_UNIT = mutate(K64F_MANIFEST, NO_UNIT)[0]
-XMC_NO_UNIT = mutate(XMC_MANIFEST, NO_UNIT + [("window_rule: pow2", "window_rule: granule"),
-                                              ("  stack_stride: 4096\n", "  stack_stride: none\n")])[0]
+XMC_NO_UNIT = mutate(XMC_MANIFEST, NO_UNIT + [("window_rule: pow2", "window_rule: granule")])[0]
 K64F_UNGUARDED = [("ends: never\n", "ends: never\naccepts: [no_protection]\n"),
                   ("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]")]
 XMC_ODD_REGION = [NO_PROTECTION, ("    size: 64\n", "    size: 0x41\n")]
 # A heap past the arena: the link places it, below the arena.
 HEAP = ("heap: 16384\n", "heap: 0x18000\n")
 C6_FREE = C6_MANIFEST.replace("  free_regions: 5\n", "  free_regions: %d\n")
-# Masked stacks of one stride on a granule unit: each sits on the stride's alignment.
-XMC_ODD_STACKS = mutate(XMC_MANIFEST, [("window_rule: pow2", "window_rule: granule"),
-                                       ("  user_stack: 4096\n", "  user_stack: 0x2000\n"),
-                                       ("  stack_stride: 4096\n", "  stack_stride: 0x2000\n")])[0]
 # Two watchers of blink, each reserving and self-granting a status block of its own.
 C6_WATCHERS = [("    maps: { /shm/state: rw }\n",
                 "    maps: { /shm/state: rw }\n"
@@ -2174,7 +2164,7 @@ def edited_platform_beside(root):
     edited = os.path.join(os.path.dirname(root), "edited")
     shutil.copytree(root, edited)
     chip = os.path.join(edited, "xmc4800", "chip.yaml")
-    write(chip, mutate(read(chip), [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x8000"))])[0])
+    write(chip, mutate(read(chip), [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x4000"))])[0])
     return run_admit([golden(root, "xmc4800-relax.yaml")], edited, manifest_path), []
 
 
@@ -2225,13 +2215,13 @@ ARM64_AMP = amp_of(MANIFESTS["qemu-arm64.yaml"], 4, "[[0, 2], [1, 3], [1, 4]]", 
 C6_AMP = amp_of(C6_MANIFEST, 1, "[[0, 2], [1, 3]]", "0x4000", "cached",
                 "[[0x40800000, 0x3C000], [0x4083C000, 0x3C000]]", "[0x40878000, 0x8000]")
 RP_MANIFEST = manifest_of("pizero2350", "rp2350", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
-                          (960, 8192, 512, 8192, "none"))
+                          (960, 8192, 512, 8192))
 RP_AMP = amp_of(RP_MANIFEST, 1, "[[0, 2], [1, 3]]", "0x4000", "cached",
                 "[[0x20000000, 0x3C000], [0x2003C000, 0x3C000]]", "[0x20078000, 0x8000]")
 # Each node's kernel driving one core, as one image per node does.
 ARM64_AMP_ONE_CORE = mutate(ARM64_AMP, [("  cores: 4\n", "  cores: 1\n")])[0]
 IMX_AMP = amp_of(manifest_of("imx8mp-evk", "imx8mp", "armv8a", XMC_PROTECTION.replace("enforced: true", "enforced: false"),
-                             1, ARM64_POOLS, (2816, 12288, 4096, 20480, "none")),
+                             1, ARM64_POOLS, (2816, 12288, 4096, 20480)),
                  1, "[[0, 2], [1, 3]]", "0x10000", "cached",
                  "[[0x40000000, 0x4000000], [0x44000000, 0x4000000]]", "[0x48000000, 0x20000]")
 RP_CONSOLES = mutate(RP_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart1, none]\n")])[0]
@@ -2928,8 +2918,6 @@ SCENARIOS = [
                                "           { path: /svc/console, rights: [write] }]\n"
                                "    budgets: { endpoints: 2 }\n")],
                              [("    budgets: {", "supply.budget")], [], XMC_ENDPOINTS_2, names="holds 4 of them")),
-    ("supply.arena", on_xmc([], [("version: ", "supply.arena")], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x6000"))],
-                            XMC_MANIFEST)),
     ("supply.arena", on_xmc([], [("version: ", "supply.arena")],
                             [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x6FF0"))], XMC_MANIFEST)),
     (None, on_xmc([], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x7000"))], XMC_MANIFEST)),
@@ -2944,16 +2932,13 @@ SCENARIOS = [
     (None, on_arm64_watcher(9, [])),
     ("supply.init-windows", on_c6(C6_WATCHERS, [("version: ", "supply.init-windows")], manifest=C6_FREE % 2)),
     (None, on_c6(C6_WATCHERS, [], manifest=C6_FREE % 3)),
-    ("supply.arena", on_xmc([], [("version: ", "supply.arena")],
-                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0xBFE0"))], XMC_ODD_STACKS)),
-    (None, on_xmc([], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0xC000"))], XMC_ODD_STACKS)),
     (None, edited_platform_beside),
     ("encoding.window", on_k64f(K64F_UNGUARDED, [("    devices: [/raw/dspi0]", "encoding.window")],
                                 [("[0x4002C000, 0x40]", "[0x4002C008, 0x40]")], manifest=K64F_NO_UNIT)),
     (None, on_k64f(K64F_UNGUARDED, [], [("[0x4002C000, 0x40]", "[0x4002C010, 0x40]")], manifest=K64F_NO_UNIT)),
     ("supply.arena", on_xmc(XMC_ODD_REGION, [("version: ", "supply.arena")],
-                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x53F0"))], XMC_NO_UNIT)),
-    (None, on_xmc(XMC_ODD_REGION, [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x5400"))], XMC_NO_UNIT)),
+                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x63F0"))], XMC_NO_UNIT)),
+    (None, on_xmc(XMC_ODD_REGION, [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x6400"))], XMC_NO_UNIT)),
     ("ownership.device", diagnostic_app("pvprobe", U0C1, [("    devices: ", "ownership.device")])),
     ("ownership.device", diagnostic_app("inprstorm", U0C1, [("    devices: ", "ownership.device")])),
     (None, partitioned("arm64", ARM64_PAIR, {}, [], ARM64_AMP)),
@@ -3471,13 +3456,12 @@ class Rounding(unittest.TestCase):
 
     def test_a_region_build_with_no_unit_rounds_at_16(self):
         rule = self.rule("granule", 16)
-        rule.stack_stride = None
         self.assertEqual((region.ram_size(0x41, rule), region.ram_align(0x41, rule)), (0x50, 16))
         self.assertEqual((region.ram_size(8, rule), region.ram_align(8, rule)), (16, 16))
 
     def boot(self, *wants, min_region=32, pow2=1, word_bits=32):
         said = io.StringIO()
-        arguments = ["region", "--min-region", str(min_region), "--pow2", str(pow2), "--stride", "0",
+        arguments = ["region", "--min-region", str(min_region), "--pow2", str(pow2),
                      "--word-bits", str(word_bits)] + [str(want) for want in wants]
         with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
             status = main(arguments)

@@ -443,7 +443,7 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
         -DKICKOS_AMP_TEXT_BASE=${KICKOS_AMP_TEXT_BASE}
         -DKICKOS_AMP_TEXT_SHARE=${KICKOS_AMP_TEXT_SHARE})
     endif()
-    # KICKOS_TLS_FIT_ASSERT reads the knob, the stride and the arch's ABI bias, scraped from
+    # KICKOS_TLS_FIT_ASSERT reads the knob and the arch's ABI bias, scraped from
     # the context.h the compiler reads so the two cannot disagree.
     if(KICKOS_TLS)
       list(APPEND _ld_defs -DKICKOS_TLS=1)
@@ -455,13 +455,13 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
       if(_tls_tcb_line STREQUAL "")
         message(FATAL_ERROR
           "KickOS: ${_tls_tcb_hdr} defines no KICKOS_ARCH_TLS_TCB, so the link cannot check "
-          "that a thread_local template fits one stride.")
+          "that a thread_local template fits a stack.")
       endif()
       string(REGEX REPLACE "^#define[ \t]+KICKOS_ARCH_TLS_TCB[ \t]+([0-9]+).*" "\\1" _tls_tcb "${_tls_tcb_line}")
-      list(APPEND _ld_defs -DKICKOS_ARCH_TLS_TCB=${_tls_tcb} -DKICKOS_TLS_STRIDE=${_tls_stride}
+      list(APPEND _ld_defs -DKICKOS_ARCH_TLS_TCB=${_tls_tcb}
                            -DKICKOS_STACK_ALIGN=${KICKOS_STACK_ALIGN})
       # What the arch's <kickos/arch/idle_floor.h> reads.
-      list(APPEND _ld_defs -DKICKOS_TLS_FROM_SP=${KICKOS_TLS_FROM_SP}
+      list(APPEND _ld_defs -DKICKOS_TLS_REGISTER=${KICKOS_TLS_REGISTER}
                            -DKICKOS_IDLE_STACK_SIZE=${KICKOS_IDLE_STACK_SIZE}
                            -DKICKOS_KERNEL_CORES=${KICKOS_KERNEL_CORES})
     else()
@@ -593,8 +593,8 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
     if(KICKOS_ARCH STREQUAL "rxv3")
       list(APPEND _ld_required KICKOS_TLS_EMUTLS_ASSERT)
     endif()
-    # Idle's thread-local carve, where the thread pointer is seated.
-    if(KICKOS_TLS AND NOT KICKOS_TLS_FROM_SP)
+    # Idle's thread-local carve, where the thread pointer is a register.
+    if(KICKOS_TLS AND KICKOS_TLS_REGISTER)
       list(APPEND _ld_required KICKOS_TLS_IDLE_ASSERT)
     endif()
     if(KICKOS_ARCH STREQUAL "armv7m")

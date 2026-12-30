@@ -17,12 +17,6 @@ endfunction()
 # alignment, of each further argument, as arch_ram_region_size and arch_ram_region_align give them.
 # A block the target's address space cannot hold fails the configure.
 function(kickos_ram_region_rule mn pow2 out)
-  # From the resolved configuration, as the C side reads it: a caller-passed stride could model a
-  # geometry the allocator does not produce.
-  set(_stride 0)
-  if(KICKOS_TLS AND KICKOS_TLS_FROM_SP)
-    set(_stride "${KICKOS_STACK_STRIDE}")
-  endif()
   math(EXPR _bits "${CMAKE_SIZEOF_VOID_P} * 8")
   get_property(_tool GLOBAL PROPERTY KICKOS_COMPOSE_TOOL)
   kickos_compose_inputs(_inputs "${_tool}")
@@ -33,7 +27,7 @@ function(kickos_ram_region_rule mn pow2 out)
   # Run from the tool's directory, which `-m` puts first on sys.path, never the build's.
   execute_process(
     COMMAND ${_python} -m kickos_compose region --min-region "${mn}" --pow2 "${pow2}"
-            --stride "${_stride}" --word-bits "${_bits}" ${ARGN}
+            --word-bits "${_bits}" ${ARGN}
     WORKING_DIRECTORY "${_tool}"
     RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
   if(NOT _rc EQUAL 0)

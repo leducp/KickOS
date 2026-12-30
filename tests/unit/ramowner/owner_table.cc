@@ -194,7 +194,7 @@ namespace
         uintptr_t const c = reinterpret_cast<uintptr_t>(second);
         ASSERT_GT(c, a);
         // Derived, not assumed: the alignment run-up between two blocks depends on the
-        // granule and on KICKOS_TLS, so a hard-coded stride would only test one posture.
+        // granule, so a hard-coded stride would only test one posture.
         EXPECT_FALSE(ram_owner_nameable(task_a(), a, static_cast<size_t>(c - a) + 128u));
         EXPECT_FALSE(ram_owner_nameable(task_b(), a, static_cast<size_t>(c - a) + 128u));
         // And the tail of the first plus the head of the second, wholly inside neither.

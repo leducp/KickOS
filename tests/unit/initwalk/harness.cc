@@ -35,8 +35,6 @@ namespace harness
         c.amp_ports = system.amp_ports;
         c.multicore = system.build.multicore;
         c.translating = system.build.translating;
-        c.sp_masked = system.build.sp_masked;
-        c.stride = system.limits.stride;
         c.min_stack = system.limits.min_stack;
         c.limits.cap_table = system.limits.cap_table;
         c.limits.tasks = system.limits.tasks;

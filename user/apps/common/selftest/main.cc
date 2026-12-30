@@ -2754,9 +2754,8 @@ namespace
 
     // Where no region descriptor shapes a stack.
 #if !KICKOS_MEMORY_ENFORCED
-    // Neither a power of two nor stride-aligned, and 16 past a 32-byte boundary: with no region
-    // descriptor and no thread_local declared, spawn owes it the ABI's alignment and nothing
-    // more on every arch. The worker runs the deepest kernel dispatch on it, hence the floor.
+    // Not a power of two, and 16 past a 32-byte boundary: with no region descriptor, spawn owes it
+    // the ABI's alignment and nothing more on every arch. The worker runs the deepest kernel dispatch on it, hence the floor.
     constexpr uint32_t CSTK_ODD = ((KICKOS_MIN_STACK_SIZE + CSTK_CARVE_LEAST + 31u) & ~31u) + 16u;
     constexpr uint32_t CSTK_BLOCK = CSTK_ODD + 32u;
     static_assert(CSTK_ODD >= KICKOS_MIN_STACK_SIZE + CSTK_CARVE_LEAST,
@@ -3290,15 +3289,9 @@ namespace
     // --- Caller-owned stack outside the arena ------------------------------------
     // A static stack lands in app .bss, outside the user-RAM arena, and an
     // unprivileged child's stack is an arena-confined grant: -KOS_EPERM, and no other code.
-    // Sized AND aligned to the TLS stride so the seat would admit it and only the arena
-    // bound can refuse it. Translating backends only: a stride-aligned static does not fit
-    // every .appdata window (esp32c6 carves 4K).
+    // Sized and aligned so the seat would admit it and only the arena bound can refuse it.
 #if KICKOS_HAVE_ASPACE
-#if KICKOS_TLS
-    alignas(KICKOS_TLS_STRIDE) unsigned char g_cstk_outside[KICKOS_TLS_STRIDE];
-#else
-    alignas(16) unsigned char g_cstk_outside[KICKOS_MIN_STACK_SIZE + CSTK_CARVE_LEAST];
-#endif
+    alignas(16) unsigned char g_cstk_outside[CSTK_STK];
     void t_caller_stack_arena()
     {
         TAP_CHECK(kos::thread::create(caller_stack_worker, nullptr, "cstkO", 10,
@@ -3365,11 +3358,7 @@ namespace
     constexpr uint32_t XG_BLK = 64;
     // main's block doubles as the stack the third case names, so it must clear the spawn's
     // own size and alignment gates and leave ownership the only thing that can refuse it.
-#if KICKOS_TLS
-    constexpr uint32_t XG_STK = KICKOS_TLS_STRIDE;
-#else
-    constexpr uint32_t XG_STK = KICKOS_MIN_STACK_SIZE + CSTK_CARVE_LEAST;
-#endif
+    constexpr uint32_t XG_STK = CSTK_STK;
     constexpr RamAsk XG_RAM = {XG_STK};
 #if KICKOS_SELFTEST_PEER
     void xg_noop(void*) {}

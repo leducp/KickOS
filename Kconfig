@@ -489,10 +489,10 @@ config KICKOS_ARM64_GIC_VERSION
 	default 2 if ARM64_GIC_V2
 	default 3 if ARM64_GIC_V3
 
-# The arch fact ARCH_TLS_FROM_SP, in the form CMake and C read.
-config KICKOS_TLS_FROM_SP
+# The arch fact ARCH_TLS_REGISTER, in the form CMake and C read.
+config KICKOS_TLS_REGISTER
 	int
-	default 1 if ARCH_TLS_FROM_SP
+	default 1 if ARCH_TLS_REGISTER
 	default 0
 
 # --- Kernel provisioning ----------------------------------------------------
@@ -918,7 +918,7 @@ config KICKOS_TLS
 	  THE MECHANISM IS NOT ONE REGISTER ON EVERY ISA. RISC-V and Xtensa have a thread
 	  pointer (tp, THREADPTR) the kernel writes at restore, and the sim has the FS base. Every ARM part in this fleet
 	  is M-profile and has none, so the compiler emits a call to __aeabi_read_tp, which
-	  libc and libgcc both leave undefined and the kernel must answer. RX has neither
+	  libc and libgcc both leave undefined and the user library answers from libc's state. RX has neither
 	  and falls back to emutls. ARCH_HAS_TLS in arch/Kconfig says which arch answers
 	  how, and which one cannot.
 
@@ -926,17 +926,6 @@ config KICKOS_TLS
 	  privileged code that read thread-local state through the incoming tp would trust a
 	  value the thread chose. The entry never reads it: tp is written FROM the control
 	  block at both ends, exactly as gp already is.
-
-	  WHERE THE ARCH SELECTS ARCH_TLS_FROM_SP IT FORCES POWER-OF-TWO STACK SIZES.
-	  Unprivileged code on ARM has no register that differs per thread except SP, so
-	  __aeabi_read_tp is SP masked down to the thread's own block. That is correct only
-	  when the blocks are STRIDED by a power of two, so there every arena block of one
-	  stride is aligned to it and KICKOS_USER_STACK_SIZE and
-	  KICKOS_ROOT_STACK_SIZE must be powers of two and must round to the SAME one. The
-	  top-level CMakeLists.txt refuses each failure by name at configure time, and
-	  cmake/boot_arena.cmake mirrors the align leg so the link-time assert models the
-	  geometry the allocator produces. On a part too small to pay that rounding, turning
-	  this off costs a thread_local and keeps a thread.
 
 config KICKOS_LIBC_NANO_DEFAULT
 	bool "Nano newlib for an image that names no profile"

@@ -46,7 +46,6 @@ namespace systems
         uint32_t task_notifications;
         uint32_t task_lines;
         uint32_t min_stack;
-        uint32_t stride;
         uint32_t kernel_cores;
     };
 

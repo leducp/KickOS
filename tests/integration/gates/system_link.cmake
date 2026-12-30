@@ -9,15 +9,13 @@ set(_system_link_arms "")
 # add the boot code of the other cores. A sim package has no cross toolchain file to link with.
 if(NOT KICKOS_ARCH STREQUAL "sim" AND KICKOS_CONFIG_VARIANT MATCHES "^(base|flat|amp.*)$")
   list(APPEND _system_link_arms none two noheap capture)
-  # The thread-local share of a stack is checked where SP is not masked and a thread-local object
-  # costs a block.
-  if(KICKOS_TLS AND NOT KICKOS_TLS_FROM_SP)
+  # The thread-local share of a stack is checked where a thread-local object costs a block.
+  if(KICKOS_TLS)
     list(APPEND _system_link_arms stack)
   endif()
   # The arena is checked where the board places its stacks in one region arena by the pow2 rule
   # the arm sizes its stack by.
-  if(NOT KICKOS_HAVE_ASPACE AND NOT KICKOS_TLS_FROM_SP AND KICKOS_CHIP_REGION_POW2
-     AND KICKOS_CHIP_REGION_GRANULE)
+  if(NOT KICKOS_HAVE_ASPACE AND KICKOS_CHIP_REGION_POW2 AND KICKOS_CHIP_REGION_GRANULE)
     list(APPEND _system_link_arms arena)
   endif()
   # The heap is checked where it is an enforcing window's pad.

@@ -9,7 +9,7 @@
 #                               [--asserts <file.ld>] [--fragment <file.cmake>] [--gate <file.c>] [--name <name>]
 # python -m kickos_compose cost <composition> --manifest <manifest>
 # python -m kickos_compose chip <chip or board file> --arch <arch> --include-dir <dir> --chip-dir <dir>
-# python -m kickos_compose region --min-region <n> --pow2 <0|1> --stride <n> --word-bits <n> <want>...
+# python -m kickos_compose region --min-region <n> --pow2 <0|1> --word-bits <n> <want>...
 #
 # Against a manifest, the chip and board files are the ones its `descriptions` names. A run that
 # refuses exits REFUSED; any other failure exits otherwise.
@@ -93,8 +93,6 @@ def main(argv):
                                               "region rule gives each want, one pair per line")
     rule.add_argument("--min-region", required=True, type=int, help="arch_mpu_min_region")
     rule.add_argument("--pow2", required=True, type=int, help="arch_mpu_region_pow2")
-    rule.add_argument("--stride", required=True, type=int,
-                      help="the block a thread pointer is masked from SP to, 0 for none")
     rule.add_argument("--word-bits", required=True, type=int, help="the target's address width")
     rule.add_argument("wants", nargs="*", type=int, help="the block sizes asked for")
     arguments = parser.parse_args(argv)
@@ -103,8 +101,7 @@ def main(argv):
         return run_chip(arguments)
 
     if arguments.command == "region":
-        figures, refused = boot_figures(arguments.wants, arguments.min_region, arguments.pow2, arguments.stride,
-                                        arguments.word_bits)
+        figures, refused = boot_figures(arguments.wants, arguments.min_region, arguments.pow2, arguments.word_bits)
         if figures is None:
             print("kickos_compose: a block of %d bytes rounds past the %d-bit address space, where no region "
                   "descriptor names it" % (refused, arguments.word_bits), file=sys.stderr)

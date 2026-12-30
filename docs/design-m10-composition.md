@@ -730,7 +730,7 @@ installed beside the package's CMake files, where `kickos_compose` finds it.
 | `target` | board, chip, arch; cores, kernel cores; on an AMP node, its node, the partition's nodes, its ports and the bytes of its user share | the resolved Kconfig, and the node and port list as `tools/kconfig/genconfig.py` derives them |
 | `protection` | whether the build enforces its unit; the window rule, `pow2` (a power of two, naturally aligned), `granule` (a multiple of the smallest window, 16 bytes on a region build whose seam states no unit) or `none` (a translating build, whose page is its chip file's), and the smallest window, as the seams state them whether or not the build enforces, the kernel rounding every arena block and checking every device window by them either way; `KICKOS_MAX_THREAD_WINDOWS` as `thread_windows` | `KICKOS_MEMORY_ENFORCED`, `KICKOS_HAVE_ASPACE`, the chip file's region rule, and the resolved Kconfig |
 | `pools` | every `KICKOS_MAX_*` but `KICKOS_MAX_THREAD_WINDOWS`, `KICKOS_ARGV_MAX`, every `KICKOS_BUDGET_*` default, `KICKOS_MAX_SPAWN_GRANTS`, the RAM owner table size, `KICKOS_ASPACE_RANGES` | the resolved Kconfig |
-| `threads` | the priority range; `KICKOS_MIN_STACK_SIZE` as `min_stack`; `KICKOS_USER_STACK_SIZE`, the stack a runtime spawn defaults to, as `user_stack`; the idle and root stacks; `KICKOS_STACK_ALIGN` as `stack_align`; `stack_stride`, the block every stack is where the thread pointer is SP masked, or `none` | declared in `cmake/sched_geometry.cmake` and `cmake/stack_geometry.cmake`, the stride as the top-level `CMakeLists.txt` derives it, and the resolved Kconfig |
+| `threads` | the priority range; `KICKOS_MIN_STACK_SIZE` as `min_stack`; `KICKOS_USER_STACK_SIZE`, the stack a runtime spawn defaults to, as `user_stack`; the idle and root stacks; `KICKOS_STACK_ALIGN` as `stack_align` | declared in `cmake/sched_geometry.cmake` and `cmake/stack_geometry.cmake`, and the resolved Kconfig |
 | `descriptions` | the board's chip and board files, by their path beside the manifest, on a board that has them; admission and emission against the manifest read the board and chip there and nowhere else | `platform/<chip>/<board>.yaml` and its chip file, copied beside the manifest |
 | `default` | `composition`, the board's default composition, by its path beside the manifest, on a board that has one, which needs its descriptions | `boards/<board>/composition.yaml`, copied beside the manifest |
 | `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/init/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
@@ -841,7 +841,7 @@ as long as its deadline allows.
 ## The init's walk
 
 1. At boot, reserve the init's private block, each watcher's status block, the shared regions
-   and, where SP is not masked, the tasks' stacks, which the kernel hands out
+   and the tasks' stacks, which the kernel hands out
    zeroed, so each region is zeroed once; create every served endpoint and keep it with HANDOUT and without WAIT;
    create each watcher's notification.
 2. Scan tasks in file order. Leave a task pending while an endpoint it `uses` is unready.
@@ -870,8 +870,7 @@ init spends exactly:
 - a memory domain on a region board where it starts on request, its creator
   being free to give it one, the kernel keeping two, a mapped region being a window; on a translating board every task, the init's included, spends
   one;
-- its one thread, at its `stack`, or one whole stride where
-  the thread pointer is SP masked; the init's own thread is root's slot, the one thread
+- its one thread, at its `stack`; the init's own thread is root's slot, the one thread
   of the init's budget;
 - the endpoint it serves, held for its users and by the init;
   a task started on request is passed its endpoint by its creator, whose budget pays for it,
@@ -896,8 +895,7 @@ counted at what it keeps plus the most one start holds, whatever order the start
 The init reserves, once for life, its private block, the task count plus the shared region
 count times the private record size the manifest's `init` section declares, each watcher's
 status block, the count of tasks it watches times the status record size it declares, each
-shared region and, where the thread pointer is not SP masked, each task's
-stack. On a region board it self-grants its private block and each status block
+shared region and each task's stack. On a region board it self-grants its private block and each status block
 into root's region set, whose `KICKOS_MPU_MAX_REGIONS`
 root's code, its static data where the build carves that window, and its stack already hold, a
 self-grant spending a region whether or not the build enforces, root being unprivileged on every
@@ -908,13 +906,8 @@ reservation, a self-grant taking the range its reservation holds, within `KICKOS
 
 A user task's `stack` is at least `KICKOS_MIN_STACK_SIZE` and a multiple of `KICKOS_STACK_ALIGN`;
 the thread-local block on top of that floor is a fact of the linked image, so the link-time
-`ASSERT`s the tool emits check it. Where the thread pointer is SP masked every stack is one
-stride-sized, stride-aligned block, so there a `stack` is a requested minimum: one above the
-stride is refused, and the init gives each thread a whole stride and never hands the
-composition's figure over as a caller stack. On a region board the idle and root stacks, then the
-init's reservations in the order above, then the kernel's default stacks of
-`KICKOS_USER_STACK_SIZE` in start order, each on the stride's alignment where SP is masked, are
-carved from the chip file's arena entry, each rounded and aligned as the allocator places it, below the
+`ASSERT`s the tool emits check it. On a region board the idle and root stacks, then the
+init's reservations in the order above, are carved from the chip file's arena entry, each rounded and aligned as the allocator places it, below the
 range each task's `ram_bytes` sets aside from its top; the
 heap is the link's, below the arena, and the link's `ASSERT` stays the final word on the arena.
 

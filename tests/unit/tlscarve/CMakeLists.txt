@@ -26,29 +26,26 @@ foreach(_case span empty)
     LIBRARIES kickos_kseam)
 endforeach()
 
-# `seat` differs from the two above in ONE clause, TLSCARVE_FROM_SP 0: the arch that SEATS the
-# thread pointer from the context. Same fabrication, same stride, same reserve, so what it
-# reports is attributable to that clause.
+# `seat` reads only which stacks are admitted: any size, at the ABI's alignment.
 kickos_add_unit_test(NAME tls_carve_seat
   SOURCES tlscarve_shim.cc tlscarve_seat.cc
   KERNEL
-  LIBRARIES kickos_kseam
-  DEFINITIONS TLSCARVE_FROM_SP=0)
+  LIBRARIES kickos_kseam)
 
-# `idle` is a masking arch with a thread_local declared above one kernel core: every core's idle
-# is refused by admission yet must still be created.
+# `idle` is an arch whose thread pointer is no register, with a thread_local declared above one
+# kernel core: every core's idle takes its stack uncarved.
 kickos_add_unit_test(NAME tls_carve_idle
   SOURCES tlscarve_shim.cc tlscarve_idle.cc
-  LIBRARIES kickos_kseam_smp
-  DEFINITIONS TLSCARVE_STRIDE=4096u)
+  LIBRARIES kickos_kseam_smp)
 
-# `reent` is a seating arch with a libc state carve and no thread_local, two kernel cores: a pool
-# thread's carve is the state alone and every idle's is nothing. `below` is a masking arch with a
-# thread_local: the template is seated past the state, which the carve leaves unwritten.
+# `reent` is an arch whose thread pointer is a register, with a libc state carve and no
+# thread_local, two kernel cores: a pool thread's carve is the state alone and every idle's is
+# nothing. `below` has a thread_local: the template is seated past the state, which the carve
+# leaves unwritten.
 kickos_add_unit_test(NAME tls_carve_reent
   SOURCES tlscarve_shim.cc tlscarve_reent.cc
   LIBRARIES kickos_kseam_smp
-  DEFINITIONS TLSCARVE_REENT_CARVE=96u TLSCARVE_STRIDE=4096u TLSCARVE_FROM_SP=0)
+  DEFINITIONS TLSCARVE_REENT_CARVE=96u TLSCARVE_REGISTER=1)
 kickos_add_unit_test(NAME tls_carve_below
   SOURCES tlscarve_shim.cc tlscarve_below.cc
   LIBRARIES kickos_kseam
@@ -58,11 +55,11 @@ kickos_add_unit_test(NAME tls_carve_below
 kickos_add_unit_test(NAME tls_carve_images
   SOURCES tlscarve_shim.cc tlscarve_images.cc
   LIBRARIES kickos_kseam
-  DEFINITIONS TLSCARVE_IMAGES=1 TLSCARVE_FROM_SP=0)
+  DEFINITIONS TLSCARVE_IMAGES=1 TLSCARVE_REGISTER=1)
 
 # The x86-64 layout, thread_locals below the thread pointer and words of the arch's at it.
 kickos_add_unit_test(NAME tls_carve_above
   SOURCES tlscarve_shim.cc tlscarve_above.cc
   LIBRARIES kickos_kseam
-  DEFINITIONS TLSCARVE_IMAGES=1 TLSCARVE_FROM_SP=0 TLSCARVE_TCB=0u TLSCARVE_ABOVE=32u
+  DEFINITIONS TLSCARVE_IMAGES=1 TLSCARVE_REGISTER=1 TLSCARVE_TCB=0u TLSCARVE_ABOVE=32u
               TLSCARVE_REENT_CARVE=96u)

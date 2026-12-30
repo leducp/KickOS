@@ -1756,12 +1756,7 @@ namespace selftest
     // alive until the victim finishes.
     constexpr uint64_t HOSTILE_EL1H = 0x205u; // M[3:0] = EL1h, plus the debug mask
     constexpr uint32_t HOSTILE_WINDOW = 1024; // spans the whole armv8a exception frame
-#if KICKOS_TLS
-    // The TLS seat admits a caller stack of exactly one stride, stride-aligned.
-    constexpr uint32_t HOSTILE_STACK = KICKOS_TLS_STRIDE;
-#else
     constexpr uint32_t HOSTILE_STACK = 8192;
-#endif
     // The victim has private globals, so report through the block shared with main.
     void hostile_victim(void* arg) // caps: E(SIGNAL)@0
     {

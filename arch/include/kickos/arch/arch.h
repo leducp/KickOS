@@ -266,9 +266,8 @@ void arch_context_init(struct arch_context* ctx,
                        void* stack_base, size_t stack_size,
                        int privileged);
 
-#if KICKOS_TLS && !KICKOS_TLS_FROM_SP
-// Seat the thread pointer a context arch_context_init built resumes with, on a backend that
-// seats it from the context rather than deriving it from SP.
+#if KICKOS_TLS && KICKOS_TLS_REGISTER
+// Seat the thread pointer a context arch_context_init built resumes with.
 void arch_context_tls(struct arch_context* ctx, uintptr_t thread_pointer);
 #endif
 
@@ -536,9 +535,7 @@ static inline size_t arch_ram_region_size(size_t want)
     return p;
 }
 
-// Required block alignment; equal to region size in power-of-two mode. Where the thread
-// pointer is SP masked down to the stride, a block of exactly one stride also sits on one,
-// since only such a block can be a thread's stack (tls_stack_admissible).
+// Required block alignment; equal to region size in power-of-two mode.
 static inline size_t arch_ram_region_align(size_t want)
 {
     size_t const min = arch_mpu_min_region();
@@ -551,12 +548,6 @@ static inline size_t arch_ram_region_align(size_t want)
             geometry = arch_ram_region_size(want);
         }
     }
-#if KICKOS_TLS && KICKOS_TLS_FROM_SP
-    if (arch_ram_region_size(want) == KICKOS_TLS_STRIDE and KICKOS_TLS_STRIDE > geometry)
-    {
-        return KICKOS_TLS_STRIDE;
-    }
-#endif
     return geometry;
 }
 
@@ -589,12 +580,6 @@ static inline size_t arch_ram_range_align(size_t size)
             }
         }
     }
-#if KICKOS_TLS && KICKOS_TLS_FROM_SP
-    if (size >= KICKOS_TLS_STRIDE and KICKOS_TLS_STRIDE > align)
-    {
-        return KICKOS_TLS_STRIDE;
-    }
-#endif
     return align;
 }
 

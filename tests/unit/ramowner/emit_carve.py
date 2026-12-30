@@ -28,7 +28,7 @@ def main(argv):
     rows = []
     for n in range(SETS):
         pow2 = n % 2
-        manifest = region.seam_manifest(32, pow2, 0)
+        manifest = region.seam_manifest(32, pow2)
         tasks = [task(rng.choice((0, rng.randrange(0x20, 0xC000)))) for _ in range(TASKS)]
         dma = []
         for _ in range(BLOCKS):

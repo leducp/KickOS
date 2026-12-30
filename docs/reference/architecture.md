@@ -1772,8 +1772,7 @@ the arena for each declaration that states some, and it is that task's for the l
   kept for a later range that fits it.
 - *Inside.* A block is a region: its size counts as the hardware rounds it. Blocks are placed from the top
   of the range down. Where a region is a power of two, blocks whose rounded sizes add up to the budget
-  always fit, in any order. One exception on a granule board whose thread pointer is SP masked: a block of
-  exactly one stack stride sits on its own size, and may skip bytes.
+  always fit, in any order.
 - *Reset.* No call frees one block. All of a task's blocks go at once when its next incarnation is
   created, which waits until every thread of the last one, and every task it created, is gone. Nothing
   can then reach the range: a memory window is lent only by a creator to a task it creates, a wait or a

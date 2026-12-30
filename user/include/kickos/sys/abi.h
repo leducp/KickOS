@@ -728,10 +728,7 @@ struct kos_thread_params
                          // sibling task's included. Under translation it must ALSO be
                          // reachable in the task the child joins. App static data is neither,
                          // nor is the AMP user share: -KOS_EPERM.
-                         // -KOS_EINVAL unless 16-aligned; where the thread pointer is SP masked
-                         // (armv6m, armv7m, rxv3) and the image declares a thread_local, also
-                         // unless it is KICKOS_TLS_STRIDE-aligned and stack_size is exactly one
-                         // stride.
+                         // -KOS_EINVAL unless 16-aligned.
     uint32_t stack_size; // size of the caller stack (bytes); ignored when stack_base == 0.
                          // -KOS_EINVAL unless a multiple of 16 and at least KICKOS_MIN_STACK_SIZE
                          // plus the carve: the thread's libc state (KICKOS_REENT_CARVE) and the

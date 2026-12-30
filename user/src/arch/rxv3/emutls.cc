@@ -13,6 +13,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/reent.h>
 
 #if KICKOS_TLS
 
@@ -105,15 +106,8 @@ namespace
 
 // Answers every thread_local access on rxv3, UNPRIVILEGED AND IN THE CALLING THREAD. It
 // cannot read the current TCB out of a kernel global: on an enforcing board that load
-// faults. RX hands unprivileged code no register that differs per thread except the stack
-// pointer, so the thread pointer is derived from R0 and every arena block of exactly
-// KICKOS_TLS_STRIDE, the only size a stack can be, is aligned to it (arch_ram_region_align).
-//
-// THE SUBTRACT IS NOT DEFENSIVE, IT IS THE EDGE OF THE RANGE. A stack top is EXCLUSIVE, so
-// a thread with an empty stack has R0 exactly at base + stride, which masks to the NEXT
-// block and hands it its neighbour's storage. Masking R0 - 1 puts every R0 in
-// (base, base + stride] on base. R0 == base cannot occur: the carve is taken off the stack
-// and ctx.stack_lo is raised above it.
+// faults. RX has no thread pointer register, so the block is found from _impure_ptr, the running
+// thread's libc state and the base of its stack block, which the kernel writes at every switch-in.
 extern "C" void* __emutls_get_address(void* anchor)
 {
     // THE ANCHOR IS THE ONLY UNTRUSTED INPUT and everything below walks a table reached
@@ -149,15 +143,11 @@ extern "C" void* __emutls_get_address(void* anchor)
     }
 
     // The block starts KICKOS_REENT_CARVE above the stack's base, past the thread's libc state.
-    uintptr_t sp;
-    __asm__ volatile("mov.l r0, %0" : "=r"(sp));
-    unsigned char* const tp = reinterpret_cast<unsigned char*>(
-        ((sp - 1u) & ~static_cast<uintptr_t>(KICKOS_TLS_STRIDE - 1u)) + KICKOS_REENT_CARVE);
+    unsigned char* const tp = reinterpret_cast<unsigned char*>(_impure_ptr) + KICKOS_REENT_CARVE;
 
     // tls_seat() zeroes the whole block at thread_create and nothing else writes the header,
     // so brk == 0 means this thread has allocated nothing yet. A brk outside the block is a
-    // block that was never seated: idle's stack is below one stride so it takes no carve,
-    // and masking an SP inside it lands on whatever precedes the arena.
+    // block that was never seated: idle's stack takes no carve.
     uint16_t* const brk = reinterpret_cast<uint16_t*>(tp);
     uint16_t* const table = reinterpret_cast<uint16_t*>(tp + HEADER_BYTES);
     if (*brk == 0)
@@ -170,8 +160,8 @@ extern "C" void* __emutls_get_address(void* anchor)
     }
 
     // Bounded on the fast path too: the table lives in the thread's own block, which the
-    // thread can write, and an offset is only 16 bits, so an unchecked 65535 lands eight
-    // strides away inside a NEIGHBOUR's block.
+    // thread can write, and an offset is only 16 bits, so an unchecked 65535 lands
+    // far away inside a NEIGHBOUR's block.
     uint16_t const cached = table[index];
     if (cached != 0)
     {
