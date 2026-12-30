@@ -73,6 +73,8 @@ namespace
     {
         kos_self_t const* const driver = seam::task("console");
         EXPECT_EQ(seam::grant_notify(driver, "/init/events"), CAP0);
+        EXPECT_EQ(seam::grant_watch(driver, "/dev/uart0"), 1u << 0);
+        EXPECT_EQ(seam::grant_watch(driver, "/raw/usic0/ch0"), 0u) << "watched under its other name";
         EXPECT_EQ(seam::grant_irq(driver, "irq").cap, CAP0 + 1u);
         EXPECT_EQ(seam::grant_endpoint(driver, "/svc/console"), CAP0 + 2u);
         EXPECT_EQ(seam::grant_endpoint(driver, "/svc/sensor"), KOS_CAP_NONE);

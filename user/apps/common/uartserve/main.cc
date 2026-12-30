@@ -24,9 +24,9 @@ namespace
     constexpr uint8_t FRAMED[] = "framed\n";
     constexpr uint8_t RAW[] = "raw\n";
     constexpr uint32_t WANT = 16u;
-    constexpr uint32_t UART_EVENT = 1u << 0; // /dev/uart1 is the first thing the task watches
 
     int g_fails = 0;
+    uint32_t g_event = 0; // what /dev/uart1 raises
 
     int32_t reach(struct kos_uart* uart, struct kos_uart_config const* cfg)
     {
@@ -64,13 +64,14 @@ int main(int, char**)
 
     int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
     verdict("bind", rc == 0, rc);
+    g_event = kos_grant_watch("/dev/uart1");
 #if UARTSERVE_CONSOLE
     // -KOS_EBADF from the kernel's console.
     rc = kos_console_flush(kos::after(std::chrono::seconds{5}));
     verdict("the console served by its task", rc == 0, rc);
 #endif
 #if UARTSERVE_OWN
-    (void)kos_notify_wait(UART_EVENT, KOS_POLL, nullptr); // arms the line, ahead of the open
+    (void)kos_notify_wait(g_event, KOS_POLL, nullptr); // arms the line, ahead of the open
 #endif
     rc = reach(&uart, &cfg);
     verdict("open", rc >= static_cast<int32_t>(BAUD - BAUD_OFF_BY) and rc <= static_cast<int32_t>(BAUD + BAUD_OFF_BY), rc);
@@ -108,7 +109,7 @@ int main(int, char**)
         n += static_cast<uint32_t>(rc);
         if (n < WANT)
         {
-            waited = kos_notify_wait(UART_EVENT, until, nullptr);
+            waited = kos_notify_wait(g_event, until, nullptr);
         }
     }
     verdict("read", rc >= 0, rc);

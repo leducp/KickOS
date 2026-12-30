@@ -1076,7 +1076,7 @@ while (st.alive)
     {
         continue;
     }
-    kos_notify_wait(1u << 0, KOS_NEVER, NULL);
+    kos_notify_wait(kos_grant_watch("/svc/gps"), KOS_NEVER, NULL);
     kos_task_status(0, &st);
     if (st.alive and st.deaths != deaths)
     {

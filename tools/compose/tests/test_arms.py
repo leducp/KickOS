@@ -900,7 +900,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 13
+  table: 14
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -1388,7 +1388,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 13\n", "  table: 13\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 14\n", "  table: 14\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1417,11 +1417,11 @@ MANIFEST_ARMS = [
     ("form.missing", [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n", "  enforced: false\n")], True),
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 13\n", "  table: 9\n")], False),
+    ("form.version", [("  table: 14\n", "  table: 9\n")], False),
     ("form.boolean", [("  enforced: true\n", "  enforced: yes\n")], False),
     ("form.type", [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: six\n")], False),
     ("form.type", [("  chip: platform/xmc4800/chip.yaml\n", "  chip: [platform/xmc4800/chip.yaml]\n")], False),
-    ("form.range", [("  table: 13\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 14\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
     ("form.missing", [("  select_bits: %d\n" % SELECT_BITS, "")], True),

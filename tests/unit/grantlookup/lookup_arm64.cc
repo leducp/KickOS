@@ -70,6 +70,19 @@ namespace
         }
     };
 
+    TEST_F(Lookup, a_watch_is_found_by_the_name_its_task_gives_it)
+    {
+        kos_self_t const* const health = seam::task("health");
+        EXPECT_EQ(seam::grant_watch(health, "app"), 1u << 0);
+        EXPECT_EQ(seam::grant_watch(health, "sensor"), 1u << 1);
+        EXPECT_EQ(seam::grant_watch(health, "/svc/sensor"), 1u << 2) << "the endpoint of a task it watches too";
+        EXPECT_EQ(seam::grant_watch(seam::task("app"), "/svc/sensor"), 1u << 0);
+        EXPECT_EQ(seam::grant_watch(seam::task("app"), "sensor"), 0u) << "the server of a path it watches";
+        EXPECT_EQ(seam::grant_watch(health, "health"), 0u);
+        EXPECT_EQ(seam::grant_watch(health, nullptr), 0u);
+        EXPECT_EQ(seam::grant_watch(seam::task("sensor"), "app"), 0u) << "it watches nothing";
+    }
+
     TEST_F(Lookup, a_server_finds_the_signal_of_each_watcher_and_none_past_the_last)
     {
         EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 0u, nullptr), CAP0 + 2u);
@@ -206,6 +219,7 @@ namespace
         as_sensor();
         EXPECT_EQ(seam::grant_endpoint(nullptr, "/svc/sensor"), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_notify(nullptr, "/init/events"), KOS_CAP_NONE);
+        EXPECT_EQ(seam::grant_watch(nullptr, "sensor"), 0u);
         expect_no_window(seam::grant_mmio(nullptr, "/raw/rtc"));
         expect_no_window(seam::grant_mem(nullptr, "/shm/history"));
         expect_no_window(seam::grant_ports(nullptr, "/raw/rtc"));

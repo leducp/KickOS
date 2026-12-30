@@ -130,7 +130,6 @@ namespace
     int32_t open_unnamed(uint8_t* held)
     {
         struct kos_eth_config cfg = {};
-        cfg.notify = kos_grant_notify("/init/events");
         cfg.rx_count = DEPTH;
         cfg.tx_count = DEPTH;
         int32_t const rc = kos_eth_open(&g_eth.port, "/dev/eth0", &cfg);

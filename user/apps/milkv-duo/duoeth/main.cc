@@ -24,7 +24,6 @@ namespace
     bool address_is_kept()
     {
         struct kos_eth_config cfg = {};
-        cfg.notify = kos_grant_notify("/init/events");
         cfg.rx_count = DEPTH;
         cfg.tx_count = DEPTH;
         uint8_t held[KOS_ETH_ADDR_LEN] = {};

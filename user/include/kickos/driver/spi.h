@@ -52,7 +52,7 @@ extern "C"
     struct kos_spi_bus_config
     {
         // The bits the lines of the bus raise in the notification the calling thread has bound
-        // (kos_notify_bind): bit i where the bus is the i-th entry of the task's `watches`. A transfer
+        // (kos_notify_bind): kos_grant_watch(name) for a bus the task watches. A transfer
         // waits for any of them and takes it. An engine that polls needs none: leave it 0.
         uint32_t events;
     };

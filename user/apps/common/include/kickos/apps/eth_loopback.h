@@ -29,10 +29,9 @@ namespace kickos::apps
         uint32_t descriptor_bytes; // of one slot, whose first word has CONTROLLERS set while the controller owns it
     };
 
-    // One per program. The first entry of `watches` in the composition is /dev/eth0.
+    // One per program, whose composition watches /dev/eth0.
     struct EthLoopback
     {
-        static constexpr uint32_t PORT = 1u << 0;
         static constexpr uint16_t DEPTH = 8;
         static constexpr uint32_t SHORTEST = 60u;
         // Longer than the longest frame takes there and back.
@@ -47,6 +46,7 @@ namespace kickos::apps
         uint32_t pace = 1u; // turns of spin() to a point of POINTS: more on a faster core
 
         struct kos_eth port = {};
+        uint32_t event = 0; // what the port raises
         uint8_t* block = nullptr; // the controller's memory, the same at every open
         alignas(8) uint8_t out[KOS_ETH_FRAME_MAX + 1u] = {};
         alignas(8) uint8_t in[KOS_ETH_FRAME_MAX + 1u] = {};
@@ -58,7 +58,7 @@ namespace kickos::apps
 
         bool told(int64_t usecs)
         {
-            return kos_notify_wait(PORT, kos_after(kos_monotonic_now(), kos_us(usecs)), nullptr) == 0;
+            return kos_notify_wait(event, kos_after(kos_monotonic_now(), kos_us(usecs)), nullptr) == 0;
         }
 
         // Takes every frame there is until nothing more is raised for a while. How many frames, or a refusal.
@@ -92,7 +92,7 @@ namespace kickos::apps
 
         int32_t open(struct kos_eth_config cfg)
         {
-            cfg.notify = kos_grant_notify("/init/events");
+            event = kos_grant_watch("/dev/eth0");
             memcpy(cfg.mac, address, sizeof(address));
             int32_t const rc = kos_eth_open(&port, "/dev/eth0", &cfg);
             if (rc != 0)
@@ -664,7 +664,7 @@ namespace kickos::apps
                 (void)kos_eth_tx_give(&port, room, SHORTEST);
                 if (by_wait)
                 {
-                    (void)kos_notify_wait(PORT, KOS_NEVER, nullptr);
+                    (void)kos_notify_wait(event, KOS_NEVER, nullptr);
                     woken.add(now() - from - clock);
                 }
                 else

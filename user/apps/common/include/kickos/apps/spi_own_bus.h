@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The open of the SPI bus a task drives itself, the first entry of its composition's `watches`, whose
-// lines so raise bit 0 of its notification.
+// The open of the SPI bus a task drives itself and watches under the same name.
 
 #ifndef KICKOS_APPS_SPI_OWN_BUS_H
 #define KICKOS_APPS_SPI_OWN_BUS_H
@@ -23,7 +22,7 @@ namespace kickos::apps
             return bound;
         }
         struct kos_spi_bus_config cfg = {};
-        cfg.events = 1u << 0;
+        cfg.events = kos_grant_watch(name);
         return kos_spi_bus_open(bus, name, &cfg);
     }
 }

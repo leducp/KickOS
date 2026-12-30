@@ -17,7 +17,6 @@
 namespace
 {
     constexpr char NAME[] = "/svc/loop";
-    constexpr uint32_t EVENT = 1u << 0; // the first entry of `watches`
     constexpr std::chrono::seconds LONGEST{10};
     constexpr int32_t BAUD = 115200;
     // Several times what the driver queues, each way.
@@ -65,7 +64,7 @@ namespace
 
     int wait_event()
     {
-        return kos_notify_wait(EVENT, kos::after(LONGEST), nullptr);
+        return kos_notify_wait(kos_grant_watch(NAME), kos::after(LONGEST), nullptr);
     }
 
     unsigned char byte_at(uint32_t i)
