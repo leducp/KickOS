@@ -9,7 +9,7 @@ import re
 
 from .descriptions import (
     APERTURE_UNITS, POW2_UNITS, check_board, check_chip, device_layout, device_symbols, line_macro, line_symbols, memory_layout,
-    memory_symbol, reaches, setting_text, unit_views, PHY_MODES, PIN_TRIGGERS,
+    memory_symbol, reaches, setting_text, unit_views, PHY_MODES, PHY_PARTS, PIN_TRIGGERS,
 )
 from .subset import Report, index_below, read_utf8
 
@@ -855,12 +855,16 @@ def emit_devices(view):
 def eth_ports(entries):
     """The PHY of each Ethernet device, for the engine of a chip that has one."""
     modes = "".join("        %s = %d,\n" % (mode, value) for value, mode in enumerate(PHY_MODES))
-    rows = "".join('        {"%s", %du, phy_mode::%s},\n' % (entry.name, entry.phy[0], entry.phy[1])
+    parts = "".join("        %s = %d,\n" % (part, value) for value, part in enumerate(("standard",) + PHY_PARTS))
+    rows = "".join('        {"%s", %du, phy_mode::%s, phy_part::%s},\n'
+                   % (entry.name, entry.phy[0], entry.phy[1], entry.phy[2] or "standard")
                    for entry in entries if entry.phy is not None)
-    text = ("\n    // The PHY of each Ethernet device: its MDIO address, and how the board wires it to the controller.\n"
+    text = ("\n    // The PHY of each Ethernet device: its MDIO address, how the board wires it to the controller, and\n"
+            "    // which PHY it is where clause 22 is not enough to drive it.\n"
             "    enum class phy_mode : uint8_t\n    {\n%s    };\n\n"
+            "    enum class phy_part : uint8_t\n    {\n%s    };\n\n"
             "    struct eth_port\n    {\n        char const* name;\n        uint8_t phy_address;\n"
-            "        phy_mode mode;\n    };\n\n" % modes)
+            "        phy_mode mode;\n        phy_part part;\n    };\n\n" % (modes, parts))
     if rows:
         text += ("    inline constexpr eth_port eth_port_rows[] = {\n%s    };\n"
                  "    inline constexpr eth_port const* eth_ports = eth_port_rows;\n" % rows)
@@ -1105,8 +1109,8 @@ def pin_values(chip, stem, pin):
 
 def board_values(view):
     """[(macro, value, ref)] of board_pins.h: the console device and each of its lines, each
-    console pin's port, bit and the value its selector and input select take, and the diagnostic
-    LED."""
+    console pin's port, bit and the value its selector and input select take, the diagnostic LED,
+    and the pin that resets the PHY of each Ethernet device."""
     board = view.board
     if board is None:
         return []
@@ -1152,6 +1156,10 @@ def board_values(view):
             if active == "low":
                 low = 1
             values.append(("KICKOS_BOARD_LED_ACTIVE_LOW", low, None))
+    for entry in board.devices:
+        if entry.phy is not None and entry.phy[3] is not None:
+            stem = "KICKOS_BOARD_%s_PHY_RESET" % entry.name[len("/dev/"):].upper()
+            values.extend(pin_values(chip, stem, entry.phy[3]))
     return values
 
 

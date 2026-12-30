@@ -15,6 +15,9 @@
 
 #include <board_devices.h>
 
+#include "eth_phy.h"
+#include "eth_phy_dp83825.h"
+
 #include <stdint.h>
 
 namespace kickos::eth
@@ -144,6 +147,35 @@ namespace kickos::eth
         return 0;
     }
 
+    constexpr bool board_names_parts()
+    {
+        for (uint32_t i = 0u; i < board::eth_port_count; i++)
+        {
+            if (board::eth_ports[i].part != board::phy_part::standard)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Whether a PHY of the board needs more than clause 22. Where none does, no code for one is built in.
+    constexpr bool PARTS = board_names_parts();
+
+    // phy::start, and beside it what the PHY of the port needs of its own.
+    inline int32_t phy_start(struct kos_eth const* e, phy::Mdio const& mdio, bool gigabit)
+    {
+        bool const loopback = e->loopback == KOS_ETH_LOOP_PHY;
+        if constexpr (PARTS)
+        {
+            if (e->part == static_cast<uint8_t>(board::phy_part::dp83825))
+            {
+                return phy::dp83825::start(mdio, e->phy, loopback);
+            }
+        }
+        return phy::start(mdio, e->phy, gigabit, loopback);
+    }
+
     // The port's memory, `bytes` of it: 0 with the two addresses in `e`, or a refusal. The device is stopped.
     inline int32_t memory_get(struct kos_eth* e, uint32_t bytes)
     {
@@ -177,6 +209,10 @@ namespace kickos::eth
         e->window = static_cast<uint16_t>(window);
         e->phy = port->phy_address;
         e->mode = static_cast<uint8_t>(port->mode);
+        if constexpr (PARTS)
+        {
+            e->part = static_cast<uint8_t>(port->part);
+        }
         e->rx.count = cfg->rx_count;
         e->tx.count = cfg->tx_count;
         e->promiscuous = cfg->promiscuous;

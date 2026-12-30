@@ -22,7 +22,7 @@ if(KICKOS_CHIP STREQUAL "cv1800b")
 endif()
 
 # NXP's ENET, one block on several chips.
-if(KICKOS_CHIP MATCHES "^(imx8mp|mk64f)$")
+if(KICKOS_CHIP MATCHES "^(imx8mp|imxrt1062|mk64f)$")
   add_subdirectory(enet)
 endif()
 

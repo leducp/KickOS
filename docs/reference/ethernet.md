@@ -16,7 +16,9 @@ devices:
 ```
 
 `address` is the PHY's on the MDIO bus, 0 to 31. `mode` is how the board wires it: `mii`, `rmii` or `rgmii`. `pins` lists
-the pads, as for any device.
+the pads, as for any device. Two more fields are for the boards that need them. `part: dp83825` names a PHY that the standard
+registers are not enough for, here a DP83825I that the chip gives 50 MHz. `reset: GPIO_B0_14` is the pin that resets the PHY,
+low. The kernel drives that pin, and no task may take it. The composer refuses it on a chip whose kernel drives none.
 
 The composition gives the port to one task, with its memory:
 
@@ -66,7 +68,8 @@ engine runs in the thread that calls it.
 - A frame has no FCS, either way: the controller adds it and checks it. A received one keeps its padding.
 - `kos_eth_send` and `kos_eth_receive` copy. They never wait: a full ring and an empty one answer `-KOS_EAGAIN`.
 - `cfg.mac` all zero takes the address the controller holds, which a boot loader or the last driver left there. A
-  K64F holds none after a reset. An XMC4800 holds none at any open, because a close and a death reset its controller. A CV1800B
+  K64F holds none after a reset. An RT1062 holds the one in its fuses, which the boot gives the controller: on a Teensy 4.1,
+  the address PJRC gave the board. An XMC4800 holds none at any open, because a close and a death reset its controller. A CV1800B
   keeps it through both. With none held the open answers `-KOS_EINVAL`: the program gives one.
 - A buffer of the program that is not on a word boundary is copied by bytes, which on the K64F and the XMC4800 takes three
   times as long. On the CV1800B every copy is by bytes, as its C library is built for size: the longest frame takes 294 us to
@@ -135,10 +138,16 @@ the CV1800B keeps both. What is lent stays lent.
 **A link that is already up stays up.** The open leaves the PHY alone where its link is up on the same offer, and the first
 `kos_eth_link` finds it. So a program that crashed and was restarted has its port back at once: on the frdmk64f it echoes
 again within 22 ms, and on the xmc4800-relax too, where a negotiation makes it 1.8 s. On the
-milkv-duo a looped frame is back 14 ms after the crash, and 15 ms with rings of 200 frames. The frames under way at the crash are lost.
+milkv-duo a looped frame is back 14 ms after the crash, and 15 ms with rings of 200 frames; on the teensy41, 5 ms. The frames under way at the crash are lost.
 
-The PHY is driven by its standard registers alone, those of IEEE 802.3 clause 22, and always negotiates. The one exception is the
-power of the PHY inside the CV1800B, which takes a page select and a register of its own.
+The PHY is driven by its standard registers alone, those of IEEE 802.3 clause 22, and always negotiates. There are two exceptions.
+The power of the PHY inside the CV1800B takes a page select and a register of its own. The DP83825I of the Teensy 4.1 has to
+be told that its clock is 50 MHz, and its loopback takes a second bit.
+
+**On the RT1062 the chip gives the PHY its clock.** The boot starts the Ethernet PLL, where the composition gives `/raw/enet` its
+`dma:`, holds the PHY in reset and gives it the clock. That takes half a millisecond at most. The first open lets the PHY go, and
+waits the 2 ms it needs before its first MDIO access. A later open finds the pin high and does not touch it, so
+a link that is up stays up. A program that holds `/raw/gpio2` can reset the PHY, as the pin is on that port.
 
 **On the XMC4800 the controller needs the PHY's clock to come out of its reset.** A PHY gives none while it is powered down,
 or in its own reset after a power on. The open then starts the PHY first, which needs no clock, and waits for it, up to one
@@ -176,6 +185,8 @@ before the frame comes. So:
   while a send was refused, so the cost is at most one wake for each frame of a ring kept full.
 - *A smaller count restarts the controller*, whose armed slots still count by the old one.
 
+The ENET of the i.MX 8M Plus and of the RT1062 has a register for each direction, with a count and a time in it.
+
 **The DesignWare MAC of the XMC4800 and the CV1800B counts in its descriptors too, and has a timer for received frames.** So:
 
 - *A count of received frames alone* works as on the K64F.
@@ -194,28 +205,29 @@ before the frame comes. So:
 
 ## What each chip has
 
-| | i.MX 8M Plus, ENET1 | K64F | XMC4800 | CV1800B |
-| --- | --- | --- | --- | --- |
-| engine | `system/driver/enet` | the same | `system/driver/dw_mac`, a Synopsys DesignWare MAC | the same |
-| speeds | 10, 100, and 1000 Mbit/s over RGMII | 10 and 100 Mbit/s | 10 and 100 Mbit/s | 100 Mbit/s, looped back |
-| longest frame | 1518 bytes, one VLAN tag included | the same | the same | the same |
-| memory | 1568 bytes for each frame of depth, and 64 | 1568 bytes for each frame of depth | 1552 bytes for each frame of depth | the same |
-| shortest rings | 1 | 1 | received: 2, and 1 becomes 2; sent: 1 | the same |
-| coalescing, frames | 1 to 255, no more than the ring is deep | received: 2 to the depth of the ring; sent: none | 2 to the depth of the ring | the same |
-| coalescing, time | steps of 64 clocks, 0.24 us at 266 MHz; 15.7 ms at most | none | received: steps of 3.56 us, 907 us at most; sent: none | received: steps of 0.85 us, 218 us at most; sent: none |
-| one limit alone | the hardware needs both: the other is set to its largest, and reads back so | a count is always alone | either | either |
-| loopback in the MAC | with an MII or RGMII PHY | none over RMII, which has no MII clock | over RMII too | over RMII too |
-| confinement of its DMA | none is programmed | its own block, by the kernel | the chip's data memory, by the bus | none |
-| lines | `mac` | `tx`, `rx` and `err`, all three | `sr0` | `sbd` |
-| run on | QEMU | the frdmk64f | the xmc4800-relax | the milkv-duo, with no cable |
-| manual | IMX8MPRM Rev. 3, 11.6 | K64P144M120SF5RM Rev. 5, 45 | XMC4700/XMC4800 Reference Manual V1.3, 15 | CV1800B/CV1801B preliminary datasheet, 5.1, and the XMC4800's |
+| | i.MX 8M Plus, ENET1 | i.MX RT1062, ENET | K64F | XMC4800 | CV1800B |
+| --- | --- | --- | --- | --- | --- |
+| engine | `system/driver/enet` | the same | the same | `system/driver/dw_mac`, a Synopsys DesignWare MAC | the same |
+| speeds | 10, 100, and 1000 Mbit/s over RGMII | 10 and 100 Mbit/s | 10 and 100 Mbit/s | 10 and 100 Mbit/s | 100 Mbit/s, looped back |
+| longest frame | 1518 bytes, one VLAN tag included | the same | the same | the same | the same |
+| memory | 1568 bytes for each frame of depth, and 64 | the same | 1568 bytes for each frame of depth | 1552 bytes for each frame of depth | the same |
+| shortest rings | 1 | 1 | 1 | received: 2, and 1 becomes 2; sent: 1 | the same |
+| coalescing, frames | 1 to 255, no more than the ring is deep | the same | received: 2 to the depth of the ring; sent: none | 2 to the depth of the ring | the same |
+| coalescing, time | steps of 64 clocks, 0.24 us at 266 MHz; 15.7 ms at most | the same steps, 0.48 us at 132 MHz; 31.8 ms at most | none | received: steps of 3.56 us, 907 us at most; sent: none | received: steps of 0.85 us, 218 us at most; sent: none |
+| one limit alone | the hardware needs both: the other is set to its largest, and reads back so | the same | a count is always alone | either | either |
+| loopback in the MAC | with an MII or RGMII PHY | none over RMII, which has no MII clock | the same | over RMII too | over RMII too |
+| confinement of its DMA | none is programmed | none | its own block, by the kernel | the chip's data memory, by the bus | none |
+| lines | `mac` | `mac` | `tx`, `rx` and `err`, all three | `sr0` | `sbd` |
+| run on | QEMU | the teensy41, with no cable | the frdmk64f | the xmc4800-relax | the milkv-duo, with no cable |
+| manual | IMX8MPRM Rev. 3, 11.6 | IMXRT1060RM Rev. 3, 41 | K64P144M120SF5RM Rev. 5, 45 | XMC4700/XMC4800 Reference Manual V1.3, 15 | CV1800B/CV1801B preliminary datasheet, 5.1, and the XMC4800's |
 
 The XMC4800's controller needs a system clock of 100 MHz or more, which is the highest of the three a program may choose:
 at another the open answers `-KOS_ENOTSUP`, and a change on an open port is the program's own doing.
 
 A new chip with an ENET joins with `arch/<family>/chip/<chip>/regs/enet.h`, one with a DesignWare MAC with a
 `regs/dw_mac.h`. Each needs a `classes: { eth: [] }` on the device in its chip file, and a `kos_periph_enable` and a
-`kos_periph_clock_hz` that know the block. A chip with another controller writes an engine to
+`kos_periph_clock_hz` that know the block. A PHY that needs registers of its own is a `part` of the board file and a header
+beside `eth_phy_dp83825.h`, which every engine takes through `eth_port.h`. A chip with another controller writes an engine to
 `system/driver/front/eth_engine.h`. The PHY's code, the open, the rings (`eth_port.h`) and the two calls that copy are
 shared.
 
@@ -248,10 +260,12 @@ and an open stop the DMA before they reset the controller.
 
 ## The limits today
 
+- **The RT1062's port has run looped back alone**, on the teensy41, whose connector is not fitted. `TODO.md` lists what a cable
+  has to show.
 - **Of the i.MX 8M Plus nothing has run on silicon.** `imx8mp-evk` is an emulated board. What QEMU 11.1.4 was seen to leave out of its
   ENET: the coalescing, the address filter, both loopbacks, the padding of a short frame, and every line but the one of
   source 118. `TODO.md` lists what is owed.
-- A change of the link raises no bit. It would take the PHY's interrupt pin, which no board here wires to its chip.
+- A change of the link raises no bit. It would take the PHY's interrupt pin, which the teensy41 alone wires to its chip.
 - No hardware timestamp, no multicast filter, no pause frames, no frame past 1518 bytes.
 
 ## What shows it
@@ -278,3 +292,8 @@ same on the xmc4800-relax, and measures each time it asks for. `duoeth` does it 
 connector, through the MAC and through the PHY, but aims its DMA nowhere else: what an address outside memory does to that chip's bus is not documented. All
 three print timings. `duoethrestart` crashes its driver there with 25 ms of frames to send,
 so that each of ten restarts opens the port while the controller still sends.
+
+`teensyeth` is both in one image, as each flash of a Teensy may take a hand on its button. Its driver goes through the arms of the
+loopback, both limits of the coalescing included, and prints the registers of the PHY and what it finds on a cable. Then it
+dies ten times with 9 ms of frames to send, and each next life has a frame back 5 ms after the death. Its first open gives no
+address, and finds the board's.

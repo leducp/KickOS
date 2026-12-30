@@ -346,7 +346,7 @@ namespace
         {
             return rc;
         }
-        return phy::start({e, mdio_read, mdio_write}, e->phy, false, e->loopback == KOS_ETH_LOOP_PHY);
+        return kickos::eth::phy_start(e, {e, mdio_read, mdio_write}, false);
     }
 
     // -------------------------------------------------------------------------------------------------

@@ -23,7 +23,7 @@ namespace kickos::imxrt1062::aipstz_gate
     constexpr uintptr_t GATED[] = {
         mmap::USB1_BASE,     mmap::LPUART1_BASE, mmap::LPUART2_BASE, mmap::LPUART3_BASE,
         mmap::LPUART4_BASE, mmap::LPUART5_BASE, mmap::LPUART6_BASE, mmap::LPUART7_BASE,
-        mmap::LPUART8_BASE,
+        mmap::LPUART8_BASE, mmap::ENET_BASE,
     };
 
     // The OPACR word holding `base`'s slot, or 0 for a base with no entry.

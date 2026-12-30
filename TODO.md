@@ -114,28 +114,31 @@ another test red, or the entry says what is lost.
 - [ ] **Shared libraries on MMU boards, with dynamic loading.** Goes with loading programs from
       storage. A fixed-address runtime in the boot image would not survive it.
 
-- [ ] **A device's DMA memory (`docs/reference/dma.md`) has run on QEMU and on the milkv-duo.** On the frdmk64f the
-      ENET's driver crashes with frames under way over a real cable (`ethrestart`). Owed on silicon: the same in the
-      uncached region of an MPU board, on the teensy41.
-
 - [ ] **The Ethernet class (`docs/reference/ethernet.md`) runs on QEMU's i.MX 8M Plus, on the frdmk64f and on the
-      xmc4800-relax, and looped back on the milkv-duo.** What follows it, in order:
-  - the RT1062, with both coalescing limits measured, which no emulator models;
+      xmc4800-relax, and looped back on the milkv-duo and the teensy41.** What follows it, in order:
   - KickCAT's socket over the class;
   - the stamp each descriptor already carries, given to the caller;
   - a service that shares a port between programs by EtherType, and the connect that reaches it;
-  - a bit raised at a change of the link, on a board that wires the PHY's interrupt pin to its chip. The frdmk64f takes it
-    to J14, a header that is not fitted, and the xmc4800-relax to P1.3 through R401, a jumper that is open.
-- [ ] **The ENET's errata are read for one mask of one chip**, the K64F's 1N83J (Rev. 1), which names none. Its other mask, the
-      i.MX 8M Plus's and the RT1062's are owed. What matters most: whether a write of `TDAR` or `RDAR` can be lost against
-      the controller clearing it, which would leave an armed frame unsent until the next one. NXP lists that for `TDAR` on
-      other chips (e6358). On the frdmk64f `k64eth` puts 10000 of each across that moment and loses none.
+  - a bit raised at a change of the link, on a board that wires the PHY's interrupt pin to its chip. The teensy41 does, to
+    GPIO_B0_15, where the pin powers the PHY down until its register 17 makes it an output. The frdmk64f takes it to J14, a
+    header that is not fitted, and the xmc4800-relax to P1.3 through R401, a jumper that is open.
+- [ ] **The ENET's errata are read for the K64F's mask 1N83J (Rev. 1) and for the RT1062 (A, Rev. 1.3, and B, Rev. 1.1).**
+      None names it. The K64F's other mask and the i.MX 8M Plus's are owed. What matters most: whether a write of `TDAR` or
+      `RDAR` can be lost against the controller clearing it, which would leave an armed frame unsent until the next one. NXP
+      lists that for `TDAR` on other chips (e6358). On the frdmk64f `k64eth` puts 10000 of each across that moment and loses
+      none.
 - [ ] **Ethernet on the frdmk64f: what has not run.** 10 Mbit/s and half duplex, a change of the link's speed under traffic, a
       cable pulled, frames of 1515 to 1518 bytes over a cable (the PC sent 1514 at most; the PHY's loopback carries them),
       and the worst time from the interrupt to the thread beside other work. Measured at 120 MHz, on an idle system: a send
       or a receive that copies takes 6 us for 60 bytes and 28 us for 1518, or 81 us from a buffer off a word boundary; a
       lent frame takes 5 us each way at any length; from the interrupt to the thread, 22 us, 25 at worst; 60 bytes to a PC's
       program and back, 93 us at best.
+- [ ] **Ethernet on the teensy41: what has not run.** Anything over a cable: `ethrestart` against a PC, which runs `ethecho` too,
+      for whole frames at 100 Mbit/s and a link that outlives a crash. Then 10 Mbit/s, half duplex, and a cable pulled. Measured
+      looped back at 396 MHz, on an idle system: a send that copies takes 1.5 us for 60 bytes and 4.3 us for 1518, a receive
+      2.4 and 19 us, or 71 us into a buffer off a word boundary; a lent frame takes 1.5 us each way at any length; from the
+      interrupt to the thread, 3.4 us. A frame sent from where there is no memory stops the controller, and the next open has
+      it back.
 - [ ] **Ethernet on the xmc4800-relax: what has not run.** A power on with the PHY still in its own reset (the board never lost
       its power on the bench; the wait for it is shown by the unit tests, and on the board by a PHY powered down), a cable
       pulled, frames of 1515 to 1518 bytes over a cable, and the worst time from the interrupt to the thread beside other
@@ -395,7 +398,8 @@ listed only for what no emulator and no host test shows.
 - [ ] **By eye, the terminal panic's LED blink:** teensy41, esp32-wroom, esp32c6-wroom, xmc4800-relax,
       f411disco, blackpill, and picopi on an official Pico (the bench's clone has no LED on GPIO25).
 - [ ] **The `usbcon` program on picopi, pizero2350 and teensy41** (`usbcdcwit`, `wallclock_usb`, `selftest_usbcon`), and there
-      killed with a `restart` while the host sends. Host tests alone have run its controllers' code.
+      killed with a `restart` while the host sends. On the teensy41 it has carried a test's output, and nothing from the host.
+      Host tests alone have run the other two.
 - [ ] **A rate at each end of the divisor's range**, on every UART engine that programs one.
 - [ ] **A capture crossing a 32-bit wrap of the clock** on f411disco, teensy41 and rx72m, whose wrap is
       now counted by the overflow interrupt; `sam3x8e` once a due works.

@@ -149,7 +149,7 @@ namespace kickos::test::enet
                 return false;
             }
             Bd* const bd = rx_bd(rx_at);
-            EXPECT_EQ(bd->buffer % 16u, 0u);
+            EXPECT_EQ(bd->buffer % kickos::enet::DMA_ALIGN, 0u);
             Frame whole = frame;
             whole.insert(whole.end(), {0xDE, 0xAD, 0xBE, 0xEF});
             uint32_t const room = reg[0x188];
@@ -402,7 +402,7 @@ namespace kickos::test::enet
                 return;
             }
             mdio_left--;
-            bool const answers = phy.present and ((frame >> 23) & 31u) == phy.address;
+            bool const answers = phy.answers((frame >> 23) & 31u);
             uint32_t const r = (frame >> 18) & 31u;
             if (((frame >> 28) & 3u) == 2u)
             {

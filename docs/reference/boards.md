@@ -150,6 +150,11 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   enforcing build programs its fixed rows before the caches are on, and a build that enforces
   nothing leaves the caches off. HardFault and NMI keep the fixed rows, since every PMSAv7 board
   sets `HFNMIENA`. The checked record is *`teensy41` -- what the M7 may speculate into* below.
+  **Its Ethernet runs looped back in its PHY**, and has not run over a cable (`TODO.md`). The PHY is a DP83825I, U6 on the top of the board, and the six holes beside it
+  take the connector of PJRC's kit. The loopback tests need neither the kit nor a cable. The schematic
+  (pjrc.com/teensy/schematic.html) gives it no crystal and no strap resistor. The chip makes its 50 MHz, on GPIO_B1_10,
+  and drives its reset, on GPIO_B0_14. Its interrupt and power-down pin goes to GPIO_B0_15, which nothing uses. The board is
+  sold without the PHY too: `kos_eth_open` then answers `-KOS_ENXIO`.
 - **`f411disco` shares SPI1's PA5/PA6/PA7 with the onboard L3GD20 / I3G4250D gyro**, and the
   gyro's SDO sits on PA6, which is MISO. Its chip-select is **PE3**. Anything driving SPI1 here
   must preset PE3 HIGH (GPIOE output, through the pinmux seam) before any SCK activity, so the

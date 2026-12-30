@@ -32,6 +32,12 @@ namespace kickos::imxrt1062::pinmux
     // A pin's pair not listed here has no input select this call writes.
     constexpr daisy_row DAISY[] = {
         {reg::iomuxc::LPUART6_RX_SELECT_INPUT, 1u, 3u, 2u, 1u}, // GPIO_AD_B0_03 ALT2, RM 11.6.336
+        {reg::iomuxc::ENET0_RXDATA_SELECT_INPUT, 2u, 20u, 3u, 1u}, // GPIO_B1_04 ALT3, RM 11.6.265
+        {reg::iomuxc::ENET1_RXDATA_SELECT_INPUT, 2u, 21u, 3u, 1u}, // GPIO_B1_05 ALT3, RM 11.6.266
+        {reg::iomuxc::ENET_RXEN_SELECT_INPUT, 2u, 22u, 3u, 1u}, // GPIO_B1_06 ALT3, RM 11.6.267
+        {reg::iomuxc::ENET_IPG_CLK_RMII_SELECT_INPUT, 2u, 26u, 6u, 1u}, // GPIO_B1_10 ALT6, RM 11.6.263
+        {reg::iomuxc::ENET_RXERR_SELECT_INPUT, 2u, 27u, 3u, 1u}, // GPIO_B1_11 ALT3, RM 11.6.268
+        {reg::iomuxc::ENET_MDIO_SELECT_INPUT, 2u, 31u, 0u, 2u}, // GPIO_B1_15 ALT0, RM 11.6.264
     };
 
     // func encoding:

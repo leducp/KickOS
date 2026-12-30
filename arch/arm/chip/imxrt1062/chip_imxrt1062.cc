@@ -15,6 +15,7 @@
 #include <kickos/arch/clk_q32.h>
 #include <kickos/arch/wrap_extend.h>
 #include <kickos/console_tx.h>
+#include <kickos/dma.h>
 #include <kickos/io/mmio.h>
 #include <kickos/sys/abi.h>
 #include <kickos/usb_device.h>
@@ -22,6 +23,7 @@
 #include "mpu.h"
 #include "regs.h"
 #include "aipstz_gate.h"
+#include "enet_gate.h"
 #include "pinmux.h"
 #include "mpu_rows.h"
 #include <kickos/chip_limits.h>
@@ -347,6 +349,13 @@ namespace
         constexpr uintptr_t DATA = KICKOS_BOARD_CONSOLE_BASE + reg::lpuart::DATA_OFFSET;
     }
 
+#if defined(KICKOS_BOARD_ETH0_PHY_RESET_PORT)
+#define KICKOS_IMXRT1062_ENET 1
+    static_assert(KICKOS_BOARD_ETH0_PHY_RESET_PORT == 2, "enet_gate.h drives the PHY's reset through GPIO2 alone");
+#else
+#define KICKOS_IMXRT1062_ENET 0
+#endif
+
     static_assert(KICKOS_BOARD_LED_PORT == 2, "this backend clocks and drives the LED through GPIO2 alone");
     constexpr uint32_t LED_BIT = 1u << KICKOS_BOARD_LED_BIT;
 
@@ -456,6 +465,12 @@ void arch_init(void)
     {
         usb_clock_init();
     }
+#if KICKOS_IMXRT1062_ENET
+    if (kickos::dma_row_of(mmap::ENET_BASE, mmap::ENET_SIZE) >= 0)
+    {
+        kickos::imxrt1062::enet_gate::boot<r32>(KICKOS_BOARD_ETH0_PHY_RESET_BIT);
+    }
+#endif
     kickos_armv7m_init();
 }
 
@@ -585,18 +600,22 @@ void arch_idle_wait(void)
     __asm volatile("nop");
 }
 
-// Every LPUART runs off uart_clk_root.
+// Every LPUART runs off uart_clk_root, and the ENET off ipg_clk_root.
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
     if (lpuart_of(base).base != 0u)
     {
         return reg::lpuart::UART_CLK_ROOT_HZ;
     }
+    if (base == mmap::ENET_BASE)
+    {
+        return kickos::imxrt1062::enet_gate::clock_hz<r32>(SystemCoreClock);
+    }
     return 0u;
 }
 
-// An LPUART but the console takes its CCGR gate, which sits in the kernel-reserved CCM, then its
-// bridge access like any gated block; usb_clock_init did USB1's clock half.
+// An LPUART but the console and the ENET take their CCGR gate, which sits in the kernel-reserved CCM,
+// then their bridge access like any gated block; usb_clock_init did USB1's clock half.
 int arch_periph_enable(uintptr_t base)
 {
     lpuart_row const uart = lpuart_of(base);
@@ -608,6 +627,16 @@ int arch_periph_enable(uintptr_t base)
         }
         r32(uart.ccgr) |= uart.cg;
     }
+#if KICKOS_IMXRT1062_ENET
+    if (base == mmap::ENET_BASE)
+    {
+        int const rc = kickos::imxrt1062::enet_gate::enable<r32>(KICKOS_BOARD_ETH0_PHY_RESET_BIT);
+        if (rc != 0)
+        {
+            return rc;
+        }
+    }
+#endif
     return kickos::imxrt1062::aipstz_gate::open(base, r32);
 }
 

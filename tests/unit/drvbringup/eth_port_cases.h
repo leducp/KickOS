@@ -9,6 +9,7 @@
 //     mdio_ends(), and Mac::TX_FAILS, Mac::WINDOW and Mac::damages();
 //   - turn_off(), what kos_periph_disable does to the block, Mac::TURNS_OFF, whether that leaves it off, and
 //     Mac::KEEPS_ADDRESS, whether an address outlives it;
+//   - KICKOS_TEST_PHY_INSIDE, 1 where the PHY is the chip's own, so that no board wires another;
 //   - Mac::COUNTS_IN_SLOTS, where the slots of the receive ring count the frames of one interrupt.
 // Every access of the driver to a register, and every barrier, is a step (g_step), at which a case may have the model
 // move a frame.
@@ -67,6 +68,7 @@ namespace eth_port
     int g_badge_rc = 0;
     int g_notify_rc = 0;
     int g_enable_rc = 0;
+    int64_t g_enabled_at = 0;
     int g_disable_rc = 0;
     int g_dma_rc = 0;
     uint64_t g_device = Mac::DEVICE;
@@ -201,6 +203,7 @@ extern "C"
         if (g_enable_rc == 0)
         {
             g_mac->on = true;
+            g_enabled_at = g_now;
         }
         return g_enable_rc;
     }
@@ -438,6 +441,132 @@ TEST_F(EthPort, an_open_cut_short_leaves_no_link_on_an_offer_nobody_negotiated)
         cut++;
     }
     EXPECT_GE(cut, 9u) << "five reads and more, and four writes";
+}
+
+#if not KICKOS_TEST_PHY_INSIDE
+// A DP83825I with no strap, its clock from the controller (SNLS638A, Tables 13, 35 and 36, and 6.6).
+class EthDp83825 : public EthPort
+{
+protected:
+    static constexpr char const* NAME = "/dev/eth4";
+    using Writes = std::vector<std::pair<uint32_t, uint16_t>>;
+
+    void SetUp() override
+    {
+        EthPort::SetUp();
+        mac.phy.reg[0] = 0x3100u;
+        mac.phy.reg[1] = 0x7849u;
+        mac.phy.reg[22] = 0x0100u;
+        mac.phy.reg[23] = 0x0001u;
+        mac.phy.has_own = true;
+        mac.phy.settled = [] { return g_now - g_enabled_at >= 2000000; };
+    }
+
+    struct kos_eth_config looped()
+    {
+        struct kos_eth_config cfg = config();
+        cfg.loopback = KOS_ETH_LOOP_PHY;
+        return cfg;
+    }
+};
+
+TEST_F(EthDp83825, it_is_told_its_clock_ahead_of_everything_and_no_sooner_than_it_listens)
+{
+    ASSERT_EQ(open(config(), NAME), 0);
+    ASSERT_FALSE(mac.phy.writes.empty());
+    EXPECT_EQ(mac.phy.writes.front(), std::make_pair(uint32_t{23u}, uint16_t{0x0081u})) << "50 MHz, the rest as it was";
+    EXPECT_EQ(mac.phy.writes.back(), std::make_pair(uint32_t{0u}, uint16_t{0x1200u}));
+    EXPECT_EQ(mac.phy.reg[22], 0x0100u);
+}
+
+TEST_F(EthDp83825, its_loopback_takes_a_bit_of_its_own_and_the_next_open_takes_it_back)
+{
+    ASSERT_EQ(open(looped(), NAME), 0);
+    EXPECT_EQ(mac.phy.writes, (Writes{{23u, 0x0081u}, {0u, 0x6100u}, {22u, 0x0104u}}))
+        << "the loop of its own once it no longer negotiates";
+    ASSERT_EQ(kos_eth_close(&port), 0);
+    mac.phy.writes.clear();
+    ASSERT_EQ(open(looped(), NAME), 0);
+    EXPECT_EQ(mac.phy.writes, (Writes{{0u, 0x6100u}}));
+    ASSERT_EQ(kos_eth_close(&port), 0);
+
+    mac.phy.writes.clear();
+    ASSERT_EQ(open(config(), NAME), 0);
+    EXPECT_EQ(mac.phy.writes.front(), std::make_pair(uint32_t{22u}, uint16_t{0x0100u})) << "ahead of the negotiation";
+    EXPECT_EQ(mac.phy.writes.back(), std::make_pair(uint32_t{0u}, uint16_t{0x1200u}));
+}
+
+TEST_F(EthDp83825, a_link_that_is_up_outlives_its_driver)
+{
+    ASSERT_EQ(open(config(), NAME), 0);
+    mac.phy.link_up(FULL_100 | HALF_100 | FULL_10 | HALF_10);
+    mac.phy.writes.clear();
+    ASSERT_EQ(open(config(), NAME), 0) << "the driver before died";
+    EXPECT_TRUE(mac.phy.writes.empty());
+    struct kos_eth_link_state link = {};
+    ASSERT_EQ(kos_eth_link(&port, &link), 0);
+    EXPECT_EQ(link.up, 1u);
+}
+
+TEST_F(EthDp83825, an_open_cut_anywhere_is_told_and_the_next_one_is_whole)
+{
+    for (bool const loop : {false, true})
+    {
+        struct kos_eth_config cfg = config();
+        if (loop)
+        {
+            cfg = looped();
+        }
+        uint32_t cut = 0;
+        while (true)
+        {
+            SetUp();
+            mac.mdio_left = cut;
+            int32_t const rc = open(cfg, NAME);
+            mac.mdio_left = ~0u;
+            if (rc == 0)
+            {
+                break;
+            }
+            ASSERT_EQ(rc, -KOS_EIO) << cut;
+            EXPECT_EQ(port.regs, 0u);
+            ASSERT_EQ(open(cfg, NAME), 0) << cut;
+            EXPECT_EQ(mac.phy.reg[23], 0x0081u) << cut;
+            uint16_t test = 0x0100u;
+            uint16_t control = 0x1000u;
+            if (loop)
+            {
+                test = 0x0104u;
+                control = 0x6100u;
+            }
+            EXPECT_EQ(mac.phy.reg[22], test) << cut;
+            EXPECT_EQ(mac.phy.reg[0], control) << cut;
+            cut++;
+        }
+        EXPECT_GE(cut, 7u);
+    }
+}
+
+TEST_F(EthDp83825, a_board_without_it_is_refused)
+{
+    mac.phy.present = false; // the Teensy 4.1 is sold without its PHY too
+    EXPECT_EQ(open(config(), NAME), -KOS_ENXIO);
+    EXPECT_EQ(port.regs, 0u);
+}
+
+#endif
+
+TEST_F(EthPort, only_the_part_that_has_them_is_asked_for_its_own_registers)
+{
+    struct kos_eth_config cfg = config();
+    cfg.loopback = KOS_ETH_LOOP_PHY;
+    ASSERT_EQ(open(cfg), 0);
+    ASSERT_EQ(kos_eth_close(&port), 0);
+    ASSERT_EQ(open(), 0);
+    for (std::pair<uint32_t, uint16_t> const& w : mac.phy.writes)
+    {
+        EXPECT_LE(w.first, 9u);
+    }
 }
 
 TEST_F(EthPort, a_received_frame_comes_without_its_fcs_and_with_its_padding_at_every_length)

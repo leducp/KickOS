@@ -116,7 +116,7 @@ namespace
         EXPECT_EQ(g_strays, 0u) << "an access outside the OPACR words";
     }
 
-    TEST(AipstzGate, an_lpuart_opens_and_closes_its_own_slot)
+    TEST(AipstzGate, an_lpuart_and_the_enet_open_and_close_their_own_slot)
     {
         struct
         {
@@ -128,6 +128,7 @@ namespace
             {0x40198000u, 0x4017C040u, 1u << 6},  // LPUART6
             {0x4019C000u, 0x4017C040u, 1u << 2},  // LPUART7, the word's last slot
             {0x401A0000u, 0x4017C044u, 1u << 30}, // LPUART8
+            {0x402D8000u, 0x4027C048u, 1u << 6},  // ENET, AIPS-3 slot 22
         };
         for (auto const& c : cases)
         {

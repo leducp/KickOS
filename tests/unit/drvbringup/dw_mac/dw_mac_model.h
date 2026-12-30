@@ -508,7 +508,7 @@ namespace kickos::test::dw_mac
                 return phy_power;
             }
             EXPECT_EQ(phy_page, 0u) << "register " << r << " of a page that is not the standard one";
-            EXPECT_LT(r, 16u) << "a register that is not a standard one";
+            EXPECT_TRUE(r < 16u or phy.has_own) << "a register that is not a standard one: " << r;
             return phy.reg[r];
         }
 
@@ -728,7 +728,7 @@ namespace kickos::test::dw_mac
             }
             mdio_left--;
             reg[0x0010] &= ~1u;
-            bool answers = phy.present and not phy.mute and ((access >> 11) & 31u) == phy.address;
+            bool answers = phy.answers((access >> 11) & 31u) and not phy.mute;
             uint16_t silence = 0xFFFFu;
             if (phy_misses != 0u)
             {
@@ -751,7 +751,7 @@ namespace kickos::test::dw_mac
             }
             else if (answers)
             {
-                EXPECT_LT(r, 16u) << "a register that is not a standard one";
+                EXPECT_TRUE(r < 16u or phy.has_own) << "a register that is not a standard one: " << r;
                 phy.write(r, static_cast<uint16_t>(reg[0x0014]));
             }
         }

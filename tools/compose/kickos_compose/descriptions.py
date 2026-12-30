@@ -48,7 +48,7 @@ CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
     "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "usb_device", "owner", "sysreg",
     "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "select_lines", "pins",
-    "pin_names", "group", "drives",
+    "pin_names", "group", "drives", "phy_reset",
 )
 PIN_NAMES_FIELDS = ("format", "ports", "first", "bits", "ref")
 MEMORY_FIELDS = ("size", "base", "at", "cluster", "arena", "bank_line", "link", "ref", "symbol")
@@ -96,6 +96,8 @@ PINNED_CLASSES = ("i2c",)
 # How a board wires an Ethernet device to its PHY, by the name board_devices.h gives each.
 PHY_MODES = ("mii", "rmii", "rgmii")
 PHY_FIELDS = ("address", "mode")
+# The PHYs an engine drives by registers of their own beside those of clause 22, by the name board_devices.h gives each.
+PHY_PARTS = ("dp83825",)
 # Of an MDIO address, in the frame of IEEE 802.3 clause 22.
 PHY_ADDRESS_BITS = 5
 DEVICE_NAME = re.compile(r"/dev/([a-z][a-z0-9_]*?)[0-9]+")
@@ -179,6 +181,8 @@ class Device:
         self.sysreg = False
         self.bus_master = False
         self.usb_device = False
+        # The kernel drives the reset pin a board names for the PHY of this Ethernet controller.
+        self.phy_reset = False
         # Its channels are one gate: a register inside each channel's window reaches them all.
         self.module_gate = False
         self.cluster = None
@@ -303,7 +307,7 @@ class BoardDevice:
         self.roles = []
         # {pin: {setting: value}} of the pads the row states something of.
         self.settings = {}
-        # (address, mode) of the PHY of an Ethernet device, or None for another class.
+        # (address, mode, part or None, reset pin or None) of the PHY of an Ethernet device, or None for another class.
         self.phy = None
 
     def select_pins(self):
@@ -1370,7 +1374,7 @@ def check_device(f, chip, key, value, windows):
             f.refuse(lkey, "chip.name-collision",
                      "`/raw/%s/%s` names both a channel and a line of %s" % (name, line, what))
 
-    for flag in ("bus_master", "usb_device", "sysreg", "module_gate"):
+    for flag in ("bus_master", "usb_device", "sysreg", "module_gate", "phy_reset"):
         if flag in values:
             if f.boolean(values[flag], "%s `%s`" % (what, flag)):
                 setattr(device, flag, True)
@@ -2385,6 +2389,7 @@ def check_board(path, text, report, chips, boards):
                         bus_lines[id(node)] = bus
 
     wired_devices = []
+    phy_resets = []
     # A device row spends no pin: the task that holds its device does. So a row may name a pin
     # another row, the console, an LED or a part names, and only one of their holders runs.
     device_pins = {}
@@ -2446,7 +2451,7 @@ def check_board(path, text, report, chips, boards):
                             pin = check_gpio_pin(f, chip, pin_node, "%s chip select" % what, used)
                             check_pad_settings(f, chip, stated, "%s chip select" % what, pin, "gpio", settings)
                             chip_selects.extend(pin for pin, node, pin_what in used[first:])
-                phy = check_phy(f, value, values.get("phy"), what, device_class)
+                phy = check_phy(f, chip, value, values.get("phy"), what, device, device_class, phy_resets)
                 for pin, node, pin_what in used[entry_first:]:
                     device_pins[id(node)] = (device, entry_name)
                 if device is not None and device_class is not None:
@@ -2473,6 +2478,12 @@ def check_board(path, text, report, chips, boards):
             if pin is not None and chip_pin(f, chip, key, "reserved pin", pin) is not None:
                 has_gpio(f, chip, key, "reserved pin", pin)
             kept[pin_name] = (key, reason)
+    for pin, node, what in phy_resets:
+        for kept in (reserved, system):
+            if pin in kept:
+                f.refuse(node, "board.reserved-pin-used",
+                         "%s is `%s`, which the board reserves on line %d" % (what, pin, line_of(kept[pin][0])))
+        system.setdefault(pin, (node, what))
     for pin, node, what in used:
         for kept in (reserved, system):
             if pin in kept:
@@ -2832,8 +2843,9 @@ def check_device_class(f, chip, node, what, device, device_class):
     return offered[device_class]
 
 
-def check_phy(f, row, node, what, device_class):
-    """(address, mode) of the `phy` an Ethernet row states, or None once refused and for another class."""
+def check_phy(f, chip, row, node, what, device, device_class, resets):
+    """(address, mode, part, reset) of the `phy` an Ethernet row states, or None once refused and for another class.
+    Its reset pin joins `resets`."""
     if device_class != "eth":
         if node is not None and device_class is not None:
             f.refuse(node, "form.inapplicable", "%s is of class `%s`, which has no PHY" % (what, device_class))
@@ -2842,14 +2854,23 @@ def check_phy(f, row, node, what, device_class):
         f.refuse(row, "form.missing", "%s needs `phy`, its MDIO `address` and its `mode`, one of %s"
                  % (what, ", ".join(PHY_MODES)))
         return None
-    values = f.fields(node, "%s phy" % what, PHY_FIELDS, PHY_FIELDS)
-    if values is None or len(values) != len(PHY_FIELDS):
+    values = f.fields(node, "%s phy" % what, PHY_FIELDS + ("part", "reset"), PHY_FIELDS)
+    if values is None or not all(field in values for field in PHY_FIELDS):
         return None
     address = f.integer(values["address"], "%s phy address" % what, PHY_ADDRESS_BITS)
     mode = f.enum(values["mode"], "%s phy mode" % what, PHY_MODES)
+    part = None
+    if "part" in values:
+        part = f.enum(values["part"], "%s phy part" % what, PHY_PARTS)
+    reset = None
+    if "reset" in values:
+        if device is not None and not chip.devices[device.split(".")[0]].phy_reset:
+            f.refuse(values["reset"], "form.inapplicable",
+                     "%s states a phy `reset`, and this chip's kernel drives none for `/raw/%s`" % (what, device))
+        reset = check_gpio_pin(f, chip, values["reset"], "%s phy reset" % what, resets)
     if address is None or mode is None:
         return None
-    return address, mode
+    return address, mode, part, reset
 
 
 def check_gpio_pins(f, chip, node, what, device, used, settings):

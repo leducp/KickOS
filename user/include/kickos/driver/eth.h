@@ -150,6 +150,7 @@ extern "C"
         uint8_t tx_wanted;  // a take found no room, so a sent frame interrupts
         uint8_t rx_kept;    // the newest slot of the receive ring has its buffer and is not armed yet
         uint8_t rx_waits;   // the last take found no frame
+        uint8_t part;       // which PHY it is, where the standard registers are not enough
         uint16_t rx_silent; // the slots armed behind the last one that interrupts
         uint32_t rx_errors; // frames received damaged, or cut for want of room, and dropped
         uint32_t tx_errors; // frames the controller says it did not send whole

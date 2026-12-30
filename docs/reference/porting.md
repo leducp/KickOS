@@ -915,7 +915,8 @@ per-peripheral PSEL, emulated, or virtual). Each word is stated at the top of it
   holder, and its `IRQC` field, which raises the port's interrupt or a DMA request.
 - `imxrt1062` writes `SW_PAD_CTL_PAD` on every call. An input select is written only where the
   `DAISY` table ties it to the pad and the `MUX_MODE` being muxed, with that pad's value, so an LPUART's RX
-  daisy is reachable only by a task holding that LPUART. The chip file names the pins of ports 1 to 4, the
+  daisy is reachable only by a task holding that LPUART. ALT6 takes SION with it (`selectors` in the chip file): the
+  ENET sends its RMII clock out of the pad and reads it back there. The chip file names the pins of ports 1 to 4, the
   three of port 5 being another block's.
 - `imx8mp` names GPIO5's pads 22 to 29 alone, the UART1 to UART4 pads.
 - `cv1800b` has pads of three kinds, and refuses a bit the pad has no field for: the 1.8 V ones have four drives
@@ -1015,7 +1016,10 @@ the kernel's.
 
 `ethernet.md` is the class a program uses. The front, `system/driver/front/eth_front.cc`, holds the open by name, the
 refusals every engine shares and the two calls that copy, over the four that lend. `eth_phy.cc` drives any PHY by its standard
-registers, over the MDIO access an engine gives it. An engine owes the rings, the MDIO access, the coalescing and
+registers, over the MDIO access an engine gives it. An engine calls it as `phy_start` of `eth_port.h`, which adds what the `part`
+of the board file needs. A PHY that the kernel resets has its pin in `board_pins.h`, `KICKOS_BOARD_ETH0_PHY_RESET_PORT` and
+`_BIT`. The system call that turns the block on runs with interrupts masked, so a slow step, as a PLL's lock, is the boot's:
+`dma_row_of` (`<kickos/dma.h>`) says whether the image has a use for the device. An engine owes the rings, the MDIO access, the coalescing and
 the stop, and one rule: **a call that answers `-KOS_EAGAIN` clears its event, then looks at the ring once more**, and
 raises the caller's bit itself for an event of the other direction it cleared. Test an engine with an event planted
 at each of its register accesses, as `tests/unit/drvbringup/eth_enet.cc` does.
@@ -1198,6 +1202,7 @@ open, or over a bus master, is refused at admission.
 | `xmc4800` | ETH0 `0x5000C000` | `CLKSET` and `CGATCLR2` bit 2, its clock kept in sleep by `SLEEPCR` bit 18, and its reset, `PRCLR2` bit 2. Before that `ETH0_CON` takes the inputs and the interface the board file states. `arch_periph_disable` puts it back in reset | -- none exists for this bus |
 | `imxrt1062` | USB1 `0x402E0000` | already done by `usb_clock_init` | `AIPSTZ3` OPACR, the USB1 slot's SP bit |
 | `imxrt1062` | LPUART1 to LPUART8, but the console | its `CCGR` gate | its AIPSTZ slot's SP bit |
+| `imxrt1062` | ENET `0x402D8000` | `CCM_CCGR1` bits 10 and 11. Then the pin that resets the PHY goes high, and stays so. The boot did the slow part, where the composition gives the ENET a `dma:`: the Ethernet PLL at 50 MHz, `-KOS_EIO` if it has no lock, the pad's direction in `IOMUXC_GPR1`, and the PHY held in reset | `AIPSTZ3` slot 22, OPACR2 bit 6 |
 | `rp2040` | UART0 and UART1, but the console | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |
 | `rp2350` | UART0 and UART1, but the console | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |
 | `rp2040`, `rp2350` | SPI0 and SPI1 | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |

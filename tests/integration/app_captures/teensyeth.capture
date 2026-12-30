@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The lines and the figures of a run on the board. The banner and the board's address are made up.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   teensy41
+   arch    armv7m
+   cpu     cortex-m7
+   mpu     enforce
+   sched   tickless
+   build   2026-12-30 12:00:00 +0100
+   app     teensyeth Dec 30 2026 12:00:00 +0100
+   commit  000000000
+   heap    0 KiB available
+   kstack  1008 B x 6 = 6048 B
+
+[teensyeth]   the first open answers rc=0
+[teensyeth] the board's own address: 4:e9:e5:0:0:1
+[teensyeth] ok - an open that gives no address has the board's
+[teensyeth]   the open over the loopback answers rc=0
+[teensyeth] the PHY: 2: 2000, 3: a140, 0: 6100, 1: 7849, 16: c, 22: 104, 23: e1
+[teensyeth] ok - the port opens over the PHY's loopback
+[teensyeth] ok - a frame of every length comes back whole
+[teensyeth] ok - a short one is padded with zeroes to 60 bytes
+[teensyeth] ok - one for another station is not heard
+[teensyeth] ok - a full transmit ring tells of its room, and no frame is lost
+[teensyeth] ok - no frame is left behind, given as the last one ends
+[teensyeth] ok - nor one that comes as its buffer does
+[teensyeth] ok - a loopback in the MAC is refused over RMII
+[teensyeth] ok - a count of 4 interrupts with the fourth frame
+[teensyeth] ok - a smaller count holds from the next frame on, and loses none
+[teensyeth] a time of 0 us, set as 0: 3 us, 3 at worst
+[teensyeth] ok - a frame is told at its time, not before and not later
+[teensyeth] a time of 20 us, set as 20: 23 us, 23 at worst
+[teensyeth] ok - a frame is told at its time, not before and not later
+[teensyeth] a time of 50 us, set as 50: 53 us, 53 at worst
+[teensyeth] ok - a frame is told at its time, not before and not later
+[teensyeth] a time of 200 us, set as 200: 203 us, 203 at worst
+[teensyeth] ok - a frame is told at its time, not before and not later
+[teensyeth] a time of 1000 us, set as 1000: 1003 us, 1003 at worst
+[teensyeth] ok - a frame is told at its time, not before and not later
+[teensyeth] ok - a count beside a time interrupts ahead of it
+[teensyeth] ok - each frame sent tells of its room
+[teensyeth]   wakes for 800 frames, four at a time rc=198
+[teensyeth] ok - a count of sent frames tells of room four at a time
+[teensyeth]   wakes for 800 frames, by a time of 200 us rc=264
+[teensyeth] ok - and a time does, before the ring is empty
+[teensyeth] ok - the coalescing changes under traffic, and no frame is lost
+[teensyeth] kos_eth_send, 60 bytes: 1542 ns, 3667 at worst
+[teensyeth] kos_eth_receive, 60 bytes: 2475 ns, 16084 at worst
+[teensyeth] tx_take and tx_give, 60 bytes: 1465 ns, 2668 at worst
+[teensyeth] rx_take and rx_give, 60 bytes: 1518 ns, 3167 at worst
+[teensyeth] kos_eth_send off a word, 60 bytes: 1709 ns, 1751 at worst
+[teensyeth] kos_eth_receive off a word, 60 bytes: 4398 ns, 4417 at worst
+[teensyeth] kos_eth_send, 1518 bytes: 4355 ns, 4417 at worst
+[teensyeth] kos_eth_receive, 1518 bytes: 19052 ns, 19084 at worst
+[teensyeth] tx_take and tx_give, 1518 bytes: 1469 ns, 1501 at worst
+[teensyeth] rx_take and rx_give, 1518 bytes: 1531 ns, 1542 at worst
+[teensyeth] kos_eth_send off a word, 1518 bytes: 9072 ns, 9125 at worst
+[teensyeth] kos_eth_receive off a word, 1518 bytes: 70667 ns, 70667 at worst
+[teensyeth] a frame seen by its event: 12501 ns, 12459 to 14125
+[teensyeth] from the interrupt to the thread: 3377 ns, 3499 at worst
+[teensyeth] ok - and after another address, the last one
+[teensyeth] ok - with no loop the link is made anew, and nothing is sent before
+[teensyeth] no link: no cable, or nothing at its end
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x60019156 CFSR=0x10000
+init: `port` is dead and released
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x60019156 CFSR=0x10000
+init: `port` is dead and released
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x60019156 CFSR=0x10000
+init: `port` is dead and released
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x60019156 CFSR=0x10000
+init: `port` is dead and released
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x60019156 CFSR=0x10000
+init: `port` is dead and released
+init: `port` is dead and released
+[teensyeth]   a frame sent from where there is no memory answers rc=-5
+[teensyeth]   and an open after it rc=0
+[teensyeth]   which moves a frame rc=1
+init: `port` is dead and released
+[teensyeth] ok - the driver died as often as it may be started
+[teensyeth] ok - and each life had its port back and moved frames
+[teensyeth]   lives that found the controller still sending rc=10
+[teensyeth] ok - a restart opens the port under a controller that sends
+[teensyeth]   from a death to the next frame, at best, in us rc=5021
+[teensyeth]   and at worst rc=5136
+[teensyeth] ok - a frame comes back within a second of each death
+[teensyeth] PASS (27 arms)

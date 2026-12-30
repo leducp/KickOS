@@ -26,6 +26,7 @@ namespace kickos::apps
         uintptr_t status;
         uintptr_t mask; // 0 there keeps the line low
         uint32_t received;
+        uint32_t descriptor_bytes; // of one slot, whose first word has CONTROLLERS set while the controller owns it
     };
 
     // One per program. The first entry of `watches` in the composition is /dev/eth0.
@@ -36,12 +37,14 @@ namespace kickos::apps
         static constexpr uint32_t SHORTEST = 60u;
         // Longer than the longest frame takes there and back.
         static constexpr int64_t QUIET_US = 2000;
+        static constexpr uint32_t CONTROLLERS = 1u << 31;
 
         ArmCount& harness;
         char const* name;
         uint8_t address[KOS_ETH_ADDR_LEN];
         EthEvents events;
         uint8_t loopback = KOS_ETH_LOOP_PHY; // an enum kos_eth_loopback, for the opens that name none
+        uint32_t pace = 1u; // turns of spin() to a point of POINTS: more on a faster core
 
         struct kos_eth port = {};
         uint8_t* block = nullptr; // the controller's memory, the same at every open
@@ -303,7 +306,7 @@ namespace kickos::apps
                 {
                     return false;
                 }
-                spin(i % POINTS);
+                spin(i % POINTS * pace);
                 if (not send(SHORTEST, i + 1u) or not comes(SHORTEST, i) or not comes(SHORTEST, i + 1u))
                 {
                     harness.note_rc("the point", i % POINTS);
@@ -332,7 +335,7 @@ namespace kickos::apps
                 {
                     return false;
                 }
-                spin(i % POINTS);
+                spin(i % POINTS * pace);
                 if (kos_eth_rx_give(&port, frame) != 0 or not comes(SHORTEST, i + 1u))
                 {
                     harness.note_rc("the point", i % POINTS);
@@ -416,6 +419,140 @@ namespace kickos::apps
                 }
             }
             return true;
+        }
+
+        // From a frame there in its slot to the wake it raises: the mean and the worst in us, over frames sent at every
+        // phase of the watchdog's clock. False for one that is not told.
+        bool time_to_a_wake(uint32_t* mean, uint32_t* worst)
+        {
+            constexpr uint32_t FRAMES = 200u;
+            int64_t sum = 0;
+            int64_t most = 0;
+            for (uint32_t i = 0; i < FRAMES; i++)
+            {
+                (void)drain(1000);
+                uint32_t volatile const* const slot
+                    = reinterpret_cast<uint32_t volatile*>(port.memory + events.descriptor_bytes * port.rx.next);
+                spin(i * 7u % 61u);
+                if (not send(SHORTEST, i))
+                {
+                    return false;
+                }
+                while ((slot[0] & CONTROLLERS) != 0u)
+                {
+                }
+                int64_t const from = now();
+                if (not told(5000))
+                {
+                    return false;
+                }
+                int64_t const took = now() - from;
+                sum += took;
+                if (took > most)
+                {
+                    most = took;
+                }
+            }
+            *mean = static_cast<uint32_t>(sum / FRAMES / 1000);
+            *worst = static_cast<uint32_t>(most / 1000);
+            return true;
+        }
+
+        // The timer ends up to a step early, 4 us at most, and the thread runs within `late` of it. `at_once` is the way
+        // to the thread, the mean with no time to wait for, which a call for 0 us measures.
+        bool a_time_is_kept(uint32_t usecs, uint32_t* at_once, uint32_t late = 25u)
+        {
+            struct kos_eth_coalesce set = {0u, usecs, 0u, 0u};
+            uint32_t mean = 0;
+            uint32_t worst = 0;
+            if (open_looped(set) != 0 or kos_eth_coalesce_get(&port, &set) != 0
+                or not time_to_a_wake(&mean, &worst))
+            {
+                return false;
+            }
+            char msg[96];
+            ksnprintf(msg, sizeof(msg), "[%s] a time of %u us, set as %u: %u us, %u at worst\n", name,
+                      static_cast<unsigned>(usecs), static_cast<unsigned>(set.rx_usecs), static_cast<unsigned>(mean),
+                      static_cast<unsigned>(worst));
+            kos::print(msg);
+            if (usecs == 0u)
+            {
+                *at_once = mean;
+                return worst <= late;
+            }
+            return mean + 4u >= *at_once + set.rx_usecs and worst <= set.rx_usecs + late;
+        }
+
+        // Keeps the transmit ring full of frames nobody takes, and counts the wakes of its refusals. The rooms still hold
+        // the frame from their last use, so that filling one takes no longer than the wire does.
+        uint32_t wakes_to_send(uint32_t frames, uint8_t const* to)
+        {
+            uint32_t waits = 0;
+            frame_make(out, 1000u, 1u, to);
+            for (uint32_t i = 0; i < frames;)
+            {
+                void* room = nullptr;
+                int32_t const rc = kos_eth_tx_take(&port, &room);
+                if (rc == -KOS_EAGAIN)
+                {
+                    waits++;
+                    if (not told(5000))
+                    {
+                        return 0u;
+                    }
+                }
+                else if (rc < 0)
+                {
+                    return 0u;
+                }
+                else
+                {
+                    if (i < DEPTH)
+                    {
+                        memcpy(room, out, 1000u);
+                    }
+                    if (kos_eth_tx_give(&port, room, 1000u) != 0)
+                    {
+                        return 0u;
+                    }
+                    i++;
+                }
+            }
+            return waits;
+        }
+
+        // Changes the coalescing with frames under way.
+        bool changed_under_traffic(struct kos_eth_coalesce const (&settings)[5])
+        {
+            uint32_t sent = 0;
+            uint32_t came = 0;
+            for (uint32_t round = 0; round < 500u; round++)
+            {
+                for (uint32_t i = 0; i < 6u; i++)
+                {
+                    if (not send(SHORTEST + sent % 200u, sent))
+                    {
+                        return false;
+                    }
+                    sent++;
+                }
+                spin(round * 13u % 400u);
+                struct kos_eth_coalesce set = settings[round % 5u];
+                if (kos_eth_coalesce_set(&port, &set) != 0)
+                {
+                    return false;
+                }
+                while (came < sent)
+                {
+                    if (not comes(SHORTEST + came % 200u, came))
+                    {
+                        harness.note_rc("the frame", static_cast<int64_t>(came));
+                        return false;
+                    }
+                    came++;
+                }
+            }
+            return port.rx_errors + port.tx_errors == 0u;
         }
 
         struct Span

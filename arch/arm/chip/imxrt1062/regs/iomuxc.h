@@ -70,6 +70,8 @@ namespace kickos::imxrt1062::reg::iomuxc
     // 11.6.170). GPIO_EMC_27 and GPIO_AD_B0_04 to 11, the debug and boot pins among them, reset to
     // another value (11.6.152, 11.6.171 to 11.6.178).
     constexpr uint32_t PAD_CTL_RESET = 0x10B0u;
+    // Keeper, R0/6, 200 MHz and the fast slew, as teensy41.yaml has the pad for the open.
+    constexpr uint32_t PAD_CTL_CLOCK_50M = 0x10F1u;
 
     // Daisy-chain input selects: which pad feeds an LPUART's RX (RM 11.6.327 to 11.6.340,
     // pp.848-858). LPUART1's RX has one pad and no select.
@@ -81,6 +83,19 @@ namespace kickos::imxrt1062::reg::iomuxc
     constexpr uintptr_t LPUART7_RX_SELECT_INPUT = mmap::IOMUXC_BASE + 0x558u;
     constexpr uintptr_t LPUART8_RX_SELECT_INPUT = mmap::IOMUXC_BASE + 0x560u;
 
+    // The other inputs with several pads (RM 11.6.263 to 11.6.268, pp.791-795).
+    constexpr uintptr_t ENET_IPG_CLK_RMII_SELECT_INPUT = mmap::IOMUXC_BASE + 0x42Cu;
+    constexpr uintptr_t ENET_MDIO_SELECT_INPUT = mmap::IOMUXC_BASE + 0x430u;
+    constexpr uintptr_t ENET0_RXDATA_SELECT_INPUT = mmap::IOMUXC_BASE + 0x434u;
+    constexpr uintptr_t ENET1_RXDATA_SELECT_INPUT = mmap::IOMUXC_BASE + 0x438u;
+    constexpr uintptr_t ENET_RXEN_SELECT_INPUT = mmap::IOMUXC_BASE + 0x43Cu;
+    constexpr uintptr_t ENET_RXERR_SELECT_INPUT = mmap::IOMUXC_BASE + 0x440u;
+
+    // GPR1 (RM 11.3.2): the ENET's RMII clock goes out of its pad, or comes in by it.
+    constexpr uintptr_t GPR1 = mmap::IOMUXC_GPR_BASE + 0x04u;
+    constexpr uint32_t GPR1_ENET1_CLK_SEL = 1u << 13;
+    constexpr uint32_t GPR1_ENET1_TX_CLK_DIR = 1u << 17;
+
     // GPR27 (RM 11.3.28), in the SEPARATE IOMUXC_GPR block. Bit n picks which instance owns
     // pad n of the shared GPIO2/GPIO7 pair: 0 = GPIO2, 1 = GPIO7. Resets to 0.
     constexpr uintptr_t GPR27 = mmap::IOMUXC_GPR_BASE + 0x6Cu;
@@ -90,6 +105,7 @@ namespace kickos::imxrt1062::reg::iomuxc
     constexpr uint32_t MUX_FIELD_MASK = 0x1Fu; // MUX_MODE | SION, the bits arch_pinmux_set writes
 
     constexpr uint32_t MUX_ALT5 = 5u; // ALT5 = GPIO, on every pad of this block
+    constexpr uint32_t MUX_ALT6 = 6u;
 }
 
 #endif
