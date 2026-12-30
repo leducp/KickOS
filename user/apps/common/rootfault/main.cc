@@ -106,9 +106,9 @@ int main(int, char**)
     win.base = reinterpret_cast<uintptr_t>(rA);
     win.size = 4096;
     win.kind = KOS_WINDOW_MEMORY;
-    auto const child = kos::thread::create(confined_child, nullptr, "confined", 10, KOS_POLICY_FIFO,
-                                           std::chrono::nanoseconds{0}, nullptr, 0, &win, 1, caps,
-                                           1, 0, nullptr, core_mask);
+    auto const child = kos::thread::create(confined_child, nullptr, "confined", 10,
+                                           {.core_mask = core_mask, .windows = &win,
+                                            .window_count = 1, .caps = caps, .cap_count = 1});
     if (not child.valid())
     {
         kos::print("[rootfault] ERROR: child spawn refused\n");

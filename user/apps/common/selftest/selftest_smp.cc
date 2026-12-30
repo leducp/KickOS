@@ -124,8 +124,7 @@ namespace selftest
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create_caps(pl_sample_worker, nullptr, "plsmp", 12, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, mask);
+        w = kos::thread::create(pl_sample_worker, nullptr, "plsmp", 12, {.core_mask = mask});
         TAP_CHECK(w.valid());
         if (place)
         {
@@ -353,8 +352,7 @@ namespace selftest
         kos::thread::Handle d;
         ArmHold hold(2u * STALL_TOLERANT_US);
         TAP_HOLD(hold.thread(&w) and hold.thread(&d));
-        w = kos::thread::create_caps(pl_spin_worker, nullptr, "migr", 12, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, 1u << away);
+        w = kos::thread::create(pl_spin_worker, nullptr, "migr", 12, {.core_mask = 1u << away});
         TAP_CHECK(w.valid());
         // Set before the driver exists, so the relaxed cell needs no publication order.
         g_pl_victim = w.id();
@@ -726,11 +724,12 @@ namespace selftest
                 }
                 // The mask goes in at CREATE: pinning afterwards leaves a window in which the
                 // pair is runnable anywhere, and one sample there makes it look strayed.
-                w[i] = kos::thread::create_caps(entry,
-                                                reinterpret_cast<void*>(static_cast<uintptr_t>(i)),
-                                                "burn", PL_CROWD_PRIO, nullptr, 0,
-                                                KOS_POLICY_RR, std::chrono::nanoseconds{quantum}, 0,
-                                                nullptr, nullptr, 0, pin);
+                w[i] = kos::thread::create(entry,
+                                           reinterpret_cast<void*>(static_cast<uintptr_t>(i)),
+                                           "burn", PL_CROWD_PRIO,
+                                           {.policy = KOS_POLICY_RR,
+                                            .quantum = std::chrono::nanoseconds{quantum},
+                                            .core_mask = pin});
             }
             g_pl_go = 1;
             TAP_CHECK(main_back());
@@ -996,15 +995,15 @@ namespace selftest
         TAP_CHECK(kos_sem_init(&g_xc_gate, 0) == 0);
         kos_cap_grant vcaps[] = {{g_xc_ep, KOS_CAP_WAIT}};
         kos_cap_grant ccaps[] = {{g_xc_ep, KOS_CAP_SIGNAL}};
-        sv = kos::thread::create_caps(xc_server, nullptr, "xcS", XC_SERVER_PRIO, vcaps, 1,
-                                      KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, 1u << PL_HOME);
+        sv = kos::thread::create(xc_server, nullptr, "xcS", XC_SERVER_PRIO,
+                                 {.core_mask = 1u << PL_HOME, .caps = vcaps, .cap_count = 1});
         TAP_CHECK(sv.valid());
         // The spinner shares the caller's core below it, so it runs only once the caller parks.
-        cl = kos::thread::create_caps(xc_caller, nullptr, "xcC", XC_CALLER_PRIO, ccaps, 1,
-                                      KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, 1u << away);
+        cl = kos::thread::create(xc_caller, nullptr, "xcC", XC_CALLER_PRIO,
+                                 {.core_mask = 1u << away, .caps = ccaps, .cap_count = 1});
         TAP_CHECK(cl.valid());
-        sp = kos::thread::create_caps(xc_spinner, nullptr, "xcP", XC_SPIN_PRIO, nullptr, 0,
-                                      KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, 1u << away);
+        sp = kos::thread::create(xc_spinner, nullptr, "xcP", XC_SPIN_PRIO,
+                                 {.core_mask = 1u << away});
         TAP_CHECK(sp.valid());
         // Bounded so a missing reschedule request fails instead of hanging.
         int const cjoined = cl.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
@@ -1101,8 +1100,7 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.thread(&w) and hold.thread(&t[0]) and hold.thread(&t[1])
                  and hold.thread(&p[0]) and hold.thread(&p[1]));
-        w = kos::thread::create_caps(tc_waiter, nullptr, "tcW", TC_PRIO + 1, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, peer);
+        w = kos::thread::create(tc_waiter, nullptr, "tcW", TC_PRIO + 1, {.core_mask = peer});
         TAP_CHECK(w.valid());
         kos_monotonic_t const until = after_us(STALL_TOLERANT_US);
         while (g_tc_sem.word != KOS_WORD_WAITERS and kos_monotonic_now().ns < until.ns)
@@ -1113,16 +1111,14 @@ namespace selftest
         for (int i = 0; i < 2; i++)
         {
             void* const me = reinterpret_cast<void*>(static_cast<uintptr_t>(i));
-            t[i] = kos::thread::create_caps(tc_taker, me, "tcT", TC_PRIO, nullptr, 0,
-                                            KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, peer);
+            t[i] = kos::thread::create(tc_taker, me, "tcT", TC_PRIO, {.core_mask = peer});
             TAP_CHECK(t[i].valid());
         }
         for (int i = 0; i < 2; i++)
         {
             uintptr_t const me = 2u + static_cast<uintptr_t>(i);
-            p[i] = kos::thread::create_caps(tc_poster, reinterpret_cast<void*>(me), "tcP",
-                                            TC_PRIO, nullptr, 0, KOS_POLICY_FIFO, 0ns, 0, nullptr,
-                                            nullptr, 0, home);
+            p[i] = kos::thread::create(tc_poster, reinterpret_cast<void*>(me), "tcP", TC_PRIO,
+                                       {.core_mask = home});
             TAP_CHECK(p[i].valid());
         }
         kos_monotonic_t const t0 = kos_monotonic_now();
@@ -1226,8 +1222,7 @@ namespace selftest
         for (int i = 0; i < 2; i++)
         {
             void* const me = reinterpret_cast<void*>(static_cast<uintptr_t>(i));
-            p[i] = kos::thread::create_caps(cx_player, me, "cxP", CX_PRIO, nullptr, 0,
-                                            KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, cores[i]);
+            p[i] = kos::thread::create(cx_player, me, "cxP", CX_PRIO, {.core_mask = cores[i]});
             TAP_CHECK(p[i].valid());
         }
         kos_monotonic_t const t0 = kos_monotonic_now();
@@ -1318,13 +1313,12 @@ namespace selftest
         // FIFO at one level: W is queued behind the spinner on A from its creation.
         if (away != home)
         {
-            x = kos::thread::create(pd_spinner, nullptr, "pdX", PD_EQUAL, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, nullptr, 0, nullptr, 0, 0, nullptr, 1u << away);
+            x = kos::thread::create(pd_spinner, nullptr, "pdX", PD_EQUAL,
+                                    {.core_mask = 1u << away});
         }
         if (x.valid())
         {
-            w = kos::thread::create(pd_waiter, nullptr, "pdW", PD_EQUAL, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, nullptr, 0, nullptr, 0, 0, nullptr, 1u << away);
+            w = kos::thread::create(pd_waiter, nullptr, "pdW", PD_EQUAL, {.core_mask = 1u << away});
         }
         int widened = -99;
         uint32_t early = 0xFFFFFFFFu;
@@ -1395,8 +1389,8 @@ namespace selftest
 
     kos::thread::Handle xirq_spawn(void (*entry)(void*), void* arg, char const* name, uint32_t core)
     {
-        return kos::thread::create_caps(entry, arg, name, XIRQ_PRIO, nullptr, 0, KOS_POLICY_FIFO,
-                                        0ns, KOS_AUTH_IRQ, nullptr, nullptr, 0, 1u << core);
+        return kos::thread::create(entry, arg, name, XIRQ_PRIO,
+                                   {.core_mask = 1u << core, .authority = KOS_AUTH_IRQ});
     }
 
     Atomic<int32_t, Order::RELAXED> g_xr_rc{XIRQ_UNSET};
@@ -1415,8 +1409,8 @@ namespace selftest
         g_xr_rc = XIRQ_UNSET;
         g_xr_core = 0xffu;
         kos_cap_grant const caps[] = {{irq, KOS_CAP_SIGNAL}};
-        auto r = kos::thread::create_caps(xirq_raiser, nullptr, "xirqR", XIRQ_PRIO, caps, 1,
-                                          KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, 1u << core);
+        auto r = kos::thread::create(xirq_raiser, nullptr, "xirqR", XIRQ_PRIO,
+                                     {.core_mask = 1u << core, .caps = caps, .cap_count = 1});
         if (not r.valid())
         {
             g_xr_unmade = 1;
@@ -1780,9 +1774,9 @@ namespace selftest
         }
         if (pre == 0)
         {
-            busy = kos::thread::create_caps(ir_busy, nullptr, "irB", IR_BUSY_PRIO, nullptr, 0,
-                                            KOS_POLICY_FIFO, 0ns, KOS_AUTH_IRQ, nullptr, nullptr,
-                                            0, 1u << XIRQ_OTHER_CORE);
+            busy = kos::thread::create(ir_busy, nullptr, "irB", IR_BUSY_PRIO,
+                                       {.core_mask = 1u << XIRQ_OTHER_CORE,
+                                        .authority = KOS_AUTH_IRQ});
             pre = busy.error();
         }
         if (pre == 0)
@@ -1843,9 +1837,8 @@ namespace selftest
         kos::thread::Handle w;
         ArmHold hold(IR_JOIN_US);
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create(ir_creator, nullptr, "irC", IR_CREATOR_PRIO, KOS_POLICY_FIFO, 0ns,
-                                nullptr, 0, nullptr, 0, nullptr, 0, PEER_CREATOR, nullptr,
-                                1u << XIRQ_CLAIM_CORE);
+        w = kos::thread::create(ir_creator, nullptr, "irC", IR_CREATOR_PRIO,
+                                {.core_mask = 1u << XIRQ_CLAIM_CORE, .authority = PEER_CREATOR});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         tap::diag("%u raises taken on core %u across %d holder restarts on core %u",

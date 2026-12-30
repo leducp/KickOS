@@ -24,14 +24,12 @@ namespace selftest
 #endif
         }
 
-        // Ordered against a pinned main by priority alone, through `windows`.
+        // Ordered against a pinned main by priority alone.
         kos::thread::Handle word_spawn(void (*entry)(void*), void* arg, char const* name,
-                                       uint8_t prio, kos_cap_grant const* caps, uint8_t count,
-                                       kos_window const* windows = nullptr,
-                                       uint16_t window_count = 0)
+                                       uint8_t prio, kos::thread::Options options = {})
         {
-            return kos::thread::create(entry, arg, name, prio, KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                       windows, window_count, caps, count, 0, nullptr, word_pin());
+            options.core_mask = word_pin();
+            return kos::thread::create(entry, arg, name, prio, options);
         }
 
         void word_witness(void*) {}
@@ -40,8 +38,7 @@ namespace selftest
         // witness below them and below main runs only then.
         bool word_parked()
         {
-            kos::thread::Handle w = word_spawn(word_witness, nullptr, "wordw", TAP_PRIO_AFTER,
-                                               nullptr, 0);
+            kos::thread::Handle w = word_spawn(word_witness, nullptr, "wordw", TAP_PRIO_AFTER);
             if (not w.valid())
             {
                 return false;
@@ -80,7 +77,7 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.owned(&g_wsp_m) and hold.thread(&c));
         TAP_CHECK(kos_mutex_lock(&g_wsp_m, KOS_POLL) == 0);
-        c = word_spawn(wsp_contender, nullptr, "wspC", TAP_PRIO_PARKS, nullptr, 0);
+        c = word_spawn(wsp_contender, nullptr, "wspC", TAP_PRIO_PARKS);
         TAP_CHECK(c.valid() and word_parked());
         int32_t const before = g_wsp_rc;
         TAP_CHECK(kos_mutex_unlock(&g_wsp_m) == 0);
@@ -131,7 +128,7 @@ namespace selftest
             g_wkp_posted = WORD_UNSET;
             g_wkp_taken = WORD_UNSET;
             TAP_CHECK(kos_sem_init(&g_wkp_sem, 0) == 0);
-            killed = kos::thread::create_caps(wkp_worker, nullptr, "wkpk", 10, nullptr, 0);
+            killed = kos::thread::create(wkp_worker, nullptr, "wkpk", 10);
             TAP_CHECK(killed.valid());
             TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
             TAP_CHECK(killed.cancel(KOS_CANCEL_KILL) == 0);
@@ -185,11 +182,11 @@ namespace selftest
         g_wkh_wait = WORD_UNSET;
         g_wkh_posted = WORD_UNSET;
         g_wkh_peer = WORD_UNSET;
-        poster = word_spawn(wkh_poster, nullptr, "wkhP", TAP_PRIO_PARKS, nullptr, 0);
+        poster = word_spawn(wkh_poster, nullptr, "wkhP", TAP_PRIO_PARKS);
         TAP_CHECK(poster.valid());
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(g_wkh_took == 0);
-        peer = word_spawn(wkh_peer, nullptr, "wkhQ", TAP_PRIO_PARKS, nullptr, 0);
+        peer = word_spawn(wkh_peer, nullptr, "wkhQ", TAP_PRIO_PARKS);
         TAP_CHECK(peer.valid() and word_parked());
         uint32_t const contended = g_wkh_sem.word;
         TAP_CHECK(poster.cancel(KOS_CANCEL_KILL) == 0);
@@ -228,7 +225,7 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.owned(&g_wsh_m) and hold.thread(&holder) and hold.thread(&reuser));
         TAP_CHECK(kos_sem_init(&g_wsh_park, 0) == 0);
-        holder = kos::thread::create_caps(wsh_holder, nullptr, "wshH", 10, nullptr, 0);
+        holder = kos::thread::create(wsh_holder, nullptr, "wshH", 10);
         TAP_CHECK(holder.valid());
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         kos_thread_t const dead = holder.id();
@@ -236,7 +233,7 @@ namespace selftest
         TAP_CHECK(holder.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) == 0);
         holder = kos::thread::Handle();
         // The lowest exited slot is the one the slay just emptied.
-        reuser = kos::thread::create_caps(wsh_reuser, nullptr, "wshR", 10, nullptr, 0);
+        reuser = kos::thread::create(wsh_reuser, nullptr, "wshR", 10);
         TAP_CHECK(reuser.valid());
         bool const reused = (reuser.id() & 0xFFFFu) == (dead & 0xFFFFu);
         int const first = kos_mutex_lock(&g_wsh_m, KOS_POLL);
@@ -285,14 +282,15 @@ namespace selftest
         TAP_HOLD(hold.owned(&g_wdt_m) and hold.thread(&holder) and hold.thread(&waiters[0])
                  and hold.thread(&waiters[1]));
         TAP_CHECK(kos_sem_init(&g_wdt_park, 0) == 0);
-        holder = kos::thread::create_caps(wdt_holder, nullptr, "wdtH", 10, nullptr, 0);
+        holder = kos::thread::create(wdt_holder, nullptr, "wdtH", 10);
         TAP_CHECK(holder.valid());
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         for (int i = 0; i < WDT_WAITERS; i++)
         {
             g_wdt_rc[i] = WORD_UNSET;
-            waiters[i] = kos::thread::create_caps(
-                wdt_waiter, reinterpret_cast<void*>(static_cast<uintptr_t>(i)), "wdtW", 11, nullptr, 0);
+            waiters[i] = kos::thread::create(wdt_waiter,
+                                             reinterpret_cast<void*>(static_cast<uintptr_t>(i)),
+                                             "wdtW", 11);
             TAP_CHECK(waiters[i].valid());
             TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         }
@@ -387,7 +385,7 @@ namespace selftest
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        w = word_spawn(cv_waiter, cv_arg(0), "cvS", TAP_PRIO_PARKS, nullptr, 0);
+        w = word_spawn(cv_waiter, cv_arg(0), "cvS", TAP_PRIO_PARKS);
         TAP_CHECK(w.valid() and word_parked());
         uint32_t const parked = g_cv.word;
         cv_release(false);
@@ -409,7 +407,7 @@ namespace selftest
         TAP_HOLD(hold.thread(&w[0]) and hold.thread(&w[1]) and hold.thread(&w[2]));
         for (int i = 0; i < CV_WAITERS; i++)
         {
-            w[i] = word_spawn(cv_waiter, cv_arg(i), "cvB", TAP_PRIO_PARKS, nullptr, 0);
+            w[i] = word_spawn(cv_waiter, cv_arg(i), "cvB", TAP_PRIO_PARKS);
             TAP_CHECK(w[i].valid());
         }
         TAP_CHECK(word_parked());
@@ -466,13 +464,13 @@ namespace selftest
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&k) and hold.thread(&w));
-        k = word_spawn(cv_killed, nullptr, "cvK", TAP_PRIO_PARKS, nullptr, 0);
+        k = word_spawn(cv_killed, nullptr, "cvK", TAP_PRIO_PARKS);
         TAP_CHECK(k.valid() and word_parked());
         uint32_t const parked = g_cv.word;
         TAP_CHECK(k.cancel(KOS_CANCEL_KILL) == 0);
         TAP_CHECK(k.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) == 0);
         uint32_t const left = g_cv_m.word;
-        w = word_spawn(cv_waiter, cv_arg(1), "cvW", TAP_PRIO_PARKS, nullptr, 0);
+        w = word_spawn(cv_waiter, cv_arg(1), "cvW", TAP_PRIO_PARKS);
         TAP_CHECK(w.valid() and word_parked());
         cv_release(false);
         TAP_CHECK(hold.joined());
@@ -550,9 +548,8 @@ namespace selftest
         TAP_CHECK(report_await(ep, &id, sizeof(id)));
         TAP_CHECK(id != 0);
         g_wfo = {static_cast<kos_mutex_t*>(blk), id, -1, WORD_UNSET, 0, -1, 1u};
-        w = kos::thread::create_caps(wfo_taker, nullptr, "wfoT", TAP_PRIO_PARKS, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, KOS_AUTH_MEMORY, nullptr, nullptr, 0,
-                                     word_pin());
+        w = kos::thread::create(wfo_taker, nullptr, "wfoT", TAP_PRIO_PARKS,
+                                {.core_mask = word_pin(), .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         (void)kos_notify(park);
@@ -611,7 +608,7 @@ namespace selftest
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        w = word_spawn(wst_owner, nullptr, "wstO", TAP_PRIO_PARKS, nullptr, 0);
+        w = word_spawn(wst_owner, nullptr, "wstO", TAP_PRIO_PARKS);
         TAP_CHECK(w.valid() and word_parked());
         kos_mutex_t* const m = g_wst_word;
         TAP_CHECK(m != nullptr);
@@ -763,10 +760,8 @@ namespace selftest
         kos_mutex_t* const m = word_at(va);
         m->word = 0;
         int const taken = kos_mutex_lock(m, KOS_POLL);
-        w0 = word_spawn(wfa_waiter, reinterpret_cast<void*>(uintptr_t{0}), "wfa0",
-                        TAP_PRIO_PARKS, nullptr, 0);
-        w1 = word_spawn(wfa_waiter, reinterpret_cast<void*>(uintptr_t{1}), "wfa1",
-                        TAP_PRIO_PARKS, nullptr, 0);
+        w0 = word_spawn(wfa_waiter, reinterpret_cast<void*>(uintptr_t{0}), "wfa0", TAP_PRIO_PARKS);
+        w1 = word_spawn(wfa_waiter, reinterpret_cast<void*>(uintptr_t{1}), "wfa1", TAP_PRIO_PARKS);
         bool const parked = word_parked();
         int const unlocked = kos_mutex_unlock(m);
         bool const joined = hold.joined();
@@ -813,7 +808,8 @@ namespace selftest
         // Parks on the held word once this thread waits on main's receive.
         kos_cap_grant const caps[1] = {{child_cap(0), KOS_CAP_SIGNAL}};
         kos::thread::Handle const w =
-            word_spawn(wtw_waiter, reinterpret_cast<void*>(at.base), "wtwW", TAP_PRIO_PARKS, caps, 1);
+            word_spawn(wtw_waiter, reinterpret_cast<void*>(at.base), "wtwW", TAP_PRIO_PARKS,
+                       {.caps = caps, .cap_count = 1});
         if (not w.valid())
         {
             rep.rc = w.error();
@@ -909,7 +905,7 @@ namespace selftest
         kos_mutex_t* const m = word_at(va);
         m->word = 0;
         TAP_CHECK(kos_mutex_lock(m, KOS_POLL) == 0);
-        w = word_spawn(wrl_waiter, m, "wrlU", TAP_PRIO_PARKS, nullptr, 0);
+        w = word_spawn(wrl_waiter, m, "wrlU", TAP_PRIO_PARKS);
         TAP_CHECK(w.valid() and word_parked());
         int32_t const parked = g_wrl_rc;
         int const unmapped = kos_frame_unmap(frame, space, va);
@@ -938,7 +934,7 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
         TAP_CHECK(kos_mutex_lock(m, KOS_POLL) == 0);
-        w = word_spawn(wrl_waiter, m, "wrlR", TAP_PRIO_PARKS, nullptr, 0);
+        w = word_spawn(wrl_waiter, m, "wrlR", TAP_PRIO_PARKS);
         TAP_CHECK(w.valid() and word_parked());
         int32_t const parked = g_wrl_rc;
         // Unmeasured: the retype ends the wait, so the waiter's exit would land in the window.

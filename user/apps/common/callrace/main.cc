@@ -134,9 +134,12 @@ namespace
                                        {line, KOS_CAP_WAIT},
                                        {note, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER}};
         kos_cap_grant const ccaps[] = {{for_caller, KOS_CAP_SIGNAL}};
-        out[0] = kos::thread::create_caps(server, nullptr, "cr_srv", PRIO_SERVER, scaps, 1);
-        out[1] = kos::thread::create_caps(waker, nullptr, "cr_wake", PRIO_WAKER, wcaps, 3);
-        out[2] = kos::thread::create_caps(caller, nullptr, "cr_call", PRIO_CALLER, ccaps, 1);
+        out[0] = kos::thread::create(server, nullptr, "cr_srv", PRIO_SERVER,
+                                     {.caps = scaps, .cap_count = 1});
+        out[1] = kos::thread::create(waker, nullptr, "cr_wake", PRIO_WAKER,
+                                     {.caps = wcaps, .cap_count = 3});
+        out[2] = kos::thread::create(caller, nullptr, "cr_call", PRIO_CALLER,
+                                     {.caps = ccaps, .cap_count = 1});
         (void)kos_handle_close(for_caller);
         (void)kos_handle_close(for_waker);
         return out[0].valid() and out[1].valid() and out[2].valid();

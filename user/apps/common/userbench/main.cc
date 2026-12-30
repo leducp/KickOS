@@ -354,9 +354,8 @@ namespace
             // The claim leaves the line masked; the waiter's waits rearm it after.
             (void)kos_irq_ack(irq);
             kos_cap_grant caps[] = {{note, KOS_CAP_WAIT}};
-            w = kos::thread::create_caps(e2e_waiter, nullptr, "e2ewait", E2E_WAITER_PRIO, caps, 1,
-                                         KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0, nullptr,
-                                         nullptr, 0, E2E_CORES);
+            w = kos::thread::create(e2e_waiter, nullptr, "e2ewait", E2E_WAITER_PRIO,
+                                    {.core_mask = E2E_CORES, .caps = caps, .cap_count = 1});
             if (not w.valid())
             {
                 rc = -KOS_ENOMEM;
@@ -445,9 +444,10 @@ namespace
         }
         kos_cap_grant scaps[] = {{ep, KOS_CAP_WAIT}};   // E(WAIT)@0
         kos_cap_grant ccaps[] = {{ep, KOS_CAP_SIGNAL}}; // E(SIGNAL)@0
-        auto sv = kos::thread::create_caps(callreply_server, nullptr, "cr_srv", server_prio, scaps, 1);
-        auto cl = kos::thread::create_caps(callreply_caller, reinterpret_cast<void*>(params),
-                                           "cr_cl", caller_prio, ccaps, 1);
+        auto sv = kos::thread::create(callreply_server, nullptr, "cr_srv", server_prio,
+                                      {.caps = scaps, .cap_count = 1});
+        auto cl = kos::thread::create(callreply_caller, reinterpret_cast<void*>(params), "cr_cl",
+                                      caller_prio, {.caps = ccaps, .cap_count = 1});
         if (not sv.valid() or not cl.valid())
         {
             // A lone peer holds its slot for the whole run unless drained HERE: the server
@@ -623,7 +623,7 @@ namespace
         uint32_t n = 0;
         for (; n < SPAWN_REPS; n++)
         {
-            auto h = kos::thread::create_caps(spawn_child, nullptr, "sp_t", CR_PRIO, nullptr, 0);
+            auto h = kos::thread::create(spawn_child, nullptr, "sp_t", CR_PRIO);
             if (not h.valid() or h.join() != 0)
             {
                 break;
@@ -736,9 +736,8 @@ namespace
             ksnprintf(rowname, sizeof(rowname), "xcore-wake 0-%u", static_cast<unsigned>(c));
             (void)kos_sem_init(&g_xc_there, 0);
             (void)kos_sem_init(&g_xc_back, 0);
-            auto p = kos::thread::create_caps(xc_partner, nullptr, "xc_peer", XC_PRIO, nullptr, 0,
-                                              KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0,
-                                              nullptr, nullptr, 0, 1u << c);
+            auto p = kos::thread::create(xc_partner, nullptr, "xc_peer", XC_PRIO,
+                                         {.core_mask = 1u << c});
             if (not p.valid())
             {
                 char s[96];
@@ -845,12 +844,8 @@ namespace
         (void)kos_sem_init(&g_w_a[i], 0);
         (void)kos_sem_init(&g_w_b[i], 0);
         void* const arg = reinterpret_cast<void*>(static_cast<uintptr_t>(i));
-        out->a =
-            kos::thread::create_caps(w_player_a, arg, "w_a", W_PRIO, nullptr, 0, KOS_POLICY_FIFO,
-                                     std::chrono::nanoseconds{0}, 0, nullptr, nullptr, 0, mask);
-        out->b =
-            kos::thread::create_caps(w_player_b, arg, "w_b", W_PRIO, nullptr, 0, KOS_POLICY_FIFO,
-                                     std::chrono::nanoseconds{0}, 0, nullptr, nullptr, 0, mask);
+        out->a = kos::thread::create(w_player_a, arg, "w_a", W_PRIO, {.core_mask = mask});
+        out->b = kos::thread::create(w_player_b, arg, "w_b", W_PRIO, {.core_mask = mask});
         return out->a.valid() and out->b.valid();
     }
 
@@ -939,8 +934,8 @@ namespace
         (void)pair_spawn(0, 0, &p);
         for (uint32_t i = 0; i + 1 < n and i < 3; i++)
         {
-            spin[i] = kos::thread::create_caps(w_spinner, nullptr, "w_rr", W_PRIO, nullptr, 0,
-                                               KOS_POLICY_RR, W_RR_QUANTUM);
+            spin[i] = kos::thread::create(w_spinner, nullptr, "w_rr", W_PRIO,
+                                          {.policy = KOS_POLICY_RR, .quantum = W_RR_QUANTUM});
         }
         pair_join(p);
         uint64_t const d = kos_monotonic_now().ns - t0;
@@ -1087,18 +1082,15 @@ namespace
         g_p_rounds = 0;
         kos::thread::Handle hs[6] = {};
         uint32_t k = 0;
-        hs[k++] = kos::thread::create_caps(p_hog0, nullptr, "p_hog0", W_HOG_PRIO, nullptr, 0,
-                                           KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0, nullptr,
-                                           nullptr, 0, 1u << 0);
-        hs[k++] = kos::thread::create_caps(p_hog1, nullptr, "p_hog1", W_HOG_PRIO, nullptr, 0,
-                                           KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0, nullptr,
-                                           nullptr, 0, 1u << 1);
+        hs[k++] = kos::thread::create(p_hog0, nullptr, "p_hog0", W_HOG_PRIO,
+                                      {.core_mask = 1u << 0});
+        hs[k++] = kos::thread::create(p_hog1, nullptr, "p_hog1", W_HOG_PRIO,
+                                      {.core_mask = 1u << 1});
         hs[k++] = kos::thread::create(p_moved, nullptr, "p_moved", W_MOVED_PRIO);
         for (uint32_t c = 2; c < n and k < 6; c++)
         {
-            hs[k++] = kos::thread::create_caps(p_spinner, nullptr, "p_spin", W_HOG_PRIO, nullptr, 0,
-                                               KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0,
-                                               nullptr, nullptr, 0, 1u << c);
+            hs[k++] = kos::thread::create(p_spinner, nullptr, "p_spin", W_HOG_PRIO,
+                                          {.core_mask = 1u << c});
         }
         bool all = true;
         for (uint32_t i = 0; i < k; i++)
@@ -1147,9 +1139,8 @@ namespace
     void w4_reseat()
     {
         g_w_stop = 0;
-        auto t = kos::thread::create_caps(w_spinner, nullptr, "r_spin", W_MOVED_PRIO, nullptr, 0,
-                                          KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0, nullptr,
-                                          nullptr, 0, 1u << 1);
+        auto t = kos::thread::create(w_spinner, nullptr, "r_spin", W_MOVED_PRIO,
+                                     {.core_mask = 1u << 1});
         if (not t.valid())
         {
             kos::print("  reseat-probe: SKIP (thread pool too small)\n");
@@ -1235,12 +1226,8 @@ int main(int, char**)
 
     // Players at prio 1 (KICKOS_PRIO_MIN), below main's prio 2, so the reporter preempts
     // them when player_b posts the gate.
-    auto ra =
-        kos::thread::create_caps(player_a, nullptr, "bench_a", 1, nullptr, 0, KOS_POLICY_FIFO,
-                                 std::chrono::nanoseconds{0}, 0, nullptr, nullptr, 0, PLAYER_CORES);
-    auto rb =
-        kos::thread::create_caps(player_b, nullptr, "bench_b", 1, nullptr, 0, KOS_POLICY_FIFO,
-                                 std::chrono::nanoseconds{0}, 0, nullptr, nullptr, 0, PLAYER_CORES);
+    auto ra = kos::thread::create(player_a, nullptr, "bench_a", 1, {.core_mask = PLAYER_CORES});
+    auto rb = kos::thread::create(player_b, nullptr, "bench_b", 1, {.core_mask = PLAYER_CORES});
     if (not ra.valid() or not rb.valid())
     {
         // Do not park here: on a board that returns to its bootloader a parked app costs a

@@ -104,10 +104,8 @@ namespace selftest
     // witness below them on that core runs only then. Call it once the subject is runnable.
     bool await_pinned_park()
     {
-        kos::thread::Handle w = kos::thread::create_caps(park_witness, nullptr, "parkw",
-                                                         TAP_PRIO_AFTER, nullptr, 0,
-                                                         KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr,
-                                                         0, TAP_PIN_CORE);
+        kos::thread::Handle w = kos::thread::create(park_witness, nullptr, "parkw", TAP_PRIO_AFTER,
+                                                    {.core_mask = TAP_PIN_CORE});
         if (not w.valid())
         {
             return false;
@@ -310,7 +308,7 @@ namespace selftest
         uint32_t live_low = free0;
         for (unsigned i = 0; i < SSR_CYCLES; i++)
         {
-            w = kos::thread::create_caps(ssr_worker, nullptr, "ssr", 10, nullptr, 0);
+            w = kos::thread::create(ssr_worker, nullptr, "ssr", 10);
             TAP_CHECK(w.valid());
             uint32_t const live = mem_count(KOS_MEM_RANGES_FREE);
             if (live < live_low)
@@ -481,10 +479,11 @@ namespace selftest
     int pool_stack_task(char const* body) // caps: E(SIGNAL | TRANSFER)@0
     {
         kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
-        auto const w = kos::thread::create_caps(pool_stack_worker,
-                                                reinterpret_cast<void*>(peer_word(body)), "pstk",
-                                                10, caps, 1, KOS_POLICY_FIFO, 0ns,
-                                                KOS_AUTH_MEMORY | KOS_AUTH_TASKS | KOS_AUTH_IRQ);
+        auto const w = kos::thread::create(pool_stack_worker,
+                                           reinterpret_cast<void*>(peer_word(body)), "pstk", 10,
+                                           {.caps = caps, .cap_count = 1,
+                                            .authority = KOS_AUTH_MEMORY | KOS_AUTH_TASKS
+                                                         | KOS_AUTH_IRQ});
         if (not w.valid())
         {
             return 1;
@@ -1020,7 +1019,8 @@ namespace selftest
         for (int i = 0; i < 2; i++)
         {
             before = mem_count(KOS_MEM_FRAMES_FREE);
-            w = kos::thread::create_caps(sframe_worker, nullptr, "sfram", 10, caps, 1);
+            w = kos::thread::create(sframe_worker, nullptr, "sfram", 10,
+                                    {.caps = caps, .cap_count = 1});
             TAP_CHECK(w.valid());
             TAP_CHECK(heard_reached(ep));
             live = mem_count(KOS_MEM_FRAMES_FREE);
@@ -1597,7 +1597,7 @@ namespace selftest
             // Plain spawns take thread slots of the member's task, sharing its space.
             while (n < LR_PARK_CAP)
             {
-                auto h = kos::thread::create_caps(lr_parked, nullptr, "lrprk", 10, nullptr, 0);
+                auto h = kos::thread::create(lr_parked, nullptr, "lrprk", 10);
                 if (not h.valid())
                 {
                     rep[LR_REFUSAL] = static_cast<uint64_t>(static_cast<uint32_t>(-h.error()));
@@ -1780,9 +1780,10 @@ namespace selftest
         auto* const verdict = reinterpret_cast<int32_t*>(raw + 2u * HOSTILE_STACK);
         kos_cap_grant const caps[1] = {{child_cap(0), KOS_CAP_SIGNAL}};
         auto const victim = kos::thread::create(hostile_victim, verdict, "hvic", TAP_PRIO_AFTER,
-                                                KOS_POLICY_FIFO, 0ns,
-                                                reinterpret_cast<void*>(vbase), HOSTILE_STACK,
-                                                nullptr, 0, caps, 1, 0, nullptr, TAP_PIN_CORE);
+                                                {.stack = reinterpret_cast<void*>(vbase),
+                                                 .stack_size = HOSTILE_STACK,
+                                                 .core_mask = TAP_PIN_CORE, .caps = caps,
+                                                 .cap_count = 1});
         if (not victim.valid())
         {
             return 1;
@@ -2259,8 +2260,8 @@ namespace selftest
         }
         kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
         auto const h = kos::thread::create(entry, reinterpret_cast<void*>(x.base), name, 10,
-                                           KOS_POLICY_FIFO, 0ns, nullptr, 0, &ports, 1, caps, 1, 0,
-                                           nullptr, 1u);
+                                           {.core_mask = 1u, .windows = &ports, .window_count = 1,
+                                            .caps = caps, .cap_count = 1});
         if (not h.valid())
         {
             return 1;
@@ -2424,11 +2425,12 @@ namespace selftest
     {
         kos_window const dev = {WA_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
         kos_cap_grant const hcaps[] = {{child_cap(0), KOS_CAP_SIGNAL}, {child_cap(1), KOS_CAP_WAIT}};
-        auto const holder = kos::thread::create(wa_holder, nullptr, "wah", 10, KOS_POLICY_FIFO, 0ns,
-                                                nullptr, 0, &dev, 1, hcaps, 2);
+        auto const holder = kos::thread::create(wa_holder, nullptr, "wah", 10,
+                                                {.windows = &dev, .window_count = 1, .caps = hcaps,
+                                                 .cap_count = 2});
         kos_cap_grant const scaps[] = {{child_cap(2), KOS_CAP_WAIT}, {child_cap(0), KOS_CAP_SIGNAL}};
-        auto const sibling = kos::thread::create(wa_sibling, nullptr, "was", 10, KOS_POLICY_FIFO,
-                                                 0ns, nullptr, 0, nullptr, 0, scaps, 2);
+        auto const sibling = kos::thread::create(wa_sibling, nullptr, "was", 10,
+                                                 {.caps = scaps, .cap_count = 2});
         if (not holder.valid() or not sibling.valid())
         {
             return 1;
@@ -2545,8 +2547,8 @@ namespace selftest
         for (int i = 0; i < 2; i++)
         {
             g_wa_bm[i] = {-99, -99, {-99, -99}};
-            spawner = kos::thread::create_caps(wa_bus_master_spawner, &g_wa_bm[i], "wbp", 10,
-                                               nullptr, 0, KOS_POLICY_FIFO, 0ns, bauth[i]);
+            spawner = kos::thread::create(wa_bus_master_spawner, &g_wa_bm[i], "wbp", 10,
+                                          {.authority = bauth[i]});
             TAP_CHECK(spawner.valid());
             TAP_CHECK(thread_end(&spawner) == 0);
         }
@@ -2753,8 +2755,7 @@ namespace selftest
         // Refused, or mapped so already: the call answers before it maps anything.
         g_ua_unauth_blk = cac;
         g_ua_unauth = 99;
-        unauth = kos::thread::create_caps(ua_unauthorised, nullptr, "uanA", 10, nullptr, 0,
-                                          KOS_POLICY_FIFO, 0ns, 0);
+        unauth = kos::thread::create(ua_unauthorised, nullptr, "uanA", 10);
         TAP_CHECK(unauth.valid());
         TAP_CHECK(thread_end(&unauth) == 0);
         TAP_CHECK(g_ua_unauth == -KOS_EPERM);
@@ -2774,9 +2775,8 @@ namespace selftest
             g_ua_got[r] = 99;
         }
         kos_cap_grant const caps[] = {{ep, KOS_CAP_WAIT}};
-        receiver = kos::thread::create_caps(ua_receiver, nullptr, "uarcv", TAP_PRIO_PARKS, caps,
-                                            1, KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0,
-                                            TAP_PIN_CORE);
+        receiver = kos::thread::create(ua_receiver, nullptr, "uarcv", TAP_PRIO_PARKS,
+                                       {.core_mask = TAP_PIN_CORE, .caps = caps, .cap_count = 1});
         TAP_CHECK(receiver.valid());
         // Each send meets the receiver's next receive, which follows its record of the last.
         int32_t sent[UA_ROUNDS];
@@ -2925,13 +2925,14 @@ namespace selftest
         kos_cap_grant rcaps[] = {{ep, KOS_CAP_WAIT}};
         kos_cap_grant pcaps[] = {{ep, KOS_CAP_SIGNAL}, {s.frame, KOS_CAP_TRANSFER},
                                  {s.space, KOS_CAP_TRANSFER}};
-        receiver = kos::thread::create_caps(ru_receiver, reinterpret_cast<void*>(va), "rurcv",
-                                            TAP_PRIO_PARKS, rcaps, 1, KOS_POLICY_FIFO, 0ns, 0,
-                                            nullptr, nullptr, 0, TAP_PIN_CORE);
+        receiver = kos::thread::create(ru_receiver, reinterpret_cast<void*>(va), "rurcv",
+                                       TAP_PRIO_PARKS,
+                                       {.core_mask = TAP_PIN_CORE, .caps = rcaps, .cap_count = 1});
         TAP_CHECK(receiver.valid());
-        puller = kos::thread::create_caps(ru_puller, reinterpret_cast<void*>(va), "rupul",
-                                          TAP_PRIO_AFTER, pcaps, 3, KOS_POLICY_FIFO, 0ns,
-                                          KOS_AUTH_MEMORY, nullptr, nullptr, 0, TAP_PIN_CORE);
+        puller = kos::thread::create(ru_puller, reinterpret_cast<void*>(va), "rupul",
+                                     TAP_PRIO_AFTER,
+                                     {.core_mask = TAP_PIN_CORE, .caps = pcaps, .cap_count = 3,
+                                      .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(puller.valid());
         TAP_CHECK(thread_end(&receiver) == 0 and thread_end(&puller) == 0);
         if (g_ru_unmap.load() == 0)
@@ -3093,9 +3094,8 @@ namespace selftest
         // Control: the same receiver scan with a valid output page.
         g_lu_call = 99;
         kos_cap_grant ccaps[] = {{ep, KOS_CAP_SIGNAL}};
-        caller = kos::thread::create_caps(lu_caller, nullptr, "luctl", TAP_PRIO_PARKS, ccaps, 1,
-                                          KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0,
-                                          TAP_PIN_CORE);
+        caller = kos::thread::create(lu_caller, nullptr, "luctl", TAP_PRIO_PARKS,
+                                     {.core_mask = TAP_PIN_CORE, .caps = ccaps, .cap_count = 1});
         TAP_CHECK(caller.valid());
         TAP_CHECK(await_pinned_park());
         struct kos_reply_recv_opts opts;
@@ -3120,9 +3120,8 @@ namespace selftest
         bool b_call_faulted = true;
         int32_t b_call_saw = 77;
         kos_cap_grant rcaps[] = {{ep, KOS_CAP_WAIT}};
-        receiver = kos::thread::create_caps(lu_receiver, nullptr, "lurcv", TAP_PRIO_PARKS, rcaps,
-                                            1, KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0,
-                                            TAP_PIN_CORE);
+        receiver = kos::thread::create(lu_receiver, nullptr, "lurcv", TAP_PRIO_PARKS,
+                                       {.core_mask = TAP_PIN_CORE, .caps = rcaps, .cap_count = 1});
         TAP_CHECK(receiver.valid());
         for (uint32_t i = 0; i < LU_FAULTS; i++)
         {
@@ -3217,7 +3216,7 @@ namespace selftest
         g_dt_word = DT_A;
 
         TAP_CHECK(kos_sem_init(&g_dt_held, 0) == 0 and kos_sem_init(&g_dt_go, 0) == 0);
-        holder = kos::thread::create_caps(dt_holder, nullptr, "fiH", 10, nullptr, 0);
+        holder = kos::thread::create(dt_holder, nullptr, "fiH", 10);
         TAP_CHECK(holder.valid());
         TAP_CHECK(kos_sem_wait(&g_dt_held, after_us(STALL_TOLERANT_US)) == 0);
         // Nothing here may allocate: the holder keeps main's malloc lock until `go`.
@@ -3266,8 +3265,7 @@ namespace selftest
         peer_seat(TAP_PRIO_AFTER, TAP_PIN_CORE);
         auto* const out = reinterpret_cast<uint64_t*>(peer_word(block));
         auto const high = kos::thread::create(ts_reader, out + TS_HIGH, "tsH", TAP_PRIO_PARKS,
-                                              KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, nullptr,
-                                              0, 0, nullptr, TAP_PIN_CORE);
+                                              {.core_mask = TAP_PIN_CORE});
         if (not high.valid() or high.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) != 0)
         {
             return 1;
@@ -3673,8 +3671,7 @@ namespace selftest
         int e0_task(int (*op)(), char const* name)
         {
             g_e0_op = op;
-            kos::thread::Handle const t = kos::thread::create_caps(e0_run, nullptr, name, 10,
-                                                                   nullptr, 0);
+            kos::thread::Handle const t = kos::thread::create(e0_run, nullptr, name, 10);
             if (not t.valid())
             {
                 return 1;
@@ -3744,7 +3741,8 @@ namespace selftest
         {
             // The same child holding no authority.
             kos_cap_grant const caps[] = {{CH_SHARE_FRAME, KOS_CAP_TRANSFER}};
-            auto const w = kos::thread::create_caps(share_child, peer_ptr(arg), "shrN", 10, caps, 1);
+            auto const w = kos::thread::create(share_child, peer_ptr(arg), "shrN", 10,
+                                               {.caps = caps, .cap_count = 1});
             if (not w.valid())
             {
                 return 1;

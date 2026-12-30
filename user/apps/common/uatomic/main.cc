@@ -127,7 +127,7 @@ int main(int, char**)
     for (unsigned w = 0; w < WORKERS; w = w + 1u)
     {
         workers[w] = kos::thread::create(worker, reinterpret_cast<void*>(uintptr_t{w}), "uat",
-                                         WORKER_PRIO, KOS_POLICY_RR, slice);
+                                         WORKER_PRIO, {.policy = KOS_POLICY_RR, .quantum = slice});
         if (not workers[w].valid())
         {
             kos_print("uatomic: FAIL a worker did not spawn\n");

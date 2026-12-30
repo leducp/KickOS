@@ -1225,10 +1225,11 @@ Node 1's lines arrive on serial 0 among node 0's, each one whole, and node 2's o
 
 ## Exercises
 
-1. **Pin a player.** In `user/apps/common/hello/main.cc`, keep the handle `create_caps` returns
-   for `pong` and call `kos::thread::pin(handle.id(), 3)`. Predict: `pong` now always runs on core 3,
-   and every wake from core 0 hands it over. Check: `break kickos::(anonymous namespace)::hand_to if home == 3`
-   fires once per round, and `$k->threads.slots[3].affinity` reads `0x8`.
+1. **Pin a player.** In `user/apps/common/hello/main.cc`, keep the handle `kos::thread::create`
+   returns for `pong` and call `kos::thread::pin(handle.id(), 3)`. Predict: `pong` now always runs on
+   core 3, and every wake from core 0 hands it over. Check:
+   `break kickos::(anonymous namespace)::hand_to if home == 3` fires once per round, and
+   `$k->threads.slots[3].affinity` reads `0x8`.
 2. **Count the lock.** Note `g_next_ticket` at `kickos_kernel_core_start`, `continue` for a few
    ping-pong rounds, interrupt, and read it again. Predict how the rate changes if you build the
    one-core `qemu-arm64` preset instead. There, `info functions arch_kernel_lock` finds nothing:

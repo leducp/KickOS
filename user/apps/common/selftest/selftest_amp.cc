@@ -510,8 +510,8 @@ namespace selftest
         kos::thread::Handle h;
         ArmHold hold;
         TAP_HOLD(hold.task(&t) and hold.thread(&h));
-        h = kos::thread::create_caps(amp_crossing_holder, nullptr, "agH", 10, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, KOS_AUTH_MEMORY);
+        h = kos::thread::create(amp_crossing_holder, nullptr, "agH", 10,
+                                {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(h.valid());
         TAP_CHECK(kos_sem_wait(&g_ag_filled, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(g_ag.granted == 0);
@@ -620,8 +620,8 @@ namespace selftest
         // the grant keeps.
         amp_share_grants(nullptr);
 #else
-        grants = kos::thread::create_caps(amp_share_grants, nullptr, "aswG", 10, nullptr, 0,
-                                          KOS_POLICY_FIFO, 0ns, KOS_AUTH_MEMORY);
+        grants = kos::thread::create(amp_share_grants, nullptr, "aswG", 10,
+                                     {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(grants.valid());
         TAP_CHECK(hold.joined());
 #endif
@@ -629,8 +629,8 @@ namespace selftest
         TAP_CHECK(g_asw.mine_rc == 0);
         int32_t const grant = g_asw.grant;
         int32_t const other = g_asw.other;
-        child = kos::thread::create(amp_share_child, nullptr, "shx", 10, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, &w, 1);
+        child = kos::thread::create(amp_share_child, nullptr, "shx", 10,
+                                    {.windows = &w, .window_count = 1});
         int const window = child.error();
         tap::diag("share named by main: grant %ld, the other type %ld, a child's window %ld",
                   static_cast<long>(grant), static_cast<long>(other), static_cast<long>(window));
@@ -667,8 +667,8 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.owned(m) and hold.thread(&c));
         int const taken = kos_mutex_lock(m, KOS_POLL);
-        c = kos::thread::create(asm_contender, m, "asmC", TAP_PRIO_PARKS, KOS_POLICY_FIFO, 0ns,
-                                nullptr, 0, nullptr, 0, nullptr, 0, 0, nullptr, TAP_PIN_CORE);
+        c = kos::thread::create(asm_contender, m, "asmC", TAP_PRIO_PARKS,
+                                {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(c.valid());
         // A refusal ends the contender at once; a park outlives the join and the unlock ends it.
         (void)c.join_for(std::chrono::microseconds{ASM_REFUSED_US});
@@ -777,8 +777,7 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
         w = kos::thread::create(amp_held_watcher, nullptr, "ampheld", TAP_PRIO_PARKS,
-                                KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, nullptr, 0, 0,
-                                nullptr, TAP_PIN_CORE);
+                                {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(w.valid());
         unsigned char cbuf[AMP_FAR_LEN];
         for (size_t i = 0; i < sizeof(cbuf); i++)
@@ -862,9 +861,9 @@ namespace selftest
             req[i] = static_cast<unsigned char>(0x20u + i);
         }
         kos_cap_grant caps[] = {{frame, KOS_CAP_TRANSFER}, {space, KOS_CAP_TRANSFER}};
-        w = kos::thread::create_caps(amp_ru_unmapper, nullptr, "ampru",
-                                     static_cast<uint8_t>(g_self->priority - 1u), caps, 2,
-                                     KOS_POLICY_FIFO, 0ns, KOS_AUTH_MEMORY);
+        w = kos::thread::create(amp_ru_unmapper, nullptr, "ampru",
+                                static_cast<uint8_t>(g_self->priority - 1u),
+                                {.caps = caps, .cap_count = 2, .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(w.valid());
         int64_t const fault0 = amp_count(AMP_SELF_ROW, KOS_AMP_COUNT_DELIVER_FAULT);
         int32_t const got =
@@ -948,8 +947,7 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
         w = kos::thread::create(amp_wall_waiter, nullptr, "ampwall", TAP_PRIO_PARKS,
-                                KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, nullptr, 0, 0,
-                                nullptr, TAP_PIN_CORE);
+                                {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(w.valid());
         kos_sleep_for(kos_ns(AMP_WALL_SETTLE_NS));
         unsigned char req[AMP_FAR_LEN] = {};

@@ -121,10 +121,10 @@ int main(int, char**)
     std::chrono::nanoseconds const slice{static_cast<int64_t>(quantum)};
     kos::thread::Handle a =
         kos::thread::create(adder, reinterpret_cast<void*>(uintptr_t{0}), "rwA", ADDER_PRIO,
-                            KOS_POLICY_RR, slice);
+                            {.policy = KOS_POLICY_RR, .quantum = slice});
     kos::thread::Handle b =
         kos::thread::create(adder, reinterpret_cast<void*>(uintptr_t{1}), "rwB", ADDER_PRIO,
-                            KOS_POLICY_RR, slice);
+                            {.policy = KOS_POLICY_RR, .quantum = slice});
     if (not a.valid() or not b.valid())
     {
         kos_print("[rewind] ERROR: an adder did not spawn\n");

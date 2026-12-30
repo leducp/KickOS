@@ -227,11 +227,11 @@ namespace selftest
         kos::thread::Handle p;
         ArmHold hold;
         TAP_HOLD(hold.thread(&h) and hold.thread(&p));
-        h = kos::thread::create_caps(vb_holder, nullptr, "vbhold", TAP_PRIO_PARKS + 1, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, TAP_PIN_CORE);
+        h = kos::thread::create(vb_holder, nullptr, "vbhold", TAP_PRIO_PARKS + 1,
+                                {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(h.valid());
-        p = kos::thread::create_caps(vb_poster, nullptr, "vbpost", TAP_PRIO_PARKS, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, TAP_PIN_CORE);
+        p = kos::thread::create(vb_poster, nullptr, "vbpost", TAP_PRIO_PARKS,
+                                {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(p.valid());
         TAP_CHECK(hold.joined());
         tap::diag("holder rc %d mxcsr 0x%x fcw 0x%x, poster rc %d mxcsr 0x%x fcw 0x%x, "
@@ -308,10 +308,11 @@ namespace selftest
         TAP_CHECK(main_above(TAP_PRIO_PARKS + 1));
         for (uintptr_t i = 0; i < 2; i++)
         {
-            w[i] = kos::thread::create_caps(vp_spinner, reinterpret_cast<void*>(i), "vpspin",
-                                            TAP_PRIO_PARKS, nullptr, 0, KOS_POLICY_RR,
-                                            std::chrono::nanoseconds{quantum}, 0, nullptr,
-                                            nullptr, 0, TAP_PIN_CORE);
+            w[i] = kos::thread::create(vp_spinner, reinterpret_cast<void*>(i), "vpspin",
+                                       TAP_PRIO_PARKS,
+                                       {.policy = KOS_POLICY_RR,
+                                        .quantum = std::chrono::nanoseconds{quantum},
+                                        .core_mask = TAP_PIN_CORE});
         }
         TAP_CHECK(main_back());
         TAP_CHECK(w[0].valid() and w[1].valid());
@@ -401,7 +402,7 @@ namespace selftest
         {
             return false;
         }
-        *t = kos::thread::create_caps(entry, arg, name, TAP_PRIO_PARKS, nullptr, 0);
+        *t = kos::thread::create(entry, arg, name, TAP_PRIO_PARKS);
         return t->valid() and hold.joined();
     }
 
@@ -480,8 +481,8 @@ namespace selftest
     int vc_task() // caps: E(SIGNAL | TRANSFER)@0
     {
         kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
-        kos::thread::Handle t = kos::thread::create_caps(selftest_vec_clean_entry, nullptr,
-                                                         "vctask", TAP_PRIO_PARKS, caps, 1);
+        kos::thread::Handle t = kos::thread::create(selftest_vec_clean_entry, nullptr, "vctask",
+                                                    TAP_PRIO_PARKS, {.caps = caps, .cap_count = 1});
         if (not t.valid())
         {
             return 1;
@@ -500,7 +501,8 @@ namespace selftest
     int vf_task(void (*victim)(void*), char const* name) // caps: E(WAIT | TRANSFER)@0
     {
         kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_WAIT}};
-        kos::thread::Handle const vic = kos::thread::create_caps(victim, nullptr, name, 10, caps, 1);
+        kos::thread::Handle const vic = kos::thread::create(victim, nullptr, name, 10,
+                                                            {.caps = caps, .cap_count = 1});
         if (not vic.valid())
         {
             return 1;
@@ -616,8 +618,8 @@ namespace selftest
         kos::thread::Handle t;
         ArmHold hold;
         TAP_HOLD(hold.thread(&t));
-        t = kos::thread::create_caps(vm_mover, nullptr, "vmmove", TAP_PRIO_PARKS, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, TAP_PIN_CORE);
+        t = kos::thread::create(vm_mover, nullptr, "vmmove", TAP_PRIO_PARKS,
+                                {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(t.valid());
         TAP_CHECK(hold.joined());
         tap::diag("re-pin rc %d, core %u before and %u after, mxcsr 0x%x fcw 0x%x",

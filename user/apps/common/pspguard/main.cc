@@ -720,7 +720,7 @@ int main(int, char**)
     }
     kos_cap_grant const grant = {note.handle(), KOS_CAP_WAIT};
     kos::thread::Handle const wk =
-        kos::thread::create_caps(waker, nullptr, "waker", 20, &grant, 1);
+        kos::thread::create(waker, nullptr, "waker", 20, {.caps = &grant, .cap_count = 1});
     if (not wk.valid())
     {
         kos::print("[pspguard] ERROR: waker spawn refused\n");
@@ -850,8 +850,8 @@ int main(int, char**)
     stack_window.size = STACK_BYTES;
     stack_window.kind = KOS_WINDOW_MEMORY;
     kos::thread::Handle const fc =
-        kos::thread::create(fpcheck, &g_arm, "fpcheck", 10, KOS_POLICY_FIFO,
-                            std::chrono::nanoseconds{0}, nullptr, 0, &stack_window, 1);
+        kos::thread::create(fpcheck, &g_arm, "fpcheck", 10,
+                            {.windows = &stack_window, .window_count = 1});
     if (not fc.valid())
     {
         kos::print("[pspguard] ERROR: fpcheck spawn refused\n");

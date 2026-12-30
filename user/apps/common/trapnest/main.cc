@@ -261,9 +261,9 @@ int main(int, char**)
         return 1;
     }
     kos::thread::Handle const w =
-        kos::thread::create_caps(worker, nullptr, "tnwork", 10, wcaps, nwcaps, KOS_POLICY_FIFO,
-                                 std::chrono::nanoseconds{0}, 0, nullptr,
-                                 reinterpret_cast<void*>(lo), TN_STACK_SIZE);
+        kos::thread::create(worker, nullptr, "tnwork", 10,
+                            {.stack = reinterpret_cast<void*>(lo), .stack_size = TN_STACK_SIZE,
+                             .caps = wcaps, .cap_count = nwcaps});
     if (not w.valid())
     {
         kos::print("[trapnest] ERROR: worker spawn refused\n");

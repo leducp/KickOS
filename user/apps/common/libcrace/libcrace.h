@@ -123,9 +123,7 @@ namespace libcrace
     inline kos::thread::Handle spawn_in(void (*entry)(void*), void* arg, char const* name,
                                         uint8_t prio, uint32_t core_mask)
     {
-        return kos::thread::create(entry, arg, name, prio, KOS_POLICY_FIFO,
-                                   std::chrono::nanoseconds{0}, nullptr, 0, nullptr, 0, nullptr, 0,
-                                   0, nullptr, core_mask);
+        return kos::thread::create(entry, arg, name, prio, {.core_mask = core_mask});
     }
 
     // A racer of this task, holding `own` at MEET_OWN and `other` at MEET_OTHER.
@@ -134,8 +132,9 @@ namespace libcrace
     {
         void* const arg = reinterpret_cast<void*>(static_cast<uintptr_t>(w));
         kos_cap_grant const meet[2] = {{own, KOS_CAP_WAIT}, {other, KOS_CAP_SIGNAL}};
-        return kos::thread::create(entry, arg, "racer", WORKER_PRIO, KOS_POLICY_RR, QUANTUM,
-                                   nullptr, 0, nullptr, 0, meet, 2);
+        return kos::thread::create(entry, arg, "racer", WORKER_PRIO,
+                                   {.policy = KOS_POLICY_RR, .quantum = QUANTUM, .caps = meet,
+                                    .cap_count = 2});
     }
 
     inline char letter(int w, int i)
