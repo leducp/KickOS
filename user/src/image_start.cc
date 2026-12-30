@@ -83,7 +83,8 @@ namespace
 #if not KICKOS_HAVE_ASPACE
 // The entry thread is its task's only thread here, and the task the image's only one, so nothing
 // reads the data while it is copied. The copy overwrites the libc state word the kernel seats at
-// each switch and the arguments kmain published at boot, which are put back after it.
+// each switch and the arguments kmain published at boot, which are put back after it. Where the
+// arch has no register for the thread pointer, a thread_local read in between finds another place.
 extern "C" void kickos_image_crt0(void)
 {
     kos_image_header const& h = kickos_image_header;

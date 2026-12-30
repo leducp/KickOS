@@ -810,22 +810,14 @@ def c_symbol(manifest, symbol):
 def stack_asserts(admitted, name):
     """Each task's stack holds its argv and its image's thread-local carve,
     __kickos_image<k + 1>_tls_carve for declaration k, above KICKOS_MIN_STACK_SIZE. A link holding one
-    image defines none of those, and its tasks pay __kickos_tls_carve. Where SP is masked the stack is
-    the kernel's own and the chip script checks it but for its argv, so only a task with `args` is
-    checked here."""
+    image defines none of those, and its tasks pay __kickos_tls_carve."""
     manifest = admitted.manifest
     out = []
     if manifest.min_stack is None:
         return out
     provided = set()
     for k, task in enumerate(admitted.tasks):
-        stack = task.stack
         grows = "its `stack` in %s" % name
-        if manifest.stack_stride is not None:
-            stack = manifest.user_stack
-            grows = "KICKOS_USER_STACK_SIZE"
-            if not task.args:
-                continue
         # The creator of a task started on request chooses its argv.
         argv = 0
         if not task.on_request:
@@ -834,10 +826,10 @@ def stack_asserts(admitted, name):
         if carve not in provided:
             provided.add(carve)
             out.append("PROVIDE(%s = %s);" % (carve, c_symbol(manifest, "__kickos_tls_carve")))
-        out.append("ASSERT(%d >= %d + %d + %s," % (stack, manifest.min_stack, argv, carve))
+        out.append("ASSERT(%d >= %d + %d + %s," % (task.stack, manifest.min_stack, argv, carve))
         out.append("       \"KickOS: %s's %d-byte stack cannot hold its image's thread-local block, "
                    "%s, and the %d bytes of its argv above the %d bytes of KICKOS_MIN_STACK_SIZE, so %s "
-                   "would have to grow\")" % (ld_text(task.label()), stack, carve, argv, manifest.min_stack, grows))
+                   "would have to grow\")" % (ld_text(task.label()), task.stack, carve, argv, manifest.min_stack, grows))
     return out
 
 

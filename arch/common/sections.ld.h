@@ -168,27 +168,23 @@
  * EMPTINESS IS DECIDED ON THE SIZES AND THE FIT ON THE SPAN, the same split kernel/thread/
  * tls.cc makes: with no thread_local anywhere the two symbols are not a span at all.
  *
- * ROUNDED, AND STRICTLY LESS, because that is what tls_stack_admissible asks: `size > carve`
- * with block = align_up(TCB + span, KICKOS_STACK_ALIGN). An unrounded `<=` admits a payload
- * that rounds up to exactly the stride, which links and is then refused at every spawn.
- *
  * A POOL THREAD'S STACK PAYS ITS IMAGE'S LIBC STATE, KICKOS_REENT_CARVE_OF(n), below the block, and
  * idle's pays the block alone. A default stack pays the carve on top of its floor, as a spawn
  * charges a caller's stack: the user and root stacks keep KICKOS_MIN_STACK_SIZE above it, and where
- * the thread pointer is SEATED idle's stack keeps the arch's KICKOS_ARCH_IDLE_FLOOR
+ * the thread pointer is a REGISTER idle's stack keeps the arch's KICKOS_ARCH_IDLE_FLOOR
  * (<kickos/arch/idle_floor.h>) above its block, or the thread overruns its stack on its first
- * interrupt. A masking arch refuses idle's stack and carves nothing.
+ * interrupt. Elsewhere idle's stack carries nothing.
  *
  * EACH STACK PAYS ITS OWN IMAGE'S BLOCK: root's and idle's image 0's, a thread's of a task image
  * that image's. Where the final link places every image, image n's block is sized from its
- * own __kickos_image<n>_tls_total, and the image template's asserts part holds the stride and the
- * user stack to it (KICKOS_TLS_IMAGE_FIT_ASSERT); elsewhere the link holds one image, the whole
+ * own __kickos_image<n>_tls_total, and the image template's asserts part holds the user stack
+ * to it (KICKOS_TLS_IMAGE_FIT_ASSERT); elsewhere the link holds one image, the whole
  * segment. A task program's own link (__kickos_task_program, tools/image-link.py) holds no root
  * nor idle.
  *
  * ONE PREDICATE carries the carve, and a stack with no room at all is asserted refused by it,
  * so a term dropped from it fails every link. Idle's assert defines __kickos_tls_idle_checked,
- * which the link requires where the thread pointer is seated.
+ * which the link requires where the thread pointer is a register.
  */
 #define KICKOS_TLS_BLOCK_OF(total)                                            \
     (((total) != 0) * ALIGN((total) + KICKOS_ARCH_TLS_TCB, KICKOS_STACK_ALIGN))
@@ -217,7 +213,7 @@
     ASSERT(DEFINED(__kickos_task_program)                                     \
                || KICKOS_TLS_CLEARS(size, floor, reent, KICKOS_TLS_IMAGE_BLOCK(0)), tls_msg)
 
-#if KICKOS_TLS && !KICKOS_TLS_FROM_SP
+#if KICKOS_TLS && KICKOS_TLS_REGISTER
 #include <kickos/arch/idle_floor.h>
 #define KICKOS_TLS_IDLE_ASSERT()                                              \
     KICKOS_LD_C_SYM(__kickos_tls_idle_checked) = 1;                           \
@@ -243,10 +239,8 @@
 #endif
 
 #if KICKOS_TLS
-/* Image n's stride and default user stack, each holding the libc state and image n's block. */
+/* Image n's default user stack, holding the libc state and image n's block. */
 #define KICKOS_TLS_IMAGE_FIT_ASSERT(n)                                        \
-    ASSERT(KICKOS_REENT_CARVE_OF(n) + KICKOS_TLS_IMAGE_BLOCK(n) < KICKOS_TLS_STRIDE, \
-           "KickOS: the libc state, an image's thread_local template and the ABI bias below the thread pointer do not fit one KICKOS_TLS_STRIDE, so no thread's stack can hold them and every spawn would be refused. Declare fewer or smaller thread_local objects, or raise this board's stack size (which is the stride) in boards/<board>/configs/<variant>/defconfig.") \
     KICKOS_TLS_CARVE_ASSERT(KICKOS_USER_STACK_SIZE, KICKOS_MIN_STACK_SIZE,    \
                             KICKOS_REENT_CARVE_OF(n), KICKOS_TLS_IMAGE_BLOCK(n), \
            "KickOS: KICKOS_USER_STACK_SIZE cannot hold a thread's libc state and its image's thread-local block (its thread_local template plus KICKOS_ARCH_TLS_TCB) above KICKOS_MIN_STACK_SIZE, so a thread on the default stack runs below the arch's syscall stack floor. Declare fewer or smaller thread_local objects, or raise KICKOS_USER_STACK_SIZE in boards/<board>/configs/<variant>/defconfig.")

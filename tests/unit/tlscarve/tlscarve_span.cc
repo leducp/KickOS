@@ -104,23 +104,3 @@ TEST(TlsCarveSpan, seat_zeroes_the_pad_as_well_as_tbss)
     }
     ASSERT_GT(k_span, k_sum);
 }
-
-TEST(TlsCarveSpan, half_stride_stack_is_refused)
-{
-    uintptr_t const strided = 0x20010000u;
-    ASSERT_EQ(strided & (TLSCARVE_STRIDE - 1u), 0u);
-    ASSERT_GT(TLSCARVE_STRIDE, kickos::tls_block_size(0));
-
-    // Two half-stride stacks inside one stride mask to the SAME thread pointer, so both
-    // threads would seat their block on one another's and share every thread_local. A
-    // half-stride stack is refused at a strided base and at the midpoint alike.
-    EXPECT_FALSE(kickos::tls_stack_admissible(strided, TLSCARVE_STRIDE / 2u, 0));
-    EXPECT_FALSE(kickos::tls_stack_admissible(strided + TLSCARVE_STRIDE / 2u,
-                                              TLSCARVE_STRIDE / 2u, 0));
-}
-
-TEST(TlsCarveSpan, one_strided_stride_is_admitted)
-{
-    uintptr_t const strided = 0x20010000u;
-    EXPECT_TRUE(kickos::tls_stack_admissible(strided, TLSCARVE_STRIDE, 0));
-}

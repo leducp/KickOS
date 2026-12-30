@@ -91,7 +91,7 @@ tasks:
   # highest priority the task's threads may take, here the task's own.
   - name: sensor
     program: sensor
-    stack: 2048
+    stack: 4096
     priority: 9
     ceiling: 9
     # A bus client names the chip selects it reaches, as the board file does, and the rights it holds
@@ -112,7 +112,7 @@ tasks:
   # their restart counters, and allowed to ask how many restarts each has left.
   - name: health
     program: health
-    stack: 2048
+    stack: 4096
     priority: 10
     ceiling: 10
     watches: [spi0, sensor]

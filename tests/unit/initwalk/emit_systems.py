@@ -17,7 +17,7 @@ from test_arms import (ARM64_OWN_UART, ARM64_PROGRAM_CONSOLE, C6_MANIFEST, K64F_
                        SYSTEMS, TREE, XMC_PROTECTION, manifest_of, mutate, read, write)
 
 F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
-                            (960, 4096, 512, 4096, "4096"))
+                            (960, 4096, 512, 4096))
 DEFAULTS = {
     "esp32c6-wroom": C6_MANIFEST,
     "f411disco": F411_MANIFEST,
@@ -178,17 +178,17 @@ def limits(admitted):
     return (init.get("cap_slots", 0), tasks, pools["threads"] - 1,
             pools["endpoints"], pools["notifies"], pools["irq_bindings"], pools["domains"], regions, owners,
             init.get("endpoints", 0), init.get("notifications", 0), init.get("irq_bindings", 0),
-            manifest.min_stack or 0, manifest.stack_stride or 0, manifest.kernel_cores or 1)
+            manifest.min_stack or 0, manifest.kernel_cores or 1)
 
 
 def describe(name, admitted):
     manifest = admitted.manifest
     figures = dict(supply.init_figures(admitted.tasks, admitted.shared, manifest, admitted.translating))
-    return ("    {\"%s\", &kickos_table_%s, {%s, %s, %s}, %d, %d,\n"
+    return ("    {\"%s\", &kickos_table_%s, {%s, %s}, %d, %d,\n"
             "     {%d, %d, %d, %d, %d, %d, %d, %d, %d},\n"
-            "     {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}},"
-            % ((name, name, flag(admitted.translating), flag(manifest.stack_stride is not None),
-               flag((manifest.kernel_cores or 1) > 1), manifest.cap_reserved, manifest.amp_ports,
+            "     {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}},"
+            % ((name, name, flag(admitted.translating), flag((manifest.kernel_cores or 1) > 1),
+               manifest.cap_reserved, manifest.amp_ports,
                figures["cap_slots"], figures["endpoints"], figures["notifications"],
                figures["threads"], figures["tasks"], figures["irq_handles"], figures["domains"],
                figures["reservations"], figures["self_grants"]) + limits(admitted)))

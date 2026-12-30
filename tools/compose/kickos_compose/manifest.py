@@ -28,7 +28,7 @@ ABI_FIELDS = ("table", "cap_reserved", "cap_chunk", "cap_width_max", "symbol_pre
               "rights")
 # What the C ABI puts before a C name in the link: none, or rx-elf's one underscore.
 SYMBOL_PREFIX = re.compile(r"_*")
-THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stack", "stack_align", "stack_stride")
+THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stack", "stack_align")
 INIT_FIELDS = ("status_record_size", "private_record_size", "free_regions")
 # The layouts of the emitted table emit.py writes.
 TABLE_LAYOUTS = (13,)
@@ -105,8 +105,6 @@ class Manifest:
         self.idle_stack = None
         self.root_stack = None
         self.stack_align = None
-        # The block every thread stack is where the thread pointer is masked from SP, or None.
-        self.stack_stride = None
         # The bytes of one record in the init's public status block, one per task, and in its
         # private block, one per task and per shared region, and the regions root's set holds past
         # its statics and stack, which a region board's init self-grants into.
@@ -310,10 +308,6 @@ def check_threads(f, node, manifest):
                         ("stack_align", 16)):
         if field in values:
             setattr(manifest, field, f.integer(values[field], "`threads` %s" % field, bits))
-    if "stack_stride" in values:
-        stride = word_or_integer(f, values["stack_stride"], "`threads` stack_stride", "none", 32)
-        if stride != "none":
-            manifest.stack_stride = stride
 
 
 def check_init(f, node, manifest):
@@ -357,9 +351,3 @@ def beside(f, node, what, rule):
         f.refuse(node, rule, "%s names %s, which does not exist" % (what, path))
         return None
     return path
-
-
-def word_or_integer(f, node, what, word, bits):
-    if isinstance(node, ScalarNode) and node.style is None and node.value == word:
-        return word
-    return f.integer(node, "%s, or `%s`," % (what, word), bits)

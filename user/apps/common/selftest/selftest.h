@@ -659,12 +659,6 @@ namespace selftest
                 geometry = st_region_size(want);
             }
         }
-#if KICKOS_TLS && KICKOS_TLS_FROM_SP
-        if (st_region_size(want) == KICKOS_TLS_STRIDE and KICKOS_TLS_STRIDE > geometry)
-        {
-            return KICKOS_TLS_STRIDE;
-        }
-#endif
         return geometry;
     }
     constexpr size_t ST_ARENA_GRANULE = st_region_size(1);
@@ -825,12 +819,7 @@ namespace selftest
     inline constexpr RamAsk HO_RAM = {256u, 256u};
     inline constexpr RamAsk SL_RAM = {ST_GRANULES(2)};
     inline constexpr RamAsk DX_RAM = {64u};
-#if KICKOS_TLS
-    // One stride-aligned victim stack of a stride and a verdict slot, whatever the base.
-    inline constexpr RamAsk PFH_RAM = {3u * KICKOS_TLS_STRIDE};
-#else
     inline constexpr RamAsk PFH_RAM = {3u * 8192u};
-#endif
     inline constexpr RamAsk PI_RAM = {256u, 256u};
     inline constexpr RamAsk KW_RAM = {64u};
     inline constexpr RamAsk UA_RAM = {128u, 128u, ST_GRANULES(32)};

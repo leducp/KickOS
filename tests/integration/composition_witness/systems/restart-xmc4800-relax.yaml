@@ -46,7 +46,7 @@ tasks:
 
   - name: sensor
     program: restart_sensor
-    stack: 2048
+    stack: 4096
     priority: 9
     ceiling: 9
     serves: /svc/sensor
@@ -64,7 +64,7 @@ tasks:
 
   - name: health
     program: health
-    stack: 2048
+    stack: 4096
     priority: 10
     ceiling: 10
     watches: [spi0, sensor]

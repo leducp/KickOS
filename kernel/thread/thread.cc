@@ -690,7 +690,7 @@ namespace kickos
         // An unprivileged thread returns from its entry into its own image's exit path.
         image_thread_return_select(task_image(t->task));
         arch_context_init(&t->ctx, first, arg, ustack, usize - attr.arg_bytes, attr.privileged);
-#if KICKOS_TLS and not KICKOS_TLS_FROM_SP
+#if KICKOS_TLS and KICKOS_TLS_REGISTER
         // The TLS block sits directly below the stack, its pointer biased by the image's offset.
         {
             size_t const image = task_image(t->task);

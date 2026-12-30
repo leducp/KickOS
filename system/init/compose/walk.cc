@@ -243,7 +243,7 @@ namespace kickos::init
         for (uint16_t i = 0; i < count; i++)
         {
             kos_table_task const& t = tasks_[i];
-            if (not build_.sp_masked and (t.flags & KOS_TABLE_TASK_ON_REQUEST) == 0u)
+            if ((t.flags & KOS_TABLE_TASK_ON_REQUEST) == 0u)
             {
                 record(i).block = reserve(t.stack, "kos_ram_alloc of the stack", i);
             }
@@ -725,13 +725,8 @@ namespace kickos::init
             p.block = r.block;
             p.size = t.stack;
         }
-        // Where SP is masked the kernel gives the thread one whole stride, and the composition's
-        // figure is never handed over.
-        if (not build_.sp_masked)
-        {
-            p.stack = r.block;
-            p.stack_size = t.stack;
-        }
+        p.stack = r.block;
+        p.stack_size = t.stack;
         return kos_task_create(program(s.task), &p, &s.handle);
     }
 

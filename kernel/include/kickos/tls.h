@@ -5,11 +5,10 @@
 // descriptor of its own: a pool thread's libc state first (tls_libc_carve bytes, whose last
 // KICKOS_REENT_CELL_WORDS words are the cell that ends where the TLS block starts), then the TLS
 // block, which the thread pointer names less the image's offset (tls_thread_pointer). Idle's
-// stack carries the TLS block alone.
+// stack carries the TLS block at most.
 //
-// Whether the thread pointer is derived by masking SP down to the stride (plus the libc
-// state) or SEATED from the thread's own context is per arch (ARCH_TLS_FROM_SP); a seating
-// backend owes the stack no alignment past the ABI's.
+// Where the thread pointer is no register (ARCH_TLS_REGISTER), a program finds it from its libc
+// state, the base of its stack block.
 
 #ifndef KICKOS_TLS_H
 #define KICKOS_TLS_H
@@ -41,20 +40,20 @@ size_t tls_libc_carve(size_t image);
 // What a pool thread's stack pays: its libc state and the TLS block.
 size_t tls_pool_carve_size(size_t image);
 
-// What `t`'s stack pays: tls_pool_carve_size(), or the TLS block alone for an idle TCB.
+// What `t`'s stack pays: tls_pool_carve_size(), or for an idle TCB the TLS block alone, and nothing
+// where the thread pointer is no register.
 size_t tls_carve_size(Thread const* t);
 
 // `block` is the TLS block's start, copied from image `image`'s template. Safe with a zero block
 // size.
 void tls_seat(void* block, size_t image);
 
-// True iff a pool thread's stack block at (base, size) can carry its carve: larger than the
-// carve, and where the thread pointer is SP masked and a thread_local is declared, also
-// strided and EXACTLY one stride wide.
+// True iff a pool thread's stack block at (base, size) can carry its carve: on the
+// stack alignment and larger than the carve.
 bool tls_stack_admissible(uintptr_t base, size_t size, size_t image);
 
 // Answers the stack base as the kernel reaches it; null where nothing was carved. Panics on a
-// stack the carve does not fit unless `t` is one of this kernel's idle TCBs.
+// stack the carve does not fit.
 // A pointer and no aggregate: a returned struct costs thread_create a stack slot on the
 // kstacks-0 syscall path, whose red zone has four bytes to spare.
 void* tls_carve(Thread const* t, void* stack_base, size_t stack_size);

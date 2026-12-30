@@ -76,8 +76,7 @@
  * The pool holds a block of KICKOS_USER_STACK_SIZE per thread slot but root's, whose stack is
  * the root boot stack: KICKOS_POOL_STACK_COUNT names the symbol the system's pools TU defines,
  * provided as 0 to a link carrying no system, which its system check refuses. Consecutive
- * blocks sit one KICKOS_POOL_STRIDE apart: where the alignment exceeds the size, as KICKOS_TLS
- * makes it so the thread pointer can be SP masked, EVERY pool block pays a run-up. The blocks the
+ * blocks sit one KICKOS_POOL_STRIDE apart. The blocks the
  * kept range takes are counted, the rest are bumped: the first that would run across the bank
  * line and every one after it then start one stride apart from the line.
  */

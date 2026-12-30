@@ -9,6 +9,7 @@
 // storage is another span of the link's one thread-local segment (peer.cc).
 
 #include <kickos/apps/peer_run.h>
+#include <kickos/board_config.h> // KICKOS_USER_STACK_SIZE
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 #include <kickos/sys/atomic.h>
@@ -20,22 +21,10 @@
 
 namespace
 {
-// By ISA: only M-profile ARM and RX give unprivileged code no per-thread register, so every
-// other arch owes a caller stack of any size its own thread-local block.
-#if defined(__arm__) or defined(__RX__)
-#define TLSPROBE_CALLER_STACK 0
-#else
-#define TLSPROBE_CALLER_STACK 1
-#endif
-#if not TLSPROBE_CALLER_STACK
-    constexpr int WORKERS = 2;
-#else
-    // The last worker runs on a stack its caller supplies: half a stride, so neither one stride
-    // wide nor, in general, stride-aligned. It must be admitted and still get its own block.
+    // The last worker runs on a stack its caller supplies, of a size of its own.
     constexpr int WORKERS = 3;
-    constexpr uint32_t CALLER_STACK = KICKOS_TLS_STRIDE / 2u;
+    constexpr uint32_t CALLER_STACK = TLSPROBE_CALLER_STACK;
     static_assert(CALLER_STACK >= KICKOS_MIN_STACK_SIZE, "below the per-arch stack floor");
-#endif
 
     // .tdata (a non-zero initialiser) and .tbss (no initialiser).
     //
@@ -163,69 +152,7 @@ namespace
             kos::print("[tlsprobe] FAIL\n");
         }
     }
-
-#if defined(__arm__) and defined(KICKOS_TLS_STRIDE)
-#define TLSPROBE_EDGE 1
-#define TLSPROBE_STR(x) #x
-#define TLSPROBE_XSTR(x) TLSPROBE_STR(x)
-#define TLSPROBE_KEEP_R1 0x11111111
-#define TLSPROBE_KEEP_R2 0x22222222
-#define TLSPROBE_KEEP_R3 0x33333333
-#else
-#define TLSPROBE_EDGE 0
-#endif
 }
-
-#if TLSPROBE_EDGE
-// What tlsprobe_edge stores, in this order: the block __aeabi_read_tp answers from where the
-// thread stands, the one it answers with SP at that block's exclusive top, and r1-r3 after it.
-extern "C" unsigned g_edge[5];
-unsigned g_edge[5] = {};
-kickos::Atomic<unsigned, kickos::Order::ACQUIRE | kickos::Order::RELEASE> g_edge_done{0};
-
-extern "C" [[noreturn]] void tlsprobe_edge_park(void)
-{
-    g_edge_done = 1;
-    while (true)
-    {
-        kos::sleep_for(std::chrono::seconds{1});
-    }
-}
-
-// An empty stack's SP sits at its block's exclusive top, which no C code reaches, so this
-// thread's entry is assembly. It keeps nothing on its own stack and never returns: an interrupt
-// taken while SP is at the top stacks its frame over this block's outermost frames. The thread
-// pointer is KICKOS_REENT_CARVE above the block's base, past the libc state.
-extern "C" void tlsprobe_edge(void*);
-__asm__(".syntax unified\n"
-        ".pushsection .text.tlsprobe_edge, \"ax\", %progbits\n"
-        ".balign 2\n"
-        ".thumb_func\n"
-        ".type tlsprobe_edge, %function\n"
-        "tlsprobe_edge:\n"
-        "    bl      __aeabi_read_tp\n"
-        "    mov     r5, r0\n"
-        "    ldr     r4, =" TLSPROBE_XSTR(KICKOS_TLS_STRIDE) " - "
-        TLSPROBE_XSTR(KICKOS_REENT_CARVE) "\n"
-        "    adds    r0, r0, r4\n"
-        "    ldr     r1, =" TLSPROBE_XSTR(TLSPROBE_KEEP_R1) "\n"
-        "    ldr     r2, =" TLSPROBE_XSTR(TLSPROBE_KEEP_R2) "\n"
-        "    ldr     r3, =" TLSPROBE_XSTR(TLSPROBE_KEEP_R3) "\n"
-        "    mov     r4, sp\n"
-        "    mov     sp, r0\n"
-        "    bl      __aeabi_read_tp\n"
-        "    mov     sp, r4\n"
-        "    ldr     r4, =g_edge\n"
-        "    str     r5, [r4, #0]\n"
-        "    str     r0, [r4, #4]\n"
-        "    str     r1, [r4, #8]\n"
-        "    str     r2, [r4, #12]\n"
-        "    str     r3, [r4, #16]\n"
-        "    bl      tlsprobe_edge_park\n"
-        "    .ltorg\n"
-        ".size tlsprobe_edge, . - tlsprobe_edge\n"
-        ".popsection\n");
-#endif
 
 namespace
 {
@@ -247,6 +174,15 @@ namespace
             lo = r.seeded_at;
         }
         return lo;
+    }
+
+    uint32_t stack_of(int k)
+    {
+        if (k == WORKERS - 1)
+        {
+            return CALLER_STACK;
+        }
+        return KICKOS_USER_STACK_SIZE;
     }
 
     void worker(void* arg)
@@ -353,10 +289,6 @@ int main(int, char**)
         kos::thread::create(worker, reinterpret_cast<void*>(static_cast<uintptr_t>(k)),
                             "tlsw", 10);
     }
-#if TLSPROBE_EDGE
-    kos::thread::create(tlsprobe_edge, nullptr, "tlse", 10);
-#endif
-#if TLSPROBE_CALLER_STACK
     {
         // Allocation grants nothing, and where a backend translates the block is not mapped.
         void* const stack = kos_ram_alloc(CALLER_STACK);
@@ -374,7 +306,6 @@ int main(int, char**)
                   static_cast<unsigned>(CALLER_STACK), rc);
         kos::print(d);
     }
-#endif
 
     for (int spin = 0; spin < 200; spin++)
     {
@@ -383,12 +314,7 @@ int main(int, char**)
         {
             ready += static_cast<int>(g_report[k].done);
         }
-#if TLSPROBE_EDGE
-        ready += static_cast<int>(g_edge_done);
-        if (ready == WORKERS + 1)
-#else
         if (ready == WORKERS)
-#endif
         {
             break;
         }
@@ -435,27 +361,22 @@ int main(int, char**)
             verdict = "STATE OVERLAPS THREAD_LOCAL";
             bad++;
         }
-        else if (tls_lo(g_report[k]) - g_report[k].state >= KICKOS_TLS_STRIDE)
+        else if (tls_lo(g_report[k]) - g_report[k].state >= stack_of(k))
         {
             verdict = "STATE NOT IN THE THREAD'S BLOCK";
             bad++;
         }
-        // THE BLOCK MUST BE THE ONE THIS THREAD IS STANDING ON: a thread pointer derived from SP
-        // names the NEIGHBOUR's block when SP sits exactly at an exclusive stack top, which
-        // checking the two against each other makes visible here rather than as a data abort in
-        // whichever thread happens to be adjacent.
+        // The block is the one of the stack this thread stands on.
         else if (g_report[k].addr > g_report[k].sp)
         {
             verdict = "BLOCK ABOVE SP";
             bad++;
         }
-#if defined(KICKOS_TLS_STRIDE)
-        else if (g_report[k].sp - g_report[k].addr >= KICKOS_TLS_STRIDE)
+        else if (g_report[k].sp - g_report[k].addr >= stack_of(k))
         {
-            verdict = "BLOCK MORE THAN ONE STRIDE BELOW SP";
+            verdict = "BLOCK IN ANOTHER STACK";
             bad++;
         }
-#endif
         ksnprintf(b, sizeof(b), "[tlsprobe] w%d tp %x sp %x seed %x read %x state %x %s\n",
                   k, static_cast<unsigned>(g_report[k].addr),
                   static_cast<unsigned>(g_report[k].sp), g_report[k].seeded,
@@ -475,29 +396,25 @@ int main(int, char**)
             }
         }
     }
-#if TLSPROBE_EDGE
+#if defined(__arm__)
     {
-        char const* verdict = "ok";
-        if (g_edge_done == 0)
+        // The compiler keeps r1-r3 live across __aeabi_read_tp, whose ABI spares them.
+        unsigned r[3] = {0x11111111u, 0x22222222u, 0x33333333u};
+        unsigned* at = &r[0];
+        __asm__ volatile(".syntax unified\n\t"
+                         "ldmia %0!, {r1, r2, r3}\n\t"
+                         "bl    __aeabi_read_tp\n\t"
+                         "subs  %0, #12\n\t"
+                         "stmia %0!, {r1, r2, r3}\n\t"
+                         "subs  %0, #12"
+                         : "+l"(at)
+                         :
+                         : "r0", "r1", "r2", "r3", "ip", "lr", "cc", "memory");
+        if (r[0] != 0x11111111u or r[1] != 0x22222222u or r[2] != 0x33333333u)
         {
-            verdict = "NEVER RAN";
+            kos::print("[tlsprobe] __aeabi_read_tp CLOBBERED R1-R3\n");
             bad++;
         }
-        else if (g_edge[1] != g_edge[0])
-        {
-            verdict = "EDGE NAMES ANOTHER BLOCK";
-            bad++;
-        }
-        else if (g_edge[2] != TLSPROBE_KEEP_R1 or g_edge[3] != TLSPROBE_KEEP_R2
-                 or g_edge[4] != TLSPROBE_KEEP_R3)
-        {
-            verdict = "R1-R3 CLOBBERED";
-            bad++;
-        }
-        char e[112];
-        ksnprintf(e, sizeof(e), "[tlsprobe] edge tp %x at top %x r1-r3 %x %x %x %s\n",
-                  g_edge[0], g_edge[1], g_edge[2], g_edge[3], g_edge[4], verdict);
-        kos::print(e);
     }
 #endif
     if (g_written != 0x4F4F5400u)

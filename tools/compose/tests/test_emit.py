@@ -256,7 +256,7 @@ class Emitted(unittest.TestCase):
         write(path, RX_UART_SYSTEM)
         manifest = os.path.join(self.scratch, "manifest.yaml")
         write(manifest, manifest_of("rx72m", "rx72m", "rxv3", XMC_PROTECTION.replace("pow2", "granule").replace("32", "16"), 1,
-                                    REGION_POOLS, (960, 4096, 512, 4096, "none")))
+                                    REGION_POOLS, (960, 4096, 512, 4096)))
         report, table = emit.table_of(path, manifest)
         self.assertEqual([str(r) for r in report.refusals], [])
         self.assertEqual(self.lines_of(table, "console"),
@@ -349,7 +349,7 @@ class Emitted(unittest.TestCase):
 
     def test_a_line_grant_is_emitted_as_its_cluster_numbers_it(self):
         m7 = manifest_of("imx8mp-evk", "imx8mp", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
-                         (960, 4096, 512, 4096, "4096"))
+                         (960, 4096, 512, 4096))
         emitted = []
         for cluster, manifest_text in (("a53", IMX_MANIFEST), ("m7", m7)):
             path = os.path.join(self.systems, "emitted-imx8mp-%s.yaml" % cluster)
@@ -452,9 +452,9 @@ class Emitted(unittest.TestCase):
         asserts = self.system("xmc4800-relax.yaml", [args])[1]
         self.assertIn("ASSERT(4096 >= 960 + 64 + __kickos_image3_tls_carve,", asserts)
         self.assertIn("the 64 bytes of its argv above the 960 bytes of KICKOS_MIN_STACK_SIZE, so "
-                      "KICKOS_USER_STACK_SIZE would have to grow", asserts)
-        # The sensor's, and the uart and the spi program's, whose `args` the golden states.
-        self.assertEqual(asserts.count("_tls_carve,\n"), 3)
+                      "its `stack` in ", asserts)
+        # Every task's stack is checked, one without `args` too.
+        self.assertEqual(asserts.count("_tls_carve,\n"), 5)
 
     def test_args_follow_the_name_in_argv(self):
         def edits(text):
@@ -494,10 +494,9 @@ class Emitted(unittest.TestCase):
                                       bounds)[0]
                 self.assertEqual([r.split(": ", 1)[1] for r in refusals], [message])
 
-    def test_a_masked_stack_is_the_chip_scripts_to_check_and_the_arena_is_replayed(self):
+    def test_the_arena_is_replayed(self):
         source, asserts, fragment, gate = self.system(
             "xmc4800-relax.yaml", [("    args: [/dev/uart0, /svc/console]\n", ""), ("    args: [/dev/spi0, /dev/spi0]\n", "")])
-        self.assertNotIn("_tls_carve", asserts)
         placed = [line for line in asserts.splitlines() if re.match(r"__kickos_system_arena_\d+ = ", line)]
         self.assertTrue(placed[0].startswith("__kickos_system_arena_0 = "))
         self.assertIn("__kickos_system_arena_a_0 = ALIGN(__kickos_system_arena_gs_start, 0x200);", asserts)
@@ -505,7 +504,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(asserts.count("<= __kickos_system_ranges,"), len(placed))
         self.assertIn("__kickos_system_ranges = __kickos_system_range_t_start;", asserts)
         self.assertIn("the arena cannot hold root's boot stack", asserts)
-        self.assertIn("task `sensor`'s default stack", asserts)
+        self.assertIn("task `sensor`'s stack", asserts)
 
     def test_a_task_s_ram_bytes_are_carved_off_the_top_and_bound_every_block(self):
         source, asserts, fragment, gate = self.system(
@@ -1140,7 +1139,6 @@ class Reserved(unittest.TestCase):
         class Manifest:
             status_record_size = 8
             private_record_size = 64
-            stack_stride = 4096
 
         shared = {"/shm/a": Region(64), "/shm/b": Region(None)}
         reserved = supply.init_reservations([], shared, Manifest())

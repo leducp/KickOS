@@ -2065,11 +2065,6 @@ static int spawn_thread(struct kos_thread_params const* params, kos_task_t into,
         {
             return finish(call, -KOS_EINVAL);
         }
-        // A masked stack is one whole stride on the stride (kernel/thread/tls.cc).
-        if (g_config.sp_masked and ((base % g_config.stride) != 0u or params->stack_size != g_config.stride))
-        {
-            return finish(call, -KOS_EINVAL);
-        }
     }
     // Bits past the defined authorities are refused, and only then a bit the creator lacks
     // (kernel/syscall/syscall_thread.cc:540).

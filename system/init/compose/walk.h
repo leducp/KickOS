@@ -24,7 +24,6 @@ namespace kickos::init
     struct Build
     {
         bool translating; // each task in a space of its own, its stack block its data region
-        bool sp_masked;   // every thread stack one stride, which the kernel hands out
         bool multicore;   // more than one kernel core: a line's claimer pins itself to its core
     };
 

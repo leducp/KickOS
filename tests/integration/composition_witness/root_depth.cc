@@ -3,8 +3,7 @@
 //
 // The init's stack depth, on a board whose thread pointer
 // is the base of the running thread's stack, the thread-local block being carved off its low end.
-// Where SP is masked (M-profile ARM) the thread pointer is __aeabi_read_tp's: SP masked down to
-// the stride, which configure holds KICKOS_ROOT_STACK_SIZE to.
+// On M-profile ARM the thread pointer is __aeabi_read_tp's.
 // A constructor, which root runs before the init, fills root's stack below itself with a pattern.
 // The image links with kos_notify_wait wrapped, so each time root waits the stack is scanned up
 // from the thread-local block to the lowest word no longer the pattern, the deepest figure yet is
@@ -48,7 +47,7 @@ namespace
         __asm volatile("mrs %0, tpidr_el0" : "=r"(tp));
 #elif defined(__riscv)
         __asm volatile("mv %0, tp" : "=r"(tp));
-#elif defined(__arm__) && defined(KICKOS_TLS_FROM_SP) && KICKOS_TLS_FROM_SP
+#elif defined(__arm__)
         tp = reinterpret_cast<uintptr_t>(__aeabi_read_tp());
 #else
 #error "root_depth.cc reads a thread pointer that is the base of its stack"

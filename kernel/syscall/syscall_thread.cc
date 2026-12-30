@@ -1074,9 +1074,6 @@ namespace kickos
             }
         }
 #endif
-        // Where the thread pointer is SP masked down to KICKOS_TLS_STRIDE, a caller-supplied
-        // block that is not strided, or that spans more than one stride, would hand this thread
-        // a pointer into a neighbour's thread_local storage.
         size_t const image = task_image(tk);
         if (not tls_stack_admissible(reinterpret_cast<uintptr_t>(stack), stack_size, image))
         {

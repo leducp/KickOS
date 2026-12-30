@@ -380,48 +380,11 @@ include("${PROJECT_SOURCE_DIR}/cmake/boot_arena.cmake")
 if(NOT DEFINED KICKOS_C_SYMBOL_PREFIX)
   set(KICKOS_C_SYMBOL_PREFIX "")
 endif()
-add_compile_definitions(KICKOS_TLS_FROM_SP=${KICKOS_TLS_FROM_SP})
+add_compile_definitions(KICKOS_TLS_REGISTER=${KICKOS_TLS_REGISTER})
+set(_kickos_tls_defs KICKOS_TLS=0)
 if(KICKOS_TLS)
-  kickos_pow2_ceil("${KICKOS_USER_STACK_SIZE}" _tls_stride)
-  kickos_pow2_ceil("${KICKOS_ROOT_STACK_SIZE}" _tls_root_stride)
-  if(KICKOS_TLS_FROM_SP AND NOT _tls_stride EQUAL _tls_root_stride)
-    message(FATAL_ERROR
-      "KickOS: KICKOS_TLS is on and this board's stacks do not share a stride. "
-      "KICKOS_USER_STACK_SIZE ${KICKOS_USER_STACK_SIZE} rounds to ${_tls_stride} and "
-      "KICKOS_ROOT_STACK_SIZE ${KICKOS_ROOT_STACK_SIZE} rounds to ${_tls_root_stride}. "
-      "The ARM thread pointer is SP masked down to the stack block and one image has one "
-      "mask, so a thread on the smaller stride would read its neighbour's thread_local. "
-      "State both at the same power of two in "
-      "boards/${KICKOS_BOARD}/configs/<variant>/defconfig, or set KICKOS_TLS=n there and "
-      "let a thread_local fail the link instead.")
-  endif()
-  foreach(_k KICKOS_USER_STACK_SIZE KICKOS_ROOT_STACK_SIZE)
-    if(KICKOS_TLS_FROM_SP AND NOT ${${_k}} EQUAL _tls_stride)
-      message(FATAL_ERROR
-        "KickOS: KICKOS_TLS is on and ${_k} is ${${_k}}, which is not a power of two: it "
-        "rounds to a stride of ${_tls_stride}. The thread pointer is SP masked down to that "
-        "stride and a block must BE one, because two smaller blocks fit inside a single "
-        "stride and would mask to the same base. State ${_tls_stride} in "
-        "boards/${KICKOS_BOARD}/configs/<variant>/defconfig, or set KICKOS_TLS=n there.")
-    endif()
-  endforeach()
-  set(_tls_log2 0)
-  set(_tls_p 1)
-  while(_tls_p LESS _tls_stride)
-    math(EXPR _tls_p "${_tls_p} * 2")
-    math(EXPR _tls_log2 "${_tls_log2} + 1")
-  endwhile()
-  set(_kickos_tls_defs KICKOS_TLS=1 KICKOS_TLS_STRIDE=${_tls_stride}
-                       KICKOS_TLS_STRIDE_LOG2=${_tls_log2})
-  if(KICKOS_TLS_FROM_SP)
-    message(STATUS "KickOS: the thread pointer is SP masked to the stride")
-    set(KICKOS_STACK_STRIDE ${_tls_stride})
-  endif()
-  message(STATUS "KickOS: TLS stride ${_tls_stride} (1 << ${_tls_log2})")
-else()
-  set(_kickos_tls_defs KICKOS_TLS=0)
+  set(_kickos_tls_defs KICKOS_TLS=1)
 endif()
-# The shipped arch.h reads the stride wherever the generated header turns KICKOS_TLS on.
 add_compile_definitions(${_kickos_tls_defs})
 
 # lx6, armv8a and the sim seat their thread pointer only where KICKOS_TLS carves a block; rv64imac

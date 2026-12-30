@@ -205,7 +205,6 @@ def manifest(facts, knobs):
         "idle_stack": knob(knobs, "KICKOS_IDLE_STACK_SIZE"),
         "root_stack": knob(knobs, "KICKOS_ROOT_STACK_SIZE"),
         "stack_align": facts["stack_align"],
-        "stack_stride": facts["stack_stride"],
     }
 
     abi = dict(facts["abi"])

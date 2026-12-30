@@ -11,8 +11,8 @@ from .manifest import Manifest
 NO_UNIT_GRANULE = 16
 
 
-def seam_manifest(min_region, pow2, stride):
-    """The window rule and stride of a build with these seams."""
+def seam_manifest(min_region, pow2):
+    """The window rule of a build with these seams."""
     manifest = Manifest()
     # Not the export manifest's granule of 16, which rounds a want of 0 up where C answers 0.
     manifest.window_rule = "none"
@@ -21,9 +21,6 @@ def seam_manifest(min_region, pow2, stride):
         manifest.smallest_window = min_region
         if pow2 != 0:
             manifest.window_rule = "pow2"
-    manifest.stack_stride = None
-    if stride != 0:
-        manifest.stack_stride = stride
     return manifest
 
 
@@ -40,15 +37,11 @@ def ram_size(want, manifest):
 
 def ram_align(want, manifest):
     """arch_ram_region_align()."""
-    geometry = NO_UNIT_GRANULE
     if manifest.window_rule == "granule":
-        geometry = manifest.smallest_window
+        return manifest.smallest_window
     if manifest.window_rule == "pow2":
-        geometry = ram_size(want, manifest)
-    stride = manifest.stack_stride
-    if stride is not None and ram_size(want, manifest) == stride and stride > geometry:
-        geometry = stride
-    return geometry
+        return ram_size(want, manifest)
+    return NO_UNIT_GRANULE
 
 
 def region_unit(manifest):
@@ -68,9 +61,6 @@ def range_align(size, manifest):
     if manifest.window_rule == "pow2":
         while align * 2 <= size:
             align = align * 2
-    stride = manifest.stack_stride
-    if stride is not None and size >= stride and stride > align:
-        align = stride
     return align
 
 
@@ -93,10 +83,10 @@ def pow2_ceil(want):
     return power
 
 
-def boot_figures(wants, min_region, pow2, stride, word_bits):
+def boot_figures(wants, min_region, pow2, word_bits):
     """Each want's (size, alignment) on a build with these seams, or the first want whose figure a
     word of `word_bits` cannot hold, which arch_ram_region_size answers unrounded."""
-    manifest = seam_manifest(min_region, pow2, stride)
+    manifest = seam_manifest(min_region, pow2)
     figures = []
     for want in wants:
         size, align = ram_size(want, manifest), ram_align(want, manifest)

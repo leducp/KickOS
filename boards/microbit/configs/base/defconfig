@@ -6,7 +6,6 @@ CONFIG_BOARD_MICROBIT=y
 # Use 32 KiB SRAM for the emulated target; hardware has 16 KiB.
 # A task's three threads, the selftest's main among them, beside the peers the selftest's
 # compositions declare, leave room for kernel stacks and libc state.
-# Use 2048-byte stacks for power-of-two TLS strides.
 # Every task a composition declares adds its budgets to the pools.
 CONFIG_KICKOS_BUDGET_NOTIFICATIONS=3
 CONFIG_KICKOS_BUDGET_IRQ_BINDINGS=3

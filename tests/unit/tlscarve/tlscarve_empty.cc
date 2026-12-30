@@ -72,8 +72,6 @@ TEST(TlsCarveEmpty, seat_touches_nothing)
 
 TEST(TlsCarveEmpty, every_stack_is_admissible)
 {
-    // Idle's 512-byte unstrided block reaches no thread_local, and with nothing to carve
-    // there is no thread pointer to collide on.
     EXPECT_TRUE(kickos::tls_stack_admissible(0x20010200u, 512u, 0));
-    EXPECT_TRUE(kickos::tls_stack_admissible(0x20010000u, TLSCARVE_STRIDE, 0));
+    EXPECT_TRUE(kickos::tls_stack_admissible(0x20010000u, TLSCARVE_STACK, 0));
 }

@@ -1175,20 +1175,6 @@ namespace
         }
     }
 
-    TEST_F(Walk, where_sp_is_masked_no_stack_is_reserved_or_handed_over)
-    {
-        use("default_xmc4800_relax");
-        expect_idle(run());
-        EXPECT_EQ(fake::reservations().size(), 1u);
-        std::vector<fake::Call> const create = fake::calls_of("kos_task_create");
-        ASSERT_EQ(create.size(), 1u);
-        EXPECT_EQ(create[0].args[0], 0u);
-        EXPECT_EQ(create[0].args[1], 0u);
-        fake::Thread const* const main = fake::spawned("main").at(0);
-        EXPECT_EQ(main->params.stack_base, nullptr);
-        EXPECT_EQ(main->params.stack_size, 0u);
-    }
-
     TEST_F(Walk, a_region_board_hands_the_reserved_stack_over_at_its_declared_size)
     {
         use("default_esp32c6_wroom");

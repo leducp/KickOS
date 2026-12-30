@@ -17,8 +17,7 @@ Asking whether KickOS fits a part you have? Start at *Minimum configuration* dir
 **Do not read a tier as an SRAM number.** The constraint is the arena left after `.bss`, and that
 moves with the thread slot count x `KICKOS_KERNEL_STACK_SIZE` and the cap table, neither of which
 is visible in the part's datasheet. `frdmk64f` has **256 KiB** of SRAM and still could not afford
-twelve threads once `KICKOS_TLS` required a power-of-two stride: at 7,584 bytes each block rounds
-to 8,192 anyway, so the board provisions **8 x 8,192** rather than 12 x 7,584. Read each tier as
+twelve threads of 8,192 bytes, so the board provisions **8 x 8,192**. Read each tier as
 (threads, stack size, features) and then as the RAM that costs.
 
 ### `microbit` is exactly this tier
@@ -31,8 +30,6 @@ but the thread count:
 - `KICKOS_KERNEL_STACKS=1`: the thread slot count blocks, so 5 x 896 = 4,480 bytes of kernel
   `.bss` below the arena. Raising the thread count shrinks the arena while growing the demand
   on it, which is why this board is at 4 and not 8.
-- `KICKOS_TLS=y`, TLS stride 2,048 (`1 << 11`), so every arena block of 2,048 bytes is aligned to
-  2,048.
 - an 8-slot root table and `KICKOS_MAX_SPAWN_GRANTS=7`, so root's table and every child's
   are one 8-slot chunk: 896 bytes of `.bss`.
 

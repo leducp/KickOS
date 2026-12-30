@@ -87,20 +87,6 @@ namespace
         EXPECT_EQ(spawn(p), -KOS_EINVAL);
     }
 
-    TEST_F(Fake, a_masked_stack_is_one_whole_stride)
-    {
-        fake::Config c;
-        c.sp_masked = true;
-        c.stride = 4096u;
-        with(c);
-        kos_thread_params p = params(task());
-        p.stack_base = kos_ram_alloc(4096u);
-        p.stack_size = 2048u;
-        EXPECT_EQ(spawn(p), -KOS_EINVAL);
-        p.stack_size = 4096u;
-        EXPECT_EQ(spawn(p), 0);
-    }
-
     TEST_F(Fake, a_translating_stack_lies_in_its_task_s_data_region)
     {
         fake::Config c;
