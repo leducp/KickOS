@@ -65,6 +65,8 @@ devices:
   gpio3: { window: [0x03023000, 0x1000], pins: 32, lines: { irq: { number: 63, trigger: level, symbol: GPIO3_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
   # RTCSYS_GPIO, whose pins the pinout names PWR_GPIO.
   gpio4: { window: [0x05021000, 0x1000], pins: 32, lines: { irq: { number: 70, trigger: level, symbol: GPIO4_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  # The control word of the PHY inside the chip. The memory map calls the page reserved.
+  ephy: { window: [0x03009000, 0x1000], owner: kernel, ref: "vendor SDK, u-boot drivers/net/phy/cvitek.c, no document" }
   # Every clock gate and divider, and every block's reset.
   clkgen: { window: [0x03002000, 0x1000], owner: kernel, ref: "1.5 Memory map, p.30" }
   rstgen: { window: [0x03003000, 0x1000], owner: kernel, ref: "1.5 Memory map, p.30" }

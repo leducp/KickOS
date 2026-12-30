@@ -137,16 +137,19 @@ the CV1800B keeps both. What is lent stays lent.
 again within 22 ms, and on the xmc4800-relax too, where a negotiation makes it 1.8 s. On the
 milkv-duo a looped frame is back 14 ms after the crash, and 15 ms with rings of 200 frames. The frames under way at the crash are lost.
 
-The PHY is driven by its standard registers alone, those of IEEE 802.3 clause 22, and always negotiates.
+The PHY is driven by its standard registers alone, those of IEEE 802.3 clause 22, and always negotiates. The one exception is the
+power of the PHY inside the CV1800B, which takes a page select and a register of its own.
 
 **On the XMC4800 the controller needs the PHY's clock to come out of its reset.** A PHY gives none while it is powered down,
 or in its own reset after a power on. The open then starts the PHY first, which needs no clock, and waits for it, up to one
 second.
 
-**On the CV1800B too, and there the boot loader starts the PHY.** It is inside the chip, and its datasheet gives no register of
-it. It gives its clock even while powered down, but not in its reset, and not after one: no standard register brings it back
-(measured). So nothing in KickOS resets it. Behind a loader that did not start it, the open answers `-KOS_EIO` if the PHY
-answers on MDIO and gives no clock, and `-KOS_ENXIO` if it does not answer. Neither was tried on the board.
+**On the CV1800B too, and there the PHY is inside the chip.** After its reset it is shut down, and its standard registers do not
+start it. So the kernel takes it out of its reset as it turns the port on, and the open powers the part of it that makes the
+clock, over MDIO. No boot loader has to start it: the port also opens with the PHY held in its reset and the clock of the
+controller off (measured). A PHY that already runs is not reset. The open answers `-KOS_ENXIO` where the PHY does not answer,
+and `-KOS_EIO` where it does and gives no clock. The datasheet has no
+register of this PHY. What KickOS writes comes from the vendor's published driver, and was checked on the board.
 
 ## Interrupt coalescing
 

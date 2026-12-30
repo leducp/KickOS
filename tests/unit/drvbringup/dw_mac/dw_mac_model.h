@@ -103,6 +103,7 @@ namespace kickos::test::dw_mac
         static constexpr uint32_t WATCHDOG_CLOCKS = 512u;
         static constexpr bool RESET_BY_KERNEL = true; // by kos_periph_disable, else it runs on
         static constexpr bool PHY_ALWAYS_CLOCKS = false; // powered down too
+        static constexpr bool PHY_INSIDE = false;
         static constexpr uint32_t BUS_MODE = 1u << 16 | 32u << 8;
 
         // Steps of 3.56 us.
@@ -123,6 +124,7 @@ namespace kickos::test::dw_mac
         static constexpr uint32_t WATCHDOG_CLOCKS = 256u;
         static constexpr bool RESET_BY_KERNEL = false;
         static constexpr bool PHY_ALWAYS_CLOCKS = true;
+        static constexpr bool PHY_INSIDE = true;
         static constexpr uint32_t BUS_MODE = 32u << 8;
 
         // Steps of 0.853 us.
@@ -166,6 +168,9 @@ namespace kickos::test::dw_mac
         uint32_t memory_bytes = 0u;
         std::map<uint32_t, uint32_t> reg = registers();
         Phy phy;
+        uint16_t phy_page = 0u;
+        uint16_t phy_power = 0x0C7Fu; // register 16 of page 5, as a loader that starts the PHY leaves it
+        uint32_t phy_misses = 0u;     // the accesses it loses, just out of its reset
 
         bool on = false;
         bool deaf = false;
@@ -478,8 +483,36 @@ namespace kickos::test::dw_mac
             reg[0x0010] &= ~1u;
         }
 
-        // The PHY makes the clock of the RMII, and none while it is absent, or powered down on some chips (measured).
-        bool clocked() { return phy.present and (Chip::PHY_ALWAYS_CLOCKS or (phy.reg[0] & 1u << 11) == 0u); }
+        // The PHY makes the clock of the RMII, and none while it is absent, or powered down on some chips, or with its
+        // analog part off where it is inside the chip (measured).
+        bool clocked()
+        {
+            return phy.present and phy_power == 0x0C7Fu
+                   and (Chip::PHY_ALWAYS_CLOCKS or (phy.reg[0] & 1u << 11) == 0u);
+        }
+
+        // The PHY as its own reset leaves it, `misses` accesses ahead of the first it takes (measured).
+        void phy_reset(uint32_t misses)
+        {
+            phy_page = 0u;
+            phy_power = 0x3F00u;
+            phy_misses = misses;
+        }
+
+        uint16_t& phy_register(uint32_t r)
+        {
+            if (r == 31u)
+            {
+                return phy_page;
+            }
+            if (phy_page == 0x0500u and r == 16u)
+            {
+                return phy_power;
+            }
+            EXPECT_EQ(phy_page, 0u) << "register " << r << " of a page that is not the standard one";
+            EXPECT_LT(r, 16u) << "a register that is not a standard one";
+            return phy.reg[r];
+        }
 
         // kos_periph_disable: a reset of the block, or nothing.
         void turn_off()
@@ -697,18 +730,30 @@ namespace kickos::test::dw_mac
             }
             mdio_left--;
             reg[0x0010] &= ~1u;
-            bool const answers = phy.present and not phy.mute and ((access >> 11) & 31u) == phy.address;
+            bool answers = phy.present and not phy.mute and ((access >> 11) & 31u) == phy.address;
+            uint16_t silence = 0xFFFFu;
+            if (phy_misses != 0u)
+            {
+                phy_misses--;
+                answers = false;
+                silence = 0u; // measured
+            }
             uint32_t const r = (access >> 6) & 31u;
             if ((access & 2u) == 0u)
             {
-                reg[0x0014] = 0xFFFFu;
+                reg[0x0014] = silence;
                 if (answers)
                 {
-                    reg[0x0014] = phy.reg[r];
+                    reg[0x0014] = phy_register(r);
                 }
+            }
+            else if (answers and Chip::PHY_INSIDE and (r == 31u or phy_page != 0u))
+            {
+                phy_register(r) = static_cast<uint16_t>(reg[0x0014]);
             }
             else if (answers)
             {
+                EXPECT_LT(r, 16u) << "a register that is not a standard one";
                 phy.write(r, static_cast<uint16_t>(reg[0x0014]));
             }
         }

@@ -20,6 +20,11 @@ namespace kickos::dw_mac
     // BUS_MODE as the port runs: bursts of 32 at most. Fixed ones need a register of the AXI master that no manual at
     // hand describes.
     constexpr uint32_t BUS_MODE_RUN = 32u << 8;
+    // The PHY inside the chip gives no clock until this register of it powers its analog part. Register 31 selects the
+    // page (vendor SDK, u-boot drivers/net/phy/cvitek.c, no document).
+    constexpr uint16_t PHY_POWER_PAGE = 0x0500u;
+    constexpr uint32_t PHY_POWER = 16u;
+    constexpr uint16_t PHY_POWER_ON = 0x0C7Fu;
 }
 
 #endif

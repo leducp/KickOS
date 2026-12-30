@@ -652,10 +652,10 @@ Owed to a real part:
       a 4-byte address in both byte orders. If it is the debug port's way to the registers or the memory, `bus_master`
       stays on `i2c0` (`platform/cv1800b/chip.yaml`); if not, it goes. I2C3 and I2C4 are not scanned yet, for want of a
       second pair of wires.
-- [ ] **The Ethernet PHY is started by the boot loader alone.** After a reset of the PHY its clock does not come back, and the
-      MAC then never leaves its own reset. BMCR's reset, a negotiation and a loopback do not help (measured). What is missing is
-      what to write to the PHY's own registers, which the datasheet does not list (5.2 has no register, and the memory map
-      calls 0x03009000 reserved). Without it, no loader but one that starts the PHY gives this port.
+- [ ] **The Ethernet PHY keeps the signal shapes of its reset.** KickOS writes only what powers it. The vendor's driver
+      also writes a long list of values for the wire: the levels and edges of 100BASE-TX, the link pulse, the 10BASE-T data, the
+      receiver's filter, and three trims from the e-fuses. It gives numbers and no meaning. Only a cable can tell whether they
+      are needed. Our boot loader leaves them at their reset values too.
 - [ ] Ethernet over a cable, which takes a board that carries the PHY's pins to a connector: 10 Mbit/s, half duplex and a
       negotiation. Nor was its DMA aimed outside memory. Measured looped back at 100 Mbit/s, on an idle system: a send that copies
       takes 5 us for 60 bytes and 96 us for 1518, a receive 13 and 294; a lent frame takes 1.2 us to send and 1 to receive at

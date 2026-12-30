@@ -568,6 +568,40 @@ TEST_F(EthDwMac, the_open_wakes_a_phy_its_last_user_powered_down)
     EXPECT_LT(g_now, 1000000000);
 }
 
+// The model refuses any register of a PHY outside the chip that is not a standard one.
+TEST_F(EthDwMac, the_open_powers_a_phy_inside_the_chip)
+{
+    if (not Chip::PHY_INSIDE)
+    {
+        GTEST_SKIP() << "its PHY is a part of the board";
+    }
+    for (uint32_t misses = 0u; misses < 8u; misses++)
+    {
+        mac.phy_reset(misses);
+        ASSERT_EQ(open(), 0) << "without its clock the reset of the block does not end, " << misses;
+        EXPECT_EQ(mac.phy_power, 0x0C7Fu) << misses;
+        EXPECT_EQ(mac.phy_page, 0u) << misses;
+        EXPECT_EQ(mac.phy.reg[0], 0x1000u) << "and it negotiates, " << misses;
+        ASSERT_EQ(kos_eth_close(&port), 0);
+    }
+
+    mac.phy_reset(0u);
+    struct kos_eth_config cfg = config();
+    cfg.loopback = KOS_ETH_LOOP_MAC;
+    ASSERT_EQ(open(cfg), 0) << "which the loop in the MAC needs too";
+}
+
+TEST_F(EthDwMac, a_driver_that_died_on_another_page_of_the_phy_does_not_mislead_the_next)
+{
+    if (not Chip::PHY_INSIDE)
+    {
+        GTEST_SKIP() << "its PHY is a part of the board";
+    }
+    mac.phy_page = 0x0500u;
+    ASSERT_EQ(open(), 0);
+    EXPECT_EQ(mac.phy_page, 0u);
+}
+
 TEST_F(EthDwMac, a_frame_that_finds_no_buffer_waits_for_the_next_one_given)
 {
     for (uint32_t frames : {0u, 3u})
