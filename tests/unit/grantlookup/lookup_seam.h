@@ -65,6 +65,7 @@ namespace seam
     // The lookups of <kickos/sys.h>, <kickos/driver/served.h> and <kickos/driver/held_line.h> as the task `self` runs them, none for a null `self`.
     kos_cap_t grant_endpoint(kos_self_t const* self, char const* name);
     kos_cap_t grant_notify(kos_self_t const* self, char const* name);
+    uint32_t grant_watch(kos_self_t const* self, char const* name);
     int32_t served_endpoint(kos_self_t const* self, char const* path);
     kos_cap_t grant_hold(kos_self_t const* self, char const* path);
     uint16_t const* grant_addresses(kos_self_t const* self, char const* path, uint32_t* count);

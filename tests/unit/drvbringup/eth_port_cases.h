@@ -63,6 +63,7 @@ namespace eth_port
     std::function<void()> g_planted;
     std::function<void()> g_off_core; // runs at the next reading of the clock, once
 
+    char const* g_watched = nullptr; // what the caller watches, at BIT
     bool g_raised = false; // the caller's bit
     uint32_t g_raises = 0;
     int g_badge_rc = 0;
@@ -156,6 +157,21 @@ extern "C"
     }
 
     void kos_sleep_for(kos_duration_t d) { g_now += d.ns; }
+
+    uint32_t kos_grant_watch(char const* name)
+    {
+        if (g_watched == nullptr or strcmp(name, g_watched) != 0)
+        {
+            return 0u;
+        }
+        return 1u << BIT;
+    }
+
+    kos_cap_t kos_grant_notify(char const* name)
+    {
+        EXPECT_STREQ(name, "/init/events");
+        return EVENTS_CAP;
+    }
 
     int kos_notify_badge(kos_cap_t source, uint32_t bit, kos_cap_t* out)
     {
@@ -267,6 +283,7 @@ namespace eth_port
             g_step = 0;
             g_plant = ~0u;
             g_off_core = nullptr;
+            g_watched = nullptr;
             g_raised = false;
             g_raises = 0;
             g_badge_rc = 0;
@@ -1075,6 +1092,16 @@ TEST_F(EthPort, a_smaller_count_holds_from_the_next_frame_on_and_loses_none)
     }
 }
 
+TEST_F(EthPort, a_port_the_task_watches_needs_no_notification)
+{
+    g_watched = "/dev/eth0";
+    struct kos_eth_config cfg = config();
+    cfg.notify = 0u;
+    cfg.notify_bit = 0u;
+    ASSERT_EQ(kos_eth_open(&port, "/dev/eth0", &cfg), 0);
+    EXPECT_EQ(port.notify, BIT_CAP);
+}
+
 TEST_F(EthPort, every_refusal_of_open_has_its_code_and_leaves_nothing)
 {
     struct Refusal
@@ -1085,7 +1112,9 @@ TEST_F(EthPort, every_refusal_of_open_has_its_code_and_leaves_nothing)
         char const* name = "/dev/eth0";
     };
     Refusal const refusals[] = {
-        {"no notification", -KOS_EINVAL, [](struct kos_eth_config& c) { c.notify = KOS_CAP_NONE; }},
+        {"a notification not found", -KOS_EINVAL, [](struct kos_eth_config& c) { c.notify = KOS_CAP_NONE; c.notify_bit = 0u; g_watched = "/dev/eth0"; }},
+        {"a bit of no notification", -KOS_EINVAL, [](struct kos_eth_config& c) { c.notify = 0u; g_watched = "/dev/eth0"; }},
+        {"a port it does not watch", -KOS_EINVAL, [](struct kos_eth_config& c) { c.notify = 0u; c.notify_bit = 0u; g_watched = "/dev/eth1"; }},
         {"a bit past 31", -KOS_EINVAL, [](struct kos_eth_config& c) { c.notify_bit = 32u; }},
         {"no receive ring", -KOS_EINVAL, [](struct kos_eth_config& c) { c.rx_count = 0u; }},
         {"no transmit ring", -KOS_EINVAL, [](struct kos_eth_config& c) { c.tx_count = 0u; }},

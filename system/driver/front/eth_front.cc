@@ -22,6 +22,10 @@ namespace
 
     int32_t cfg_check(struct kos_eth_config const* cfg)
     {
+        if (cfg->notify == kickos::eth::NOT_NAMED and cfg->notify_bit != 0u)
+        {
+            return -KOS_EINVAL;
+        }
         if (cfg->notify == KOS_CAP_NONE or cfg->notify_bit > 31u or cfg->rx_count == 0u or cfg->tx_count == 0u)
         {
             return -KOS_EINVAL;

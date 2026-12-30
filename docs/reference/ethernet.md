@@ -39,11 +39,10 @@ And the program opens it, waits for the link, and moves frames:
 struct kos_eth port;
 struct kos_eth_link_state link = {0};
 struct kos_eth_config cfg = {0};
-cfg.notify = kos_grant_notify("/init/events");
-cfg.notify_bit = 0; /* the place of /dev/eth0 in `watches` */
 cfg.rx_count = 8;
 cfg.tx_count = 8;
-kos_notify_bind(cfg.notify);
+kos_notify_bind(kos_grant_notify("/init/events"));
+uint32_t const event = kos_grant_watch("/dev/eth0");
 int32_t rc = kos_eth_open(&port, "/dev/eth0", &cfg);
 while (rc == 0 && link.up == 0)
 {
@@ -55,7 +54,7 @@ while (rc >= 0)
     rc = kos_eth_receive(&port, frame, sizeof(frame)); /* the length of the frame */
     if (rc == -KOS_EAGAIN)
     {
-        rc = kos_notify_wait(1u << 0, KOS_NEVER, NULL);
+        rc = kos_notify_wait(event, KOS_NEVER, NULL);
         continue;
     }
     /* ... */

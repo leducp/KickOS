@@ -8,8 +8,15 @@
 #define KICKOS_SYSTEM_DRIVER_FRONT_ETH_ENGINE_H
 
 #include <kickos/driver/eth.h>
+#include <kickos/sys/cap_index.h>
 
 #include <stdint.h>
+
+namespace kickos::eth
+{
+    // The notification of a zeroed configuration: the standard output's place, where none can be.
+    constexpr kos_cap_t NOT_NAMED = KOS_CAP_STDOUT;
+}
 
 namespace kickos::eth::engine
 {

@@ -665,6 +665,9 @@ kos_cap_t kos_grant_hold(char const* name);
 // a 10-bit address. NULL and 0 where no use names any.
 uint16_t const* kos_grant_addresses(char const* name, uint32_t* count);
 kos_cap_t kos_grant_notify(char const* name);
+// The bit of /init/events that what the caller watches as `name` raises, as a mask for kos_notify_wait: a task
+// or a path, written as its `watches` writes it. 0 for a name it does not watch.
+uint32_t kos_grant_watch(char const* name);
 // The i-th task that watches the endpoint the caller serves, for kos_notify: it raises that task's
 // bit of /init/events. KOS_CAP_NONE past the last. *badge, where `badge` is not NULL, takes the badge that
 // task's requests carry, KOS_BADGE_NONE where its use names no right, so the test a server puts to a

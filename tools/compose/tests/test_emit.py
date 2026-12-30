@@ -186,10 +186,13 @@ class Emitted(unittest.TestCase):
         # Its own two records, rounded as a region is.
         self.assertEqual(health[1].size, 32)
         entry = table.tasks[4]
-        self.assertEqual(table.refs[entry.first_watch:entry.first_watch + entry.watch_count], [1, 2])
+        self.assertEqual(self.watches_of(table, entry), [("spi0", 1), ("sensor", 2)])
         self.assertEqual((entry.use_count, entry.cap_grant_count), (0, 1))
         self.assertEqual([(r.name, r.size, r.uncached) for r in table.regions], [("/shm/history", 64, False)])
         self.assertEqual(table.ends_task, None)
+
+    def watches_of(self, table, entry):
+        return [(ref.name, ref.task) for ref in table.refs[entry.first_watch:entry.first_watch + entry.watch_count]]
 
     def test_a_watched_path_gives_its_server_a_signal(self):
         refusals, table, path, manifest = self.table(
@@ -200,7 +203,7 @@ class Emitted(unittest.TestCase):
                          [("endpoint_serve", "/svc/sensor", 0, 0, 0), ("watcher", "/svc/sensor", 1, 2, 2)])
         self.assertEqual(table.tasks[0].cap_grant_count, 2)
         entry = table.tasks[2]
-        self.assertEqual(table.refs[entry.first_watch:entry.first_watch + entry.watch_count], [0, 0])
+        self.assertEqual(self.watches_of(table, entry), [("sensor", 0), ("/svc/sensor", 0)])
 
     def test_a_line_of_a_watched_device_carries_its_bit(self):
         refusals, table, path, manifest = self.table(
@@ -211,7 +214,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual([(g.name, g.badge) for g in self.grants_of(table, "sensor") if g.kind == "line"],
                          [("alarm", 0), ("irq", 1)])
         entry = table.tasks[0]
-        self.assertEqual(table.refs[entry.first_watch:entry.first_watch + entry.watch_count], [0])
+        self.assertEqual(self.watches_of(table, entry), [("/dev/uart1", 0)])
 
     def lines_of(self, table, task):
         return [(g.name, g.line, g.line_index, g.flags, g.badge) for g in self.grants_of(table, task) if g.kind == "line"]
@@ -423,7 +426,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 13\n", "  table: 9\n")]
+        edits = [("  table: 14\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])

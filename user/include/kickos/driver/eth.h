@@ -96,9 +96,9 @@ extern "C"
 
     struct kos_eth_config
     {
-        // The notification the line of the port signals, unbadged, and the bit it raises there. For a line
-        // the composition binds, `watches: [/dev/eth0]`, that is kos_grant_notify("/init/events") and the
-        // place in `watches`. For another, kos_watch binds it.
+        // Both zero: the task watches the port under the name it opens, and the open finds its bit of
+        // /init/events (kos_grant_watch). For a line the task bound with kos_watch: the notification it signals, unbadged,
+        // and the bit it raises there.
         kos_cap_t notify;
         uint32_t notify_bit;
         uint16_t rx_count; // the depth of each ring in frames, 1 at least; some controllers receive into 2
@@ -175,8 +175,8 @@ extern "C"
     //
     // An open takes up to a second where the PHY is slow to come out of a power on, or absent.
     //
-    //   -KOS_EINVAL   a null argument, no notification or a bit past 31, a ring of no frame, a group address as
-    //                 `mac`, no address at all, or a field with a value it does not have.
+    //   -KOS_EINVAL   a null argument, a port the task does not watch where `notify` is 0, a bit past 31, a ring
+    //                 of no frame, a group address as `mac`, no address at all, or a field with a value it does not have.
     //   -KOS_ENOENT   a name no Ethernet row of the board carries.
     //   -KOS_EACCES   a row whose raw device the caller does not hold, or one of its pins, or a notification
     //                 it may not signal.

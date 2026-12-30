@@ -29,7 +29,6 @@
 
 namespace
 {
-    constexpr uint32_t PORT = 1u << 0; // the first entry of `watches`
     constexpr uint16_t DEPTH = 8;
     constexpr uint8_t ETHERTYPE[] = {0x88, 0xB5}; // the first of the two for local experiments, IEEE 802
     constexpr uint32_t HEADER = 14u;
@@ -39,6 +38,7 @@ namespace
     struct kos_eth g_port;
     uint8_t g_mac[KOS_ETH_ADDR_LEN];
     uint8_t g_copy[KOS_ETH_FRAME_MAX];
+    uint32_t g_event = 0; // what the port raises
     uint32_t g_lent = 0;
     uint32_t g_copied = 0;
     uint32_t g_waits = 0;
@@ -47,7 +47,7 @@ namespace
     void wait()
     {
         g_waits++;
-        (void)kos_notify_wait(PORT, KOS_NEVER, nullptr);
+        (void)kos_notify_wait(g_event, KOS_NEVER, nullptr);
     }
 
     // The addresses of an answer to the frame at `from`, then what is behind them.
@@ -273,8 +273,8 @@ int main(int, char**)
         printf("[ethecho] ERROR: kos_notify_bind: %d\n", static_cast<int>(rc));
         return 1;
     }
+    g_event = kos_grant_watch("/dev/eth0");
     struct kos_eth_config cfg = {};
-    cfg.notify = kos_grant_notify("/init/events");
     cfg.rx_count = DEPTH;
     cfg.tx_count = DEPTH;
     rc = kos_eth_open(&g_port, "/dev/eth0", &cfg);

@@ -48,9 +48,9 @@ namespace
     constexpr unsigned char LINE[] = "uartecho: heard on its own pad\n";
     constexpr uint32_t LINE_LEN = sizeof(LINE) - 1u;
     constexpr int64_t SETTLE_NS = 5000000; // longer than the line takes at 115200 baud
-    constexpr uint32_t UART_EVENT = 1u << 0; // /dev/uart1 is the first thing the task watches
 
     int g_fails = 0;
+    uint32_t g_event = 0; // what /dev/uart1 raises
 
     void verdict(char const* what, bool ok, int got)
     {
@@ -77,7 +77,7 @@ namespace
         unsigned char got[2u * LINE_LEN];
         uint32_t n = 0u;
         while (n < sizeof(got)
-               and kos_notify_wait(UART_EVENT, kos_after(kos_monotonic_now(), kos_ns(SETTLE_NS)), nullptr) == 0)
+               and kos_notify_wait(g_event, kos_after(kos_monotonic_now(), kos_ns(SETTLE_NS)), nullptr) == 0)
         {
             int32_t const more = kos_uart_read(uart, got + n, static_cast<uint32_t>(sizeof(got)) - n);
             if (more < 0)
@@ -98,6 +98,7 @@ int main(int, char**)
 {
     int rc = kos_notify_bind(kos_grant_notify("/init/events"));
     verdict("bind", rc == 0, rc);
+    g_event = kos_grant_watch("/dev/uart1");
     rc = kos_pinmux_set(TX.pin, HEARS_ITSELF);
     verdict("RXD on the TXD pad before the open", rc == 0, rc);
 
@@ -109,7 +110,7 @@ int main(int, char**)
     cfg.parity = KOS_UART_PARITY_NONE;
     cfg.stop_bits = 1u;
     struct kos_uart uart = {};
-    (void)kos_notify_wait(UART_EVENT, KOS_POLL, nullptr); // arms the line, ahead of the open
+    (void)kos_notify_wait(g_event, KOS_POLL, nullptr); // arms the line, ahead of the open
     int32_t const opened = kos_uart_open(&uart, "/dev/uart1", &cfg);
     verdict("open", opened > 0, static_cast<int>(opened));
     if (opened <= 0)

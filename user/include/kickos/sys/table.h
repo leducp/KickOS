@@ -159,6 +159,7 @@ struct kos_table_grant
 
 struct kos_table_ref
 {
+    uint32_t name; // the path used, or what `watches` names: a task or a path
     uint16_t task;
     uint16_t rsv0;
 };
@@ -269,9 +270,10 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, line) == 30, "grant.line (tab
 KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, badge) == 32, "grant.badge (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, rsv0) == 36, "grant.rsv0 (table layout)");
 
-KOS_STATIC_ASSERT(sizeof(struct kos_table_ref) == 4, "a ref is 4 bytes (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, task) == 0, "ref.task (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, rsv0) == 2, "ref.rsv0 (table layout)");
+KOS_STATIC_ASSERT(sizeof(struct kos_table_ref) == 8, "a ref is 8 bytes (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, name) == 0, "ref.name (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, task) == 4, "ref.task (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, rsv0) == 6, "ref.rsv0 (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_region) == 16, "a region is 16 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_region, name) == 0, "region.name (table layout)");

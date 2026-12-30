@@ -256,6 +256,24 @@ kos_cap_t kos_grant_notify(char const* name)
     return cap_of(name, KOS_GRANT_NOTIFICATION, KOS_GRANT_NOTIFICATION);
 }
 
+uint32_t kos_grant_watch(char const* name)
+{
+    kos_self_t const* const self = kos_self();
+    if (self == nullptr or name == nullptr)
+    {
+        return 0u;
+    }
+    Table const t = table();
+    for (uint16_t i = 0; i < self->watch_count; i++)
+    {
+        if (same_name(&t.strings[t.ref[self->first_watch + i].name], name))
+        {
+            return 1u << i;
+        }
+    }
+    return 0u;
+}
+
 kos_cap_t kos_grant_watcher(uint32_t i, uint32_t* badge)
 {
     if (badge != nullptr)

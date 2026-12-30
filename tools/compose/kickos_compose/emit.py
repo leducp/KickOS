@@ -104,6 +104,14 @@ class GrantEntry:
         self.badge = 0
 
 
+class RefEntry:
+    """A task another one uses or watches, under the name its composition gives there."""
+
+    def __init__(self, name, task):
+        self.name = name
+        self.task = task
+
+
 class RegionEntry:
     def __init__(self, name, size, uncached, offset=None):
         self.name = name
@@ -361,10 +369,10 @@ def build(admitted):
         entry.grant_count = len(table.grants) - entry.first_grant
         entry.first_use = len(table.refs)
         local = [used for used, node in task.uses if amp_port(used) is None]
-        table.refs.extend(served[used] for used in local)
+        table.refs.extend(RefEntry(pool.add(used), served[used]) for used in local)
         entry.use_count = len(local)
         entry.first_watch = len(table.refs)
-        table.refs.extend(task.watched[name].index for name, node in task.watches)
+        table.refs.extend(RefEntry(pool.add(name), task.watched[name].index) for name, node in task.watches)
         entry.watch_count = len(task.watches)
         table.tasks.append(entry)
 
@@ -645,8 +653,8 @@ def render(table, source, composition=None, output="table.c"):
         out.append("    },")
     if table.refs:
         out.append("    .ref = {")
-        for n, task in enumerate(table.refs):
-            out.append("        [%d] = { .task = %d }," % (n, task))
+        for n, ref in enumerate(table.refs):
+            out.append("        [%d] = { .name = %d, .task = %d }," % (n, pool.offsets[ref.name], ref.task))
         out.append("    },")
     if table.regions:
         out.append("    .region = {")
@@ -1107,8 +1115,8 @@ def dump(table):
                    % (n, grant.kind, names_or_dash(grant.flags), none_text(grant.cap_slot, "cap0+%d"), grant.name,
                       grant.path, none_text(grant.target), none_text(grant.window), extent,
                       none_text(grant.line_index), none_text(grant.line), grant.badge))
-    for n, task in enumerate(table.refs):
-        out.append("ref %d task=%d" % (n, task))
+    for n, ref in enumerate(table.refs):
+        out.append("ref %d name=%s task=%d" % (n, ref.name, ref.task))
     for n, region in enumerate(table.regions):
         names = []
         if region.uncached:

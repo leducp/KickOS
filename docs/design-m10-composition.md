@@ -661,7 +661,7 @@ grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, re
           mints the delegated copy with; for a watcher, and for a line of a device its holder
           watches, the bit it raises plus one; 0 for none), rsv0 u32 (zero)
 
-ref       task u16
+ref       name u32 (the path used, or what `watches` names), task u16, rsv0 u16 (zero)
 region    name u32, size u32, flags u8 (uncached)
 strings   the names, NUL-terminated
 args      its argv as kos_task_create gives it to the kernel, in words of the machine: the count
@@ -805,6 +805,8 @@ kernel started. A thread the task creates may read `kos_self()`, but holds only 
 spawn delegates, which the entry passes it.
 
 - `kos_grant_endpoint` and `kos_grant_notify` return `kos_cap_t`.
+- `kos_grant_watch` returns the bit of `/init/events` that a name in the task's `watches` raises, and 0 for any
+  other name.
 - `kos_grant_mmio` and `kos_grant_mem` return `kos_window_t`; accessors provide the
   window's address and size. `kos_grant_ports` returns a port-range window whose address
   is its first port. Privileged ports remain outside the task's direct I/O grant and use
