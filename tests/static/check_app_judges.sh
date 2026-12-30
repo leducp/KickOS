@@ -695,6 +695,14 @@ tests/integration/check_app_arms.sh;xmceth;33|xmceth.capture||error|swap|ok - no
 tests/integration/check_app_arms.sh;xmceth;33|xmceth.capture||arms|drop|[xmceth] ok - and leaves nothing to the next open|
 tests/integration/check_app_arms.sh;xmceth;33|xmceth.capture||verdict|swap|PASS (33 arms)|PASS (32 arms)
 tests/integration/check_app_arms.sh;xmceth;33|xmceth.capture||verdict|drop|[xmceth] PASS|
+tests/integration/check_app_arms.sh;duoeth;28|duoeth.capture||error|swap|ok - the PHY loops too|ERROR: the PHY loops too
+tests/integration/check_app_arms.sh;duoeth;28|duoeth.capture||arms|drop|[duoeth] ok - the PHY loops too|
+tests/integration/check_app_arms.sh;duoeth;28|duoeth.capture||verdict|swap|PASS (28 arms)|PASS (27 arms)
+tests/integration/check_app_arms.sh;duoeth;28|duoeth.capture||verdict|drop|[duoeth] PASS|
+tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||error|swap|ok - each restart finds the controller still sending|ERROR: each restart finds the controller still sending
+tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||arms|drop|[duoethrestart] ok - each restart finds the controller still sending|
+tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||verdict|swap|PASS (5 arms)|PASS (4 arms)
+tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||verdict|drop|[duoethrestart] PASS|
 tests/integration/check_qemu_fp.sh|fp_switch.capture||error|after|FP OK: 10 rounds|  FP FAIL: s20 = 7, expected 20 (round 11)
 tests/integration/check_qemu_fp.sh|fp_switch.capture||verdict|drop|FP OK:|
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||error|after|worker parks sp|[trapnest] ERROR: ticker spawn refused

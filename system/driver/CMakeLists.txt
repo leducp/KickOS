@@ -27,7 +27,7 @@ if(KICKOS_CHIP MATCHES "^(imx8mp|mk64f)$")
 endif()
 
 # The Synopsys DesignWare MAC with its own DMA.
-if(KICKOS_CHIP STREQUAL "xmc4800")
+if(KICKOS_CHIP MATCHES "^(xmc4800|cv1800b)$")
   add_subdirectory(dw_mac)
 endif()
 

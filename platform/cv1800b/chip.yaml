@@ -52,6 +52,8 @@ devices:
   spi3: { window: [0x041B0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 57, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # A bus master: DMAEn (12.6.3.3, GAHBCFG) makes the core move its transfers through memory itself.
   usb0: { window: [0x04340000, 0x10000], bus_master: true, usb_device: true, lines: { irq: { number: 30, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  # A DesignWare MAC, wired to a PHY inside the chip and to no other pin.
+  eth0: { window: [0x04070000, 0x10000], bus_master: true, classes: { eth: [] }, lines: { sbd: { number: 31, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Eight channels, each between any two addresses.
   dma: { window: [0x04330000, 0x10000], bus_master: true, lines: { irq: { number: 29, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Its timeout resets the system.

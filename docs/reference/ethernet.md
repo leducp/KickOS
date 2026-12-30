@@ -66,10 +66,11 @@ engine runs in the thread that calls it.
 - A frame has no FCS, either way: the controller adds it and checks it. A received one keeps its padding.
 - `kos_eth_send` and `kos_eth_receive` copy. They never wait: a full ring and an empty one answer `-KOS_EAGAIN`.
 - `cfg.mac` all zero takes the address the controller holds, which a boot loader or the last driver left there. A
-  K64F holds none after a reset. An XMC4800 holds none at any open, because a close and a death reset its controller. The open then answers `-KOS_EINVAL`: the program gives
-  one.
+  K64F holds none after a reset. An XMC4800 holds none at any open, because a close and a death reset its controller. A CV1800B
+  keeps it through both. With none held the open answers `-KOS_EINVAL`: the program gives one.
 - A buffer of the program that is not on a word boundary is copied by bytes, which on the K64F and the XMC4800 takes three
-  times as long.
+  times as long. On the CV1800B every copy is by bytes, as its C library is built for size: the longest frame takes 294 us to
+  receive, more than the 123 us it is on the wire. Lent frames, and a program's own loop by words, do not pay that.
 - The port hears its own address, every broadcast and every group. `promiscuous` hears the rest. There is no filter on
   the EtherType: no controller here has one.
 
@@ -128,17 +129,24 @@ moves nothing and a send answers `-KOS_ENETDOWN`. The program then asks as often
 call sleeps through up to eight MDIO accesses of about 26 us.
 
 Where the speed or the duplex changed, the controller has to stop and start: frames received and not taken may be lost, as
-may those not yet sent. The ENET loses them, the XMC4800's controller keeps both. What is lent stays lent.
+may those not yet sent. The ENET loses them, the DesignWare MAC of the XMC4800 and
+the CV1800B keeps both. What is lent stays lent.
 
 **A link that is already up stays up.** The open leaves the PHY alone where its link is up on the same offer, and the first
 `kos_eth_link` finds it. So a program that crashed and was restarted has its port back at once: on the frdmk64f it echoes
-again within 22 ms, and on the xmc4800-relax too, where a negotiation makes it 1.8 s. The frames under way at the crash are lost.
+again within 22 ms, and on the xmc4800-relax too, where a negotiation makes it 1.8 s. On the
+milkv-duo a looped frame is back 14 ms after the crash, and 15 ms with rings of 200 frames. The frames under way at the crash are lost.
 
 The PHY is driven by its standard registers alone, those of IEEE 802.3 clause 22, and always negotiates.
 
 **On the XMC4800 the controller needs the PHY's clock to come out of its reset.** A PHY gives none while it is powered down,
 or in its own reset after a power on. The open then starts the PHY first, which needs no clock, and waits for it, up to one
 second.
+
+**On the CV1800B too, and there the boot loader starts the PHY.** It is inside the chip, and its datasheet gives no register of
+it. It gives its clock even while powered down, but not in its reset, and not after one: no standard register brings it back
+(measured). So nothing in KickOS resets it. Behind a loader that did not start it, the open answers `-KOS_EIO` if the PHY
+answers on MDIO and gives no clock, and `-KOS_ENXIO` if it does not answer. Neither was tried on the board.
 
 ## Interrupt coalescing
 
@@ -165,37 +173,39 @@ before the frame comes. So:
   while a send was refused, so the cost is at most one wake for each frame of a ring kept full.
 - *A smaller count restarts the controller*, whose armed slots still count by the old one.
 
-**The XMC4800's controller counts in its descriptors too, and has a timer for received frames.** So:
+**The DesignWare MAC of the XMC4800 and the CV1800B counts in its descriptors too, and has a timer for received frames.** So:
 
 - *A count of received frames alone* works as on the K64F.
-- *A time* interrupts that long after the first frame that did not, whatever comes behind it. It is one of 255 steps of
-  3.56 us, so 907 us at most. With a time beside the count, the last frames of a burst never wait longer than it.
+- *A time* interrupts that long after the first frame that did not, whatever comes behind it. It is one of 255 steps, of
+  3.56 us on the XMC4800 and of 0.85 us on the CV1800B, so 907 us and 218 us at most. With a time beside
+  the count, the last frames of a burst never wait longer than it.
 - *Sent frames are counted*, from 2 to the depth of the ring. What ends a count that is not reached is the ring that runs
   empty: the controller tells of that too. While sent frames are counted it reads a frame from memory only once the one
-  before has left, so a wire kept full carries 10 percent less of the longest frames, and 15 percent less of the shortest.
+  before has left, so a wire kept full carries less: of the longest frames 10 percent on the XMC4800 and 3 percent on the
+  CV1800B, of the shortest 15 and 4 percent (measured).
 - *A time for sent frames is refused.* The controller has no timer for them.
 - *A change stops each direction behind the frames under way, and starts it again.* Nothing received, queued or lent is lost.
-  A frame that comes in while the receiver is stopped waits in the controller's memory of 2048 bytes. That takes some tens of
-  microseconds, but a caller that other threads keep off the core just then keeps it stopped for longer: once those
-  2048 bytes are full, the frames that come are lost.
+  A frame that comes in while the receiver is stopped waits in the controller's memory: 2048 bytes on the XMC4800, and more on the
+  CV1800B, whose `HW_FEATURE` says no figure. That takes some tens of microseconds, but a caller that other threads keep
+  off the core just then keeps it stopped for longer: once that memory is full, the frames that come are lost.
 
 ## What each chip has
 
-| | i.MX 8M Plus, ENET1 | K64F | XMC4800 |
-| --- | --- | --- | --- |
-| engine | `system/driver/enet` | the same | `system/driver/dw_mac`, a Synopsys DesignWare MAC |
-| speeds | 10, 100, and 1000 Mbit/s over RGMII | 10 and 100 Mbit/s | 10 and 100 Mbit/s |
-| longest frame | 1518 bytes, one VLAN tag included | the same | the same |
-| memory | 1568 bytes for each frame of depth, and 64 | 1568 bytes for each frame of depth | 1552 bytes for each frame of depth |
-| shortest rings | 1 | 1 | received: 2, and 1 becomes 2; sent: 1 |
-| coalescing, frames | 1 to 255, no more than the ring is deep | received: 2 to the depth of the ring; sent: none | 2 to the depth of the ring |
-| coalescing, time | steps of 64 clocks, 0.24 us at 266 MHz; 15.7 ms at most | none | received: steps of 3.56 us, 907 us at most; sent: none |
-| one limit alone | the hardware needs both: the other is set to its largest, and reads back so | a count is always alone | either |
-| loopback in the MAC | with an MII or RGMII PHY | none over RMII, which has no MII clock | over RMII too |
-| confinement of its DMA | none is programmed | its own block, by the kernel | the chip's data memory, by the bus |
-| lines | `mac` | `tx`, `rx` and `err`, all three | `sr0` |
-| run on | QEMU | the frdmk64f | the xmc4800-relax |
-| manual | IMX8MPRM Rev. 3, 11.6 | K64P144M120SF5RM Rev. 5, 45 | XMC4700/XMC4800 Reference Manual V1.3, 15 |
+| | i.MX 8M Plus, ENET1 | K64F | XMC4800 | CV1800B |
+| --- | --- | --- | --- | --- |
+| engine | `system/driver/enet` | the same | `system/driver/dw_mac`, a Synopsys DesignWare MAC | the same |
+| speeds | 10, 100, and 1000 Mbit/s over RGMII | 10 and 100 Mbit/s | 10 and 100 Mbit/s | 100 Mbit/s, looped back |
+| longest frame | 1518 bytes, one VLAN tag included | the same | the same | the same |
+| memory | 1568 bytes for each frame of depth, and 64 | 1568 bytes for each frame of depth | 1552 bytes for each frame of depth | the same |
+| shortest rings | 1 | 1 | received: 2, and 1 becomes 2; sent: 1 | the same |
+| coalescing, frames | 1 to 255, no more than the ring is deep | received: 2 to the depth of the ring; sent: none | 2 to the depth of the ring | the same |
+| coalescing, time | steps of 64 clocks, 0.24 us at 266 MHz; 15.7 ms at most | none | received: steps of 3.56 us, 907 us at most; sent: none | received: steps of 0.85 us, 218 us at most; sent: none |
+| one limit alone | the hardware needs both: the other is set to its largest, and reads back so | a count is always alone | either | either |
+| loopback in the MAC | with an MII or RGMII PHY | none over RMII, which has no MII clock | over RMII too | over RMII too |
+| confinement of its DMA | none is programmed | its own block, by the kernel | the chip's data memory, by the bus | none |
+| lines | `mac` | `tx`, `rx` and `err`, all three | `sr0` | `sbd` |
+| run on | QEMU | the frdmk64f | the xmc4800-relax | the milkv-duo, with no cable |
+| manual | IMX8MPRM Rev. 3, 11.6 | K64P144M120SF5RM Rev. 5, 45 | XMC4700/XMC4800 Reference Manual V1.3, 15 | CV1800B/CV1801B preliminary datasheet, 5.1, and the XMC4800's |
 
 The XMC4800's controller needs a system clock of 100 MHz or more, which is the highest of the three a program may choose:
 at another the open answers `-KOS_ENOTSUP`, and a change on an open port is the program's own doing.
@@ -229,7 +239,9 @@ yet.
 
 The memory belongs to the device and outlives the driver, so a driver that dies with frames under way harms nobody:
 the controller goes on until it meets a slot with no empty buffer, inside its own block. The next open stops it before
-it asks for that block. On the XMC4800 the kernel puts the controller in reset as its task dies.
+it asks for that block. On the XMC4800 the kernel puts the controller in reset as its task dies. On
+the CV1800B it does not: a reset with a transfer under way hangs that chip (datasheet, 3.1.2.5). For the same reason a close
+and an open stop the DMA before they reset the controller.
 
 ## The limits today
 
@@ -259,4 +271,7 @@ three boards, and each life must echo again, whole and in order. Over a cable it
 
 `k64eth` needs no cable: the PHY returns what it is sent. It moves every length, fills the transmit ring, counts frames, gives
 a frame and a buffer at each point of the end of the one before, and aims the ENET's DMA out of its block. `xmceth` does the
-same on the xmc4800-relax, and measures each time it asks for. Both print timings.
+same on the xmc4800-relax, and measures each time it asks for. `duoeth` does it on the milkv-duo, which has no
+connector, through the MAC and through the PHY, but aims its DMA nowhere else: what an address outside memory does to that chip's bus is not documented. All
+three print timings. `duoethrestart` crashes its driver there with 25 ms of frames to send,
+so that each of ten restarts opens the port while the controller still sends.

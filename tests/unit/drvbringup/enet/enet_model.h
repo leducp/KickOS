@@ -72,6 +72,7 @@ namespace kickos::test::enet
         static constexpr uint32_t DEVICE = 0x58000000u; // where the controller finds the DMA memory
         static constexpr uint32_t WINDOW = 0x1000u;
         static constexpr bool KEEPS_ADDRESS = true;
+        static constexpr bool TURNS_OFF = true;
         static constexpr bool COUNTS_IN_SLOTS = not kickos::enet::COALESCES;
         static constexpr uint16_t TX_FAILS = BDX_TXE | 1u << 12;
 

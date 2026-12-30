@@ -63,6 +63,9 @@ namespace
     // How long the frames on the wire may take: two of the longest at 10 Mbit/s, or one in half duplex that collides
     // 16 times (its waits are 512 bits, up to 1023 of them).
     constexpr int64_t WIRE_BOUND_US = 1000000;
+    // How long the DMA may take to stop ahead of a reset of the block: two of the longest frames at 10 Mbit/s. A sender that
+    // takes longer waits for the wire with its frame whole in the FIFO, off the bus.
+    constexpr int64_t STOP_BOUND_US = 3000;
     // How long a PHY may take out of its own reset at power on.
     constexpr int64_t PHY_BOUND_US = 1000000;
     constexpr int64_t POLL_US = 50;
@@ -105,7 +108,7 @@ namespace
     uint32_t rx_control(Side const& rx, uint32_t i, bool last)
     {
         struct kos_eth* const e = rx.e;
-        uint32_t const control = rx.end(i, reg::RXC_RER) | BUFFER_BYTES;
+        uint32_t const control = rx.end(i, reg::BD.rxc_rer) | BUFFER_BYTES;
         e->rx_silent++;
         if ((last and rx_untimed(e)) or e->rx_silent >= rx_every(e))
         {
@@ -236,7 +239,7 @@ namespace
         {
             return 0u;
         }
-        return reg::TX_IC;
+        return reg::BD.tx_ic;
     }
 
     // Whether the `bits` of the register at `at` come to 0 in time. The thread sleeps between two looks.
@@ -315,6 +318,26 @@ namespace
     // -------------------------------------------------------------------------------------------------
     // The block.
 
+    // Stops the direction of `run` behind the frames under way. False for one that does not stop.
+    bool dma_hold(struct kos_eth const* e, uint32_t run, uint32_t state, int64_t bound_us)
+    {
+        uintptr_t const mode = e->regs + reg::OPERATION_MODE;
+        r32(mode) = r32(mode) & ~run;
+        return cleared(e->regs + reg::STATUS, state, bound_us, POLL_US);
+    }
+
+    // Has the DMA leave the bus. A reset under a transfer may hang the system (CV1800B datasheet, 3.1.2.5). After a bus
+    // error it is off already, and a reset under way takes no store.
+    void dma_stop(struct kos_eth const* e)
+    {
+        if (dead(e) or (r32(e->regs + reg::BUS_MODE) & reg::BUS_SWR) != 0u)
+        {
+            return;
+        }
+        (void)dma_hold(e, reg::OP_ST, reg::ST_TS, STOP_BOUND_US);
+        (void)dma_hold(e, reg::OP_SR, reg::ST_RS, STOP_BOUND_US);
+    }
+
     // The port's address outlives a reset of the block, for an open that gives none. It does not outlive the chip's own
     // reset of it, which kos_periph_disable may be.
     struct Station
@@ -326,6 +349,7 @@ namespace
     Station reset_begin(struct kos_eth const* e)
     {
         Station const held = {r32(e->regs + reg::MAC_ADDRESS0_HIGH), r32(e->regs + reg::MAC_ADDRESS0_LOW)};
+        dma_stop(e);
         r32(e->regs + reg::BUS_MODE) = reg::BUS_SWR;
         return held;
     }
@@ -472,7 +496,7 @@ namespace
     void configure(struct kos_eth* e)
     {
         uintptr_t const regs = e->regs;
-        r32(regs + reg::BUS_MODE) = reg::BUS_FB | 32u << reg::BUS_PBL_SHIFT;
+        r32(regs + reg::BUS_MODE) = reg::BUS_MODE_RUN;
         // The low half last: it is what hands both over (p.15-160).
         r32(regs + reg::MAC_ADDRESS0_HIGH) = mac_high(e->mac);
         r32(regs + reg::MAC_ADDRESS0_LOW) = mac_low(e->mac);
@@ -505,14 +529,6 @@ namespace
         r32(e->regs + reg::OPERATION_MODE) = op;
     }
 
-    // Stops the direction of `run` behind the frames under way. False for one that does not stop.
-    bool dma_hold(struct kos_eth const* e, uint32_t run, uint32_t state)
-    {
-        uintptr_t const mode = e->regs + reg::OPERATION_MODE;
-        r32(mode) = r32(mode) & ~run;
-        return cleared(e->regs + reg::STATUS, state, WIRE_BOUND_US, POLL_US);
-    }
-
     // Has the slots the controller owns interrupt as e->coalesce says, its DMA being stopped.
     void slots_retell(struct kos_eth* e)
     {
@@ -530,10 +546,10 @@ namespace
         Side const tx = sender(e);
         for (uint32_t i = 0u; i < tx.ring->count; i++)
         {
-            uint32_t const status = tx.slot(i)[reg::BD_STATUS];
-            if ((status & reg::OWN) != 0u)
+            uint32_t volatile* const bd = tx.slot(i);
+            if ((bd[reg::BD_STATUS] & reg::OWN) != 0u)
             {
-                tx.slot(i)[reg::BD_STATUS] = (status & ~reg::TX_IC) | tx_telling(tx, i);
+                bd[reg::BD.tx_word] = (bd[reg::BD.tx_word] & ~reg::BD.tx_ic) | tx_telling(tx, i);
             }
         }
         dma_order();
@@ -758,9 +774,12 @@ int32_t tx_give(struct kos_eth* e, void* room, uint32_t len)
     uint32_t const i = tx.vacant();
     uint32_t volatile* const bd = tx.slot(i);
     bd[reg::BD_BUFFER] = device;
-    bd[reg::BD_CONTROL] = len;
+    uint32_t words[] = {reg::OWN, len};
+    static_assert(reg::BD_STATUS == 0u and reg::BD_CONTROL == 1u);
+    words[reg::BD.tx_word] |= reg::BD.tx_ls | reg::BD.tx_fs | tx_telling(tx, i) | tx.end(i, reg::BD.tx_ter);
+    bd[reg::BD_CONTROL] = words[reg::BD_CONTROL];
     dma_order();
-    bd[reg::BD_STATUS] = reg::OWN | reg::TX_LS | reg::TX_FS | tx_telling(tx, i) | tx.end(i, reg::TX_TER);
+    bd[reg::BD_STATUS] = words[reg::BD_STATUS];
     tx.ring->lent--;
     dma_order();
     r32(e->regs + reg::TRANSMIT_POLL_DEMAND) = 1u;
@@ -806,7 +825,8 @@ int32_t coalesce_set(struct kos_eth* e, struct kos_eth_coalesce* c)
     }
     // Each direction goes on where it stopped, with the descriptors read anew. What comes in between waits in the
     // FIFO, so the receiver is the last to stop.
-    if (not dma_hold(e, reg::OP_ST, reg::ST_TS) or not dma_hold(e, reg::OP_SR, reg::ST_RS))
+    if (not dma_hold(e, reg::OP_ST, reg::ST_TS, WIRE_BOUND_US)
+        or not dma_hold(e, reg::OP_SR, reg::ST_RS, WIRE_BOUND_US))
     {
         if (e->run.up != 0u)
         {

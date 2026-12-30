@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The Ethernet class over the DesignWare MAC's engine (system/driver/dw_mac/eth_dw_mac.cc), over a model of the block
-// (dw_mac/dw_mac_model.h): the cases of every engine (eth_port_cases.h), then its own. With the XMC4800's facts.
+// (dw_mac/dw_mac_model.h): the cases of every engine (eth_port_cases.h), then its own.
 
 #include "dw_mac/dw_mac_model.h"
 
@@ -13,7 +13,6 @@ using Mac = DwMac;
 
 namespace
 {
-    constexpr uint32_t FSYS_HZ = 144000000u; // a step of the watchdog is 3.56 us
     constexpr uint32_t TWOKPE = 1u << 27;
     constexpr uint32_t OSF = 1u << 2;
 
@@ -23,7 +22,7 @@ namespace
         void SetUp() override
         {
             EthPort::SetUp();
-            g_clock_hz = FSYS_HZ;
+            g_clock_hz = Chip::CLOCK_HZ;
         }
 
         // The time until the line comes up, no more than `most` microseconds, or 0.
@@ -31,7 +30,7 @@ namespace
         {
             for (uint32_t us = 1u; us <= most; us++)
             {
-                mac.clocks_pass(FSYS_HZ / 1000000u);
+                mac.clocks_pass(Chip::CLOCK_HZ / 1000000u);
                 if (mac.line())
                 {
                     return us;
@@ -50,7 +49,7 @@ TEST_F(EthDwMac, the_open_stops_the_block_takes_its_memory_and_leaves_it_ready_f
     EXPECT_TRUE(g_dma_stopped);
     EXPECT_EQ(g_dma_asked, 7u * 16u + 7u * 1536u);
     EXPECT_EQ(g_muxed, (std::vector<kos_pin_t>{7u, 9u}));
-    EXPECT_EQ(mac.reg[0x1000], 1u << 16 | 32u << 8) << "descriptors of four words, side by side";
+    EXPECT_EQ(mac.reg[0x1000], Chip::BUS_MODE) << "descriptors of four words, side by side";
     EXPECT_EQ(mac.reg[0x0004], 1u << 4) << "every group, and no control frame";
     EXPECT_EQ(mac.reg[0x0040], 0x80005544u);
     EXPECT_EQ(mac.reg[0x0044], 0x33221102u);
@@ -127,23 +126,10 @@ TEST_F(EthDwMac, a_summary_does_not_outlive_the_wait_for_room)
 
 TEST_F(EthDwMac, a_time_of_received_frames_is_rounded_to_the_earlier_side_and_written_back)
 {
-    struct Case
-    {
-        uint32_t frames;
-        uint32_t usecs;
-        uint32_t is_frames;
-        uint32_t is_usecs;
-        uint32_t steps;
-    };
-    Case const cases[] = {
-        {0u, 0u, 0u, 0u, 0u},    {1u, 0u, 0u, 0u, 0u},     {1u, 500u, 0u, 0u, 0u},   {8u, 3u, 0u, 0u, 0u},
-        {8u, 4u, 8u, 4u, 1u},    {0u, 100u, 0u, 100u, 28u}, {5u, 100u, 5u, 100u, 28u}, {5u, 0u, 5u, 0u, 0u},
-        {99u, 906u, 8u, 904u, 254u}, {0u, 907u, 0u, 907u, 255u}, {0u, 4000000000u, 0u, 907u, 255u},
-    };
     struct kos_eth_config cfg = config();
     cfg.rx_count = 8u;
     up(cfg);
-    for (Case const& c : cases)
+    for (Rounded const& c : Chip::rounded())
     {
         struct kos_eth_coalesce set = {c.frames, c.usecs, 0u, 0u};
         ASSERT_EQ(kos_eth_coalesce_set(&port, &set), 0);
@@ -164,7 +150,7 @@ TEST_F(EthDwMac, a_time_of_received_frames_is_rounded_to_the_earlier_side_and_wr
     ASSERT_EQ(kos_eth_close(&port), 0);
     cfg.coalesce.tx_usecs = 100u;
     EXPECT_EQ(open(cfg), -KOS_ENOTSUP);
-    EXPECT_FALSE(mac.on);
+    EXPECT_FALSE(mac.enabled());
 }
 
 TEST_F(EthDwMac, frames_short_of_the_count_are_told_in_time_and_time_alone_holds_them_all)
@@ -202,7 +188,7 @@ TEST_F(EthDwMac, frames_short_of_the_count_are_told_in_time_and_time_alone_holds
                 EXPECT_EQ(rx(), pattern(60u + i, round));
             }
             EXPECT_EQ(rx(), Frame{});
-            mac.clocks_pass(FSYS_HZ / 1000u); // what is left of a watchdog may wake once
+            mac.clocks_pass(Chip::CLOCK_HZ / 1000u); // what is left of a watchdog may wake once
             (void)wakes();
             EXPECT_EQ(rx(), Frame{});
             EXPECT_FALSE(wakes());
@@ -606,6 +592,58 @@ TEST_F(EthDwMac, a_frame_that_finds_no_buffer_waits_for_the_next_one_given)
     }
 }
 
+// The model refuses a reset under a transfer.
+TEST_F(EthDwMac, the_reset_of_the_block_waits_for_its_dma_to_stop)
+{
+    mac.wire_takes = 20u; // 1 ms
+    mac.reception_takes = 10u;
+    up();
+    ASSERT_EQ(send(pattern(1514u, 1u)), 1514);
+    ASSERT_EQ(kos_eth_close(&port), 0);
+
+    up();
+    ASSERT_EQ(send(pattern(1514u, 2u)), 1514);
+    port = {}; // its driver died, and the block runs on
+    ASSERT_EQ(open(), 0);
+    EXPECT_FALSE(mac.enabled());
+}
+
+TEST_F(EthDwMac, a_dma_that_does_not_stop_holds_the_reset_up_for_milliseconds_at_most)
+{
+    struct Stuck
+    {
+        char const* what;
+        void (*plant)(Mac&);
+        int64_t most_ns;
+    };
+    Stuck const cases[] = {
+        {"a frame no clock moves", [](Mac& m) { m.wire_takes = ~0u; }, 5000000},
+        {"a frame that never ends", [](Mac& m) { m.reception_takes = ~0u; }, 5000000},
+        {"a bus error", [](Mac& m) { m.wire_takes = m.reception_takes = ~0u; m.bus_error(); }, 500000},
+    };
+    for (Stuck const& c : cases)
+    {
+        SetUp();
+        up();
+        c.plant(mac);
+        int64_t const from = g_now;
+        ASSERT_EQ(kos_eth_close(&port), 0) << c.what;
+        EXPECT_LT(g_now - from, c.most_ns) << c.what;
+        EXPECT_FALSE(mac.enabled()) << c.what;
+    }
+}
+
+TEST_F(EthDwMac, a_reset_left_under_way_is_waited_for_and_not_the_dma)
+{
+    mac.on = true;
+    mac.resetting = true;
+    mac.faulted = true; // as the model has it from the start of a reset
+    mac.wire_takes = ~0u;
+    mac.wire_left = ~0u;
+    ASSERT_EQ(open(), 0);
+    EXPECT_LT(g_now, 1000000);
+}
+
 TEST_F(EthDwMac, a_reset_that_takes_its_time_loses_nothing_stored_after_it)
 {
     mac.reset_takes = 5u;
@@ -615,7 +653,7 @@ TEST_F(EthDwMac, a_reset_that_takes_its_time_loses_nothing_stored_after_it)
     memset(cfg.mac, 0, sizeof(cfg.mac));
     ASSERT_EQ(open(cfg), 0);
     EXPECT_TRUE(mac.address_held(want));
-    EXPECT_EQ(mac.reg[0x1000], 1u << 16 | 32u << 8);
+    EXPECT_EQ(mac.reg[0x1000], Chip::BUS_MODE);
     ASSERT_EQ(kos_eth_close(&port), 0);
     EXPECT_FALSE(mac.resetting) << "the close returned with the reset under way";
     mac.reset_takes = ~0u;
@@ -678,6 +716,6 @@ TEST_F(EthDwMac, the_mdio_clock_stays_under_its_most_at_every_clock)
         EXPECT_LE(code, 5u);
     }
     SetUp();
-    g_clock_hz = 96000000u;
+    g_clock_hz = Chip::CLOCK_MIN_HZ - 1u;
     EXPECT_EQ(open(), -KOS_ENOTSUP) << "a clock the block does not run at";
 }

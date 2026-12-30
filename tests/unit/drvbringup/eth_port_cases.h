@@ -7,7 +7,8 @@
 //   - receive() and transmit(), which move frames when a case says so, and receive_damaged();
 //   - what a case may not know the layout of: rx_armed(), tx_buffer(), bus_error(), address_put(), address_held(),
 //     mdio_ends(), and Mac::TX_FAILS, Mac::WINDOW and Mac::damages();
-//   - turn_off(), what kos_periph_disable does to the block, and Mac::KEEPS_ADDRESS, whether an address outlives it;
+//   - turn_off(), what kos_periph_disable does to the block, Mac::TURNS_OFF, whether that leaves it off, and
+//     Mac::KEEPS_ADDRESS, whether an address outlives it;
 //   - Mac::COUNTS_IN_SLOTS, where the slots of the receive ring count the frames of one interrupt.
 // Every access of the driver to a register, and every barrier, is a step (g_step), at which a case may have the model
 // move a frame.
@@ -988,7 +989,10 @@ TEST_F(EthPort, every_refusal_of_open_has_its_code_and_leaves_nothing)
         port.regs = 1u;
         EXPECT_EQ(kos_eth_open(&port, r.name, &cfg), r.rc) << r.what;
         EXPECT_EQ(port.regs, 0u) << r.what << " leaves the handle closed";
-        EXPECT_FALSE(mac.on) << r.what << " leaves the block off";
+        if (Mac::TURNS_OFF)
+        {
+            EXPECT_FALSE(mac.on) << r.what << " leaves the block off";
+        }
         EXPECT_FALSE(mac.enabled()) << r.what;
         EXPECT_EQ(g_closed.size(), g_minted) << r.what << " leaves a capability behind";
     }
@@ -1126,7 +1130,8 @@ TEST_F(EthPort, the_close_stops_the_controller_before_it_returns)
     g_disable_rc = 0;
     EXPECT_EQ(kos_eth_close(&port), 0);
     EXPECT_EQ(port.regs, 0u);
-    EXPECT_FALSE(mac.on);
+    EXPECT_EQ(mac.on, not Mac::TURNS_OFF);
+    EXPECT_FALSE(mac.enabled());
     EXPECT_EQ(g_closed, std::vector<kos_cap_t>{BIT_CAP});
 
     EXPECT_EQ(kos_eth_close(&port), 0) << "idempotent";

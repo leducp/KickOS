@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A real capture on the milkv-duo.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   milkv-duo
+   arch    rv64imac
+   cpu     rv64imac_zicsr_zifencei_zmmul_zaamo_zalrsc_zca
+   mmu     enforce
+   uaccess sum clear
+   sched   tickless
+   build   2026-12-30 01:10:00 +0100
+   app     duoeth Dec 30 2026 00:17:31 +0100
+   commit  e3760dd62-dirty
+   heap    none
+   kstack  4096 B x 5 = 20480 B
+
+[duoeth] ok - the notification
+[duoeth] ok - the port opens over the MAC's loopback
+[duoeth] ok - a frame of every length comes back whole
+[duoeth] ok - a short one is padded with zeroes to 60 bytes
+[duoeth] ok - one for another station is not heard
+[duoeth] ok - the counters of the block raise nothing
+[duoeth] ok - a full transmit ring tells of its room, and no frame is lost
+[duoeth] ok - no frame is left behind, given as the last one ends
+[duoeth] ok - a receive ring of one writes over no frame that is lent
+[duoeth] ok - nor loses one that comes as its buffer does
+[duoeth] ok - a count of 4 interrupts with the fourth frame
+[duoeth] ok - a count past the buffers left interrupts with the last of them at the latest
+[duoeth] ok - a smaller count holds from the next frame on, and loses none
+[duoeth] a time of 0 us, set as 0: 1 us, 1 at worst
+[duoeth] ok - a frame is told at its time, not before and not later
+[duoeth] a time of 20 us, set as 20: 21 us, 22 at worst
+[duoeth] ok - a frame is told at its time, not before and not later
+[duoeth] a time of 50 us, set as 50: 51 us, 51 at worst
+[duoeth] ok - a frame is told at its time, not before and not later
+[duoeth] a time of 200 us, set as 200: 201 us, 202 at worst
+[duoeth] ok - a frame is told at its time, not before and not later
+[duoeth] a time of 5000 us, set as 218: 219 us, 219 at worst
+[duoeth] ok - a frame is told at its time, not before and not later
+[duoeth] ok - a count beside a time interrupts ahead of it
+[duoeth] ok - a time for sent frames is refused
+[duoeth] ok - each frame sent tells of its room
+[duoeth] ok - sent frames are counted
+[duoeth]   wakes for 800 frames rc=198
+[duoeth] ok - and tell of room four at a time
+[duoeth]   wakes for 200 frames, two at a time rc=99
+[duoeth] ok - or as the ring runs empty
+[duoeth] ok - the coalescing changes under traffic, and no frame is lost
+[duoeth] kos_eth_send, 60 bytes: 4812 ns, 4960 at worst
+[duoeth] kos_eth_receive, 60 bytes: 12693 ns, 12800 at worst
+[duoeth] tx_take and tx_give, 60 bytes: 1165 ns, 1200 at worst
+[duoeth] rx_take and rx_give, 60 bytes: 1003 ns, 1240 at worst
+[duoeth] kos_eth_send off a word, 60 bytes: 4810 ns, 4840 at worst
+[duoeth] kos_eth_receive off a word, 60 bytes: 12691 ns, 12800 at worst
+[duoeth] kos_eth_send, 1518 bytes: 96398 ns, 96480 at worst
+[duoeth] kos_eth_receive, 1518 bytes: 294450 ns, 294640 at worst
+[duoeth] tx_take and tx_give, 1518 bytes: 1159 ns, 1200 at worst
+[duoeth] rx_take and rx_give, 1518 bytes: 1022 ns, 1120 at worst
+[duoeth] kos_eth_send off a word, 1518 bytes: 96404 ns, 96520 at worst
+[duoeth] kos_eth_receive off a word, 1518 bytes: 294453 ns, 294680 at worst
+[duoeth] a frame seen by its event: 8309 ns, 8160 to 8520
+[duoeth] from the interrupt to the thread: 1887 ns, 2280 at worst
+[duoeth] ok - an open that gives no address has the last one
+[duoeth] ok - with no loop there is no link, and nothing is sent
+[duoeth] ok - the PHY loops too
+[duoeth] PASS (28 arms)

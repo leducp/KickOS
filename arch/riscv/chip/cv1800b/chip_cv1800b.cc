@@ -23,6 +23,7 @@
 #include <stdint.h>
 
 #include "boot_layout.ld.h"
+#include "eth_gate.h"
 #include "i2c_gate.h"
 #include "pinmux.h"
 #include "regs/ns16550.h"
@@ -113,10 +114,12 @@ namespace
         r32(UART0_BASE + ns::REG_MCR) = mcr;
     }
 
+    namespace eth_gate = kickos::cv1800b::eth_gate;
     namespace i2c_gate = kickos::cv1800b::i2c_gate;
     namespace pinmux = kickos::cv1800b::pinmux;
     namespace spi_gate = kickos::cv1800b::spi_gate;
     namespace usb_gate = kickos::cv1800b::usb_gate;
+    using kickos::cv1800b::mmap::ETH0_BASE;
     using kickos::cv1800b::mmap::USB0_BASE;
 #define KICKOS_CV1800B_PAD_LISTED(id) and pinmux::plan(id, pinmux::GPIO << pinmux::FUNCTION_SHIFT).rc == 0
     static_assert(true KICKOS_CHIP_PINS(KICKOS_CV1800B_PAD_LISTED), "a pin of the chip file has no row in PADS");
@@ -287,7 +290,7 @@ void arch_console_reclaim(void)
     pad_write(CONSOLE_RX);
 }
 
-// The I2C and SPI controllers alone: the other blocks run on what the loader left them.
+// The I2C, SPI and Ethernet controllers alone: the other blocks run on what the loader left them.
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
     if (i2c_gate::index_of(base) != i2c_gate::COUNT)
@@ -297,6 +300,10 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
     if (spi_gate::index_of(base) != spi_gate::COUNT)
     {
         return spi_gate::clock_hz(DEV_VA);
+    }
+    if (base == ETH0_BASE)
+    {
+        return eth_gate::CLOCK_HZ;
     }
     return 0;
 }
@@ -322,6 +329,10 @@ int arch_periph_enable(uintptr_t base)
     {
         running = usb_gate::enable(DEV_VA);
     }
+    else if (base == ETH0_BASE)
+    {
+        running = eth_gate::enable(DEV_VA);
+    }
     else
     {
         return -KOS_ENOTSUP;
@@ -334,8 +345,8 @@ int arch_periph_enable(uintptr_t base)
 }
 
 // The reset ends a transfer, a dead holder's included, lets go of an I2C bus and takes the USB device off
-// its own. An access still on its way to the block, or the block's own DMA, then hangs the system
-// (datasheet, 3.1.2.5).
+// its own. A reset with an access or a DMA of the block under way hangs the system (3.1.2.5), so ETH0 is
+// left as it is: its DMA goes on when its driver dies.
 int arch_periph_disable(uintptr_t base)
 {
     uint32_t const i2c = i2c_gate::index_of(base);

@@ -14,6 +14,12 @@ static inline void dma_order()
 {
     __asm volatile("dsb sy" ::: "memory");
 }
+#elif defined(__riscv)
+// Every access ahead of it, to memory and to a device, is before any access after it.
+static inline void dma_order()
+{
+    __asm volatile("fence iorw, iorw" ::: "memory");
+}
 #endif
 
 #endif
