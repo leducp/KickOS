@@ -569,12 +569,9 @@ TEST_F(EthDwMac, the_open_wakes_a_phy_its_last_user_powered_down)
 }
 
 // The model refuses any register of a PHY outside the chip that is not a standard one.
+#if KICKOS_TEST_PHY_INSIDE
 TEST_F(EthDwMac, the_open_powers_a_phy_inside_the_chip)
 {
-    if (not Chip::PHY_INSIDE)
-    {
-        GTEST_SKIP() << "its PHY is a part of the board";
-    }
     for (uint32_t misses = 0u; misses < 8u; misses++)
     {
         mac.phy_reset(misses);
@@ -593,14 +590,11 @@ TEST_F(EthDwMac, the_open_powers_a_phy_inside_the_chip)
 
 TEST_F(EthDwMac, a_driver_that_died_on_another_page_of_the_phy_does_not_mislead_the_next)
 {
-    if (not Chip::PHY_INSIDE)
-    {
-        GTEST_SKIP() << "its PHY is a part of the board";
-    }
     mac.phy_page = 0x0500u;
     ASSERT_EQ(open(), 0);
     EXPECT_EQ(mac.phy_page, 0u);
 }
+#endif
 
 TEST_F(EthDwMac, a_frame_that_finds_no_buffer_waits_for_the_next_one_given)
 {

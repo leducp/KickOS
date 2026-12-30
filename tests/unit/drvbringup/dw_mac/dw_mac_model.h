@@ -103,7 +103,6 @@ namespace kickos::test::dw_mac
         static constexpr uint32_t WATCHDOG_CLOCKS = 512u;
         static constexpr bool RESET_BY_KERNEL = true; // by kos_periph_disable, else it runs on
         static constexpr bool PHY_ALWAYS_CLOCKS = false; // powered down too
-        static constexpr bool PHY_INSIDE = false;
         static constexpr uint32_t BUS_MODE = 1u << 16 | 32u << 8;
 
         // Steps of 3.56 us.
@@ -124,7 +123,6 @@ namespace kickos::test::dw_mac
         static constexpr uint32_t WATCHDOG_CLOCKS = 256u;
         static constexpr bool RESET_BY_KERNEL = false;
         static constexpr bool PHY_ALWAYS_CLOCKS = true;
-        static constexpr bool PHY_INSIDE = true;
         static constexpr uint32_t BUS_MODE = 32u << 8;
 
         // Steps of 0.853 us.
@@ -747,7 +745,7 @@ namespace kickos::test::dw_mac
                     reg[0x0014] = phy_register(r);
                 }
             }
-            else if (answers and Chip::PHY_INSIDE and (r == 31u or phy_page != 0u))
+            else if (answers and KICKOS_TEST_PHY_INSIDE != 0 and (r == 31u or phy_page != 0u))
             {
                 phy_register(r) = static_cast<uint16_t>(reg[0x0014]);
             }
