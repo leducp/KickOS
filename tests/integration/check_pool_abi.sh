@@ -108,11 +108,11 @@ if [ "$ARM" = skew ]; then
 
     mkdir -p "$TMP/field/kickos" || fail "cannot create $TMP/field"
     HEADER="$TMP/prefix/include/kickos/pools.h"
-    awk '/^        uint32_t cap_chunk_count;$/ { print "        uint32_t cap_root_width;"; next }
-         /^        uint32_t cap_root_width;$/ { print "        uint32_t cap_chunk_count;"; next } { print }' \
+    awk '/^        uint32_t cap_chunk_count;$/ { print "        uint32_t cap_dir_length;"; next }
+         /^        uint32_t cap_dir_length;$/ { print "        uint32_t cap_chunk_count;"; next } { print }' \
         "$HEADER" > "$TMP/field/kickos/pools.h"
-    lines_changed "$HEADER" "$TMP/field/kickos/pools.h" 1
-    refused field "a descriptor whose cap_chunk_count and cap_root_width trade places"
+    lines_changed "$HEADER" "$TMP/field/kickos/pools.h" 2
+    refused field "a descriptor whose cap_chunk_count and cap_dir_length trade places"
 
     mkdir -p "$TMP/kind/kickos/sys" || fail "cannot create $TMP/kind"
     HEADER="$TMP/prefix/include/kickos/sys/budget.h"

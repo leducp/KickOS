@@ -439,8 +439,8 @@ namespace
     // KOS_SYS_MEM_SELF_GRANT's checks, which every pass asks again. Under IrqLock.
     int self_grant_args(Thread* c, uintptr_t base, size_t size, uintptr_t flags, uint32_t* attr)
     {
-        // AUTHORITY is thread-local by contract, but the reach is the backend's: a
-        // translating one maps into the task's space, so no caller may infer sibling denial.
+        // The reach is the backend's: a translating one maps into the task's space, a region one
+        // into the calling thread's set.
         if (not cap_check_authority(c, AUTH_MEMORY))
         {
             return -KOS_EPERM;
@@ -531,7 +531,7 @@ namespace
     }
 
     // The frame run and the space KOS_SYS_FRAME_MAP and KOS_SYS_FRAME_UNMAP name, which every
-    // pass resolves again. Under IrqLock.
+    // pass of a map resolves again. Under IrqLock.
     int frame_call_caps(Thread* c, uintptr_t fcap, uintptr_t acap, FrameRun** run, int* run_obj,
                         Domain** target)
     {
@@ -567,9 +567,8 @@ namespace
         return 0;
     }
 
-    // One locked pass of KOS_SYS_FRAME_UNMAP, which ends the mutex waits that named a word
-    // through the pages it unmapped. noinline as self_grant_pass.
-    __attribute__((noinline)) int frame_unmap_pass(uintptr_t fcap, uintptr_t acap, uintptr_t va)
+    // KOS_SYS_FRAME_UNMAP's checks, made once, and its first pass. noinline as self_grant_pass.
+    __attribute__((noinline)) int frame_unmap_start(uintptr_t fcap, uintptr_t acap, uintptr_t va)
     {
         IrqLock lock;
         FrameRun* run = nullptr;
@@ -580,19 +579,18 @@ namespace
         {
             return crc;
         }
-        struct arch_aspace* const space = domain_space(target);
-        MapPass pass;
-        int const rc = aspace_cap_unmap(space, domain_ranges_mut(target), va, run_obj, &pass);
+        uint16_t const holder =
+            static_cast<uint16_t>(kernel().threads.index_of(sched::current()) + 1);
+        int const rc = aspace_cap_unmap(domain_ranges_mut(target), va, run_obj, holder);
         if (rc != 0)
         {
             return rc;
         }
-        word_reach_lost(space, pass.base, pass.bytes, lock);
-        if (pass.done)
-        {
-            return 0;
-        }
-        return PASS_MORE;
+        PresyncRecord* const r = presync_record();
+        r->map_into = target;
+        r->map_at = va;
+        (void)presync_map_unwind_pass(lock);
+        return 0;
     }
 
     // One locked pass of KOS_SYS_FRAME_MAP at *va. noinline as self_grant_pass.
@@ -640,7 +638,7 @@ namespace
         return PASS_MORE;
     }
 
-    __attribute__((noinline)) bool frame_map_unwind_step()
+    __attribute__((noinline)) bool frame_take_back_step()
     {
         IrqLock lock;
         return presync_map_unwind_pass(lock);
@@ -652,18 +650,17 @@ namespace
         (void)presync_map_retract();
     }
 
-    // A window between passes, as self_grant_call.
+    // A window between passes, as self_grant_call. A sibling may close either handle in one: the
+    // passes after the first need none.
     __attribute__((noinline)) int frame_unmap_call(uintptr_t fcap, uintptr_t acap, uintptr_t va)
     {
-        while (true)
+        int const rc = frame_unmap_start(fcap, acap, va);
+        while (presync_record()->map_into != nullptr)
         {
-            int const rc = frame_unmap_pass(fcap, acap, va);
-            if (rc != PASS_MORE)
-            {
-                return rc;
-            }
             presync_yield();
+            (void)frame_take_back_step();
         }
+        return rc;
     }
 
     __attribute__((noinline)) int frame_map_call(uintptr_t fcap, uintptr_t acap, uintptr_t out,
@@ -705,7 +702,7 @@ namespace
         if (rc != 0)
         {
             // Refused, or a capability closed between two passes: the map leaves nothing.
-            while (frame_map_unwind_step())
+            while (frame_take_back_step())
             {
                 presync_yield();
             }
@@ -722,7 +719,7 @@ namespace
             frame_map_retract_step();
             rc = -KOS_EFAULT;
         }
-        while (frame_map_unwind_step())
+        while (frame_take_back_step())
         {
             presync_yield();
         }
@@ -1382,8 +1379,7 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_NOTIFY_UNBIND:
         {
-            return static_cast<uint64_t>(
-                notify_unbind(sched::current(), static_cast<uint32_t>(a0)));
+            return static_cast<uint64_t>(notify_unbind(sched::current()));
         }
         case KOS_SYS_NOTIFY_WAIT:
         {

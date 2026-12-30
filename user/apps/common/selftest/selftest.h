@@ -87,19 +87,29 @@ namespace selftest
     extern KICKOS_SELFTEST_LOCAL kos_self_t const* g_self;
     extern KICKOS_SELFTEST_LOCAL kos_thread_t g_main; // main's own thread
 
-    // Well-known child cap indices: a fresh child table has cap-gen 0, so delegated cap i
-    // lands at KOS_SPAWN_DELEGATED_CAP0 + i. IRQ-driver tests delegate the LINE, for ack and
-    // discard, then the notification that line signals, which the driver binds and waits on.
-    constexpr int CH_IRQ = KOS_SPAWN_DELEGATED_CAP0;
-    constexpr int CH_NOTE = KOS_SPAWN_DELEGATED_CAP0 + 1;
     constexpr uint8_t CH_FULL =
         KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER;
-    // A worker comment's `name@i` is its child_cap(i).
+    // What a peer's create gave it: a fresh table has cap-gen 0, so delegated cap i lands at
+    // KOS_SPAWN_DELEGATED_CAP0 + i.
     using kos::child_cap;
-    // The capability-table width the calling task's threads take: its declaration's.
+    // The handles an arm hands the workers of its own task, written before one that reads them
+    // exists. In a peer, what its create gave it until a role hands its workers others. A worker
+    // comment's `name@i` is its handed(i), which it leaves open: the arm that made it closes it.
+    extern KICKOS_SELFTEST_LOCAL kos_cap_t g_handed[3];
+    inline kos_cap_t handed(int i)
+    {
+        return g_handed[i];
+    }
+    inline void hand(kos_cap_t a, kos_cap_t b = KOS_CAP_NONE, kos_cap_t c = KOS_CAP_NONE)
+    {
+        g_handed[0] = a;
+        g_handed[1] = b;
+        g_handed[2] = c;
+    }
+    // The slots of the calling task's capability table.
     inline uint32_t table_width()
     {
-        return kos_self()->cap_width;
+        return kos_self()->cap_slots;
     }
     // The most capabilities TableFill holds: a table past it is no selftest task's.
     constexpr uint32_t TABLE_FILL_MAX = 32;
@@ -945,6 +955,7 @@ namespace selftest
     KICKOS_SELFTEST_LOCAL void t_affinity_undriven_refused();
     KICKOS_SELFTEST_LOCAL void t_migrate_running();
     KICKOS_SELFTEST_LOCAL void t_resched_reaches_pinned_caller();
+    KICKOS_SELFTEST_LOCAL void t_close_races_use();
     KICKOS_SELFTEST_LOCAL void t_sem_units_across_cores();
     KICKOS_SELFTEST_LOCAL void t_cond_turns_across_cores();
     KICKOS_SELFTEST_LOCAL void t_prio_self_lower_moves_waiter();

@@ -120,7 +120,7 @@ namespace kickos
                 // `t` may create and reserve, and reaches the create's parameters.
                 static void arm(Thread* t)
                 {
-                    cap_seat_authority(t, AUTH_TASKS | AUTH_MEMORY);
+                    testfix::seat_authority(t, AUTH_TASKS | AUTH_MEMORY);
                     ASSERT_TRUE(t->mpu.add(reinterpret_cast<uintptr_t>(&g_params),
                                            sizeof(g_params), ARCH_MPU_R | ARCH_MPU_W));
                 }
@@ -153,7 +153,7 @@ namespace kickos
                         IrqLock lock;
                         Task* const t = task_resolve(g_params.out);
                         *made = KICKOS_CONTAINER_OF(t->members.head, Thread, member);
-                        cap_seat_authority(*made, AUTH_TASKS | AUTH_MEMORY);
+                        testfix::seat_authority(*made, AUTH_TASKS | AUTH_MEMORY);
                         (void)(*made)->mpu.add(reinterpret_cast<uintptr_t>(&g_params),
                                                sizeof(g_params), ARCH_MPU_R | ARCH_MPU_W);
                     }

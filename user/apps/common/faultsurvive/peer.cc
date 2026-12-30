@@ -134,8 +134,8 @@ namespace
     constexpr uint32_t FS_PSW_USER = 0x00130000u;
     constexpr uint32_t FS_PSW_FLAGS = 0x0000000Fu;
     constexpr uint32_t FS_FORGE_STACK = 4096;
-    // The head arm's endpoint, delegated to the server and the client at the same index.
-    constexpr kos_cap_t FS_FORGE_EP = KOS_SPAWN_DELEGATED_CAP0;
+    // The head arm's endpoint, written before the server and the client exist.
+    kos_cap_t g_forge_ep = KOS_CAP_NONE;
 
     uint32_t psw_now()
     {
@@ -192,7 +192,7 @@ namespace
     {
         uint32_t reply[FS_HEAD_REPLY / 4u] = {};
         kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, FS_FORGE_EP, 0, KOS_NEVER);
+        kos_reply_recv_opts_init(&opts, g_forge_ep, 0, KOS_NEVER);
         int const rc = kos_reply_recv(KOS_REPLY_NONE, reply, kos_call_lens_pack(0, sizeof(reply)),
                                       &opts);
         if (rc < 0 or opts.info.reply_to == KOS_REPLY_NONE)
@@ -236,7 +236,7 @@ namespace
                        "mov.l   r1, %[rc]\n\t"
                        "mvfc    psw, %[psw]\n\t"
                        : [psw] "=&r"(psw), [rc] "=&r"(rc)
-                       : [usp] "r"(usp), [pc] "r"(&g_head_pc), [ep] "r"(FS_FORGE_EP),
+                       : [usp] "r"(usp), [pc] "r"(&g_head_pc), [ep] "r"(g_forge_ep),
                          [lens] "r"(kos_call_lens_pack(0, FS_HEAD_REPLY))
                        : "r1", "r2", "r3", "r4", "r5", "r6", "r14", "r15", "memory");
         // A call refused before the reply reached area[22..23] returns too, still in user mode.
@@ -304,19 +304,15 @@ namespace
     {
         kos::print("[fs] forger running\n");
 
-        kos_cap_t ep = KOS_CAP_NONE;
-        if (kos_endpoint_create(&ep) != 0)
+        if (kos_endpoint_create(&g_forge_ep) != 0)
         {
             kos::print("[fs] ERROR: no endpoint for the head arm\n");
             return;
         }
-        kos_cap_grant const server_caps[] = {{ep, KOS_CAP_WAIT}};
-        kos_cap_grant const client_caps[] = {{ep, KOS_CAP_SIGNAL}};
         kos_thread_t server = 0;
         kos_thread_t client = 0;
-        if (not spawn(head_server, "fs_server", 9, {.caps = server_caps, .cap_count = 1}, &server)
-            or not spawn(head_client, "fs_client", 8, {.caps = client_caps, .cap_count = 1},
-                         &client))
+        if (not spawn(head_server, "fs_server", 9, {}, &server)
+            or not spawn(head_client, "fs_client", 8, {}, &client))
         {
             return;
         }

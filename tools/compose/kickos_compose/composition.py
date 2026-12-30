@@ -25,9 +25,6 @@ TASK_FIELDS = (
     "name", "program", "args", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
     "maps", "watches", "authority", "accepts", "restart", "start", "budgets", "caps", "pins",
 )
-# A declaration's capability tables: the width each thread takes where its spawn asks none, and the
-# sum of the widths of its live threads, its CAP_SLOTS budget.
-CAPS_FIELDS = ("width", "slots")
 # The widest figure a budget states: a declaration carries each in 32 bits.
 BUDGET_BITS = 32
 # The cores a task's 32-bit core mask names.
@@ -153,9 +150,8 @@ class Task:
         # composition's defaults and the build's applied.
         self.stated = {}
         self.budgets = {}
-        # Its `caps`, by field: (figure, node); and the width its threads take once admitted.
-        self.caps = {}
-        self.cap_width = None
+        # Its `caps`, the slots of its capability table: (figure, node), or None.
+        self.caps = None
 
     def label(self):
         if self.name is None:
@@ -323,7 +319,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         stack = base.stack
     init_priority, init_node = read_init(f, top)
     defaults = read_budgets(f, top.get("budgets"), "the composition's `budgets`")
-    cap_defaults = read_caps(f, top.get("caps"), "the composition's `caps`")
+    cap_slots = read_caps(f, top.get("caps"), "the composition's `caps`")
     reserve = read_budgets(f, top.get("reserve"), "the composition's `reserve`")
     shared = check_shared(f, top)
     tasks = []
@@ -354,7 +350,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         init_priority = check_init_priority(f, root, init_priority, init_node, manifest)
         translating = any(unit.page is not None for view, unit in unit_views(chip, cluster))
         sizing = check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, region_size, defaults,
-                              cap_defaults, reserve, stdout, dma)
+                              cap_slots, reserve, stdout, dma)
         check_ports(f, tasks, manifest)
         check_partitioned(f, tasks, shared, manifest, partition)
         admitted = Admitted(root, tasks, shared, stdout, top.get("ends"), heap, init_priority, chip, board, cluster,
@@ -383,17 +379,13 @@ def read_budgets(f, node, what):
 
 
 def read_caps(f, node, what):
-    """`node`'s capability tables by field as {field: (figure, node)}, {} for none."""
+    """The slots of a capability table `node` states as (figure, node), or None."""
     if node is None:
-        return {}
-    values = f.fields(node, what, CAPS_FIELDS, ())
-    caps = {}
-    bits = {"width": 16, "slots": BUDGET_BITS}
-    for name, value in (values or {}).items():
-        figure = f.integer(value, "%s `%s`" % (what, name), bits[name])
-        if figure is not None:
-            caps[name] = (figure, value)
-    return caps
+        return None
+    figure = f.integer(node, what, BUDGET_BITS)
+    if figure is None:
+        return None
+    return (figure, node)
 
 
 def read_init(f, top):

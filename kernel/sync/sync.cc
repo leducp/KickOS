@@ -255,13 +255,13 @@ namespace kickos
         }
 
         // The task whose ending lends to `t`: its own, or, for the last member's sweep, whose
-        // thread names no task any more, the one its run is on.
+        // thread names no task any more, the one it left.
         Task const* lend_task_of(Thread const* t)
         {
             Task const* r = t->task;
             if (r == nullptr and t->dying)
             {
-                r = task_run_owner(t);
+                r = task_left_by(t);
             }
             return r;
         }
@@ -405,9 +405,9 @@ namespace kickos
                     }
                     // What the watches lend `t` is the same for each of its threads: taken once.
                     uint8_t const lend = task_lend(&t);
-                    for (ListNode* n = task_runs(&t); n != nullptr; n = n->next)
+                    for (ListNode* n = task_members(&t); n != nullptr; n = n->next)
                     {
-                        Thread* const o = KICKOS_CONTAINER_OF(n, Thread, reclaim);
+                        Thread* const o = KICKOS_CONTAINER_OF(n, Thread, member);
                         pi_settle_from(o, lent_prio(o, lend), held);
                     }
                 }

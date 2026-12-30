@@ -819,7 +819,9 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
     namespace
     {
-        int frame_create_stage(Thread* c, size_t bytes, uint32_t* cap, int* obj, Held held)
+        // The empty run and the frames it takes once cleared, both the caller's record's until
+        // frame_create_finish.
+        int frame_create_stage(Thread* c, size_t bytes, Held)
         {
             Domain* const d = thread_domain(c);
             VirtualRanges const* const ranges = domain_ranges(d);
@@ -835,22 +837,48 @@ namespace kickos
             {
                 return -KOS_EAGAIN;
             }
-            *obj = frame_run_create_empty(c->task);
-            if (*obj == FRAME_RUN_NONE)
+            int const obj = frame_run_create_empty(c->task);
+            if (obj == FRAME_RUN_NONE)
             {
                 return -KOS_ENOMEM;
             }
-            int const rc = cap_install(c, *obj, CapType::CAP_FRAME, CAP_TRANSFER, cap);
+            int rc = 0;
+            if (cap_run_peek_free(c->task->caps.free_head) == KCAP_NO_SLOT)
+            {
+                rc = -KOS_EMFILE;
+            }
+            else if (aspace_reserve_stage(ranges, bytes, PresyncStage::CLEAR) == 0)
+            {
+                rc = -KOS_ENOMEM;
+            }
             if (rc != 0)
             {
-                frame_run_release(*obj); // empty: frees the slot and no frame
+                frame_run_release(obj); // empty: frees the slot and no frame
                 return rc;
             }
-            if (aspace_reserve_stage(ranges, bytes, PresyncStage::CLEAR) == 0)
+            presync_record()->minting = static_cast<uint32_t>(obj) + 1u;
+            return 0;
+        }
+
+        // The capability last, on a whole run: a sibling reaches it as soon as the lock is released,
+        // and may have taken the last slot meanwhile.
+        int frame_create_finish(Thread* c, uint32_t* cap)
+        {
+            PresyncRecord* const r = presync_record();
+            int const obj = static_cast<int>(r->minting - 1u);
+            r->minting = 0;
+            int rc = -KOS_ENOMEM; // not cleared
+            if (r->staged_full)
             {
-                (void)handle_close(c, *cap, held);
-                return -KOS_ENOMEM;
+                rc = cap_install(c, obj, CapType::CAP_FRAME, CAP_TRANSFER, cap);
             }
+            if (rc != 0)
+            {
+                frame_run_release(obj);
+                return rc;
+            }
+            bool const filled = aspace_reserve_run(obj);
+            KICKOS_ASSERT(filled);
             return 0;
         }
     }
@@ -863,21 +891,16 @@ namespace kickos
             return -KOS_EPERM;
         }
         *out_cap = KCAP_INVALID;
-        int obj = FRAME_RUN_NONE;
         int rc = 0;
         {
             IrqLock lock;
-            rc = frame_create_stage(c, static_cast<size_t>(bytes), out_cap, &obj, lock);
+            rc = frame_create_stage(c, static_cast<size_t>(bytes), lock);
         }
         if (rc == 0)
         {
             presync_run();
             IrqLock lock;
-            if (not aspace_reserve_run(obj))
-            {
-                (void)handle_close(c, *out_cap, lock); // the empty run: frees no frame
-                rc = -KOS_ENOMEM;
-            }
+            rc = frame_create_finish(c, out_cap);
         }
         presync_release(rc == 0);
         return rc;

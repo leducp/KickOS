@@ -16,26 +16,17 @@
 constexpr int HOG_THREADS = 4;
 constexpr int HOG_ENDPOINTS = 3;
 constexpr int SIBLING_THREADS = 4;
-constexpr int SWEEPER_THREADS = 3;
 constexpr size_t RAM_BYTES_BUDGET = 16384;
 constexpr int RAM_BLOCKS_BUDGET = 3;
 constexpr size_t RELAUNCH_BLOCK = 0x4000;
 
-// The widths declaration's tables: its threads' width, its CAP_SLOTS budget, the widths its
-// first workers ask, and the replacement's, wider than any of them.
-constexpr uint16_t WIDTHS_WIDTH = 8;
-constexpr uint16_t WIDTHS_SLOTS = 48;
-constexpr uint16_t WIDTHS_ASK[3] = {16, 8, 16};
-constexpr uint16_t WIDTHS_WIDE = WIDTHS_SLOTS - WIDTHS_WIDTH - 8;
-// The narrow workers that fill the budget again at the declared width.
-constexpr int WIDTHS_SMALL = WIDTHS_SLOTS / WIDTHS_WIDTH - 1;
+// The table declaration's `caps`, and what its worker leaves open there: a notification and its
+// badged copies.
+constexpr uint16_t TABLE_SLOTS = 48;
+constexpr int TABLE_LEFT = 4;
 
 // A spawn loop's bound, past every budget and every pool a witness composition sizes.
 constexpr int SPAWN_CAP = 64;
-// The sweeper's children, each one priority above the last from SWEEP_CHILD_PRIO, all below
-// its entry's 12.
-constexpr int SWEEP_CAP = 8;
-constexpr uint8_t SWEEP_CHILD_PRIO = 3;
 constexpr uint8_t PEER_PRIO = 11;
 constexpr std::chrono::seconds CALL_BOUND{2};
 constexpr int SIBLING_SPAWNS = SIBLING_THREADS - 1;
@@ -55,23 +46,20 @@ struct Report
     int32_t rc;
     int32_t extra;
     int32_t rc2;
-    int32_t paused;
     int32_t again;
     int32_t notify;
 };
 
-// What the widths role saw: each first worker's free slots seated and again after the
-// refusals, the refusals, the replacement's spawn and its free slots, and the narrow refill.
-struct WidthsReport
+// What the table role saw: its task's free slots, as its entry counts them, as a worker does, once
+// that worker ended with TABLE_LEFT handles open, and once the entry closed them; and how many of
+// those handles still worked in the entry.
+struct TableReport
 {
-    int32_t seated[3];
-    int32_t kept[3];
-    int32_t over;
-    int32_t floor;
-    int32_t wide;
-    int32_t wide_seated;
-    int32_t small;
-    int32_t small_rc;
+    int32_t entry;
+    int32_t worker;
+    int32_t left;
+    int32_t closed;
+    int32_t worked;
 };
 
 struct PagesReport

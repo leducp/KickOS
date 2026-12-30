@@ -386,7 +386,7 @@ namespace kickos
             return user_in(out, p->windows, n);
         }
 
-        // A create's `n` grants into grant_stage and the child's index of each into dest_stage,
+        // A create's `n` grants into grant_stage and the new task's index of each into dest_stage,
         // where they stay for as long as the lock is held.
         int grants_in(kos_cap_grant const* caps, uint16_t const* dest, uint32_t n)
         {
@@ -422,7 +422,7 @@ namespace kickos
             return 0;
         }
 
-        // The spawner's entry behind staged grant `i`, once grants_admit has found it.
+        // The creator's entry behind staged grant `i`, once grants_admit has found it.
         CapEntry const& grant_source(Thread* spawner, int i)
         {
             return *cap_lookup(spawner, kernel().grant_stage[i].source_cap);
@@ -441,7 +441,7 @@ namespace kickos
                     return -KOS_EBADF;
                 }
                 // Narrow-only, with one exception: an endpoint cap carrying the handout right
-                // may seat CAP_WAIT in the child without holding it.
+                // may seat CAP_WAIT in the new task without holding it.
                 uint8_t grantable = e->rights;
                 if (static_cast<CapType>(e->type) == CapType::CAP_ENDPOINT
                     and (e->rights & CAP_HANDOUT) != 0)
@@ -582,8 +582,8 @@ namespace kickos
             return 0;
         }
 
-        // The flags, the policy, the quantum and the authority word.
-        int spawn_authority_admit(kos_thread_params const* p)
+        // The flags, the policy and the quantum.
+        int spawn_policy_admit(kos_thread_params const* p)
         {
             if ((p->flags & ~(KOS_THREAD_ESSENTIAL | KOS_THREAD_INHERIT_PRIO)) != 0u)
             {
@@ -597,19 +597,6 @@ namespace kickos
             if (p->quantum.ns < 0 or p->quantum.ns > static_cast<int64_t>(UINT32_MAX))
             {
                 return -KOS_EINVAL;
-            }
-            if (p->authority != 0)
-            {
-                if ((p->authority & ~CAP_AUTH_ALL) != 0)
-                {
-                    // Refused, never masked off. The authority word has its own numbering, so this
-                    // catches only bits above the defined authorities, not an object right.
-                    return -KOS_EINVAL;
-                }
-                if (not cap_check_authority(sched::current(), p->authority))
-                {
-                    return -KOS_EPERM;
-                }
             }
             return 0;
         }
@@ -637,7 +624,7 @@ namespace kickos
             }
             if (rc == 0)
             {
-                rc = spawn_authority_admit(p);
+                rc = spawn_policy_admit(p);
             }
             if (rc != 0)
             {
@@ -810,13 +797,15 @@ namespace kickos
         }
 #endif
 
-        // A create's arguments, `bytes` at the caller's `from` as KOS_SYS_TASK_CREATE takes them.
+        // A create's arguments, `bytes` at the caller's `from` as KOS_SYS_TASK_CREATE takes them,
+        // and how many grants it staged.
         struct ArgBlock
         {
             uintptr_t from;
             uint16_t bytes;
             uint16_t argc;
             uint16_t decl;
+            uint16_t grants;
         };
         constexpr size_t ARGS_MAX = (KICKOS_MAX_ARGC + 1u) * sizeof(uintptr_t) + KICKOS_ARGV_MAX;
         static_assert(ARGS_MAX <= UINT16_MAX, "an ArgBlock count no longer fits its field");
@@ -871,33 +860,68 @@ namespace kickos
         }
     }
 
-    // Drops the references the first `n` grants of a spawn took.
-    static void spawn_refs_undo(Thread* spawner, int n)
+    // Gives the task `t` a create built its table, holding the `n` staged grants of `spawner`: 0,
+    // or a refusal that leaves `t` without one: -KOS_EINVAL (a grant past the table, or a table no
+    // directory row seats), -KOS_ENOMEM, -KOS_EAGAIN (a budget of `t`) or -KOS_EOVERFLOW.
+    // noinline: its frame is not above thread_create's.
+    __attribute__((noinline)) static int task_caps_give(Task* t, Thread* spawner, int n)
     {
+        Kernel& k = kernel();
+        uint32_t const width = task_budget(t, BudgetKind::CAP_SLOTS);
+        if (width < static_cast<uint32_t>(KOS_CAP_FIRST_DYNAMIC + n) or width > KCAP_WIDTH_MAX
+            or kcap_chunks_for(width) > cap_dir_length())
+        {
+            return -KOS_EINVAL;
+        }
+        for (int i = 0; i < n; i++)
+        {
+            if (k.dest_stage[i] >= width)
+            {
+                return -KOS_EINVAL;
+            }
+        }
+        // Without it a task at its ceiling passes its objects into a second task and takes its
+        // whole ceiling over again. Ahead of the attach: the table is still empty.
+        if (not task_object_admit_grants(t, spawner, k.grant_stage, n))
+        {
+            return -KOS_EAGAIN;
+        }
+        if (not task_caps_attach(t))
+        {
+            return -KOS_ENOMEM;
+        }
         for (int i = 0; i < n; i++)
         {
             CapEntry const& e = grant_source(spawner, i);
-            obj_ref_undo(static_cast<CapType>(e.type), cap_obj(e),
-                         kernel().grant_stage[i].rights_mask);
+            CapType const type = static_cast<CapType>(e.type);
+            uint8_t const rights = k.grant_stage[i].rights_mask;
+            if (obj_ref_inc(type, cap_obj(e), rights))
+            {
+                // A badge travels with the copy. Unbadged, a notification copy would raise bit 0
+                // and an endpoint copy would send as no client at all, neither a narrowing.
+                cap_install_at(&t->caps, static_cast<int>(k.dest_stage[i]), cap_obj(e), type,
+                               rights, cap_badge(e));
+                continue;
+            }
+            while (i > 0)
+            {
+                i--;
+                CapEntry const& taken = grant_source(spawner, i);
+                obj_ref_undo(static_cast<CapType>(taken.type), cap_obj(taken),
+                             k.grant_stage[i].rights_mask);
+            }
+            cap_table_detach(&t->caps);
+            return -KOS_EOVERFLOW; // an object refcount is at its ceiling
         }
-    }
-
-    // The width a spawn seats: its params', or its task's where they ask none.
-    static uint32_t spawn_cap_width(kos_thread_params const* p, Task const* tk)
-    {
-        if (p->cap_width != 0)
-        {
-            return p->cap_width;
-        }
-        return task_cap_width(tk);
+        return 0;
     }
 
     // `p` is the kernel's copy. `kname` is the thread's name in kernel memory, or null for the
-    // default; `args` the argv block the stack's top takes, with p->arg the task's shared block
-    // it names, or null. `into` is the task a create's entry thread starts, which comes back in
-    // *child out of the scheduler for its create to start; null for a thread of the caller's own
-    // task, whose handle goes to the caller's word at `out` before the thread exists, so a
-    // refused write is a refused spawn.
+    // default. `into` is the task a create's entry thread starts, which comes back in *child out
+    // of the scheduler for its create to start, and `args` the argv block that thread's stack top
+    // takes, with p->arg the task's shared block it names, and the grants its table takes. Both
+    // null for a thread of the caller's own task, whose handle goes to the caller's word at `out`
+    // before the thread exists, so a refused write is a refused spawn.
     static int spawn_locked(kos_thread_params const* p, char const* kname, ArgBlock const* args,
                             Task* into, uintptr_t out, Held lock, Thread** child)
     {
@@ -912,21 +936,14 @@ namespace kickos
         {
             return arc;
         }
-        // The whole grant list is validated before anything is claimed. A task create staged its
-        // own ahead of its other arguments.
-        int const ncaps = static_cast<int>(p->cap_count);
-        int grc = 0;
-        if (args == nullptr)
+        if (args != nullptr)
         {
-            grc = grants_in(p->caps, p->cap_dest, p->cap_count);
-        }
-        if (grc == 0)
-        {
-            grc = grants_admit(spawner, ncaps);
-        }
-        if (grc != 0)
-        {
-            return grc;
+            // The whole grant list is validated before anything is claimed.
+            int const grc = grants_admit(spawner, args->grants);
+            if (grc != 0)
+            {
+                return grc;
+            }
         }
         Kernel& k = kernel();
         // An ended task takes no member, live members or none: a restart is a new task.
@@ -950,19 +967,6 @@ namespace kickos
             return crc;
         }
 #endif
-        uint32_t const width = spawn_cap_width(p, tk);
-        if (width < static_cast<uint32_t>(KOS_CAP_FIRST_DYNAMIC + ncaps))
-        {
-            return -KOS_EINVAL;
-        }
-        if (kcap_chunks_for(width) > cap_dir_length())
-        {
-            return -KOS_EINVAL;
-        }
-        if (not task_admit(tk, BudgetKind::CAP_SLOTS, kcap_width_for(width)))
-        {
-            return -KOS_EAGAIN;
-        }
         int const i = k.threads.alloc(tk);
         if (i == SLOT_OVER_BUDGET)
         {
@@ -1115,80 +1119,29 @@ namespace kickos
             return -KOS_EINVAL;
         }
 #endif
-        // Taken before the reference loop so one unwind path serves both failures.
-        attr.cap_dir = cap_directory(i);
-        // Read again rather than held across the claim: a word live here is a word of this frame,
-        // which the trap red zone prices.
-        if (not cap_slab_attach(attr.cap_dir, spawn_cap_width(p, tk), &attr.cap_free_head,
-                                &attr.cap_width))
-        {
-            spawn_unwind(k, attr, tk, stack, stack_size, i);
-            return -KOS_ENOMEM;
-        }
-        // Bounded by the run the child actually gets, and checked before any reference is
-        // taken so the only unwind owed here is the run.
-        for (int ci = 0; ci < ncaps; ci++)
-        {
-            if (k.dest_stage[ci] >= attr.cap_width)
-            {
-                cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
-                spawn_unwind(k, attr, tk, stack, stack_size, i);
-                return -KOS_EINVAL;
-            }
-        }
-
-        // The grant list is a take against the child's task, admitted before any reference is
-        // taken. Without it a task at its ceiling passes its objects into a second task and
-        // takes its whole ceiling over again.
-        if (not task_object_admit_grants(tk, spawner, k.grant_stage, ncaps))
-        {
-            cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
-            spawn_unwind(k, attr, tk, stack, stack_size, i);
-            return -KOS_EAGAIN; // the destination task holds its ceiling of one of the pools
-        }
-
         // Every fallible step precedes thread_create, after which the unwind would also owe the
-        // task reference and the child's seated caps. The handle write is the last of them: a
-        // refusal after it would leave the caller a name for nothing.
-        for (int ci = 0; ci < ncaps; ci++)
+        // task reference. The handle write is the last of them: a refusal after it would leave the
+        // caller a name for nothing.
+        if (args != nullptr)
         {
-            CapEntry const& e = grant_source(spawner, ci);
-            if (obj_ref_inc(static_cast<CapType>(e.type), cap_obj(e),
-                            k.grant_stage[ci].rights_mask))
+            int const crc_caps = task_caps_give(tk, spawner, args->grants);
+            if (crc_caps != 0)
             {
-                continue;
+                spawn_unwind(k, attr, tk, stack, stack_size, i);
+                return crc_caps;
             }
-            spawn_refs_undo(spawner, ci);
-            cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
-            spawn_unwind(k, attr, tk, stack, stack_size, i);
-            return -KOS_EOVERFLOW; // an object refcount is at its ceiling
         }
-        if (into == nullptr and not pending)
+        else if (not pending)
         {
             kos_thread_t const named = k.threads.handle_for(i);
             if (not kaccess_to_user(user_space_of(spawner), out, &named, sizeof(named)))
             {
-                spawn_refs_undo(spawner, ncaps);
-                cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
                 spawn_unwind(k, attr, tk, stack, stack_size, i);
                 return -KOS_EFAULT;
             }
         }
         thread_create(&k.threads.slots()[i], p->entry, arg, stack, stack_size, attr);
-        // Nothing below here may fail: the validation above guarantees each install succeeds,
-        // and the reference loop already holds a reference for every cap seated here.
         Thread* const made = &k.threads.slots()[i];
-        task_run_join(tk, i);
-        cap_seat_authority(made, p->authority);
-        for (int ci = 0; ci < ncaps; ci++)
-        {
-            // A badge travels with the copy. Unbadged, the child's notification copy would raise
-            // bit 0 and its endpoint copy would send as no client at all, neither a narrowing.
-            CapEntry const& e = grant_source(spawner, ci);
-            cap_install_at(made, static_cast<int>(k.dest_stage[ci]), cap_obj(e),
-                           static_cast<CapType>(e.type), k.grant_stage[ci].rights_mask,
-                           cap_badge(e));
-        }
         *child = made;
         if (pending)
         {
@@ -1838,7 +1791,7 @@ namespace kickos
 
         // The locked pass of an instance's create, which writes the task's handle to the
         // caller's word at `uout` before its entry runs, a refused write ending the task.
-        __attribute__((noinline)) int task_create_locked(ArgBlock const& args, uintptr_t pu,
+        __attribute__((noinline)) int task_create_locked(ArgBlock& args, uintptr_t pu,
                                                          uintptr_t uout, Created* out)
         {
             IrqLock lock;
@@ -1878,6 +1831,7 @@ namespace kickos
             {
                 return rc;
             }
+            args.grants = tp.cap_count;
             int ready = -1;
             if (d.ready != 0)
             {
@@ -1907,20 +1861,17 @@ namespace kickos
             p.arg = tp.block;
             p.prio = d.priority;
             p.policy = KOS_POLICY_FIFO;
-            p.cap_count = tp.cap_count;
-            p.caps = tp.caps;
-            p.cap_dest = tp.cap_dest;
             p.windows = tp.windows;
             p.window_count = tp.window_count;
             p.stack_base = tp.stack;
             p.stack_size = tp.stack_size;
-            p.authority = d.authority;
             Task* t = nullptr;
             rc = task_build(c, tp.block, tp.size, attr, args.decl, lock, &t);
             if (rc != 0)
             {
                 return rc;
             }
+            cap_seat_authority(t, d.authority);
             rc = pins_give(c, tp, t);
             if (rc != 0)
             {
@@ -2008,7 +1959,7 @@ namespace kickos
     {
         // Past the largest declaration count, so a number too wide for the field names none.
         ArgBlock args = {args_from, static_cast<uint16_t>(args_lens),
-                         static_cast<uint16_t>(args_lens >> KOS_TASK_ARGC_SHIFT), UINT16_MAX};
+                         static_cast<uint16_t>(args_lens >> KOS_TASK_ARGC_SHIFT), UINT16_MAX, 0};
         if (decl < UINT16_MAX)
         {
             args.decl = static_cast<uint16_t>(decl);

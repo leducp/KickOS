@@ -216,6 +216,8 @@ def init_figures(tasks, shared, manifest, translating):
 # tasks; every other pool is the sum of the budgets of the kind that names it.
 POOL_ORDER = ("threads", "tasks", "domains", "endpoints", "notifies", "irq_bindings", "frame_runs", "ram_owners",
               "cap_slab")
+# The kinds of an object a task reaches through a capability.
+OBJECT_KINDS = ("endpoints", "notifications", "irq_bindings", "frame_runs")
 # The kinds whose pool is no pool of the system's TU.
 UNSIZED_POOLS = ("none",)
 # What one ceiling bounds, for a refusal that names it.
@@ -280,45 +282,37 @@ def init_width(tasks, manifest):
     return whole_chunks((manifest.cap_reserved or 0) + peak.caps(), manifest)
 
 
-def default_width(manifest):
-    """The width a declaration's threads take where no `caps` states one: a full grant list above the
-    reserved indices, in whole chunks."""
-    grants = manifest.pools.get("KICKOS_MAX_SPAWN_GRANTS", 0)
-    return whole_chunks((manifest.cap_reserved or 0) + grants, manifest)
+def default_slots(task, manifest):
+    """The slots of `task`'s capability table where no `caps` states them: the reserved indices, one for
+    each object its budgets allow and one for each capability it is passed, in whole chunks, up to the
+    widest table."""
+    objects = sum(task.budgets.get(key, 0) for key in OBJECT_KINDS)
+    slots = whole_chunks((manifest.cap_reserved or 0) + objects + passed_caps(task), manifest)
+    if manifest.cap_width_max is not None:
+        slots = min(slots, manifest.cap_width_max)
+    return slots
 
 
-def check_caps(f, task, manifest, cap_defaults):
-    """`task`'s capability-table width and its CAP_SLOTS budget, the sum of the widths of its live
-    threads: each as stated, else the composition's default, else default_width and a table of that
-    width for each thread of its THREADS budget, both in whole chunks."""
-    width, node = default_width(manifest), task.node
-    if "width" in task.caps:
-        width, node = task.caps["width"]
-    elif "width" in cap_defaults:
-        width, node = cap_defaults["width"]
-    width = whole_chunks(max(width, 1), manifest)
-    if manifest.cap_width_max is not None and width > manifest.cap_width_max:
+def check_caps(f, task, manifest, stated):
+    """The slots of `task`'s capability table, its CAP_SLOTS budget: as it states them, else as the
+    composition does (`stated`), else default_slots, in whole chunks. Its other budgets are set."""
+    slots, node = default_slots(task, manifest), task.node
+    if task.caps is not None:
+        slots, node = task.caps
+    elif stated is not None:
+        slots, node = stated
+    slots = whole_chunks(max(slots, 1), manifest)
+    if manifest.cap_width_max is not None and slots > manifest.cap_width_max:
         f.refuse(node, "supply.cap-width",
-                 "%s takes capability tables %d slots wide, past the widest one thread seats, %d"
-                 % (task.label(), width, manifest.cap_width_max))
+                 "%s takes a capability table of %d slots, past the widest one, %d"
+                 % (task.label(), slots, manifest.cap_width_max))
     caps = passed_caps(task)
-    if (manifest.cap_reserved or 0) + caps > width:
+    if (manifest.cap_reserved or 0) + caps > slots:
         f.refuse(node, "supply.cap-width",
-                 "%s takes capability tables %d slots wide, and is passed %d capabilities "
+                 "%s takes a capability table of %d slots, and is passed %d capabilities "
                  "above the %d reserved indices%s"
-                 % (task.label(), width, caps, manifest.cap_reserved or 0, watched_lines_prose(task)))
-    task.cap_width = width
-    if "slots" in task.caps:
-        slots, node = task.caps["slots"]
-        slots = whole_chunks(slots, manifest)
-        if slots < width:
-            f.refuse(node, "supply.budget",
-                     "%s states %d capability slots, and its thread at its width %d takes %d"
-                     % (task.label(), slots, width, width))
-        return slots
-    if "slots" in cap_defaults:
-        return max(whole_chunks(cap_defaults["slots"][0], manifest), width)
-    return width * max(task.budgets.get("threads", 1), 1)
+                 % (task.label(), slots, caps, manifest.cap_reserved or 0, watched_lines_prose(task)))
+    return slots
 
 
 def init_budgets(tasks, shared, manifest, translating, rounded):
@@ -366,7 +360,7 @@ def check_budget_kinds(f, stated, what, manifest):
                      "%s names budget `%s`, and the kernel build's kinds are %s" % (what, name, ", ".join(known)))
 
 
-def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_defaults, reserve, rounded, stdout,
+def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_slots, reserve, rounded, stdout,
                   dma):
     """Each task's budgets, the init's and the pools they size, every pool past its type ceiling
     refused. `rounded` is the bytes the kernel records a reservation of a want at."""
@@ -376,7 +370,7 @@ def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_d
     for stated, what in [(defaults, "the composition's `budgets`")] + [(task.stated, task.label()) for task in tasks]:
         if "cap_slots" in stated:
             f.refuse(stated["cap_slots"][1], "supply.budget-kind",
-                     "%s names budget `cap_slots`, which a task states as `caps: { slots: N }`" % what)
+                     "%s names budget `cap_slots`, which a task states as `caps: N`" % what)
     for task in tasks:
         check_budget_kinds(f, task.stated, task.label(), manifest)
         needs = task_needs(task)
@@ -384,8 +378,6 @@ def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_d
             if not kind.charged():
                 continue
             if kind.key == "cap_slots":
-                if manifest.cap_chunk is not None:
-                    task.budgets[kind.key] = check_caps(f, task, manifest, cap_defaults)
                 continue
             need = needs.get(kind.key, 0)
             if kind.key in task.stated:
@@ -400,6 +392,8 @@ def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_d
             if kind.key in defaults:
                 figure = defaults[kind.key][0]
             task.budgets[kind.key] = max(figure, need)
+        if "cap_slots" in charged_keys(manifest) and manifest.cap_chunk is not None:
+            task.budgets["cap_slots"] = check_caps(f, task, manifest, cap_slots)
     sizing.init = init_budgets(tasks, shared, manifest, translating, rounded)
     sizing.reserve = {name: figure for name, (figure, node) in reserve.items() if name in charged_keys(manifest)}
     if "cap_slots" in sizing.reserve and manifest.cap_chunk is not None:
@@ -457,14 +451,14 @@ def stating(root, pool, tasks, defaults, reserve, manifest):
     return root
 
 
-def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, region_size, defaults, cap_defaults,
+def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, region_size, defaults, cap_slots,
                  reserve, stdout, dma):
     def rounded(want):
         if translating:
             return region_size(want, chip, cluster, manifest)
         return ram_size(want, manifest)
 
-    sizing = check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_defaults, reserve, rounded,
+    sizing = check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_slots, reserve, rounded,
                            stdout, dma)
     bound = manifest.pools.get("KICKOS_MAX_SPAWN_GRANTS")
     for task in tasks:

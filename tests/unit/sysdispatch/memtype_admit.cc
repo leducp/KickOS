@@ -97,7 +97,7 @@ namespace kickos
 
             TEST_F(MemtypeAdmit, a_device_window_needs_a_creator_with_the_memory_authority)
             {
-                cap_seat_authority(main_, AUTH_TASKS);
+                testfix::seat_authority(main_, AUTH_TASKS);
                 EXPECT_EQ(spawn_device(), -KOS_EPERM);
             }
 

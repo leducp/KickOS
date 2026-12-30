@@ -480,9 +480,8 @@ namespace selftest
     // peer passes on.
     int vc_task() // caps: E(SIGNAL | TRANSFER)@0
     {
-        kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
         kos::thread::Handle t = kos::thread::create(selftest_vec_clean_entry, nullptr, "vctask",
-                                                    TAP_PRIO_PARKS, {.caps = caps, .cap_count = 1});
+                                                    TAP_PRIO_PARKS);
         if (not t.valid())
         {
             return 1;
@@ -500,9 +499,7 @@ namespace selftest
     // The victim, named for the fault it takes, beside the entry parked as its sibling.
     int vf_task(void (*victim)(void*), char const* name) // caps: E(WAIT | TRANSFER)@0
     {
-        kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_WAIT}};
-        kos::thread::Handle const vic = kos::thread::create(victim, nullptr, name, 10,
-                                                            {.caps = caps, .cap_count = 1});
+        kos::thread::Handle const vic = kos::thread::create(victim, nullptr, name, 10);
         if (not vic.valid())
         {
             return 1;

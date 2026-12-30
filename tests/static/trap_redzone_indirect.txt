@@ -187,7 +187,7 @@ site lx6 * ?chip_esp32.cc:bbpll_write@1/1 NONE reason: _regi2c_impl_write, ROM c
 # shows past domain_for's last retw.n decodes the padding and the l32r pool of
 # arch_domain_static_regions, which follows it.
 site lx6 * kickos::domain_for@indirect            NONE reason: no indirect call in the emitted body
-site lx6 * kickos::task_for@indirect              NONE reason: no indirect call in the emitted body
+site lx6 * kickos::cap_table_attach@indirect      NONE reason: no indirect call in the emitted body
 site lx6 * kickos::kmain@indirect                 NONE reason: no indirect call in the emitted body
 site lx6 * kickos::task_init@indirect             NONE reason: no indirect call in the emitted body
 site lx6 * kickos::domain_init@indirect           NONE reason: no indirect call in the emitted body

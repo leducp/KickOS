@@ -232,12 +232,13 @@ kos_mutex_t* kos_libc_file_lock(struct __sFILE* stream);
 
 // Capability creation returns status and writes out_cap (KOS_CAP_NONE on failure), but stores nothing
 // through a null or misaligned one.
-// Handles use all 32 bits and are local to a thread; delegate them through
-// kos_thread_params.caps rather than copying their values to another thread.
+// Handles use all 32 bits. A task has one table: a handle is the same in every thread of the task,
+// whichever made it, and names nothing in another task, which takes a copy through
+// kos_task_params.caps. A capability lasts until any thread closes it or the task ends.
 // Creation errors are -KOS_ENOMEM for pool exhaustion, -KOS_EMFILE for a full
 // capability table, and -KOS_EAGAIN for the task's pool budget (free one to retry).
 
-// Synchronous IPC endpoint with per-thread capability handles. Create grants
+// Synchronous IPC endpoint. Create grants
 // full rights; send requires SIGNAL and receive requires WAIT. Both block for
 // a peer and copy min(sent, capacity) bytes. Truncation is allowed.
 // Sends above KOS_EP_MSG_MAX fail with EINVAL; receive capacities are clamped.
@@ -247,7 +248,7 @@ int kos_endpoint_create(kos_cap_t* out_cap); // -> 0, or -KOS_ENOMEM/-KOS_EMFILE
 // each. The copy holds the source's KOS_CAP_SIGNAL and KOS_CAP_TRANSFER and nothing else.
 // `source_cap` must hold KOS_CAP_SIGNAL and KOS_CAP_HANDOUT (-KOS_EACCES otherwise), which no
 // badged copy holds, so a badged holder cannot mint itself another client's badge. Also -KOS_EINVAL
-// (badge KOS_BADGE_NONE, or out_cap null or misaligned), -KOS_EBADF, -KOS_EMFILE (the caller's cap
+// (badge KOS_BADGE_NONE, or out_cap null or misaligned), -KOS_EBADF, -KOS_EMFILE (the task's cap
 // table) or -KOS_EOVERFLOW.
 int kos_endpoint_badge(kos_cap_t source_cap, uint32_t badge, kos_cap_t* out_cap);
 #if defined(KICKOS_AMP_NODE) && KICKOS_AMP_NODE
@@ -338,7 +339,8 @@ int kos_reply(kos_reply_t reply_to, void const* buf, size_t len);
 // accepted IRQ without a message, or -KOS_E*: -KOS_EAGAIN under KOS_POLL with nothing to receive,
 // -KOS_ETIMEDOUT for any other deadline that passed with none, -KOS_ECANCELED, EINVAL (`opts`
 // misaligned, an undefined flag or `rsv0` not 0), EFAULT (`opts` or `buf` out of reach, or a copy
-// refused), EBADF/EACCES (bad endpoint cap / no WAIT), EPERM (`opts->notify` accepts a line claimed on
+// refused), EBADF/EACCES (bad endpoint cap / no WAIT; EBADF also ends the wait once the last capability
+// to receive there goes), EPERM (`opts->notify` accepts a line claimed on
 // a core the caller is not pinned to) or, on an AMP node, EPIPE (a far call whose slot a
 // resynchronisation took back while it was being received). A reply's EFAULT aborts
 // receiving; its ESRCH does not, that call having ended already, and is not reported.
@@ -360,25 +362,25 @@ int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens,
 // A driver that holds too many drains answers one more -KOS_EAGAIN at once: this asks again until `until`.
 int32_t kos_console_flush(kos_monotonic_t until);
 
-// Drop THIS thread's capability. Type-agnostic and refcounted: the underlying object is
-// destroyed only at the LAST close across all holders, and a close touches no waiters.
+// Drop a capability of the caller's task, for every thread of it. Type-agnostic and refcounted:
+// the underlying object is destroyed only at the LAST close across all holders. The close of the
+// last capability to receive on an endpoint ends each wait to receive there with -KOS_EBADF, and
+// one that leaves nothing to serve it refuses its senders -KOS_ECONNREFUSED. Any other wait goes on,
+// save one the kernel starts again from the handle, which then answers -KOS_EBADF: a send to
+// another node waiting for room, and a receive woken to take its message itself.
 // Returns 0, -KOS_EBADF (bad/stale cap), or -KOS_EPERM (a reserved index below
 // KOS_CAP_FIRST_DYNAMIC, the kernel's seat).
 int kos_handle_close(kos_cap_t cap);
 
-// Start a thread. A thread handle spends the whole 32-bit word (abi.h, kos_thread_t) and
-// cannot share a return value with an errno: this returns 0 and writes the child's handle
-// to `*out_thread`, or a negative -KOS_E* (EINVAL/EFAULT malformed params or out-pointer,
-// EPERM authority, ownership or a priority ceiling, EACCES a grant whose source cap lacks
-// TRANSFER or a right it asks to pass on, EBADF a grant naming no live cap, EBUSY an MMIO window
-// a live thread holds, ENOMEM thread pool / stack arena / domain pool, EAGAIN the task at its
-// THREADS or PAGES budget or a destination task at one of its object budgets, EOVERFLOW a
-// delegated object's refcount at its ceiling, ENOTSUP a RAM range, data grant, stack or memory
-// window whose memory type this chip cannot honour).
-// Across arguments the first refusal answers, in the order: priority, the stack, the data grant,
-// the windows, the authority word, the capabilities. A RAM range, be it data grant, stack or memory
-// window, answers ENOTSUP for its memory type, then EINVAL where no one region descriptor names it,
-// then EPERM, then EBUSY.
+// Start a thread in the caller's task, whose capabilities and authority it shares. A thread handle
+// spends the whole 32-bit word (abi.h, kos_thread_t) and cannot share a return value with an
+// errno: this returns 0 and writes the child's handle to `*out_thread`, or a negative -KOS_E* (EINVAL/EFAULT malformed params or out-pointer,
+// EPERM authority, ownership or a priority ceiling, EBUSY an MMIO window a live thread holds or a
+// task that has ended, ENOMEM thread pool / stack arena, EAGAIN the task at its THREADS or PAGES
+// budget, ENOTSUP a RAM range, stack or memory window whose memory type this chip cannot honour).
+// Across arguments the first refusal answers, in the order: priority, the stack, the windows. A RAM
+// range, be it stack or memory window, answers ENOTSUP for its memory type, then EINVAL where no
+// one region descriptor names it, then EPERM, then EBUSY.
 // `*out_thread` is ALWAYS written, KOS_THREAD_NONE on every failure, and the out-pointer is
 // validated BEFORE the child is created.
 int kos_thread_create(struct kos_thread_params const* params, kos_thread_t* out_thread);
@@ -483,8 +485,8 @@ int kos_console_publish(kos_cap_t ep);
 int kos_instance_find(char const* program, char const* instance);
 
 // Create an instance of `program` and start its entry thread at the declared priority, with the
-// declaration's ceiling, cores and authority; params->caps and params->windows go to the entry
-// thread as a spawn's do. `program` is spelled as the composition spells it: the program a task
+// declaration's ceiling, cores and authority; params->caps go to the task's table, for each of its
+// threads, and params->windows to the entry thread as a spawn's do. `program` is spelled as the composition spells it: the program a task
 // runs, "main" for the executable's own. params->instance names the declared
 // task to start; NULL tries each task of the program in table order and starts the first the kernel
 // takes, so two creators at once may each get a later one than the first free. Only an instance that
@@ -521,6 +523,9 @@ int kos_instance_find(char const* program, char const* instance);
 // KOS_AUTH_TASKS, the declaration's own rights, an instance in the way, a console not handed over,
 // the capabilities, the ready endpoint, the block, the pins, then as kos_thread_create.
 //   -KOS_EFAULT  a pointer in the params that the kernel reads: caps, cap_dest, windows or pins.
+//   -KOS_EBADF   a grant naming no live capability.
+//   -KOS_EACCES  a grant whose source lacks KOS_CAP_TRANSFER or a right it asks to pass on.
+//   -KOS_EOVERFLOW  a delegated object's reference count at its ceiling.
 //   -KOS_ENOENT  no such program, or no declared instance of that name.
 //   -KOS_EPERM   no KOS_AUTH_TASKS, an `init` instance and a caller other than the init, a declared
 //                authority bit, ceiling or core the caller does not hold, a declared device without
@@ -564,7 +569,7 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //   -KOS_EPERM      IRQ: the notification carries a line claimed on another core.
 //   -KOS_EAGAIN     IRQ: a holding task's notification budget.
 //   -KOS_EOVERFLOW  the notification's reference count.
-//   -KOS_EMFILE     INSTANCE: the caller's capability table.
+//   -KOS_EMFILE     INSTANCE: the task's capability table.
 //   KOS_WATCH_TASK: `source` is a task YOU created. KOS_TASK_ENDED is raised at its end,
 //     DEAD once every member's teardown is done, and READY the first time a member waits to
 //     receive on the ready endpoint its declaration names. An event reported before the arming is
@@ -584,13 +589,13 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     ONCE, when nothing of a past incarnation is in the way of a create any more: no member
 //     running or sweeping, no task it created still ending, no IRQ binding or declared line still retiring, no create of it under
 //     way. Armed on a live instance it waits out that incarnation. The watch, a capability of
-//     the calling thread's own table holding a reference on the notification, lands in
-//     *out_watch; kos_handle_close disarms it, and closes it once raised. That thread's death
-//     sweeps it unraised, not its task's: arm it on the thread that waits for it. A thread holds one
+//     the calling task holding a reference on the notification, lands in
+//     *out_watch; kos_handle_close disarms it, and closes it once raised. The task's end
+//     sweeps it unraised. A task holds one
 //     watch per instance: arming again replaces it, raised or not, with the new notification and
 //     bit under a new handle, and the earlier handle then answers -KOS_EBADF; a refused re-arm
 //     leaves the earlier watch as it was but still writes KOS_CAP_NONE to *out_watch: re-arm into a
-//     temporary to keep the earlier handle. Each other thread's watch is its own. After
+//     temporary to keep the earlier handle. Each other task's watch is its own. After
 //     -KOS_EALREADY the next create reads the state, and a -KOS_EAGAIN it answers then is a
 //     budget's. A create that follows the event may still answer -KOS_EBUSY where another starter
 //     took the instance first.
@@ -625,9 +630,9 @@ int kos_window_get(uint32_t index, struct kos_window* out);
 
 // --- Lookups ------------------------------------------------------------------------------
 // What the init gave a task, found by name among the grants of the caller's declaration (kos_self):
-// the path, or the name its program renamed it to. Capabilities and windows are per thread, so a lookup answers for the
-// task's entry thread, the one the init spawned: a thread the task creates holds only what its
-// own spawn delegates, which the entry passes it. An absent grant, a grant of another kind, a
+// the path, or the name its program renamed it to. Capabilities are the task's, so a lookup of one answers in every
+// thread. Windows are per thread, so a lookup of one answers for the task's entry thread, the one the init spawned: a
+// thread the task creates holds only the windows its own spawn lists. An absent grant, a grant of another kind, a
 // caller outside a declared task, or a window this thread does not hold with the grant's kind, size and flags
 // answers an invalid handle: KOS_CAP_NONE, a window of null address and size 0 at KOS_TABLE_NONE,
 // a line of KOS_CAP_NONE at KOS_TABLE_NONE.
@@ -770,7 +775,7 @@ int kos_terminal_outcome(enum kos_shutdown_outcome outcome);
 void kos_panic(char const* msg) __attribute__((noreturn));
 
 // Tier-1 IRQ-as-event. The line IS a capability: claiming it needs KOS_AUTH_IRQ, and the
-// resulting cap is delegable to an unprivileged driver at spawn. The first-level ISR masks
+// resulting cap is delegable to the task of an unprivileged driver. The first-level ISR masks
 // the line and posts the bound notification; the holder waits in thread context and unmasks
 // once serviced. Possession of the cap, not an authority bit, authorises wait/ack/notify.
 // `flags` is a kos_irq_claim_flags set; the trigger type is fixed for the line's life.
@@ -785,7 +790,7 @@ void kos_panic(char const* msg) __attribute__((noreturn));
 // KOS_AUTH_IRQ, or a line the kernel takes on a vector of its own, which no holder ever frees),
 // EINVAL (the line or the flags), EBUSY (the line is owned), EAGAIN (the line is still retiring from
 // its last holder, or this TASK is at its ceiling of bindings with the pool still having slots),
-// ENOMEM (binding pool) or EMFILE (the caller's cap table); the cap lands in *out_cap.
+// ENOMEM (binding pool) or EMFILE (the task's cap table); the cap lands in *out_cap.
 int kos_irq_claim(int line, unsigned int flags, kos_cap_t* out_cap);
 // Rearm early after servicing the device, allowing IRQs during later work.
 // Optional: kos_notify_wait rearms on entry. Repeated acks have no effect.
@@ -821,7 +826,7 @@ int kos_notify_create(kos_cap_t* out_cap);
 // badge is set AT THE COPY: an unbadged capability is the unconfined one and a badged copy
 // reaches its own bit only, which is why `source_cap` must itself be UNBADGED
 // (-KOS_EACCES otherwise). Also -KOS_EBADF, -KOS_EINVAL (bit out of range, or out_cap null or
-// misaligned), -KOS_EMFILE (the caller's cap table) or -KOS_EOVERFLOW.
+// misaligned), -KOS_EMFILE (the task's cap table) or -KOS_EOVERFLOW.
 int kos_notify_badge(kos_cap_t source_cap, uint32_t bit, kos_cap_t* out_cap);
 // Raise this capability's badge bit. Needs KOS_CAP_SIGNAL; touches no controller, so the
 // waiter must be idempotent about finding no work. -KOS_EALREADY where the bit was already
@@ -832,10 +837,10 @@ int kos_notify(kos_cap_t notify_cap);
 // reference of its own, so closing the last capability does not free the object under it. Also
 // -KOS_EBADF, -KOS_EACCES (no KOS_CAP_WAIT) or -KOS_EOVERFLOW (the object's reference count).
 int kos_notify_bind(kos_cap_t notify_cap);
-// Give the binding up. Unconsumed bits are LEFT pending for the next server, which is how a
-// driver hands its device over. -KOS_EBADF, -KOS_EACCES (no KOS_CAP_WAIT), or -KOS_EPERM where the
-// caller is not the bound thread.
-int kos_notify_unbind(kos_cap_t notify_cap);
+// Give up the calling thread's binding, also where another thread closed the capability it was
+// made through. Unconsumed bits are LEFT pending for the next server, which is how a driver hands
+// its device over. 0, or -KOS_EPERM where the caller is bound to nothing.
+int kos_notify_unbind(void);
 // Wait on the notification the caller is bound to (kos_notify_bind), the bind being the authority
 // to receive, for any bit of `mask`, consuming them and returning them in *out_bits where it is
 // not NULL. Every attached line whose badge is in `mask` is rearmed on entry, so a driver that
@@ -903,11 +908,11 @@ int kos_dma_get(uint32_t window, size_t size, struct kos_dma_block* out);
 // -KOS_ENOTSUP without a backend.
 int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value);
 
-// Irreversibly intersect with mask: the caller's authority word where cap is the
-// KOS_CAP_AUTHORITY pseudo-handle, the rights of the capability cap names otherwise. Zero
-// drops everything; absent bits cannot be added. Only a spawning parent can set initial
-// authority. Dropping KOS_CAP_WAIT from an endpoint cap stops the caller being a receiver,
-// which is how a creator keeps KOS_CAP_HANDOUT alone.
+// Irreversibly intersect with mask: the authority word of the caller's task where cap is the
+// KOS_CAP_AUTHORITY pseudo-handle, the rights of the capability cap names otherwise, for every
+// thread of the task. Zero drops everything; absent bits cannot be added. Only the create of a
+// task sets its authority. Dropping KOS_CAP_WAIT from an endpoint cap stops the task being a
+// receiver, as its close would, which is how a creator keeps KOS_CAP_HANDOUT alone.
 // Returns 0, -KOS_EBADF if no authority remains or cap names nothing, or -KOS_EPERM for a
 // reserved index below KOS_CAP_FIRST_DYNAMIC, the kernel's seat.
 int kos_cap_narrow(kos_cap_t cap, uint32_t mask);
@@ -1001,7 +1006,7 @@ int kos_mem_self_grant(void* base, size_t size, uint32_t flags);
 // whole life, wherever it is mapped and whoever holds it. 0, or in this order -KOS_E*: EINVAL (a
 // null or misaligned out_frame), EPERM (no KOS_AUTH_MEMORY), EINVAL (a caller with no address
 // space, bytes 0, or more pages than a run can name), EAGAIN (the task's FRAME_RUNS or PAGES
-// budget), ENOMEM (the run pool), EMFILE (the caller's cap table), ENOMEM (no free run that long in
+// budget), ENOMEM (the run pool), EMFILE (the task's cap table), ENOMEM (no free run that long in
 // the pool, or one the kernel could not clear).
 int kos_frame_create(size_t bytes, kos_cap_t* out_frame);
 // A capability naming the calling task's address space, carrying KOS_CAP_TRANSFER, for
@@ -1016,9 +1021,9 @@ int kos_aspace_self(kos_cap_t* out_space);
 // va, an address off a page boundary, an undefined flag), EFAULT (va), EBADF (a capability that
 // does not resolve, a stale space capability, an unfilled run), ENOMEM (the space cannot take the
 // range there, the run's own address included), EBUSY (another mapping of the run carries
-// another memory type, or a map of it there with another type is unfinished), ENOTSUP (a memory
-// type this chip cannot honour over the run's frames), EAGAIN (the page tables the map needs pass
-// the PAGES budget of the space's task). *va is written only on 0.
+// another memory type, or a map of it there with another type, or an unmap of it there, is
+// unfinished), ENOTSUP (a memory type this chip cannot honour over the run's frames), EAGAIN (the
+// page tables the map needs pass the PAGES budget of the space's task). *va is written only on 0.
 // The run is mapped a bounded number of pages at a time with interrupts open between, every
 // table it can need taken before the first, a bounded number at a time too, so only that taking
 // is refused, before anything is mapped. A map whose address cannot be written to *va is taken
@@ -1030,10 +1035,11 @@ int kos_aspace_self(kos_cap_t* out_space);
 int kos_frame_map(kos_cap_t frame, kos_cap_t space, uintptr_t* va, uint32_t flags);
 // Unmap a range mapped with kos_frame_map, a bounded number of pages at a time from its top with
 // interrupts open between. A receive using that range fails with -KOS_EFAULT, as does its sender.
-// An unmapper killed part way leaves the mapping shorter, still at `va`, for a later unmap.
-// 0, or -KOS_E*: EBADF (an invalid cap), EINVAL (a space that does not translate), EPERM (a range
-// not mapped through kos_frame_map), EBUSY while its map is unfinished, or ENOMEM when the backend
-// refuses the unmap.
+// An unmap that has started finishes, whatever another thread closes and also where its caller is
+// killed.
+// 0, or -KOS_E*: EPERM (no KOS_AUTH_MEMORY), EBADF (an invalid cap), EINVAL (a space that does not
+// translate), EPERM (a range not mapped through kos_frame_map), or EBUSY while a map or another
+// unmap of it is unfinished.
 int kos_frame_unmap(kos_cap_t frame, kos_cap_t space, uintptr_t va);
 // One count, read when the call runs, into *out. Needs KOS_AUTH_MEMORY. KOS_MEM_TABLES_HELD counts,
 // machine-wide like KOS_MEM_FRAMES_FREE and in the same frames, every pool frame the kernel holds

@@ -122,7 +122,7 @@ struct kos_table_task
     uint16_t pin_count;
     uint8_t priority;
     uint8_t ceiling; // the highest priority the task's threads may take, at least `priority`
-    uint8_t cap_width; // its declaration's capability-table width
+    uint8_t cap_slots; // the slots of its capability table
     uint8_t restart_max;
 };
 
@@ -249,8 +249,8 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_task, pin_count) == 50,
                   "task.pin_count (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, priority) == 52, "task.priority (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, ceiling) == 53, "task.ceiling (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, cap_width) == 54,
-                  "task.cap_width (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, cap_slots) == 54,
+                  "task.cap_slots (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, restart_max) == 55,
                   "task.restart_max (table layout)");
 

@@ -475,15 +475,11 @@ namespace selftest
     }
 #if KICKOS_SELFTEST_PEER
     // The worker on a stack the kernel placed, which the peer's entry's argv block is not: a
-    // thread of the peer's task, holding the task authority its control creates need.
+    // thread of the peer's task.
     int pool_stack_task(char const* body) // caps: E(SIGNAL | TRANSFER)@0
     {
-        kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
         auto const w = kos::thread::create(pool_stack_worker,
-                                           reinterpret_cast<void*>(peer_word(body)), "pstk", 10,
-                                           {.caps = caps, .cap_count = 1,
-                                            .authority = KOS_AUTH_MEMORY | KOS_AUTH_TASKS
-                                                         | KOS_AUTH_IRQ});
+                                           reinterpret_cast<void*>(peer_word(body)), "pstk", 10);
         if (not w.valid())
         {
             return 1;
@@ -1001,7 +997,7 @@ namespace selftest
     kos_sem_t g_sframe_gate = KOS_SEM_INIT(0);
     void sframe_worker(void*) // caps: E(SIGNAL)@0
     {
-        reached(child_cap(0));
+        reached(handed(0));
         kos_sem_wait(&g_sframe_gate, KOS_NEVER); // held alive while main reads the pool
     }
     void t_stack_is_frames()
@@ -1012,15 +1008,14 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.cap(&ep) and hold.thread(&w));
         TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_sem_init(&g_sframe_gate, 0) == 0);
-        kos_cap_grant caps[] = {{ep, KOS_CAP_SIGNAL}};
         uint32_t before = 0;
         uint32_t live = 0;
         // The first cycle warms up: intermediate tables are retained after the first mapping.
         for (int i = 0; i < 2; i++)
         {
             before = mem_count(KOS_MEM_FRAMES_FREE);
-            w = kos::thread::create(sframe_worker, nullptr, "sfram", 10,
-                                    {.caps = caps, .cap_count = 1});
+            hand(ep);
+            w = kos::thread::create(sframe_worker, nullptr, "sfram", 10);
             TAP_CHECK(w.valid());
             TAP_CHECK(heard_reached(ep));
             live = mem_count(KOS_MEM_FRAMES_FREE);
@@ -1117,7 +1112,7 @@ namespace selftest
         uint32_t const mine = static_cast<uint32_t>(out[PW_SEED]);
         out[PW_ADDR] = reinterpret_cast<uintptr_t>(&g_pw_word);
         g_pw_word = mine;
-        reached(child_cap(0));
+        reached(handed(0));
         // both members have written by now
         kos_sem_wait(block_sem(arg, PW_RAM.size[0]), KOS_NEVER);
         out[PW_READBACK] = g_pw_word;
@@ -1632,7 +1627,7 @@ namespace selftest
                 (void)kos_thread_join(held[i], nullptr, after_us(STALL_TOLERANT_US));
             }
         }
-        (void)kos_send(child_cap(0), rep, sizeof(rep), KOS_NEVER);
+        (void)kos_send(handed(0), rep, sizeof(rep), KOS_NEVER);
     }
     bool lr_cycle(kos_cap_t ep, uint64_t* rep)
     {
@@ -1761,7 +1756,7 @@ namespace selftest
     void hostile_victim(void* arg) // caps: E(SIGNAL)@0
     {
         *static_cast<volatile int32_t*>(arg) = kos_shutdown(0, KOS_SHUTDOWN_HALT);
-        reached(child_cap(0));
+        reached(handed(0));
         kos_exit(0);
     }
 #if KICKOS_SELFTEST_PEER
@@ -1773,12 +1768,10 @@ namespace selftest
         uintptr_t const raw = peer_word(block);
         uintptr_t const vbase = (raw + (HOSTILE_STACK - 1u)) & ~uintptr_t{HOSTILE_STACK - 1u};
         auto* const verdict = reinterpret_cast<int32_t*>(raw + 2u * HOSTILE_STACK);
-        kos_cap_grant const caps[1] = {{child_cap(0), KOS_CAP_SIGNAL}};
         auto const victim = kos::thread::create(hostile_victim, verdict, "hvic", TAP_PRIO_AFTER,
                                                 {.stack = reinterpret_cast<void*>(vbase),
                                                  .stack_size = HOSTILE_STACK,
-                                                 .core_mask = TAP_PIN_CORE, .caps = caps,
-                                                 .cap_count = 1});
+                                                 .core_mask = TAP_PIN_CORE});
         if (not victim.valid())
         {
             return 1;
@@ -2203,7 +2196,7 @@ namespace selftest
 #endif
         (void)pw_inb(PW_CMOS + 1u);
         seen.rounds++;
-        (void)kos_send(child_cap(0), &seen, sizeof(seen), KOS_NEVER);
+        (void)kos_send(handed(0), &seen, sizeof(seen), KOS_NEVER);
         kos_exit(0);
     }
     void pw_other_com(void* arg) // caps: E(SIGNAL)@0
@@ -2221,10 +2214,10 @@ namespace selftest
                 kos_sem_post(theirs);
             }
         }
-        (void)kos_send(child_cap(0), &rounds, sizeof(rounds), KOS_NEVER);
+        (void)kos_send(handed(0), &rounds, sizeof(rounds), KOS_NEVER);
         (void)pw_inb(PW_CMOS + 1u);
         // unreachable: that port is not its own
-        (void)kos_send(child_cap(0), &rounds, sizeof(rounds), KOS_NEVER);
+        (void)kos_send(handed(0), &rounds, sizeof(rounds), KOS_NEVER);
         kos_exit(0);
     }
     // Posted by the entry once main has taken its report, so a holder that faults at once
@@ -2236,7 +2229,7 @@ namespace selftest
         pw_outb(PW_CMOS, 0x0au);
         char const x = 1;
         // unreachable: the chip keeps the index closed
-        (void)kos_send(child_cap(0), &x, 1, KOS_NEVER);
+        (void)kos_send(handed(0), &x, 1, KOS_NEVER);
         kos_exit(0);
     }
 #if KICKOS_SELFTEST_PEER
@@ -2253,10 +2246,8 @@ namespace selftest
         {
             x.base = 0;
         }
-        kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
         auto const h = kos::thread::create(entry, reinterpret_cast<void*>(x.base), name, 10,
-                                           {.core_mask = 1u, .windows = &ports, .window_count = 1,
-                                            .caps = caps, .cap_count = 1});
+                                           {.core_mask = 1u, .windows = &ports, .window_count = 1});
         if (not h.valid())
         {
             return 1;
@@ -2401,16 +2392,16 @@ namespace selftest
         }
         kos_window other = {};
         seen.other = kos_window_get(1, &other);
-        (void)kos_send(child_cap(0), &seen, sizeof(seen), KOS_NEVER);
-        wa_gate(child_cap(1));
+        (void)kos_send(handed(0), &seen, sizeof(seen), KOS_NEVER);
+        wa_gate(handed(1));
         kos_exit(0);
     }
-    void wa_sibling(void*) // caps: go@0, E(SIGNAL)@1
+    void wa_sibling(void*) // caps: E(SIGNAL)@0, go@2
     {
-        wa_gate(child_cap(0));
+        wa_gate(handed(2));
         (void)*reinterpret_cast<volatile uint32_t*>(g_wa_addr);
         // unreachable: the holder's exit took the mapping with it
-        (void)kos_send(child_cap(1), "x", 1, KOS_NEVER);
+        (void)kos_send(handed(0), "x", 1, KOS_NEVER);
         kos_exit(0);
     }
 #if KICKOS_SELFTEST_PEER
@@ -2419,13 +2410,9 @@ namespace selftest
     int wa_task() // caps: E(SIGNAL | TRANSFER)@0, hold(WAIT | TRANSFER)@1, go(WAIT | TRANSFER)@2
     {
         kos_window const dev = {WA_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
-        kos_cap_grant const hcaps[] = {{child_cap(0), KOS_CAP_SIGNAL}, {child_cap(1), KOS_CAP_WAIT}};
         auto const holder = kos::thread::create(wa_holder, nullptr, "wah", 10,
-                                                {.windows = &dev, .window_count = 1, .caps = hcaps,
-                                                 .cap_count = 2});
-        kos_cap_grant const scaps[] = {{child_cap(2), KOS_CAP_WAIT}, {child_cap(0), KOS_CAP_SIGNAL}};
-        auto const sibling = kos::thread::create(wa_sibling, nullptr, "was", 10,
-                                                 {.caps = scaps, .cap_count = 2});
+                                                {.windows = &dev, .window_count = 1});
+        auto const sibling = kos::thread::create(wa_sibling, nullptr, "was", 10);
         if (not holder.valid() or not sibling.valid())
         {
             return 1;
@@ -2442,33 +2429,31 @@ namespace selftest
     }
 #endif
 #if defined(KICKOS_SELFTEST_BUS_MASTER_DEV)
-    struct WaBusMaster
-    {
-        int32_t spare;
-        int32_t bus_master;
-        int32_t slain[2];
-    };
-    // [0] holds a peer's authority and AUTH_SYSTEM; [1] a peer's and AUTH_BUS_MASTER.
-    WaBusMaster g_wa_bm[2] = {{-99, -99, {-99, -99}}, {-99, -99, {-99, -99}}};
     kos_window const g_wa_bm_dev = {KICKOS_SELFTEST_BUS_MASTER_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
-    void wa_bus_master_spawner(void* arg)
+#if KICKOS_SELFTEST_PEER
+    // Creates a task over the spare device, then over a bus master's: 0, or what answered wrong. It
+    // holds KOS_AUTH_MEMORY and no KOS_AUTH_BUS_MASTER.
+    int wa_bus_master_task()
     {
-        WaBusMaster* const out = static_cast<WaBusMaster*>(arg);
         kos_task_t t = KOS_TASK_NONE;
         kos_window const spare = {WA_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
-        out->spare = PeerRun("nop").windows(&spare, 1).start(&t);
-        out->slain[0] = 0;
-        if (out->spare == 0)
+        int const rc = PeerRun("nop").windows(&spare, 1).start(&t);
+        if (rc != 0)
         {
-            out->slain[0] = slay_dead(t, after_us(STALL_TOLERANT_US));
+            return rc;
         }
-        out->bus_master = PeerRun("nop").windows(&g_wa_bm_dev, 1).start(&t);
-        out->slain[1] = 0;
-        if (out->bus_master == 0)
+        if (slay_dead(t, after_us(STALL_TOLERANT_US)) != 0)
         {
-            out->slain[1] = slay_dead(t, after_us(STALL_TOLERANT_US));
+            return 1;
         }
+        int const refused = PeerRun("nop").windows(&g_wa_bm_dev, 1).start(&t);
+        if (refused != -KOS_EPERM)
+        {
+            return 2;
+        }
+        return 0;
     }
+#endif
 #endif
     // Receives the report of a holder of the device.
     void wa_report(kos_cap_t ep, WaSeen* seen)
@@ -2488,13 +2473,12 @@ namespace selftest
         kos_task_t other = KOS_TASK_NONE;
 #if defined(KICKOS_SELFTEST_BUS_MASTER_DEV)
         kos_task_t bt = KOS_TASK_NONE;
-        kos::thread::Handle spawner;
 #endif
         ArmHold hold;
         TAP_HOLD(hold.cap(&ep) and hold.cap(&park) and hold.cap(&go) and hold.task(&t)
                   and hold.task(&other));
 #if defined(KICKOS_SELFTEST_BUS_MASTER_DEV)
-        TAP_HOLD(hold.task(&bt) and hold.thread(&spawner));
+        TAP_HOLD(hold.task(&bt));
 #endif
         TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_notify_create(&park) == 0
                   and kos_notify_create(&go) == 0);
@@ -2533,31 +2517,15 @@ namespace selftest
         TAP_CHECK(again.rc == 0 and again.value != 0);
         TAP_CHECK(task_end(&other) == 0);
 #if defined(KICKOS_SELFTEST_BUS_MASTER_DEV)
-        // A bus master's window takes AUTH_BUS_MASTER of its spawner; AUTH_SYSTEM is not it.
+        // A bus master's window takes AUTH_BUS_MASTER of its creator, which main holds.
         TAP_CHECK(PeerRun("nop").windows(&g_wa_bm_dev, 1).start(&bt) == 0);
         TAP_CHECK(peer_dead_status(bt) == 0);
         TAP_CHECK(task_end(&bt) == 0);
-        uint32_t const peer = KOS_AUTH_MEMORY | KOS_AUTH_TASKS | KOS_AUTH_IRQ;
-        uint32_t const bauth[2] = {peer | KOS_AUTH_SYSTEM, peer | KOS_AUTH_BUS_MASTER};
-        for (int i = 0; i < 2; i++)
-        {
-            g_wa_bm[i] = {-99, -99, {-99, -99}};
-            spawner = kos::thread::create(wa_bus_master_spawner, &g_wa_bm[i], "wbp", 10,
-                                          {.authority = bauth[i]});
-            TAP_CHECK(spawner.valid());
-            TAP_CHECK(thread_end(&spawner) == 0);
-        }
-        tap::diag("bus master window: memory and system %ld, bus_master %ld; spare %ld, %ld",
-                  static_cast<long>(g_wa_bm[0].bus_master),
-                  static_cast<long>(g_wa_bm[1].bus_master),
-                  static_cast<long>(g_wa_bm[0].spare), static_cast<long>(g_wa_bm[1].spare));
-        for (int i = 0; i < 2; i++)
-        {
-            TAP_CHECK(g_wa_bm[i].slain[0] == 0 and g_wa_bm[i].slain[1] == 0);
-        }
-        TAP_CHECK(g_wa_bm[0].spare == 0 and g_wa_bm[1].spare == 0);
-        TAP_CHECK(g_wa_bm[0].bus_master == -KOS_EPERM);
-        TAP_CHECK(g_wa_bm[1].bus_master == 0);
+        TAP_CHECK(PeerRun("wbm").start(&bt) == 0);
+        int const refused = peer_dead_status(bt);
+        tap::diag("a bus master's window without the bit: %d", refused);
+        TAP_CHECK(refused == 0);
+        TAP_CHECK(task_end(&bt) == 0);
 #endif
     }
 #endif
@@ -2589,7 +2557,6 @@ namespace selftest
     constexpr size_t UA_LEN = 16;
     constexpr uint32_t UA_BLK = UA_RAM.size[0];
     constexpr int UA_ROUNDS = 3;
-    constexpr int CH_UA_EP = KOS_SPAWN_DELEGATED_CAP0;
     constexpr uint32_t UA_RUN_PAGES = 4;
     constexpr uint32_t UA_WIDE_PAGES = 32;
     constexpr uint32_t UA_FILL = 0xCAC4ED00u;
@@ -2600,18 +2567,11 @@ namespace selftest
         for (int r = 0; r < UA_ROUNDS; r++)
         {
             struct kos_reply_recv_opts o;
-            kos_reply_recv_opts_init(&o, CH_UA_EP, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
+            kos_reply_recv_opts_init(&o, handed(0), KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
             g_ua_got[r] = kos_reply_recv(KOS_REPLY_NONE, g_ua_dst[r],
                                          kos_call_lens_pack(0, UA_LEN), &o);
         }
     }
-    void* g_ua_unauth_blk = nullptr;
-    int32_t g_ua_unauth = 0;
-    void ua_unauthorised(void*)
-    {
-        g_ua_unauth = st_self_grant(g_ua_unauth_blk, UA_BLK, KOS_MEM_NOCACHE);
-    }
-
     uint32_t ua_mismatches(uintptr_t p, size_t bytes, uint32_t base)
     {
         volatile uint32_t const* const w = reinterpret_cast<volatile uint32_t const*>(p);
@@ -2725,10 +2685,9 @@ namespace selftest
         void* const wide = st_ram<UA_RAM, 2>();
         TAP_CHECK(unc != nullptr and cac != nullptr and wide != nullptr);
         kos_cap_t ep = KOS_CAP_NONE;
-        kos::thread::Handle unauth;
         kos::thread::Handle receiver;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.thread(&unauth) and hold.thread(&receiver));
+        TAP_HOLD(hold.cap(&ep) and hold.thread(&receiver));
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
         TAP_CHECK(st_self_grant(cac, UA_BLK, 0) == 0);
         int const unc_rc = st_self_grant(unc, UA_BLK, KOS_MEM_NOCACHE);
@@ -2747,13 +2706,6 @@ namespace selftest
                   static_cast<unsigned>(wide_cleared),
                   static_cast<unsigned long>(UA_WIDE_PAGES));
         TAP_CHECK(wide_cleared == 0);
-        // Refused, or mapped so already: the call answers before it maps anything.
-        g_ua_unauth_blk = cac;
-        g_ua_unauth = 99;
-        unauth = kos::thread::create(ua_unauthorised, nullptr, "uanA", 10);
-        TAP_CHECK(unauth.valid());
-        TAP_CHECK(thread_end(&unauth) == 0);
-        TAP_CHECK(g_ua_unauth == -KOS_EPERM);
         TAP_CHECK(st_self_grant(unc, UA_BLK, KOS_MEM_NOCACHE) == 0);
         for (size_t i = 0; i < UA_LEN; i++)
         {
@@ -2769,9 +2721,9 @@ namespace selftest
         {
             g_ua_got[r] = 99;
         }
-        kos_cap_grant const caps[] = {{ep, KOS_CAP_WAIT}};
+        hand(ep);
         receiver = kos::thread::create(ua_receiver, nullptr, "uarcv", TAP_PRIO_PARKS,
-                                       {.core_mask = TAP_PIN_CORE, .caps = caps, .cap_count = 1});
+                                       {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(receiver.valid());
         // Each send meets the receiver's next receive, which follows its record of the last.
         int32_t sent[UA_ROUNDS];
@@ -2870,9 +2822,6 @@ namespace selftest
     // parked receiver; a boundary rejection would leave the sender to time out.
     constexpr size_t RU_LEN = 32;
     constexpr uint32_t RU_SEND_US = 200000;
-    constexpr int CH_RU_EP = KOS_SPAWN_DELEGATED_CAP0;
-    constexpr int CH_RU_FRAME = KOS_SPAWN_DELEGATED_CAP0 + 1;
-    constexpr int CH_RU_SPACE = KOS_SPAWN_DELEGATED_CAP0 + 2;
     char g_ru_src[RU_LEN];
     Atomic<int32_t, Order::RELAXED> g_ru_unmap{1};
     Atomic<int32_t, Order::RELAXED> g_ru_sent{1};
@@ -2882,14 +2831,14 @@ namespace selftest
         struct kos_reply_recv_opts opts = {};
         opts.until = after_us(STALL_TOLERANT_US);
         opts.info.reply_to = KOS_REPLY_NONE;
-        opts.ep = CH_RU_EP;
+        opts.ep = handed(0);
         g_ru_got = kos_reply_recv(KOS_REPLY_NONE, arg, kos_call_lens_pack(0, RU_LEN), &opts);
     }
     void ru_puller(void* arg) // caps: E(SIGNAL)@0, frame@1, space@2
     {
-        g_ru_unmap = kos_frame_unmap(CH_RU_FRAME, CH_RU_SPACE,
+        g_ru_unmap = kos_frame_unmap(handed(1), handed(2),
                                      reinterpret_cast<uintptr_t>(arg));
-        g_ru_sent = kos_send(CH_RU_EP, g_ru_src, RU_LEN, after_us(RU_SEND_US));
+        g_ru_sent = kos_send(handed(0), g_ru_src, RU_LEN, after_us(RU_SEND_US));
     }
     void t_recv_buf_unmapped()
     {
@@ -2917,17 +2866,15 @@ namespace selftest
         g_ru_got = 99;
         // No task named, so both are threads of main's task and the page the puller takes is
         // the receiver's own.
-        kos_cap_grant rcaps[] = {{ep, KOS_CAP_WAIT}};
-        kos_cap_grant pcaps[] = {{ep, KOS_CAP_SIGNAL}, {s.frame, KOS_CAP_TRANSFER},
-                                 {s.space, KOS_CAP_TRANSFER}};
+        hand(ep, s.frame, s.space);
         receiver = kos::thread::create(ru_receiver, reinterpret_cast<void*>(va), "rurcv",
                                        TAP_PRIO_PARKS,
-                                       {.core_mask = TAP_PIN_CORE, .caps = rcaps, .cap_count = 1});
+                                       {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(receiver.valid());
+        hand(ep, s.frame, s.space);
         puller = kos::thread::create(ru_puller, reinterpret_cast<void*>(va), "rupul",
                                      TAP_PRIO_AFTER,
-                                     {.core_mask = TAP_PIN_CORE, .caps = pcaps, .cap_count = 3,
-                                      .authority = KOS_AUTH_MEMORY});
+                                     {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(puller.valid());
         TAP_CHECK(thread_end(&receiver) == 0 and thread_end(&puller) == 0);
         if (g_ru_unmap.load() == 0)
@@ -3012,7 +2959,6 @@ namespace selftest
     // already-unmapped opts page (boundary validation); site B unmaps after parking, past a
     // successful validation. One failure precedes the control.
     constexpr size_t LU_LEN = 8;
-    constexpr int CH_LU_EP = KOS_SPAWN_DELEGATED_CAP0;
     kos_sem_t g_lu_gate = KOS_SEM_INIT(0);
     char g_lu_req[LU_LEN];
     char g_lu_rx[LU_LEN];
@@ -3027,7 +2973,7 @@ namespace selftest
     // the fastpath.
     void lu_caller(void*) // caps: E(SIGNAL)@0
     {
-        g_lu_call = kos_call(CH_LU_EP, g_lu_req, LU_LEN, LU_LEN, after_us(STALL_TOLERANT_US));
+        g_lu_call = kos_call(handed(0), g_lu_req, LU_LEN, LU_LEN, after_us(STALL_TOLERANT_US));
     }
 
     // One receiver across the failure and the control. main maps
@@ -3041,7 +2987,7 @@ namespace selftest
             // Place opts on the mapped page so unmapping invalidates the info output.
             struct kos_reply_recv_opts* const o =
                 reinterpret_cast<struct kos_reply_recv_opts*>(g_lu_info);
-            kos_reply_recv_opts_init(o, CH_LU_EP, 0, KOS_NEVER);
+            kos_reply_recv_opts_init(o, handed(0), 0, KOS_NEVER);
             int32_t const got =
                 kos_reply_recv(KOS_REPLY_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN), o);
             g_lu_got[i] = got;
@@ -3088,9 +3034,9 @@ namespace selftest
 
         // Control: the same receiver scan with a valid output page.
         g_lu_call = 99;
-        kos_cap_grant ccaps[] = {{ep, KOS_CAP_SIGNAL}};
+        hand(ep);
         caller = kos::thread::create(lu_caller, nullptr, "luctl", TAP_PRIO_PARKS,
-                                     {.core_mask = TAP_PIN_CORE, .caps = ccaps, .cap_count = 1});
+                                     {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(caller.valid());
         TAP_CHECK(await_pinned_park());
         struct kos_reply_recv_opts opts;
@@ -3114,9 +3060,9 @@ namespace selftest
         }
         bool b_call_faulted = true;
         int32_t b_call_saw = 77;
-        kos_cap_grant rcaps[] = {{ep, KOS_CAP_WAIT}};
+        hand(ep);
         receiver = kos::thread::create(lu_receiver, nullptr, "lurcv", TAP_PRIO_PARKS,
-                                       {.core_mask = TAP_PIN_CORE, .caps = rcaps, .cap_count = 1});
+                                       {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(receiver.valid());
         for (uint32_t i = 0; i < LU_FAULTS; i++)
         {
@@ -3735,14 +3681,12 @@ namespace selftest
         if (arg != nullptr and peer_is(role, "shrN"))
         {
             // The same child holding no authority.
-            kos_cap_grant const caps[] = {{CH_SHARE_FRAME, KOS_CAP_TRANSFER}};
-            auto const w = kos::thread::create(share_child, peer_ptr(arg), "shrN", 10,
-                                               {.caps = caps, .cap_count = 1});
-            if (not w.valid())
+            if (kos_cap_narrow(KOS_CAP_AUTHORITY, 0u) != 0)
             {
                 return 1;
             }
-            return w.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
+            share_child(peer_ptr(arg));
+            return 0;
         }
         if (arg == nullptr and peer_is(role, "sdc"))
         {
@@ -3867,6 +3811,12 @@ namespace selftest
         {
             return wa_task();
         }
+#if defined(KICKOS_SELFTEST_BUS_MASTER_DEV)
+        if (arg == nullptr and peer_is(role, "wbm"))
+        {
+            return wa_bus_master_task();
+        }
+#endif
         if (arg == nullptr and peer_is(role, "wah"))
         {
             wa_holder(nullptr);

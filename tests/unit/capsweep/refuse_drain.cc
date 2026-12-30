@@ -74,7 +74,7 @@ namespace kickos
             Endpoint* const ep = endpoint();
             Thread* const server = spawn(0, PRIO_SERVER);
             attach_caps(server, KICKOS_CAP_FIRST_DYNAMIC + 1);
-            cap_install_at(server, KICKOS_CAP_FIRST_DYNAMIC, handle_of(ep), CapType::CAP_ENDPOINT,
+            cap_install_at(&server->task->caps, KICKOS_CAP_FIRST_DYNAMIC, handle_of(ep), CapType::CAP_ENDPOINT,
                            CAP_WAIT, KCAP_BADGE_NONE);
             ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, handle_of(ep), CAP_WAIT))
                 << "fixture: the cap took its references";
@@ -85,7 +85,7 @@ namespace kickos
                 park_plain_sender(senders[i], ep);
             }
             uint32_t const wait_cap =
-                (static_cast<uint32_t>(cap_slot(server->caps, KICKOS_CAP_FIRST_DYNAMIC)->gen)
+                (static_cast<uint32_t>(cap_slot(server->task->caps.chunks, KICKOS_CAP_FIRST_DYNAMIC)->gen)
                  << KCAP_INDEX_BITS)
                 | KICKOS_CAP_FIRST_DYNAMIC;
             watch(ep);

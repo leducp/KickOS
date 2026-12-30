@@ -48,9 +48,9 @@ namespace
         }
 
         // The task the thread joins rides in `arg`, which `entry` ignores.
-        kos_thread_params params(kos_task_t t)
+        fake::EntryParams params(kos_task_t t)
         {
-            kos_thread_params p = {};
+            fake::EntryParams p = {};
             p.entry = entry;
             p.arg = reinterpret_cast<void*>(static_cast<uintptr_t>(t));
             p.name = "t";
@@ -58,7 +58,7 @@ namespace
             return p;
         }
 
-        int spawn(kos_thread_params const& p)
+        int spawn(fake::EntryParams const& p)
         {
             kos_thread_t thread = KOS_THREAD_NONE;
             return fake::spawn_into(&p, static_cast<kos_task_t>(reinterpret_cast<uintptr_t>(p.arg)), &thread);
@@ -73,7 +73,7 @@ namespace
         c.min_stack = 1024u;
         with(c);
         auto const block = static_cast<unsigned char*>(kos_ram_alloc(4096u));
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.stack_base = block;
         p.stack_size = 4096u;
         EXPECT_EQ(spawn(p), 0);
@@ -94,7 +94,7 @@ namespace
         with(c);
         void* const data = kos_ram_alloc(8192u);
         void* const other = kos_ram_alloc(8192u);
-        kos_thread_params p = params(task(data, 8192u));
+        fake::EntryParams p = params(task(data, 8192u));
         p.stack_base = other;
         p.stack_size = 8192u;
         EXPECT_EQ(spawn(p), -KOS_EPERM);
@@ -110,7 +110,7 @@ namespace
         void* const data = kos_ram_alloc(8192u);
         kos_task_t t = KOS_TASK_NONE;
         EXPECT_EQ(fake::empty_task(data, 4096u, &t), -KOS_EPERM);
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         kos_window const half = {reinterpret_cast<uintptr_t>(kos_ram_alloc(8192u)), 4096u, KOS_WINDOW_MEMORY, 0};
         p.windows = &half;
         p.window_count = 1;
@@ -121,7 +121,7 @@ namespace
     {
         uintptr_t const base = reinterpret_cast<uintptr_t>(kos_ram_alloc(256u));
         kos_window const twice[] = {{base, 256u, KOS_WINDOW_MEMORY, 0}, {base, 128u, KOS_WINDOW_MEMORY, KOS_WINDOW_RO}};
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.windows = twice;
         p.window_count = 2;
         EXPECT_EQ(spawn(p), -KOS_EINVAL);
@@ -131,7 +131,7 @@ namespace
     {
         kos_window const device = {0x40000000u, 0x100u, KOS_WINDOW_DEVICE, KOS_WINDOW_RO};
         kos_window const ports = {0x60u, 4u, KOS_WINDOW_PORTS, KOS_WINDOW_UNCACHED};
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.window_count = 1;
         p.windows = &device;
         EXPECT_EQ(spawn(p), -KOS_EINVAL);
@@ -142,11 +142,11 @@ namespace
     TEST_F(Fake, a_device_window_a_live_thread_holds_is_busy)
     {
         kos_window const device = {0x40000000u, 0x100u, KOS_WINDOW_DEVICE, 0};
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.windows = &device;
         p.window_count = 1;
         EXPECT_EQ(spawn(p), 0);
-        kos_thread_params q = params(task());
+        fake::EntryParams q = params(task());
         q.windows = &device;
         q.window_count = 1;
         EXPECT_EQ(spawn(q), -KOS_EBUSY);
@@ -220,7 +220,7 @@ namespace
     {
         kos_task_t const t = task();
         fake::narrow_task(t, 9u, 0u);
-        kos_thread_params p = params(t);
+        fake::EntryParams p = params(t);
         EXPECT_EQ(spawn(p), -KOS_EPERM) << "priority 10 over the ceiling 9";
         p.prio = 9;
         EXPECT_EQ(spawn(p), 0);
@@ -231,7 +231,7 @@ namespace
         fake::Config c;
         c.authority = KOS_AUTH_MEMORY;
         with(c);
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.authority = KOS_AUTH_IRQ;
         EXPECT_EQ(spawn(p), -KOS_EPERM);
     }
@@ -303,7 +303,7 @@ namespace
 
     TEST_F(Fake, a_priority_below_the_range_and_an_authority_bit_past_the_defined_ones_are_invalid)
     {
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.prio = 0;
         EXPECT_EQ(spawn(p), -KOS_EINVAL);
         p.prio = 10;
@@ -321,7 +321,7 @@ namespace
         ASSERT_EQ(kos_endpoint_create(&a), 0);
         ASSERT_EQ(kos_endpoint_create(&b), 0);
         kos_cap_grant const two[] = {{a, KOS_CAP_SIGNAL}, {b, KOS_CAP_SIGNAL}};
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.caps = two;
         p.cap_count = 1;
         EXPECT_EQ(spawn(p), 0);
@@ -337,7 +337,7 @@ namespace
         with(c);
         kos_task_t const t = task();
         fake::narrow_task(t, 0u, 1u << 1);
-        kos_thread_params p = params(t);
+        fake::EntryParams p = params(t);
         p.core_mask = 1u << 2;
         EXPECT_EQ(spawn(p), -KOS_EPERM);
         p.core_mask = 1u << 7;
@@ -427,7 +427,7 @@ namespace
         ASSERT_EQ(kos_endpoint_create(&ep), 0);
         ASSERT_EQ(fake::publish_console(ep, KOS_TASK_NONE), 0);
         kos_cap_grant const wait[] = {{ep, KOS_CAP_WAIT}};
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.caps = wait;
         p.cap_count = 1;
         ASSERT_EQ(spawn(p), 0);
@@ -447,7 +447,7 @@ namespace
         ASSERT_EQ(kos_endpoint_create(&ep), 0);
         ASSERT_EQ(fake::publish_console(ep, KOS_TASK_NONE), 0);
         kos_cap_grant const wait[] = {{ep, KOS_CAP_WAIT}};
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.caps = wait;
         p.cap_count = 1;
         ASSERT_EQ(spawn(p), 0);
@@ -474,7 +474,7 @@ namespace
         ASSERT_EQ(kos_endpoint_create(&ep), 0);
         ASSERT_EQ(fake::publish_console(ep, KOS_TASK_NONE), 0);
         kos_cap_grant const wait[] = {{ep, KOS_CAP_WAIT}};
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.caps = wait;
         p.cap_count = 1;
         ASSERT_EQ(spawn(p), 0);
@@ -507,7 +507,7 @@ namespace
             << "a HANDOUT holder remains";
         EXPECT_EQ(fake::now(), before);
         kos_cap_grant const wait[] = {{ep, KOS_CAP_WAIT}};
-        kos_thread_params p = params(task());
+        fake::EntryParams p = params(task());
         p.caps = wait;
         p.cap_count = 1;
         ASSERT_EQ(spawn(p), 0);

@@ -58,6 +58,8 @@ namespace kickos
         constexpr size_t STUB_WIDE_DEVICE_SIZE = 0x40000u;
         // While set, arch_reserved_blocks answers that aperture as the kernel's own device.
         extern bool g_device_reserved;
+        // While set, that aperture is of a device that masters the bus.
+        extern bool g_device_masters_bus;
         // What arch_periph_enable, arch_periph_clock_hz and arch_periph_reg_write were last
         // handed, and how many calls reached each. The enable and the write answer 0, the clock
         // STUB_PERIPH_CLOCK_HZ.

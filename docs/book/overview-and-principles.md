@@ -99,7 +99,7 @@ the cost is concrete: a fault in a sensor driver must not stop the control loop.
   window and a capability on its interrupt line, and nothing else. When it faults,
   the kernel kills its task, and the rest of the system runs on.
 - **Authority comes from possession.** A thread reaches a kernel object only through
-  a capability, an entry in its own capability table with a type and rights, and
+  a capability, an entry in its task's capability table with a type and rights, and
   names it by a handle, the number a thread uses to name a capability-table entry.
   There are no global ids to guess. A few powers name no single object, such as
   claiming an interrupt line; those are **authority bits**, one per kind of power, each
@@ -204,7 +204,7 @@ boot.
 **What KickOS chose.** KickOS takes seL4's **design principles**:
 
 - a kernel small by nature
-- capability-based authority, through a per-thread table of typed,
+- capability-based authority, through a per-task table of typed,
   rights-bearing capabilities named by handles
 - drivers, file systems and network stacks as unprivileged servers reached by IPC
 - synchronous endpoints whose calls carry a reply address

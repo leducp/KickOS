@@ -25,8 +25,7 @@ namespace kickos::testfix
 {
     inline CapEntry* watch_entry(uint16_t link)
     {
-        Thread const& th = kernel().threads.slots()[(link >> 8) - 1];
-        return cap_slot(th.caps, link & 0xFFu);
+        return cap_slot(kernel().tasks()[(link >> 8) - 1].caps.chunks, link & 0xFFu);
     }
 
     inline uint16_t watch_next(CapEntry const& e)
@@ -49,17 +48,16 @@ namespace kickos::testfix
     {
         int const slot = (link >> 8) - 1;
         uint32_t const index = link & 0xFFu;
-        if (slot < 0 or slot >= kernel().threads.count())
+        if (slot < 0 or slot >= kernel().tasks().size())
         {
             return nullptr;
         }
-        Thread const& th = kernel().threads.slots()[slot];
-        if (th.caps == nullptr or index < KICKOS_CAP_FIRST_DYNAMIC
-            or index >= thread_cap_capacity(&th))
+        CapTable const& table = kernel().tasks()[slot].caps;
+        if (index < KICKOS_CAP_FIRST_DYNAMIC or index >= table.width)
         {
             return nullptr;
         }
-        CapEntry* const e = cap_slot(th.caps, index);
+        CapEntry* const e = cap_slot(table.chunks, index);
         if (e->type != static_cast<uint8_t>(CapType::CAP_WATCH) or e->watch_decl != decl)
         {
             return nullptr;
@@ -68,7 +66,7 @@ namespace kickos::testfix
     }
 
     // `decl`'s list from its head, each entry's link. Empty, `broken` then set, where a link
-    // names no watch on `decl`, a back link disagrees with the walk, a thread is listed twice
+    // names no watch on `decl`, a back link disagrees with the walk, a task is listed twice
     // (a cycle included), or a raised entry precedes an armed one.
     inline std::vector<uint16_t> watch_list(size_t decl, bool* broken = nullptr)
     {

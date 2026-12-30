@@ -90,7 +90,7 @@ namespace kickos
             void sweep_the_inner_thread()
             {
                 trace_add("nest-in");
-                cap_teardown(g_inner);
+                testfix::sweep(g_inner);
                 trace_add("nest-out");
                 // A COUNT, not a flag: a flag here would clear the outer sweep's in-flight
                 // status too.
@@ -127,7 +127,7 @@ namespace kickos
             void inspect_the_line_before_the_first_chunk()
             {
                 trace_add("look");
-                g_line_slot_type = cap_slot(g_line_owner->caps, IRQ_CAP_INDEX)->type;
+                g_line_slot_type = cap_slot(g_line_owner->task->caps.chunks, IRQ_CAP_INDEX)->type;
                 uint32_t cap = 0;
                 g_claim_rc = irq_claim(g_supervisor, CONSOLE_LINE, 0, &cap);
             }
@@ -156,7 +156,7 @@ namespace kickos
                 int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
                 endpoint_server_set(ep, owner);
                 ep->recv_holders = 1;
-                cap_install_at(owner, index, handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
+                cap_install_at(&owner->task->caps, index, handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
                 park_plain_sender(sender, ep);
                 return sender;
             }
@@ -169,7 +169,7 @@ namespace kickos
                 int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
                 EXPECT_TRUE(cap_console_publish(handle, kickos::IrqLock()))
                     << "fixture: the console endpoint was published";
-                cap_install_at(owner, index, handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
+                cap_install_at(&owner->task->caps, index, handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
                 // Through the real counter locator, so recv_holders and endpoint_refs move
                 // together: a hand-written 1 in recv_holders would make the sweep's drop the
                 // last reference and take a leak-never-strand branch instead of this arm.
@@ -189,10 +189,10 @@ namespace kickos
             {
                 for (uint32_t i = KICKOS_CAP_FIRST_DYNAMIC; i < IRQ_CAP_INDEX; i++)
                 {
-                    if (cap_slot(owner->caps, i)->type
+                    if (cap_slot(owner->task->caps.chunks, i)->type
                         == static_cast<uint8_t>(CapType::CAP_EMPTY))
                     {
-                        cap_run_free_unlink(owner->caps, i, &owner->cap_free_head);
+                        cap_run_free_unlink(owner->task->caps.chunks, i, &owner->task->caps.free_head);
                     }
                 }
                 uint32_t cap = 0;
@@ -205,7 +205,7 @@ namespace kickos
             // The handle userspace would name for a cap the fixture seated by INDEX.
             uint32_t cap_handle_at(Thread* t, uint32_t index)
             {
-                return (static_cast<uint32_t>(cap_slot(t->caps, index)->gen) << KCAP_INDEX_BITS)
+                return (static_cast<uint32_t>(cap_slot(t->task->caps.chunks, index)->gen) << KCAP_INDEX_BITS)
                        | index;
             }
 
@@ -242,7 +242,7 @@ namespace kickos
             trace_reset();
             run_in_chunk_gap(sweep_the_inner_thread, GAP_AFTER_FIRST_CHUNK);
 
-            cap_teardown(outer);
+            testfix::sweep(outer);
 
             EXPECT_STREQ(trace(), "gap1 gap2 nest-in nest-out outer-live gap3 gap4")
                 << "the inner sweep runs between chunks and the outer one opens another";
@@ -274,7 +274,7 @@ namespace kickos
             trace_reset();
             run_in_chunk_gap(nothing_in_the_gap, 1u);
 
-            cap_teardown(server);
+            testfix::sweep(server);
 
             EXPECT_STREQ(trace(), "gap1 gap2 gap3 gap4")
                 << "the masked windows grew with the callers kept";
@@ -306,7 +306,7 @@ namespace kickos
             trace_reset();
             run_in_chunk_gap(supervisor_claims_the_line, GAP_AFTER_FIRST_CHUNK);
 
-            cap_teardown(outer);
+            testfix::sweep(outer);
 
             EXPECT_STREQ(trace(), "gap1 gap2 claim gap3 gap4")
                 << "the claim lands between chunks, with the line cap still to be swept";
@@ -334,7 +334,7 @@ namespace kickos
             trace_reset();
             run_in_chunk_gap(inspect_the_line_before_the_first_chunk, GAP_BEFORE_FIRST_CHUNK);
 
-            cap_teardown(outer);
+            testfix::sweep(outer);
 
             EXPECT_STREQ(trace(), "gap1 look gap2 gap3 gap4")
                 << "the look lands in the sweep's very first gap";
@@ -357,7 +357,7 @@ namespace kickos
             trace_reset();
             watch_chunk_gaps();
 
-            cap_teardown(outer);
+            testfix::sweep(outer);
 
             EXPECT_STREQ(trace(), "gap1 gap2 gap3 gap4") << "the sweep decided nothing about the console";
             EXPECT_EQ(g_console_noted, 0u) << "a receiver's exit was taken for the console's death";
@@ -375,7 +375,7 @@ namespace kickos
             int const handle = publish_console_served_by(outer, KICKOS_CAP_FIRST_DYNAMIC);
             park_plain_sender(sender, kernel().endpoints.resolve(handle));
 
-            cap_teardown(outer);
+            testfix::sweep(outer);
 
             EXPECT_EQ(sender->wait_result, -KOS_ECONNREFUSED);
             EXPECT_EQ(g_console_noted, 0u);
@@ -391,7 +391,7 @@ namespace kickos
             trace_reset();
             watch_chunk_gaps();
 
-            cap_teardown(outer);
+            testfix::sweep(outer);
 
             EXPECT_EQ(sender->wait_result, -KOS_ECONNREFUSED) << "the endpoint arm still ran";
             EXPECT_EQ(g_console_noted, 0u) << "nothing was published, so nothing was noted";
@@ -499,7 +499,7 @@ namespace kickos
             {
                 int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
                 attach_caps(holder, VACATE_INDEX + 1);
-                cap_install_at(holder, VACATE_INDEX, handle, CapType::CAP_ENDPOINT, rights,
+                cap_install_at(&holder->task->caps, VACATE_INDEX, handle, CapType::CAP_ENDPOINT, rights,
                                KCAP_BADGE_NONE);
                 EXPECT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, handle, rights))
                     << "fixture: the cap took its references";

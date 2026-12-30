@@ -183,7 +183,7 @@ namespace kos
         return kos_after(kos_monotonic_now(), to_kos(d));
     }
 
-    // Delegated capability i of a freshly spawned thread, where a default grant list seats it.
+    // Capability i a create gave this task, where a default grant list seats it.
     constexpr kos_cap_t child_cap(int i)
     {
         return static_cast<kos_cap_t>(KOS_SPAWN_DELEGATED_CAP0 + i);
@@ -513,7 +513,7 @@ namespace kos
     //
     // IRQ line capability (tier-1 userspace driver). Two ways in:
     //   root:   auto irq = kos::Irq::claim(line);        // needs KOS_AUTH_IRQ
-    //   driver: auto irq = kos::Irq::adopt(cap_index);   // a cap delegated at spawn
+    //   driver: auto irq = kos::Irq::adopt(cap_index);   // a cap its task was given at its create
     // then irq.watch(n); n.bind(); kos::notify_wait(mask, ...); ...; irq.ack();
     // OWNING and move-only: the destructor closes the cap, which drops the binding's
     // last reference and hands the line back if this was the only holder.
@@ -526,7 +526,7 @@ namespace kos
             int const rc = kos_irq_claim(line, flags, &h);
             return Irq(h, rc);
         }
-        // Wrap a cap the spawning parent already delegated into this thread's table.
+        // Own a cap already in the task's table: one owner for the whole task.
         static Irq adopt(kos_cap_t irq_cap)
         {
             return Irq(irq_cap, 0);
@@ -559,7 +559,7 @@ namespace kos
 
     // A notification object. Two ways in, as with Irq:
     //   auto n = kos::Notification::create();
-    //   auto n = kos::Notification::adopt(cap_index);   // a cap delegated at spawn
+    //   auto n = kos::Notification::adopt(cap_index);   // a cap its task was given at its create
     // OWNING and move-only: the destructor closes the capability, which drops one reference.
     // A BINDING is not a capability and is not closed here; it ends at kos_notify_unbind or
     // at the thread's death.
@@ -591,16 +591,18 @@ namespace kos
         {
             return kos_notify_bind(handle());
         }
-        int unbind()
-        {
-            return kos_notify_unbind(handle());
-        }
     private:
         Notification(kos_cap_t h, int err)
             : OwnedCap(h, err)
         {
         }
     };
+
+    // Give up the calling thread's binding, whatever it is on (see kos_notify_unbind).
+    inline int notify_unbind()
+    {
+        return kos_notify_unbind();
+    }
 
     // Wait on the notification the caller is bound to, which names no object (see
     // kos_notify_wait).
@@ -701,21 +703,17 @@ namespace kos::thread
         uint32_t stack_size = 0;
         uint32_t core_mask = 0; // 0 is the task's default set
 
-        // Rights of this thread alone. A device or ports window needs KOS_AUTH_MEMORY in the
-        // creator, and a bus master's KOS_AUTH_BUS_MASTER too. caps[i] lands at
-        // KOS_SPAWN_DELEGATED_CAP0 + i, or where cap_dest[i] says when it is not 0.
+        // Windows of this thread alone. A device or ports window needs KOS_AUTH_MEMORY, and a bus
+        // master's KOS_AUTH_BUS_MASTER too.
         kos_window const* windows = nullptr;
         uint16_t window_count = 0;
-        kos_cap_grant const* caps = nullptr;
-        uint8_t cap_count = 0;
-        uint16_t const* cap_dest = nullptr;
-        uint32_t authority = 0;
     };
 
     // Create an unprivileged thread. One that outranks the caller runs before this returns; one
     // that does not runs once the caller blocks or yields, or at once on another core running
     // below it.
-    // The thread joins the caller's task: a fault terminates the whole task.
+    // The thread joins the caller's task and reaches all its capabilities, under the same handles: a
+    // fault terminates the whole task.
     //
     //   kos::thread::create(entry, arg, "worker", 10);
     //   kos::thread::create(entry, arg, "worker", 10, {.core_mask = 1u << 1});
@@ -735,10 +733,6 @@ namespace kos::thread
         p.core_mask = options.core_mask;
         p.windows = options.windows;
         p.window_count = options.window_count;
-        p.caps = options.caps;
-        p.cap_count = options.cap_count;
-        p.cap_dest = options.cap_dest;
-        p.authority = options.authority;
         kos_thread_t h = KOS_THREAD_NONE;
         int const rc = kos_thread_create(&p, &h);
         return Handle(h, rc);
@@ -787,7 +781,7 @@ namespace kos
 {
     // An address-space capability. Two ways in, as with Irq:
     //   auto space = kos::Space::self();          // the calling task's own
-    //   auto space = kos::Space::adopt(cap_index); // a cap delegated at spawn
+    //   auto space = kos::Space::adopt(cap_index); // a cap its task was given at its create
     // It holds no reference on the space.
     class Space : public OwnedCap
     {

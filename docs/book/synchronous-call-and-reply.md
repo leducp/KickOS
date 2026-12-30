@@ -195,8 +195,8 @@ time.
 
 One question remains: how does a client come to hold a capability on the driver's endpoint
 in the first place? The answer ties straight back to the handle table and the resolve
-chokepoint ([Chapter 8.1](handles-and-the-resolve-chokepoint.md)). Capabilities are distributed statically, at spawn. When init
-brings up a bus service it creates the endpoint, then spawns the driver granted a
+chokepoint ([Chapter 8.1](handles-and-the-resolve-chokepoint.md)). Capabilities are given to a task when it is created. When init
+brings up a bus service it creates the endpoint, then creates the driver's task with a
 receive-only capability on it and hands clients a send-bearing capability on the same
 endpoint by delegation -- each capability narrowed to exactly the rights that side needs
 (the driver receives and does not re-delegate; the client sends and cannot receive). The

@@ -953,8 +953,8 @@ namespace kickos
         }
 
         // One locked pass of a dying thread's window unmap, the shootdown included, then of the
-        // frame map it held in flight: false once `c` holds neither. Its caller opens the window
-        // between passes, so this frame and the donor release are on neither's chain.
+        // frame map or unmap it had under way: false once `c` holds neither. Its caller opens the
+        // window between passes, so this frame and the donor release are on neither's chain.
         __attribute__((noinline)) bool window_step(Thread const* c)
         {
             uint16_t const holder = static_cast<uint16_t>(kernel().threads.index_of(c) + 1);
@@ -1035,8 +1035,7 @@ namespace kickos
         }
 
         // The dying thread leaves its task. Inlined as leave_locked.
-        inline __attribute__((always_inline)) void release_locked(Thread* c, int slot,
-                                                                  Task** left_task,
+        inline __attribute__((always_inline)) void release_locked(Thread* c, Task** left_task,
                                                                   uint16_t* left_gen,
                                                                   bool* emptied_task, Held lock)
         {
@@ -1045,11 +1044,10 @@ namespace kickos
             *left_gen = task_gen(c->task);
             *emptied_task = task_release(c->task, lock);
             // Clear the task pointer if this death empties the group, since its slot
-            // may be freed during teardown gaps. With surviving siblings, retain it
-            // until teardown finishes so still-open capabilities remain in the task budget.
+            // may be freed during teardown gaps.
             if (*emptied_task)
             {
-                task_member_leave(c, slot);
+                c->task = nullptr;
             }
         }
 
@@ -1151,7 +1149,7 @@ namespace kickos
                 if (not split)
                 {
                     leave_locked(c, lock);
-                    release_locked(c, slot, &left_task, &left_gen, &emptied_task, lock);
+                    release_locked(c, &left_task, &left_gen, &emptied_task, lock);
                 }
             }
             // Ended only past `dying`, so a cancel read under the caller's bracket reaches the
@@ -1183,7 +1181,7 @@ namespace kickos
                 }
                 {
                     IrqLock lock;
-                    release_locked(c, slot, &left_task, &left_gen, &emptied_task, lock);
+                    release_locked(c, &left_task, &left_gen, &emptied_task, lock);
                 }
             }
 #endif
@@ -1195,20 +1193,18 @@ namespace kickos
                 arch_irq_window();
 #endif
             }
-            // Must close every cap the exiting thread holds before its slot is reclaimable,
-            // else object references leak (destroy-on-last-close).
-            cap_teardown(c, left_task);
+            Task* emptied = nullptr;
+            if (emptied_task)
+            {
+                emptied = left_task;
+            }
+            // The last thread of its task closes every cap the task holds, else object references
+            // leak (destroy-on-last-close).
+            cap_teardown(c, emptied);
             {
                 IrqLock lock;
-                // The sweep is done, so no capability of this thread is seated any more and
-                // the name has nothing left to account for. Retiring it here rather than
-                // above is what keeps a sibling bounded across the sweep.
                 Kernel& k = kernel();
-                // The emptied run goes back with its CAP_SLOTS charge, so a spawn this lock
-                // admits next finds every chunk its task's budget backs.
-                task_run_leave(left_task, slot);
-                thread_cap_release(c);
-                task_member_leave(c, slot);
+                task_member_leave(left_task, c, slot);
                 // Keep the kernel lock from publishing EXITED until the switch saves this frame.
                 k.threads.retire(c);
                 // Retry deferred console reclaim after device holders exit and concurrent

@@ -8,6 +8,8 @@
 
 #include "../common/seam_pools.h"
 
+#include <new>
+
 #include <kickos/ramown.h>
 #include <kickos/task.h>
 
@@ -106,7 +108,7 @@ namespace
             // it. Each case therefore asserts over the blocks IT allocated.
             for (kickos::Task& t : kickos::g_tasks)
             {
-                t = kickos::Task{};
+                new (&t) kickos::Task{};
             }
         }
     };

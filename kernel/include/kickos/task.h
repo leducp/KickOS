@@ -27,11 +27,13 @@
 #include <kickos/budget.h>
 #include <kickos/config.h>
 #include <kickos/held.h>
+#include <kickos/cap.h>     // CapTable
 #include <kickos/list.h>
 #include <kickos/pools.h>    // ThreadLink
 #include <kickos/slotpool.h> // the handle codec
 
 #include <kickos/sys/abi.h> // kos_task_t, KOS_TASK_NONE
+#include <kickos/sys/atomic.h>
 
 namespace kickos
 {
@@ -46,11 +48,9 @@ namespace kickos
     // creator holds, its index plus one, 0 for none. Kept across a declaration's incarnations:
     // the frame runs, the domains and the first RAM owner record it is charged for, the
     // declaration's record paying for each while it lives, and the thread slot, plus one, whose
-    // system call holds a copy of the image's data staged for its next space. And the
-    // capability runs its CAP_SLOTS budget is charged for, through Thread::reclaim.
+    // system call holds a copy of the image's data staged for its next space.
     struct TaskLinks
     {
-        HeadList cap_runs;
         uint8_t created_next;
         // The tasks this one's threads created that are not gone: each may hold a window on its
         // memory, so its next incarnation waits for zero.
@@ -75,8 +75,8 @@ namespace kickos
         // stay ZERO-initialised: a non-zero initialiser anywhere in Kernel moves the whole
         // constinit instance out of .bss and into .data.
         Domain* domain = nullptr;
-        // The task pool's free list (task.cc), and the threads naming this task, through their
-        // Thread::member.
+        // The task pool's free list (task.cc), and this task's threads until each one's teardown is
+        // over, through their Thread::member.
         ListNode free_node;
         HeadList members;
         TaskThreads refcount = 0; // live threads
@@ -101,8 +101,8 @@ namespace kickos
         // The creator's watch (kos_watch): the bit to raise, the arming capability's badge, as an
         // index in the low bits, and the events it asks for above them (task.cc).
         uint8_t watch_bit = 0;
-        // Members released and still sweeping their capabilities: the death is reported once
-        // the task is empty and this is back to zero.
+        // Members released and still in their teardown, the last one's sweep of `caps` included:
+        // the death is reported once the task is empty and this is back to zero.
         TaskThreads sweeping = 0;
         // The image whose code and data its threads run (<kickos/image.h>).
         uint8_t image = 0;
@@ -133,6 +133,12 @@ namespace kickos
         // Its image's word the switch seats with the running thread's libc state, null where
         // libc asks for its state instead (reent_seat in <kickos/sys/image.h>).
         void* reent_seat = nullptr;
+        // Its capabilities, for each of its threads: attached with its entry thread, swept by the
+        // last thread that leaves.
+        CapTable caps;
+        // CapAuthority (AUTH_*) bits of every thread of the task: seated before the first runs, then
+        // only narrowed. cap_check_authority reads it with no lock, against a sibling's narrow.
+        Atomic<uint32_t, Order::RELAXED> authority = 0;
     };
 
 #if KICKOS_HAVE_ASPACE
@@ -224,8 +230,9 @@ namespace kickos
     void task_watch_lend_owe(Task* t);
     // Whether `t` was owed one, which it no longer is. Caller holds IrqLock.
     bool task_watch_lend_owed_take(Task* t);
-    // The task whose run list `th`'s run is on, or null. O(the task pool + th's place on it).
-    Task* task_run_owner(Thread const* th);
+    // The task `th`, dying, was in at its exit, which it may name no more: its record stays that
+    // task's until the end of th's teardown. Null for a thread that was in none.
+    Task* task_left_by(Thread const* th);
 
     // The image whose code and data `t`'s threads run (<kickos/image.h>): its declaration's for
     // a declared instance, and image 0, the init's, for a task the boot seats. Null-safe: image 0.
@@ -296,9 +303,9 @@ namespace kickos
     bool task_console_ending(Task const* ending = nullptr);
     // Whether the declaration `t` runs takes the console. Null-safe: false.
     bool task_declares_console(Task const* t);
-    // A member released from `t` has swept its capabilities: true when that leaves the record
-    // empty with no member sweeping, also where the slot was freed during the sweep, its
-    // creator's hold gone. Caller holds IrqLock.
+    // A member released from `t` ends its teardown: true when that leaves the record empty with
+    // no member in its own, also where the slot was freed during the sweep, its creator's hold
+    // gone. Caller holds IrqLock.
     bool task_sweep_done(Task* t);
     // The task emptied and every member's sweep ran: mark it ended and dead and raise the
     // watch, once, if `t` is still the task of generation `gen` or its slot was freed during the
@@ -424,33 +431,25 @@ namespace kickos
     // Whether no task holds pin `pin`, which exists. Caller holds IrqLock. O(1).
     bool task_pin_free(uint32_t pin);
 
+    // Attaches `t`'s capability table, as wide as its CAP_SLOTS budget: false where the slab is
+    // short of it. Caller holds IrqLock.
+    [[nodiscard]] bool task_caps_attach(Task* t);
+
     // Live members. Null-safe (0).
     TaskThreads task_member_count(Task const* t);
-    // Released members whose capability sweep has not finished. Null-safe (0).
+    // Released members whose teardown has not finished. Null-safe (0).
     TaskThreads task_sweeping(Task const* t);
 
     // `th`, pool slot `slot` (-1 for a TCB outside the pool, which no list holds), names `t` as
     // its task and joins its member list. Caller holds IrqLock. O(1).
     void task_member_join(Task* t, Thread* th, int slot);
-    // `th`, pool slot `slot`, names no task and leaves its member list; nothing for a thread
-    // naming none. Caller holds IrqLock. O(1).
-    void task_member_leave(Thread* th, int slot);
-    // Every thread naming `t` as its task, released members still sweeping included: the first
-    // one's Thread::member, nullptr for none, each node's `next` giving the next.
+    // `th`, pool slot `slot`, names no task and leaves the member list of `t`, the one it joined;
+    // nothing for a thread on none. Caller holds IrqLock. O(1).
+    void task_member_leave(Task* t, Thread* th, int slot);
+    // Every thread of `t`, released members still in their teardown included: the first one's
+    // Thread::member, nullptr for none, each node's `next` giving the next. The last one out
+    // stays on the list to its end though it names no task any more.
     ListNode* task_members(Task const* t);
-
-    // Thread-pool slot `slot`'s capability run joins the run list of `t`, whose CAP_SLOTS budget
-    // it is charged to until task_run_leave. Null-safe. Caller holds IrqLock. O(1).
-    void task_run_join(Task* t, int slot);
-    // Slot `slot`'s run leaves `t`'s run list; nothing for a run on none. Caller holds IrqLock.
-    // O(1).
-    void task_run_leave(Task* t, int slot);
-    // `t`'s run list, whose threads are its members and its released members still sweeping:
-    // the first one's Thread::reclaim, nullptr for none or a null `t`.
-    ListNode* task_runs(Task const* t);
-    // The first node of the list `th`'s run is on, which is task_runs of the task whose run list
-    // holds it. O(th's place on its list).
-    ListNode const* task_run_first(Thread const* th);
 
     void task_ref(Task* t); // a thread joins; the first one acquires the domain
     // A thread leaves, and counts as sweeping until its task_sweep_done. A created task outlives

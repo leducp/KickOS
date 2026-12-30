@@ -305,7 +305,7 @@ namespace
 
     Fast g_fast = {};
 
-    constexpr kos_cap_t FAST_EP = KOS_SPAWN_DELEGATED_CAP0;
+    kos_cap_t g_fast_ep = KOS_CAP_NONE;
     kos::Semaphore g_fast_ready;
     kos::Semaphore g_fast_done;
 
@@ -317,7 +317,7 @@ namespace
         struct kos_recv_info info = {};
         g_fast_ready.post();
         struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, FAST_EP, 0, KOS_NEVER);
+        kos_reply_recv_opts_init(&opts, g_fast_ep, 0, KOS_NEVER);
         g_fast.recv_rc = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
         info = opts.info;
         // The first thing this thread does after the fastpath put it back on the CPU.
@@ -336,7 +336,7 @@ namespace
         g_fast.client_addr = errno_addr();
         g_fast.client_provoked = provoke(0); // ERANGE
         unsigned char buf[KOS_CALL_REG_BYTES] = {1, 2, 3, 4};
-        g_fast.call_rc = kos_call(FAST_EP, buf, 4, 4, KOS_NEVER);
+        g_fast.call_rc = kos_call(g_fast_ep, buf, 4, 4, KOS_NEVER);
         g_fast.client_after = errno;
         g_fast.client_done = 1;
         g_fast_done.post();
@@ -344,20 +344,17 @@ namespace
 
     void arm_fastpath()
     {
-        kos_cap_t ep = KOS_CAP_NONE;
-        if (kos_endpoint_create(&ep) != 0)
+        if (kos_endpoint_create(&g_fast_ep) != 0)
         {
             fault("[errnoprobe] C NO ENDPOINT\n");
             return;
         }
-        kos_cap_grant scaps[] = {{ep, KOS_CAP_WAIT}};
-        kos_cap_grant ccaps[] = {{ep, KOS_CAP_SIGNAL}};
 
         // Server ABOVE the caller: the fastpath refuses a call that would need priority
         // donation, so a caller that outranked the server would silently take the generic
         // path and this arm would witness the wrong one.
         kos::thread::Handle const sv =
-            kos::thread::create(fast_server, nullptr, "fpS", 12, {.caps = scaps, .cap_count = 1});
+            kos::thread::create(fast_server, nullptr, "fpS", 12);
         if (not sv.valid())
         {
             fault("[errnoprobe] C SERVER SPAWN FAILED\n");
@@ -368,7 +365,7 @@ namespace
         g_fast_ready.wait();
 
         kos::thread::Handle const cl =
-            kos::thread::create(fast_client, nullptr, "fpC", 10, {.caps = ccaps, .cap_count = 1});
+            kos::thread::create(fast_client, nullptr, "fpC", 10);
         if (not cl.valid())
         {
             fault("[errnoprobe] C CLIENT SPAWN FAILED\n");
@@ -423,7 +420,7 @@ namespace
 
         (void)sv.join();
         (void)cl.join();
-        kos_handle_close(ep);
+        kos_handle_close(g_fast_ep);
     }
 
     // --- arm D: an involuntary preemption ------------------------------------------------

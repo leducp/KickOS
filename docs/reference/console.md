@@ -294,7 +294,7 @@ the rendezvous consumed the receive, so the next send parks until the driver rec
 retry never spins. An empty capability 0 (`-KOS_EBADF`) is a standard output of the kernel console,
 which takes the line until a console is published and refuses it `-KOS_EBUSY` from then on.
 Capability 0 is one entry of the kernel's for every thread (`stdout_entry`,
-`kernel/syscall/cap.cc`), held in no thread's table: no holder may close or narrow it
+`kernel/syscall/cap.cc`), held in no task's table: no holder may close or narrow it
 (`-KOS_EPERM`), it counts in no task's ENDPOINTS budget, and it names the published endpoint, a dead
 one included, until the next publish moves it, in every console state. `kconsole_write_all`, the
 entry for a writer that starts at the kernel console, sends to `stdout_write` what the kernel

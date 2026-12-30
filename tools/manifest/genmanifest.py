@@ -184,12 +184,13 @@ def manifest(facts, knobs):
     for kind, key, pool in budget_kinds(BUDGET_HEADER):
         name = BUDGET_KNOB % kind
         if kind == "CAP_SLOTS":
-            # A table of the default width, a full grant list above the reserved indices in whole
-            # chunks, for each thread of the default THREADS budget.
+            # The table of a task of the default budgets that is passed nothing: the reserved
+            # indices and a slot per object, in whole chunks.
             chunk = facts["abi"]["cap_chunk"]
-            width = facts["abi"]["cap_reserved"] + knob(knobs, "KICKOS_MAX_SPAWN_GRANTS")
-            width = (width + chunk - 1) // chunk * chunk
-            budgets[key] = {"default": width * knob(knobs, BUDGET_KNOB % "THREADS"), "pool": pool}
+            slots = facts["abi"]["cap_reserved"]
+            for held in ("ENDPOINTS", "NOTIFICATIONS", "IRQ_BINDINGS", "FRAME_RUNS"):
+                slots = slots + knob(knobs, BUDGET_KNOB % held, 0)
+            budgets[key] = {"default": (slots + chunk - 1) // chunk * chunk, "pool": pool}
             continue
         if name not in knobs:
             budgets[key] = "none"

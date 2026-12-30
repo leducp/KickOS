@@ -108,7 +108,7 @@ namespace kickos
                     g_seen = Seen{};
                     SysFixture::SetUp();
                     declare(DRIVER.decl, 1);
-                    cap_seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ);
+                    testfix::seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ);
                     // Core one runs a thread of its own over an idle of its own.
                     alignas(Thread) static unsigned char idle_store[sizeof(Thread)];
                     Thread* const peer_idle = new (idle_store) Thread{};
@@ -467,7 +467,7 @@ namespace kickos
                 void SetUp() override
                 {
                     SysGraceDrive::SetUp();
-                    cap_seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ | AUTH_CONSOLE);
+                    testfix::seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ | AUTH_CONSOLE);
                     {
                         IrqLock lock;
                         Endpoint* const ep = endpoint();
@@ -516,6 +516,7 @@ namespace kickos
         {
             // Outlives the creator, whose space it keeps.
             Thread* const other = member(4, 1, task_);
+            testfix::seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_CONSOLE | AUTH_IRQ);
             ASSERT_TRUE(irq_attach(LINE_CARRIER, stand_in_the_handler, nullptr));
             g_waited_open = false;
             on_window(slay_the_waiter);
@@ -527,7 +528,6 @@ namespace kickos
             peer_leaves();
             dispatch_as(1);
             EXPECT_EQ(console_handover_refused(), 0) << "the dead creator's hand-over still stands";
-            cap_seat_authority(other, AUTH_IRQ);
             other->affinity = 1u;
             running() = other;
             uint32_t line = KCAP_INVALID;

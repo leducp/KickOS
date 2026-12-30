@@ -87,9 +87,9 @@ get_target_property(_selftest_peer_workers selftest KICKOS_SELFTEST_PEER_WORKERS
 # Every arm that asks a pool for more than this posture provisions, by what the arm itself asks
 # for (tests/static/selftest_demands.py): the workers beside main, the peers, the IRQ lines main's
 # task may bind, the capability slots beside the seated ones, and the objects of each kind main's
-# task budget leaves. main's budgets and table width are the ones its composition states,
+# task budget leaves. main's budgets and table are the ones its composition states,
 # recorded on the image.
-foreach(_selftest_kind IRQ_BINDINGS ENDPOINTS NOTIFICATIONS CAP_WIDTH)
+foreach(_selftest_kind IRQ_BINDINGS ENDPOINTS NOTIFICATIONS CAPS)
   get_target_property(_selftest_${_selftest_kind} selftest KICKOS_SELFTEST_${_selftest_kind})
   if(NOT "${_selftest_${_selftest_kind}}" MATCHES "^[0-9]+$")
     message(FATAL_ERROR
@@ -118,12 +118,12 @@ function(_selftest_pool_short peers workers peer_workers out)
   if(peers GREATER 0)
     math(EXPR _seated "${_seated} + 1")
   endif()
-  _selftest_main_caps("${_selftest_CAP_WIDTH}" "${_seated}" _selftest_caps)
+  math(EXPR _free "${_selftest_CAPS} - ${_seated}")
   execute_process(
     COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/static/selftest_demands.py"
             "${PROJECT_SOURCE_DIR}/user/apps/common/selftest" ${_selftest_guards} --supply
             "workers=${workers}" "tasks=${peers}"
-            "irqs=${_selftest_IRQ_BINDINGS}" "caps=${_selftest_caps}"
+            "irqs=${_selftest_IRQ_BINDINGS}" "caps=${_free}"
             "endpoints=${_selftest_ENDPOINTS}"
             "notifies=${_selftest_NOTIFICATIONS}"
             "peer_workers=${peer_workers}"

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Capability rights and the thread authority word, shared verbatim by the kernel and every
+// Capability rights and the task's authority word, shared verbatim by the kernel and every
 // userspace TU. The kernel's own names alias these values and define none of their own.
 
 #ifndef KICKOS_SYS_CAP_RIGHTS_H
 #define KICKOS_SYS_CAP_RIGHTS_H
 
 // Object capability rights: the rights of an endpoint, notification or IRQ cap. A
-// delegation NARROWS only: the child cap gets parent.rights & mask, and a mask adding a bit
-// the parent lacks is rejected, the one exception being KOS_CAP_WAIT from an endpoint cap
-// carrying KOS_CAP_HANDOUT. Delegating requires the parent cap carry KOS_CAP_TRANSFER.
+// delegation NARROWS only: the new task's cap gets source.rights & mask, and a mask adding a bit
+// the source lacks is rejected, the one exception being KOS_CAP_WAIT from an endpoint cap
+// carrying KOS_CAP_HANDOUT. Delegating requires the source cap carry KOS_CAP_TRANSFER.
 enum kos_cap_rights
 {
     KOS_CAP_WAIT = 1 << 0,     // endpoint recv; notification bind; IRQ ack
@@ -21,10 +21,10 @@ enum kos_cap_rights
     KOS_CAP_HANDOUT = 1 << 3
 };
 
-// The thread's authority word: its own field, sharing no numbering with kos_cap_rights. It is
-// TCB state and not a table entry, so a spawning parent is what seats it. A thread may pass a
-// bit to a child (kos_thread_params::authority) only if it holds that bit, and may drop bits
-// with kos_cap_narrow(KOS_CAP_AUTHORITY, mask). Nothing widens. One bit per distinct holder:
+// The task's authority word: its own field, sharing no numbering with kos_cap_rights, and the same
+// for every thread of the task. A declaration states it, and a create of the task only gives bits
+// the creator's task holds; any thread may drop bits for the whole task with
+// kos_cap_narrow(KOS_CAP_AUTHORITY, mask). Nothing widens. One bit per distinct holder:
 // a bit merging two holders grants each the other's power.
 enum kos_cap_authority
 {

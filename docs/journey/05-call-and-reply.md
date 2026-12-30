@@ -88,9 +88,9 @@ most of them fields of a thread or an endpoint in memory.
 
 `kos_endpoint_create(&g_ep)` traps with `KOS_SYS_ENDPOINT_CREATE` (number 26), and
 `syscall_body` calls `endpoint_create`. The kernel takes a free slot in the endpoint pool,
-gives it one reference, and installs a capability to it in the caller's own handle table. The
+gives it one reference, and installs a capability to it in the table of the caller's task. The
 creator gets every right: `CAP_WAIT` (receive), `CAP_SIGNAL` (send or call), `CAP_TRANSFER`
-(hand it on at spawn) and `CAP_HANDOUT` (seat a receiver without being one).
+(hand it on to a new task) and `CAP_HANDOUT` (seat a receiver without being one).
 
 ```cpp
         int endpoint_mint(Thread* c, uint8_t rights, uint8_t refs, uint32_t* out_cap)
@@ -121,46 +121,33 @@ generation.
 **Why, and the contract:** [Book: Endpoints](../book/endpoints-synchronous-ipc-by-rendezvous.md),
 [Reference: the receive out-struct and capabilities](../reference/ipc-call-reply.md)
 
-### Stop 2: the server is given a receive-only capability
+### Stop 2: the server uses its task's capability
 
 **Where:** `user/apps/common/selftest/main.cc`, `t_call_from_root`; `kernel/syscall/syscall_thread.cc`,
-`spawn_masked`, `spawn_locked`; `kernel/syscall/cap.cc`, `obj_ref_inc`, `cap_install_at`
+`spawn_masked`, `spawn_locked`
 
-`main` spawns the server with a grant list. Each entry names a capability `main` holds and the
-rights the child gets. Here the server gets one capability, the endpoint, with
-`EP_WAIT_ONLY`, which is `KOS_CAP_WAIT` alone:
+`main` starts the server as a thread of its own task:
 
 ```cpp
-        kos_cap_grant scaps[] = {{0, EP_WAIT_ONLY}};
-        // ...
-        scaps[0].source_cap = g_ep;
-        sv = irq_spawn(echo_server, nullptr, "rtS", KICKOS_PRIO_MIN, scaps, 1);
+        sv = irq_spawn(echo_server, nullptr, "rtS", KICKOS_PRIO_MIN);
 ```
+
+It gives the server no right. All threads of a task share one capability table, so the handle in
+`g_ep`, a variable both can read, names the same endpoint in both. The server receives on it and
+`main` calls on it, each through the one capability, which has all rights.
+
+A server that must not call, or a client that must not receive, is another task. Its creator passes
+it a copy of the capability with fewer rights, as [8. Spawn and capabilities](08-spawn-and-caps.md)
+shows.
 
 The server tells `main` it has finished by posting `g_done`, a semaphore in the selftest's
 static data. A semaphore is a word in memory both threads can write, not a kernel object, so
-it needs no capability and no grant.
+it needs no capability.
 
-In the kernel, `spawn_masked` copies the request in, and `spawn_locked` checks each grant before
-building anything: the source must carry `CAP_TRANSFER`, and the mask may only narrow the
-source's rights, never widen them. The one exception is an endpoint capability that carries
-`CAP_HANDOUT`: it may seat `CAP_WAIT` in the child without holding it. Then
-`obj_ref_inc` raises the object's counts (for an endpoint granted `CAP_WAIT`, that includes
-`recv_holders`), and `cap_install_at` seats grant `i` at index `KOS_SPAWN_DELEGATED_CAP0 + i`
-in the child. That is why `echo_server` names its endpoint as `child_cap(0)`: the endpoint is
-its delegated cap 0. [8. Spawn and capabilities](08-spawn-and-caps.md) walks this code.
-
-Here the client is `main` itself, which keeps its all-rights capability. In the fastpath arm
-(Stop 11) the client is a spawned thread, and it receives `EP_SIGNAL_ONLY`: a client can call
-but not receive, a server can receive but not call. Neither could manufacture the other's
-right.
-
-**Try it:** after the prelude, `break kickos::cap_install_at`, `continue`. The first stop is
-Stop 1's own install, reached from `cap_install`: `main`'s table, `index=3`,
-`type=kickos::CapType::CAP_ENDPOINT`, `rights=15` (all four rights), `obj_handle=262149`.
-`continue` once more. The second stop is the server's: `p c->name` gives `"rtS"`, `index=1`,
-the same `obj_handle=262149`, `rights=1` (`KOS_CAP_WAIT`), and `bt 3` shows `spawn_locked`
-and then `spawn_masked` as the callers. Two table entries, one endpoint, different rights.
+**Try it:** after the prelude, `break kickos::cap_install_at`, `continue`. The only stop is
+Stop 1's own install, reached from `cap_install`, with
+`type=kickos::CapType::CAP_ENDPOINT` and `rights=15` (all four rights). The create of the server
+installs nothing.
 
 **Why, and the contract:** [Book: How a driver reaches its client](../book/synchronous-call-and-reply.md),
 [8. Spawn and capabilities](08-spawn-and-caps.md)
@@ -175,20 +162,20 @@ There is no plain receive syscall. A receive is `kos_reply_recv` with nothing to
 
 ```cpp
         struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, child_cap(0), 0, KOS_NEVER);
+        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
         int32_t n = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
 ```
 
 The first argument is the reply address to answer first; `KOS_REPLY_NONE` says there is none.
 `kos_call_lens_pack(0, 16)` packs "reply 0 bytes, accept up to 16" into one word. `opts`
 carries the deadline (`KOS_NEVER`, wait for as long as it takes), the endpoint to listen on
-(`child_cap(0)`, which is handle 1 on `qemu`), the flags (`0`, so this receive *can* host a
+(`g_ep`, the handle `main` got), the flags (`0`, so this receive *can* host a
 call), and room for the answer: `opts.info` is where the kernel will write the reply
 address.
 
 The trap arrives as `KOS_SYS_REPLY_RECV` (68) in `endpoint_reply_recv`. It snapshots the
 input half of `opts`, skips the reply half, and calls `endpoint_recv_locked`. That function
-resolves capability 1 for `CAP_WAIT`, then records this thread as the endpoint's `server`
+resolves the capability `g_ep` names for `CAP_WAIT`, then records this thread as the endpoint's `server`
 (`endpoint_server_set`). It looks at `send_waiters`
 for a parked sender and finds none. A receive that may not wait would answer here: `KOS_POLL`
 with `-KOS_EAGAIN`, any other deadline already passed with `-KOS_ETIMEDOUT`. This one waits

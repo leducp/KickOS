@@ -181,9 +181,27 @@ namespace kickos
                 EXPECT_EQ(dma_row_of(STUB_DEVICE_BASE + STUB_DEVICE_SIZE, STUB_DEVICE_SIZE), -1);
             }
 
+            // main_ holds the window, so a spawn its authority admits is refused as a second holder.
+            TEST_F(DmaSpace, only_its_own_authority_bit_gives_a_window_over_a_bus_master)
+            {
+                uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) =
+                    {STUB_DEVICE_BASE, STUB_DEVICE_SIZE, KOS_WINDOW_DEVICE, 0};
+                params(p)->windows =
+                    reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
+                params(p)->window_count = 1;
+                kos_thread_t t = KOS_THREAD_NONE;
+                g_device_masters_bus = true;
+                testfix::seat_authority(main_, KOS_AUTH_ALL & ~KOS_AUTH_BUS_MASTER);
+                EXPECT_EQ(spawn(main_, p, MAIN_OUT, &t), -KOS_EPERM);
+                testfix::seat_authority(main_, KOS_AUTH_MEMORY | KOS_AUTH_BUS_MASTER);
+                EXPECT_EQ(spawn(main_, p, MAIN_OUT, &t), -KOS_EBUSY);
+                g_device_masters_bus = false;
+            }
+
             TEST_F(DmaSpace, the_first_call_maps_the_whole_block_uncached_and_clear)
             {
-                uint32_t const authority = main_->authority;
+                uint32_t const authority = main_->task->authority;
                 ASSERT_EQ(authority & AUTH_BUS_MASTER, 0u) << "the window is the whole authorisation";
                 ASSERT_EQ(get(main_, uva(MAIN_OUT), 100), 0);
                 kos_dma_block const b = answer(uva(MAIN_OUT));

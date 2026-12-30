@@ -36,11 +36,6 @@ namespace kickos
     // 0. Caller holds IrqLock.
     uint32_t task_budget(Task const* t, BudgetKind kind);
 
-    // The capability-table width a thread of `t` takes where its spawn asks none: its
-    // declaration's, or the init's for a record the boot seats. Null-safe: the init's. Caller
-    // holds IrqLock.
-    uint32_t task_cap_width(Task const* t);
-
     // What `t` holds of `kind` now, by the kind's derivation. Caller holds IrqLock.
     uint32_t task_usage(Task const* t, BudgetKind kind);
 

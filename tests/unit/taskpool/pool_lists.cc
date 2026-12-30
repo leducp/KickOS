@@ -233,7 +233,7 @@ namespace kickos
             EXPECT_FALSE(admits_a_notification(group)) << "a third distinct one is the ceiling";
         }
 
-        TEST_F(PoolLists, a_member_leaving_takes_what_only_it_held)
+        TEST_F(PoolLists, a_member_leaving_leaves_what_it_opened_to_the_task)
         {
             Task* const group = task(0);
             Thread* const a = member_of(group, 1);
@@ -247,11 +247,10 @@ namespace kickos
 
             {
                 IrqLock lock;
-                task_member_leave(b, 2);
+                task_member_leave(group, b, 2);
             }
             EXPECT_EQ(b->task, nullptr);
-            EXPECT_TRUE(admits_a_notification(group))
-                << "the object only the leaver held is no longer the task's";
+            EXPECT_FALSE(admits_a_notification(group)) << "the leaver took the task's object with it";
 
             uint32_t members = 0;
             for (ListNode* m = task_members(group); m != nullptr; m = m->next)

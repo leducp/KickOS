@@ -47,7 +47,7 @@ namespace kickos
                 {
                     SysFixture::SetUp();
                     maker_ = member(2, MAIN_PRIO + 1, task_);
-                    cap_seat_authority(maker_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ);
+                    testfix::seat_authority(maker_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ);
                     ASSERT_EQ(value(call_as(maker_, KOS_SYS_NOTIFY_CREATE), &source_), 0);
                     ASSERT_EQ(value(call_as(maker_, KOS_SYS_ENDPOINT_CREATE), &ep_), 0);
                     // A live instance: a watch on a startable one is refused.
@@ -116,10 +116,13 @@ namespace kickos
             }
 
             // A caller whose store of the answer faults ends there, never having read the handle.
-            TEST_P(CapAnswer, a_capability_nobody_was_told_of_goes_with_its_thread)
+            TEST_P(CapAnswer, a_capability_nobody_was_told_of_goes_with_its_task)
             {
                 ASSERT_EQ(err(mint(GetParam())), 0);
                 exit_as(maker_);
+                EXPECT_NE(task_->caps.width, 0u) << "a worker's end took its task's table";
+                run_exit(0); // main's, the last thread
+                running() = main_;
                 EXPECT_EQ(usage(BudgetKind::NOTIFICATIONS), 0u);
                 EXPECT_EQ(usage(BudgetKind::IRQ_BINDINGS), 0u);
                 EXPECT_EQ(usage(BudgetKind::FRAME_RUNS), 0u);
@@ -227,15 +230,8 @@ namespace kickos
 
             TEST_F(OutDeliver, a_spawn_whose_handle_is_refused_leaves_no_thread)
             {
-                // The child holds a copy of the notification, so the refusal has a reference
-                // to give back.
                 uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
-                uintptr_t const caps = uva(MAIN_PARAMS, CAPS_AT);
-                *host<kos_cap_grant>(caps) = {note_, KOS_CAP_SIGNAL};
-                params(p)->caps = reinterpret_cast<kos_cap_grant const*>(caps);
-                params(p)->cap_count = 1;
                 uint32_t const members = task_member_count(task_);
-                uint8_t const refs = note_refs();
                 size_t const frames = host_pool_used();
 
                 refuse_acquire(uva(EDIT_OUT), 1);
@@ -243,7 +239,6 @@ namespace kickos
                 EXPECT_EQ(spawn(main_, p, EDIT_OUT, &child), -KOS_EFAULT);
                 EXPECT_EQ(child, KOS_THREAD_NONE);
                 EXPECT_EQ(task_member_count(task_), members) << "the unnamed child joined the task";
-                EXPECT_EQ(note_refs(), refs) << "the unnamed child kept its grant's reference";
                 EXPECT_EQ(host_pool_used(), frames) << "the unnamed child kept its stack";
 
                 ASSERT_EQ(spawn(main_, p, EDIT_OUT, &child), 0);
@@ -255,22 +250,26 @@ namespace kickos
             {
                 uint32_t const holds = kernel().task_holds;
 
+                uint8_t const refs = note_refs();
                 refuse_acquire(uva(EDIT_OUT), 1);
                 kos_task_t t = KOS_TASK_NONE;
-                EXPECT_EQ(create_task(main_, 0, 0, 0, &t, {}, MAIN_PARAMS, EDIT_OUT), -KOS_EFAULT);
+                EXPECT_EQ(create_granted(main_, {note_, KOS_CAP_SIGNAL}, &t, EDIT_OUT), -KOS_EFAULT);
                 EXPECT_EQ(t, KOS_TASK_NONE);
                 EXPECT_EQ(kernel().task_holds, holds) << "the unnamed task kept its creator's hold";
-                Thread const* started = nullptr;
-                for (Thread const& th : kernel().threads.all())
+                Thread* entry = nullptr;
+                for (Thread& th : kernel().threads.all())
                 {
-                    if (th.task_role == TASK_ROLE_ENTRY and th.task != task_
-                        and th.state != ThreadState::EXITED
-                        and th.cancel_kind != CANCEL_SLAY)
+                    if (th.task_role == TASK_ROLE_ENTRY and th.task != nullptr and th.task != task_
+                        and th.state != ThreadState::EXITED)
                     {
-                        started = &th;
+                        entry = &th;
                     }
                 }
-                EXPECT_EQ(started, nullptr) << "the unnamed task's entry runs";
+                ASSERT_NE(entry, nullptr);
+                EXPECT_EQ(entry->cancel_kind, CANCEL_SLAY) << "the unnamed task's entry runs";
+                exit_as(entry);
+                running() = main_;
+                EXPECT_EQ(note_refs(), refs) << "the unnamed task kept its grant's reference";
 
                 ASSERT_EQ(create_task(main_, 0, 0, 0, &t, {}, MAIN_PARAMS, EDIT_OUT), 0);
                 EXPECT_NE(t, KOS_TASK_NONE);

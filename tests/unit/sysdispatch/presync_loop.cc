@@ -52,7 +52,6 @@ namespace kickos
             constexpr uint8_t EDITOR_PRIO = 20;
             constexpr uint32_t MAX_KILL_ROUNDS = 8;
             constexpr uintptr_t UNMAPPED = 0x10u;
-            constexpr uint32_t UNDEFINED_AUTHORITY = 0x80000000u;
             constexpr kos_cap_t NO_SUCH_CAP = 0x7FFEu;
             constexpr uint16_t PAST_CHILD_TABLE = 0x7FFFu;
 
@@ -346,7 +345,6 @@ namespace kickos
                 Thread* spawn_member()
                 {
                     uintptr_t const p = spawn_params(EDIT_PARAMS, 0, 0, 0);
-                    params(p)->authority = KOS_AUTH_MEMORY | KOS_AUTH_TASKS;
                     kos_thread_t child = KOS_THREAD_NONE;
                     if (spawn(g_main, p, EDIT_OUT, &child) != 0)
                     {
@@ -364,6 +362,10 @@ namespace kickos
               public:
                 RunCaps share_to(Thread* t, RunCaps const& run)
                 {
+                    if (t->task == g_main->task)
+                    {
+                        return run; // one table
+                    }
                     return share(t, run);
                 }
 
@@ -768,7 +770,7 @@ namespace kickos
                 ASSERT_NE(g_victim, nullptr);
                 {
                     IrqLock lock;
-                    cap_seat_authority(g_victim, AUTH_MEMORY);
+                    testfix::seat_authority(g_victim, AUTH_MEMORY);
                 }
                 sys_seam_reset();
                 on_window(slay_granting_hook);
@@ -1009,8 +1011,7 @@ namespace kickos
                           0u);
                 EXPECT_EQ(space_mapped(d, RUN_VA), LONG_PAGES);
                 EXPECT_EQ(e->state, VirtualState::Granted);
-                // The victim's own capability is the third holder.
-                EXPECT_EQ(run_refs(run.obj), refs + 2u) << "a resumed map took a second reference";
+                EXPECT_EQ(run_refs(run.obj), refs + 1u) << "a resumed map took a second reference";
                 running() = g_victim;
                 run_exit(KOS_EXIT_CANCELLED);
                 running() = g_main;
@@ -1317,7 +1318,7 @@ namespace kickos
                 }
             }
 
-            TEST_F(SysPresync, an_unmapper_slain_mid_unmap_leaves_a_shorter_mapping_to_unmap)
+            TEST_F(SysPresync, an_unmapper_slain_mid_unmap_unmaps_the_rest_as_it_dies)
             {
                 RunCaps const run = mint(LONG_PAGES);
                 ASSERT_NE(run.obj, FRAME_RUN_NONE);
@@ -1340,14 +1341,174 @@ namespace kickos
                 run_exit(KOS_EXIT_CANCELLED);
                 running() = g_main;
                 Domain const* const d = thread_domain(g_main);
-                VirtualRange const* const e = domain_ranges(d)->at_base(RUN_VA);
-                ASSERT_NE(e, nullptr);
-                EXPECT_EQ(e->state, VirtualState::Granted);
-                EXPECT_EQ(e->pages, LONG_PAGES - ASPACE_MAP_PASS_PAGES);
-                EXPECT_EQ(space_mapped(d, RUN_VA), LONG_PAGES - ASPACE_MAP_PASS_PAGES);
-                EXPECT_EQ(call_as(g_main, KOS_SYS_FRAME_UNMAP, run.fcap, run.acap, RUN_VA), 0u);
+                EXPECT_EQ(domain_ranges(d)->at_base(RUN_VA), nullptr);
                 EXPECT_EQ(space_mapped(d, RUN_VA), 0u);
                 EXPECT_EQ(run_refs(run.obj), refs);
+            }
+
+            // Maps and unmaps of the run main's unmap is taking back, by a thread of its task at
+            // the unmap's first window.
+            struct Meanwhile
+            {
+                RunCaps run;
+                uint32_t there = KCAP_INVALID; // another space
+                bool ran = false;
+                uint32_t left = 0; // main's pages still mapped
+                int32_t map_there = 1;
+                int32_t map_beside = 1;
+                int32_t map_retyped = 1;
+                int32_t map_over = 1;
+                int32_t unmap = 1;
+            };
+            Meanwhile g_mean;
+            constexpr uintptr_t BESIDE_VA = RUN_VA + 32u * LONG_PAGES * G;
+
+            int32_t map_meanwhile(uint32_t acap, uintptr_t va, uintptr_t flags)
+            {
+                return err(call_as(g_victim, KOS_SYS_FRAME_MAP, g_mean.run.fcap, acap,
+                                   va_word(va, EDIT_OUT), flags));
+            }
+
+            void map_meanwhile_hook(uint32_t)
+            {
+                if (running() != g_main or g_mean.ran)
+                {
+                    return;
+                }
+                g_mean.ran = true;
+                g_mean.left = space_mapped(thread_domain(g_main), RUN_VA);
+                g_mean.map_there = map_meanwhile(g_mean.there, RUN_VA, 0);
+                g_mean.map_beside = map_meanwhile(g_mean.run.acap, BESIDE_VA, 0);
+                g_mean.map_retyped =
+                    map_meanwhile(g_mean.run.acap, BESIDE_VA + LONG_PAGES * G, KOS_MEM_NOCACHE);
+                g_mean.map_over = map_meanwhile(g_mean.run.acap, RUN_VA, 0);
+                g_mean.unmap = err(call_as(g_victim, KOS_SYS_FRAME_UNMAP, g_mean.run.fcap,
+                                           g_mean.run.acap, RUN_VA));
+                running() = g_main;
+            }
+
+            TEST_F(SysPresync, a_run_maps_elsewhere_and_not_over_itself_between_two_passes_of_its_unmap)
+            {
+                RunCaps const run = mint(LONG_PAGES);
+                ASSERT_NE(run.obj, FRAME_RUN_NONE);
+                uint8_t const refs = run_refs(run.obj);
+                ASSERT_EQ(call_as(g_main, KOS_SYS_FRAME_MAP, run.fcap, run.acap, va_word(RUN_VA), 0),
+                          0u);
+                g_victim = spawn_member();
+                ASSERT_NE(g_victim, nullptr);
+                running() = g_main;
+                kos_task_t const h = new_task(g_main, 0, 0, 0);
+                ASSERT_NE(h, KOS_TASK_NONE);
+                Thread* const entry = entry_of(h);
+                ASSERT_NE(entry, nullptr);
+                Domain* const there = thread_domain(entry);
+                running() = g_main;
+                g_mean = Meanwhile{};
+                g_mean.run = run;
+                g_mean.there = space_cap(g_main, there);
+                ASSERT_NE(g_mean.there, KCAP_INVALID);
+                sys_seam_reset();
+                on_window(map_meanwhile_hook);
+                EXPECT_EQ(err(call_as(g_main, KOS_SYS_FRAME_UNMAP, run.fcap, run.acap, RUN_VA)), 0);
+                on_window(nullptr);
+                ASSERT_TRUE(g_mean.ran);
+                ASSERT_GT(g_mean.left, 0u) << "fixture: no window between two passes";
+                ASSERT_LT(g_mean.left, LONG_PAGES);
+                EXPECT_EQ(g_mean.map_there, 0) << "into another space, with the same memory type";
+                EXPECT_EQ(g_mean.map_beside, 0) << "at another address, with the same memory type";
+                EXPECT_EQ(g_mean.map_retyped, -KOS_EBUSY) << "pages are mapped with another type";
+                EXPECT_EQ(g_mean.map_over, -KOS_EBUSY) << "a map resumed what an unmap takes back";
+                EXPECT_EQ(g_mean.unmap, -KOS_EBUSY) << "two unmaps of one range";
+                Domain const* const d = thread_domain(g_main);
+                EXPECT_EQ(domain_ranges(d)->at_base(RUN_VA), nullptr);
+                EXPECT_EQ(space_mapped(d, RUN_VA), 0u);
+                EXPECT_EQ(space_mapped(d, BESIDE_VA), LONG_PAGES);
+                EXPECT_EQ(space_mapped(there, RUN_VA), LONG_PAGES);
+                EXPECT_EQ(run_refs(run.obj), refs + 2u) << "one reference per mapping left";
+            }
+
+            Thread* g_target = nullptr;
+            uint32_t g_target_left = 0;
+
+            // The last thread of the space main unmaps from ends at the unmap's first window.
+            void end_the_target_hook(uint32_t)
+            {
+                if (running() != g_main or g_target == nullptr)
+                {
+                    return;
+                }
+                Thread* const t = g_target;
+                g_target = nullptr;
+                g_target_left = space_mapped(thread_domain(t), RUN_VA);
+                running() = t;
+                run_exit(0);
+                running() = g_main;
+            }
+
+            TEST_F(SysPresync, an_unmap_whose_target_s_task_ends_between_two_passes_finishes)
+            {
+                kos_task_t const h = new_task(g_main, 0, 0, 0);
+                ASSERT_NE(h, KOS_TASK_NONE);
+                g_target = entry_of(h);
+                ASSERT_NE(g_target, nullptr);
+                Domain* const d = thread_domain(g_target);
+                RunCaps const run = mint(LONG_PAGES);
+                ASSERT_NE(run.obj, FRAME_RUN_NONE);
+                uint8_t const refs = run_refs(run.obj);
+                uint32_t const acap = space_cap(g_main, d);
+                ASSERT_NE(acap, KCAP_INVALID);
+                running() = g_main;
+                ASSERT_EQ(call_as(g_main, KOS_SYS_FRAME_MAP, run.fcap, acap, va_word(RUN_VA), 0), 0u);
+                sys_seam_reset();
+                g_target_left = 0;
+                on_window(end_the_target_hook);
+                EXPECT_EQ(err(call_as(g_main, KOS_SYS_FRAME_UNMAP, run.fcap, acap, RUN_VA)), 0);
+                on_window(nullptr);
+                ASSERT_GT(g_target_left, 0u) << "fixture: no window between two passes";
+                ASSERT_LT(g_target_left, LONG_PAGES);
+                EXPECT_EQ(space_mapped(d, RUN_VA), 0u);
+                EXPECT_EQ(d->ranges.at_base(RUN_VA), nullptr);
+                EXPECT_EQ(record_of(g_main).map_into, nullptr);
+                EXPECT_EQ(run_refs(run.obj), refs) << "the mapping's reference went twice or never";
+                EXPECT_TRUE(frame_taken(run.base));
+            }
+
+            uint32_t g_drop_fcap = KCAP_INVALID;
+            uint32_t g_drop_acap = KCAP_INVALID;
+
+            // At the first window, a sibling closes both handles and gives the authority up.
+            void drop_both_hook(uint32_t n)
+            {
+                if (n != 1)
+                {
+                    return;
+                }
+                IrqLock lock;
+                Thread* const sibling = g_victim;
+                EXPECT_EQ(handle_close(sibling, g_drop_fcap, lock), 0);
+                EXPECT_EQ(handle_close(sibling, g_drop_acap, lock), 0);
+                EXPECT_EQ(cap_narrow(sibling, static_cast<uint32_t>(KOS_CAP_AUTHORITY), 0u, lock), 0);
+            }
+
+            TEST_F(SysPresync, an_unmap_whose_handles_a_sibling_closes_finishes)
+            {
+                RunCaps const run = mint(LONG_PAGES);
+                ASSERT_NE(run.obj, FRAME_RUN_NONE);
+                ASSERT_EQ(call_as(g_main, KOS_SYS_FRAME_MAP, run.fcap, run.acap, va_word(RUN_VA), 0),
+                          0u);
+                g_victim = spawn_member();
+                ASSERT_NE(g_victim, nullptr);
+                ASSERT_EQ(g_victim->task, g_main->task);
+                g_drop_fcap = run.fcap;
+                g_drop_acap = run.acap;
+                sys_seam_reset();
+                on_window(drop_both_hook);
+                EXPECT_EQ(call_as(g_main, KOS_SYS_FRAME_UNMAP, run.fcap, run.acap, RUN_VA), 0u);
+                on_window(nullptr);
+                Domain const* const d = thread_domain(g_main);
+                EXPECT_EQ(space_mapped(d, RUN_VA), 0u) << "pages nobody can unmap any more";
+                EXPECT_EQ(domain_ranges(d)->at_base(RUN_VA), nullptr);
+                EXPECT_FALSE(frame_taken(run.base)) << "the run outlived its last holder";
             }
 
             TEST_F(SysPresync, an_exit_unmaps_a_long_window_at_most_one_pass_between_two_windows)
@@ -1415,7 +1576,7 @@ namespace kickos
                 {
                     {
                         IrqLock lock;
-                        cap_seat_authority(entry, AUTH_MEMORY);
+                        testfix::seat_authority(entry, AUTH_MEMORY);
                     }
                     blk = call_as(entry, KOS_SYS_RAM_ALLOC, LONG_PAGES * G);
                     ASSERT_NE(blk, 0u);
@@ -1757,7 +1918,7 @@ namespace kickos
                 ASSERT_NE(g_victim, nullptr);
                 {
                     IrqLock lock;
-                    cap_seat_authority(g_victim, AUTH_MEMORY | AUTH_TASKS);
+                    testfix::seat_authority(g_victim, AUTH_MEMORY | AUTH_TASKS);
                 }
                 g_stop_handle = h;
                 uintptr_t const blk = call_as(g_victim, KOS_SYS_RAM_ALLOC, LONG_PAGES * G);
@@ -2022,7 +2183,7 @@ namespace kickos
                 ASSERT_NE(lender, nullptr);
                 {
                     IrqLock lock;
-                    cap_seat_authority(lender, AUTH_MEMORY | AUTH_TASKS);
+                    testfix::seat_authority(lender, AUTH_MEMORY | AUTH_TASKS);
                 }
                 uintptr_t const blk = call_as(lender, KOS_SYS_RAM_ALLOC, LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
@@ -2080,7 +2241,7 @@ namespace kickos
                 ASSERT_NE(entry, nullptr);
                 {
                     IrqLock lock;
-                    cap_seat_authority(entry, AUTH_MEMORY);
+                    testfix::seat_authority(entry, AUTH_MEMORY);
                 }
                 uintptr_t const blk = call_as(entry, KOS_SYS_RAM_ALLOC, LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
@@ -2107,7 +2268,7 @@ namespace kickos
                 ASSERT_NE(lender, nullptr);
                 {
                     IrqLock lock;
-                    cap_seat_authority(lender, AUTH_MEMORY | AUTH_TASKS);
+                    testfix::seat_authority(lender, AUTH_MEMORY | AUTH_TASKS);
                 }
                 uintptr_t const blk = call_as(lender, KOS_SYS_RAM_ALLOC, LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
@@ -2163,7 +2324,7 @@ namespace kickos
                 ASSERT_NE(lender, nullptr);
                 {
                     IrqLock lock;
-                    cap_seat_authority(lender, AUTH_MEMORY | AUTH_TASKS);
+                    testfix::seat_authority(lender, AUTH_MEMORY | AUTH_TASKS);
                 }
                 for (Thread*& th : g_made)
                 {
@@ -2191,7 +2352,7 @@ namespace kickos
                 ASSERT_NE(lender, nullptr);
                 {
                     IrqLock lock;
-                    cap_seat_authority(lender, AUTH_MEMORY | AUTH_TASKS);
+                    testfix::seat_authority(lender, AUTH_MEMORY | AUTH_TASKS);
                 }
                 uintptr_t const blk = call_as(lender, KOS_SYS_RAM_ALLOC, LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
@@ -2507,7 +2668,7 @@ namespace kickos
                 EXPECT_EQ(tables_reserved(), 0u);
                 EXPECT_EQ(loose_frames(), used) << "a reserved table frame leaked";
                 EXPECT_EQ(call_as(g_main, KOS_SYS_FRAME_UNMAP, run.fcap, run.acap, RUN_VA), 0u);
-                EXPECT_EQ(run_refs(run.obj), refs + 1u) << "the finished map kept a reference";
+                EXPECT_EQ(run_refs(run.obj), refs) << "the finished map kept a reference";
             }
 
             // How a thread's table reserve moved between two of its windows.
@@ -2867,9 +3028,9 @@ namespace kickos
                 uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
                 sys_seam_reset();
                 kos_task_t t = KOS_TASK_NONE;
-                cap_seat_authority(g_main, AUTH_MEMORY);
+                testfix::seat_authority(g_main, AUTH_MEMORY);
                 EXPECT_EQ(create_task(g_main, grant, G, 0, &t), -KOS_EPERM);
-                cap_seat_authority(g_main, AUTH_MEMORY | AUTH_TASKS);
+                testfix::seat_authority(g_main, AUTH_MEMORY | AUTH_TASKS);
                 EXPECT_EQ(err(create_call(g_main, free_decl(), uva(MAIN_PARAMS, TASK_PARAMS_AT), 0)),
                           -KOS_EINVAL);
                 EXPECT_EQ(err(call_as(g_main, KOS_SYS_THREAD_CREATE, p, 0)), -KOS_EINVAL);
@@ -2883,9 +3044,9 @@ namespace kickos
                 p->window_count = 1;
             }
 
-            void undefined_authority(kos_thread_params* p, uintptr_t)
+            void undefined_flag(kos_thread_params* p, uintptr_t)
             {
-                p->authority = UNDEFINED_AUTHORITY;
+                p->flags = 0x80u;
             }
 
             void unknown_policy(kos_thread_params* p, uintptr_t)
@@ -2912,7 +3073,7 @@ namespace kickos
                 ASSERT_NE(grant, 0u);
                 Malformed const cases[] = {
                     {"window list", -KOS_EFAULT, unmapped_window_list},
-                    {"authority", -KOS_EINVAL, undefined_authority},
+                    {"flag", -KOS_EINVAL, undefined_flag},
                     {"policy", -KOS_EINVAL, unknown_policy},
                     {"stack", -KOS_EINVAL, misaligned_stack},
                 };
@@ -3087,10 +3248,10 @@ namespace kickos
                 EXPECT_EQ(g_syncs, 1u) << "a non-cacheable map";
                 EXPECT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, unc, G, KOS_MEM_NOCACHE), 0u);
                 EXPECT_EQ(g_syncs, 1u) << "the same grant again";
-                cap_seat_authority(g_main, 0);
+                testfix::seat_authority(g_main, 0);
                 EXPECT_EQ(err(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, cac, G, KOS_MEM_NOCACHE)),
                           -KOS_EPERM);
-                cap_seat_authority(g_main, AUTH_MEMORY | AUTH_TASKS);
+                testfix::seat_authority(g_main, AUTH_MEMORY | AUTH_TASKS);
                 EXPECT_EQ(g_syncs, 1u) << "a grant refused its authority";
                 EXPECT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, unc, G, 0), 0u);
                 EXPECT_EQ(g_syncs, 2u) << "the retype back to cacheable";

@@ -44,8 +44,8 @@
 #endif
 
 // Root's budgets, which every task the fixture seats without a declaration shares.
-// The init's table width, the width a fixture thread's table takes, and the slab backing both: one
-// fixture table for every thread slot beside the init's.
+// The widest table a directory row seats, the one a task takes where a posture states no other, and
+// the slab backing both: a task's table for every thread slot beside the widest.
 #ifndef KICKOS_SEAM_ROOT_WIDTH
 #define KICKOS_SEAM_ROOT_WIDTH 16
 #endif
@@ -89,12 +89,12 @@
 #define KICKOS_SEAM_BUDGET_FRAME_RUNS 7
 #endif
 #ifndef KICKOS_SEAM_BUDGET_CAP_SLOTS
-#define KICKOS_SEAM_BUDGET_CAP_SLOTS KICKOS_SEAM_CAP_SLOTS
+#define KICKOS_SEAM_BUDGET_CAP_SLOTS KICKOS_SEAM_CAP_WIDTH
 #endif
 
-// A fixture declaration's last two fields: its width, and its budgets by enum kos_budget_kind.
+// A fixture declaration's last two fields: the reserved one, and its budgets by enum kos_budget_kind.
 #define KICKOS_SEAM_DECL_BUDGETS                                                                  \
-    KICKOS_SEAM_CAP_WIDTH,                                                                        \
+    0u,                                                                                           \
     {                                                                                             \
         KICKOS_SEAM_BUDGET_THREADS, KICKOS_SEAM_BUDGET_RAM_BYTES, KICKOS_SEAM_BUDGET_RAM_BLOCKS,     \
             KICKOS_SEAM_BUDGET_PAGES, KICKOS_SEAM_BUDGET_ENDPOINTS,                              \

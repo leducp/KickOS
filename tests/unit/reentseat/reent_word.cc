@@ -3,6 +3,8 @@
 
 #include "../common/seam_pools.h"
 
+#include <new>
+
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
 #include <kickos/reent.h>
@@ -67,7 +69,7 @@ namespace
         {
             KSeam::SetUp();
             g_seat = nullptr;
-            g_task = Task{};
+            new (&g_task) Task{};
             g_task.reent_seat = &g_seat;
         }
 

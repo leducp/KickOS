@@ -101,8 +101,7 @@ int main(int, char**)
 #if UARTCONSOLE_SCRAMBLE_TEST
     // The lines above first, then the garble under them.
     kos_sleep_for(kos_ms(200));
-    auto const s = kos::thread::create(scrambler, nullptr, "scrambler", SCRAMBLER_PRIO,
-                                       {.authority = KOS_AUTH_SYSTEM});
+    auto const s = kos::thread::create(scrambler, nullptr, "scrambler", SCRAMBLER_PRIO);
     if (not s.valid())
     {
         kos::print("[uartconsole] ERROR: scrambler spawn failed\n");

@@ -2,9 +2,8 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # main and one peer program, each declaration running the role main or its name gives it, under
-# the budgets budgetwit.h states. On core 0, so a sweeper's members stay below every other task
-# here on the core they run on; the pager on any core, so its racers run at once where the
-# machine has two.
+# the budgets budgetwit.h states. On core 0; the pager on any core, so its racers run at once where
+# the machine has two.
 
 version: 1
 stdout: kernel
@@ -48,24 +47,14 @@ tasks:
     start: on_request
     budgets: { threads: 4 }
 
-  - name: sweeper
-    program: budgetwit_peer
-    priority: 12
-    ceiling: 12
-    core: 0
-    start: on_request
-    # Its report and shared endpoints, and the wake endpoint of each child paused in its sweep
-    # and of the next.
-    budgets: { threads: 3, endpoints: 5 }
-
-  - name: widths
+  - name: table
     program: budgetwit_peer
     priority: 11
     ceiling: 11
     core: 0
     start: on_request
-    budgets: { threads: 6, notifications: 6 }
-    caps: { width: 8, slots: 48 }
+    budgets: { threads: 2, notifications: 2 }
+    caps: 48
 
   - name: ram
     program: budgetwit_peer

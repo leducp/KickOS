@@ -154,7 +154,7 @@ of gates in the syscall surface, each guarding an act with fleet-wide consequenc
 | `AUTH_IRQ` | binding an interrupt line's dispatch, and arming a controller line |
 | `AUTH_SYSTEM` | ending the system: shutdown and reboot |
 | `AUTH_CONSOLE` | taking over the console from the kernel |
-| `AUTH_TASKS` | creating a task, explicitly or by a spawn that builds one of its own |
+| `AUTH_TASKS` | creating a task |
 | `AUTH_BUS_MASTER` | granting a window over a device that reaches memory by physical address, past every unit |
 
 Where the cut falls between those rows is a design decision and not a listing
@@ -203,7 +203,7 @@ the flag.
 |---|---|---|---|
 | CPU mode | the fabricated first frame (per ISA) | once, at thread creation | no |
 | Memory posture | the thread's composed MPU region set | once, at thread creation | no |
-| Authority | an authority word on the thread | at creation, narrowable | yes |
+| Authority | an authority word on the task | at its creation, narrowable | yes |
 
 `Thread::privileged` survives the split with a narrowed meaning. It still selects the
 memory posture, and only the kernel sets it.
@@ -320,15 +320,13 @@ confinement, once entered, is not exitable.
 
 The mechanism for axis 3, concretely.
 
-**A word on the thread, and no table slot.** The authority word is one `uint32_t` on the
-TCB. It was a byte in padding the struct already carried until M10.1.3 added a seventh
-bit and left the ABI one bit from full; a word is what a general-purpose kernel's ABI
-should not have to widen again. It costs nothing on a 64-bit target, where it sits in
-padding before the task pointer, and eight bytes on a 32-bit one, the word and the
-tail back to the struct's alignment. It costs zero capability-table slots either way.
+**A word on the task, and no table slot.** The authority word is one `uint32_t` in the
+task's record, beside its capability table, and every thread of the task holds it. A
+thread that must hold less than its siblings belongs in another task. The word costs
+zero capability-table slots.
 That arithmetic matters more than it sounds at the bottom of the fleet, where a whole
 per-task table is seven handles: spending one of them on authority would be spending it
-on every board, in every thread, for the life of the system -- and the parts that can
+on every board, in every task, for the life of the system -- and the parts that can
 least afford it are exactly the ones a bring-up task runs on.
 
 **Why not a capability, with the capability machinery right there.** A capability
@@ -339,14 +337,14 @@ thing it named when you were given it? Authority asks no such question. It names
 object, so there is no handle. Nothing can free it out from under its holder, so there
 is no refcount and no generation to bump. Delete the fields that do not apply and what
 is left is a rights word with nothing behind it -- a word in an eight-byte costume,
-paying a well-known index on every board to hold what a word on the thread holds for
+paying a well-known index on every board to hold what a word on the task holds for
 less.
 
 And the fields that do not apply are not merely idle, which is the sharper half of the
 argument. A structure carries its own hazards, and delegation is where they bite:
-spawn copies a source entry's handle and type into the child verbatim, filtered by a
+a task's creation copies a source entry's handle and type into the new table verbatim, filtered by a
 rights bit, because for a real capability that copy *is* delegation. An authority entry
-travelling that path would arrive in the child as a seat the parent never granted, so
+travelling that path would arrive in the new task as a seat its creator never granted, so
 the design would have to grow a refusal at that one site and then keep it -- a rule to
 be re-derived every time the delegation loop is touched, guarding against a copy that
 is only meaningful for the types it is not. With the word off the table there is no
@@ -364,8 +362,8 @@ field unchanged:
 
 - *A value, not an identity.* The word is data, so there is an operation that takes
   some of it away. A boolean has nothing to take.
-- *Monotone in both directions.* A spawn may seat a word on a child, and the kernel
-  refuses any bit the parent does not itself hold; a narrow applies `word &= mask`,
+- *Monotone in both directions.* A create seats a word on the new task, and the
+  kernel refuses any bit the creator's task does not itself hold; a narrow applies `word &= mask`,
   which can only clear. Authority shrinks on the way down and on the way forward, and
   never widens on either -- the same rule a delegated rights mask obeys.
 - *One chokepoint.* Every gate is a single call, so the answer is computed in one
@@ -386,7 +384,7 @@ arrangement and the wrong one -- three of its bits are already spent (`CAP_WAIT`
 `CAP_SIGNAL`, `CAP_TRANSFER`), so the authority set would be capped at five for the
 life of the type, and the sixth would have to come from merging two, fusing precisely
 the powers that were worth separating. What bounds the width here instead is the byte
-itself and the spawn parameter that carries a mask to a child; the exact width is
+itself and the task's declaration that carries the mask; the exact width is
 [`../reference/architecture.md`](../reference/architecture.md).
 
 **Class granularity, forced by arithmetic rather than taste.** The alternative was a
@@ -396,14 +394,14 @@ fit, and it does not nearly fit, so one bit per authority *class* is not a
 simplification anyone chose for elegance.
 
 **Non-delegable, and not by a rule anyone has to remember.** An authority word is not
-in a child's table because it is in nobody's table: there is no entry for a delegation
-to copy, and no rights bit that could have made one copyable. A child's word comes from
-exactly one place -- the mask on the spawn that creates it -- and the kernel is its only
+in a new task's table because it is in nobody's table: there is no entry for a delegation
+to copy, and no rights bit that could have made one copyable. A task's word comes from
+exactly one place -- the mask in its declaration -- and the kernel is its only
 writer. Structural impossibility is worth more than a correct refusal, because a
 refusal is a line of code that a later reader can find redundant and delete.
 
 **One question at every gate.** Every gate asks
-`cap_check_authority(caller, AUTH_x)`, which is true when the caller's authority word
+`cap_check_authority(caller, AUTH_x)`, which is true when the authority word of the caller's task
 holds that bit, and for no other reason. Two things fall out of that. The set of
 authority decisions in the kernel is enumerable by grepping one name, which is the only
 way a claim like "these are all the gates" gets checked rather than asserted, and a
@@ -426,8 +424,8 @@ nothing to take away: the bit *is* the thread's identity.
 
 An authority carried in a word is a value. Dropping one is a mask applied to a single
 byte, which is a small operation precisely *because* the authority was made into data.
-The holder names its own word by the pseudo-handle and hands in a mask; the mask can
-only clear bits. The kernel refuses the corresponding gate from that instant, and it
+The holder names its task's word by the pseudo-handle and hands in a mask; the mask can
+only clear bits, and it clears them for the whole task. The kernel refuses the corresponding gate from that instant, and it
 refuses it uniformly, because every gate was already reduced to the same question asked
 in the same place.
 

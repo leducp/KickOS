@@ -172,6 +172,7 @@ namespace kickos
         g_syncs++;
     }
     void frame_run_release_by_slot(int) {}
+    void frame_run_release(int) {}
 
     struct arch_aspace* domain_space(Domain const*) { return g_own_space; }
     bool task_admit(Task const*, BudgetKind, uint32_t) { return true; }

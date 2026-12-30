@@ -26,4 +26,4 @@ tasks:
     maps: { /shm/share: rw }
     # Every arena block of every arm is reserved at start, and no call frees a block.
     budgets: { ram_blocks: 48, endpoints: 8, notifications: 7, irq_bindings: 7 }
-    caps: { width: 16 }
+    caps: 24

@@ -109,7 +109,7 @@ namespace
             Task* const t = g_dying.record;
             uint16_t const gen = task_gen(t);
             (void)task_release(t, lock);
-            task_member_leave(g_dying.member, kernel().threads.index_of(g_dying.member));
+            task_member_leave(t, g_dying.member, kernel().threads.index_of(g_dying.member));
             if (task_sweep_done(t))
             {
                 task_report_death(t, gen, lock);
@@ -390,7 +390,7 @@ namespace kickos
                     Thread* const c = seat_pool(slot, PRIO_CREATOR);
                     join_task(c, own);
                     attach_caps(c, KICKOS_SEAM_CAP_WIDTH);
-                    cap_seat_authority(c, authority);
+                    testfix::seat_authority(c, authority);
                     k.current(kickos_kernel_core()) = c;
                     ASSERT_TRUE(c->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                            ARCH_MPU_R | ARCH_MPU_W));
@@ -511,7 +511,7 @@ namespace kickos
                     {
                         return nullptr;
                     }
-                    cap_seat_authority(e, AUTH_TASKS | AUTH_IRQ);
+                    testfix::seat_authority(e, AUTH_TASKS | AUTH_IRQ);
                     EXPECT_TRUE(e->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                            ARCH_MPU_R | ARCH_MPU_W));
                     kernel().current(kickos_kernel_core()) = e;
@@ -536,15 +536,24 @@ namespace kickos
                     return made;
                 }
 
-                // Another creator in pool slot `slot`, a member of the current creator's task,
-                // holding `authority`. The current creator stays current.
+                // Another creator in pool slot `slot`, in task slot `slot`, holding `authority`. The
+                // current creator stays current.
                 Thread* co_creator(int slot, uint32_t authority)
                 {
-                    Thread* const c = sched::current();
                     Thread* const o = seat_pool(slot, PRIO_CREATOR);
-                    join_task(o, c->task);
+                    join_task(o, task(slot));
                     attach_caps(o, KICKOS_SEAM_CAP_WIDTH);
-                    cap_seat_authority(o, authority);
+                    testfix::seat_authority(o, authority);
+                    EXPECT_TRUE(o->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+                                           ARCH_MPU_R | ARCH_MPU_W));
+                    return o;
+                }
+
+                // Another thread of the current creator's task, in pool slot `slot`.
+                Thread* sibling(int slot)
+                {
+                    Thread* const o = seat_pool(slot, PRIO_CREATOR);
+                    join_task(o, sched::current()->task);
                     EXPECT_TRUE(o->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                            ARCH_MPU_R | ARCH_MPU_W));
                     return o;
@@ -569,9 +578,10 @@ namespace kickos
             constexpr size_t DECL_PEER0 = 1;
             constexpr size_t DECL_PEER1 = 2;
 
-            // A link naming a slot no fixture seats, whose thread holds no table: a walk that
-            // follows it faults.
-            constexpr uint16_t POISON_LINK = static_cast<uint16_t>(KICKOS_SEAM_THREAD_SLOTS << 8);
+            // A link naming a task slot no fixture seats, which holds no table: a walk that follows
+            // it faults.
+            constexpr int POISON_SLOT = 9;
+            constexpr uint16_t POISON_LINK = static_cast<uint16_t>((POISON_SLOT + 1) << 8);
         }
 
         TEST_F(ProgramCreate, the_named_instance_starts_at_its_declared_priority_with_its_name_as_argv)
@@ -1163,7 +1173,7 @@ namespace kickos
                 IrqLock lock;
                 gen = task_gen(record);
                 (void)task_release(record, lock);
-                task_member_leave(e, kernel().threads.index_of(e));
+                task_member_leave(record, e, kernel().threads.index_of(e));
             }
             EXPECT_EQ(pending(c, base), 0u) << "raised while the last member still sweeps";
             {
@@ -1249,13 +1259,13 @@ namespace kickos
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
             uint32_t const note = note_for(c, 1u, false);
-            uint16_t const head = c->cap_free_head;
+            uint16_t const head = c->task->caps.free_head;
             EXPECT_EQ(watch("peer0", note), -KOS_EALREADY) << "never started";
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             end(h);
             EXPECT_EQ(watch("peer0", note), -KOS_EALREADY) << "dead and swept";
-            EXPECT_EQ(c->cap_free_head, head) << "an arm answering already took a slot";
+            EXPECT_EQ(c->task->caps.free_head, head) << "an arm answering already took a slot";
             EXPECT_TRUE(none_armed());
         }
 
@@ -1290,7 +1300,7 @@ namespace kickos
             Thread* const w = seat_pool(5, PRIO_CREATOR);
             join_task(w, task(1));
             attach_caps(w, KICKOS_SEAM_CAP_WIDTH);
-            cap_seat_authority(w, AUTH_TASKS);
+            testfix::seat_authority(w, AUTH_TASKS);
             ASSERT_TRUE(w->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                    ARCH_MPU_R | ARCH_MPU_W));
             kernel().current(kickos_kernel_core()) = w;
@@ -1368,12 +1378,12 @@ namespace kickos
             ASSERT_EQ(create("peer0", &h), 0);
             int64_t const w1 = watch("peer0", note1);
             ASSERT_GE(w1, 0);
-            uint16_t const head = c->cap_free_head;
+            uint16_t const head = c->task->caps.free_head;
             int64_t const w2 = watch("peer0", note2);
             ASSERT_GE(w2, 0);
             EXPECT_NE(w2, w1) << "the replacement kept the replaced handle";
             EXPECT_EQ(w2 & KCAP_INDEX_MASK, w1 & KCAP_INDEX_MASK) << "a second entry";
-            EXPECT_EQ(c->cap_free_head, head) << "the re-arm took a slot";
+            EXPECT_EQ(c->task->caps.free_head, head) << "the re-arm took a slot";
             EXPECT_EQ(testfix::watch_list(DECL_PEER0).size(), 1u);
             EXPECT_EQ(refs_of(c, base1), refs1) << "the replaced watch kept its reference";
             EXPECT_EQ(refs_of(c, base2), refs2 + 1u);
@@ -1406,7 +1416,7 @@ namespace kickos
             EXPECT_EQ(refs_of(c, base2), refs2);
         }
 
-        TEST_F(ProgramCreate, a_sibling_keeps_its_own_watch_when_another_thread_re_arms)
+        TEST_F(ProgramCreate, another_task_keeps_its_own_watch_when_this_one_re_arms)
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
@@ -1423,12 +1433,40 @@ namespace kickos
             int64_t const w2 = watch(c2, "peer0", note2);
             ASSERT_GE(w2, 0);
             ASSERT_GE(watch("peer0", other), 0);
-            EXPECT_EQ(testfix::watch_list(DECL_PEER0).size(), 2u) << "one watch per thread";
+            EXPECT_EQ(testfix::watch_list(DECL_PEER0).size(), 2u) << "one watch per task";
             end(h);
-            EXPECT_EQ(pending(c, base), 1u << 3) << "the re-arming thread's watch";
-            EXPECT_EQ(pending(c2, base2), 1u << 2) << "the sibling's watch went with the re-arm";
+            EXPECT_EQ(pending(c, base), 1u << 3) << "the re-arming task's watch";
+            EXPECT_EQ(pending(c2, base2), 1u << 2) << "the other task's watch went with the re-arm";
             IrqLock lock;
             EXPECT_EQ(handle_close(c2, static_cast<uint32_t>(w2), lock), 0);
+        }
+
+        TEST_F(ProgramCreate, a_sibling_s_watch_replaces_the_one_its_task_holds)
+        {
+            creator(AUTH_TASKS);
+            Thread* const c = sched::current();
+            Thread* const s = sibling(5);
+            uint32_t base = KCAP_INVALID;
+            uint32_t base2 = KCAP_INVALID;
+            uint32_t const note = note_for(c, 1u, false, &base);
+            uint32_t const note2 = note_for(c, 2u, false, &base2);
+            kos_task_t h = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer0", &h), 0);
+            int64_t const w1 = watch("peer0", note);
+            ASSERT_GE(w1, 0);
+            int64_t const w2 = watch(s, "peer0", note2);
+            ASSERT_GE(w2, 0);
+            EXPECT_EQ(testfix::watch_list(DECL_PEER0).size(), 1u) << "one watch per task";
+            {
+                IrqLock lock;
+                EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w1), lock), -KOS_EBADF)
+                    << "the replaced handle still names the entry";
+            }
+            end(h);
+            EXPECT_EQ(pending(c, base), 0u) << "the replaced watch raised";
+            EXPECT_EQ(pending(c, base2), 1u << 2) << "the sibling's watch did not raise";
+            IrqLock lock;
+            EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w2), lock), 0);
         }
 
         TEST_F(ProgramCreate, a_refused_re_arm_keeps_the_earlier_watch)
@@ -1505,7 +1543,7 @@ namespace kickos
             creator(AUTH_TASKS | AUTH_IRQ);
             Thread* const c = sched::current();
             Thread* const c2 = co_creator(5, AUTH_TASKS | AUTH_IRQ);
-            ASSERT_EQ(kernel().threads.slots()[KICKOS_SEAM_THREAD_SLOTS - 1].caps, nullptr)
+            ASSERT_EQ(kernel().tasks()[POISON_SLOT].caps.chunks, nullptr)
                 << "fixture: the poison names a table";
             uint32_t base = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
@@ -1524,8 +1562,8 @@ namespace kickos
             std::vector<uint16_t> const b = testfix::watch_list(DECL_PEER1);
             ASSERT_EQ(a.size(), 1u);
             ASSERT_EQ(b.size(), 2u);
-            int const slot = kernel().threads.index_of(c);
-            int const slot2 = kernel().threads.index_of(c2);
+            int const slot = static_cast<int>(c->task - kernel().tasks().base);
+            int const slot2 = static_cast<int>(c2->task - kernel().tasks().base);
             EXPECT_EQ((a[0] >> 8) - 1, slot);
             EXPECT_EQ((b[0] >> 8) - 1, slot2) << "the last armed heads its list";
             EXPECT_EQ((b[1] >> 8) - 1, slot);
@@ -1551,7 +1589,7 @@ namespace kickos
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
-            ASSERT_EQ(kernel().threads.slots()[KICKOS_SEAM_THREAD_SLOTS - 1].caps, nullptr)
+            ASSERT_EQ(kernel().tasks()[POISON_SLOT].caps.chunks, nullptr)
                 << "fixture: the poison names a table";
             Thread* t[4] = {c, nullptr, nullptr, nullptr};
             for (int i = 1; i < 4; i++)
@@ -2151,11 +2189,11 @@ namespace kickos
             uint32_t w = KCAP_INVALID;
             {
                 IrqLock lock;
-                for (uint32_t i = KICKOS_CAP_FIRST_DYNAMIC; i < thread_cap_capacity(c_); i++)
+                for (uint32_t i = KICKOS_CAP_FIRST_DYNAMIC; i < c_->task->caps.width; i++)
                 {
-                    if (cap_slot(c_->caps, i)->type == static_cast<uint8_t>(CapType::CAP_WATCH))
+                    if (cap_slot(c_->task->caps.chunks, i)->type == static_cast<uint8_t>(CapType::CAP_WATCH))
                     {
-                        w = (static_cast<uint32_t>(cap_slot(c_->caps, i)->gen) << KCAP_INDEX_BITS) | i;
+                        w = (static_cast<uint32_t>(cap_slot(c_->task->caps.chunks, i)->gen) << KCAP_INDEX_BITS) | i;
                     }
                 }
             }

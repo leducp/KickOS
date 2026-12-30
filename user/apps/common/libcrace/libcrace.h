@@ -62,12 +62,12 @@ namespace libcrace
     inline uint32_t g_began = 0;
     inline uint32_t g_ended = 0;
 
-    // Each racer holds, at these slots, the notification its task's racers wait on and the one the
-    // other task's wait on. A task's last racer to run its first block signals the other task and
-    // waits for it, so no racer of either task runs a second block before every racer of both has
-    // run its first.
-    constexpr kos_cap_t MEET_OWN = KOS_SPAWN_DELEGATED_CAP0;
-    constexpr kos_cap_t MEET_OTHER = KOS_SPAWN_DELEGATED_CAP0 + 1;
+    // The notification a task's racers wait on and the one the other task's wait on: the peer's
+    // own at the slots its create gives it, main's written before its racers exist. A task's last
+    // racer to run its first block signals the other task and waits for it, so no racer of either
+    // task runs a second block before every racer of both has run its first.
+    inline kos_cap_t g_meet_own = KOS_SPAWN_DELEGATED_CAP0;
+    inline kos_cap_t g_meet_other = KOS_SPAWN_DELEGATED_CAP0 + 1;
 
     // Every gate and count at 0, before any thread of the run exists.
     inline void gates_seat()
@@ -107,11 +107,11 @@ namespace libcrace
             return;
         }
         uint32_t bits = 0;
-        (void)kos_notify(MEET_OTHER);
-        if (kos_notify_bind(MEET_OWN) == 0)
+        (void)kos_notify(g_meet_other);
+        if (kos_notify_bind(g_meet_own) == 0)
         {
             (void)kos_notify_wait(1u, KOS_NEVER, &bits);
-            (void)kos_notify_unbind(MEET_OWN);
+            (void)kos_notify_unbind();
         }
         for (uint32_t k = 1; k < TASK_RACERS; k++)
         {
@@ -126,15 +126,12 @@ namespace libcrace
         return kos::thread::create(entry, arg, name, prio, {.core_mask = core_mask});
     }
 
-    // A racer of this task, holding `own` at MEET_OWN and `other` at MEET_OTHER.
-    inline kos::thread::Handle spawn_racer(void (*entry)(void*), int w, kos_cap_t own,
-                                           kos_cap_t other)
+    // A racer of this task.
+    inline kos::thread::Handle spawn_racer(void (*entry)(void*), int w)
     {
         void* const arg = reinterpret_cast<void*>(static_cast<uintptr_t>(w));
-        kos_cap_grant const meet[2] = {{own, KOS_CAP_WAIT}, {other, KOS_CAP_SIGNAL}};
         return kos::thread::create(entry, arg, "racer", WORKER_PRIO,
-                                   {.policy = KOS_POLICY_RR, .quantum = QUANTUM, .caps = meet,
-                                    .cap_count = 2});
+                                   {.policy = KOS_POLICY_RR, .quantum = QUANTUM});
     }
 
     inline char letter(int w, int i)

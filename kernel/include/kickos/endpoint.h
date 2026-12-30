@@ -81,8 +81,8 @@ namespace kickos
 #endif
         // The conventional single receiver, re-set at every recv. One server per endpoint
         // is documented, not enforced. Also the boost target when a caller parks on
-        // send_waiters. MUST be cleared in the endpoint close/teardown arm when the server
-        // drops its WAIT cap, else this raw pointer dangles onto a reused TCB.
+        // send_waiters. MUST be cleared when its task drops a WAIT cap, when no WAIT cap is
+        // left, and at the server's death, else this raw pointer dangles onto a reused TCB.
         // Write it ONLY through endpoint_server_set/endpoint_server_clear (sync.h) once the
         // endpoint is live; the chain above indexes this field, and a bare store leaves that
         // chain stale. The slot claim in kernel/syscall/syscall_ipc.cc is the one bare store,

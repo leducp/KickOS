@@ -49,11 +49,14 @@ namespace
         }
     }
 
-    void server(void*) // caps: the endpoint, to receive on
+    // The endpoint, written before the server and the caller exist.
+    kos_cap_t g_ep = KOS_CAP_NONE;
+
+    void server(void*)
     {
         uint32_t word = 0;
         kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, KOS_SPAWN_DELEGATED_CAP0, 0, KOS_NEVER);
+        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
         while (true)
         {
             (void)kos_reply_recv(opts.info.reply_to, &word,
@@ -61,13 +64,13 @@ namespace
         }
     }
     // KOS_NEVER and one word: the shape a fast path takes.
-    void caller(void*) // caps: the endpoint, to call
+    void caller(void*)
     {
         uint32_t word = 0;
         while (true)
         {
             kos::sleep_for(std::chrono::nanoseconds{BEAT_NS});
-            (void)kos_call(KOS_SPAWN_DELEGATED_CAP0, &word, sizeof(word), sizeof(word), KOS_NEVER);
+            (void)kos_call(g_ep, &word, sizeof(word), sizeof(word), KOS_NEVER);
         }
     }
 }
@@ -76,20 +79,15 @@ int main(int, char**)
 {
     kos::print("tele_pingpong: bounded telemetry workload\n");
 
-    kos_cap_t ep = KOS_CAP_NONE;
-    bool ready = kos_endpoint_create(&ep) == 0;
-    kos_cap_grant const receives[] = {{ep, KOS_CAP_WAIT}};
-    kos_cap_grant const calls[] = {{ep, KOS_CAP_SIGNAL}};
+    bool ready = kos_endpoint_create(&g_ep) == 0;
     ready = kos::thread::create(ping, nullptr, "ping", 10).valid() and ready;
     ready = kos::thread::create(pong, nullptr, "pong", 10).valid() and ready;
     for (int i = 0; i < SLEEPERS; i++)
     {
         ready = kos::thread::create(sleeper, nullptr, "sleeper", 5).valid() and ready;
     }
-    ready = kos::thread::create(server, nullptr, "server", 7,
-                                {.caps = receives, .cap_count = 1}).valid() and ready;
-    ready = kos::thread::create(caller, nullptr, "caller", 7,
-                                {.caps = calls, .cap_count = 1}).valid() and ready;
+    ready = kos::thread::create(server, nullptr, "server", 7).valid() and ready;
+    ready = kos::thread::create(caller, nullptr, "caller", 7).valid() and ready;
     if (not ready)
     {
         kos::print("tele_pingpong: a worker was refused\n");

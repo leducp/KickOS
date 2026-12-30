@@ -165,7 +165,7 @@ namespace kickos
     // Every minting call returns a status and writes its handle out-parameter on every path
     // (KCAP_INVALID on failure): a handle spends all 32 bits, so the dispatch answers it beside
     // the status. A charged create and irq_claim
-    // can answer -KOS_ENOMEM the pool, -KOS_EMFILE the caller's table, or -KOS_EAGAIN the
+    // can answer -KOS_ENOMEM the pool, -KOS_EMFILE the task's table, or -KOS_EAGAIN the
     // calling task's ceiling for that pool while the pool still holds slots (task.h).
     //
     // IPC endpoints (syscall_ipc.cc).
@@ -177,15 +177,15 @@ namespace kickos
     // carrying `badge`. The source must hold SIGNAL and HANDOUT, which no badged copy holds. Takes
     // its own IrqLock.
     int endpoint_badge(Thread* c, uint32_t src_cap, uint32_t badge, uint32_t* out_cap);
-    // The badge of the capability `cap` names in c's table. `cap` must have resolved in the
+    // The badge of the capability `cap` names for `c`. `cap` must have resolved in the
     // same IrqLock hold.
     inline uint32_t sender_badge(Thread* c, uint32_t cap)
     {
         if (cap == KOS_CAP_STDOUT)
         {
-            return cap_badge(*cap_lookup(c, cap)); // the entry is the kernel's, not in c's table
+            return cap_badge(*cap_lookup(c, cap)); // the entry is the kernel's, in no table
         }
-        return cap_badge(*cap_slot(c->caps, cap & KCAP_INDEX_MASK));
+        return cap_badge(*cap_slot(c->task->caps.chunks, cap & KCAP_INDEX_MASK));
     }
 #if KICKOS_AMP_NODE
     // An endpoint whose receiver runs in another node's kernel, seated at boot. Caller holds

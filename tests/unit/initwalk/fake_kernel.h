@@ -83,13 +83,22 @@ namespace fake
         int64_t badge;
     };
 
+    // A thread's parameters, and what its task's create gives the task where it is the entry.
+    struct EntryParams : kos_thread_params
+    {
+        kos_cap_grant const* caps = nullptr;
+        uint16_t const* cap_dest = nullptr;
+        uint8_t cap_count = 0;
+        uint32_t authority = 0;
+    };
+
     struct Thread
     {
         kos_thread_t handle;
         kos_task_t task;
         size_t owner; // into tasks()
         std::string name;
-        kos_thread_params params;
+        EntryParams params;
         std::vector<kos_window> windows;
         std::vector<Cap> caps; // the delegated capabilities, then the lines a create claimed for it
         std::vector<uint16_t> dest; // each delegated capability's destination, 0 for its default
@@ -273,7 +282,7 @@ namespace fake
     // errno a create answers. Stands for the task a program's create builds before its entry thread.
     int empty_task(void* mem_base, uint32_t mem_size, kos_task_t* out_task);
     // The spawn rules a create's entry thread meets, applied to a thread joining `into`.
-    int spawn_into(struct kos_thread_params const* params, kos_task_t into, kos_thread_t* out_thread);
+    int spawn_into(EntryParams const* params, kos_task_t into, kos_thread_t* out_thread);
     // Narrows a task's priority ceiling and core grant, a 0 leaving that half alone.
     void narrow_task(kos_task_t task, uint8_t ceiling, uint32_t cores);
     // Publishes the endpoint `ep` as the console, served by `task` or by the caller's own task for

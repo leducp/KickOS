@@ -88,7 +88,7 @@ TEST_F(CapBadge, a_released_slot_hands_no_badge_to_the_next_entry)
     // time. Bounded by the table width: cap_install refuses past it.
     uint32_t reused = KCAP_INVALID;
     bool seen = false;
-    for (uint32_t i = 0; i < thread_cap_capacity(t) and not seen; i++)
+    for (uint32_t i = 0; i < t->task->caps.width and not seen; i++)
     {
         uint32_t cap = KCAP_INVALID;
         if (notify_badge(t, src, 0u, &cap) != 0)
@@ -145,13 +145,13 @@ TEST_F(CapBadge, a_mint_at_the_reference_ceiling_is_refused_and_seats_nothing)
     ASSERT_GE(idx, 0);
     uint8_t const held = kernel().notifies.refs()[idx];
     kernel().notifies.refs()[idx] = UINT8_MAX;
-    uint16_t const free_head = t->cap_free_head;
+    uint16_t const free_head = t->task->caps.free_head;
 
     uint32_t out = 0u;
     EXPECT_EQ(notify_badge(t, src, 3u, &out), -KOS_EOVERFLOW);
     EXPECT_EQ(out, KCAP_INVALID);
     EXPECT_EQ(kernel().notifies.refs()[idx], UINT8_MAX);
-    EXPECT_EQ(t->cap_free_head, free_head) << "a refused mint seated a capability";
+    EXPECT_EQ(t->task->caps.free_head, free_head) << "a refused mint seated a capability";
     kernel().notifies.refs()[idx] = held;
 }
 
@@ -216,12 +216,12 @@ TEST_F(CapBadge, a_delegated_copy_carries_the_badge)
         rights = e->rights;
         carried = cap_badge(*e);
         ASSERT_TRUE(obj_ref_inc(CapType::CAP_NOTIFY, obj, rights));
-        ASSERT_NE(cap_install_at(child, KICKOS_CAP_FIRST_DYNAMIC, obj, CapType::CAP_NOTIFY,
+        ASSERT_NE(cap_install_at(&child->task->caps, KICKOS_CAP_FIRST_DYNAMIC, obj, CapType::CAP_NOTIFY,
                                  rights, carried),
                   nullptr);
     }
     uint32_t const childs = (static_cast<uint32_t>(
-                                 cap_slot(child->caps, KICKOS_CAP_FIRST_DYNAMIC)->gen)
+                                 cap_slot(child->task->caps.chunks, KICKOS_CAP_FIRST_DYNAMIC)->gen)
                              << KCAP_INDEX_BITS)
                             | KICKOS_CAP_FIRST_DYNAMIC;
     EXPECT_EQ(badge_of(child, childs), 12u) << "the copy landed unbadged and would raise bit 0";

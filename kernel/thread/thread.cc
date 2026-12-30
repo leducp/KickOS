@@ -545,11 +545,6 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
         presync_fresh(t);
 #endif
-        // Must follow the kmemset, which would otherwise zero the directory pointer AND the
-        // free-list head the caller already reserved and threaded.
-        t->caps = attr.cap_dir;
-        t->cap_free_head = attr.cap_free_head;
-        t->cap_width = attr.cap_width;
         t->spawner_tag = attr.spawner_tag;
         t->id = assign_thread_id();
         int const pslot = kernel().threads.index_of(t);

@@ -340,8 +340,8 @@ no line attached is a complete notification.
   spawned pinned.
 - **The bind is explicit and it is the WAITER's.** `kos_notify_bind(notify_cap)` says "this
   thread is this object's one waiter". It cannot be done at the claim: a driver's lines are
-  claimed by the SPAWNER, which needs `KOS_AUTH_IRQ`, delegated into the threads it spawns, and
-  then closed, so the claiming thread is neither the waiter nor a holder afterwards.
+  claimed by the task's CREATOR, which needs `KOS_AUTH_IRQ`, delegated to the task it creates, and
+  then closed, so the claiming thread is neither the waiter nor in a task that holds the line.
 - **It returns NOTHING.** A waiter cannot learn its signallers' badges, so the honest accept-all
   mask is an ordinary argument of the wait rather than a value the bind could pretend to know.
 - **A second thread binding the same object is refused `-KOS_EBUSY`**, and so is a thread
@@ -460,8 +460,8 @@ the party that handed the capability out chose.
   badge, and a badged copy, holding no `HANDOUT`, cannot mint itself another client's. `KOS_BADGE_NONE`
   (0) is refused with `-KOS_EINVAL`, being what an unbadged capability delivers.
 - **The badge is stored at the width it is delivered at**, `CapEntry::badge`, and travels with
-  every copy of the capability: a spawn stages a delegated grant's badge whole
-  (`thread_create_call`, `kernel/syscall/syscall_thread.cc`).
+  every copy of the capability: a task's create copies a delegated grant's badge whole
+  (`task_caps_give`, `kernel/syscall/syscall_thread.cc`).
 - **Every delivery writes it into `kos_recv_info.badge`**: a send or a call meeting a parked
   receiver, a receive meeting a parked sender or caller (`Thread::ipc.badge`, which holds it while
   the sender is parked), the register fastpath, and a far call, whose ring slot carries it
@@ -569,13 +569,13 @@ server's next log entry. It is the only arm that fails when that line goes.
 Neither term scans the handle table. The callers waiting for a reply come from
 `Thread::reply_waiters`, one entry per call `t` keeps unanswered, and the endpoint-server term from the chain
 through `Endpoint::next_served` -- both O(donors) rather than O(table), and
-`kernel/include/kickos/thread.h` forbids a table walk here in as many words. A capacity-bounded
-scan would in any case be wrong now that width is per task: the init's width is ROOT's,
-and a scan of `t`'s table is bounded by `thread_cap_capacity(t)`. Nothing here scans an object
+`thread_effective_prio` may not walk a table: a task's is shared by all its threads and says
+nothing of which one serves. Nothing here scans an object
 pool either: the
 same cheap-scan philosophy as the mutex held-list walk. `Endpoint::server` is a raw
-`Thread*` set at every recv and CLEARED in the endpoint close/teardown arm when the server
-drops its `WAIT` cap (waker-cleared discipline, like every wait edge).
+`Thread*` set at every recv and CLEARED when the server's task drops a `WAIT` cap on the endpoint,
+when no `WAIT` cap is left, and when the server ends (waker-cleared discipline, like every wait
+edge).
 
 ## A FAR call -- the receiver is in another kernel
 
@@ -1036,14 +1036,19 @@ A caller is answered exactly once per park:
 | `kos_call` deadline expires in `CALL_REPLY_WAIT` | timer unwinds the donor list, reverts D3 | woken, `-KOS_ETIMEDOUT`; the server still keeps the address |
 | server dies with calls unanswered (fault -> exit) | `cap_teardown` answers each one on `reply_waiters`, and each far record it took | every one woken, `-KOS_EPIPE`; a far one, an empty answer |
 | the far server's node stops | its notice in the window, the doorbell service (`endpoint_far_stopped_abort`) | woken, `-KOS_EPIPE`, unless its reply was already in the ring |
-| server dies while caller still in `CALL_SEND_WAIT`, a `CAP_WAIT` or `KOS_CAP_HANDOUT` holder remaining | nothing: the endpoint can still be served | stays parked under its deadline |
+| server dies while caller still in `CALL_SEND_WAIT`, a `CAP_WAIT` or `KOS_CAP_HANDOUT` holder remaining, its own task included | nothing: the endpoint can still be served | stays parked under its deadline |
 | the last `CAP_WAIT` and `KOS_CAP_HANDOUT` holder goes while caller still in `CALL_SEND_WAIT` | the drop drains `send_waiters` | woken, `-KOS_ECONNREFUSED` |
 | endpoint destroyed while a reply is outstanding | nothing -- the address names the CALLER, not the endpoint | server can still reply; woken normally |
 | info-less receiver hit at recv (slowpath) | wake the popped caller `-KOS_ENOTSUP`, recv keeps scanning | woken, `-KOS_ENOTSUP` |
-| server closes / loses its `WAIT` cap while `ep->server == it` | close arm clears `ep->server` + recomputes | any lingering D2 donation dropped |
+| a thread of the server's task closes or narrows away a `WAIT` cap while `ep->server` is set | the drop clears `ep->server` and recomputes the server's priority | any lingering D2 donation dropped |
+
+A receiver waits on the endpoint, not on the capability it came through: another thread of its task
+may close that one while it waits. The drop of the last `CAP_WAIT` capability, in any task, by a
+close, a narrow or a task's end, wakes every receiver parked there with `-KOS_EBADF`. While another
+holds one, the receiver goes on waiting and takes the next message.
 
 A server may keep any number of callers, so its death answers them `KCAP_TEARDOWN_CHUNK` (4) to one
-hold of the lock, as it sweeps its capabilities. A teardown wake runs with
+hold of the lock, after it has stopped serving its endpoints. A teardown wake runs with
 the closer `dying` and still `RUNNING`: `EXITED` is set only after `cap_teardown` returns.
 `sched::wake` defers the switch for a woken caller that does not outrank the closer and ADMITS one
 that does, so what makes this safe is that the sweep is RESUMABLE, not that it is uninterrupted. The

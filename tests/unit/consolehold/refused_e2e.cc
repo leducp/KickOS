@@ -134,7 +134,7 @@ TEST_F(ConsoleRefused, the_console_authority_s_holder_writes_at_the_reclaimed_co
 {
     run_isolated([]() {
         ASSERT_NO_FATAL_FAILURE(stage_published());
-        cap_seat_authority(g_writer, AUTH_CONSOLE);
+        testfix::seat_authority(g_writer, AUTH_CONSOLE);
         EXPECT_EQ(write_user("live\n"), -KOS_EBUSY);
         end_served_task();
         ASSERT_EQ(deviceseam::g_reclaims, 0u) << "fixture: the reclaim did not wait for the window";

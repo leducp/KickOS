@@ -217,23 +217,31 @@ cannot:
   but neither holder count, so it must *not* trigger this; that is exactly why the counts
   are separate.
 - **The parked senders.** When the drop of a right leaves the endpoint dead for good -- the
-  last `CAP_WAIT` and the last `CAP_HANDOUT` gone, by a close, a narrow, or the holder's
-  exit -- any senders already parked would otherwise wait forever. So the close protocol
+  last `CAP_WAIT` and the last `CAP_HANDOUT` gone, by a close, a narrow, or the end of
+  the holder's task -- any senders already parked would otherwise wait forever. So the close protocol
   ([Chapter 8.2](adding-a-kernel-object-type-the-additive-recipe.md)) for an endpoint wakes
   every parked sender with the same answer a new sender would get, `-ECONNREFUSED`:
 
 ```
-case CAP_ENDPOINT:   // obj_close_protocol arm; runs on close, narrow AND teardown
+case CAP_ENDPOINT:   // endpoint_rights_dropped: runs on close, narrow AND a task's end
     ep = resolve(e.obj)
     servable = endpoint_servable(ep)   // a holder left, or the live published console
     if dropped has CAP_HANDOUT and ep->handout_holders > 0:  ep->handout_holders--
     if dropped has CAP_WAIT and ep->recv_holders > 0:        ep->recv_holders--
+    if ep->recv_holders == 0:                     // nobody can receive here any more
+        while ((r = wq_pop_highest(ep->recv_waiters)) != nullptr):
+            r->wait_result = -EBADF
+            sched::wake(r)
     if servable and not endpoint_servable(ep):    // this drop left it dead for good
         while ((s = wq_pop_highest(ep->send_waiters)) != nullptr):
             s->wait_result = -ECONNREFUSED
             sched::wake(s)
     return 0     // a close is never refused
 ```
+
+The parked receivers are woken too. The threads of a task share its capabilities, so one of
+them may close the capability a sibling is receiving through. Once no capability to receive is
+left on the endpoint, no message can be taken there, and each receiver gets `-EBADF`.
 
 `-EPIPE` keeps one meaning: the server died holding the request, which the reply
 capability's own close arm answers (`reference/ipc-call-reply.md`).

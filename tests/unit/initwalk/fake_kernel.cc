@@ -1441,7 +1441,7 @@ int kos_mem_self_grant(void* base, size_t size, uint32_t flags)
 
 static int create_task(void* mem_base, uint32_t mem_size, uint32_t mem_flags, uint16_t decl, kos_task_t* out_task,
                        size_t call);
-static int spawn_thread(struct kos_thread_params const* params, kos_task_t into, kos_thread_t* out_thread,
+static int spawn_thread(fake::EntryParams const* params, kos_task_t into, kos_thread_t* out_thread,
                         size_t call);
 static void publish(kos_cap_t ep, int64_t served_by);
 
@@ -1595,7 +1595,7 @@ static int create_declared(char const* program, struct kos_task_params const* pa
     {
         return made;
     }
-    kos_thread_params p = {};
+    fake::EntryParams p = {};
     p.name = params->instance;
     p.prio = t.priority;
     p.policy = KOS_POLICY_FIFO;
@@ -2035,7 +2035,7 @@ int64_t kickos_monotonic_now(void)
 
 int kos_thread_create(struct kos_thread_params const* params, kos_thread_t* out_thread)
 {
-    size_t const call = record("kos_thread_create", {params->cap_count, params->window_count});
+    size_t const call = record("kos_thread_create", {0u, params->window_count});
     if (params->name != nullptr)
     {
         g_calls[call].text = params->name;
@@ -2046,10 +2046,12 @@ int kos_thread_create(struct kos_thread_params const* params, kos_thread_t* out_
     {
         return finish(call, rc);
     }
-    return spawn_thread(params, KOS_TASK_NONE, out_thread, call);
+    fake::EntryParams own = {};
+    static_cast<kos_thread_params&>(own) = *params;
+    return spawn_thread(&own, KOS_TASK_NONE, out_thread, call);
 }
 
-static int spawn_thread(struct kos_thread_params const* params, kos_task_t into, kos_thread_t* out_thread,
+static int spawn_thread(fake::EntryParams const* params, kos_task_t into, kos_thread_t* out_thread,
                         size_t call)
 {
     uint8_t const prio = params->prio;
@@ -2486,7 +2488,7 @@ namespace fake
         return create_task(mem_base, mem_size, 0u, 0u, out_task, call);
     }
 
-    int spawn_into(struct kos_thread_params const* params, kos_task_t into, kos_thread_t* out_thread)
+    int spawn_into(EntryParams const* params, kos_task_t into, kos_thread_t* out_thread)
     {
         size_t const call = record("fake_spawn_into", {params->cap_count, params->window_count});
         *out_thread = KOS_THREAD_NONE;

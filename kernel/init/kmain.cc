@@ -322,7 +322,7 @@ namespace kickos
         }
 #endif
 
-        // Must precede the cap_slab_attach below: this rebuilds the free-chunk list from
+        // Must precede the cap_table_attach below: this rebuilds the free-chunk list from
         // scratch, so running it afterwards would hand root's run back to the free list.
         cap_slab_init();
         cap_console_reset();
@@ -375,12 +375,6 @@ namespace kickos
         // reclaim-point harvest cannot push this block onto the KICKOS_USER_STACK_SIZE list.
         root_attr.kstack_owned = true;
 #endif
-        root_attr.cap_dir = cap_directory(ThreadPool::ROOT_INDEX);
-        if (not cap_slab_attach(root_attr.cap_dir, cap_root_width(), &root_attr.cap_free_head,
-                                &root_attr.cap_width))
-        {
-            kpanic(diag::kBootRootRun);
-        }
 #if KICKOS_KERNEL_CORES > 1
         root_attr.core_mask = static_cast<uint32_t>(KICKOS_ROOT_CORE_MASK);
 #endif
@@ -414,12 +408,14 @@ namespace kickos
         // size class is KICKOS_USER_STACK_SIZE, and there is no ustack_free on these boards.
         KICKOS_ASSERT(not root_tcb->kstack_owned);
 #endif
-        // Ordering matters twice: after thread_create, which zeroes the TCB and would wipe the
-        // word; before sched::start(), so it is in place before root's first instruction.
+        // After thread_create, which may resolve root's task, and before root's first instruction.
         {
             IrqLock lock;
-            cap_seat_authority(root_tcb, CAP_AUTH_ALL);
-            task_run_join(root_tcb->task, root_slot);
+            if (not task_caps_attach(root_tcb->task))
+            {
+                kpanic(diag::kBootRootRun);
+            }
+            cap_seat_authority(root_tcb->task, CAP_AUTH_ALL);
         }
 #if KICKOS_AMP_NODE
         // THE FIRST DYNAMIC INSTALL INTO ROOT'S RUN: <kickos/amp.h> derives a capability index

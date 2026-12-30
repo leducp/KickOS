@@ -241,7 +241,7 @@ resolve chokepoint and 8.7 for the generation.
 The pieces map onto this chapter as follows. A capability entry fuses the **reference** (which
 object) with the **rights** over it and a **generation** that detects staleness. What userspace
 holds is none of those -- it is an opaque task-relative name, so rights are unforgeable by
-construction. Permissions that name no object live in a separate authority word on the thread,
+construction. Permissions that name no object live in a separate authority word on the task,
 per the section above. There is no revocation, which is question 2 answered deliberately rather
 than by omission: the derivation structure that would provide it costs more, on a 16 KiB part,
 than the property is worth here.
@@ -257,7 +257,7 @@ above to revoke transitively; a KickOS entry has nowhere to put a parent link. s
 state a whole system's initial capabilities in **CapDL**, a description language its
 proofs and tools check; KickOS states them in the composition, which a build-time tool
 checks. And no hardware resource gets a capability per instance, one per pin or per
-clock: a table reserved for every thread would pay for each one. Those powers are the
+clock: a table reserved for every task would pay for each one. Those powers are the
 authority bits of the section above. `../reference/architecture.md` ("Non-goals --
 seL4 machinery deliberately NOT adopted") gives the arithmetic behind each refusal.
 

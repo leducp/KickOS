@@ -58,7 +58,7 @@ namespace kickos
                 Task* const own = task(0);
                 Thread* const spawner = seat_pool(2, 5);
                 join_task(spawner, own);
-                cap_seat_authority(spawner, AUTH_MEMORY | AUTH_TASKS);
+                testfix::seat_authority(spawner, AUTH_MEMORY | AUTH_TASKS);
                 k.current(kickos_kernel_core()) = spawner;
                 ASSERT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_block),
                                              sizeof(g_block), ARCH_MPU_R | ARCH_MPU_W));

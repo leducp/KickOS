@@ -2,11 +2,11 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The budgets as the syscall ABI answers them, over the budgets system.yaml states: a task at
-// its THREADS budget beside a sibling that still takes its whole one, a member sweeping its
-// capabilities still counted, the RAM budgets, a declaration's lifetime RAM across its starts,
+// its THREADS budget beside a sibling that still takes its whole one, the RAM budgets, a
+// declaration's lifetime RAM across its starts,
 // the init restarting a server beside a task at its ENDPOINTS budget, that budget given back at
-// a release and bounding no notification, capability tables of mixed widths within a
-// declaration's CAP_SLOTS across a restart, and where the backend translates, the PAGES budget.
+// a release and bounding no notification, one capability table for every thread of a task across a
+// restart, and where the backend translates, the PAGES budget.
 // The server also takes the `args` its composition states, at each of its starts.
 // Emulator images only.
 
@@ -111,7 +111,7 @@ int main(int, char**)
 {
     // The server's first start, which the init makes once this receive makes main ready.
     kos_cap_t const svc = kos_grant_endpoint("/svc/report");
-    Report first{-1, -1, 0, 0, 0, 0, 0};
+    Report first{-1, -1, 0, 0, 0, 0};
     kos_reply_t first_reply = KOS_REPLY_NONE;
     bool const server_up = server_call(svc, &first, &first_reply);
 
@@ -124,7 +124,7 @@ int main(int, char**)
 
     // --- THREADS: a task at its budget, and a sibling taking all of its own, twice ----------
     kos_task_t hog = KOS_TASK_NONE;
-    Report h{-1, 0, -1, 0, 0, -1, -1};
+    Report h{-1, 0, -1, 0, -1, -1};
     bool const hog_up = start("hog", "hog", ep, KOS_CAP_NONE, &hog) == 0 and receive(ep, &h);
     harness.note_rc("the hog's refused spawn", h.rc);
     harness.check(hog_up and h.rc == -KOS_EAGAIN and h.count == HOG_THREADS - 1,
@@ -132,7 +132,7 @@ int main(int, char**)
     bool sibling_ok = true;
     for (int i = 0; i < 2; i++)
     {
-        Report s{-1, -1, 0, 0, 0, 0, 0};
+        Report s{-1, -1, 0, 0, 0, 0};
         sibling_ok = run("sibling", "all", ep, KOS_CAP_NONE, &s) and s.rc == 0
                      and s.count == SIBLING_SPAWNS and sibling_ok;
     }
@@ -148,7 +148,7 @@ int main(int, char**)
     harness.check(hog_up and h.notify == 0,
                   "the endpoint ceiling does not refuse a notification: the count is per pool");
     // The reply ends the server's first start, and the init starts it again.
-    Report second{-1, -1, 0, 0, 0, 0, 0};
+    Report second{-1, -1, 0, 0, 0, 0};
     kos_reply_t second_reply = KOS_REPLY_NONE;
     bool const restarted = server_up and kos_reply(first_reply, &first, sizeof(first)) == 0
                            and server_call(svc, &second, &second_reply);
@@ -159,69 +159,43 @@ int main(int, char**)
     harness.check(second.count == 1, "a restarted task's main takes them again");
     (void)kos_reply(second_reply, &second, sizeof(second));
 
-    // --- THREADS through a member's sweep ---------------------------------------------------
-    kos_task_t sweeper = KOS_TASK_NONE;
-    Report w{-1, 0, 0, -1, 0, 0, 0};
-    bool const swept = start("sweeper", "sweep", ep, KOS_CAP_NONE, &sweeper) == 0
-                       and receive(ep, &w);
-    harness.note_rc("the sweeper's refused spawn", w.rc);
-    harness.note_rc("the sweeper's last wake", w.extra);
-    harness.note_rc("the sweeper's members still mid-sweep", w.paused);
-    // Every member pauses in its sweep, so the spawn after the budget's last is refused with
-    // each earlier member still unreclaimed.
-    bool const counted = w.rc == -KOS_EAGAIN and w.count == SWEEPER_THREADS - 1
-                         and w.paused == SWEEPER_THREADS - 1;
-    harness.check(swept and w.rc2 == 0 and counted,
-                  "a member sweeping its capabilities still counts against its THREADS budget");
-    // While those members are still mid-sweep: they run below every task here.
-    Report taker{-1, -1, 0, 0, 0, 0, 0};
-    bool const took = run("sibling", "all", ep, KOS_CAP_NONE, &taker);
-    harness.check(took and taker.rc == 0 and taker.count == SIBLING_SPAWNS,
-                  "another task still obtains its whole THREADS budget");
-    int status = -1;
-    (void)kickos::apps::wait_dead(sweeper, &status, DEAD_BOUND);
-
-    // --- CAP_SLOTS: tables per declaration, twice, the second a restart --------------------
-    WidthsReport tw[2] = {};
-    bool widths_ran = true;
+    // --- CAP_SLOTS: a declaration's table, twice, the second a restart ----------------------
+    TableReport tw[2] = {};
+    bool shared = true;
+    bool outlives = true;
+    bool given_back = true;
     for (int i = 0; i < 2; i++)
     {
-        widths_ran = run("widths", "widths", ep, KOS_CAP_NONE, &tw[i]) and widths_ran;
+        TableReport& t = tw[i];
+        bool const ran = run("table", "table", ep, KOS_CAP_NONE, &t);
+        // One slot holds the report endpoint.
+        shared = shared and ran and t.entry == TABLE_SLOTS - KOS_CAP_FIRST_DYNAMIC - 1
+                 and t.worker == t.entry;
+        outlives = outlives and ran and t.left == t.entry - TABLE_LEFT and t.worked == TABLE_LEFT;
+        given_back = given_back and ran and t.closed == t.entry;
     }
-    bool seated = widths_ran;
-    bool kept = widths_ran;
-    for (int k = 0; k < 2; k++)
-    {
-        for (int i = 0; i < 3; i++)
-        {
-            seated = seated and tw[k].seated[i] == WIDTHS_ASK[i] - KOS_CAP_FIRST_DYNAMIC;
-            kept = kept and tw[k].kept[i] == tw[k].seated[i];
-        }
-    }
-    harness.note_rc("the widths' first worker room", tw[0].seated[0]);
-    harness.note_rc("the widths' replacement spawn", tw[0].wide);
-    harness.note_rc("the restarted widths' replacement spawn", tw[1].wide);
-    harness.check(seated, "each thread seats the width it asks, wider and narrower than its task's");
-    harness.check(kept and tw[0].over == -KOS_EAGAIN and tw[1].over == -KOS_EAGAIN,
-                  "a thread asking a width past its task's slots is refused while the task's other "
-                  "threads keep theirs");
-    harness.check(tw[0].floor == -KOS_EINVAL and tw[1].floor == -KOS_EINVAL,
-                  "a width below the spawn's grant list is refused");
-    bool wide = true;
-    bool small = true;
-    for (int k = 0; k < 2; k++)
-    {
-        wide = wide and tw[k].wide == 0 and tw[k].wide_seated == WIDTHS_WIDE - KOS_CAP_FIRST_DYNAMIC;
-        small = small and tw[k].small == WIDTHS_SMALL and tw[k].small_rc == -KOS_EAGAIN;
-    }
-    harness.check(widths_ran and wide,
-                  "a replacement wider than any exited worker is seated once their sweeps end, "
-                  "in every start of the declaration");
-    harness.check(widths_ran and small,
-                  "the declared width fills every slot of the budget again, in every start");
+    harness.note_rc("the table's free slots", tw[0].entry);
+    harness.note_rc("the worker's", tw[0].worker);
+    harness.note_rc("and once it ended", tw[0].left);
+    harness.check(shared, "a worker fills the same table as its task's entry, as wide as the "
+                          "composition says, in every start");
+    harness.check(outlives, "what a worker opened stays open once it ended, for its task to use");
+    harness.check(given_back, "and a sibling's close gives the slots back");
+    // Past the table: more grants than it has room for never happen in a composition, so one is
+    // asked for at an index of its own.
+    kos_cap_grant const far[1] = {{ep, KOS_CAP_SIGNAL}};
+    uint16_t const at[1] = {TABLE_SLOTS};
+    kos_task_params past = {};
+    past.instance = "table";
+    past.caps = far;
+    past.cap_dest = at;
+    past.cap_count = 1;
+    kos_task_t refused_task = KOS_TASK_NONE;
+    harness.check(kickos::apps::create_peer("budgetwit_peer", past, &refused_task) == -KOS_EINVAL,
+                  "a create that places a capability past the task's table is refused");
 
     // --- RAM ---------------------------------------------------------------------------------
-    Report r{-1, 0, 0, 0, 0, 0, 0};
+    Report r{-1, 0, 0, 0, 0, 0};
     bool const ram_ran = run("ram", "ram", ep, KOS_CAP_NONE, &r);
     harness.check(ram_ran and r.rc == 1,
                   "a kos_ram_alloc past the task's RAM_BYTES budget answers NULL");
@@ -231,7 +205,7 @@ int main(int, char**)
     harness.note_rc("the relaunch refused at start", refused);
     harness.check(refused == -1,
                   "a task that reserves its whole budget at every start finds it again, cleared");
-    Report one{-1, -1, 0, 0, 0, 0, 0};
+    Report one{-1, -1, 0, 0, 0, 0};
     harness.check(run("sibling", "one", ep, KOS_CAP_NONE, &one) and one.rc == 0 and one.count == 1,
                   "and a sibling's spawn still succeeds");
 

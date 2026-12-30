@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A spawn refused at an object's reference ceiling takes back every reference it took before
+// A task create refused at an object's reference ceiling takes back every reference it took before
 // it, bumps none at or past the refused one, and hands back its thread slot and kernel stack.
-// Two grants on one slot are refused with nothing taken, and the handout right alone lets a spawn
+// Two grants on one slot are refused with nothing taken, and the handout right alone lets a create
 // hand out the right to receive.
 
 #include <string.h>
@@ -17,6 +17,7 @@
 #include <kickos/task.h>
 #include <kickos/thread.h>
 
+#include "create_args.h"
 #include "kseam_test.h"
 #include "region_seam.h"
 #include "syscall_internal.h"
@@ -27,14 +28,33 @@ namespace
 
     struct alignas(kickos::testfix::REGION_MIN) GrantBlock
     {
-        kos_thread_params p;
+        kos_task_params p;
         kos_cap_grant grants[GRANTS];
+        uintptr_t args[2];
         uint16_t dest[GRANTS];
-        kos_thread_t out;
+        kos_task_t out;
     };
     GrantBlock g_refs;
 
-    constexpr kos_thread_t UNWRITTEN = 0x5A5A5A5Au;
+    constexpr kos_task_t UNWRITTEN = 0x5A5A5A5Au;
+
+    // Two on-request tasks holding nothing of their own.
+    struct Decls
+    {
+        kos_task_decl decl[2];
+        char names[8];
+    };
+    constexpr uint32_t name_at(uint32_t at)
+    {
+        return static_cast<uint32_t>(offsetof(Decls, names)) + at;
+    }
+    Decls const g_decls = {
+        {
+            {name_at(0), 0u, 0u, 0u, 0u, 0u, KOS_DECL_ON_REQUEST, 1u, 1u, 0u, KICKOS_SEAM_DECL_BUDGETS},
+            {name_at(3), 0u, 0u, 0u, 0u, 0u, KOS_DECL_ON_REQUEST, 1u, 1u, 0u, KICKOS_SEAM_DECL_BUDGETS},
+        },
+        "p0\0p1",
+    };
 
     void entry(void*) {}
 }
@@ -59,9 +79,11 @@ namespace kickos
                 {
                     KSeam::SetUp();
                     g_arena_used = 0;
+                    declare(g_decls.decl, 2);
+                    decl_start(reinterpret_cast<uintptr_t>(&entry));
                 }
 
-                // The spawner, holding one SIGNAL|TRANSFER capability on each of GRANTS endpoints, every
+                // The creator, holding one SIGNAL|TRANSFER capability on each of GRANTS endpoints, every
                 // endpoint at one reference.
                 Thread* spawner_with_grants()
                 {
@@ -69,6 +91,7 @@ namespace kickos
                     Thread* const spawner = seat_pool(2, 5);
                     join_task(spawner, task(0));
                     attach_caps(spawner, KICKOS_SEAM_CAP_WIDTH);
+                    testfix::seat_authority(spawner, KOS_AUTH_TASKS);
                     k.current(kickos_kernel_core()) = spawner;
                     EXPECT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_refs),
                                                  sizeof(g_refs), ARCH_MPU_R | ARCH_MPU_W));
@@ -81,7 +104,7 @@ namespace kickos
                         k.endpoints.refs()[idx_[g]] = 1;
                         int const at = KICKOS_CAP_FIRST_DYNAMIC + g;
                         CapEntry const* const e = cap_install_at(
-                            spawner, at, obj, CapType::CAP_ENDPOINT, CAP_SIGNAL | CAP_TRANSFER,
+                            &spawner->task->caps, at, obj, CapType::CAP_ENDPOINT, CAP_SIGNAL | CAP_TRANSFER,
                             KCAP_BADGE_NONE);
                         EXPECT_NE(e, nullptr);
                         g_refs.grants[g].source_cap =
@@ -92,19 +115,26 @@ namespace kickos
                     return spawner;
                 }
 
-                // `dest` null leaves every grant at its default index.
-                int spawn(int grants = GRANTS, uint16_t const* dest = nullptr)
+                // The create g_refs states, of declaration `decl`.
+                int create(uint32_t decl = 0)
                 {
-                    kos_thread_params& p = g_refs.p;
+                    char const* const none[] = {nullptr};
+                    uint32_t const lens = pack_argv(none, g_refs.args);
+                    g_refs.out = UNWRITTEN;
+                    return task_create_call(decl, reinterpret_cast<uintptr_t>(&g_refs.p),
+                                            reinterpret_cast<uintptr_t>(&g_refs.out),
+                                            reinterpret_cast<uintptr_t>(g_refs.args), lens);
+                }
+
+                // `dest` null leaves every grant at its default index.
+                int spawn(int grants = GRANTS, uint16_t const* dest = nullptr, uint32_t decl = 0)
+                {
+                    kos_task_params& p = g_refs.p;
                     p = {};
-                    p.entry = entry;
-                    p.name = "refs";
-                    p.prio = 1;
                     p.caps = g_refs.grants;
                     p.cap_count = static_cast<uint8_t>(grants);
                     p.cap_dest = dest;
-                    g_refs.out = UNWRITTEN;
-                    return thread_create_call(&p, reinterpret_cast<uintptr_t>(&g_refs.out));
+                    return create(decl);
                 }
 
                 uint8_t refs(int g) const { return kernel().endpoints.refs()[idx_[g]]; }
@@ -120,7 +150,7 @@ namespace kickos
                     stack_ = &g_arena[g_arena_used];
                 }
 
-                // Every thread slot as snapshot() saw it, and the refused spawn's kernel stack
+                // Every thread slot as snapshot() saw it, and the refused create's kernel stack
                 // the next one the pool hands out.
                 void expect_handed_back()
                 {
@@ -151,13 +181,13 @@ namespace kickos
             EXPECT_EQ(g_refs.out, UNWRITTEN);
             for (int g = 0; g < GRANTS - 1; g++)
             {
-                EXPECT_EQ(refs(g), 1u) << "grant " << g << " kept the refused spawn's reference";
+                EXPECT_EQ(refs(g), 1u) << "grant " << g << " kept the refused create's reference";
             }
             EXPECT_EQ(refs(GRANTS - 1), UINT8_MAX) << "the refused grant was dropped";
             expect_handed_back();
 
             kernel().endpoints.refs()[idx_[GRANTS - 1]] = 1;
-            ASSERT_EQ(spawn(), 0) << "the refusal left something the next spawn needs";
+            ASSERT_EQ(spawn(), 0) << "the refusal left something the next create needs";
             for (int g = 0; g < GRANTS; g++)
             {
                 EXPECT_EQ(refs(g), 2u) << "grant " << g;
@@ -206,43 +236,66 @@ namespace kickos
             g_refs.dest[0] = KOS_SPAWN_DELEGATED_CAP0;
             g_refs.dest[1] = KOS_SPAWN_DELEGATED_CAP0;
             g_refs.dest[2] = 0;
-            cap_slot(spawner->caps, KICKOS_CAP_FIRST_DYNAMIC + 2)->rights = CAP_SIGNAL;
+            cap_slot(spawner->task->caps.chunks, KICKOS_CAP_FIRST_DYNAMIC + 2)->rights = CAP_SIGNAL;
             EXPECT_EQ(spawn(GRANTS, g_refs.dest), -KOS_EACCES);
             g_refs.grants[2].source_cap = KCAP_INVALID;
             EXPECT_EQ(spawn(GRANTS, g_refs.dest), -KOS_EBADF);
         }
 
-        // The capabilities are the last argument asked, and their list is asked before their slots.
-        TEST_F(SpawnRefs, the_capabilities_answer_after_every_other_argument)
+        // The count, then the list, then the slots, all after the authority to create.
+        TEST_F(SpawnRefs, a_grant_list_answers_in_its_order)
         {
             Thread* const spawner = spawner_with_grants();
             uintptr_t const outside = reinterpret_cast<uintptr_t>(&g_refs + 1);
-            uintptr_t const out = reinterpret_cast<uintptr_t>(&g_refs.out);
-            kos_thread_params& p = g_refs.p;
-            ASSERT_EQ(spawn(), 0) << "fixture: every argument is good";
+            kos_task_params& p = g_refs.p;
+            p = {};
+            p.cap_count = GRANTS;
             p.caps = reinterpret_cast<kos_cap_grant const*>(outside);
             p.cap_dest = reinterpret_cast<uint16_t const*>(outside + 1u);
-            EXPECT_EQ(thread_create_call(&p, out), -KOS_EFAULT) << "the list, then the slots";
+            EXPECT_EQ(create(), -KOS_EFAULT) << "the list, then the slots";
             p.caps = g_refs.grants;
-            EXPECT_EQ(thread_create_call(&p, out), -KOS_EINVAL) << "a misaligned slot list";
+            EXPECT_EQ(create(), -KOS_EINVAL) << "a misaligned slot list";
             p.cap_dest = reinterpret_cast<uint16_t const*>(outside);
-            EXPECT_EQ(thread_create_call(&p, out), -KOS_EFAULT);
+            EXPECT_EQ(create(), -KOS_EFAULT);
             p.caps = nullptr;
-            EXPECT_EQ(thread_create_call(&p, out), -KOS_EINVAL);
+            EXPECT_EQ(create(), -KOS_EINVAL);
             p.caps = reinterpret_cast<kos_cap_grant const*>(outside);
             p.cap_count = KICKOS_MAX_SPAWN_GRANTS + 1;
-            EXPECT_EQ(thread_create_call(&p, out), -KOS_EINVAL) << "the count, then the list";
+            EXPECT_EQ(create(), -KOS_EINVAL) << "the count, then the list";
+            testfix::seat_authority(spawner, 0);
+            EXPECT_EQ(create(), -KOS_EPERM) << "the authority to create goes first";
+        }
 
-            p.cap_count = GRANTS;
-            spawner->authority = 0;
-            p.authority = KOS_AUTH_MEMORY;
-            EXPECT_EQ(thread_create_call(&p, out), -KOS_EPERM) << "the authority word goes first";
-            p.windows = reinterpret_cast<kos_window const*>(outside);
-            p.window_count = 1;
-            p.authority = ~0u;
-            EXPECT_EQ(thread_create_call(&p, out), -KOS_EFAULT) << "and the windows before it";
-            p.prio = 0;
-            EXPECT_EQ(thread_create_call(&p, out), -KOS_EINVAL) << "and the priority before them";
+        TEST_F(SpawnRefs, a_grant_past_the_table_is_refused_and_takes_nothing)
+        {
+            (void)spawner_with_grants();
+            g_refs.dest[0] = KICKOS_SEAM_CAP_WIDTH;
+            snapshot();
+            EXPECT_EQ(spawn(1, g_refs.dest), -KOS_EINVAL);
+            EXPECT_EQ(refs(0), 1u);
+            expect_handed_back();
+            g_refs.dest[0] = KICKOS_SEAM_CAP_WIDTH - 1;
+            EXPECT_EQ(spawn(1, g_refs.dest), 0) << "the table's last slot";
+        }
+
+        TEST_F(SpawnRefs, a_delegated_endpoint_copy_carries_the_whole_badge)
+        {
+            // Bits in every byte, so a narrowed stager keeps a value a reader could mistake for a
+            // badge of its own.
+            constexpr uint32_t BADGE = 0xA5C3E10Fu;
+            Thread* const spawner = spawner_with_grants();
+            cap_badge_seat(cap_slot(spawner->task->caps.chunks, KICKOS_CAP_FIRST_DYNAMIC), BADGE);
+            ASSERT_EQ(spawn(1), 0);
+            Task* child = nullptr;
+            {
+                IrqLock lock;
+                child = task_resolve(g_refs.out);
+            }
+            ASSERT_NE(child, nullptr);
+            CapEntry const* const ce = cap_slot(child->caps.chunks, KOS_SPAWN_DELEGATED_CAP0);
+            ASSERT_EQ(ce->type, static_cast<uint8_t>(CapType::CAP_ENDPOINT));
+            EXPECT_EQ(ce->rights, static_cast<uint8_t>(CAP_SIGNAL));
+            EXPECT_EQ(cap_badge(*ce), BADGE) << "the stager narrowed the delegated badge";
         }
 
         TEST_F(SpawnRefs, only_the_handout_right_hands_out_the_right_to_receive)
@@ -250,7 +303,7 @@ namespace kickos
             Thread* const spawner = spawner_with_grants();
             Kernel& k = kernel();
             Endpoint* const ep = k.endpoints.at(idx_[0]);
-            CapEntry* const source = cap_slot(spawner->caps, KICKOS_CAP_FIRST_DYNAMIC);
+            CapEntry* const source = cap_slot(spawner->task->caps.chunks, KICKOS_CAP_FIRST_DYNAMIC);
             ep->recv_holders = 0;
             g_refs.grants[0].rights_mask = KOS_CAP_WAIT;
             EXPECT_EQ(spawn(1), -KOS_EACCES) << "a right its source lacks";
@@ -259,13 +312,13 @@ namespace kickos
             source->rights = CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT;
             ep->handout_holders = 1;
             ASSERT_EQ(spawn(1), 0) << "the handout right seats a receiver";
-            Thread* child = nullptr;
+            Task* child = nullptr;
             {
                 IrqLock lock;
-                child = k.threads.resolve(g_refs.out);
+                child = task_resolve(g_refs.out);
             }
             ASSERT_NE(child, nullptr);
-            EXPECT_EQ(cap_slot(child->caps, KOS_SPAWN_DELEGATED_CAP0)->rights,
+            EXPECT_EQ(cap_slot(child->caps.chunks, KOS_SPAWN_DELEGATED_CAP0)->rights,
                       static_cast<uint8_t>(CAP_WAIT));
             EXPECT_EQ(ep->recv_holders, 1u) << "and the endpoint counts it";
             EXPECT_EQ(ep->handout_holders, 1u) << "the child hands out nothing";
@@ -279,7 +332,7 @@ namespace kickos
                 k.endpoints.refs()[idx_[0]]++;
             }
             g_refs.grants[0].source_cap = plain;
-            EXPECT_EQ(spawn(1), -KOS_EACCES) << "the right is the capability's, not the endpoint's";
+            EXPECT_EQ(spawn(1, nullptr, 1), -KOS_EACCES) << "the right is the capability's, not the endpoint's";
         }
     }
 }

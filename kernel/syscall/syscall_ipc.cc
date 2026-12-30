@@ -732,9 +732,8 @@ namespace kickos
             {
                 return -KOS_ECONNREFUSED;
             }
-            // A dying receiver's table may be mid-teardown, which releases IrqLock between
-            // chunks. The sender waits for the next receiver, or for the refusal of an endpoint
-            // that death leaves dead for good.
+            // A dying receiver takes nothing. The sender waits for the next receiver, or for the
+            // refusal of an endpoint that death leaves dead for good.
             Thread* w = wq_peek_highest(e->recv_waiters);
             if (not endpoint_takes_to(e, w))
             {

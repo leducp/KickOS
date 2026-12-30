@@ -67,21 +67,23 @@ needs a third mechanism for these.
 
 KickOS uses possession: a capability check is a bounded lookup in the caller's
 own table, cheap enough for every IPC call, and authority is passed explicitly. A
-thread's power comes from three places, and only three.
+thread's power comes from three places, and only three. The first two belong to its task, and
+every thread of the task shares them.
 
-**Object capabilities, in a per-thread table.** An entry names one kernel object,
-its type, the rights this thread has over it, and a **generation**, a counter
+**Object capabilities, in a per-task table.** An entry names one kernel object,
+its type, the rights this task has over it, and a **generation**, a counter
 that changes each time the slot is emptied. User code holds a **handle**: an
-opaque 32-bit number that selects a slot in its own table. The same number names
-different things in different threads. A thread cannot forge a capability,
-because the table is kernel memory, and cannot borrow another thread's, because
-the kernel only looks in the caller's own table. The rights are few:
+opaque 32-bit number that selects a slot in its task's table. The same number names
+the same thing in every thread of a task, and different things in different
+tasks. A thread cannot forge a capability, because the table is kernel memory,
+and cannot borrow another task's, because the kernel only looks in the table of
+the caller's own task. The rights are few:
 `KOS_CAP_WAIT` (wait, or receive), `KOS_CAP_SIGNAL` (post, or send),
 `KOS_CAP_TRANSFER` (may be passed on), and on an endpoint `KOS_CAP_HANDOUT`
 (`system/include/kickos/sys/cap_rights.h`).
 
-**The authority word, for acts that name no object.** Each thread carries a set
-of bits in its control block: `KOS_AUTH_MEMORY` (reserve RAM), `KOS_AUTH_PINS`
+**The authority word, for acts that name no object.** Each task carries a set
+of bits in its record: `KOS_AUTH_MEMORY` (reserve RAM), `KOS_AUTH_PINS`
 (give a new task its pins), `KOS_AUTH_PSTATE` (set the CPU clock),
 `KOS_AUTH_IRQ` (claim an interrupt line), `KOS_AUTH_SYSTEM` (shut down, or
 reboot), `KOS_AUTH_CONSOLE` (hand the console to a driver), `KOS_AUTH_TASKS`
@@ -109,7 +111,7 @@ runs unprivileged like the others; its power is a full authority word.
 
 When a system call names an object, one function, `cap_resolve_e`
 (`kernel/syscall/cap.cc`), turns the handle into the object. It checks that the
-index is inside the caller's table, that the slot is live and its generation
+index is inside the table of the caller's task, that the slot is live and its generation
 matches the handle, that the type is the one the call needs, and that the rights
 include the ones it needs. Then the object's pool checks the object's own
 generation. The kernel holds its lock from the resolve through the use, so no
@@ -132,25 +134,27 @@ that was not already held.
 
 - **Created.** A thread that creates an object (`kos_endpoint_create`,
   `kos_notify_create`) receives a capability with every
-  right. The object lives exactly as long as some capability names it.
-- **Granted at spawn.** A spawn carries a list of source handles, each with a
-  rights mask. The source must carry `KOS_CAP_TRANSFER`, and the child gets the
-  parent's rights masked down, never more. The kernel checks the whole list
+  right, in the table of its task. The object lives exactly as long as some capability names it.
+- **Granted when a task is created.** The create carries a list of source handles, each with a
+  rights mask. The source must carry `KOS_CAP_TRANSFER`, and the new task gets the
+  creator's rights masked down, never more. The kernel checks the whole list
   before it creates anything. The grants land at known slots, from
   `KOS_SPAWN_DELEGATED_CAP0` up. The authority word passes down the same way: a
-  thread may give a child only bits it holds.
+  task may give a new task only bits it holds. A new thread is given nothing: it
+  shares what its task holds.
 - **Narrowed.** `kos_cap_narrow` drops rights from a capability in place. Given
-  the pseudo-handle `KOS_CAP_AUTHORITY`, it drops bits from the caller's
-  authority word.
+  the pseudo-handle `KOS_CAP_AUTHORITY`, it drops bits from the
+  authority word of the caller's task.
 - **Seated by the kernel.** When a console driver is published, the kernel writes one entry of its own, a
   send-only capability on the driver's endpoint, and capability 0,
   `KOS_CAP_STDOUT`, names it in every thread outside the driver's task.
 - **Closed.** `kos_handle_close` empties the slot, changes its generation so the
   old handle stops working, and drops one reference; the last reference destroys
-  the object. A thread that exits closes everything it holds.
+  the object. A close by one thread is a close for its whole task. A thread that
+  ends closes nothing; the end of the task closes everything the task holds.
 
-The gaps are deliberate. Capabilities move only at spawn: no system call copies
-one between two running threads, and a message carries bytes, not capabilities.
+The gaps are deliberate. Capabilities move only when a task is created: no system call copies
+one between two running tasks, and a message carries bytes, not capabilities.
 There is no revocation of a copy already given away. [Chapter 8.0](authority-from-possession-or-from-identity.md) weighs that
 choice: the derivation tree that would buy revocation costs more on a small part
 than the property is worth.
@@ -202,8 +206,8 @@ authority, and shows how to test an act whose success leaves nothing running to
 report it.
 
 Like capabilities, authority bits only narrow. The kernel seats the full set on
-root, every later thread gets a subset of its spawner's bits, and any thread can
-drop its own.
+root's task, every later task gets a subset of its creator's bits, and any thread can
+drop bits for its whole task.
 
 ## The composition: initial capabilities, declared once
 
@@ -246,7 +250,7 @@ tasks:
     authority: [memory, system, tasks]
 ```
 
-So the thread that runs `main` holds:
+So the task that runs `main` holds:
 
 - **Capability 0, `KOS_CAP_STDOUT`: nothing.** No console driver was published.
 - **Every other slot: empty**, for objects the app creates itself. The C
@@ -314,7 +318,7 @@ app still holds no window on USART2. Only the driver does.
 
 ## Where to go next
 
-- The code, from a capability entry to a spawn that grants one:
+- The code, from a capability entry to a task's create that grants one:
   [Journey 08, Spawn and capabilities](../journey/08-spawn-and-caps.md).
 - One call and its reply through an endpoint:
   [Journey 05, Call and reply](../journey/05-call-and-reply.md).

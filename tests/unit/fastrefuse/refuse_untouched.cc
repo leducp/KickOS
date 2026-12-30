@@ -73,7 +73,7 @@ namespace kickos
             constexpr uint32_t TABLE_WIDTH = KICKOS_CAP_FIRST_DYNAMIC + 3;
             static_assert(TABLE_WIDTH <= KICKOS_SEAM_ROOT_WIDTH,
                           "the arms below ask the slab for a table wider than the codec's "
-                          "ceiling, which cap_slab_attach asserts on");
+                          "ceiling, which cap_table_attach asserts on");
 
             constexpr size_t ARG_WORDS = KOS_CALL_REG_WORDS + 3;
             constexpr size_t SEND_WORDS = 2;
@@ -110,7 +110,7 @@ namespace kickos
 
             void snap_table(Thread const* t, CapEntry* out, uint32_t* out_width)
             {
-                uint32_t const w = thread_cap_capacity(t);
+                uint32_t const w = t->task->caps.width;
                 if (w > TABLE_WIDTH)
                 {
                     printf("FIXTURE FAIL: a table of %u slots outgrew the snapshot\n", w);
@@ -119,7 +119,7 @@ namespace kickos
                 *out_width = w;
                 for (uint32_t i = 0; i < w; i++)
                 {
-                    out[i] = *cap_slot(t->caps, i);
+                    out[i] = *cap_slot(t->task->caps.chunks, i);
                 }
             }
 

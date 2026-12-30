@@ -4,7 +4,7 @@
 // The one call that ties an event source to a notification (kos_watch, <kickos/sys.h>). Each kind
 // keeps its storage, lifetime and authority in its source's own file: the TASK watch in Task
 // (task.cc), the IRQ watch in its IrqBinding (irq.cc), the INSTANCE watch in a capability of the
-// caller's table (start_watch.cc), its authority a create's (syscall_thread.cc).
+// caller's task (start_watch.cc), its authority a create's (syscall_thread.cc).
 
 #ifndef KICKOS_WATCH_H
 #define KICKOS_WATCH_H

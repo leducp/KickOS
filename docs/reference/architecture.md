@@ -54,8 +54,8 @@ KickOS aims to be a **minimal microkernel RTOS in the seL4 tradition**: the smal
 privileged kernel -- threads, protection domains, IPC, capabilities, IRQ routing -- with
 *everything else* (filesystems, networking, console, device drivers) as **unprivileged userspace
 servers reached by IPC**. The design choices already made are downstream of this goal, not
-incidental: **capabilities, not fds or global ids** for object access (a per-thread typed handle
-table -- ambient authority contradicts the isolation pillar; see "Object model, capabilities &
+incidental: **capabilities, not fds or global ids** for object access (a typed handle table per
+task -- ambient authority contradicts the isolation pillar; see "Object model, capabilities &
 IPC" below); a **deliberately minimal
 syscall surface** (`read`/`open`/`socket` are userspace stubs over IPC to servers, never kernel
 calls -- the debug console `write` is the sole sanctioned exception, cf. `seL4_DebugPutChar`);
@@ -126,19 +126,19 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   is never a slot, which is what makes `KOS_CAP_AUTHORITY` and `KOS_CAP_NONE` unmintable. A table
   is at most `KICKOS_CAP_WIDTH_MAX` (248) slots wide, whole chunks within the byte the kernel
   counts a table's IRQ capabilities in (`cmake/cap_geometry.cmake`). **No board states a width at
-  all**: the composition states each declaration's `caps: { width, slots }`, and the composer
-  computes the rest in whole chunks: root, which is the init, gets the reserved indices plus the
-  most it holds at once, and a task that states no width gets the reserved indices plus
-  `KICKOS_MAX_SPAWN_GRANTS`. Every spawned thread gets its task's width unless its spawn asks
-  another, within its task's slots. Widening a table does not renumber anything.
+  all**: a task has one table, for all its threads, taken whole when it is created and never grown.
+  The composition states its slots, `caps: N`, and the composer computes the rest in whole chunks:
+  root, which is the init, gets the reserved indices plus the most it holds at once, and a task
+  that states none gets the reserved indices, one slot for each object its budgets allow and one
+  for each capability it is passed. So a task within its budgets finds a slot for each object it
+  creates; the badged copies it mints itself are on top. Widening a table does not renumber anything.
   Hierarchical CSpace exists to address a
   space too large to index directly; at that size the guard/radix machinery would cost more than
   the space it organises. What actually keeps tables small is not the field width but the
-  **static** allocation: one slab holds a run per possible thread. A run is NOT one width -- root
-  gets the init's width, every spawned thread its task's -- so the
-  slab is the sum of every task's capability-slot budget, the init's and the reserve's, in whole
-  chunks of 8 entries of 16 bytes, in `.bss`. The composer refuses a width past the ceiling or a
-  budget its threads overrun (`supply.cap-width`, `supply.budget`) and emits the slab's size with
+  **static** allocation: one slab holds a run per task. A run is NOT one width, so the
+  slab is the sum of every task's `caps`, the init's and the reserve's, in whole
+  chunks of 8 entries of 16 bytes, in `.bss`. The composer refuses a table past the ceiling, or
+  narrower than what its task is passed (`supply.cap-width`), and emits the slab's size with
   the other pool sizes, which is the figure to read rather than this formula.
 - **No derivation tree and no recursive revoke.** Refcounted last-close plus cap-generation
   staling already gives the property that matters (a revoked capability stops working, and a stale
@@ -150,15 +150,10 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   worse rather than better.
 - **No per-instance (per-pin, per-clock, per-line) capabilities.** Take a part with **100 muxable
   pins**. The cost is not addressing -- the index field would reach them -- it is
-  that a run is **statically reserved for every possible thread**, in whole chunks: 100 slots rounds
-  to 13 chunks = 104 reserved slots per run. Per-thread width does not rescue this -- the pins would
-  be held by a driver thread, and a thread that holds them needs the width -- so at
-  104 slots of 16 bytes for each of 18 threads the table is **29,952 bytes** of
-  `.bss`, and still 6,656 bytes for the four threads of a tiny board. Worse, the
-  requirement is per *thread*: a bring-up body
-  muxing thirty pins needs thirty live slots in its own table, so the cost scales with
-  **concurrency** and not with the pin count -- which is what makes it unanswerable at any table
-  size. So authority is granted per *class*, the bits `AUTH_MEMORY`, `AUTH_PINS`,
+  that a run is **statically reserved for every task that may hold them**, in whole chunks: 100
+  slots rounds to 13 chunks = 104 reserved slots, 1,664 bytes of `.bss`, for each such task, and
+  for the init, which hands them out. So the cost scales with the tasks and not with the pin count.
+  So authority is granted per *class*, the bits `AUTH_MEMORY`, `AUTH_PINS`,
   `AUTH_PSTATE`, `AUTH_IRQ`, `AUTH_SYSTEM`, `AUTH_CONSOLE`, `AUTH_TASKS`, `AUTH_BUS_MASTER`,
   `AUTH_BOOTLOADER` and `AUTH_REALTIME`, rather than per instance. A pin has an owner all the
   same, outside every capability table: the kernel keeps one byte per pin naming the task that
@@ -166,7 +161,7 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   init's alone, to give a task its pins when it creates it. Any other creator lends pins its own
   task holds, until either task ends.
 
-The common thread is that a run is statically reserved for every possible thread -- the TCB holds
+What these share is that a run is statically reserved for every task -- the task record holds
 only a pointer to its slot's chunk *directory* row, and the entries live in one slab carved at
 boot -- which is what keeps tables at the widths the composer computes, whole chunks of 8,
 regardless of what the handle codec could address. If that ever changes, two
@@ -1721,13 +1716,13 @@ task that minted it for the run's whole life (`invariants.md`,
 `task-within-its-budget-finds-its-slot`). When the minter dies, a task that holds a capability
 to the run or maps it keeps the run and is charged nothing for it; its capability table, its range
 list and the run pool bound what it can keep. The per-task admission walks the asking task's
-members' tables and bindings with interrupts masked, in time linear in their capability slots:
+table and its members' bindings with interrupts masked, in time linear in its capability slots:
 each charged entry costs a `SlotPool::live_index`, and each IRQ binding's notification a
 `SlotPool::index_of`, which divides on the 64-bit targets, where `sizeof(Notification)` is 24,
 and not on the 32-bit ones, where it is 16. An IRQ binding's attach to a notification (a
 `kos_watch` of an IRQ line) and a console publish run that admission for
-every task instead, still masked, in time linear in the capability slots of every task's
-members. The contract below is code-synced to `kernel/include/kickos/cap.h`,
+every task instead, still masked, in time linear in the capability slots of every task.
+The contract below is code-synced to `kernel/include/kickos/cap.h`,
 `kernel/syscall/cap.cc`, `kernel/syscall/syscall.cc`.
 
 **Task budgets.** Every task has its own budget of each kind `KOS_BUDGET_KINDS` lists: threads,
@@ -1746,10 +1741,11 @@ past the budget is refused before any slot is claimed (-KOS_EAGAIN, or NULL from
 `kos_ram_alloc`). Nothing changes a budget or a pool size at run time. What a task uses is read
 off what it holds at the moment it asks, never counted beside it, so a close, an unbind or a
 death gives it back with nothing to refund. Capability slots are the exception to a close: they
-count a thread's reserved capability runs, which only the end of its death sweep gives back. One object counts once however many capabilities
-name it. The standard output is in no task's table and counts against none: the kernel's entry
+count the task's table, which only the end of its death sweep gives back. One object counts once
+however many capabilities name it. The standard output is in no task's table and counts against none: the kernel's entry
 keeps its endpoint, in that one slot more. A capability delegated into a task, or seated by the
-kernel, counts against the task that holds it, and a spawn's grant list is checked against the receiving task before it lands. A
+kernel, counts against the task that holds it, and a create's grant list is checked against the new
+task before it lands. A
 notification also counts while a thread is bound to it or a held IRQ binding raises into it,
 since either keeps its slot allocated, and attaching a binding is checked against every task
 holding the line. A client that keeps a capability on a dead endpoint keeps paying for that slot
@@ -1801,35 +1797,29 @@ alone: a task's blocks are frames of its own space and go with it. A device a de
 of those then writes to whatever task holds the frame next, so a driver gives its device the memory
 `kos_dma_get` answers and no other.
 
-- **Per-thread typed handle table, not global ids or fds.** A global object id every thread can name
-  is ambient authority -- the opposite of the isolation pillar. Each `Thread` holds a `CapRun`,
-  a directory of fixed-size `CapEntry` chunks reserved from one static slab AT SPAWN -- every
-  chunk or the spawn fails, and `cap_install` never allocates, which is what keeps a client
-  driving a server's reply mint inside the server's own run. A table that fits one chunk
-  (`KCAP_CHUNK_TARGET`, 8) compiles a FLAT path with no directory, no shift and no mask, and its
-  run is exactly the declared width; wider tables reserve a ceiling count of chunks, so the last
-  chunk's tail is paid for and unaddressable. **The width is per TASK, not per image**: root gets
-  the init's width, every spawned thread its task's, and the slab is the sum of every
-  declaration's slots rather than the widest times the pool. Root's table is what the init holds,
-  and a task that states no width takes the reserved indices plus `KICKOS_MAX_SPAWN_GRANTS`, in
-  whole chunks. Do not recompute the `.bss` cost: the composer's widths and the slab size it emits
-  are the authority (`tools/compose/kickos_compose/supply.py`). A `CapEntry` is
+- **A typed handle table per task, not global ids or fds.** A global object id every thread can name
+  is ambient authority -- the opposite of the isolation pillar. Each `Task` holds a `CapTable`:
+  a row of pointers to fixed-size `CapEntry` chunks, reserved from one static slab when the task is
+  CREATED -- every chunk or the create fails, and `cap_install` never allocates. The table does not
+  grow. The slab is the sum of every task's slots. Do not recompute the `.bss` cost: the composer's
+  widths and the slab size it emits are the authority (`tools/compose/kickos_compose/supply.py`). A `CapEntry` is
   16 bytes and **fully spent**: the global object handle and the whole 32-bit generation of the
   pool slot it names, checked on every lookup (`cap_resolve_e`), `CapType`, the rights bits, the
   cap-gen, a `CAP_WATCH`'s declaration (`CapEntry::watch_decl`), and
   the 32-bit badge of an endpoint or a notification capability (`cap_badge_seat`).
   Even an empty slot's spare word is spoken for: a DEAD entry's `obj` holds the run's free-list
   links. That is why there is nowhere to put a parent link. Handles are **opaque** to
-  userspace (never assume an array index). The table is a pure per-thread naming+rights layer that
+  userspace (never assume an array index). The table is a pure per-task naming+rights layer that
   WRAPs the unchanged global object pools (`slotpool.h`), it does not replace them: object
-  liveness is a global property (the pool + its refcount), capability possession is per-thread. Cost,
-  stated honestly: per-thread table RAM + a resolve indirection per syscall + refcount traffic -- an
+  liveness is a global property (the pool + its refcount), capability possession is per-task: every thread
+  of a task reaches the same capabilities under the same handles, and a close by one is a close for
+  all. Cost, stated honestly: per-task table RAM + a resolve indirection per syscall + refcount traffic -- an
   isolation trade, not a free win.
 - **One resolve chokepoint (`cap_resolve_e`).** It validates index / liveness / type / rights
   (`(rights & need) == need`), then WRAPs to the object pool, which re-checks the object-gen. Its
   precondition is the resolve contract: **the caller holds `IrqLock`, and the resolved pointer is
   used under the SAME continuous lock** -- so a concurrent `handle_close` cannot free the object
-  between resolve and use. Two independent generations guard it: per-thread **cap-gen**
+  between resolve and use. Two independent generations guard it: the table slot's **cap-gen**
   (use-after-close, `uint16_t`) plus global **object-gen** (use-after-destroy), the pool slot's
   32-bit generation, of which a handle carries the low 16 bits.
 - **Rights are four bits, each enforced at a real site (no dead field):** `CAP_WAIT` (endpoint
@@ -1842,23 +1832,29 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   would be the forbidden checked-twice field.
 - **Lifecycle: refcounted destroy-on-last-close.** `endpoint_create` allocates the object (refs = 1)
   and returns a full-rights (`CAP_RIGHTS_ALL`, all four) cap handle into the creator's table.
-  `KOS_SYS_HANDLE_CLOSE(cap)` (type-agnostic) drops MY handle:
+  `KOS_SYS_HANDLE_CLOSE(cap)` (type-agnostic) drops the task's handle:
   bump the slot cap-gen, empty the entry, `refs--`; the object frees only at the LAST close
-  (refs -> 0). Thread exit closes every held cap (`cap_teardown`, called from `exit_current`) so
-  no thread leaks references. A teardown-close that would strand a parked waiter LEAKS (floors
-  refs at 1), never strands -- unreachable today (a parked waiter pins its own cap, and one
-  parked on its standard output leaves the endpoint before the kernel's reference to it goes).
+  (refs -> 0). A thread that ends closes nothing: what it opened stays open for its task, as a file
+  does in a process. The last thread to leave closes what is left (`cap_teardown`, called from
+  `exit_current`), a few slots at a time with interrupts let in between. A long-lived task whose
+  workers forget a close loses a slot each time, and gets `-KOS_EMFILE` or `-KOS_EAGAIN` in the end.
+  A close can meet a sibling that waits. The one that leaves no capability to receive on an endpoint
+  wakes each receiver there with `-KOS_EBADF`, and the one that leaves nothing to serve it refuses its
+  senders `-KOS_ECONNREFUSED`, so no waiter is left on an endpoint that goes. No other wait ends:
+  a wait for a reply no longer needs the endpoint, and a notification's binding holds a reference of
+  its own. The entry is emptied before any of them is woken, and the switch is the close's last act.
 - **Well-known reserved cap indices (`system/include/kickos/sys/cap_index.h`).** Indices
   `[0 .. KICKOS_CAP_FIRST_DYNAMIC)` (today `[0..1)`) are reserved well-known slots: index 0 =
   `KOS_CAP_STDOUT` (the standard output, send-only). A service is reached by
   path, never by a well-known index. Axis-3 authority is deliberately **not** one of them: the
   authority word names no pool object, holds no refcount and bumps no generation, so it lives in
-  the TCB as `Thread::authority` (one 32-bit word) and costs no index on any board.
+  the task record as `Task::authority` (one 32-bit word) and costs no index on any board. A check
+  reads it without the lock: it is written before the task's first thread runs, and only cleared
+  after, so a call that began before a sibling gave up a bit may still use it.
   `KOS_CAP_AUTHORITY` survives as a **pseudo-handle** -- `0x7FFFFFFF`, whose index field is the
   all-ones value the codec's capacity rule keeps out of every table, pinned by a `cap.h`
   static_assert -- so `kos_cap_narrow` still has a name for the word without the word owning a
-  slot. **The authority width is 32 bits**, bounded by
-  `Thread::authority` and `kos_thread_params::authority` alike: ten are defined. An
+  slot. **The authority width is 32 bits**, and ten bits are defined. An
   **own-create** (endpoint or notification create) takes the head of the run's free list in O(1)
   (`cap_install` -> `cap_run_peek_free`) and **allocates nothing**, refusing `-KOS_EMFILE` when the
   table is full. It can **never alias a reserved slot**, and not because of a scan floor: the
@@ -1870,33 +1866,34 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   of the kernel's, the same for every thread, and with nothing for a member of the console's own task.
   Userspace only *names* a reserved slot by these constants -- it never chooses the index. The
   range is not frozen, but either direction is an ABI break: renumber **downward** only for a
-  slot nothing seats -- every table gains it as a dynamic slot, and a default width, the
-  reserved indices plus `KICKOS_MAX_SPAWN_GRANTS` in whole chunks, may narrow by it; **append**
+  slot nothing seats -- every table gains it as a dynamic slot; **append**
   by raising `KICKOS_CAP_FIRST_DYNAMIC`, which may widen every default table and takes a dynamic
   slot from each stated one -- so weigh it
-  first against putting the state in the TCB, as the authority word does. A static_assert in
+  first against putting the state in the task record, as the authority word does. A static_assert in
   `kernel/include/kickos/pool_storage.h` keeps the init's table above the reserved range, one in
   `kernel/syscall/syscall_thread.cc` pins `KOS_CAP_FIRST_DYNAMIC == 1` (an append lifts it), and
   `abi.h` defines the default delegation index as `KOS_CAP_FIRST_DYNAMIC`.
-- **Where a spawn grant lands (every in-tree app that builds a grant list depends on it):** a fresh
-  child table has cap-gen 0 in every slot, so
-  on a fresh table `handle == index`; delegation places delegated cap `i` at child index
+- **Where a grant lands (every in-tree app that builds a grant list depends on it):** only a task's
+  create delegates. A new thread is handed nothing: it reaches what its task holds, and its creator
+  passes it the numbers, in its argument or in a variable. A fresh
+  table has cap-gen 0 in every slot, so
+  on a fresh table `handle == index`; delegation places delegated cap `i` at the new task's index
   `KOS_SPAWN_DELEGATED_CAP0 + i` (`KICKOS_CAP_FIRST_DYNAMIC + i`, today `i + 1`, so a default grant
-  list fills the first dynamic slots and the child's own-creates follow it). Index 0 answers once a console is published, in a thread
+  list fills the first dynamic slots and the task's own-creates follow it). Index 0 answers once a console is published, in a thread
   created before that as in a later one (`console.md`); before any publish it names nothing, and a
   plain app needs no manifest, its output going to the kernel console through `kos_kconsole_write`.
   Delegation rides
-  `kos_thread_params.caps` (each entry `(source_cap, rights_mask)`),
-  requires the source cap carry `CAP_TRANSFER`, and NARROWS rights subset-only (`child.rights =
-  parent.rights & mask`; a mask adding a bit the parent lacks is rejected, never widened); the
-  WHOLE list is validated before the child slot is claimed (no half-populated child, no dangling
-  ref bumps). An endpoint's HANDOUT is the one right that lets a delegation seat WAIT the source
+  `kos_task_params.caps` (each entry `(source_cap, rights_mask)`),
+  requires the source cap carry `CAP_TRANSFER`, and NARROWS rights subset-only (`copy.rights =
+  source.rights & mask`; a mask adding a bit the source lacks is rejected, never widened); the
+  WHOLE list is validated before the entry thread's slot is claimed (no half-populated table, no
+  dangling ref bumps). An endpoint's HANDOUT is the one right that lets a delegation seat WAIT the source
   lacks, so a publish seating WAIT on its HANDOUT-only publisher amplifies nothing:
-  that holder could already seat WAIT on any thread it spawns.
+  that holder could already seat WAIT in any task it creates.
 - **Resolution is cold-path.** A handle is bound to its target at arm time; an ISR **never**
   resolves a cap -- `irq_claim` allocates the `IrqBinding` ONCE and hands `irq_event_isr` that
   binding's own address as its pre-bound argument, so the ISR reaches it with no lookup at all
-  (an ISR runs on a random interrupted thread's table, so `cap_resolve_e` from ISR context is
+  (an ISR would search the table of whatever task it interrupted, so `cap_resolve_e` from ISR context is
   meaningless). Capabilities are an arm-path concern only.
 - **Authenticated grant ownership** is the memory-side twin: a task may grant/share only a
   block it reserved. Same problem as handles, applied to RAM instead of objects; designed

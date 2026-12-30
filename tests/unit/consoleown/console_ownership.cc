@@ -85,7 +85,7 @@ namespace kickos
     {
     }
 
-    bool cap_check_authority(Thread* t, uint32_t need) { return (t->authority & need) == need; }
+    bool cap_check_authority(Thread* t, uint32_t need) { return t->task != nullptr and (t->task->authority & need) == need; }
 
     namespace sched
     {
