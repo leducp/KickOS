@@ -53,6 +53,23 @@ boot "$TMP/bare" "$PROSE" '6c3ce8c7'
 label_is bare 6c3ce8c7-UNVERIFIED
 boot "$TMP/nolabel" "$PROSE" '   commit  '
 label_is nolabel ''
+# A log is held to the commit the image was built at: another one, or the same one with other edits, is refused.
+own_log_is() { # <name> <label> <accepted|refused>
+    _ol=accepted
+    banner_verdict "$TMP/$1" "$2" > "$TMP/why" || _ol=refused
+    [ "$_ol" = "$3" ] || bad "the '$1' log is $_ol as a capture of an image built at $2: $(cat "$TMP/why")"
+}
+own_log_is prose 6c3ce8c7 accepted
+own_log_is prosedirty 6c3ce8c7-dirty accepted
+own_log_is prosetag v0.5.1-3-g6c3ce8c7 accepted
+own_log_is prose 7d4df9d8 refused
+own_log_is prose 6c3ce8c7-dirty refused
+own_log_is prosedirty 6c3ce8c7 refused
+# A label pieced together from a damaged row, or from hex that is no commit at all, refuses nothing.
+own_log_is damaged 6c3ce8c7-dirty accepted
+own_log_is damaged 7d4df9d8 accepted
+own_log_is bare 7d4df9d8 accepted
+own_log_is nolabel 7d4df9d8 accepted
 # A last boot that lost its commit row is not credited with the boot before it.
 boot "$TMP/rowlessprose" "$PROSE" '   commit  6c3ce8c7'
 boot "$TMP/rowlessprose" "$PROSE" ''

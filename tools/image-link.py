@@ -82,14 +82,12 @@
 # only the kernel's link takes them.
 #
 # A system names each declaration running a program as -Wl,--kickos-image-task-program=
-# <k>:<task>:<record>, and each of its driver and client archives as
-# -Wl,--kickos-image-system-archive=<archive>. Where <record> is `-` the program is the command's
+# <k>:<task>:<record>. Where <record> is `-` the program is the command's
 # own target, and image k + 1 is partitioned as above. Otherwise <record> is the output of that
 # program's own link, run through --program, which writes <record>.kprog, the command CMake
 # computed for it and the directory it ran in, then links the command's inputs relocatable as
-# <record>; image k + 1 is then that command's inputs and flags, after declaration k's objects and
-# the objects marked KOS_IMAGE_SYSTEM_OBJECT, and before the system's archives. On the sim a
-# program's main becomes <task>_main.
+# <record>; image k + 1 is then that command's inputs and flags, after declaration k's objects. On
+# the sim a program's main becomes <task>_main.
 
 import hashlib
 import json
@@ -110,8 +108,6 @@ END = '--kickos-image-link-end'
 PROGRAM = '--kickos-image-program='
 INIT_OBJECT = '__kickos_image_init_object'
 BOTH_OBJECT = '__kickos_image_both_object'
-SYSTEM_OBJECT = '__kickos_image_system_object'
-SYSTEM_ARCHIVE = '--kickos-image-system-archive='
 TASK_OBJECT = '__kickos_image_task_object'
 RESTARTS_OBJECT = '__kickos_image_task_restarts'
 HEADER = 'kickos_image_header'
@@ -167,7 +163,7 @@ def marks(nm, path):
     for line in r.stdout.splitlines():
         parts = line.split()
         if len(parts) == 3 and parts[2] in (INIT_OBJECT, BOTH_OBJECT, TASK_OBJECT,
-                                            RESTARTS_OBJECT, SYSTEM_OBJECT):
+                                            RESTARTS_OBJECT):
             own[parts[2]] = int(parts[0], 16)
     return own
 
@@ -175,15 +171,10 @@ def marks(nm, path):
 def take_programs(cmd):
     """({k: (task, record)} of the declarations running a program, the command without them):
     record is `-` where the program is the command's own target, else the path of that
-    program's own link, whose command it recorded beside it. Key None holds the system's
-    archives, which a program's image takes after the program's own inputs."""
+    program's own link, whose command it recorded beside it."""
     programs = {}
     rest = []
-    archives = []
     for t in cmd:
-        if t.startswith('-Wl,' + SYSTEM_ARCHIVE):
-            archives.append(t[len('-Wl,' + SYSTEM_ARCHIVE):])
-            continue
         if t.startswith('-Wl,' + TASK_PROGRAM):
             row = t[len('-Wl,' + TASK_PROGRAM):].split(':', 2)
             if len(row) != 3 or not row[0].isdigit() or not row[1] or not row[2]:
@@ -191,8 +182,6 @@ def take_programs(cmd):
             programs[int(row[0])] = (row[1], row[2])
             continue
         rest.append(t)
-    if programs:
-        programs[None] = archives
     return programs, rest
 
 
@@ -221,18 +210,14 @@ def program_parts(nm, parts, image_inputs, programs, flags, kernel_only=()):
     if not programs:
         return {}
     own = {}
-    system = []
     for t in image_inputs:
         if t.startswith('-') or t.endswith('.a'):
             continue
         marked = marks(nm, t)
         if TASK_OBJECT in marked:
             own.setdefault(marked[TASK_OBJECT], []).append(t)
-        elif SYSTEM_OBJECT in marked:
-            system.append(t)
-    archives = programs.get(None, [])
     names = {}
-    for k, (task, record) in sorted((k, v) for k, v in programs.items() if k is not None):
+    for k, (task, record) in sorted(programs.items()):
         n = k + 1
         if n >= len(parts):
             fail('program row %d names no task image of the link' % k)
@@ -245,7 +230,7 @@ def program_parts(nm, parts, image_inputs, programs, flags, kernel_only=()):
         _, both, image_only, _, inputs, _, _ = classify(cmd)
         inputs = [t for t in inputs if os.path.abspath(t) not in kernel_only]
         # Ahead of the program's archives, which resolve what the declaration names.
-        parts[n] = own.get(k, []) + system + inputs + archives
+        parts[n] = own.get(k, []) + inputs
         flags[n] = (both, image_only)
     return names
 

@@ -257,8 +257,6 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 
 ## Drivers and consoles
 
-- [ ] **A task runs one UART driver inside itself at most, and none on a board with an MMU (M11.9)**
-      (`supply.hosted-block`): a task must hold more than one ring block.
 - [ ] **The class front serves one engine per image.** A chip with two I2C block types (RIIC
       and SCI simple-I2C, I2C0 and LP_I2C, I2C and FMPI2C) needs the class dispatcher. It comes with the
       second engine, in the RX72M's pull request.
@@ -322,14 +320,6 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       `cap_width` too, which M11.9.1 removes. `create_caps` takes the same defaulted arguments in another
       order. One way to create replaces both (`user/include/kickos/kos.h`). Decide: the struct itself, or a
       builder.
-
-## Composition
-
-- [ ] **A task that hosts a driver keeps the driver's authority for life** (`hosted_authority` in
-      `tools/compose/kickos_compose/emit.py`). Once its drivers are up, the task narrows its own
-      authority word to what the composition declares for it (`kos_cap_narrow`), before its entry runs.
-      Look again after M11.9.1: the init then gives the task its drivers' windows and lines, and the task
-      needs no authority to start them.
 
 ## Boards
 
@@ -565,7 +555,6 @@ listed only for what no emulator and no host test shows.
       image that counter always read as its own control register. Not confirmed on a telemetry build. The kernel's
       clock already avoids the counter: use the same timer, and correct `telemetry.md`, which calls this
       board cycle-accurate.
-- [ ] `conreclaim` in its present form, where a test driver holds the console when it dies.
 - [ ] The result mask of the USIC baud divider (`FDR_RESULT_MASK`): a write of a configuration bit inside the masked
       span that must read as discarded.
 - [ ] `xmcssc` at the slowest clock its bound admits: a word's receive time against `SLOW_WORD_US`.

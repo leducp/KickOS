@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The driver witness's serve loop (tests/drivers/serve.h) against a caller whose timed call
+// The driver witness's serve loop (tests/integration/driver_witness/serve.h) against a caller whose timed call
 // expires after its request is taken: the reply answers -KOS_ESRCH, which ends that one call and
 // not the driver, so the instance still answers SERVED calls, counted 1 to SERVED.
 
-#include "../../drivers/serve.h"
+#include "../../integration/driver_witness/serve.h"
 
 #include <kickos/sys/errno.h>
 
@@ -19,6 +19,8 @@ namespace
 
     // How many replies answer -KOS_ESRCH before the callers wait for theirs.
     uint32_t g_gone = 0u;
+    // How many plain sends come before the calls.
+    uint32_t g_sends = 0u;
     uint32_t g_answered[16] = {};
     uint32_t g_answer_count = 0u;
     uint32_t g_receives = 0u;
@@ -34,6 +36,11 @@ extern "C"
             return -KOS_EBADF;
         }
         opts->info.reply_to = REPLY_TO;
+        if (g_sends != 0u)
+        {
+            g_sends--;
+            opts->info.reply_to = KOS_REPLY_NONE;
+        }
         return 0;
     }
 
@@ -60,12 +67,22 @@ namespace
     TEST(DriverWitnessServe, a_caller_gone_before_its_reply_does_not_end_the_instance)
     {
         g_gone = 2u;
-        EXPECT_EQ(testdrivers::serve(7u), 0);
-        ASSERT_EQ(g_answer_count, testdrivers::SERVED);
-        for (uint32_t i = 0; i < testdrivers::SERVED; i++)
+        EXPECT_EQ(driver_witness::serve(7u), 0);
+        ASSERT_EQ(g_answer_count, driver_witness::SERVED);
+        for (uint32_t i = 0; i < driver_witness::SERVED; i++)
         {
             EXPECT_EQ(g_answered[i], i + 1u);
         }
-        EXPECT_EQ(g_receives, testdrivers::SERVED + 2u);
+        EXPECT_EQ(g_receives, driver_witness::SERVED + 2u);
+    }
+
+    TEST(DriverWitnessServe, a_plain_send_is_neither_answered_nor_counted)
+    {
+        g_receives = 0u;
+        g_answer_count = 0u;
+        g_sends = 2u;
+        EXPECT_EQ(driver_witness::serve(7u), 0);
+        EXPECT_EQ(g_answer_count, driver_witness::SERVED);
+        EXPECT_EQ(g_receives, driver_witness::SERVED + 2u);
     }
 }

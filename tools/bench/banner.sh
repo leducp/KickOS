@@ -32,11 +32,17 @@ banner_title_version() {
 
 # A commit row is read only after the last boot's title, so a boot that lost its own row is
 # recovered below as damaged rather than credited with an earlier boot's label.
-banner_label() { # <log> [expected label]
+banner_row() { # <log>
   _bl_from=$(grep -anE "$BANNER_TITLE_ERE" "$1" | tail -1 | cut -d: -f1)
   _bl=$(tail -n +"${_bl_from:-1}" "$1" | grep -aoE "$BANNER_COMMIT_RE" | tail -1)
+  printf '%s' "${_bl##* }"
+}
+
+# The label <log> names: its commit row's, or what a damaged row left of it.
+banner_label() { # <log> [expected label]
+  _bl=$(banner_row "$1")
   if [ -n "$_bl" ]; then
-    printf '%s\n' "${_bl##* }"
+    printf '%s\n' "$_bl"
     return 0
   fi
   # THE SUFFIX MUST BE RECOVERED WITH THE HASH, and its absence must not read as clean.
@@ -73,6 +79,17 @@ banner_label() { # <log> [expected label]
     *-dirty) printf '%s\n' "$_br" ;;
     *) printf '%s-UNVERIFIED\n' "$_br" ;;
   esac
+}
+
+# Refuses a log whose last banner has a whole commit row that names another commit than <label>, the one the
+# image was built at, and prints why. A damaged or absent row proves nothing either way.
+banner_verdict() { # <log> <label>
+  _bv=$(banner_row "$1")
+  if [ -z "$_bv" ] || [ "$_bv" = "$2" ]; then
+    return 0
+  fi
+  echo "its banner names commit $_bv, and the image was built at $2"
+  return 1
 }
 
 # The row <macro> of include/kickos/diag.h <diag> prints with <value>, without its newline.

@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The twin witness on QEMU `virt` with four A53 cores: one task running testtwin twice as its own
-# threads, the first on the PCIe bridge's second legacy interrupt, index 1 of its device, the
-# second on its third, index 2. Both run below the task, so neither serves before both are up.
+# The twin witness on QEMU `virt` with four A53 cores: two tasks run the program twin, the first on
+# the PCIe bridge's second legacy interrupt, index 1 of its device, the second on its third, index 2.
 
 version: 1
 board: qemu-arm64
@@ -12,15 +11,29 @@ ends: twins
 heap: 65536
 
 tasks:
+  - name: first
+    program: twin
+    args: [/svc/first]
+    stack: 12288
+    lines: { irq: /raw/pcie/intb }
+    serves: /svc/first
+    priority: 10
+    ceiling: 10
+    core: 1
+
+  - name: second
+    program: twin
+    args: [/svc/second]
+    stack: 12288
+    lines: { irq: /raw/pcie/intc }
+    serves: /svc/second
+    priority: 10
+    ceiling: 10
+    core: 1
+
   - name: twins
     program: main
     stack: 12288
     priority: 8
     ceiling: 8
-    core: 1
     uses: [/svc/first, /svc/second]
-    drivers:
-      - { name: first, driver: testtwin, devices: [/raw/rtc], lines: { irq: /raw/pcie/intb },
-          serves: /svc/first, priority: 7 }
-      - { name: second, driver: testtwin, devices: [/raw/uart1], lines: { irq: /raw/pcie/intc },
-          serves: /svc/second, priority: 7 }

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A program's task entry, apart from kickos_task_entry so that only a program's image links
-// exit() and what it runs.
+// The entry of a task: its program's main.
 
 #include <kickos/sys/task_enter.h>
 

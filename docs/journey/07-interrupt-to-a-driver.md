@@ -227,9 +227,8 @@ with `line_bind(line, irq_event_isr, b)`. The line stays **masked**: the claim d
 In `t_irqdrv`, `main` claims, because `main` holds `AUTH_IRQ` and the driver does not. It then
 gives the driver a copy of the capability with `KOS_CAP_WAIT` only. The driver can wait on the line
 and acknowledge it, but cannot raise it or pass it on. A real system gives a driver its lines in
-the same way. Whoever starts the driver claims them with `kos_irq_claim`, attaches each to the
-driver's notification and delegates them: the init for a driver with a task of its own, the entry
-thread of the task otherwise. Both run the same code (`system/init/compose/driver_stage.cc`).
+the same way: the init claims them with `kos_irq_claim`, attaches those of a device the driver watches to
+the driver's notification, and delegates them (`system/init/compose/walk.cc`, `Walk::take_lines`).
 
 **Try it:** `break kickos::irq_claim if $r1 == 13`, `continue`, `finish`, then look at the
 binding. (The condition reads the line from `r1`: at that breakpoint gdb cannot name the

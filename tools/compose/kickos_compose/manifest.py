@@ -10,30 +10,28 @@ import re
 from ruamel.yaml.nodes import ScalarNode
 
 from .descriptions import check_platform
-from .manifest_fields import DRIVER_FIELDS, DRIVER_OPTIONAL, WINDOWS_KNOB, is_pool
-from .subset import C_IDENTIFIER, FILE_NAME, IDENTIFIER, File, Report, line_of, read_utf8
+from .manifest_fields import WINDOWS_KNOB, is_pool
+from .subset import FILE_NAME, IDENTIFIER, File, Report, read_utf8
 
 MANIFEST_VERSIONS = (1,)
-# Every authority a task or a driver's entry may hold, by name (<kickos/sys/cap_rights.h>).
+# Every authority a task may hold, by name (<kickos/sys/cap_rights.h>).
 AUTHORITIES = ("memory", "pstate", "irq", "system", "console", "tasks", "bus_master", "bootloader", "realtime")
 MANIFEST_FIELDS = ("version", "abi", "target", "protection", "pools", "budgets", "ceilings", "threads", "init",
-                   "descriptions", "default", "drivers")
+                   "descriptions", "default")
 BUDGET_FIELDS = ("default", "pool")
 # The pools a system's pools TU sizes, each a ceiling the manifest states (<kickos/config/pool_abi.h>).
 CEILING_POOLS = ("threads", "tasks", "domains", "endpoints", "notifies", "irq_bindings", "frame_runs",
                  "ram_owners")
 TARGET_FIELDS = ("board", "chip", "arch", "cores", "kernel_cores", "amp")
-PROTECTION_FIELDS = ("enforced", "window_rule", "smallest_window", "thread_windows", "fault_isolation")
+PROTECTION_FIELDS = ("enforced", "window_rule", "smallest_window", "thread_windows")
 ABI_FIELDS = ("table", "cap_reserved", "cap_chunk", "cap_width_max", "symbol_prefix", "select_bits", "client_bits",
               "rights")
 # What the C ABI puts before a C name in the link: none, or rx-elf's one underscore.
 SYMBOL_PREFIX = re.compile(r"_*")
-DEVICE_PATH = re.compile(r"/raw(/[a-z0-9][a-z0-9_]*)+")
 THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stack", "stack_align", "stack_stride")
 INIT_FIELDS = ("status_record_size", "private_record_size", "free_regions")
-THREAD_ENTRY_FIELDS = ("name", "priority", "stack", "caps")
 # The layouts of the emitted table emit.py writes.
-TABLE_LAYOUTS = (12,)
+TABLE_LAYOUTS = (13,)
 
 
 class BudgetKind:
@@ -93,8 +91,6 @@ class Manifest:
         self.rights = None
         self.table = None
         self.enforced = None
-        # Whether a fault ends its task rather than the system.
-        self.fault_isolation = None
         self.window_rule = None
         self.smallest_window = None
         self.thread_windows = None
@@ -121,37 +117,6 @@ class Manifest:
         self.descriptions = None
         # The board's default composition `default` names, by absolute path, or None.
         self.default = None
-        self.drivers = {}
-
-
-class Driver:
-    def __init__(self):
-        self.windows = []
-        # The raw device its first window role drives and no other, or None for any.
-        self.device = None
-        self.lines = []
-        # The entry thread's capability layout from its first delegated index: "ep", "notify",
-        # "doorbell" or "line:<k>" (<kickos/sys/driver_service.h>, layout_of).
-        self.entry = []
-        # In thread order: each thread as (name, priority offset, stack or "default"), and the
-        # capabilities its spawn delegates.
-        self.threads = []
-        # The first thread that waits on the readiness latch, or None for a driver with none.
-        self.barrier = None
-        self.caps = []
-        self.endpoints = 0
-        self.notifications = 0
-        self.block = "none"
-        # The ring block's memory type: "cached", or "uncached" for KOS_MEM_NOCACHE.
-        self.block_cache = "cached"
-        self.console = False
-        self.start = None
-        # Its first thread signals the tasks that watch its endpoint.
-        self.events = False
-        # The authority its entry thread runs START with, by name; its other threads take none.
-        self.authority = []
-        # The rights its protocol checks on a client's badge, by name; a use naming none holds all.
-        self.rights = []
 
 
 def check_manifests(paths):
@@ -182,8 +147,7 @@ def check_manifest(path, text, report):
     if root is None:
         return None
     top = f.fields(root, "the manifest", MANIFEST_FIELDS,
-                   ("version", "abi", "target", "protection", "pools", "budgets", "ceilings", "threads", "init",
-                    "drivers"))
+                   ("version", "abi", "target", "protection", "pools", "budgets", "ceilings", "threads", "init"))
     if top is None or not f.version(top, "the manifest", MANIFEST_VERSIONS):
         return None
     manifest = Manifest()
@@ -235,11 +199,6 @@ def check_manifest(path, text, report):
         manifest.descriptions = check_descriptions(f, top["descriptions"])
     if "default" in top:
         manifest.default = check_default(f, top["default"])
-    if "drivers" in top:
-        drivers = f.mapping(top["drivers"], "`drivers`")
-        for name, (key, value) in (drivers or {}).items():
-            f.name(key, "driver", IDENTIFIER)
-            manifest.drivers[name] = check_driver(f, value, "driver `%s`" % name, manifest)
     return manifest
 
 
@@ -328,13 +287,11 @@ def check_amp(f, node, manifest):
 
 def check_protection(f, node, manifest):
     values = f.fields(node, "`protection`", PROTECTION_FIELDS,
-                      ("enforced", "window_rule", "thread_windows", "fault_isolation"))
+                      ("enforced", "window_rule", "thread_windows"))
     if values is None:
         return
     if "enforced" in values:
         manifest.enforced = f.boolean(values["enforced"], "`protection` enforced")
-    if "fault_isolation" in values:
-        manifest.fault_isolation = f.boolean(values["fault_isolation"], "`protection` fault_isolation")
     if "thread_windows" in values:
         manifest.thread_windows = f.integer(values["thread_windows"], "`protection` thread_windows", 8)
     if "window_rule" in values:
@@ -406,118 +363,3 @@ def word_or_integer(f, node, what, word, bits):
     if isinstance(node, ScalarNode) and node.style is None and node.value == word:
         return word
     return f.integer(node, "%s, or `%s`," % (what, word), bits)
-
-
-def roles(f, node, what):
-    items = f.sequence(node, what)
-    seen = {}
-    for item in items or ():
-        name = f.name(item, "a role in %s" % what, IDENTIFIER)
-        if name is None:
-            continue
-        if name in seen:
-            f.refuse(item, "form.duplicate-entry", "%s lists `%s` twice, first on line %d" % (what, name, seen[name]))
-        else:
-            seen[name] = line_of(item)
-    return list(seen)
-
-
-def check_driver(f, node, what, manifest):
-    driver = Driver()
-    values = f.fields(node, what, DRIVER_FIELDS,
-                      tuple(field for field in DRIVER_FIELDS if field not in DRIVER_OPTIONAL))
-    if values is None:
-        return driver
-    if "authority" in values:
-        items = f.sequence(values["authority"], "%s authority" % what) or ()
-        driver.authority = [f.enum(item, "%s authority" % what, AUTHORITIES) for item in items]
-    for field in ("windows", "lines"):
-        if field in values:
-            setattr(driver, field, roles(f, values[field], "%s %s" % (what, field)))
-    if "entry" in values:
-        driver.entry = [f.string(item, "%s entry" % what)
-                        for item in f.sequence(values["entry"], "%s entry" % what) or ()]
-    if "threads" in values:
-        threads = f.sequence(values["threads"], "%s threads" % what)
-        seen = {}
-        for n, item in enumerate(threads or ()):
-            twhat = "%s thread %d" % (what, n + 1)
-            thread = f.fields(item, twhat, THREAD_ENTRY_FIELDS, THREAD_ENTRY_FIELDS)
-            if thread is None:
-                continue
-            name = None
-            offset = None
-            stack = None
-            if "name" in thread:
-                name = f.name(thread["name"], "%s name" % twhat, IDENTIFIER)
-                if name in seen:
-                    f.refuse(thread["name"], "form.duplicate-entry",
-                             "%s threads name `%s` twice, first on line %d" % (what, name, seen[name]))
-                elif name is not None:
-                    seen[name] = line_of(thread["name"])
-            if "priority" in thread:
-                # A descriptor carries the offset as a signed byte.
-                offset = f.integer(thread["priority"], "%s priority offset" % twhat, 7)
-            if "stack" in thread:
-                stack = word_or_integer(f, thread["stack"], "%s stack" % twhat, "default", 32)
-            driver.threads.append((name, offset, stack))
-            if "caps" in thread:
-                driver.caps.append(f.integer(thread["caps"], "%s caps" % twhat, 8))
-    for field in ("endpoints", "notifications"):
-        if field in values:
-            setattr(driver, field, f.integer(values[field], "%s %s" % (what, field), 8))
-    block = None
-    if "block" in values:
-        block = word_or_integer(f, values["block"], "%s block" % what, "none", 32)
-        if isinstance(block, int) and (block == 0 or block & (block - 1)):
-            f.refuse(values["block"], "manifest.bound",
-                     "%s has a %d-byte ring block, and the kernel grants a ring block only as one power "
-                     "of two" % (what, block))
-        driver.block = block
-    if "block_cache" in values:
-        cache = f.enum(values["block_cache"], "%s block_cache" % what, ("cached", "uncached"))
-        if cache == "uncached" and block == "none":
-            f.refuse(values["block_cache"], "manifest.block-cache",
-                     "%s types its ring block `uncached`, and it has none" % what)
-        elif cache is not None:
-            driver.block_cache = cache
-    posture = None
-    if "posture" in values:
-        posture = f.enum(values["posture"], "%s posture" % what, ("handover", "retain"))
-    if "console" in values:
-        driver.console = f.boolean(values["console"], "%s console" % what) is True
-    if "events" in values:
-        driver.events = f.boolean(values["events"], "%s events" % what) is True
-    if "start" in values:
-        driver.start = f.name(values["start"], "%s start" % what, C_IDENTIFIER)
-    if "device" in values:
-        driver.device = f.name(values["device"], "%s device" % what, DEVICE_PATH)
-    if "rights" in values:
-        for item in f.sequence(values["rights"], "%s rights" % what) or ():
-            name = f.name(item, "a right in %s rights" % what, IDENTIFIER)
-            if name is None:
-                continue
-            if manifest.rights is not None and name not in manifest.rights:
-                f.refuse(item, "manifest.right",
-                         "%s checks right `%s`, which <kickos/sys/rights.h> does not list (%s)"
-                         % (what, name, ", ".join(sorted(manifest.rights))))
-            elif name in driver.rights:
-                f.refuse(item, "form.duplicate-entry", "%s rights lists `%s` twice" % (what, name))
-            else:
-                driver.rights.append(name)
-    if posture is not None and "console" in values and driver.console != (posture == "handover"):
-        f.refuse(values["console"], "manifest.console",
-                 "%s has posture `%s` and console %s; a console driver hands its endpoint over, any other "
-                 "retains it" % (what, posture, str(driver.console).lower()))
-    if driver.console and "write" not in driver.rights:
-        f.refuse(values["console"], "manifest.console",
-                 "%s serves the console and checks no `write`, the one right every stdout seat carries" % what)
-    if "barrier" in values:
-        barrier = word_or_integer(f, values["barrier"], "%s barrier" % what, "none", 8)
-        if isinstance(barrier, int):
-            driver.barrier = barrier
-        if isinstance(barrier, int) and block == "none":
-            f.refuse(values["barrier"], "manifest.barrier",
-                     "%s polls a readiness latch after %d thread(s), and the latch lives in the ring "
-                     "block it has none of" % (what, barrier))
-    return driver

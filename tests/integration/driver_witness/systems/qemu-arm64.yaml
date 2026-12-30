@@ -12,21 +12,30 @@ heap: 65536
 
 tasks:
   - name: exits
-    driver: testexits
+    program: exits
+    args: [/svc/exits]
+    stack: 12288
     serves: /svc/exits
     priority: 10
+    ceiling: 10
     restart: { max: 1 }
 
   - name: traps
-    driver: testtraps
+    program: traps
+    args: [/svc/traps]
+    stack: 12288
     serves: /svc/traps
     priority: 10
+    ceiling: 10
     restart: { max: 1 }
 
   - name: fails
-    driver: testfails
+    program: fails
+    args: [/raw/none, /svc/fails]
+    stack: 12288
     serves: /svc/fails
     priority: 8
+    ceiling: 8
     core: 1
     restart: { max: 1 }
 

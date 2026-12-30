@@ -165,7 +165,7 @@ namespace kickos
         }
 
         // The death is reported when the last member's sweep is done, not when the last member
-        // leaves: woken at the emptying, its waiter restarted into a ring block or a stack the
+        // leaves: woken at the emptying, its waiter restarted into a block or a stack the
         // heavy member's sweep had not yet given back.
         TEST_F(SweepWait, a_death_s_watch_is_raised_once_every_member_has_swept)
         {

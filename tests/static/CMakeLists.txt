@@ -67,12 +67,7 @@ _add_test(NAME platform_manifest
           COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_platform.sh" "${PROJECT_BINARY_DIR}" manifest
                   "${_manifest}"
           WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-# Each packaged driver of this build's catalogue in a composition the board admits.
-_add_test(NAME platform_drivers
-          COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_platform.sh" "${PROJECT_BINARY_DIR}" drivers
-                  "${_manifest}" "${KICKOS_BOARD}"
-          WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-kickos_host_gate(platform_manifest platform_drivers TIMEOUT 300)
+kickos_host_gate(platform_manifest TIMEOUT 300)
 set(KICKOS_GOLDEN_COMPOSITION "" CACHE STRING
     "A golden composition this build targets, relative to the source root, admitted against its manifest")
 if(NOT KICKOS_GOLDEN_COMPOSITION STREQUAL "")
@@ -166,14 +161,11 @@ _add_test(NAME preset_defconfig
 _add_test(NAME amp_share
           COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_amp_share.sh"
                   "${PROJECT_SOURCE_DIR}" "${CMAKE_COMMAND}")
-_add_test(NAME driver_metadata
-          COMMAND "${CMAKE_COMMAND}" "-DKICKOS_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
-                  -P "${CMAKE_CURRENT_SOURCE_DIR}/check_driver_metadata.cmake")
 _add_test(NAME qemu_cpu
           COMMAND "${CMAKE_COMMAND}" "-DKICKOS_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
                   -P "${CMAKE_CURRENT_SOURCE_DIR}/check_qemu_cpu.cmake")
 kickos_tree_gate(trap_redzone_walk image_link_exports gate_lib
-                 bench_fleet_controls preset_defconfig amp_share driver_metadata qemu_cpu)
+                 bench_fleet_controls preset_defconfig amp_share qemu_cpu)
 
 _add_test(NAME chip_protection
           COMMAND "${CMAKE_COMMAND}" "-DKICKOS_SOURCE_DIR=${PROJECT_SOURCE_DIR}"

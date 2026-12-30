@@ -15,7 +15,7 @@ from .partition import admit_partition, derive_gate, place_regions
 from .subset import File, Report, line_of
 from .region import ram_align, ram_size
 from .supply import (
-    FarStdout, arena_blocks, argv_block, argv_bytes, argv_of, carves, pool_blocks, ring_block, status_block, takes_console,
+    FarStdout, arena_blocks, argv_block, argv_bytes, argv_of, carves, pool_blocks, status_block,
 )
 
 # The most entries of one kind, whose last index is then 0xFFFE.
@@ -27,11 +27,9 @@ STRINGS_LIMIT = 0xFFFFFFFF
 PIN_LIMIT = 0xFF
 EVENTS = "/init/events"
 STATUS = "/init/status"
-CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "endpoint_hosted", "watcher",
+CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "watcher",
                     "hold_serve", "hold_use")
 WINDOW_KINDS = ("window", "ports", "region", "status")
-# The window kinds a task's declaration carries, which the kernel seats for a packaged driver.
-DECL_WINDOW_KINDS = ("window", "ports")
 GRANT_FLAGS = {"ro": "KOS_WINDOW_RO", "uncached": "KOS_WINDOW_UNCACHED", "wait": "KOS_CAP_WAIT",
                "signal": "KOS_CAP_SIGNAL", "level": "KOS_IRQ_LEVEL"}
 REGION_FLAGS = {"uncached": "KOS_MEM_NOCACHE", "partition": "KOS_TABLE_REGION_PARTITION"}
@@ -59,31 +57,16 @@ class Pool:
 class TaskEntry:
     def __init__(self):
         self.name = None
-        self.entry = None
-        # The CMake target a program task runs, whose `main` is its entry.
+        # The CMake target it runs, whose `main` is its entry, and the name a creator starts it by.
         self.program = None
-        # The name a creator starts it by: that target, or the packaged driver it runs.
-        self.runs = None
         # Its whole argv where its composition states `args`, else none.
         self.argv = []
-        self.driver = None
         self.stack = 0
-        self.block = 0
         self.priority = 0
         self.ceiling = 0
         self.restart_max = 0
         self.console = False
-        # How many tasks watch the endpoint it serves, and which of them, by place, are told of bytes
-        # received and of room: those that hold `read` and `write`.
-        self.watchers = 0
-        self.readers = 0
-        self.writers = 0
-        self.block_uncached = False
-        # A driver's threads past its barrier, each of which takes a launch slot.
-        self.launch = 0
         self.on_request = False
-        # The table index of the task a driver listed under its `drivers` runs in, or None.
-        self.host = None
         self.core_mask = 0
         self.authority = []
         self.first_grant = 0
@@ -114,8 +97,8 @@ class GrantEntry:
         self.size = 0
         self.line_index = None
         self.line = None
-        # The badge of an endpoint use or a hold use, or, plus one, the bit a driver's doorbell, a
-        # watcher's signal or a line its holder watches raises; 0 for none.
+        # The badge of an endpoint use or a hold use, or, plus one, the bit a watcher's signal or a line its
+        # holder watches raises; 0 for none.
         self.badge = 0
 
 
@@ -139,10 +122,9 @@ class Table:
         self.regions = []
         self.pins = []
         self.strings = Pool()
-        # Each entry symbol once, as (symbol, "program" or "driver"), in first-use order.
-        self.externs = []
-        # Each entry symbol's line in the composition, where the task first naming it names it.
-        self.extern_lines = {}
+        # The line of the composition that names the first program, which the declaration of `main` is
+        # reported at, or None for a table of no task.
+        self.main_line = None
         # Whether a task may hold the chip's USB device controller.
         self.usb_device = False
 
@@ -263,7 +245,6 @@ def table_of(path, manifest_path):
 
 def build(admitted):
     manifest = admitted.manifest
-    catalogue = list(manifest.drivers)
     table = Table(manifest.table)
     pool = table.strings
     served = {}
@@ -283,49 +264,20 @@ def build(admitted):
     for task in tasks:
         entry = TaskEntry()
         entry.name = pool.add(task.name)
-        symbol = (task.entry_name, "program")
-        if task.program is not None:
-            entry.program = task.program
+        entry.program = pool.add(task.program)
         if task.args:
             entry.argv = argv_of(task)
-        entry.runs = task.program or task.driver
-        entry.console = takes_console(task, admitted.stdout)
-        pool.add(entry.runs)
-        if task.driver is not None:
-            entry.driver = catalogue.index(task.driver)
-            symbol = (task.catalogue.start, "driver")
-            entry.block = ring_block(task) or 0
-            entry.block_uncached = task.catalogue.block_cache == "uncached"
-            if task.catalogue.barrier is not None:
-                entry.launch = len(task.catalogue.threads) - task.catalogue.barrier
-        entry.entry = symbol[0]
-        if symbol not in table.externs:
-            table.externs.append(symbol)
-            table.extern_lines[symbol[0]] = line_of(task.nodes.get("program", task.nodes.get("driver")))
-        if task.driver is None:
-            entry.stack = task.stack
-            held = set(task.authority)
-            for other in task.hosts:
-                held.update(hosted_authority(other))
-            entry.authority = [name for name in AUTHORITIES if name in held]
-        else:
-            entry.authority = [name for name in AUTHORITIES if name in task.catalogue.authority]
+        entry.console = task is admitted.stdout
+        if table.main_line is None:
+            table.main_line = line_of(task.nodes["program"])
+        entry.stack = task.stack
+        entry.authority = [name for name in AUTHORITIES if name in task.authority]
         entry.priority = task.priority
-        entry.ceiling = task.priority
-        if task.ceiling is not None:
-            entry.ceiling = task.ceiling
-        if task.driver is not None and task.catalogue is not None and task.catalogue.threads:
-            entry.ceiling = task.priority + max(offset for _, offset, _ in task.catalogue.threads)
+        entry.ceiling = task.ceiling
         entry.restart_max = task.restart_max
         entry.on_request = task.on_request
-        entry.watchers = len(task.watchers)
-        for k, (watcher, bit) in enumerate(task.watchers):
-            entry.readers = entry.readers | int(holds_right(watcher, task, "read")) << k
-            entry.writers = entry.writers | int(holds_right(watcher, task, "write")) << k
         entry.budgets = dict(task.budgets)
         entry.cap_width = task.cap_width
-        if task.hosted is not None:
-            entry.host = task.hosted.index
         if task.core is not None:
             entry.core_mask = 1 << task.core
         entry.first_pin = len(table.pins)
@@ -336,14 +288,12 @@ def build(admitted):
         bits_of = {id(line): bit + 1 for bit, (watched, node) in enumerate(task.watches)
                    for line in task.watched_lines.get(watched, ())}
 
-        # A packaged driver's descriptor places the capabilities its entry thread receives
-        # (driver_caps, and its lines). Its windows are listed in table order.
         def grant(kind, name, path):
             made = GrantEntry(kind, pool.add(name), pool.add(path))
-            if kind in CAPABILITY_KINDS and task.driver is None:
+            if kind in CAPABILITY_KINDS:
                 made.cap_slot = entry.cap_grant_count
                 entry.cap_grant_count = entry.cap_grant_count + 1
-            if kind in WINDOW_KINDS and (task.driver is None or kind in DECL_WINDOW_KINDS):
+            if kind in WINDOW_KINDS:
                 made.window = len(windows)
                 windows.append(made)
             table.grants.append(made)
@@ -355,8 +305,6 @@ def build(admitted):
             elif field == "serves":
                 made = grant("endpoint_serve", task.serves[0], task.serves[0])
                 made.target = task.index
-                if task.driver is not None:
-                    driver_caps(task, entry, grant, made)
                 if task.serves_bus:
                     made = grant("hold_serve", task.serves[0], task.serves[0])
                     made.target = task.index
@@ -381,14 +329,11 @@ def build(admitted):
                     if line.watch is not None:
                         line_grant(grant, line, bits_of)
             elif field == "devices":
-                for k, held in enumerate(task.grants):
-                    name = held.path
-                    if task.driver is not None and k < len(task.catalogue.windows):
-                        name = task.catalogue.windows[k]
+                for held in task.grants:
                     kind = "window"
                     if held.space == "port":
                         kind = "ports"
-                    made = grant(kind, name, held.path)
+                    made = grant(kind, held.path, held.path)
                     made.base = held.base
                     made.size = held.size
             elif field == "maps":
@@ -400,40 +345,19 @@ def build(admitted):
                     if admitted.shared[mapped].cache == "uncached":
                         made.flags.append("uncached")
             elif field == "lines":
-                # A packaged driver's lines in the order of its line roles, which its descriptor
-                # numbers its lines in.
-                lines = [line for line in task.lines if line.watch is None]
-                if task.driver is not None:
-                    lines = sorted(task.lines, key=lambda held: task.catalogue.lines.index(held.name))
-                for line in lines:
-                    made = line_grant(grant, line, bits_of)
-                    if task.driver is not None:
-                        k = task.catalogue.lines.index(line.name)
-                        made.cap_slot = entry_place(task, "line:%d" % k)
-                        entry.cap_grant_count = entry.cap_grant_count + 1
+                for line in task.lines:
+                    if line.watch is None:
+                        line_grant(grant, line, bits_of)
 
-        # The endpoint each driver listed under `drivers` serves, which its threads take from this
-        # task's entry thread.
-        for other in task.hosts:
-            if other.serves is not None:
-                made = grant("endpoint_hosted", other.serves[0], other.serves[0])
-                made.target = other.index
-
-        # The signal of each task that watches what this one serves. A driver's thread 0 finds them past
-        # its own capabilities.
-        for k, (watcher, bit) in enumerate(task.watchers):
+        # The signal of each task that watches what this one serves.
+        for watcher, bit in task.watchers:
             made = grant("watcher", task.serves[0], task.serves[0])
             made.target = watcher.index
             made.badge = bit + 1
-            if task.driver is not None:
-                made.cap_slot = task.catalogue.caps[0] + k
-                entry.cap_grant_count = entry.cap_grant_count + 1
 
         entry.grant_count = len(table.grants) - entry.first_grant
         entry.first_use = len(table.refs)
-        # A use of a driver this task runs needs no server started before it.
-        local = [used for used, node in task.uses
-                 if amp_port(used) is None and tasks[served[used]].hosted is not task]
+        local = [used for used, node in task.uses if amp_port(used) is None]
         table.refs.extend(served[used] for used in local)
         entry.use_count = len(local)
         entry.first_watch = len(table.refs)
@@ -463,53 +387,6 @@ def line_grant(grant, line, bits_of):
     return made
 
 
-def hosted_authority(task):
-    """What the task driver `task` runs in holds to bring it up: memory for its windows and its ring
-    block and irq for its lines, beside what its descriptor states."""
-    held = set()
-    if task.catalogue is None:
-        return held
-    held.update(task.catalogue.authority)
-    if task.grants or ring_block(task) is not None:
-        held.add("memory")
-    if task.lines:
-        held.add("irq")
-    return held
-
-
-def holds_right(client, server, right):
-    """Whether `client`'s use of what `server` serves holds `right`."""
-    return right in dict(client.use_rights.get(server.serves[0], ()))
-
-
-def entry_place(task, token):
-    """Where driver `task`'s entry thread holds `token`: at its place in the declared layout, the signals
-    of its watchers standing between thread 0's own capabilities and the rest."""
-    place = task.catalogue.entry.index(token)
-    if place >= task.catalogue.caps[0]:
-        place = place + len(task.watchers)
-    return place
-
-
-def driver_caps(task, entry, grant, served):
-    """A packaged driver's delegated capabilities at the places its entry thread's layout states:
-    the endpoint it serves, then the notification and its doorbell copy the init makes for each start, the
-    doorbell badged with the first bit above the lines."""
-    layout = task.catalogue.entry
-    served.cap_slot = entry_place(task, "ep")
-    made = [served]
-    if "notify" in layout:
-        note = grant("notification", "notify", "notify")
-        note.cap_slot = entry_place(task, "notify")
-        made.append(note)
-    if "doorbell" in layout:
-        bell = grant("notification", "doorbell", "doorbell")
-        bell.cap_slot = entry_place(task, "doorbell")
-        bell.badge = len(task.catalogue.lines) + 1
-        made.append(bell)
-    entry.cap_grant_count = entry.cap_grant_count + len(made)
-
-
 def crossing(grant, path, right, manifest):
     """The port grant of crossing `path`: the port, its server's node and the right the init delegates."""
     port = amp_port(path)
@@ -521,7 +398,6 @@ def crossing(grant, path, right, manifest):
 
 def check_table(f, root, table):
     """Whether every count and every field that can hold KOS_TABLE_NONE fits the table."""
-    drivers = [task.driver for task in table.tasks if task.driver is not None]
     lines = [grant.line_index for grant in table.grants if grant.line_index is not None]
     rows = [
         ("holds %d tasks", len(table.tasks), COUNT_LIMIT),
@@ -531,7 +407,6 @@ def check_table(f, root, table):
         ("holds %d pins", len(table.pins), COUNT_LIMIT),
         ("gives one task %d pins", max([task.pin_count for task in table.tasks] + [0]), PIN_LIMIT),
         ("holds %d bytes of strings", table.strings.size, STRINGS_LIMIT),
-        ("names catalogue driver %d", max(drivers + [0]), FIELD_LIMIT),
         ("names line %d of a device", max(lines + [0]), FIELD_LIMIT),
     ]
     fits = True
@@ -582,56 +457,6 @@ def bits(names, spelled):
     return " | ".join(spelled[name] for name in names)
 
 
-def owners_of(n, task):
-    """The preprocessor condition of the images that run task `n`: its own, or its host's."""
-    owners = ["KOS_TABLE_ALL", "KOS_TABLE_ONE == %d" % n]
-    if task.host is not None:
-        owners.append("KOS_TABLE_ONE == %d" % task.host)
-    return " or ".join(owners)
-
-
-def instance_of(table, task):
-    """(the window grant or None, the line grants) driver task `task`'s instance names: its first
-    window and its lines in the order of its line roles."""
-    grants = table.grants[task.first_grant:task.first_grant + task.grant_count]
-    windows = [grant for grant in grants if grant.kind == "window"]
-    window = None
-    if windows:
-        window = windows[0]
-    return window, [grant for grant in grants if grant.kind == "line"]
-
-
-def render_instance(table, n, task):
-    """Driver task `n`'s instance and its launch slots, in the images that run it."""
-    pool = table.strings
-    window, lines = instance_of(table, task)
-    out = ["#if %s" % owners_of(n, task)]
-    if task.launch:
-        out.append("static struct kos_driver_launch kickos_driver_launch_%d[%d];" % (n, task.launch))
-    out.append("static struct kos_driver_instance const kickos_driver_%d = {" % n)
-    out.append("    .start = %s," % task.entry)
-    out.append("    .task = &kickos_table_image.task[%d]," % n)
-    out.append("    .name = &kickos_table_image.strings[%d]," % pool.offsets[task.name])
-    if window is not None:
-        out.append("    .device = &kickos_table_image.strings[%d]," % pool.offsets[window.path])
-        out.append("    .window = %d," % window.window)
-    else:
-        out.append("    .window = KOS_TABLE_NONE,")
-    if task.launch:
-        out.append("    .launch = kickos_driver_launch_%d," % n)
-    if lines:
-        out.append("    .lines = { %s }," % ", ".join("{ %d, %d }" % (line.line, line.line_index) for line in lines))
-    out.append("    .line_count = %d," % len(lines))
-    if task.console:
-        out.append("    .console = 1,")
-    if task.watchers:
-        out.append("    .watchers = %d," % task.watchers)
-        out.append("    .readers = 0x%X," % task.readers)
-        out.append("    .writers = 0x%X," % task.writers)
-    out.extend(["};", "#endif", ""])
-    return out
-
-
 def render_args(n, argv):
     """Task `n`'s argv, as KOS_SYS_TASK_CREATE takes one."""
     vector = "%d * sizeof(uintptr_t)" % (len(argv) + 1)
@@ -653,7 +478,7 @@ def render_args(n, argv):
 
 def render(table, source, composition=None, output="table.c"):
     """The table's C source, `source` naming the composition it came from. Given the composition's
-    path, each entry's declaration is reported at its line there, and what follows at its own line
+    path, the declaration of `main` is reported at its line there, and what follows at its own line
     in `output`, the name the source is compiled under."""
     pool = table.strings
     out = [
@@ -675,7 +500,7 @@ def render(table, source, composition=None, output="table.c"):
         "",
         "// The init's copy (KOS_TABLE_INIT_IMAGE), in the init's own image, names no entry and",
         "// declares no task. A task image's copy (KOS_TABLE_IMAGE_TASK, its declaration's index)",
-        "// names its own task's entry and those of the drivers it hosts, and declares its task alone.",
+        "// names its own task's entry alone and declares its task alone.",
         "// The one copy of a link holding a single image names and declares every task.",
         "#if defined(KOS_TABLE_INIT_IMAGE)",
         "KOS_IMAGE_INIT_OBJECT()",
@@ -691,24 +516,12 @@ def render(table, source, composition=None, output="table.c"):
         "#endif",
         "",
     ]
-    for symbol, kind in table.externs:
+    if table.main_line is not None:
         if composition is not None:
-            out.append("#line %d \"%s\"" % (table.extern_lines[symbol], c_string(composition)))
-        if kind == "driver":
-            out.append("extern int %s(struct kos_driver_start const* start);" % symbol)
-        else:
-            out.append("extern int %s(int argc, char** argv);" % symbol)
-    if table.externs and composition is not None:
-        out.append("#line %d \"%s\"" % (len(out) + 2, c_string(output)))
-    if table.externs:
-        out.append("")
-
-    for n, task in enumerate(table.tasks):
-        if task.driver is not None:
-            out.append("#if %s" % owners_of(n, task))
-            out.append("static struct kos_driver_instance const kickos_driver_%d;" % n)
-            out.append("#endif")
-    if any(task.driver is not None for task in table.tasks):
+            out.append("#line %d \"%s\"" % (table.main_line, c_string(composition)))
+        out.append("extern int main(int argc, char** argv);")
+        if composition is not None:
+            out.append("#line %d \"%s\"" % (len(out) + 2, c_string(output)))
         out.append("")
 
     arrays = [
@@ -765,16 +578,12 @@ def render(table, source, composition=None, output="table.c"):
     if table.tasks:
         out.append("    .task = {")
         for n, task in enumerate(table.tasks):
-            entry = ".program = %s" % task.entry
-            if task.driver is not None:
-                entry = ".driver = &kickos_driver_%d" % n
             out.append("        [%d] = {" % n)
             out.append("            .name = %d," % pool.offsets[task.name])
-            out.append("            .block = %d," % task.block)
-            out.append("#if %s" % owners_of(n, task))
-            out.append("            .entry = { %s }," % entry)
+            out.append("            .program = %d," % pool.offsets[task.program])
+            out.append("#if KOS_TABLE_ALL or KOS_TABLE_ONE == %d" % n)
+            out.append("            .entry = { .program = main },")
             out.append("#endif")
-            out.append("            .driver = %s," % none_or(task.driver))
             out.append("            .stack = %d," % task.stack)
             out.append("            .ceiling = %d," % task.ceiling)
             out.append("            .priority = %d," % task.priority)
@@ -782,17 +591,10 @@ def render(table, source, composition=None, output="table.c"):
             flags = []
             if task.console:
                 flags.append("KOS_TABLE_TASK_CONSOLE")
-            if task.block_uncached:
-                flags.append("KOS_TABLE_TASK_BLOCK_UNCACHED")
             if task.on_request:
                 flags.append("KOS_TABLE_TASK_ON_REQUEST")
-            if task.host is not None:
-                flags.append("KOS_TABLE_TASK_HOSTED")
-            if task.program is not None:
-                flags.append("KOS_TABLE_TASK_PROGRAM")
             if flags:
                 out.append("            .flags = %s," % " | ".join(flags))
-            out.append("            .program = %d," % pool.offsets[task.runs])
             out.append("            .core_mask = 0x%Xu," % task.core_mask)
             out.append("            .authority = %s," % bits(task.authority, AUTHORITY_BITS))
             out.append("            .first_grant = %d," % task.first_grant)
@@ -804,7 +606,6 @@ def render(table, source, composition=None, output="table.c"):
             out.append("            .use_count = %d," % task.use_count)
             out.append("            .first_watch = %d," % task.first_watch)
             out.append("            .watch_count = %d," % task.watch_count)
-            out.append("            .host = %s," % none_or(task.host))
             out.append("            .first_pin = %d," % task.first_pin)
             out.append("            .pin_count = %d," % task.pin_count)
             if task.argv:
@@ -866,12 +667,9 @@ def render(table, source, composition=None, output="table.c"):
             out.extend(render_args(n, task.argv))
     out.append("};")
     out.append("")
-    for n, task in enumerate(table.tasks):
-        if task.driver is not None:
-            out.extend(render_instance(table, n, task))
     out.append("struct kos_table_header const* const kickos_table = &kickos_table_image.header;")
     out.append("char const kickos_link_one_system_target = 1;")
-    declared = declared_tasks(table)
+    declared = table.tasks
     restarted = [n for n, task in enumerate(declared) if task.restart_max > 0 or task.on_request]
     if restarted:
         out.append("")
@@ -894,11 +692,6 @@ def render(table, source, composition=None, output="table.c"):
 DECL_KINDS = {"window": "KOS_DECL_DEVICE", "ports": "KOS_DECL_PORTS", "line": "KOS_DECL_LINE"}
 
 
-def declared_tasks(table):
-    """The table's tasks the image declares, every one but the drivers listed under `drivers`."""
-    return [task for task in table.tasks if task.host is None]
-
-
 def decl_grants(table, task):
     """The static grants of `task`'s declaration, in its table order."""
     held = table.grants[task.first_grant:task.first_grant + task.grant_count]
@@ -908,8 +701,7 @@ def decl_grants(table, task):
 def render_decls(table, declared):
     """An image's declarations (<kickos/sys/image.h>) of the tasks `declared`, in table order, so
     that over the whole table declaration i is the table's task i. They, their grants and their
-    names are one object, each reached by its offset from the first declaration. A driver listed
-    under a task's `drivers` has none, and the table places it after every task."""
+    names are one object, each reached by its offset from the first declaration."""
     if not declared:
         return []
     grants = [grant for task in declared for grant in decl_grants(table, task)]
@@ -1025,11 +817,8 @@ def stack_asserts(admitted, name):
     out = []
     if manifest.min_stack is None:
         return out
-    declared = [task for task in admitted.tasks if task.hosted is None]
     provided = set()
-    for task in admitted.tasks:
-        if not task.entry or task.stack is None:
-            continue
+    for k, task in enumerate(admitted.tasks):
         stack = task.stack
         grows = "its `stack` in %s" % name
         if manifest.stack_stride is not None:
@@ -1041,10 +830,7 @@ def stack_asserts(admitted, name):
         argv = 0
         if not task.on_request:
             argv = argv_block(task, manifest)
-        owner = task
-        if task.hosted is not None:
-            owner = task.hosted
-        carve = c_symbol(manifest, "__kickos_image%d_tls_carve" % (declared.index(owner) + 1))
+        carve = c_symbol(manifest, "__kickos_image%d_tls_carve" % (k + 1))
         if carve not in provided:
             provided.add(carve)
             out.append("PROVIDE(%s = %s);" % (carve, c_symbol(manifest, "__kickos_tls_carve")))
@@ -1235,36 +1021,29 @@ def init_budget_list(admitted):
 
 
 def render_fragment(admitted, table, source, gate=False):
-    """The CMake fragment kickos_compose reads: the packaged drivers the composition names, the
-    driver or program serving stdout or `kernel`, its heap, the conduit PSCI answers on for an armv8a kernel entered
+    """The CMake fragment kickos_compose reads: the program serving stdout or `kernel`, its heap, the conduit PSCI answers on for an armv8a kernel entered
     at EL1, and the sizes of the kernel's pools."""
-    drivers = []
     stdout = "kernel"
     stdout_port = 255
     if isinstance(admitted.stdout, FarStdout):
         stdout_port = admitted.stdout.port
     elif admitted.stdout != "kernel":
-        stdout = admitted.stdout.driver or admitted.stdout.program
-    for task in admitted.tasks:
-        if task.driver is not None and task.driver not in drivers:
-            drivers.append(task.driver)
-    # Each declaration running a program: its index, its task's name and the program's.
-    programs = ["%d|%s|%s" % (k, task.name, task.program)
-                for k, task in enumerate(declared_tasks(table)) if task.program is not None]
+        stdout = admitted.stdout.program
+    # Each declaration: its index, its task's name and its program's.
+    programs = ["%d|%s|%s" % (k, task.name, task.program) for k, task in enumerate(table.tasks)]
     out = [
         "# SPDX-License-Identifier: CECILL-C",
         "# Copyright (c) 2026 Philippe Leduc",
         "#",
         "# GENERATED by kickos_compose emit from %s; edits are overwritten by the next emit." % printable(source),
         "",
-        "set(KICKOS_COMPOSE_DRIVERS \"%s\")" % ";".join(drivers),
         "set(KICKOS_COMPOSE_STDOUT \"%s\")" % stdout,
         "set(KICKOS_COMPOSE_STDOUT_PORT %d)" % stdout_port,
         "set(KICKOS_COMPOSE_PSCI_EL1 \"%s\")" % (admitted.psci_el1 or ""),
         "set(KICKOS_COMPOSE_HEAP %d)" % admitted.heap,
         "set(KICKOS_COMPOSE_GATE %d)" % int(gate),
         "set(KICKOS_COMPOSE_USB_DEVICE %d)" % int(table.usb_device),
-        "set(KICKOS_COMPOSE_DECLS %d)" % len(declared_tasks(table)),
+        "set(KICKOS_COMPOSE_DECLS %d)" % len(table.tasks),
         "set(KICKOS_COMPOSE_PROGRAMS \"%s\")" % ";".join(programs),
         "set(KICKOS_COMPOSE_POOLS \"%s\")" % ";".join(str(n) for n in pool_sizes(admitted)),
         "set(KICKOS_COMPOSE_DMA \"%s\")" % dma_rows(admitted),
@@ -1301,39 +1080,19 @@ def dump(table):
         names = []
         if task.console:
             names.append("console")
-        if task.block_uncached:
-            names.append("block_uncached")
         if task.on_request:
             names.append("on_request")
-        if task.host is not None:
-            names.append("hosted")
-        if task.program is not None:
-            names.append("program")
         flags = names_or_dash(names)
-        out.append("task %d name=%s entry=%s driver=%s stack=%d block=%d priority=%d ceiling=%d restart_max=%d flags=%s "
-                   "core_mask=0x%X authority=%s grants=%d+%d cap_grants=%d uses=%d+%d watches=%d+%d host=%s "
+        out.append("task %d name=%s entry=main stack=%d priority=%d ceiling=%d restart_max=%d flags=%s "
+                   "core_mask=0x%X authority=%s grants=%d+%d cap_grants=%d uses=%d+%d watches=%d+%d "
                    "pins=%d+%d program=%s"
-                   % (n, task.name, task.entry, none_text(task.driver), task.stack, task.block, task.priority,
-                      task.ceiling, task.restart_max, flags, task.core_mask, names_or_dash(task.authority), task.first_grant, task.grant_count,
+                   % (n, task.name, task.stack, task.priority, task.ceiling, task.restart_max, flags,
+                      task.core_mask, names_or_dash(task.authority), task.first_grant, task.grant_count,
                       task.cap_grant_count, task.first_use, task.use_count, task.first_watch, task.watch_count,
-                      none_text(task.host), task.first_pin, task.pin_count, task.runs))
+                      task.first_pin, task.pin_count, task.program))
     for n, task in enumerate(table.tasks):
         for k, text in enumerate(task.argv):
             out.append("arg %d %d %s" % (n, k, text))
-    for n, task in enumerate(table.tasks):
-        if task.driver is None:
-            continue
-        window, lines = instance_of(table, task)
-        device, place = "-", None
-        if window is not None:
-            device, place = window.path, window.window
-        launch = "none"
-        if task.launch:
-            launch = "slots"
-        out.append("instance %d task=%d name=%s device=%s window=%s lines=%s launch=%s watchers=%d readers=0x%X writers=0x%X"
-                   % (n, n, task.name, device, none_text(place),
-                      names_or_dash(["%d:%d" % (line.line, line.line_index) for line in lines]), launch, task.watchers,
-                      task.readers, task.writers))
     for n, grant in enumerate(table.grants):
         out.append("grant %d kind=%s flags=%s cap_slot=%s name=%s path=%s target=%s window=%s base=0x%X size=0x%X "
                    "line_index=%s line=%s badge=0x%X"

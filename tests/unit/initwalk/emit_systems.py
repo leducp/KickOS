@@ -14,7 +14,7 @@ import sys
 
 from kickos_compose import emit, supply
 from test_arms import (ARM64_OWN_UART, ARM64_PROGRAM_CONSOLE, C6_MANIFEST, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
-                       SYSTEMS, TREE, XMC_HOSTED, XMC_PACKED, XMC_PROTECTION, XMC_SSC_EVENTS, manifest_of, mutate, read, write)
+                       SYSTEMS, TREE, XMC_PROTECTION, manifest_of, mutate, read, write)
 
 F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
                             (960, 4096, 512, 4096, "4096"))
@@ -84,25 +84,7 @@ tasks:
 """
 
 
-# A two-thread packaged driver with a restart, that receives in its second thread, a client
-# of it and a watcher of it, on the Relax Kit.
-TESTDRV = """  testdrv:
-    windows: []
-    lines: []
-    entry: [ep]
-    threads:
-      - { name: entry, priority: 0, stack: default, caps: 0 }
-      - { name: worker, priority: 0, stack: default, caps: 1 }
-    endpoints: 1
-    notifications: 0
-    block: none
-    block_cache: cached
-    posture: retain
-    barrier: none
-    console: false
-    start: testdrv_start
-"""
-DRIVER_RESTART_MANIFEST = MANIFESTS["xmc4800-relax.yaml"].replace("drivers:\n", "drivers:\n" + TESTDRV)
+# A driver with a restart, a client of it and a watcher of it, on the Relax Kit.
 DRIVER_RESTART = """version: 1
 board: xmc4800-relax
 stdout: kernel
@@ -111,9 +93,11 @@ heap: 0
 
 tasks:
   - name: drv
-    driver: testdrv
+    program: drv
+    stack: 2048
     serves: /svc/test
     priority: 11
+    ceiling: 11
     pins: [P5.8]
     restart: { max: 1 }
 
@@ -147,7 +131,6 @@ FIXTURES = {
     "golden_arm64": (golden("qemu-arm64.yaml"), MANIFESTS["qemu-arm64.yaml"]),
     "golden_x86": (golden("qemu-x86_64.yaml"), MANIFESTS["qemu-x86_64.yaml"]),
     "golden_xmc": (golden("xmc4800-relax.yaml"), MANIFESTS["xmc4800-relax.yaml"]),
-    "packed_xmc": (mutate(golden("xmc4800-relax.yaml"), XMC_PACKED)[0], MANIFESTS["xmc4800-relax.yaml"]),
     # The sensor taking the RTC's alarm line on core 1.
     "alarm": (mutate(golden("qemu-arm64.yaml"), [SENSOR_ALARM])[0], MANIFESTS["qemu-arm64.yaml"]),
     "chain": (CHAIN, MANIFESTS["qemu-x86_64.yaml"]),
@@ -163,22 +146,10 @@ FIXTURES = {
                      [("    maps: { /shm/history: rw }\n",
                        "    maps: { /shm/history: rw }\n    lines: { pulse: /raw/usic0/sr2 }\n")])[0],
               MANIFESTS["xmc4800-relax.yaml"]),
-    # health watching the packaged console driver's endpoint.
-    "watched_driver": (mutate(golden("xmc4800-relax.yaml"),
-                              [("    watches: [spi0, sensor]\n", "    watches: [spi0, /svc/console]\n"
-                                "    uses: [{ path: /svc/console, rights: [read] }]\n")])[0],
-                       mutate(MANIFESTS["xmc4800-relax.yaml"],
-                              [("    start: packcon_start\n",
-                                "    start: packcon_start\n    events: true\n")])[0]),
-    # The sensor watching a driver that runs as its own threads.
-    "watched_hosted": (mutate(golden("xmc4800-relax.yaml"),
-                              XMC_HOSTED + [("    ceiling: 10\n    caps: { width: 16 }\n    drivers:\n",
-                                             "    ceiling: 10\n    watches: [/dev/spi0]\n    caps: { width: 16 }\n    drivers:\n")])[0],
-                       mutate(MANIFESTS["xmc4800-relax.yaml"], [XMC_SSC_EVENTS])[0]),
     # The arm64 golden stating the init's priority.
     "init_priority": (golden("qemu-arm64.yaml").replace("heap: 65536\n", "heap: 65536\ninit: { priority: 7 }\n"),
                       MANIFESTS["qemu-arm64.yaml"]),
-    "driver_restart": (DRIVER_RESTART, DRIVER_RESTART_MANIFEST),
+    "driver_restart": (DRIVER_RESTART, MANIFESTS["xmc4800-relax.yaml"]),
     "chain_ends": (CHAIN.replace("ends: never", "ends: top"), MANIFESTS["qemu-x86_64.yaml"]),
 }
 for board, manifest in DEFAULTS.items():
@@ -213,15 +184,14 @@ def limits(admitted):
 def describe(name, admitted):
     manifest = admitted.manifest
     figures = dict(supply.init_figures(admitted.tasks, admitted.shared, manifest, admitted.translating))
-    spawned = sum(len(task.catalogue.threads) - 1 for task in admitted.tasks if task.catalogue is not None)
     return ("    {\"%s\", &kickos_table_%s, {%s, %s, %s}, %d, %d,\n"
-            "     {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d},\n"
+            "     {%d, %d, %d, %d, %d, %d, %d, %d, %d},\n"
             "     {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}},"
             % ((name, name, flag(admitted.translating), flag(manifest.stack_stride is not None),
                flag((manifest.kernel_cores or 1) > 1), manifest.cap_reserved, manifest.amp_ports,
                figures["cap_slots"], figures["endpoints"], figures["notifications"],
                figures["threads"], figures["tasks"], figures["irq_handles"], figures["domains"],
-               figures["reservations"], figures["self_grants"], spawned) + limits(admitted)))
+               figures["reservations"], figures["self_grants"]) + limits(admitted)))
 
 
 def main(argv):

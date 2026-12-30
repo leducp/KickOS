@@ -1,23 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# kickos::driver::bring_up as a driver task's entry thread runs it. It calls nothing but a
-# handful of extern "C" kos_* syscalls, so a host program drives the real bodies over the
-# recording fake in kos_seam.cc: no kernel, no scheduler, no image.
-#
-# user/src/driver_service.cc is COMPILED IN, never linked from kickos_user: that archive also
-# carries the real syscall stubs, which would satisfy the kos_* names instead of the seam.
-#
-# HOST-ONLY: kos_seam.cc defines public kos_* names, and a target image linking it would
-# satisfy them from the executable and keep the real stubs' archive members out of the link.
-#
-# driver_service.h uses designated initialisers in a constexpr aggregate and does not parse at
-# gnu++17, so it needs the cxx_std_20 kickos_add_unit_test sets.
-kickos_add_unit_test(NAME drv_bringup
-  SOURCES bringup_unwind.cc kos_seam.cc
-          "${PROJECT_SOURCE_DIR}/user/src/driver_service.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
-           "${PROJECT_BINARY_DIR}/generated/include")
+# The driver classes and their engines on the host.
 
 # The client calls of <kickos/sys/uart.h>, over a reply forged there. HOST-ONLY: uart_client.cc defines
 # public kos_* names.
@@ -283,15 +267,6 @@ kickos_add_unit_test(NAME drv_uart_proxy
   SOURCES uart_proxy.cc
           "${PROJECT_SOURCE_DIR}/user/src/uart_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_connect.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
-           "${PROJECT_BINARY_DIR}/generated/include")
-
-# The staging of a hosted driver's windows over a table written by hand. HOST-ONLY:
-# hosted_stage.cc defines public kos_* names.
-kickos_add_unit_test(NAME drv_hosted_stage
-  SOURCES hosted_stage.cc
-          "${PROJECT_SOURCE_DIR}/system/init/compose/driver_task.cc"
-          "${PROJECT_SOURCE_DIR}/system/init/compose/driver_stage.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 

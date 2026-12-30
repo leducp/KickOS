@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The packaged driver's readiness latch, riding `drvready`.
+# A console driver that never becomes ready, then one ready late.
 
 if(NOT TARGET drvready)
   return()
 endif()
-add_test(NAME sim_driver_ready
-  COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_sim_drvready.sh" "$<TARGET_FILE:drvready>")
-set_tests_properties(sim_driver_ready PROPERTIES TIMEOUT 60)
+if(KICKOS_ARCH STREQUAL "sim")
+  add_test(NAME sim_drvready
+    COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_drvready.sh" "$<TARGET_FILE:drvready>")
+  set_tests_properties(sim_drvready PROPERTIES TIMEOUT 60)
+else()
+  kickos_add_qemu_test(TARGET drvready SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_drvready.sh")
+endif()

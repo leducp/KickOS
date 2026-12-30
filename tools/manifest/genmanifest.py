@@ -20,7 +20,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "compose"))
 
 from kickos_compose.manifest_fields import (
-    BUDGET_KNOB, DRIVER_FIELDS, DRIVER_OPTIONAL, WINDOWS_KNOB, BadgeLayoutError, badge_layout, budget_kinds, is_pool,
+    BUDGET_KNOB, WINDOWS_KNOB, BadgeLayoutError, badge_layout, budget_kinds, is_pool,
 )
 
 MANIFEST_VERSION = 1
@@ -169,8 +169,6 @@ def manifest(facts, knobs):
     else:
         raise Refused("the build states no arch_mpu_min_region seam for arch %s" % target["arch"])
     protection["thread_windows"] = knob(knobs, WINDOWS_KNOB)
-    # Whether a fault ends its task rather than the system, which the top-level CMakeLists decides.
-    protection["fault_isolation"] = facts["fault_isolation"] != 0
 
     pools = {}
     for name in knobs:
@@ -230,15 +228,7 @@ def manifest(facts, knobs):
         }
     if facts["default"] is not None:
         document["default"] = {"composition": facts["default"]}
-    document["drivers"] = catalogue(facts["drivers"])
     return document
-
-
-def catalogue(drivers):
-    """The catalogue by driver name, whose order a table's `driver` index counts in."""
-    return {name: {field: drivers[name][field] for field in DRIVER_FIELDS
-                   if field in drivers[name] or field not in DRIVER_OPTIONAL}
-            for name in sorted(drivers)}
 
 
 def render(document):

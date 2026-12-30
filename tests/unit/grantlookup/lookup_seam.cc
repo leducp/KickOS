@@ -278,17 +278,6 @@ void kickos_image_crt0(void)
 {
 }
 
-// No arm here starts a packaged driver's task.
-void kickos_driver_task(kos_table_task const*, uintptr_t)
-{
-    throw seam::Exit{-1};
-}
-
-// Nor lists a driver under a task's `drivers`.
-void kickos_driver_hosted(kos_task_args const*)
-{
-}
-
 // The system's arguments, which a program without its own reaches.
 struct kos_init_args kickos_init_args = {0, nullptr};
 

@@ -444,6 +444,17 @@ cannot be held to it" >&2; return 1; }
   echo "=== identity rows name $BOARD at $EXPECT_COMMIT, built $built${app:+, app $app}"
 }
 
+# Refuses a log of another commit: one left by an earlier run, or of an image the flash did not replace.
+# EXPECT_COMMIT is the tree's HEAD as this run's build stamped it, -dirty included. Two builds of a dirty tree
+# carry one label, so they are not told apart, and a log with no whole commit row passes.
+own_log() {
+  local why
+  if ! why=$(banner_verdict "$LOG" "$EXPECT_COMMIT"); then
+    echo "REFUSING: $LOG is not a capture of this tree: $why" >&2
+    return 1
+  fi
+}
+
 # The capture's verdict, from the gate script JUDGE names; none without one.
 judge() {
   if [ "$JUDGE" = none ] || [ "$JUDGE" = "$TAP_JUDGE" ]; then
@@ -469,6 +480,7 @@ if [ -z "${BENCH_HOST:-}" ]; then
   ROOT="$PWD" KICKOS_RIG="$RIG_CONF" PYBIN="${RIG_PYBIN:-${PY:-}}" \
     CONSOLE_USB_CDC="$CONSOLE_USB_CDC" PEER_ERASE="$PEER_ERASE" \
     "$HERE/bench-capture.sh" "$BOARD" "$APP" "$IMG" "$LOG" "$SN" || exit $?
+  own_log || exit $?
   route_identity || exit $?
   judge || exit $?
   exit 0
@@ -628,5 +640,6 @@ fi
 [ -n "$RBYTES" ] || { echo "REFUSING: the remote capture reported no byte count" >&2; exit 1; }
 [ "$LBYTES" = "$RBYTES" ] || { echo "REFUSING: fetched $LBYTES bytes, the bench wrote $RBYTES" >&2; exit 1; }
 echo "log: $LOG  ($LBYTES bytes, fetched from $BENCH_HOST)"
+own_log || exit $?
 route_identity || exit $?
 judge || exit $?

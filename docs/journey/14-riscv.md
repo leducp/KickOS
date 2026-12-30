@@ -301,7 +301,7 @@ kickos::notify_wait(...) + 196 in section .text
 code was machine mode, on a kernel stack, inside `notify_wait`. Then watch a thread being
 restored: `delete`, `break *kickos_arch_mpu_commit if $mcause == 0x80000003`, `continue`.
 `sp` is the incoming frame, and `x/2wx $sp` shows its first two words, `mepc` and `mstatus`. For a fresh thread
-`mepc` is the entry thread's function, `kickos_task_entry`, and `mstatus` has `MPP` = 0 and
+`mepc` is the entry thread's function, `kickos_program_entry`, and `mstatus` has `MPP` = 0 and
 `MPIE` = 1: the thread will enter it in user mode.
 
 **Why, and the contract:** [Book: Porting a new ISA, the single-frame deferred switch](../book/porting-a-new-isa-riscv.md),

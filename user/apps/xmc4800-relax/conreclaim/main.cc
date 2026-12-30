@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// XMC4800 console-reclaim test. The composition names the test-owned testusic as stdout over
+// XMC4800 console-reclaim test. The composition names the program testusic as stdout over
 // USIC0 channel 0; main prints through it, asks it to scramble the channel, which gates the
 // channel's clock, and panics. The panic verdict reaching the wire is the kernel reclaiming the
 // console out of the published state.

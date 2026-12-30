@@ -365,7 +365,7 @@
 
 - **`publish-then-prove-before-any-client`** -- During a console handover, no client runs until the driver is proven to be receiving, or has died.
   - The publisher waits with no deadline. A driver that dies in bring-up gives the console back, and its start is reported as failed.
-  - A driver that does not serve and does not end holds back every later start. The only limit is the driver's own: a driver thread that waits at its readiness barrier ends its task once `KOS_DRV_READY_WAIT` (1 s) runs out.
+  - A driver that does not serve and does not end holds back every later start. KickOS sets no limit: the wait ends only when the driver serves or ends.
   - A publish needs HANDOUT (-KOS_EACCES otherwise). It leaves its caller with WAIT and HANDOUT on the endpoint. So from the publish on, the endpoint counts as served, and a send parks until the driver takes it.
   - If the handover is cancelled, waiting prints go back to the previous console. A sender with its own capability on the endpoint keeps waiting.
   - *applies:* console handover; every board with a userspace console service

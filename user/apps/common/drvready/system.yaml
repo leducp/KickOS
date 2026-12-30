@@ -5,16 +5,26 @@ version: 1
 stdout: /svc/console
 ends: main
 
+shared:
+  - name: /shm/starts # what the console says of its starts (starts.h)
+    size: 64
+    cache: cached
+
 tasks:
   - name: console
-    driver: latecon
+    program: latecon
+    args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
     serves: /svc/console
+    maps: { /shm/starts: rw }
     priority: 12
+    ceiling: 12
     restart: { max: 1 }
 
   - name: main
     program: main
     priority: 2
     ceiling: 2
+    uses: [{ path: /svc/console, rights: [write] }]
+    maps: { /shm/starts: ro }
     watches: [console]

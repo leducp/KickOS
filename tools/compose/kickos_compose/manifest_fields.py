@@ -17,11 +17,6 @@ BUDGET_KNOB = "KICKOS_BUDGET_%s"
 # One kind of <kickos/sys/budget.h>'s KOS_BUDGET_KINDS: X(NAME, key, pool).
 BUDGET_KIND = re.compile(r"^\s*X\(\s*([A-Z0-9_]+)\s*,\s*([a-z0-9_]+)\s*,\s*([a-z0-9_]+)\s*\)\s*\\?\s*$")
 
-DRIVER_FIELDS = ("windows", "lines", "entry", "threads", "endpoints", "notifications", "block",
-                 "block_cache", "posture", "barrier", "console", "start",
-                 "authority", "rights", "device", "events")
-# A catalogue entry may leave these out.
-DRIVER_OPTIONAL = ("authority", "rights", "device", "events")
 # The widths of a badge's low fields in <kickos/sys/rights.h>, and one right of its KOS_RIGHTS: X(NAME, name, bit).
 BADGE_FIELD = re.compile(r"^#define KOS_BADGE_(SELECT|CLIENT)_BITS ([0-9]+)u$")
 RIGHT = re.compile(r"^\s*X\(\s*[A-Z0-9_]+\s*,\s*([a-z0-9_]+)\s*,\s*([0-9]+)\s*\)\s*\\?\s*$")

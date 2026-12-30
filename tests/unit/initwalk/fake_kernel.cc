@@ -1119,8 +1119,7 @@ namespace fake
 
 using namespace fake;
 
-// The image's own table, which only a driver task's entry thread reads (kickos_driver_task) and
-// the scripted kernel never runs.
+// The image's own table, which only a task's own image reads.
 kos_table_header const* const kickos_table = nullptr;
 
 extern "C"

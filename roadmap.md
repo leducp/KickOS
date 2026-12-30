@@ -326,7 +326,7 @@ start one program is then an endpoint to the service that starts it. Each step i
   program behave differently on the two. A worker thread, a `std::thread` included, then reaches all its
   task holds, on every board. What goes with it: on an MPU board a worker that writes to its own task's
   device by mistake no longer faults, a worker cannot hold less authority than its task, and its exit no
-  longer closes what only it held. The window limit counts per task, so a task that hosts several drivers
+  longer closes what only it held. The window limit counts per task, so a task that holds several devices
   may no longer fit. A running task may still take a new device window for itself, where it has the right to;
   the window is then its whole task's. The capability tables keep their chunks, which M11.9.3 needs.
 - **M11.9.2, one event for a task that is gone.** The watch on a program's instance leaves the kernel.

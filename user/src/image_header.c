@@ -80,20 +80,9 @@ KOS_IMAGE_INIT_OBJECT()
 #else
 #define KOS_IMAGE_DECLS 1
 KOS_IMAGE_TASK_OBJECT(KICKOS_IMAGE_TASK)
-#ifdef KICKOS_IMAGE_TASK_PROGRAM
 #define KOS_IMAGE_START kickos_program_entry
-#else
-#define KOS_IMAGE_START kickos_task_entry
 #endif
-#endif
-void kickos_task_entry(void* args);
 void kickos_program_entry(void* args);
-/* A program's image starts its task at kickos_program_entry, any other at kickos_task_entry. */
-#ifdef KICKOS_IMAGE_TASK_PROGRAM
-#define KOS_IMAGE_DECL_START kickos_program_entry
-#else
-#define KOS_IMAGE_DECL_START kickos_task_entry
-#endif
 #if KOS_IMAGE_DECLS > 0
 /* Its first member is the array of KOS_IMAGE_DECLS declarations. */
 extern struct kickos_image_decls const kickos_image_decls;
@@ -139,7 +128,7 @@ struct kos_image_header const kickos_image_header = {
 #endif
 #endif
 #if KOS_IMAGE_DECLS > 0
-    .decl_start = (uintptr_t)KOS_IMAGE_DECL_START,
+    .decl_start = (uintptr_t)kickos_program_entry,
     .decls = (uintptr_t)&kickos_image_decls,
     .decl_count = KOS_IMAGE_DECLS,
 #endif

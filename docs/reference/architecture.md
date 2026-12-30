@@ -1238,8 +1238,7 @@ API. Two flavors:
 - **Userspace drivers (unprivileged -- the goal)** -- a user task granted, at creation:
   (1) **MMIO** -- the device register block added to its MPU regions (device attrs, RW,
   no-execute); (2) **IRQ-as-event** -- a `CAP_IRQ` capability on the line, minted by a
-  creator holding `AUTH_IRQ` (`kos_irq_claim`, or a packaged driver's create, which binds each
-  declared line itself) and DELEGATED to the driver at spawn, which binds the line to a
+  creator holding `AUTH_IRQ` (`kos_irq_claim`) and DELEGATED to the driver at spawn, which binds the line to a
   notification (`kos_watch`, `KOS_WATCH_IRQ`) and then loops `kos_notify_wait` / service.
   The kernel's generic ISR stub masks the line, raises the binding's bit in that notification,
   flags reschedule -> PendSV switches to the now-ready driver task; the next `kos_notify_wait`
@@ -1280,6 +1279,13 @@ never the reverse.** A driver is packaged as an in-process CLASS, as a shared SE
   on the chip selects its use names, which several may share ([bus-service.md](bus-service.md), *What a
   client may name*). Above them the badge carries the rights the client's use declares (`KOS_RIGHT_*`,
   `<kickos/sys/rights.h>`), and the service checks the right each op needs.
+
+**Writing your own driver** is writing a program. Its `main()` opens the device by the path its `args` give,
+or takes the registers with `kos_grant_mmio`, then loops on `kos_reply_recv` over the endpoint its composition
+has it serve. It gives that call the bits of `/init/events` its lines raise, so one thread serves both its
+clients and its device. It ends with an errno when it cannot start. The composition gives it the rest:
+`devices`, `watches`, `serves`. `system/service/uart/uart.cc` is the full example, with interrupts, rights and
+queues; `user/apps/common/drvready/latecon.cc` is the smallest one, polled.
 
 The class is written first and DEFINES the API; the service is a transport over that same API and
 is not allowed to invent its own.
@@ -1519,7 +1525,7 @@ feeds the slave app.
   outside.
   KickOS's own warning flags are **never** part of that interface -- they are this project's
   hygiene policy, applied `PRIVATE` to targets we own, and a consumer's diagnostics stay theirs.
-- **Programs.** A composition's task runs `program: <target>` or `driver:`. A program is an executable whose
+- **Programs.** A composition's task runs `program: <target>`, a driver's too. A program is an executable whose
   `main(argc, argv)` is the task's entry, its return passed to `exit()`. `exit()` from any thread
   ends its task (maintainer, 2026-10-29). A signal whose default action ends a process ends the
   task with 128 + sig, so `abort`, a failed `assert` and `std::terminate` in any thread end it with
@@ -1534,13 +1540,12 @@ feeds the slave app.
   runs from that link's own objects. Any other is linked through `tools/image-link.py --program`:
   its own link writes its relocatable link and records CMake's link command beside it, and the
   final link of each system running it replays that command for each task running it, with the
-  task's declaration and header, the system's objects every task image takes
-  (`KOS_IMAGE_SYSTEM_OBJECT`) and the system's driver and client archives. On the sim a
-  program's `main` is renamed `<task>_main` there. The table names the program or the packaged
-  driver each task runs, as the composition spells it.
+  task's declaration and header. On the sim a
+  program's `main` is renamed `<task>_main` there. The table names the program each task runs, as
+  the composition spells it.
 - **Images.** An image is the user code of one link with its own copy of everything it links:
   its statics, its heap, its libc state, its constructors. The init is an image of its own, so an
-  app is two: image 0, the init (`KickOS::init`, its driver path, its own copy of the table and
+  app is two: image 0, the init (`KickOS::init`, its own copy of the table and
   its header), and image 1, every other object of the link. On a translating board every space starts from its own copy of its image's data.
   Each image starts with a header (`user/include/kickos/sys/image.h`) that the final link fills
   in.
@@ -1569,8 +1574,8 @@ feeds the slave app.
   `AUTH_TASKS` starts.
 - **Programs and their instances.** `kos_task_create("filter", &params, &task)` (`struct
   kos_task_params`) starts a declared task of the program `filter`: `params.instance` names it, or
-  NULL starts the first one the kernel takes. The name is the composition's: a program, `main` for
-  the executable's own, or a packaged driver. The kernel knows no name. The library
+  NULL starts the first one the kernel takes. The name is the composition's: a program, or `main` for
+  the executable's own. The kernel knows no name. The library
   (`user/src/task_create.cc`) reads the table, which every image holds, and gives the kernel the
   declaration's number, which is the task's place in the table; `kos_instance_find` answers it for
   a `KOS_WATCH_INSTANCE` watch. The kernel refuses a number past the last declaration
@@ -1586,7 +1591,7 @@ feeds the slave app.
   its ceiling and cores. The kernel builds the task with the declaration's ceiling and cores and
   starts its entry thread at the declared priority, with the declared authority and the caller's
   `params.caps` and `params.windows` delegated as a spawn's are. The entry is the image header's
-  `decl_start`, `kickos_task_entry`, and its argument is a `struct kos_task_args` at the top of
+  `decl_start`, `kickos_program_entry`, and its argument is a `struct kos_task_args` at the top of
   its own stack: argc, the declaration's number, the shared block `params.block` names, the argv
   vector and its strings. The library packs argv into bytes, each string named by its offset, at most
   `KICKOS_MAX_ARGC` strings and `KICKOS_ARGV_MAX` bytes; with no argv it is the instance's name, then
@@ -1596,37 +1601,14 @@ feeds the slave app.
   endpoint takes it from `params.caps`, so a `KOS_WATCH_TASK` watch reports a first receive on it
   whenever the watch is armed, and a watch armed after the task ended raises at once. A declared device,
   line or console asks the creator for `AUTH_MEMORY`, `AUTH_IRQ` or `AUTH_CONSOLE`.
-- **A packaged driver's start.** To the kernel a packaged driver is any program: it is created with the
-  windows, capabilities and pins its creator passes, and there is no other path. Its creator is the
-  init, which reads the driver's table record (`system/init/compose/driver_stage.cc`): it makes the
-  notification and its doorbell, claims each line at the trigger its chip file states, on the core the driver runs on,
-  binds line `k` to bit `k`, lists the windows, and passes each capability at the place the driver's
-  layout states. The task that takes the console, a driver or a program, gets it by the init's own call ahead of the create
-  (`console.md`, *Capability handover*). The init holds one driver's lines while it starts it, which the
+- **A driver's start.** A driver is a program like any other, and the init starts it as it starts every
+  task: it claims each line at the trigger its chip file states, on the core the task runs on, binds a line
+  of a device the task watches to its bit of `/init/events`, and passes the windows, capabilities and pins
+  the composition gives. The task that takes the console gets it by the init's own call ahead of the create
+  (`console.md`, *Capability handover*). The init holds one task's lines while it starts it, which the
   composition tool counts in its budget. The kernel still reads the declaration's devices and lines, to
-  know which authority the creator needs and which retiring line holds an instance watch back. The
-  entry thread runs
-  `kickos_driver_task`, which hands the driver's `START` the `kos_driver_instance` its table
-  record names and its block. The composition tool emits that instance as constant data into the
-  image that runs it, with a zeroed launch slot for each of its threads past the barrier.
-- **A driver inside a task.** A driver listed under a task's `drivers` has a table record, flagged
-  `KOS_TABLE_TASK_HOSTED` and naming its host, and no declaration. The init never starts it, but
-  reserves its ring block and creates the host with that block as the task's shared block. The
-  host's entry thread brings the driver up before the task's own entry: it takes the endpoint the
-  init passed it, stages the rest as the init does for a driver's own task, with the same code, then calls the driver's `START` with the driver's own instance, so a task may run one
-  driver several times, one at most with a ring block, the task having one shared block. The
-  bring-up spawns every descriptor thread from that layout, thread 0 with the driver's windows
-  and authority. A driver with a readiness latch is
-  waited on until the latch reads service-ready, which its service thread publishes once the
-  device half is up and just before its first receive. The host then sends the endpoint a
-  zero-length probe, bounded past the readiness wait, and a receive is the only thing that
-  takes it, so the task's entry runs only once the driver serves, whatever the priorities. Each
-  driver thread that waits on one of its roles, a service or IRQ worker, is spawned
-  `KOS_THREAD_ESSENTIAL`: its end by any cause, a return, `kos_exit` or a cancel, ends the host
-  task as a fault does, with `KOS_EXIT_FAULT`, so no task outlives a driver it runs. A failed
-  start or probe ends the host task. Its diagnostics go to the kernel console, or to a
-  console task already serving stdout, never to the endpoint of the driver being started. A console driver is never listed this way: the kernel closes the standard output of
-  every thread of the task that serves the console.
+  know which authority the creator needs and which retiring line holds an instance watch back.
+- **The image link.**
   `kickos_emit_image()`, or `kickos_image_link()` for a link nobody emits, makes
   `tools/image-link.py` the target's linker launcher, so an image link starts from CMake's own
   link command. On region and flat boards, the ESP32 and the RX, the tool links each image on its
@@ -1634,8 +1616,7 @@ feeds the slave app.
   `kickos_image<n>_header` past image 0. An object marked `KOS_IMAGE_INIT_OBJECT()` goes to image 0 alone, one
   marked `KOS_IMAGE_BOTH_OBJECT()` and every archive to every image, one marked
   `KOS_IMAGE_TASK_OBJECT(k)` (the table copy and header the composer generates for declaration
-  `k`) to image `k + 1` alone, one marked `KOS_IMAGE_SYSTEM_OBJECT()` to the image of every
-  declaration, a program's included, and any other object to the image of every declaration not
+  `k`) to image `k + 1` alone, and any other object to the image of every declaration not
   running a program of another target, so declared task `k` runs
   image `k + 1`, which holds the whole app. A link holding no marked object is one image. One
   final link then places them with the kernel, each image's window sized from what it holds, its
@@ -1709,21 +1690,10 @@ feeds the slave app.
   - the rest of a declaration: the task gets another priority, right, budget or start rule. The kernel
     still holds it to what its creator has, and the init has every right. A larger budget takes
     room the pools count for other tasks.
-- **Declaring a driver.** The installed package's `kickos.cmake` gives a driver its single shape:
-  `kickos_add_driver(<name> [SOURCES] [CLASS] [REGDIR] [THREAD ...]...)`, a freestanding,
-  exported driver-lib linking `kickos_user`, its `.data`/`.bss` landing app-side, and with a `THREAD`
-  a packaged driver whose declaration generates both its descriptor, the `KICKOS_DRIVER_DESCRIPTOR`
-  of `<kickos/driver/declared/<name>.h>`, and the export manifest's catalogue. Every driver a service
-  list carries is packaged. A line role is named after the chip file's line it binds, except on a
-  module whose channels share their lines, as the XMC's USIC is, where the role is `irq`. A
-  composition binds each role to a line, and the driver's `START`, in the task's entry thread, is
-  handed a `kos_driver_instance` carrying each line as its number and its index among its
-  device's lines, which its creator claimed. `bring_up` spawns the descriptor's other threads into
-  the task, delegating each its roles from the entry thread's layout, the threads past `BARRIER`
-  waiting on the readiness latch (read every millisecond instead where the block is
-  `BLOCK_CACHE uncached`, the kernel refusing a word wait in uncached memory), then runs thread
-  0's body. `AUTHORITY` names what the entry
-  thread itself runs with; the threads it spawns hold none. The `KICKOS_BOARD` cache-var help is
+- **A driver class on a chip.** `kickos_add_class_engines(<class> [SOURCES] [CLASS] [REGDIR])` builds
+  `kickos_<class>`, the class front over the chip's engines, a freestanding,
+  exported library linking `kickos_user`, its `.data`/`.bss` landing app-side. A program that opens a device
+  of the class links it (`kickos_link_class_backends`). The `KICKOS_BOARD` cache-var help is
   **derived from a glob** over `boards/*/board.cmake`, so it does not go stale against the fleet;
   a cross build never shows it, its toolchain file having made the cache entry first.
 - **Declaring a QEMU test.** The test helpers are the tree's own, in the uninstalled
@@ -1762,8 +1732,7 @@ members. The contract below is code-synced to `kernel/include/kickos/cap.h`,
 RAM bytes, RAM blocks, pages, endpoints, notifications, IRQ bindings, frame runs and capability
 slots. The budgets are fixed when the SYSTEM is built, by the composition on the host, one set
 per task: a task's figure is the one its declaration states, refused when it is below what the
-composition shows the task holding; else, for a driver's threads, exactly what the composition
-shows it holding; else the composition's `budgets`, else the kernel build's Kconfig default
+composition shows the task holding; else the composition's `budgets`, else the kernel build's Kconfig default
 (`KICKOS_BUDGET_*`), either raised to at least what the composition shows the task holding;
 root's are the init's. Each kind that names a pool sizes
 that pool, at the same build, to the sum of every task's budget, the init's and the
@@ -1822,8 +1791,7 @@ the arena for each declaration that states some, and it is that task's for the l
   another task's. The next life of the driver finds the device still writing, and any block it reserves may
   lie where the device writes: it stops the device before its first reservation, or a clear is overwritten.
   A creator that lent the block and starts again is exposed too. Its new blocks may lie there, it holds no
-  window to stop the device with, and the writes end only once the driver is back and has stopped it. A
-  packaged driver's block does not have this limit: the init lends it, and never starts again.
+  window to stop the device with, and the writes end only once the driver is back and has stopped it.
 
 The composer places the same ranges, and refuses with the figures a composition whose `ram_bytes` or `dma`
 pass the arena (`supply.ram-bytes`, `supply.dma`) or leave its stacks no room (`supply.arena`); the link

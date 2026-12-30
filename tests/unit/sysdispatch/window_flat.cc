@@ -4,7 +4,7 @@
 // A device window on a build that enforces no memory protection, over the REAL
 // kernel/syscall/syscall.cc and kernel/thread/thread.cc: the spawn records the window at its
 // place, kos_window_get answers it there, and a peripheral call names it by that place. A
-// packaged driver's open by window rests on this on every such board.
+// thread's open by window rests on this on every such board.
 
 #include <kickos/cap.h>
 #include <kickos/instance.h>

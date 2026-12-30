@@ -165,12 +165,12 @@ extern "C"
     int32_t kos_i2c_bus_open(struct kos_i2c_bus* b, char const* name,
                              struct kos_i2c_bus_config const* cfg);
 
-    // kos_i2c_bus_open for a thread handed its window by its spawn, as every packaged driver's
-    // is. `window` is the place of the controller's device window in the calling thread's
-    // spawn list, as kos_window_get takes it: -KOS_EBADF for a place that holds none, or one
-    // shorter than the engine's register block. `device` is that window's /raw path, which
-    // finds the board device: -KOS_EINVAL for a null one, -KOS_ENOENT for one no I2C bus of the
-    // board is wired over. Every other code is kos_i2c_bus_open's.
+    // kos_i2c_bus_open for a thread handed its window by its spawn. `window` is the place of the
+    // controller's device window in the calling thread's spawn list, as kos_window_get takes it:
+    // -KOS_EBADF for a place that holds none, or one shorter than the engine's register block.
+    // `device` is that window's /raw path, which finds the board device: -KOS_EINVAL for a null one,
+    // -KOS_ENOENT for one no I2C bus of the board is wired over. Every other code is
+    // kos_i2c_bus_open's.
     int32_t kos_i2c_bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* device,
                                     struct kos_i2c_bus_config const* cfg);
 

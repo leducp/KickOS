@@ -955,7 +955,7 @@ per-peripheral PSEL, emulated, or virtual). Each word is stated at the top of it
 
 A task muxes the pins it holds and no
 other. The compose tool derives them: the pins and chip selects of every board device over a raw
-device the task, or a driver it hosts, holds, and the pins its `pins:` names, the diagnostic
+device the task holds, and the pins its `pins:` names, the diagnostic
 LED's among them. Two tasks holding one pin are refused, and so is a console pin while the
 kernel drives the console, or a pin under the board file's `system_pins`. The init gives a task
 its pins when it creates it, under `KOS_AUTH_PINS`, which no composition grants; any other creator

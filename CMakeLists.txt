@@ -187,9 +187,6 @@ add_compile_definitions(KICKOS_LIBC_REENT=${KICKOS_LIBC_REENT}
 
 option(KICKOS_BUILD_APPS          "Build in-tree demo applications"          ON)
 option(KICKOS_BUILD_TESTS         "Register CTest cases"                     ON)
-# A package built with them carries their archives and lists them in its catalogue, so only a
-# witness preset sets it.
-option(KICKOS_TEST_DRIVERS "Build tests/drivers, the packaged drivers the driver restart witness composes" OFF)
 option(KICKOS_BUILD_INTEGRATION_TESTS
        "Register the CTest cases that RUN a KickOS image (sim, qemu, out-of-tree export)" ON)
 
@@ -697,9 +694,6 @@ foreach(_kos_t kickos_lib kickos_string kickos_arch_${KICKOS_ARCH} kickos_kernel
       "$<$<COMPILE_LANGUAGE:C,CXX>:${KICKOS_KERNEL_HALF_FLAGS}>")
   endif()
 endforeach()
-if(KICKOS_TEST_DRIVERS)
-  add_subdirectory(tests/drivers)
-endif()
 
 # After the trees above: the gates under it compile kernel and lib sources, and read the
 # include path and definitions off the targets those trees create.
@@ -1021,8 +1015,7 @@ set(_kos_generated_headers board_config.h chip_mmap.h chip_limits.h config/mpu_g
                            config/pool_abi.h sys/exit_status.h)
 foreach(_in kernel/include/kickos/config/cap_width.h kernel/include/kickos/config/amp_ports.h
             kernel/include/kickos/config/priorities.h kernel/include/kickos/config/stack_geometry.h
-            user/include/kickos/sys/driver_geometry.h user/include/kickos/sys/table_version.h
-            user/include/kickos/sys/init_geometry.h)
+            user/include/kickos/sys/table_version.h user/include/kickos/sys/init_geometry.h)
   string(REGEX REPLACE "^[a-z]+/include/kickos/" "" _h "${_in}")
   configure_file("${PROJECT_SOURCE_DIR}/${_in}.in"
                  "${PROJECT_BINARY_DIR}/generated/include/kickos/${_h}" @ONLY)
@@ -1042,7 +1035,6 @@ if(TARGET kickos_core)
   endforeach()
 endif()
 
-# After every subdirectory, so the driver catalogue is whole.
 kickos_export_manifest("${PROJECT_BINARY_DIR}/export")
 # The same name the installed package sets, for a consumer built beside this tree.
 set(KICKOS_MANIFEST "${PROJECT_BINARY_DIR}/export/manifest.yaml" CACHE INTERNAL
@@ -1057,16 +1049,11 @@ if(TARGET kickos_kernel_leaf)
   get_property(_kickos_app_systems GLOBAL PROPERTY KICKOS_APP_SYSTEMS)
   foreach(_system IN LISTS _kickos_app_systems)
     get_property(_composition GLOBAL PROPERTY KICKOS_APP_SYSTEM_${_system})
-    get_property(_local GLOBAL PROPERTY KICKOS_APP_SYSTEM_LOCAL_${_system})
-    set(_local_args "")
-    if(_local)
-      set(_local_args LOCAL_DRIVERS)
-    endif()
-    kickos_compose(${_system} "${_composition}" ${_local_args})
+    kickos_compose(${_system} "${_composition}")
   endforeach()
 endif()
 # Every image this configure emits as `<image>|<stdout>|<judge>|<args>|<window>`: the stdout is
-# `kernel`, the driver or program its system names, or `-` for an image composing no system of its
+# `kernel`, the program its system names, or `-` for an image composing no system of its
 # own; the judge is the gate script KICKOS_IMAGE_JUDGE names, `emulator` or `emulator-owed` for an
 # image kickos_emulator_judged marks, by whether a test this build runs names it, `inapplicable`
 # for one kickos_inapplicable marks, or `-`; the args are the
@@ -1220,16 +1207,13 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/tools/compose/pyproject.toml"
               "${CMAKE_CURRENT_SOURCE_DIR}/tools/compose/uv.lock"
         DESTINATION "${KICKOS_CMAKE_DIR}/compose")
 
-# kickos.cmake include()s driver_geometry.cmake, driver_metadata.cmake, heap_symbol.cmake,
-# qemu_cpu.cmake and compose.cmake list-dir-relative, so they must land
+# kickos.cmake include()s heap_symbol.cmake, qemu_cpu.cmake and compose.cmake list-dir-relative, so they must land
 # beside it, as must image_header.c, which each image's header is compiled from, the image link with the
 # names it renames, the check that ends it with the rules and layouts it reads, and the esptool image.
 install(FILES
           "${CMAKE_CURRENT_BINARY_DIR}/KickOSConfig.cmake"
           "${CMAKE_CURRENT_BINARY_DIR}/KickOSConfigVersion.cmake"
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/kickos.cmake"
-          "${CMAKE_CURRENT_SOURCE_DIR}/cmake/driver_geometry.cmake"
-          "${CMAKE_CURRENT_SOURCE_DIR}/cmake/driver_metadata.cmake"
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/heap_symbol.cmake"
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/qemu_cpu.cmake"
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/compose.cmake"

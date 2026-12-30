@@ -71,9 +71,8 @@ Instance k of a device repeated by `count` is `/raw/<device>/<k>`, and its line 
 `/raw/<device>/<k>/<line>`, the device's line plus k: `/raw/virtio/3/irq` is source 51.
 
 A task looks a resource up by the name its entry gives it, and a resource its entry does not
-rename is called by its path. User code therefore writes paths. A packaged driver, whose source
-cannot know a board's paths, has its entry rename what it needs to the role names its exported
-metadata declares, as `lines: { irq: /raw/usic0/sr1 }`.
+rename is called by its path. User code therefore writes paths. A program that runs on several boards takes
+the paths it needs in its `args`, and the name of a line from the entry, as `lines: { irq: /raw/usic0/sr1 }`.
 
 ## The YAML subset, for all three files
 
@@ -173,7 +172,7 @@ A line is a mapping, `{ number: 33, trigger: level }`. Its `trigger` says how th
 where the device holds the line until its driver has served it, as a UART's status flags do, and `edge` where
 it sends one pulse per event, as the XMC4800's USICs do. Every line of a device the kernel does not hold
 states one, and a line of a device it holds may be the number alone. The init claims the line that way for
-the task that takes it, a program or a packaged driver. The kernel drops what a `level` line latched before
+the task that takes it. The kernel drops what a `level` line latched before
 it waits again, since its driver has served the device by then; it keeps what an `edge` line latched, or a
 pulse would be lost. A pin's line has no trigger here: the program that holds the pin chooses it
 (`kos_pin_trigger_set`).
@@ -261,7 +260,7 @@ that makes its own word reaches them.
 | `console` | mapping | yes | the kernel console's device and, where wired, its pins, each role the device's signal its pin carries (`tx`, or the USIC's `dout0`), or `semihosting: true` where the console is semihosting and so no device |
 | `leds` | mapping | no | each LED's pin, `kind` and owner, at most one being `owner: kernel`, the LED the kernel drives, whose `kind` is the chip file's `c` `led`; `kind: level`, the default, states the `active` level that lights it, and `kind: addressable`, an LED sent its state as data, states none |
 | `parts` | mapping | no | a soldered part: the bus it hangs on, its chip select, its pins |
-| `devices` | mapping | no | a class device as this board wires it, keyed by the path a class opens it as, `/dev/<class><number>`: its `device`, the `/raw` path it runs on, its `pins`, an Ethernet device's `phy`, its MDIO `address` and its `mode`, one of `mii`, `rmii` and `rgmii`, and an SPI device's `chip_selects`, each a pin or a line of the device's `select_lines`; a chip select's number is its place there. The class is the name less its number; an unknown class and a class the raw device's `classes` does not list are refused. A class with roles takes `pins` as a mapping, each role and its pin, `{ tx: PC10, rx: PC11 }`: an I2C device needs both its pins, an SPI one names those the board wires of `sck`, `mosi` and `miso`, and a UART names those the board wires of `tx`, `rx`, `rts` and `cts`, `tx` alone where it only sends, or no `pins` at all. Two roles that are one signal of the device, as `rts` and `cts` of an RX72M SCI, are refused together. A device that states none, as the K64F's DSPI, takes a list. A GPIO device, `/dev/gpio0`, is a group of pins one register access reaches, on the device whose window drives them; its settings are taken in the direction that has them. Several entries may name one raw device, one per use the board is wired for, and share pins. A program that opens a UART by its name gets the pins of that entry. A driver the composition starts, and an I2C or SPI open, take the first entry over the device in file order, and no key of a composition picks another. The task holding the device holds the pins of every entry over it |
+| `devices` | mapping | no | a class device as this board wires it, keyed by the path a class opens it as, `/dev/<class><number>`: its `device`, the `/raw` path it runs on, its `pins`, an Ethernet device's `phy`, its MDIO `address` and its `mode`, one of `mii`, `rmii` and `rgmii`, and an SPI device's `chip_selects`, each a pin or a line of the device's `select_lines`; a chip select's number is its place there. The class is the name less its number; an unknown class and a class the raw device's `classes` does not list are refused. A class with roles takes `pins` as a mapping, each role and its pin, `{ tx: PC10, rx: PC11 }`: an I2C device needs both its pins, an SPI one names those the board wires of `sck`, `mosi` and `miso`, and a UART names those the board wires of `tx`, `rx`, `rts` and `cts`, `tx` alone where it only sends, or no `pins` at all. Two roles that are one signal of the device, as `rts` and `cts` of an RX72M SCI, are refused together. A device that states none, as the K64F's DSPI, takes a list. A GPIO device, `/dev/gpio0`, is a group of pins one register access reaches, on the device whose window drives them; its settings are taken in the direction that has them. Several entries may name one raw device, one per use the board is wired for, and share pins. A program that opens a UART by its name gets the pins of that entry. An open that names the raw device, as `kos_uart_open_window` may, takes the first entry over the device in file order. The task holding the device holds the pins of every entry over it |
 | `reserved_pins` | mapping | no | pins the board has spent, with the reason: a task holds one only by naming it |
 | `system_pins` | mapping | no | pins the running system needs, with the reason, as the flash an image executes from: no task holds one |
 | `emulator` | mapping | no | where QEMU runs the board: the `qemu` binary, its `machine`, the `gicv3_machine` a GICv3 build runs instead, the `options` the command line carries, each a word, and `ram_global`, a QOM global set to the RAM link region's length |
@@ -334,14 +333,14 @@ window over a device no task holds and the list does not name is refused `-KOS_E
 build the gate judges no grant: the list is checked and changes nothing the kernel does, its
 run-time windows being admitted by the protection unit alone.
 
-A task has a `name`; exactly one of `program` (a
+A task has a `name`; a `program` (a
 CMake target, an executable whose `main` is the task's entry; `main` names the executable
 linking the system, or the target `kickos_compose(... DEFAULT <target>)` names; a name that is no target of
-the project may be a program KickOS ships, as `uart`, the UART driver) and `driver` (a
-driver the package ships); on a `program` task `args`, the strings its `main` takes after its name
-(*What a program is told*, below); `stack` and `priority`; on a `program` task `ceiling`, the highest
-priority the task's threads may take, at least its `priority` and within the kernel build's range,
-a packaged driver's being derived instead; optionally `core`; `devices`, a list of
+the project may be a program KickOS ships, as `uart`, the UART driver), a driver being a program like any
+other; `args`, the strings its `main` takes after its name
+(*What a program is told*, below); `stack` and `priority`; `ceiling`, the highest
+priority the task's threads may take, at least its `priority` and within the kernel build's range;
+optionally `core`; `devices`, a list of
 device paths, each a register window or a port range, so one task can hold a DMA engine beside
 its peripheral; `lines`, a mapping from the names the task looks up to line paths, which a task that watches its
 device needs only to choose among that device's lines (*What a task watches*, below); `serves`, an
@@ -359,13 +358,12 @@ composition shows it holding; `caps`, its own `width` and `slots`, the slots ref
 threads at that width; `restart: { max: N }`; and `start`, `init` (the default: the init starts
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
 only what that creator passes, its argv included, so it takes no `args`, `uses`, `maps`, `devices`,
-`lines`, `watches` or `restart` and is never `ends`. A `program` may `serves`: the create takes the
+`lines`, `watches` or `restart` and is never `ends`. It may `serves`: the create takes the
 endpoint from the creator's capabilities, and a `KOS_WATCH_TASK` watch reports the task's first
 receive on it. `stdout` may name that path. The kernel prints until the creator hands the console over on
 the endpoint (`kos_console_publish`), just ahead of the create, and it takes the console back when the task
-ends. Such a creator holds `console`, and the task may be declared before or after the tasks that print. The one
-`driver` a task started on request may run takes the console and holds no window and no line. It may take it with
-`stdout: kernel` too. No other task takes the console beside it. A creator also passes it pins, lending it those the creator itself holds
+ends. Such a creator holds `console`, and the task may be declared before or after the tasks that print. A creator
+also passes it pins, lending it those the creator itself holds
 (`kos_task_params.pins`): this is how a driver started at run time gets its pins, from a task whose
 `pins:` or devices name them. The lender cannot use a pin while it is lent. The loan ends when either
 task does: at the borrower's end the pin is its lender's again, and at the lender's end it leaves the
@@ -374,8 +372,7 @@ pins again. `kos_pinmux_set` then answers the borrower `-KOS_EACCES`, and the pa
 task with neither `restart` nor
 `start: on_request` starts once: `kos_task_create` answers `-KOS_EPERM` for a second start, on
 every board. Where `.data` loads where it runs (RV32, the ESP32), only a task that may start again
-keeps a copy of its image's `.data`. A task name, a line name, a role name and a
-driver name are lowercase identifiers, `[a-z][a-z0-9_]*`; `core` is below 32, the table's
+keeps a copy of its image's `.data`. A task name and a line name are lowercase identifiers, `[a-z][a-z0-9_]*`; `core` is below 32, the table's
 `core_mask` being 32 bits, and every other integer is bounded by the width of the table field that
 carries it.
 
@@ -390,40 +387,10 @@ declaring more than the init has. The boot init holds every authority, so agains
 only to be one the tool knows; a nested init holds what its creator gave it, and what it may grant
 is checked against that. A nested init is the task that declares `tasks`, and the
   board's default composition declares `memory`, `system` and `tasks` for `main`.
-  A packaged driver's threads take the authority its descriptor states. Its
-  `stack`, extra threads and objects come from its
-exported metadata rather than from the composition.
-
-A packaged driver is declared where it is built, on `kickos_add_driver`: the role names of its
-windows and of its lines, its threads in spawn order with their priority
-offset, entry, argument, window and the capabilities each one's spawn delegates, the badged copy of
-the driver's notification among them, and so the thread that receives on its endpoint and whether
-it uses a notification, its ring block, a power of two, the block's memory type, `BLOCK_CACHE
-cached` or `uncached`, and its initialiser, its endpoint posture, its readiness barrier and latch,
-whether it takes the console, and `START`, the C function the init calls to bring it up, at which a
-driver task's `entry` points. The build emits it twice, as the driver's
-generated `Descriptor` and as its entry in the manifest's catalogue, since a value the build reads
-is never read back out of C. A driver task's `devices` bind in
-order to its window roles, as many as it declares, and its `lines` name exactly its line roles.
-
-A `program` task may list packaged drivers under `drivers`, each a mapping of `driver`, `serves`
-and `priority` and, as a driver task states them, `devices`, `lines`, `accepts` and `name`. Such
-a driver runs as threads of that task, on its core, which a build of more than one kernel core
-makes the task declare. Every thread of the driver runs within the task's `ceiling`, at any
-priority: the task's entry runs once the driver has taken a probe on its endpoint. The task holds the authority the bring-up
-needs: `memory` for the driver's windows and `irq` for its lines, beside what the driver's
-descriptor states. The ring block of one listed driver is the task's shared block, so a task lists
-at most one driver with a ring block, and none on a build that translates. The driver `stdout`
-names runs as a task of its own, the kernel closing the standard output of every thread of the
-task serving the console. Its endpoint is used by that task alone. A
-listed driver has no `restart`, is never `ends`, and is watched by its own task alone, through the path
-it serves: it lives and dies with its task,
-and the end of any of its threads that waits on one of its roles, by any cause, fails the task with
-`KOS_EXIT_FAULT`.
 
 **What a client may do.** The rights of a use are names of one list, `<kickos/sys/rights.h>`: `write`,
 `read`, `control`, `config` and `transfer`. Each is one bit of the badge the client's requests carry, the same
-bit on every path, so a name means the same whatever serves the path, a packaged driver or a program. The
+bit on every path, so a name means the same whatever serves the path. The
 server checks them: it reads the badge of a request and refuses with `-KOS_EACCES` what the badge lacks. The
 tool knows the names and not what a server checks, so it refuses a name the list does not have and nothing
 else. A right the server never looks at is accepted and does nothing. A use that names no right holds none.
@@ -455,9 +422,7 @@ call, whatever the entry is:
 - a path another task serves and this one `uses`, as `/dev/uart1`: the bit is raised when the server says
   that something happened, and when the serving task dies. What the server tells is its own contract: the
   UART drivers tell a client with `read` of bytes received, and one with `write` of room after a short
-  write (`reference/console.md`). A packaged driver
-  tells its watchers where its declaration says `EVENTS`, and the tool refuses to watch the path of one
-  that does not. A program that serves a path tells its watchers with `kos_notify` on
+  write (`reference/console.md`). A program that serves a path tells its watchers with `kos_notify` on
   `kos_grant_watcher(0, &badge)`, `kos_grant_watcher(1, &badge)`, up to `KOS_CAP_NONE`. `badge` is the one
   that watcher's requests carry, so the program tells each only what its rights let it know;
 - a device the task drives itself, one its `devices` name, by its `/dev` or its `/raw` path: the task is given
@@ -500,7 +465,7 @@ A bit says where to look and not what happened: two events before one wait are o
 `kos_task_status(i, &status)` reads the deaths of the i-th entry's task, so a change of `deaths` tells
 that a server was restarted.
 
-`stdout` names the endpoint of the task that takes the console, a program or a packaged driver that can, or
+`stdout` names the endpoint of the task that takes the console, or
 `kernel`. For a task started on request, its creator hands the console over (`start: on_request`, above). For any
 other the init does so just before it creates that task, so the kernel has left the UART
 by the time the task opens it (`reference/console.md`, *Capability handover*). A program that takes the
@@ -561,8 +526,8 @@ a system target, `KickOS::system_default`.
 
 **The user's CMake stays plain:** `add_executable` and
 `target_link_libraries(app KickOS::kernel <system>)`. An integrator turns a composition into a
-system target with `kickos_compose(<system> <composition.yaml>)` -- the table, the init, the
-packaged drivers it names and the link settings -- and hands it over with the kernel; which system
+system target with `kickos_compose(<system> <composition.yaml>)` -- the table, the init
+and the link settings -- and hands it over with the kernel; which system
 target is linked is the choice of composition. The entry names a composition declares are the
 contract between the two, a missing one being a link error naming it. Linking no system target
 is a link error too, the kernel referencing a symbol whose name is the message, and linking two
@@ -581,17 +546,13 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Form**: an unknown field, an ambiguous scalar, a missing required field, a version the tool
   does not know. `form.*`.
 - **Order**: a `uses` or `watches` naming something not declared above it, so references point
-  backward and no dependency graph is solved; an `ends` naming no task; a use of a driver listed
-  under another task's `drivers`. `order.undeclared`, `order.forward`, `order.hosted`. A `uses` or
-  `watches` naming a task started on request, which the init never starts; a watched path whose driver
-  signals no watcher; a watched path the task does not use; a watched device the task drives itself that
+  backward and no dependency graph is solved; an `ends` naming no task. `order.undeclared`,
+  `order.forward`. A `uses` or
+  `watches` naming a task started on request, which the init never starts; a watched path the task does not use; a watched device the task drives itself that
   has no line, or whose lines another watched one has. `form.inapplicable`.
-- **Restart**: `restart` on the task `ends` names, whose one exit ends the system, and on a
-  packaged driver of a kernel build without fault isolation, the manifest's `protection` stating
-  which, where a failing driver thread's trap ends the system. `restart.ends`,
-  `restart.no-isolation`.
+- **Restart**: `restart` on the task `ends` names, whose one exit ends the system. `restart.ends`.
 - **Ownership**: a window, a line or a gate around them held twice; a kernel-owned device named
-  in a grant; the board's console device granted to a task `stdout` does not name. Within a chip file, no
+  in a grant; the line of a module that the kernel holds for its console on another channel; the board's console device granted to a task `stdout` does not name. Within a chip file, no
   window or port range overlaps another.
   `ownership.device`, `ownership.line`, `ownership.gate`, `ownership.kernel`, `ownership.console`,
   `ownership.pin`, `chip.overlap`.
@@ -616,30 +577,25 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   self-grants against what root's region set holds past its static regions and its stack, and
   its reservations against the RAM owner table size where the build enforces its unit; on a
   translating board each address space's range records, the init's and each task's, against
-  `KICKOS_ASPACE_RANGES`; on a region board, the init's blocks, shared regions, ring blocks and
+  `KICKOS_ASPACE_RANGES`; on a region board, the init's blocks, shared regions and
   stacks against the RAM the arena is carved from, the link checking the arena itself.
   `supply.pool`, `supply.budget`, `supply.cap-table`, `supply.spawn-grants`, `supply.stack`, `supply.args`,
   `supply.init-windows`, `supply.reservations`, `supply.ranges`, `supply.arena`, `supply.ram-bytes`, `supply.dma`,
   `supply.size`;
-  a second driver with a ring block under one task's `drivers`, or one on a build that
-  translates, `supply.hosted-block`; on a chip that holds one task, a second task beside the
+  on a chip that holds one task, a second task beside the
   init, a task's `watches` or a `shared` region, `supply.one-task`.
-- **Scheduling**: a task, or a packaged driver's thread at its priority plus its offset, outside
+- **Scheduling**: a task outside
   the kernel build's priority range; a `ceiling` below its task's `priority` or outside that
-  range, and one on a packaged driver, whose ceiling is its priority plus its threads' highest
-  offset; a declared `core` the kernel build lacks; a task taking a
-  line not on exactly one core; `stdout` naming the endpoint of a driver that cannot take the console, or of a
-  driver listed under a task's `drivers`; a console driver that declares no `config` right and that `stdout` does not name; a task that writes standard output declared
+  range; a declared `core` the kernel build lacks; a task taking a
+  line not on exactly one core; a task that writes standard output declared
   before the task `stdout` names, which the init starts; the init's priority, stated or defaulted, outside the kernel
   build's range. A thread at or above the init's priority that never blocks starves the init,
   which is the user's choice: the init then handles no death and does not end the system. A
   stdout writer above the driver thread receiving on the console's endpoint is the user's choice
   too: the rendezvous has no priority inheritance, so each of its writes waits until nothing
   above that receiver is ready, and it costs that writer alone the latency.
-  A driver listed under a task's `drivers` with a thread at or below that task's priority or
-  above its ceiling, or listed by a task stating no `core` on more than one kernel core.
-  `scheduling.priority`, `scheduling.ceiling`, `scheduling.core`, `scheduling.line-core`, `scheduling.console-driver`,
-  `scheduling.stdout-order`, `scheduling.init-priority-range`, `scheduling.hosted`.
+  `scheduling.priority`, `scheduling.ceiling`, `scheduling.core`, `scheduling.line-core`,
+  `scheduling.stdout-order`, `scheduling.init-priority-range`.
 - **Memory type**: a shared region's `cache` against who shares it, as the composition section
   states. `memory.uncached`, `memory.cached-incoherent`.
 - **Partition**: the node compositions admitted together by the partition build
@@ -652,14 +608,9 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   it did not check against the other nodes.
 
 The descriptions' own rules are `chip.*` and `board.*`, a name that resolves to nothing or to two
-things is `name.*`, a packaged driver's roles and authority are `driver.*`, a port range among
-them included, since a driver's descriptor takes every window role as a device window
-(`driver.port-window`), and a driver task on a chip that holds one task (`driver.one-task`), and
-a use of a bus naming a chip select the board does not wire
-to it (`driver.chip-select`), a right `<kickos/sys/rights.h>` does not list is `name.right-unknown`, and a manifest's own are
-`manifest.*`, a driver declaring a right `<kickos/sys/rights.h>` does not list among them
-(`manifest.right`) and a console driver declaring no `write`, the right every stdout seat carries
-(`manifest.console`, which also holds a console driver to the `handover` posture).
+things is `name.*`, a use of a bus naming a chip select the board does not wire
+to it is `driver.chip-select`, a right `<kickos/sys/rights.h>` does not list is `name.right-unknown`, and a
+manifest's own are `manifest.*`.
 
 ## The emitted table
 
@@ -672,8 +623,7 @@ ceiling of the format, 65,535 entries of a kind, chosen to cover every configura
 supports; a larger one would need a new table version, which the header's version field is there
 to carry. A string is an offset into the pool. None is 0xFFFF in every field that can hold it, so
 such a field carries at most 0xFFFE: a kind's last index is 0xFFFE, and a line numbered 0xFFFF is
-refused. A task's `driver` is its driver's index in the manifest's catalogue, which lists drivers
-by name, and a `core_mask` of 0 leaves the task unpinned.
+refused. A `core_mask` of 0 leaves the task unpinned.
 
 ```text
 header    magic u32, version u16, flags u16 (ends: never / on a task),
@@ -683,28 +633,19 @@ header    magic u32, version u16, flags u16 (ends: never / on a task),
           task[], grant[], ref[], region[], pin[] (each a pin's number, u16), then the strings,
           then each task's args
 
-task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
-          entry (a pointer: user code, or a packaged driver's instance),
-          driver u16 (catalogue index, or none), ceiling u8 (the grant's priority ceiling: the
-          task's `ceiling`, or a packaged driver's priority plus its highest thread offset),
-          stack u32, priority u8, restart_max u8,
-          flags u16 (console: the task that takes the console, a packaged driver or a program; block_uncached: its ring
-          block is self-granted KOS_MEM_NOCACHE; on_request; hosted: a driver listed under
-          task `host`'s `drivers`, placed after every task, with no declaration; program: its
-          entry is a program's `main(argc, argv)`),
+task      name u32, program u32 (its program, a string the init finds it by),
+          entry (a pointer to its program's `main(argc, argv)`), stack u32,
           core_mask u32, authority u32 (the word the spawn seats),
+          args u32 (its args, in bytes from the header, or 0 for its name alone),
+          flags u16 (console: the task that takes the console; on_request),
           first_grant u16, grant_count u16, cap_grant_count u16,
           first_use u16, use_count u16      -> ref[]: the tasks whose endpoints it uses
           first_watch u16, watch_count u16  -> ref[]: the tasks it watches, a path's being its server
-          host u16 (a hosted driver's task, or none),
-          program u32 (a program task's program, a string the init finds it by, or
-          0xFFFFFFFF for the executable's own),
           first_pin u16, pin_count u16      -> pin[]: the pins the init gives it
-          args u32 (its args, in bytes from the header, or 0 for its name alone)
+          priority u8, ceiling u8 (the grant's priority ceiling), cap_width u8, restart_max u8
 
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
-          status, port, endpoint_hosted: the endpoint of hosted driver `target`, passed to its
-          host; watcher: a signal on the `/init/events` of task `target`, which watches the endpoint
+          status, port; watcher: a signal on the `/init/events` of task `target`, which watches the endpoint
           this task serves; hold_serve, hold_use: the second endpoint of a bus (`reference/bus-service.md`), as the
           two endpoint kinds), flags u8 (ro, uncached; a line: level), cap_slot u16 (the slot a capability-bearing grant
           lands at, or none), name u32 (what the task looks it up by), path u32,
@@ -754,15 +695,12 @@ read-only status window `/init/status`, the watcher's own status block, a crossi
 `port` grant whose flags are the right the init delegates from the port the kernel seated in root,
 `KOS_CAP_WAIT` to its server and `KOS_CAP_SIGNAL` to a user, its base the port and its target the
 node the partition list names its server, ordering nothing, each of
-`devices` a window or a port range, named by its path or, for a packaged driver, by its window
-role, each of `maps` a region, `ro` as written, and each of `lines` a line by the name it is
-bound to, a packaged driver's in the order of its line roles. They are of two sorts. A grant that
+`devices` a window or a port range, named by its path, each of `maps` a region, `ro` as written, and each of `lines` a line by the name it is
+bound to. They are of two sorts. A grant that
 carries a capability, an endpoint served or used, a crossing, a notification or a line, is delegated at spawn,
 and those grants alone are numbered: the i-th of them lands at slot `KOS_SPAWN_DELEGATED_CAP0 + i`, the slot the table records. A window, a port
 range, a shared region or the status window is a mapping the spawn makes in table order, occupies
-no capability slot, and records its place in the spawn's window list instead. A packaged driver's
-grants record neither a slot nor a window's place, its `Descriptor` placing what each of its
-threads receives. The status window's size is the count of tasks the watcher watches times the
+no capability slot, and records its place in the spawn's window list instead. The status window's size is the count of tasks the watcher watches times the
 manifest's status record size, rounded as a shared region is, and its base is 0: the init's
 reservation places it. A partition region carries `KOS_TABLE_REGION_PARTITION` and its `offset` in
 the user share, which the partition build places in node 0's declaration order at the alignment
@@ -781,23 +719,19 @@ chip file, and granting nothing.
 
 What the installed kernel package carries so that a composition is checked without the kernel's
 source tree: one YAML file, same subset, generated when the kernel build is configured, from its
-resolved configuration, its protection unit, its descriptions and its driver declarations, and
+resolved configuration, its protection unit and its descriptions, and
 installed beside the package's CMake files, where `kickos_compose` finds it.
 
 | section | contents | from |
 | --- | --- | --- |
 | `abi` | `table`, the version of the emitted table's layout; `cap_reserved`, the capability indices the kernel reserves in every table; `symbol_prefix`, what the link spells before a C name, `""` or rx-elf's `_` | declared in `cmake/manifest.cmake`, `KICKOS_CAP_FIRST_DYNAMIC` in `cmake/cap_geometry.cmake`, and the prefix in the toolchain file of an ABI that adds one |
 | `target` | board, chip, arch; cores, kernel cores; on an AMP node, its node, the partition's nodes, its ports and the bytes of its user share | the resolved Kconfig, and the node and port list as `tools/kconfig/genconfig.py` derives them |
-| `protection` | whether the build enforces its unit; the window rule, `pow2` (a power of two, naturally aligned), `granule` (a multiple of the smallest window, 16 bytes on a region build whose seam states no unit) or `none` (a translating build, whose page is its chip file's), and the smallest window, as the seams state them whether or not the build enforces, the kernel rounding every arena block and checking every device window by them either way; `KICKOS_MAX_THREAD_WINDOWS` as `thread_windows`; whether a fault ends its task rather than the system, as `fault_isolation` | `KICKOS_MEMORY_ENFORCED`, `KICKOS_FAULT_ISOLATION`, `KICKOS_HAVE_ASPACE`, the chip file's region rule, and the resolved Kconfig |
+| `protection` | whether the build enforces its unit; the window rule, `pow2` (a power of two, naturally aligned), `granule` (a multiple of the smallest window, 16 bytes on a region build whose seam states no unit) or `none` (a translating build, whose page is its chip file's), and the smallest window, as the seams state them whether or not the build enforces, the kernel rounding every arena block and checking every device window by them either way; `KICKOS_MAX_THREAD_WINDOWS` as `thread_windows` | `KICKOS_MEMORY_ENFORCED`, `KICKOS_HAVE_ASPACE`, the chip file's region rule, and the resolved Kconfig |
 | `pools` | every `KICKOS_MAX_*` but `KICKOS_MAX_THREAD_WINDOWS`, `KICKOS_ARGV_MAX`, every `KICKOS_BUDGET_*` default, `KICKOS_MAX_SPAWN_GRANTS`, the RAM owner table size, `KICKOS_ASPACE_RANGES` | the resolved Kconfig |
 | `threads` | the priority range; `KICKOS_MIN_STACK_SIZE` as `min_stack`; `KICKOS_USER_STACK_SIZE`, the stack a runtime spawn defaults to, as `user_stack`; the idle and root stacks; `KICKOS_STACK_ALIGN` as `stack_align`; `stack_stride`, the block every stack is where the thread pointer is SP masked, or `none` | declared in `cmake/sched_geometry.cmake` and `cmake/stack_geometry.cmake`, the stride as the top-level `CMakeLists.txt` derives it, and the resolved Kconfig |
 | `descriptions` | the board's chip and board files, by their path beside the manifest, on a board that has them; admission and emission against the manifest read the board and chip there and nowhere else | `platform/<chip>/<board>.yaml` and its chip file, copied beside the manifest |
 | `default` | `composition`, the board's default composition, by its path beside the manifest, on a board that has one, which needs its descriptions | `boards/<board>/composition.yaml`, copied beside the manifest |
-| `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/init/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake` beside `cmake/driver_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
-| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console, and its start | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
-
-The catalogue lists the drivers this build declares, and a composition naming a `driver` the
-catalogue does not list is refused.
+| `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/init/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
 
 A sim build's smallest window is the page size of the host that generated its manifest, the sim's
 `arch_mpu_min_region` being that host's `mprotect` granule, so a sim manifest describes the host
@@ -885,8 +819,7 @@ task's entry gains no access.
 
 ## Readiness
 
-A serving task becomes ready on its first wait to receive on the endpoint it serves,
-after any packaged-driver readiness barrier and console handover. A task that serves
+A serving task becomes ready on its first wait to receive on the endpoint it serves. A task that serves
 nothing becomes ready when spawned. The kernel reports the first receive to the
 creator's notification, alongside death reports.
 
@@ -905,17 +838,16 @@ as long as its deadline allows.
 
 ## The init's walk
 
-1. At boot, reserve the init's private block, each watcher's status block, the shared regions,
-   the ring blocks and, where SP is not masked, the user tasks' stacks, which the kernel hands out
+1. At boot, reserve the init's private block, each watcher's status block, the shared regions
+   and, where SP is not masked, the tasks' stacks, which the kernel hands out
    zeroed, so each region is zeroed once; create every served endpoint and keep it with HANDOUT and without WAIT;
    create each watcher's notification.
 2. Scan tasks in file order. Leave a task pending while an endpoint it `uses` is unready.
-   For a ready user task, create its kernel task, arm its watch, claim its lines, mint a copy of
+   For a ready task, create its kernel task, arm its watch, claim its lines, mint a copy of
    the endpoint each badged use names carrying its badge, and spawn it with its windows in table
    order and its capability-bearing grants in declaration order, a badged use delegated from its
    copy, which the init closes once the spawn holds it.
-3. For a packaged driver, follow its exported `Descriptor` with the endpoint created at boot. For the
-   task `stdout` names, a driver or a program, publish its endpoint as the console before claiming its
+3. For the task `stdout` names, publish its endpoint as the console before claiming its
    lines and creating it, then narrow the init's capability to drop the receiving right the publish
    seated, and start nothing else until the task receives or is dead. A start refused past the publish
    gives the console back. A restart of
@@ -933,41 +865,37 @@ init spends exactly:
 
 - a kernel task; the boot's are one idle task per kernel core and the init's;
 - on a region board, its `ram_bytes`, set aside in the arena whether it reserves them or not;
-- a memory domain on a region board where it brings a ring block or starts on request, its creator
+- a memory domain on a region board where it starts on request, its creator
   being free to give it one, the kernel keeping two, a mapped region being a window; on a translating board every task, the init's included, spends
   one;
-- its threads: a user task's one, at its `stack`, or each thread a packaged driver's catalogue
-  declares, on the kernel's default stack of `KICKOS_USER_STACK_SIZE`, each one whole stride where
+- its one thread, at its `stack`, or one whole stride where
   the thread pointer is SP masked; the init's own thread is root's slot, the one thread
   of the init's budget;
-- the endpoint it serves, or a driver's catalogue endpoints, held for its users and by the init;
+- the endpoint it serves, held for its users and by the init;
   a task started on request is passed its endpoint by its creator, whose budget pays for it,
   and the init holds nothing for it;
-- a notification when it watches, or a driver's catalogue notifications;
+- a notification when it watches;
 - an IRQ binding per line, which the init claims and passes on at the spawn; a task taking a
-  line, a packaged driver included, is pinned to its declared `core`, where its lines are
+  line is pinned to its declared `core`, where its lines are
   claimed and waited on;
-- at the spawn, a user task's capability-bearing grants, and each driver thread's catalogue
-  capabilities, within `KICKOS_MAX_SPAWN_GRANTS`;
+- at the spawn, its capability-bearing grants, within `KICKOS_MAX_SPAWN_GRANTS`;
 - its windows within `KICKOS_MAX_THREAD_WINDOWS`: its devices, the regions it maps and, for a
   watcher, `/init/status`;
 - on a translating board, range records of its own space within `KICKOS_ASPACE_RANGES`: two for
-  its image, one per thread's stack, one per window, and one for its data mapping, a user task's
-  stack block, on which its one thread runs, or a driver's ring block.
+  its image, one per thread's stack, one per window, and one for its data mapping, its
+  stack block, on which its first thread runs.
 
 The init keeps for life its own notification, each AMP port, every served endpoint, the console's
 included, with HANDOUT, and each watcher's notification. While it starts or restarts a
-task it holds besides that task's lines and one badged copy of its own notification, and for a
-driver with a notification that notification and the most badged copies one step of its bring-up
-holds: one while it binds a line, or the most one thread's spawn mints, which the catalogue
-declares per thread. Its budgets and its capability table, as wide as it holds, are
+task it holds besides that task's lines, one badged copy of its own notification, one while it binds a line,
+and one for each badged use of the task and for each task that watches it. Its budgets and its capability table, as wide as it holds, are
 counted at what it keeps plus the most one start holds, whatever order the starts come in.
 
 The init reserves, once for life, its private block, the task count plus the shared region
 count times the private record size the manifest's `init` section declares, each watcher's
 status block, the count of tasks it watches times the status record size it declares, each
-shared region, each ring block and, where the thread pointer is not SP masked, each user task's
-stack. On a region board it self-grants its private block, each status block and each ring block
+shared region and, where the thread pointer is not SP masked, each task's
+stack. On a region board it self-grants its private block and each status block
 into root's region set, whose `KICKOS_MPU_MAX_REGIONS`
 root's code, its static data where the build carves that window, and its stack already hold, a
 self-grant spending a region whether or not the build enforces, root being unprivileged on every

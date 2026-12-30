@@ -10,7 +10,6 @@
 
 #include "harness.h"
 
-#include <kickos/sys/driver_service.h>
 #include <kickos/sys/errno.h>
 #include <kickos/sys/rights.h>
 #include <kickos/sys/init_status.h>
@@ -1498,9 +1497,8 @@ namespace
             if (c.args[1] != 0u)
             {
                 lines++;
-                EXPECT_EQ(c.args[2] - c.at, static_cast<uint64_t>(std::chrono::nanoseconds(
-                                                 kickos::driver::KOS_DRV_SEND_WAIT)
-                                                 .count()));
+                EXPECT_EQ(c.args[2] - c.at,
+                          static_cast<uint64_t>(std::chrono::nanoseconds(std::chrono::seconds{1}).count()));
                 EXPECT_EQ(c.result, -KOS_ETIMEDOUT);
             }
         }

@@ -4,14 +4,14 @@
 #
 # The console restart witness: the system of
 # tests/integration/console_witness under <composition>, built against the build's installed
-# package, whose catalogue carries tests/drivers, and run under QEMU. testpl011 serves stdout over
+# package and run under QEMU. The program pl011 serves stdout over
 # the board's console PL011, five writes per instance, and is restarted once; a writer prints
 # thirty numbered lines and its return ends the system.
 #
-# The capture passes on each of the thirty lines at most once and in order, which no handover may
-# repeat; on two instances, each marking its start and its end on the wire itself, the second
-# starting after the first ended; on a line of the writer between each instance's marks, which
-# only that instance can have written; on NO line of the writer after the second end, the kernel
+# The capture passes on the first lines of the thirty, up to the last one served, each once, in order and
+# with none missing: a line written while the driver restarts waits for it; on two instances, each
+# marking its start and its end on the wire itself, the second starting after the first ended; on a
+# line of the writer between each instance's marks, which only that instance can have written; on NO line of the writer after the second end, the kernel
 # console given back at that death carrying no line of a user but the init; on the init's report of that
 # death reaching that console; and on the system ending with the writer's status, 0, which says its
 # lines past the driver's end were refused, each with ECONNREFUSED.
@@ -36,8 +36,8 @@ need_qemu_machine
 [ -f "$SYSTEM" ] || fail "no composition at $SYSTEM"
 
 LINES=30
-SERVING='testpl011: serving'
-EXITING='testpl011: served its writes, exiting'
+SERVING='pl011: serving'
+EXITING='pl011: served its writes, exiting'
 
 scratch_dir
 
@@ -113,14 +113,17 @@ _prev=0
 _in1=0
 _in2=0
 _after=0
+_missing=0
 _k=1
 while [ "$_k" -le "$LINES" ]; do
     count_literal "conwit: line $_k out"
     [ "$KOS_COUNT" -le 1 ] || fail "line $_k of the writer reached the wire $KOS_COUNT time(s)"
     if [ "$KOS_COUNT" -eq 0 ]; then
+        [ "$_missing" -ne 0 ] || _missing=$_k
         _k=$((_k + 1))
         continue
     fi
+    [ "$_missing" -eq 0 ] || fail "line $_missing of the writer is lost, and line $_k reached the wire"
     _at="$(line_of "$_k")"
     [ -n "$_at" ] || fail "line $_k of the writer is not a whole line of the capture"
     [ "$_at" -gt "$_prev" ] || fail "line $_k of the writer precedes line $((_k - 1))"
