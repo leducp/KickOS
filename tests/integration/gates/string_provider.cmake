@@ -4,10 +4,13 @@
 # Every image this configure emits takes each mem*/str* function from one provider, read from
 # the link maps kickos-image-maps.txt lists (the root CMakeLists.txt writes it). Where the kernel
 # calls them under the app's names (kickos/kruntime.h) the provider is the kickos_string object;
-# elsewhere the kernel has its own copies and the app's are the libc's.
+# elsewhere the kernel has its own copies and the app's are the libc's, but on rv64, whose programs take
+# the kickos_string_user object (lib/CMakeLists.txt).
 
 set(_string_provider kickos)
-if(KICKOS_HAVE_ASPACE)
+if(TARGET kickos_string_user)
+  set(_string_provider programs)
+elseif(KICKOS_HAVE_ASPACE)
   set(_string_provider libc)
 endif()
 add_test(NAME ${_tag}_images_string_provider

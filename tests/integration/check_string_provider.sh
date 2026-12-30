@@ -8,11 +8,12 @@
 #   - no two archives of one link define the same mem*/str* name, since the link order would
 #     then pick the copy;
 #   - no KickOS archive defines one;
-#   - kickos: the kickos_string object is in the link, and no member taken from an archive
+#   - kickos: the kickos_string object (kickos_string_user) is in the link, and no member taken from an archive
 #     defines a name it defines;
-#   - libc: no KickOS object defines one either, so each comes from the libc.
+#   - libc: no KickOS object defines one either, so each comes from the libc;
+#   - programs: kickos for each image's own link, and the final one, the kernel's, takes none.
 #
-#   check_string_provider.sh <nm> kickos|libc --images <list>
+#   check_string_provider.sh <nm> kickos|libc|programs --images <list>
 #   check_string_provider.sh --self-test <cc> <ar> <nm>
 #
 # A relative LOAD path is resolved against the list's directory, the build tree each link ran in.
@@ -93,7 +94,12 @@ judge_map() {
     fi
     [ -s "$TMP/defs" ] || fail "$1: no input defines any mem*/str* name, so nm read nothing"
 
-    awk -F "$TAB" -v rule="$3" '
+    _rule="$3"
+    if [ "$_rule" = programs ]; then
+        _rule=kickos
+        [ "${4:-final}" = image ] || _rule=none
+    fi
+    awk -F "$TAB" -v rule="$_rule" '
         FNR == NR { taken[$1 "\t" $2] = 1; next }
         {
             file = $1; member = $2; name = $3
@@ -109,7 +115,7 @@ judge_map() {
                     print "  " name ": offered by the KickOS archive " file "(" member ")"
                 }
                 if ((file "\t" member) in taken) { from[name] = file "(" member ")" }
-            } else if (file ~ /\/kickos_string(\.dir)?\//) {
+            } else if (file ~ /\/kickos_string(_user)?(\.dir)?\//) {
                 own[name] = file
                 if (rule == "libc") {
                     print "  " name ": defined by the KickOS object " file ", where the libc provides it"
@@ -121,6 +127,11 @@ judge_map() {
             for (k in own) { n++ }
             if (rule == "kickos" && n == 0) {
                 print "  no kickos_string object is in the link, so a libc copy answers the kernel"
+            }
+            if (rule == "none") {
+                for (k in own) { print "  " k ": in the final link, which takes none, from " own[k] }
+                for (k in from) { print "  " k ": in the final link, which takes none, from " from[k] }
+                exit
             }
             for (k in own) {
                 if (k in from) { print "  " k ": taken from " from[k] " beside the kickos_string object" }
@@ -208,6 +219,10 @@ if [ "${1:-}" = --self-test ]; then
     plant own "$KOBJ kernel/libkickos_kernel.a kernel/libkickos_clean.a libc/libc.a" ""
     passes own kickos "an image taking memset from the kickos_string object"
     refuses own libc "defined by the KickOS object" "a KickOS object defining memset"
+    refuses own programs "in the final link, which takes none" "a kernel link holding the programs' memset"
+    refuses libc programs "in the final link, which takes none" "a kernel link taking the libc's memset"
+    plant none "kernel/libkickos_kernel.a libc/libc.a" ""
+    passes none programs "a kernel link that takes no memset"
     plant both "$KOBJ kernel/libkickos_kernel.a libc/./libc.a" "libc/libc.a(libc_a-memset.o)"
     refuses both kickos "taken from $W/libc/libc.a(libc_a-memset.o) beside" \
         "an image taking a libc memset beside the object"
@@ -223,17 +238,18 @@ if [ "${1:-}" = --self-test ]; then
     fi
     echo "PASS: two archives offering one name, a KickOS archive offering one, a missing object"
     echo "  under the kickos rule, an object under the libc rule and a libc member beside the"
-    echo "  object are each refused; an unread map, a missing input and an empty list fail"
+    echo "  object are each refused, and a kernel link that takes one under the programs rule; an"
+    echo "  unread map, a missing input and an empty list fail"
     exit 0
 fi
 
 [ "$#" -eq 4 ] && [ "$3" = --images ] \
-    || fail "usage: check_string_provider.sh <nm> kickos|libc --images <list>"
+    || fail "usage: check_string_provider.sh <nm> kickos|libc|programs --images <list>"
 NM="$1"
 RULE="$2"
 case "$RULE" in
-    kickos|libc) ;;
-    *) fail "rule '$RULE' is neither kickos nor libc" ;;
+    kickos|libc|programs) ;;
+    *) fail "rule '$RULE' is none of kickos, libc and programs" ;;
 esac
 [ -f "$4" ] || fail "no image list at $4"
 BASE="$(cd "$(dirname "$4")" && pwd)"

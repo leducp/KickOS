@@ -31,6 +31,17 @@ if(NOT KICKOS_HAVE_ASPACE)
   kickos_export_targets(kickos_string)
 endif()
 
+# The same functions for the programs alone: the RISC-V newlib copies and fills one byte at a time. Those of the
+# other translating architectures do better than string.cc, and stay.
+if(KICKOS_HAVE_ASPACE AND KICKOS_ARCH STREQUAL "rv64imac")
+  add_library(kickos_string_user OBJECT libc/string.cc)
+  kickos_apply_freestanding(kickos_string_user)
+  target_include_directories(kickos_string_user PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  set_source_files_properties(libc/string.cc PROPERTIES
+    COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns")
+  kickos_export_targets(kickos_string_user)
+endif()
+
 target_include_directories(kickos_lib PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
