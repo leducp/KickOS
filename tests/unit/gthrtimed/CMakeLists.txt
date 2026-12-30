@@ -10,7 +10,7 @@ kickos_add_unit_test(NAME gthr_timed
           "${PROJECT_SOURCE_DIR}/user/src/arch/sim/user_cas.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include"
-  POSTURE KICKOS_LIBC_REENT=1)
+  KERNEL)
 set_source_files_properties("${PROJECT_SOURCE_DIR}/user/src/gthr.cc"
   PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/toolchain")
 target_link_options(gthr_timed PRIVATE -Wl,--wrap=clock_gettime)

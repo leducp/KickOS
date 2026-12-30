@@ -9,7 +9,7 @@
 
 #include <stdint.h>
 
-#if not KICKOS_LIBC_REENT or KICKOS_REENT_CARVE != 160 or KICKOS_REENT_CARVE_MAX != 160
+#if KICKOS_REENT_CARVE != 160 or KICKOS_REENT_CARVE_MAX != 160
 #error "this gate's posture is a 160-byte libc state carve, the build's largest"
 #endif
 

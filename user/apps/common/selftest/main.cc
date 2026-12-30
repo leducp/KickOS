@@ -24,15 +24,12 @@
 #include <chip_layout.h>
 #endif
 
-#if KICKOS_LIBC_REENT
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/reent.h>
 #include <unistd.h>
-#endif
-
-#include <stdlib.h>
 
 using namespace selftest;
 
@@ -2762,7 +2759,6 @@ namespace
     static_assert(CSTK_ODD >= KICKOS_MIN_STACK_SIZE + CSTK_CARVE_LEAST,
                   "below the per-arch stack floor");
     static_assert((CSTK_ODD & (CSTK_ODD - 1u)) != 0u, "a power of two proves nothing here");
-#if KICKOS_LIBC_REENT
     int g_cstk_odd_errno = 0;
     kos_sem_t g_cstk_release = KOS_SEM_INIT(0);
     void caller_stack_errno_worker(void*)
@@ -2773,7 +2769,6 @@ namespace
         kos_sem_wait(&g_cstk_release, KOS_NEVER);
         g_cstk_odd_errno = errno;
     }
-#endif
 #endif
     // A power of two, doubled until it is past the spawn floor, which the carve adds to.
     constexpr uint32_t cstk_size()
@@ -3205,7 +3200,6 @@ namespace
         TAP_CHECK(hold.close(&g_cstk_ep) == 0);
         TAP_CHECK(ran == 0);
 #if !KICKOS_MEMORY_ENFORCED
-#if KICKOS_LIBC_REENT
         // The worker sets its errno through libc, parks, and reads it back after this thread has
         // set a different one: a thread whose libc state was never seated shares this one's.
         TAP_CHECK(kos_sem_init(&g_cstk_release, 0) == 0);
@@ -3222,19 +3216,9 @@ namespace
         TAP_CHECK(mine == ERANGE);
         TAP_CHECK(g_cstk_odd_errno == EINVAL);
         TAP_CHECK(errno == ERANGE);
-#else
-        TAP_CHECK(kos_endpoint_create(&g_cstk_ep) == 0);
-        kos_cap_grant ocaps[] = {{g_cstk_ep, KOS_CAP_SIGNAL}};
-        to = kos::thread::create(caller_stack_worker, nullptr, "cstkO", 10, KOS_POLICY_FIFO, 0ns,
-                                 cstk_odd(raw), CSTK_ODD, nullptr, 0, ocaps, 1);
-        int const oran = cstk_ran(to);
-        TAP_CHECK(hold.close(&g_cstk_ep) == 0);
-        TAP_CHECK(oran == 0);
-#endif
 #endif
     }
 
-#if KICKOS_LIBC_REENT
     // --- libc state at the base of the thread's own stack --------------------------------
     // The worker sets its errno and points its own stdout at stderr's stream, parks while main
     // sets a different errno, then reads both back; main's stdout must not have moved. A state
@@ -3298,7 +3282,6 @@ namespace
         TAP_CHECK(mine == ERANGE);
         TAP_CHECK(errno == ERANGE);
     }
-#endif
 
     // --- Caller-owned stack outside the arena ------------------------------------
     // A static stack lands in app .bss, outside the user-RAM arena, and an
@@ -10790,7 +10773,6 @@ namespace
     // the task may find.
     int peer_libc()
     {
-#if KICKOS_LIBC_REENT
         if (stdin != &__sf[0] or stdout != &__sf[1] or stderr != &__sf[2])
         {
             return PEER_STDIO;
@@ -10803,7 +10785,6 @@ namespace
         _REENT_RAND_NEXT(_GLOBAL_REENT) = 7u;
 #endif
         _GLOBAL_REENT->_stdin = nullptr;
-#endif
         return PEER_OK;
     }
 
@@ -11741,9 +11722,7 @@ int main(int, char**)
 #endif
     TAP_ADD("domain_share", t_domain_share, DOM_RAM);
     TAP_ADD("caller_stack", t_caller_stack, CSTK_RAM);
-#if KICKOS_LIBC_REENT
     TAP_ADD("reent_stack", t_reent_stack, CSTK_RAM);
-#endif
 #if not KICKOS_HAVE_ASPACE
     TAP_ADD("caller_stack_overlap", t_caller_stack_overlap, CSTK_RAM);
 #endif

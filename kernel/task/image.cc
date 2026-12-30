@@ -91,11 +91,7 @@ namespace kickos
             {"authority", KOS_AUTH_ALL, 0},
             {"grants", KICKOS_MAX_THREAD_WINDOWS, KICKOS_MAX_SPAWN_GRANTS},
             {"irq_lines", KICKOS_MAX_IRQ + PIN_LINES, 0},
-#if KICKOS_LIBC_REENT
             {"reent", KICKOS_REENT_CELL_WORDS * sizeof(void*), KICKOS_REENT_CARVE_MAX},
-#else
-            {"reent", 0, 0},
-#endif
 #if not KICKOS_HAVE_ASPACE and not KICKOS_ARCH_SIM
             {"region", KICKOS_CHIP_REGION_GRANULE, KICKOS_CHIP_REGION_POW2},
             {"region_window", KICKOS_HAVE_MPU, 0},

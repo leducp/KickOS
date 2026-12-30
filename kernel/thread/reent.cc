@@ -3,8 +3,6 @@
 
 #include <kickos/reent.h>
 
-#if KICKOS_LIBC_REENT
-
 #include <kickos/aspace.h>
 #include <kickos/config/system.h> // KICKOS_STACK_ALIGN
 #include <kickos/image.h>
@@ -84,5 +82,3 @@ namespace kickos
     }
 #endif
 }
-
-#endif

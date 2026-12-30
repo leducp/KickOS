@@ -58,7 +58,7 @@ if ! { [ -f "$_cache" ] && grep -q '^KICKOS_WITNESS_KSTACK:BOOL=ON$' "$_cache" \
     rm -rf "$SCRATCH"
     "$CMAKE" -S "$SRC" -B "$SCRATCH" --preset "$PRESET" -DKICKOS_WITNESS_KSTACK=ON \
         -DKICKOS_WITNESS_KSTACK_SCRATCH="$MARKER" -DKICKOS_BUILD_TESTS=OFF > "$TMP/cfg.log" 2>&1 \
-        || { sed -n '1,40p' "$TMP/cfg.log" >&2; fail "configure of the witness kernel failed for $PRESET"; }
+        || { cat "$TMP/cfg.log" >&2; fail "configure of the witness kernel failed for $PRESET"; }
 fi
 "$CMAKE" --build "$SCRATCH" --target stackdepth0 stackdepth1 > "$TMP/build.log" 2>&1 \
     || { grep -E 'error' "$TMP/build.log" | sed -n '1,20p' >&2; fail "build of the stackdepth images failed in $SCRATCH"; }

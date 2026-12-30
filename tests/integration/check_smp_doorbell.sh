@@ -123,7 +123,7 @@ if [ "$_reuse" -eq 0 ]; then
     rm -rf "$SCRATCH"
     "$CMAKE" -S "$SRC" -B "$SCRATCH" --preset "$PRESET" -DKICKOS_WITNESS_DOORBELL=ON \
         -DKICKOS_WITNESS_DOORBELL_SCRATCH="$MARKER" -DKICKOS_BUILD_TESTS=OFF > "$TMP/cfg.log" 2>&1 \
-        || { sed -n '1,40p' "$TMP/cfg.log" >&2; fail "configure of the witness kernel failed for $PRESET"; }
+        || { cat "$TMP/cfg.log" >&2; fail "configure of the witness kernel failed for $PRESET"; }
 fi
 elf="$SCRATCH/${product#"$BUILD"/}"
 "$CMAKE" --build "$SCRATCH" --target "$(basename "$product")" > "$TMP/build.log" 2>&1 \

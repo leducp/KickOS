@@ -22,9 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if KICKOS_LIBC_REENT
 #include <sys/reent.h>
-#endif
 
 #ifndef KICKOS_IMAGE_INIT
 #define KICKOS_IMAGE_INIT 0
@@ -59,11 +57,9 @@ extern char __kickos_image_ctor_end[];
 extern char __kickos_image_eh_frame[];
 extern char __kickos_build_id[];
 
-#if KICKOS_LIBC_REENT
 /* Absolute, from the user library of the newlib profile the image links (newlib_reent.cc). */
 extern char __kickos_reent_width[];
 extern char __kickos_reent_carve[];
-#endif
 
 void kickos_user_thread_return(void);
 
@@ -113,13 +109,11 @@ struct kos_image_header const kickos_image_header = {
     .ctor_end = (uintptr_t)__kickos_image_ctor_end,
     .eh_frame = KOS_IMAGE_BOUND(__kickos_image_eh_frame),
     .start = (uintptr_t)KOS_IMAGE_START,
-#if KICKOS_LIBC_REENT
     .reent_template = (uintptr_t)_GLOBAL_REENT,
     .reent_width = (uintptr_t)__kickos_reent_width,
     .reent_carve = (uintptr_t)__kickos_reent_carve,
 #if not KICKOS_REENT_PER_THREAD
     .reent_seat = (uintptr_t)&_impure_ptr,
-#endif
 #endif
 #if KOS_IMAGE_DECLS > 0
     .decl_start = (uintptr_t)kickos_program_entry,

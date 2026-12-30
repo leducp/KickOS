@@ -459,7 +459,7 @@ namespace kickos
     extern "C" [[gnu::hot]] void kickos_switch_landed(struct arch_context const* landed)
     {
         Thread const* const t = sched::current();
-#if KICKOS_LIBC_REENT and not KICKOS_REENT_PER_THREAD
+#if not KICKOS_REENT_PER_THREAD
         // Under the running thread's regions: the outgoing thread's may hold the word read-only.
         if (t != nullptr and &t->ctx == landed)
         {

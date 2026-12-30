@@ -12,7 +12,6 @@
 #include <kickos/sched.h>
 #include <kickos/arch/arch.h>
 #include <kickos/kernel.h>
-#include <kickos/image.h>
 #include <kickos/task.h>
 
 #include <kickos/sys/errno.h>
@@ -298,19 +297,3 @@ extern "C"
     }
 #endif
 }
-
-#if KICKOS_HAVE_ASPACE
-namespace kickos
-{
-    // aspace_task_start reads its image's entry for every unprivileged thread.
-    kos_image_header const& image_record(size_t)
-    {
-        static kos_image_header const h = [] {
-            kos_image_header r{};
-            r.task_start = reinterpret_cast<uintptr_t>(kickos_task_start);
-            return r;
-        }();
-        return h;
-    }
-}
-#endif

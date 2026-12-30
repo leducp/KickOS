@@ -176,13 +176,11 @@ namespace kickos
         // waker wrote under the block lock.
         Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> switch_count = 0;
 
-#if KICKOS_LIBC_REENT
         // This thread's struct _reent: the base of its stack, or libc's shared state for idle.
-        // Where libc reads one word, switch_book stores it there; nothing in the kernel
+        // Where libc reads one word, reent_seat stores it there; nothing in the kernel
         // dereferences it. It is the second half of the pad before deadline_ns; anywhere below
         // costs 8.
         void* reent = nullptr;
-#endif
 
         uint64_t deadline_ns = 0;
         uint8_t on_timer : 1 = 0;
@@ -483,15 +481,11 @@ namespace kickos
     // Measure on a 32-bit target. A uint16_t added to Thread costs 8 bytes on armv6m and 0 on
     // the host: the padding before `task` is saturated on 32-bit and there is no tail padding.
 
-    // ctx through switch_count, the word that saturates the padding before deadline_ns and the
-    // last whose offset the target's context size can shift.
+    // ctx through reent, padded to deadline_ns.
     constexpr size_t thread_head_bytes()
     {
-        size_t members = sizeof(arch_context) + sizeof(ListNode) + sizeof(List*)
-                         + sizeof(Thread*) + sizeof(uint32_t);
-#if KICKOS_LIBC_REENT
-        members = members + sizeof(void*); // Thread::reent
-#endif
+        size_t const members = sizeof(arch_context) + sizeof(ListNode) + sizeof(List*)
+                               + sizeof(Thread*) + sizeof(uint32_t) + sizeof(void*);
         return members + (alignof(uint64_t) - members % alignof(uint64_t)) % alignof(uint64_t);
     }
 

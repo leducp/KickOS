@@ -1868,7 +1868,6 @@ namespace selftest
     }
 
     // --- libc reentrant state across cores: two threads of one task at the same instant ----
-#if KICKOS_LIBC_REENT
     // The checker holds EINVAL on core 1 while two switchers ping-pong on core 0, each switch
     // there being a seat for the incoming thread. Every errno is set by libc itself.
     constexpr unsigned RE_SWITCHERS = 2;
@@ -2055,12 +2054,6 @@ namespace selftest
         TAP_CHECK(g_re_seen.load() == RE_SWITCHERS * RE_ROUNDS);
         TAP_CHECK(g_re_reads.load() > 0u);
     }
-#else
-    void t_reent_per_thread_cores()
-    {
-        tap::skip("this board has no target libc reentrant state");
-    }
-#endif
 
 #if defined(__x86_64__)
     // --- The vector state on every core ------------------------------------------------------

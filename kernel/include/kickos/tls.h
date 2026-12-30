@@ -35,7 +35,7 @@ size_t tls_block_size(size_t image);
 uintptr_t tls_thread_pointer(size_t image, uintptr_t block);
 
 // What a pool thread of image `image` gives its libc state below the TLS block, from the image's
-// header: zero where the image carves none.
+// header.
 size_t tls_libc_carve(size_t image);
 
 // What a pool thread's stack pays: its libc state and the TLS block.

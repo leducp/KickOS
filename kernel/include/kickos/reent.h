@@ -33,8 +33,6 @@
 // declare a second, unrelated type.
 struct arch_aspace;
 
-#if KICKOS_LIBC_REENT
-
 // The C++ runtime's per-thread exception state, its __cxa_eh_globals: the caught chain and the
 // uncaught count, and on the ARM EH ABI the propagating chain. CMakeLists.txt counts the same.
 #if defined(__arm__)
@@ -98,7 +96,5 @@ namespace kickos
     void reent_seat(Thread const* t);
 #endif
 }
-
-#endif
 
 #endif

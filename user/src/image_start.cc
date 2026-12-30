@@ -14,7 +14,7 @@
 #include <string.h>
 
 #include <sys/lock.h>
-#if KICKOS_LIBC_REENT and not KICKOS_REENT_PER_THREAD
+#if not KICKOS_REENT_PER_THREAD
 #include <sys/reent.h>
 #endif
 
@@ -87,7 +87,7 @@ namespace
 extern "C" void kickos_image_crt0(void)
 {
     kos_image_header const& h = kickos_image_header;
-#if KICKOS_LIBC_REENT and not KICKOS_REENT_PER_THREAD
+#if not KICKOS_REENT_PER_THREAD
     struct _reent* const mine = *static_cast<struct _reent* volatile*>(&_impure_ptr);
 #endif
     struct kos_init_args const args = kickos_init_args;
@@ -100,7 +100,7 @@ extern "C" void kickos_image_crt0(void)
     {
         memset(reinterpret_cast<void*>(h.data_end), 0, h.bss_end - h.data_end);
     }
-#if KICKOS_LIBC_REENT and not KICKOS_REENT_PER_THREAD
+#if not KICKOS_REENT_PER_THREAD
     *static_cast<struct _reent* volatile*>(&_impure_ptr) = mine;
 #endif
     kickos_init_args = args;

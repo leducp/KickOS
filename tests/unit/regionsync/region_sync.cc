@@ -148,16 +148,6 @@ namespace kickos
     {
     }
 
-    size_t tls_carve_size(Thread const*)
-    {
-        return 0;
-    }
-
-    void* tls_carve(Thread const*, void*, size_t)
-    {
-        return nullptr;
-    }
-
     Domain* task_domain(Task const*)
     {
         return &g_domain;

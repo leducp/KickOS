@@ -3160,7 +3160,9 @@ namespace kickos
                 EXPECT_EQ(call_as(g_main, KOS_SYS_FRAME_UNMAP, run.fcap, run.acap, RUN_VA), 0u);
             }
 
-            constexpr uint32_t CALLER_STACK = (KICKOS_MIN_STACK_SIZE + 15u) & ~15u;
+            // The least a spawn admits: the floor above the kernel's cell.
+            constexpr uint32_t CALLER_STACK
+                = (KICKOS_MIN_STACK_SIZE + KICKOS_REENT_CELL_WORDS * sizeof(void*) + 15u) & ~15u;
             constexpr size_t CALLER_PAGES = (CALLER_STACK + 64u + G - 1u) / G;
 
             TEST_F(SysPresync, a_caller_stack_in_a_reservation_has_a_kernel_alias_and_is_admitted)
