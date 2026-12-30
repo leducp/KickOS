@@ -284,7 +284,7 @@ extern "C"
             g.now = got.at;
         }
         EXPECT_LE(got.request.size(), kos_call_lens_recv(lens));
-        memcpy(buf, got.request.data(), got.request.size());
+        std::copy(got.request.begin(), got.request.end(), static_cast<unsigned char*>(buf));
         opts->info.badge = got.badge;
         opts->info.reply_to = 77u;
         if (got.plain)
