@@ -1488,18 +1488,10 @@ namespace kickos
             (void)ranges->shrink(base, pages - n);
         }
 
-        // A create's pending range: a handoff, or a window `holder` holds.
-        bool create_pending(VirtualRange const* e, uint16_t holder)
+        // A create's pending range: a handoff or a window.
+        bool create_pending(VirtualRange const* e)
         {
-            if (not vr_pending(e))
-            {
-                return false;
-            }
-            if ((e->flags & VR_WINDOW) != 0)
-            {
-                return e->holder == holder;
-            }
-            return aspace_range_handed_off(e);
+            return vr_pending(e) and ((e->flags & VR_WINDOW) != 0 or aspace_range_handed_off(e));
         }
     }
 
@@ -1750,8 +1742,7 @@ namespace kickos
 
     int aspace_window_map(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
                           arch_phys_addr_t pa, size_t bytes, uint32_t rights,
-                          enum arch_map_memtype type, uint16_t holder, uint32_t place,
-                          Domain* donor, size_t* budget)
+                          enum arch_map_memtype type, uint32_t place, Domain* donor, size_t* budget)
     {
         size_t const g = arch_aspace_granule();
         if (space == nullptr or ranges == nullptr or bytes == 0 or (pa % g) != 0)
@@ -1785,8 +1776,7 @@ namespace kickos
             donor_tag = static_cast<uint16_t>((domain_handle(donor) & 0xFFFF) + 1);
         }
         if (va == 0
-            or not ranges->reserve(va, pages, VR_BORROWED | VR_WINDOW, place, holder,
-                                   donor_tag))
+            or not ranges->reserve(va, pages, VR_BORROWED | VR_WINDOW, place, 0, donor_tag))
         {
             return -KOS_ENOMEM;
         }
@@ -1827,11 +1817,11 @@ namespace kickos
         return 0;
     }
 
-    bool aspace_create_pending(VirtualRanges const* ranges, uint16_t holder)
+    bool aspace_create_pending(VirtualRanges const* ranges)
     {
         for (size_t i = 0; ranges != nullptr and i < VirtualRanges::capacity(); i++)
         {
-            if (create_pending(ranges->at(i), holder))
+            if (create_pending(ranges->at(i)))
             {
                 return true;
             }
@@ -1839,14 +1829,14 @@ namespace kickos
         return false;
     }
 
-    size_t aspace_create_tables(VirtualRanges const* ranges, uint16_t holder)
+    size_t aspace_create_tables(VirtualRanges const* ranges)
     {
         size_t const g = arch_aspace_granule();
         size_t n = 0;
         for (size_t i = 0; ranges != nullptr and i < VirtualRanges::capacity(); i++)
         {
             VirtualRange const* const e = ranges->at(i);
-            if (create_pending(e, holder))
+            if (create_pending(e))
             {
                 uint32_t const mapped = vr_mapped(e);
                 n = n + arch_aspace_range_tables(e->base + static_cast<uintptr_t>(mapped) * g,
@@ -1857,14 +1847,14 @@ namespace kickos
     }
 
     int aspace_create_pass(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
-                           uint16_t holder, MapPass* pass)
+                           MapPass* pass)
     {
         *pass = MapPass{};
         for (size_t i = 0; space != nullptr and ranges != nullptr and i < VirtualRanges::capacity();
              i++)
         {
             VirtualRange const* const e = ranges->at(i);
-            if (not create_pending(e, holder))
+            if (not create_pending(e))
             {
                 continue;
             }
@@ -1902,17 +1892,15 @@ namespace kickos
     }
 
     bool aspace_window_unmap_pass(struct arch_aspace* space, VirtualRanges* ranges,
-                                  uint16_t holder, MapPass* pass, Domain** lender,
-                                  uintptr_t* lent)
+                                  Domain** lender, uintptr_t* lent)
     {
-        *pass = MapPass{};
         *lender = nullptr;
         *lent = 0;
         for (size_t i = 0; space != nullptr and ranges != nullptr and i < VirtualRanges::capacity();
              i++)
         {
             VirtualRange const* const e = ranges->at(i);
-            if (e == nullptr or (e->flags & VR_WINDOW) == 0 or e->holder != holder)
+            if (e == nullptr or (e->flags & VR_WINDOW) == 0)
             {
                 continue;
             }
@@ -1939,8 +1927,6 @@ namespace kickos
             }
             uintptr_t const top = b + static_cast<uintptr_t>(mapped - n) * g;
             (void)arch_aspace_unmap(space, top, n);
-            pass->base = top;
-            pass->bytes = static_cast<size_t>(n) * g;
             if (n < mapped)
             {
                 if (vr_pending(e))
@@ -1964,26 +1950,11 @@ namespace kickos
         return false;
     }
 
-    bool aspace_window_held(VirtualRanges const* ranges, uint16_t holder)
+    void aspace_windows_unmap(struct arch_aspace* space, VirtualRanges* ranges)
     {
-        for (size_t i = 0; ranges != nullptr and i < VirtualRanges::capacity(); i++)
-        {
-            VirtualRange const* const e = ranges->at(i);
-            if (e != nullptr and (e->flags & VR_WINDOW) != 0 and e->holder == holder)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void aspace_window_unmap_holder(struct arch_aspace* space, VirtualRanges* ranges,
-                                    uint16_t holder)
-    {
-        MapPass pass;
         Domain* lender = nullptr;
         uintptr_t lent = 0;
-        while (aspace_window_unmap_pass(space, ranges, holder, &pass, &lender, &lent))
+        while (aspace_window_unmap_pass(space, ranges, &lender, &lent))
         {
             if (lender != nullptr)
             {
@@ -2332,7 +2303,7 @@ namespace kickos
             if ((e->flags & VR_BORROWED) != 0)
             {
                 // Another space's frames: unmapped here, freed by their owner.
-                // A window's donor reference is not dropped here: its holder's exit unmapped it
+                // A window's donor reference is not dropped here: its task's last thread unmapped it
                 // already, and releasing from the teardown would recurse into this function.
                 if (vr_mapped(e) != 0)
                 {

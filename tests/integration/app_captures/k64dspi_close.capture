@@ -21,7 +21,7 @@
 [k64dspi] slowest pair at 261 Hz
 [k64dspi] slowest-pair transfer rc=2 (want 2)
 [k64dspi] bus close rc=0 (want 0)
-[k64dspi] after the close, a thread holding no window reads MCR
+[k64dspi] after the close, another thread of the task reads MCR
 
 === THREAD FAULT === thread 'k64cprb' killed, system continues
   PC=0x00002a1c CFSR=0x8200

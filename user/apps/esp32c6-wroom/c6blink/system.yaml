@@ -11,6 +11,16 @@ ends: c6blink
 tasks:
   - name: c6blink
     program: main
+    budgets: { threads: 2 }
     priority: 10
     ceiling: 10
     devices: [/raw/gpio]
+    authority: [tasks]
+
+  # Created by c6blink; it holds no window.
+  - name: c6poke
+    program: c6blink_poke
+    budgets: { threads: 1 }
+    priority: 10
+    ceiling: 10
+    start: on_request

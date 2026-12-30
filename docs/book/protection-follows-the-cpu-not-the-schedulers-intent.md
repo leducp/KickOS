@@ -2,10 +2,10 @@
 <!-- Copyright (c) 2026 Philippe Leduc -->
 # Protection follows the CPU, not the scheduler's intent
 
-> Where the per-thread MPU region set must be committed to hardware, and why that
+> Where the MPU regions of the running thread must be committed to hardware, and why that
 > point is the *physical* context switch and never the scheduler's logical decision
 > to switch. This chapter builds on [Chapter 3.5](context-switching-and-the-silicon-contract.md) (the deferred switch -- a switch that
-> is requested now but completes later) and [Chapter 7](memory-protection.md) (per-thread memory protection);
+> is requested now but completes later) and [Chapter 7](memory-protection.md) (what a thread may touch);
 > it is the timing rule that ties them together. It points into
 > `../reference/invariants.md` (`mpu-apply-on-every-switch-in`,
 > `deferred-switch-lowest-band`) for the exact per-arch contract -- this chapter
@@ -14,9 +14,10 @@
 ## The resource that is keyed to "the current context"
 
 A thread's context is not only its registers and stack ([Chapter 3.5](context-switching-and-the-silicon-contract.md)). It is also the
-set of addresses it is *allowed* to touch: its code, its data, its own stack, and any
-region deliberately shared with it -- the MPU region set the hardware faults everything
-outside of ([Chapter 7](memory-protection.md)). That region set is a single hardware resource: the MPU holds
+set of addresses it is *allowed* to touch: the regions of its task (code, data, and whatever the
+task was granted) and its own stack. The hardware faults everything outside of them
+([Chapter 7](memory-protection.md)). This chapter calls the two together the thread's region
+set. That set is a single hardware resource: the MPU holds
 *one* active configuration at a time, and it means "these are the bounds of whatever is
 running right now."
 
@@ -67,7 +68,7 @@ the scheduler decides -- inside `switch_to`, next to `kernel().current = next`:
 // switch_to(next), the EAGER (wrong) shape:
 kernel().current = next;
 next->state = ThreadState::RUNNING;
-arch_mpu_apply(next->regions, next->region_count);  // MPU now describes B ...
+arch_mpu_apply(next->task->set, next->stack_slot);  // MPU now describes B ...
 ktime_rearm();
 arch_switch(&prev->ctx, &next->ctx);                // ... but this only PENDS the swap
 ```
@@ -154,14 +155,17 @@ memory-bounds facet of the current context, so it must change *with* the context
 the physical switch point, never at the logical decision. Concretely:
 
 1. **At the scheduling decision, stash the requested region set.** `arch_mpu_apply`
-   does not touch the hardware; it copies the incoming thread's regions into a private
-   pending buffer (a copy, not a pointer -- so a later change to the thread's descriptor
-   cannot be chased by the commit). The scheduler's decision is recorded, not enacted.
+   does not touch the hardware; it records where the incoming regions are: the encoded set of
+   the thread's task, and the descriptor of its stack. (Two pointers, not a copy: if the task's
+   set changes before the commit, the commit writes the set as it is then, never an older one.)
+   The scheduler's decision is recorded, not enacted.
 2. **In the switch epilogue, commit it to hardware.** After the pended trap has saved
    the outgoing registers and loaded the incoming ones -- *after* the physical swap, when
    the CPU is genuinely now running the incoming thread -- the trap handler calls the
    commit routine that programs the stashed set into the MPU. The two facets change
-   together, atomically as far as any running thread can observe.
+   together, atomically as far as any running thread can observe. Between two threads of one
+   task the difference is one descriptor, the stack's, and a commit that skips what did not
+   change writes only that one.
 
 The commit itself brackets the disable/reprogram/re-enable so that a device interrupt
 firing above the switch trap's priority cannot observe a half-programmed or disabled
@@ -208,7 +212,7 @@ names the seam each backend writes its root from.
 - The deferred switch this chapter rests on -- why a switch requested now completes
   later, and the lowest-priority trap that carries it: [Chapter 3.5](context-switching-and-the-silicon-contract.md), *Context switching
   and the silicon contract* (the deferred-switch axis).
-- What the region set *is* and how it is built per thread: [Chapter 7](memory-protection.md), *Memory
+- What the region set *is*, and what belongs to the task and to the thread: [Chapter 7](memory-protection.md), *Memory
   protection*, and [Chapter 3.7](peripheral-isolation-and-the-hardware-ceiling.md), *Peripheral isolation and the hardware ceiling* (what a
   region can and cannot gate).
 - The exact, binding contract -- when `arch_mpu_apply` runs, that the switch may defer,

@@ -690,8 +690,7 @@ namespace kos::thread
 
     // What a thread may name beside its entry, argument, name and priority. Set each by its name,
     // in this order. Names in braces need C++20, or GCC or Clang without -pedantic-errors; an Options
-    // variable works in C++17. The values and their refusals are those of kos_thread_params. The
-    // lists are read during the call only.
+    // variable works in C++17. The values and their refusals are those of kos_thread_params.
     struct Options
     {
         uint8_t policy = KOS_POLICY_FIFO;
@@ -702,17 +701,13 @@ namespace kos::thread
         void* stack = nullptr;
         uint32_t stack_size = 0;
         uint32_t core_mask = 0; // 0 is the task's default set
-
-        // Windows of this thread alone. A device or ports window needs KOS_AUTH_MEMORY, and a bus
-        // master's KOS_AUTH_BUS_MASTER too.
-        kos_window const* windows = nullptr;
-        uint16_t window_count = 0;
     };
 
     // Create an unprivileged thread. One that outranks the caller runs before this returns; one
     // that does not runs once the caller blocks or yields, or at once on another core running
     // below it.
-    // The thread joins the caller's task and reaches all its capabilities, under the same handles: a
+    // The thread joins the caller's task and reaches all it holds, its capabilities and its device and
+    // memory windows, under the same handles and places: a
     // fault terminates the whole task.
     //
     //   kos::thread::create(entry, arg, "worker", 10);
@@ -731,8 +726,6 @@ namespace kos::thread
         p.stack_base = options.stack;
         p.stack_size = options.stack_size;
         p.core_mask = options.core_mask;
-        p.windows = options.windows;
-        p.window_count = options.window_count;
         kos_thread_t h = KOS_THREAD_NONE;
         int const rc = kos_thread_create(&p, &h);
         return Handle(h, rc);

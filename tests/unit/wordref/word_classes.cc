@@ -119,11 +119,14 @@ namespace kickos
                     caller_ = seat_pool(0, 4);
                     peer_ = seat_pool(1, 4);
                     stranger_ = seat_pool(2, 4);
+                    join_task(caller_, task(0));
+                    join_task(peer_, task(1));
+                    join_task(stranger_, task(2));
                 }
 
                 static void grant(Thread* t, uintptr_t base, uint32_t attr)
                 {
-                    ASSERT_TRUE(t->mpu.add(base, BLOCK, attr));
+                    ASSERT_TRUE(t->task->set.add(base, BLOCK, attr));
                 }
 
                 static int ref(Thread const* t, uintptr_t va, WordRef* w)
@@ -240,8 +243,6 @@ namespace kickos
                 grant(caller_, block(2), ARCH_MPU_R | ARCH_MPU_NOCACHE);
                 grant(caller_, block(3), RW | ARCH_MPU_NOCACHE);
                 grant(caller_, block(3), ARCH_MPU_R | ARCH_MPU_NOCACHE);
-                grant(caller_, block(4), RW | ARCH_MPU_NOCACHE);
-                grant(caller_, block(4), ARCH_MPU_R | ARCH_MPU_DEV);
                 WordRef w;
                 EXPECT_EQ(ref(caller_, block(0) + AT, &w), -KOS_EINVAL) << "read-only device";
                 EXPECT_EQ(ref(caller_, block(1) + AT, &w), -KOS_EINVAL)
@@ -249,6 +250,10 @@ namespace kickos
                 EXPECT_EQ(ref(caller_, block(2) + AT, &w), -KOS_EFAULT) << "read-only uncached";
                 EXPECT_EQ(ref(caller_, block(3) + AT, &w), -KOS_EFAULT)
                     << "a read-only region over a writable uncached one";
+                // One task's set holds no more regions at once.
+                caller_->task->set.clear();
+                grant(caller_, block(4), RW | ARCH_MPU_NOCACHE);
+                grant(caller_, block(4), ARCH_MPU_R | ARCH_MPU_DEV);
                 EXPECT_EQ(ref(caller_, block(4) + AT, &w), -KOS_EINVAL)
                     << "a device region after an uncached one";
             }
@@ -259,7 +264,7 @@ namespace kickos
             {
                 auto const typed = [t, va](uint32_t types)
                 {
-                    for (arch_mpu_region const& r : t->mpu)
+                    for (arch_mpu_region const& r : t->task->set)
                     {
                         if ((r.attr & types) != 0 and r.size != 0
                             and va <= r.base + (r.size - 1u)
@@ -337,14 +342,14 @@ namespace kickos
                 uint32_t refused[3] = {};
                 for (uint32_t round = 0; round < 4000; round++)
                 {
-                    caller_->mpu.clear();
-                    uint32_t const n = next() % (KICKOS_MPU_MAX_REGIONS + 1u);
+                    caller_->task->set.clear();
+                    uint32_t const n = next() % static_cast<uint32_t>(KICKOS_TASK_REGIONS + 1u);
                     for (uint32_t i = 0; i < n; i++)
                     {
                         uintptr_t const a = anchors[next() % std::size(anchors)];
                         uintptr_t const base = a + static_cast<uintptr_t>(
                                                        shifts[next() % std::size(shifts)]);
-                        ASSERT_TRUE(caller_->mpu.add(base, sizes[next() % std::size(sizes)],
+                        ASSERT_TRUE(caller_->task->set.add(base, sizes[next() % std::size(sizes)],
                                                      attrs[next() % std::size(attrs)]));
                     }
                     for (uintptr_t const a : anchors)
@@ -385,8 +390,8 @@ namespace kickos
 #if KICKOS_MEMORY_ENFORCED and not KICKOS_ARCH_SIM
                 WordRef w;
                 EXPECT_EQ(ref(caller_, va, &w), -KOS_EFAULT) << "no region names the statics";
-                ASSERT_TRUE(caller_->mpu.add(reinterpret_cast<uintptr_t>(g_statics), BLOCK, RW));
-                ASSERT_TRUE(peer_->mpu.add(reinterpret_cast<uintptr_t>(g_statics), BLOCK, RW));
+                ASSERT_TRUE(caller_->task->set.add(reinterpret_cast<uintptr_t>(g_statics), BLOCK, RW));
+                ASSERT_TRUE(peer_->task->set.add(reinterpret_cast<uintptr_t>(g_statics), BLOCK, RW));
 #endif
                 WordRef s;
                 ASSERT_EQ(ref(caller_, va, &s), 0);
@@ -441,7 +446,7 @@ namespace kickos
                                       PROT_READ | PROT_WRITE,
                                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
                 ASSERT_EQ(at, reinterpret_cast<void*>(AMP_SHARE_BASE)) << "fixture: the share";
-                ASSERT_TRUE(caller_->mpu.add(AMP_SHARE_BASE, AMP_SHARE_SIZE, RW));
+                ASSERT_TRUE(caller_->task->set.add(AMP_SHARE_BASE, AMP_SHARE_SIZE, RW));
                 ASSERT_NE(caller_->lock_id, 0u);
                 expect_untouched(AMP_SHARE_BASE, -KOS_EINVAL);
                 expect_untouched(AMP_SHARE_BASE + AMP_SHARE_SIZE - sizeof(uint32_t), -KOS_EINVAL);

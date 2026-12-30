@@ -21,4 +21,4 @@ tasks:
     priority: 3
     ceiling: 10
     start: on_request
-    budgets: { threads: 1 }
+    budgets: { threads: 2 }

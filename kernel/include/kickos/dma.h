@@ -44,6 +44,9 @@ namespace kickos
         // The task last given the block, as dma_task_key answers it.
         uint32_t last = 0;
 #endif
+        // The thread clearing the block for its task, by handle plus one, 0 for none. It counts
+        // only while that thread is not dying: no exit takes it back.
+        uint32_t clearing = 0;
     };
 
     // Largest block first. Instance i's blocks start at blocks + i * count.

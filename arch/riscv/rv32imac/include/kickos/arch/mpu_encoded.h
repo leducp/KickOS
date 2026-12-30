@@ -13,21 +13,35 @@
 
 #include <kickos/arch/mpu_overlap.h>
 
-// Descriptor slots the image carries. kernel/include/kickos/mpuset.h static_asserts that
-// KICKOS_MPU_MAX_REGIONS fits.
+// Descriptors a switch programs: the task's, then the running thread's stack.
+// kernel/include/kickos/mpuset.h static_asserts that KICKOS_MPU_MAX_REGIONS fits.
 #define ARCH_MPU_ENCODED_SLOTS 8
+#define ARCH_MPU_TASK_SLOTS (ARCH_MPU_ENCODED_SLOTS - 1)
 
-// The code window is not in a thread's set.
+// The code window is not in a task's set.
 #define ARCH_MPU_CODE_WINDOW_FIXED 1
 
 // Privileged spec, PMP prioritization: the lowest-numbered entry matching an access decides it.
 #define ARCH_MPU_OVERLAP ARCH_MPU_OVERLAP_LOWER
+// Past the task's regions: one over a part of the stack decides it.
+#define ARCH_MPU_STACK_SLOT ARCH_MPU_TASK_SLOTS
+
+struct arch_mpu_slot
+{
+    uint32_t addr; // pmpaddr7, NAPOT
+    uint32_t cfg1; // its byte of pmpcfg1, in place, the others 0
+};
 
 struct arch_mpu_encoded
 {
-    uint32_t addr[ARCH_MPU_ENCODED_SLOTS]; // pmpaddr0..7, NAPOT
-    uint32_t cfg[2];                       // pmpcfg0, pmpcfg1
+    uint32_t addr[ARCH_MPU_TASK_SLOTS]; // pmpaddr0..6, NAPOT
+    uint32_t cfg[2];                    // pmpcfg0, pmpcfg1, the stack's byte 0
 };
+
+static inline bool arch_mpu_slot_seated(struct arch_mpu_slot const* s)
+{
+    return s->cfg1 != 0u;
+}
 
 // Whether slot `i` holds a descriptor: its pmpcfg byte is 0 where it does not.
 static inline bool arch_mpu_encoded_seated(struct arch_mpu_encoded const* img, unsigned i)

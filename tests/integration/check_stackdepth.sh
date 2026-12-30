@@ -70,7 +70,7 @@ echo "1..3"
 # Sets USED and CAPACITY from one image's reporter line, or fails.
 #
 # The reporter line alone does not witness the arm: the panic path prints it whatever the arm
-# reached, so an arm whose kos_thread_create was REFUSED still prints one. The image says which
+# reached, so an arm whose kos_task_create was REFUSED still prints one. The image says which
 # happened, and this refuses the refused case rather than measuring it.
 SD_RAN='[stackdepth] spawn arm ran'
 SD_NOT_RUN='[stackdepth] SPAWN ARM DID NOT RUN'
@@ -116,7 +116,7 @@ fi
 if read_reading "$elf1" "mode 1" "$SD_RAN"; then
     U1="$USED"
     C1="$CAPACITY"
-    echo "ok 2 - grant-carrying kos_thread_create then kos_panic reached $U1 of $C1 bytes"
+    echo "ok 2 - grant-carrying kos_task_create, a self-grant, then kos_panic reached $U1 of $C1 bytes"
 else
     echo "not ok 2 - the spawn arm did not run, so it produced no reading of that path"
     rc=1
@@ -148,7 +148,7 @@ fi
 MARGIN=$((CAP - DEEPEST))
 
 echo "# arms driven, and NOTHING else was: kos_panic from main; a grant-carrying"
-echo "# kos_thread_create followed by kos_panic. Both on main's own kernel block."
+echo "# kos_task_create and a self-grant followed by kos_panic. Both on main's own kernel block."
 echo "# deepest arm: $ARM, $DEEPEST bytes of $CAP above the canary"
 echo "# spawn arm minus panic arm: $((U1 - U0)) bytes"
 echo "# NOT DRIVEN by either arm, so absent from the figure below: every interrupt and"

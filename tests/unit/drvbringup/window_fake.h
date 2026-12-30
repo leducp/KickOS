@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The windows of the calling thread's spawn list, one or two and what a test adds, as kos_window_get and kos_grant_mmio
+// The windows of the calling task, one or two and what a test adds, as kos_window_get and kos_grant_mmio
 // answer for them. It defines both names, so one source of a test program includes it.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_WINDOW_FAKE_H

@@ -544,7 +544,7 @@ names the section above or below that carries its mechanism.
    (`-KOS_EBUSY`). A kernel write at the device beside the driver's drain interleaves with it
    byte by byte ("A fault record while a driver owns the console").
 7. **The console returns to the kernel, and to the kernel alone, on every path that ends its
-   driver.** A driver dies only with its task; the reclaim waits for every thread holding the
+   driver.** A driver dies only with its task; the reclaim waits until no task holds the
    console's window, runs once, writes what the driver never took, then the kernel's own line
    on the death, `kernel: console driver task ended, console reclaimed`. From the publish on, until
    the next publish and after it, a user write to the kernel console is refused `-KOS_EBUSY` at
@@ -626,7 +626,7 @@ with its exit (`kconsole_slain`).
 otherwise; undoing its own hand-over asks for no authority) and names an endpoint through a capability holding HANDOUT: `-KOS_EBADF` for a bad,
 stale or non-endpoint capability, `-KOS_EACCES` for one without HANDOUT, a WAIT-only capability
 included. `-KOS_EBUSY` answers a publish while another
-is still handing the console over, any publish after a panic, and one while a live thread holds the
+is still handing the console over, any publish after a panic, and one while a task holds the
 console's registers, which a driver still dying does (below). The publish seats WAIT on that capability when it
 does not hold it already, counted in `recv_holders`, and the endpoint receives as a fresh one does
 for its creator. Every publish therefore leaves the publisher holding WAIT and HANDOUT, and a WAIT
@@ -643,9 +643,10 @@ dies.** The task the console was published for ending, or its slot going back be
 NOTES the death (`task_end`, `cap_console_task_ended`); a kill or a slay of that task ends it at
 once, before its members have run to their deaths (`task_stop`), and `console_on_driver_death`
 then asks the
-DEVICE: it defers while any live thread still holds `arch_console_reclaim_window()`. The task's end
-slays every member, so a holder of that task is gone in finite time: the note stays SET across a
-refusal and every `exit_current` re-runs the check, so the LAST holder's own exit reclaims. A publish
+DEVICE: it defers while a task still holds `arch_console_reclaim_window()`. The task's end
+slays every member, and its windows close with the last one, in finite time: the note stays SET
+across a refusal and every `exit_current` re-runs the check, so the LAST member's own exit reclaims.
+A publish
 admitted once the registers are free and before that exit has reclaimed does it first
 (`console_handover_begin`).
 The reclaim writes, polled, the records held for the driver and then the kernel's own line on the
@@ -659,11 +660,11 @@ open and leaves them routed at close. Where the task routed them elsewhere, or l
 kernel's lines after the reclaim do not reach the wire.
 
 **The console's registers stay inside the task that serves the console.** A publish is
-refused `-KOS_EBUSY` while a live thread holds a device window over
-`arch_console_reclaim_window()`, and from the publish to the reclaim a spawn giving such a window
-to a thread of any other task is refused `-KOS_EBUSY`; a window is taken only at a spawn, so no
-other path moves one. Every holder the reclaim waits for is therefore a member of the task whose
-end it follows, which that end slays, so the reclaim always comes.
+refused `-KOS_EBUSY` while a task holds a device window over
+`arch_console_reclaim_window()`, and from the publish to the reclaim a create giving such a window
+to any other task is refused `-KOS_EBUSY`; a window is taken only at a create, so no
+other path moves one. The holder the reclaim waits for is therefore the task whose
+end it follows, whose last thread closes the window, so the reclaim always comes.
 
 **A publish moves the standard output of every thread, and the start of its driver the writers parked
 on the old console.** Capability 0 is one entry, so the publish writes it once and every thread's

@@ -354,7 +354,7 @@ the *idle* thread, which is never on a ready list and always available.
 
 `switch_to` then calls `switch_book`, which does the bookkeeping for the incoming thread: marks it
 `RUNNING` and current, bumps its `switch_count` (the counter `park_queueless` returned as an
-"epoch"), installs its memory view (`aspace_activate_for`, `next->mpu.apply()`), and arms the timer
+"epoch"), installs its memory view (`aspace_activate_for`, `thread_regions_apply`), and arms the timer
 for it (Stop 7). Then it calls `arch_switch`.
 
 **Try it:** `break arch_switch`, `continue`. The function is short and gdb stops inside its first
@@ -553,18 +553,18 @@ current stack, which for `ping` is its kernel stack (the dispatch runs there, se
 `r4`-`r11` below the frame, saves the stack pointer into `ping`'s `arch_context.sp` and
 `EXC_RETURN` into its `arch_context.exc_return`, and saves `CONTROL.nPRIV`, which is 0 because
 `ping` was privileged inside its syscall on its own kernel stack. Then it loads the next thread's
-saved registers and its privilege, programs its MPU regions (`kickos_arch_mpu_commit`), calls
+saved registers and its privilege, programs the MPU for it (`kickos_arch_mpu_commit`), calls
 `kickos_switch_landed` for the work that must run where a switch lands, and returns from the
 exception into it.
 
 **Try it:** `break PendSV_Handler`, `continue`:
 
 ```
-Breakpoint 5, PendSV_Handler () at .../arch/arm/armv7m/switch.S:163
+Breakpoint 5, PendSV_Handler () at .../arch/arm/armv7m/switch.S:164
 (gdb) p $basepri
 $7 = 0
 (gdb) info registers psp
-psp            0x20001670          536876656
+psp            0x20001470          536876144
 (gdb) info symbol $psp
 kickos::(anonymous namespace)::system_pools + 2864 in section .bss
 ```
@@ -795,7 +795,7 @@ $20 = 2
 
 `ping` is back, inside its trampoline, with the result 0 in `r0:r1` and the unread `-110` in
 `wait_result`. `switch_count` is 2: switched in once at its start, once now. `CONTROL` is 2,
-privileged. `break *0xe32` (the final `bx lr`) and `continue` shows `$control` back at 3 before
+privileged. `break *0x328e` (the final `bx lr`) and `continue` shows `$control` back at 3 before
 the return to `arch_syscall`. The next line `ping` runs prints `ping 1`.
 
 **Why, and the contract:** [Book: the syscall path](../book/the-syscall-path-trap-dispatch-return.md)

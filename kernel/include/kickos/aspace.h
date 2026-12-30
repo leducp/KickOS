@@ -352,45 +352,38 @@ namespace kickos
     // pending.
     int aspace_cap_unmap(VirtualRanges* ranges, uintptr_t va, int run_obj, uint16_t holder);
 
-    // Map a spawn window's `bytes` at `pa` where the backend's window area has room, recorded as
-    // a VR_WINDOW range held by `holder` (a thread slot index plus one) at `place` in its spawn
-    // list. A memory window names the `donor` domain whose reservation it maps and holds a
-    // reference on it until unmapped; a device window names none. Maps what `budget` has left,
-    // one page at least, and takes it off `budget`; the rest stays pending for
-    // aspace_create_pass. -KOS_ENOMEM when the area, the list or the tables are full,
-    // -KOS_EAGAIN when `payer` cannot take the tables.
+    // Map a window's `bytes` at `pa` where the backend's window area has room, recorded as a
+    // VR_WINDOW range at `place` in its task's window list. A memory window names the `donor`
+    // domain whose reservation it maps and holds a reference on it until unmapped; a device window
+    // names none. Maps what `budget` has left, one page at least, and takes it off `budget`; the
+    // rest stays pending for aspace_create_pass. -KOS_ENOMEM when the area, the list or the tables
+    // are full, -KOS_EAGAIN when `payer` cannot take the tables.
     int aspace_window_map(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
                           arch_phys_addr_t pa, size_t bytes, uint32_t rights,
-                          enum arch_map_memtype type, uint16_t holder, uint32_t place,
-                          Domain* donor, size_t* budget);
+                          enum arch_map_memtype type, uint32_t place, Domain* donor, size_t* budget);
 
-    // Whether a handoff of `ranges`, or a window `holder` holds there, is pending.
-    bool aspace_create_pending(VirtualRanges const* ranges, uint16_t holder);
+    // Whether a handoff or a window of `ranges` is pending.
+    bool aspace_create_pending(VirtualRanges const* ranges);
 
-    // The table frames the rest of the create's pending maps for `holder` can need.
-    size_t aspace_create_tables(VirtualRanges const* ranges, uint16_t holder);
+    // The table frames the rest of the create's pending maps can need.
+    size_t aspace_create_tables(VirtualRanges const* ranges);
 
     // One locked pass of a create's maps: at most ASPACE_MAP_PASS_PAGES more pages of a pending
-    // handoff of the space, or of a pending window `holder` holds there. 1 when it mapped some,
+    // handoff or window of the space. 1 when it mapped some,
     // 0 when none is pending, -KOS_EAGAIN when `payer` cannot take the tables, -KOS_ENOMEM.
     int aspace_create_pass(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
-                           uint16_t holder, MapPass* pass);
+                           MapPass* pass);
 
-    // One locked pass of the unmap of the windows `holder` holds: at most ASPACE_MAP_PASS_PAGES
+    // One locked pass of the unmap of the space's windows: at most ASPACE_MAP_PASS_PAGES
     // off the top of one, completing the backend's shootdown, the window left that much shorter
     // and released at its last page. A memory window released names in *lender the domain whose
     // reservation at *lent it mapped, which the caller then unlends and releases; null for
-    // none. False once `holder` holds none.
+    // none. False once no window is left.
     bool aspace_window_unmap_pass(struct arch_aspace* space, VirtualRanges* ranges,
-                                  uint16_t holder, MapPass* pass, Domain** lender,
-                                  uintptr_t* lent);
+                                  Domain** lender, uintptr_t* lent);
 
-    // Whether `holder` holds a window in `ranges`. Null-safe: false.
-    bool aspace_window_held(VirtualRanges const* ranges, uint16_t holder);
-
-    // Every pass of aspace_window_unmap_pass in one go. A holder with none is a no-op.
-    void aspace_window_unmap_holder(struct arch_aspace* space, VirtualRanges* ranges,
-                                    uint16_t holder);
+    // Every pass of aspace_window_unmap_pass in one go.
+    void aspace_windows_unmap(struct arch_aspace* space, VirtualRanges* ranges);
 
     // aspace_handoff's refusal that its arguments alone decide: 0, or -KOS_EPERM where
     // [base, base + size) is not one whole reservation `donor` may name.

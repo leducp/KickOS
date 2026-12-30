@@ -30,7 +30,7 @@
 
 #include <stdint.h>
 
-// This arch has I/O ports, which a spawn's port windows grant one range at a time, at most
+// This arch has I/O ports, which a task's port windows grant one range at a time, at most
 // KICKOS_ARCH_PORT_RANGES of them, the ceiling of KICKOS_MAX_THREAD_WINDOWS (thread.cc).
 #define KICKOS_ARCH_HAS_PORTS 1
 #define KICKOS_ARCH_PORT_RANGES 4
@@ -53,6 +53,15 @@ struct arch_port_range
     uint16_t last;
 };
 
+// A task's port windows, the whole of its port possession record.
+struct arch_port_set
+{
+    struct arch_port_range range[KICKOS_ARCH_PORT_RANGES];
+    uint8_t count;
+    // Bits 2r, 2r + 1: the place of range[r] in the task's window list.
+    uint8_t places;
+};
+
 struct arch_context
 {
     // Saved stack pointer: the base (lowest address) of the thread's current save frame.
@@ -71,13 +80,9 @@ struct arch_context
     // IA32_FS_BASE.
     uintptr_t fs_base;
 
-    // The port windows this thread holds, seated at spawn and dropped at its exit, and the
-    // whole of its port possession record. A switch opens them in the core's I/O permission
-    // bitmap when they differ from the set loaded there.
-    struct arch_port_range ports[KICKOS_ARCH_PORT_RANGES];
-    uint8_t port_count;
-    // Bits 2r, 2r + 1: the place of ports[r] in the thread's spawn list.
-    uint8_t port_places;
+    // Its task's port windows, seated by thread_create. A switch opens them in the core's I/O
+    // permission bitmap when they differ from the set loaded there.
+    struct arch_port_set const* ports;
 
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
     uint32_t trace_tid;

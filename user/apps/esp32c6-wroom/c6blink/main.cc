@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// ESP32-C6 GPIO10 blink: per-thread peripheral isolation on RISC-V PMP. A U-mode access to an HP
+// ESP32-C6 GPIO10 blink: per-task peripheral isolation on RISC-V PMP. A U-mode access to an HP
 // peripheral passes PMP first, then the bus-side APM (TRM 16.1), and only PMP traps: an APM denial
 // reads 0 or drops the write and raises a separate interrupt (TRM 16.5). The task's entry opens
 // GPIO10 through the GPIO class, probes kos_periph_enable as the window's holder, drives and reads
 // back the pad through the 64-byte pin bank its composition grants, is refused as a pad's signal
-// the CPU's dedicated-GPIO outputs and UART1's, which it does not hold, then a child thread holding
-// no window probes the same call and writes GPIO10's matrix out-sel, the escalation surface
-// kos_pinmux_set owns, in the same block but outside the window: PMP kills the child and the task
-// ends.
+// the CPU's dedicated-GPIO outputs and UART1's, which it does not hold, and has a std::thread, passed
+// nothing, drive the pad through the same bank. Then the poker, a task holding no window (poke.cc),
+// probes the same call and writes GPIO10's matrix out-sel, the escalation surface kos_pinmux_set
+// owns, in the same block but outside the window: PMP kills it.
 
+#include "c6blink.h"
+
+#include <kickos/apps/peer_run.h>
 #include <kickos/chip_limits.h>
 #include <kickos/driver/gpio.h>
 #include <kickos/kos.h>
@@ -21,10 +24,14 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include <thread>
+
 // Without enforcement the ungranted write lands and prints an isolation-failure line.
 #if !KICKOS_HAVE_MPU
 #error "c6blink requires enforcement: build the board's base variant, not its flat one"
 #endif
+
+using namespace c6blink;
 
 namespace
 {
@@ -36,7 +43,6 @@ namespace
     constexpr uint32_t IO_MUX_FUN_IE = 1u << 9; // pad input path, for the GPIO_IN readback
     constexpr uint32_t PINMUX_MATRIX_EN = 1u << 23;
     constexpr uint32_t PINMUX_OUT_SEL_S = 24;
-    constexpr uint32_t OUT_SEL_SIMPLE = 128u; // bit n of GPIO_OUT drives the pad (TRM 7.4.1)
     // cpu_gpio_out0 and _out7 (TRM Table 7.11-1, p.258), driven by any U-mode thread through the
     // CPU's dedicated-GPIO CSRs.
     constexpr uint32_t OUT_SEL_CPU_GPIO_FIRST = 28u;
@@ -54,46 +60,22 @@ namespace
 
     constexpr int DRIVER_BLINKS = 10;
     constexpr uint64_t HALF_PERIOD_NS = 250000000ull;
+    constexpr int64_t SETTLE_NS = 1000000;
 
-    inline volatile uint32_t& r32(uintptr_t a)
+    // Static: a thread's stack is its own. Bit 1 is the pad read after the set, bit 0 after the
+    // clear.
+    struct kos_gpio g_led;
+    int g_sibling_pad = -1;
+
+    void sibling_drive()
     {
-        return *reinterpret_cast<volatile uint32_t*>(a);
-    }
-
-    void verdict(char const* what, int rc, int want)
-    {
-        char const* v = "FAIL";
-        if (rc == want)
-        {
-            v = "PASS";
-        }
-        char m[80];
-        ksnprintf(m, sizeof(m), "[c6blink] %s %s rc %d (want %d)\n", v, what, rc, want);
-        kos::print(m);
-    }
-
-    struct PokeArg
-    {
-        uintptr_t win; // never dereferenced as memory by a thread that does not hold it
-        uint32_t place; // where the entry thread holds the window
-    };
-
-    // Holds no window.
-    void poker(void* arg)
-    {
-        PokeArg const* const poke = static_cast<PokeArg const*>(arg);
-        uintptr_t const win = poke->win;
-        // The refusal contract: the call never reaches the chip for a place that holds no device
-        // window in the calling thread.
-        verdict("periph_enable non-holder", kos_periph_enable(poke->place), -KOS_EBADF);
-
-        char m[80];
-        ksnprintf(m, sizeof(m), "[c6blink] poking UNGRANTED out-sel @ 0x%lx (expect MPU FAULT)\n",
-                  static_cast<unsigned long>(win + OUT_SEL_OFFSET));
-        kos::print(m);
-        r32(win + OUT_SEL_OFFSET) = OUT_SEL_SIMPLE;
-
-        kos::print("[c6blink] UNGRANTED ACCESS DID NOT FAULT (PMP not enforcing)\n");
+        kos_gpio_set(&g_led, g_led.mask);
+        kos_sleep_for(kos_ns(SETTLE_NS));
+        int const hi = static_cast<int>(kos_gpio_read(&g_led) >> BLINK_PIN);
+        kos_gpio_clear(&g_led, g_led.mask);
+        kos_sleep_for(kos_ns(SETTLE_NS));
+        int const lo = static_cast<int>(kos_gpio_read(&g_led) >> BLINK_PIN);
+        g_sibling_pad = (hi << 1) | lo;
     }
 }
 
@@ -107,10 +89,9 @@ int main(int, char**)
         exit(1);
     }
 
-    struct kos_gpio led;
     struct kos_gpio_mode mode = {};
     mode.direction = KOS_GPIO_OUTPUT;
-    int const opened = kos_gpio_open(&led, "/dev/gpio0", &mode);
+    int const opened = kos_gpio_open(&g_led, "/dev/gpio0", &mode);
     if (opened != 0)
     {
         char m[64];
@@ -128,12 +109,12 @@ int main(int, char**)
     bool ok = true;
     for (int i = 0; i < DRIVER_BLINKS; i++)
     {
-        kos_gpio_set(&led, led.mask);
+        kos_gpio_set(&g_led, g_led.mask);
         kos_sleep_for(kos_ns(HALF_PERIOD_NS));
-        int const hi = static_cast<int>(kos_gpio_read(&led) >> BLINK_PIN);
-        kos_gpio_clear(&led, led.mask);
+        int const hi = static_cast<int>(kos_gpio_read(&g_led) >> BLINK_PIN);
+        kos_gpio_clear(&g_led, g_led.mask);
         kos_sleep_for(kos_ns(HALF_PERIOD_NS));
-        int const lo = static_cast<int>(kos_gpio_read(&led) >> BLINK_PIN);
+        int const lo = static_cast<int>(kos_gpio_read(&g_led) >> BLINK_PIN);
 
         char s[64];
         ksnprintf(s, sizeof(s), "[c6blink] blink %d pad=1/%d pad=0/%d\n", i + 1, hi, lo);
@@ -178,17 +159,33 @@ int main(int, char**)
     verdict("pinmux no out-sel", kos_pinmux_set(KICKOS_PIN_GPIO10, IO_MUX_MCU_SEL_GPIO | IO_MUX_FUN_DRV_2),
             -KOS_EINVAL);
 
-    static PokeArg poke;
-    poke.win = win;
-    poke.place = kos_window_index(window);
-    auto const child = kos::thread::create(poker, &poke, "c6poke", 10);
-    if (not child.valid())
+    std::thread sibling(sibling_drive);
+    sibling.join();
+    verdict("std::thread drives the pad", g_sibling_pad, 2);
+
+    char out_sel[24];
+    ksnprintf(out_sel, sizeof(out_sel), "%lx", static_cast<unsigned long>(win + OUT_SEL_OFFSET));
+    char place[12];
+    ksnprintf(place, sizeof(place), "%x", static_cast<unsigned>(kos_window_index(window)));
+    char const* const argv[] = {"c6poke", out_sel, place, nullptr};
+    kos_task_params params = {};
+    params.argv = argv;
+    kos_task_t poker = KOS_TASK_NONE;
+    int const created = kickos::apps::create_peer("c6blink_poke", params, &poker);
+    if (created != 0)
     {
         char m[48];
-        ksnprintf(m, sizeof(m), "[c6blink] ERROR: poker spawn rc %d\n", child.error());
+        ksnprintf(m, sizeof(m), "[c6blink] ERROR: poker create rc %d\n", created);
         kos::print(m);
         exit(1);
     }
-    (void)child.join();
-    exit(1);
+    int status = 0;
+    while (kickos::apps::wait_dead(poker, &status, std::chrono::seconds{1}) == -KOS_ETIMEDOUT)
+    {
+    }
+    if (status != KOS_EXIT_FAULT)
+    {
+        exit(1);
+    }
+    return 0;
 }

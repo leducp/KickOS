@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// KOS_SYS_DMA_GET: the caller reaches the DMA memory of a device whose window it holds.
+// KOS_SYS_DMA_GET: the caller's task reaches the DMA memory of a device whose window it holds.
 
 #include <kickos/dma.h>
 
@@ -56,6 +56,24 @@ namespace kickos
             return row;
         }
 
+        // Marks row `row`'s block as being cleared by the caller, or answers -KOS_EAGAIN where a
+        // sibling clears it. Caller holds IrqLock.
+        int dma_clear_begin(int row)
+        {
+            ThreadPool& threads = kernel().threads;
+            uint32_t& mark = dma_block(row).clearing;
+            if (mark != 0)
+            {
+                Thread const* const by = threads.resolve(mark - 1u);
+                if (by != nullptr and not by->dying)
+                {
+                    return -KOS_EAGAIN;
+                }
+            }
+            mark = threads.handle_for(threads.index_of(sched::current())) + 1u;
+            return 0;
+        }
+
         // Caller holds IrqLock.
         int dma_answer(int row, uintptr_t at, uint64_t device, uintptr_t out)
         {
@@ -88,20 +106,19 @@ namespace kickos
 #endif
         }
 
-        // Where the caller's space already maps run `slot`, or 0.
-        uintptr_t dma_mapped_at(VirtualRanges const* ranges, int slot)
+        // The caller's space's range over run `slot`, whole or part way, or null.
+        VirtualRange const* dma_range_of(VirtualRanges const* ranges, int slot)
         {
             for (size_t i = 0; ranges != nullptr and i < VirtualRanges::capacity(); i++)
             {
                 VirtualRange const* const e = ranges->at(i);
                 if (e != nullptr and (e->flags & VR_FRAMECAP) != 0
-                    and e->run == static_cast<uint32_t>(slot) + 1u
-                    and e->state == VirtualState::Granted)
+                    and e->run == static_cast<uint32_t>(slot) + 1u)
                 {
-                    return e->base;
+                    return e;
                 }
             }
-            return 0;
+            return nullptr;
         }
 
         // The admission: DMA_MORE with the row in *row where the block is to be cleared and mapped,
@@ -116,22 +133,34 @@ namespace kickos
             }
             int const run = dma_block(*row).run;
             int const slot = frame_run_slot_of(run);
-            uintptr_t const at = dma_mapped_at(domain_ranges(thread_domain(sched::current())), slot);
-            if (at != 0)
+            VirtualRange const* const e
+                = dma_range_of(domain_ranges(thread_domain(sched::current())), slot);
+            if (e != nullptr)
             {
-                return dma_answer(*row, at, kernel().frame_runs.resolve(run)->base, out);
+                // A sibling maps it, or died part way and has not unmapped it yet.
+                if (e->state != VirtualState::Granted)
+                {
+                    return -KOS_EAGAIN;
+                }
+                return dma_answer(*row, e->base, kernel().frame_runs.resolve(run)->base, out);
+            }
+            int const crc = dma_clear_begin(*row);
+            if (crc != 0)
+            {
+                return crc;
             }
             // The boot's own reference is the only one of a block no space maps.
             if (kernel().frame_runs.refs()[slot] != 1)
             {
+                dma_block(*row).clearing = 0;
                 return -KOS_EBUSY;
             }
             return DMA_MORE;
         }
 
         // Every page cleared, then its lines written back and dropped, in that order: the zeroes go
-        // in through the kernel's cacheable view. No lock: the window has one holder, this thread,
-        // so no other call takes the block meanwhile.
+        // in through the kernel's cacheable view. No lock: the window has one holder, this task, and
+        // the mark keeps its other threads out.
         __attribute__((noinline)) void dma_clear(FrameRun const* run)
         {
             size_t const g = arch_aspace_granule();
@@ -191,9 +220,16 @@ namespace kickos
             return presync_map_unwind_pass(lock);
         }
 
-        __attribute__((noinline)) int dma_deliver(int row, uintptr_t at, uint64_t device, uintptr_t out)
+        // The call's answer where `rc` is 0, else `rc`, the block no longer marked.
+        __attribute__((noinline)) int dma_end(int rc, int row, uintptr_t at, uint64_t device,
+                                              uintptr_t out)
         {
             IrqLock lock;
+            dma_block(row).clearing = 0;
+            if (rc != 0)
+            {
+                return rc;
+            }
             return dma_answer(row, at, device, out);
         }
     }
@@ -224,11 +260,7 @@ namespace kickos
         {
             presync_yield();
         }
-        if (rc != 0)
-        {
-            return rc;
-        }
-        return dma_deliver(row, va, f->base, out);
+        return dma_end(rc, row, va, f->base, out);
     }
 #else
     namespace
@@ -253,23 +285,38 @@ namespace kickos
                 return row;
             }
             fresh = dma_block(row).last != dma_task_key(sched::current()->task);
+            if (fresh)
+            {
+                int const crc = dma_clear_begin(row);
+                if (crc != 0)
+                {
+                    return crc;
+                }
+            }
         }
         uintptr_t const at = dma_block(row).at;
         size_t const bytes = kickos_dma_table.rows[row].bytes;
         if (fresh)
         {
-            // Interrupts open. The window has one holder, this thread, so no other call takes the
-            // block meanwhile, and one that dies here leaves it to be cleared again.
+            // Interrupts open. The window has one holder, this task, and the mark keeps its other
+            // threads out; a caller that dies here leaves the block to be cleared again.
             ram_block_clear(reinterpret_cast<void*>(at), bytes);
         }
         IrqLock lock;
         Thread* const c = sched::current();
+        if (fresh)
+        {
+            dma_block(row).clearing = 0;
+        }
+        MpuSet& set = c->task->set;
         // Written cacheably by the clear alone, which wrote its lines back and dropped them.
-        if (not c->mpu.add_enforced_retyping(at, bytes, ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_NOCACHE))
+        if (not set.add_enforced_retyping(at, bytes, ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_NOCACHE))
         {
             return -KOS_ENOMEM;
         }
-        c->mpu.apply_now();
+#if KICKOS_REGION_UNIT
+        set.apply_now(&c->stack_slot);
+#endif
         dma_block(row).last = dma_task_key(c->task);
         return dma_answer(row, at, at, out);
     }

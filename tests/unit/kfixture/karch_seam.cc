@@ -73,7 +73,8 @@ extern "C"
         return 0;
     }
 
-    void arch_mpu_apply(struct arch_mpu_region const*, size_t, struct arch_mpu_encoded const*)
+    void arch_mpu_apply(struct arch_mpu_region const*, size_t, struct arch_mpu_encoded const*,
+                        struct arch_mpu_slot const*)
     {
         kickos::testfix::g_now_ns += kickos::testfix::g_seat_cost_ns;
     }
@@ -84,6 +85,12 @@ extern "C"
     {
         out->seated = (static_cast<uint32_t>(1) << n) - 1u;
         return out->seated;
+    }
+
+    void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out)
+    {
+        out->base = base;
+        out->size = size;
     }
 #endif
 
@@ -304,7 +311,7 @@ extern "C" int arch_periph_disable(uintptr_t base)
     }
     g_periph_disables++;
     kickos::Thread const* const c = kickos::kernel().current(kickos_kernel_core());
-    for (arch_mpu_region const& r : c->mpu)
+    for (arch_mpu_region const& r : kickos::thread_regions(c))
     {
         if ((r.attr & ARCH_MPU_DEV) != 0 and r.base == base)
         {
@@ -425,6 +432,15 @@ namespace kickos
             return;
         }
         testfix::g_domain_refs[i]++;
+    }
+
+    void domain_regions_seat(Domain const* d, size_t, MpuSet* set)
+    {
+        set->clear();
+        if (d != nullptr and d->region_count != 0)
+        {
+            (void)set->add(d->regions[0].base, d->regions[0].size, d->regions[0].attr);
+        }
     }
 
     void domain_release(Domain* d)

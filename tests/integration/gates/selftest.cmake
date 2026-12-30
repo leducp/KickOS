@@ -107,6 +107,17 @@ foreach(_selftest_knob KICKOS_HAVE_ASPACE KICKOS_HAVE_MPU KICKOS_MEMORY_ENFORCED
   endif()
   list(APPEND _selftest_guards --config "${_selftest_knob}=${_selftest_on}")
 endforeach()
+if(KICKOS_ARCH STREQUAL "sim")
+  list(APPEND _selftest_guards --config KICKOS_ARCH_SIM=1)
+else()
+  list(APPEND _selftest_guards --config KICKOS_ARCH_SIM=0)
+endif()
+# The chips the suite names a spare device of (user/apps/common/selftest/CMakeLists.txt).
+if(KICKOS_CHIP MATCHES "^(virt_arm64|virt_rv64|q35)$")
+  list(APPEND _selftest_guards --config KICKOS_SELFTEST_SPARE_DEV=1)
+else()
+  list(APPEND _selftest_guards --undefined KICKOS_SELFTEST_SPARE_DEV)
+endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 # <peers> <workers> <peer_workers> <out>: the arms short of this posture in an image declaring
 # <peers>, whose main seats <workers> beside its entry and each peer <peer_workers>. main's table
@@ -267,11 +278,6 @@ if(KICKOS_HAVE_ASPACE AND KICKOS_FAULT_ISOLATION)
   # kernel_state_unreachable's readers and the stack arms' threads reading the guard below
   # their own stacks.
   list(APPEND KICKOS_EXPECT_FAULTS kvic pstk)
-  # window_addr's sibling, reading the window its holder took with it at exit.
-  if(KICKOS_CHIP STREQUAL "virt_arm64" OR KICKOS_CHIP STREQUAL "virt_rv64"
-     OR KICKOS_CHIP STREQUAL "q35")
-    list(APPEND KICKOS_EXPECT_FAULTS was)
-  endif()
   # port_window's COM2 holder reaching the CMOS data port, and its index writer, and
   # vector_fault_contained's two victims, an unmasked x87 and an unmasked SIMD divide by zero.
   if(KICKOS_ARCH STREQUAL "x86_64")
@@ -283,7 +289,8 @@ if(KICKOS_HAVE_ASPACE AND KICKOS_FAULT_ISOLATION)
   endif()
 endif()
 # peer0, writing through window_memory_ro's read-only window and, killed, a reservation of
-# main's in task_exit_cancelled_fault, and task_exit_member_fault's sibling, writing one too.
+# main's in task_exit_cancelled_fault, and, reading window_addr's device through none, another
+# task's address, and task_exit_member_fault's sibling, writing one too.
 if(KICKOS_MEMORY_ENFORCED AND KICKOS_FAULT_ISOLATION)
   list(APPEND KICKOS_EXPECT_FAULTS peer0 txf)
 endif()

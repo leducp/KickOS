@@ -22,45 +22,49 @@ namespace kickos
         // The page masks are field encoding, not rounding: a region the 16-byte pages cannot
         // represent EXACTLY gets REPAGE 0 (V clear), never a window widened by up to 15 bytes
         // on each side.
+        inline void rx_mpu_encode_slot(uintptr_t base, size_t size, uint32_t attr,
+                                       struct arch_mpu_slot* out)
+        {
+            out->rspage = 0;
+            out->repage = 0;
+            if (not arch_mpu_region_encodable(base, size))
+            {
+                return;
+            }
+            uintptr_t const end = base + size - 1; // inclusive last byte
+            uint32_t uac = 0;
+            if (attr & ARCH_MPU_R)
+            {
+                uac |= MPU_UAC_R;
+            }
+            if (attr & ARCH_MPU_W)
+            {
+                uac |= MPU_UAC_W;
+            }
+            if (attr & ARCH_MPU_X)
+            {
+                uac |= MPU_UAC_X;
+            }
+            out->rspage = static_cast<uint32_t>(base) & MPU_PAGE_MASK;
+            out->repage = (static_cast<uint32_t>(end) & MPU_PAGE_MASK) | uac | MPU_REPAGE_V;
+        }
+
         inline uint32_t rx_mpu_encode(struct arch_mpu_region const* regions, size_t n,
                                       struct arch_mpu_encoded* out)
         {
-            if (n > ARCH_MPU_ENCODED_SLOTS)
-            {
-                n = ARCH_MPU_ENCODED_SLOTS;
-            }
             uint32_t seated = 0;
-            size_t i = 0;
-            for (; i < n; i++)
+            for (size_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
             {
-                out->rspage[i] = 0;
-                out->repage[i] = 0;
-                if (arch_mpu_region_encodable(regions[i].base, regions[i].size))
+                out->slot[i] = {};
+                if (i < n)
                 {
-                    uintptr_t const base = regions[i].base;
-                    uintptr_t const end = base + regions[i].size - 1; // inclusive last byte
-                    uint32_t uac = 0;
-                    if (regions[i].attr & ARCH_MPU_R)
-                    {
-                        uac |= MPU_UAC_R;
-                    }
-                    if (regions[i].attr & ARCH_MPU_W)
-                    {
-                        uac |= MPU_UAC_W;
-                    }
-                    if (regions[i].attr & ARCH_MPU_X)
-                    {
-                        uac |= MPU_UAC_X;
-                    }
-                    out->rspage[i] = static_cast<uint32_t>(base) & MPU_PAGE_MASK;
-                    out->repage[i] = (static_cast<uint32_t>(end) & MPU_PAGE_MASK) | uac | MPU_REPAGE_V;
+                    rx_mpu_encode_slot(regions[i].base, regions[i].size, regions[i].attr,
+                                       &out->slot[i]);
+                }
+                if (arch_mpu_slot_seated(&out->slot[i]))
+                {
                     seated |= static_cast<uint32_t>(1) << i;
                 }
-            }
-            for (; i < ARCH_MPU_ENCODED_SLOTS; i++)
-            {
-                out->rspage[i] = 0;
-                out->repage[i] = 0;
             }
             return seated;
         }

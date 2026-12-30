@@ -392,8 +392,8 @@ namespace kickos
                     attach_caps(c, KICKOS_SEAM_CAP_WIDTH);
                     testfix::seat_authority(c, authority);
                     k.current(kickos_kernel_core()) = c;
-                    ASSERT_TRUE(c->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
-                                           ARCH_MPU_R | ARCH_MPU_W));
+                    ASSERT_TRUE(c->task->set.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+                                                 ARCH_MPU_R | ARCH_MPU_W));
                 }
 
                 // The create of `instance` with argv g_block.argv, its name alone where that is empty.
@@ -512,8 +512,8 @@ namespace kickos
                         return nullptr;
                     }
                     testfix::seat_authority(e, AUTH_TASKS | AUTH_IRQ);
-                    EXPECT_TRUE(e->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
-                                           ARCH_MPU_R | ARCH_MPU_W));
+                    EXPECT_TRUE(e->task->set.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+                                                 ARCH_MPU_R | ARCH_MPU_W));
                     kernel().current(kickos_kernel_core()) = e;
                     return e;
                 }
@@ -544,8 +544,8 @@ namespace kickos
                     join_task(o, task(slot));
                     attach_caps(o, KICKOS_SEAM_CAP_WIDTH);
                     testfix::seat_authority(o, authority);
-                    EXPECT_TRUE(o->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
-                                           ARCH_MPU_R | ARCH_MPU_W));
+                    EXPECT_TRUE(o->task->set.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+                                                 ARCH_MPU_R | ARCH_MPU_W));
                     return o;
                 }
 
@@ -554,8 +554,6 @@ namespace kickos
                 {
                     Thread* const o = seat_pool(slot, PRIO_CREATOR);
                     join_task(o, sched::current()->task);
-                    EXPECT_TRUE(o->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
-                                           ARCH_MPU_R | ARCH_MPU_W));
                     return o;
                 }
 
@@ -736,10 +734,10 @@ namespace kickos
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             arch_mpu_region const window = {STUB_DEVICE_BASE, STUB_DEVICE_SIZE, ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV};
-            ASSERT_TRUE(entry_of(h)->mpu.add(window.base, window.size, window.attr));
+            ASSERT_TRUE(entry_of(h)->task->set.add(window.base, window.size, window.attr));
             EXPECT_EQ(mux(ROUTED | (2u << SELECT)), -KOS_EACCES) << "the function of a device another task holds";
             end(h);
-            ASSERT_TRUE(c->mpu.add(window.base, window.size, window.attr));
+            ASSERT_TRUE(c->task->set.add(window.base, window.size, window.attr));
             EXPECT_EQ(mux(ROUTED | (2u << SELECT)), 0) << "the same function once its task holds the device";
             EXPECT_EQ(g_pinmux_sets, 1u);
             EXPECT_EQ(mux(MATRIX | (3u << SIGNAL)), 0) << "and its signal";
@@ -1301,8 +1299,8 @@ namespace kickos
             join_task(w, task(1));
             attach_caps(w, KICKOS_SEAM_CAP_WIDTH);
             testfix::seat_authority(w, AUTH_TASKS);
-            ASSERT_TRUE(w->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
-                                   ARCH_MPU_R | ARCH_MPU_W));
+            ASSERT_TRUE(w->task->set.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+                                         ARCH_MPU_R | ARCH_MPU_W));
             kernel().current(kickos_kernel_core()) = w;
             uint32_t base = KCAP_INVALID;
             uint32_t const note = note_for(w, 0u, false, &base);

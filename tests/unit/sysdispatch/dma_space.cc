@@ -76,7 +76,8 @@ namespace kickos
                     memset(bytes(), DIRTY, PAGES * G);
                     g_synced = 0;
                     g_zero_when_synced = true;
-                    ASSERT_TRUE(main_->mpu.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE, DEVICE, PLACE, 0));
+                    ASSERT_TRUE(task_->set.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE, DEVICE,
+                                                      PLACE, 0));
                 }
 
                 static unsigned char* bytes()
@@ -103,7 +104,8 @@ namespace kickos
                     *h = new_task(main_, 0, 0, 0);
                     Thread* const t = entry_of(*h);
                     if (t == nullptr
-                        or not t->mpu.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE, DEVICE, PLACE, 0))
+                        or not t->task->set.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE, DEVICE,
+                                                       PLACE, 0))
                     {
                         return nullptr;
                     }
@@ -181,21 +183,20 @@ namespace kickos
                 EXPECT_EQ(dma_row_of(STUB_DEVICE_BASE + STUB_DEVICE_SIZE, STUB_DEVICE_SIZE), -1);
             }
 
-            // main_ holds the window, so a spawn its authority admits is refused as a second holder.
+            // main_ holds the window, so a create its authority admits is refused as a second holder.
             TEST_F(DmaSpace, only_its_own_authority_bit_gives_a_window_over_a_bus_master)
             {
-                uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
                 *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) =
                     {STUB_DEVICE_BASE, STUB_DEVICE_SIZE, KOS_WINDOW_DEVICE, 0};
-                params(p)->windows =
-                    reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
-                params(p)->window_count = 1;
-                kos_thread_t t = KOS_THREAD_NONE;
+                p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
+                p->window_count = 1;
+                kos_task_t t = KOS_TASK_NONE;
                 g_device_masters_bus = true;
                 testfix::seat_authority(main_, KOS_AUTH_ALL & ~KOS_AUTH_BUS_MASTER);
-                EXPECT_EQ(spawn(main_, p, MAIN_OUT, &t), -KOS_EPERM);
-                testfix::seat_authority(main_, KOS_AUTH_MEMORY | KOS_AUTH_BUS_MASTER);
-                EXPECT_EQ(spawn(main_, p, MAIN_OUT, &t), -KOS_EBUSY);
+                EXPECT_EQ(create_staged(main_, MAIN_PARAMS, MAIN_OUT, &t), -KOS_EPERM);
+                testfix::seat_authority(main_, KOS_AUTH_TASKS | KOS_AUTH_MEMORY | KOS_AUTH_BUS_MASTER);
+                EXPECT_EQ(create_staged(main_, MAIN_PARAMS, MAIN_OUT, &t), -KOS_EBUSY);
                 g_device_masters_bus = false;
             }
 
@@ -248,7 +249,7 @@ namespace kickos
 
             TEST_F(DmaSpace, a_dead_holder_s_block_stays_the_device_s_and_the_next_task_gets_it_clear)
             {
-                main_->mpu.drop_devices();
+                task_->set.clear();
                 kos_task_t h = KOS_TASK_NONE;
                 Thread* const first = holder(&h);
                 ASSERT_NE(first, nullptr);
@@ -274,7 +275,7 @@ namespace kickos
             TEST_F(DmaSpace, a_block_a_task_still_maps_goes_to_no_other)
             {
                 ASSERT_EQ(get(main_, uva(MAIN_OUT)), 0);
-                main_->mpu.drop_devices();
+                task_->set.clear();
                 kos_task_t h = KOS_TASK_NONE;
                 Thread* const other = holder(&h);
                 ASSERT_NE(other, nullptr);
@@ -287,7 +288,7 @@ namespace kickos
 
             TEST_F(DmaSpace, a_caller_slain_while_it_clears_leaves_nothing_and_the_next_clears_again)
             {
-                main_->mpu.drop_devices();
+                task_->set.clear();
                 kos_task_t h = KOS_TASK_NONE;
                 Thread* const first = holder(&h);
                 ASSERT_NE(first, nullptr);
@@ -303,9 +304,65 @@ namespace kickos
                 EXPECT_TRUE(all(0));
             }
 
+            Thread* g_mate = nullptr;
+            uintptr_t g_mate_out = 0;
+            int32_t g_mate_rc = 0;
+            uint32_t g_mate_calls = 0;
+
+            // At each window of the call under way, `g_mate` asks for the same block.
+            void mate_hook(uint32_t)
+            {
+                Thread* const c = running();
+                if (c == g_mate)
+                {
+                    return;
+                }
+                uint64_t const rc = call_as(g_mate, KOS_SYS_DMA_GET, PLACE, 1, g_mate_out);
+                running() = c;
+                if (g_mate_calls == 0 or g_mate_rc == -KOS_EAGAIN)
+                {
+                    g_mate_rc = err(rc);
+                }
+                g_mate_calls++;
+            }
+
+            TEST_F(DmaSpace, a_sibling_that_asks_while_the_block_is_cleared_and_mapped_is_eagain)
+            {
+                g_mate = member(8, MAIN_PRIO, task_);
+                g_mate_out = uva(EDIT_OUT);
+                g_mate_calls = 0;
+                on_window(mate_hook);
+                ASSERT_EQ(get(main_, uva(MAIN_OUT)), 0);
+                on_window(nullptr);
+                EXPECT_GT(g_mate_calls, PAGES) << "fixture: not asked in every window";
+                EXPECT_EQ(g_mate_rc, -KOS_EAGAIN) << "a sibling took the block half cleared";
+                EXPECT_TRUE(all(0));
+                memset(bytes(), DIRTY, PAGES * G);
+                ASSERT_EQ(get(g_mate, g_mate_out), 0) << "the mark outlived the call";
+                EXPECT_EQ(answer(g_mate_out).at, answer(uva(MAIN_OUT)).at);
+                EXPECT_TRUE(all(DIRTY)) << "the block cleared under the thread that uses it";
+            }
+
+            TEST_F(DmaSpace, a_dead_threads_mark_keeps_no_sibling_out)
+            {
+                task_->set.clear();
+                kos_task_t h = KOS_TASK_NONE;
+                Thread* const first = holder(&h);
+                ASSERT_NE(first, nullptr);
+                Thread* const mate = member(8, MAIN_PRIO, first->task);
+                first->task_role = TASK_ROLE_MEMBER;
+                uintptr_t const out = page_of(first);
+                slay_at(first, out, 3);
+                EXPECT_FALSE(all(0)) << "fixture: slain past the clear";
+                EXPECT_EQ(get(mate, out), -KOS_EAGAIN) << "slain, but not dead yet";
+                die(first);
+                ASSERT_EQ(get(mate, out), 0);
+                EXPECT_TRUE(all(0)) << "the half cleared block was handed over";
+            }
+
             TEST_F(DmaSpace, a_caller_slain_between_two_passes_unmaps_what_it_mapped)
             {
-                main_->mpu.drop_devices();
+                task_->set.clear();
                 kos_task_t h = KOS_TASK_NONE;
                 Thread* const t = holder(&h);
                 ASSERT_NE(t, nullptr);
@@ -324,6 +381,25 @@ namespace kickos
                 EXPECT_EQ(domain_ranges(thread_domain(mate))->at_base(at), nullptr);
             }
 
+            TEST_F(DmaSpace, a_sibling_that_asks_while_a_dying_caller_unmaps_is_eagain)
+            {
+                task_->set.clear();
+                kos_task_t h = KOS_TASK_NONE;
+                Thread* const t = holder(&h);
+                ASSERT_NE(t, nullptr);
+                g_mate = member(8, MAIN_PRIO, t->task);
+                t->task_role = TASK_ROLE_MEMBER;
+                g_mate_out = page_of(t);
+                slay_at(t, g_mate_out, PAGES + 1u);
+                ASSERT_EQ(run_refs(run_), 2u) << "fixture: not between two passes";
+                t->dying = true;
+                EXPECT_EQ(get(g_mate, g_mate_out), -KOS_EAGAIN);
+                t->dying = false;
+                die(t);
+                EXPECT_EQ(get(g_mate, g_mate_out), 0);
+                EXPECT_TRUE(all(0));
+            }
+
             TEST_F(DmaSpace, the_refusals_answer_in_the_order_the_header_gives)
             {
                 uintptr_t const out = uva(MAIN_OUT);
@@ -333,7 +409,7 @@ namespace kickos
                 EXPECT_EQ(get(main_, STUB_DEVICE_BASE, 0, 0), -KOS_EFAULT);
                 EXPECT_EQ(get(main_, out, 0, 0), -KOS_EBADF) << "an empty place";
                 EXPECT_EQ(get(main_, out, 0, STUB_DEVICE_BASE), -KOS_EBADF) << "a place is an index";
-                ASSERT_TRUE(main_->mpu.add_window(STUB_WIDE_DEVICE_BASE, G, DEVICE, 1, 0));
+                ASSERT_TRUE(task_->set.add_window(STUB_WIDE_DEVICE_BASE, G, DEVICE, 1, 0));
                 EXPECT_EQ(get(main_, out, 0, 1), -KOS_ENOENT) << "a window the composition gave no block";
                 EXPECT_EQ(get(main_, out, 0), -KOS_EINVAL);
                 EXPECT_EQ(get(main_, out, whole + 1u), -KOS_EINVAL);
@@ -379,7 +455,7 @@ namespace kickos
             // The frames are the device's, so only the tables the map builds are the task's.
             TEST_F(DmaTables, a_block_costs_its_task_page_tables_alone_and_past_its_pages_is_eagain)
             {
-                main_->mpu.drop_devices();
+                task_->set.clear();
                 kos_task_t h = KOS_TASK_NONE;
                 Thread* const t = holder(&h);
                 ASSERT_NE(t, nullptr);

@@ -14,8 +14,8 @@
 // them gives the task its status, and an ended task takes no member. A cancel of any other member
 // ends that member alone; a caller that wants the group calls task_cancel_group itself.
 //
-// A task owns a DEV window's LIFETIME and never its ACCESS: the window is a region of the asking
-// THREAD, and the group cancel is what returns it.
+// A task owns its device and memory windows, the blocks it granted itself and its DMA memory: each
+// of its threads reaches them. The last thread that leaves closes the windows.
 
 #ifndef KICKOS_TASK_H
 #define KICKOS_TASK_H
@@ -29,6 +29,7 @@
 #include <kickos/held.h>
 #include <kickos/cap.h>     // CapTable
 #include <kickos/list.h>
+#include <kickos/mpuset.h>
 #include <kickos/pools.h>    // ThreadLink
 #include <kickos/slotpool.h> // the handle codec
 
@@ -139,7 +140,16 @@ namespace kickos
         // CapAuthority (AUTH_*) bits of every thread of the task: seated before the first runs, then
         // only narrowed. cap_check_authority reads it with no lock, against a sibling's narrow.
         Atomic<uint32_t, Order::RELAXED> authority = 0;
+        // What each of its threads reaches beside its own stack.
+        MpuSet set;
+#if KICKOS_ARCH_HAS_PORTS
+        // Its port windows, which a switch opens for each of its threads.
+        struct arch_port_set ports = {};
+#endif
     };
+
+    // The set of a thread that has left its task.
+    extern MpuSet const task_no_regions;
 
 #if KICKOS_HAVE_ASPACE
     // `n` more (`more`) or fewer table frames reserved for `t`'s PAGES, where `t` is still the
@@ -402,16 +412,11 @@ namespace kickos
     // stays inside that grant. False when either side holds no task.
     bool task_same_group(Thread const* a, Thread const* b);
 
-    // The calling thread leaves the thread its create built, never runnable, to die without
-    // running its entry: added, slain, and a member no death ends its task for. Where a
-    // translating backend lets an interrupt in. Caller holds IrqLock.
-    void task_abandon_building(Held held);
-
     // The thread a create built and has not started, by its handle: null once it was started or
     // its slot freed. Caller holds IrqLock.
     Thread* task_built(int handle);
 
-    // Whether `t` has ended and every member is dying: no thread can reach its space again.
+    // Whether every member of `t` is dying: no thread can reach what it holds again.
     // Null-safe: false. Caller holds IrqLock.
     bool task_sheds(Task const* t);
 

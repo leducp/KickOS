@@ -8,54 +8,48 @@
 // hardware there would run the outgoing thread under the INCOMING thread's regions. It only
 // stashes the set; kickos_arch_mpu_commit programs it after the swap.
 
-#include <kickos/arch/arch.h>
+#include "mpu_stash.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
 #if KICKOS_HAVE_MPU
 
-// A POINTER into the incoming thread's TCB, not a copy: a re-encode between the stash and the
-// commit must reach the commit. Thread slots are a static pool, so a pointer left from an
-// earlier switch still addresses valid storage; of two switch_book calls under one lock the
+// POINTERS into the incoming thread's record and its task's, not copies: a re-encode between the
+// stash and the commit must reach the commit. Both slots are of static pools, so a pointer left from
+// an earlier switch still addresses valid storage; of two switch_book calls under one lock the
 // second names the thread the switch lands on.
-//
-// Global for the commits of rv32imac and RX, which read it in place: a call would cost rv32imac's
-// msip switch path a frame its red zone does not reserve.
 extern "C"
 {
-    struct arch_mpu_encoded const* g_pend_image = nullptr;
-}
-
-extern "C" [[gnu::hot]] struct arch_mpu_encoded const* kickos_arm_mpu_pending(void)
-{
-    return g_pend_image;
+    struct arch_mpu_stash g_mpu_stash = {nullptr, nullptr};
 }
 
 // A chip replaces only the commit, never this, so this definition is not overridable.
 [[gnu::hot]]
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image)
+                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
     (void)regions;
     (void)n;
-    g_pend_image = image;
+    g_mpu_stash.image = image;
+    g_mpu_stash.stack = stack;
 }
 
 // THE STASH IS RESTORED: a switch may already be pended behind the caller and the stash is one
 // cell, so leaving this set in it would program the CALLER's regions onto the incoming thread.
 // Self-bracketed: an interrupt between the two writes could stash for a switch, and the restore
 // would drop that image.
+static_assert(KICKOS_KERNEL_CORES == 1,
+              "a grant must also reach the units of the cores running the task's other threads "
+              "before its call returns");
 void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image)
+                        struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
-    (void)regions;
-    (void)n;
     arch_irq_state_t const irq = arch_irq_save();
-    struct arch_mpu_encoded const* const pend = g_pend_image;
-    g_pend_image = image;
+    struct arch_mpu_stash const pend = g_mpu_stash;
+    arch_mpu_apply(regions, n, image, stack);
     kickos_arch_mpu_commit();
-    g_pend_image = pend;
+    g_mpu_stash = pend;
     arch_irq_restore(irq);
 }
 
@@ -64,19 +58,21 @@ void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
 // The two apply symbols must still resolve.
 [[gnu::hot]]
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image)
+                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
     (void)regions;
     (void)n;
     (void)image;
+    (void)stack;
 }
 
 void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image)
+                        struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
     (void)regions;
     (void)n;
     (void)image;
+    (void)stack;
 }
 
 #endif

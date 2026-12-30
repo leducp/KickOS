@@ -67,13 +67,11 @@ namespace kickos
                     return arch_aspace_frame_at(domain_space(thread_domain(t)), va);
                 }
 
-                // A thread spawned into main's own task, holding one memory window over
-                // [base, base + bytes) when `bytes` is not 0.
-                Thread* spawn_sibling(uintptr_t base = 0, size_t bytes = 0, uint8_t flags = 0)
+                // A thread spawned into main's own task.
+                Thread* spawn_sibling()
                 {
                     kos_thread_t h = KOS_THREAD_NONE;
-                    if (spawn(main_, spawn_params(MAIN_PARAMS, base, bytes, flags), MAIN_OUT, &h)
-                        != 0)
+                    if (spawn(main_, spawn_params(MAIN_PARAMS), MAIN_OUT, &h) != 0)
                     {
                         return nullptr;
                     }
@@ -92,22 +90,20 @@ namespace kickos
                     return entry_of(t);
                 }
 
-                // Another thread of `tk`, with no window of its own.
+                // Another thread of `tk`.
                 Thread* joined(Task* tk)
                 {
                     return member(KICKOS_SEAM_THREAD_SLOTS - 1, MAIN_PRIO, tk);
                 }
 
-                // Where `t` reaches its first window.
+                // Where `t`'s task reaches its first window.
                 static uintptr_t window_of(Thread const* t)
                 {
                     VirtualRanges const* const r = ranges_of(t);
-                    uint16_t const holder =
-                        static_cast<uint16_t>(kernel().threads.index_of(t) + 1);
                     for (size_t i = 0; r != nullptr and i < VirtualRanges::capacity(); i++)
                     {
                         VirtualRange const* const e = r->at(i);
-                        if (e != nullptr and (e->flags & VR_WINDOW) != 0 and e->holder == holder)
+                        if (e != nullptr and (e->flags & VR_WINDOW) != 0)
                         {
                             return e->base;
                         }
@@ -423,7 +419,7 @@ namespace kickos
                 EXPECT_EQ(ref(child, window_of(child) + AT, &w), -KOS_EINVAL)
                     << "an uncached window";
 
-                // A device window as the spawn's map records one, over a frame of the pool.
+                // A device window as a create's map records one, over a frame of the pool.
                 RunCaps const run = mint(1);
                 ASSERT_NE(run.obj, FRAME_RUN_NONE);
                 uint16_t const holder = static_cast<uint16_t>(kernel().threads.index_of(main_) + 1);
@@ -775,7 +771,8 @@ namespace kickos
                 expect_the_wait_ended(sibling, dying);
             }
 
-            TEST_F(WordRefSpace, a_waiter_through_a_dying_holder_s_window_ends_with_it)
+            // The window is the task's: it outlives the thread, and so does the word's reach.
+            TEST_F(WordRefSpace, a_dying_holder_hands_a_word_in_its_tasks_window_to_a_sibling)
             {
                 uintptr_t const blk = reserve(main_, G, 0);
                 ASSERT_NE(blk, 0u);
@@ -787,9 +784,13 @@ namespace kickos
                 ASSERT_NE(member, nullptr);
                 uintptr_t const win = window_of(dying);
                 ASSERT_NE(win, 0u);
+                uint32_t* const word = host<uint32_t>(blk + AT);
+                *word = dying->lock_id | KOS_WORD_WAITERS;
                 (void)park_on_word(dying, member, win + AT, win + AT);
                 exit_as(dying);
-                expect_the_wait_ended(member, dying);
+                EXPECT_EQ(member->wait_kind, WAIT_NONE) << "the sibling is still parked";
+                EXPECT_EQ(member->wait_result, -KOS_EOWNERDEAD);
+                EXPECT_NE(window_of(member), 0u) << "the window went with one thread of its task";
             }
 
             // The waiter reached the word through a window, at another address in another

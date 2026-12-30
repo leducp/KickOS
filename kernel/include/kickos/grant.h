@@ -113,7 +113,7 @@ namespace kickos
     inline void grant_reserved_validate(void) {}
 #endif
 
-    // The device arm every device window passes, at a spawn and at a task create: 0,
+    // The device arm every device window of a task create passes: 0,
     // -KOS_EINVAL (empty, wrapping, outside every aperture, not one region) or -KOS_EPERM (the
     // kernel's own device, a bit-band alias that is no aperture whole, a window the chip's bus gate keeps closed,
     // arch_window_gate_open). Neither authority nor occupancy.

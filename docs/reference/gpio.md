@@ -273,6 +273,5 @@ A window has one holder, so two tasks cannot both drive pins of one port: the co
 (`ownership.device`). Put the pins in one task, or wire them on two ports. A service that drives pins for
 other tasks is not written.
 
-Two threads of one task are in the same case where a unit protects regions, because a window belongs to the one
-thread it was granted to: the thread that opened a handle is the one that uses it. On the i.MX 8M Plus, the CV1800B and
-the PL061 the whole task reaches the window.
+Two threads of one task share the window, on every board, and may share a handle. Nothing orders their calls: two that
+drive the same pins at once keep an order of their own.

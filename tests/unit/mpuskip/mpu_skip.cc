@@ -20,7 +20,8 @@
 
 extern "C"
 {
-    void kickos_arm_mpu_program(struct arch_mpu_encoded const* img);
+    void kickos_arm_mpu_program(struct arch_mpu_encoded const* img,
+                                struct arch_mpu_slot const* stack);
     void kickos_arm_mpu_fixed_init(void);
 }
 
@@ -32,17 +33,40 @@ namespace
                                           | kickos::arm::MPU_CTRL_HFNMIENA
                                           | kickos::arm::MPU_CTRL_PRIVDEFENA;
 
-    // Two sets of one domain, differing in the LAST-APPENDED slot alone: the thread stack,
-    // which kernel/thread/thread.cc appends last. This is the shape the measurement behind
-    // the skip found in every near miss.
-    void seat_domain(struct arch_mpu_encoded* img, uint32_t stack_base)
+    // What a switch programs: a task's image and one thread's stack.
+    struct Loaded
     {
-        for (size_t i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
+        struct arch_mpu_encoded task;
+        struct arch_mpu_slot stack;
+    };
+
+    // Two threads of one task differ in the stack alone.
+    void seat_domain(Loaded* l, uint32_t stack_base)
+    {
+        for (size_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
         {
-            img->rbar[i] = 0x20000000u + static_cast<uint32_t>(i) * 0x1000u;
-            img->rasr[i] = 0x03000013u + static_cast<uint32_t>(i);
+            l->task.slot[i].rbar = 0x20000000u + static_cast<uint32_t>(i) * 0x1000u;
+            l->task.slot[i].rasr = 0x03000013u + static_cast<uint32_t>(i);
         }
-        img->rbar[ARCH_MPU_ENCODED_SLOTS - 1] = stack_base;
+        l->stack.rbar = stack_base;
+        l->stack.rasr = 0x0300001Bu;
+    }
+
+    void program(Loaded const& l)
+    {
+        kickos_arm_mpu_program(&l.task, &l.stack);
+    }
+
+    // The stack in the lowest of the eight descriptors from `first` on, the task's above it.
+    void expect_loaded(Loaded const& l, size_t first = 0)
+    {
+        EXPECT_EQ(g_mpu.desc[first].rbar, l.stack.rbar);
+        EXPECT_EQ(g_mpu.desc[first].rasr, l.stack.rasr);
+        for (size_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
+        {
+            EXPECT_EQ(g_mpu.desc[first + 1u + i].rbar, l.task.slot[i].rbar) << "slot " << i;
+            EXPECT_EQ(g_mpu.desc[first + 1u + i].rasr, l.task.slot[i].rasr) << "slot " << i;
+        }
     }
 
     unsigned descriptors_touched(size_t first, size_t last)
@@ -84,17 +108,13 @@ namespace
 // that programmed nothing at all.
 TEST_F(MpuSkip, a_total_commit_programs_every_descriptor)
 {
-    struct arch_mpu_encoded a = {};
+    Loaded a = {};
     seat_domain(&a, 0x20008000u);
 
-    kickos_arm_mpu_program(&a);
+    program(a);
 
     EXPECT_EQ(descriptors_touched(0, 8), 8u);
-    for (size_t i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
-    {
-        EXPECT_EQ(g_mpu.desc[i].rbar, a.rbar[i]) << "slot " << i;
-        EXPECT_EQ(g_mpu.desc[i].rasr, a.rasr[i]) << "slot " << i;
-    }
+    expect_loaded(a);
     EXPECT_EQ(g_mpu.ctrl, MPU_CTRL_ENABLED);
     EXPECT_TRUE(g_mpu.in_force);
     EXPECT_EQ(g_mpu.unknown_reads, 0u);
@@ -139,39 +159,35 @@ TEST_F(MpuSkip, the_fixed_rows_enable_leaves_no_stale_slot_above_them)
     EXPECT_EQ(g_mpu.unknown_reads, 0u);
 }
 
-// The whole point: a switch between two threads of one domain rewrites the stack descriptor
+// The whole point: a switch between two threads of one task rewrites the stack descriptor
 // and leaves the other seven standing.
-TEST_F(MpuSkip, a_switch_within_a_domain_writes_one_descriptor)
+TEST_F(MpuSkip, a_switch_within_a_task_writes_the_stack_descriptor)
 {
-    struct arch_mpu_encoded a = {};
-    struct arch_mpu_encoded b = {};
+    Loaded a = {};
+    Loaded b = {};
     seat_domain(&a, 0x20008000u);
     seat_domain(&b, 0x2000C000u);
 
-    kickos_arm_mpu_program(&a);
+    program(a);
     kickos::testfix::mpu_clear_trace();
-    kickos_arm_mpu_program(&b);
+    program(b);
 
     EXPECT_EQ(descriptors_touched(0, 8), 1u);
-    EXPECT_NE(g_mpu.desc[ARCH_MPU_ENCODED_SLOTS - 1].touches, 0u);
+    EXPECT_NE(g_mpu.desc[ARCH_MPU_STACK_SLOT].touches, 0u);
     EXPECT_TRUE(g_mpu.in_force) << "the incoming thread can still run under the outgoing one's stack";
-    for (size_t i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
-    {
-        EXPECT_EQ(g_mpu.desc[i].rbar, b.rbar[i]) << "slot " << i;
-        EXPECT_EQ(g_mpu.desc[i].rasr, b.rasr[i]) << "slot " << i;
-    }
+    expect_loaded(b);
 }
 
 // A commit whose image already stands writes no descriptor and issues no barrier: there is
 // nothing to synchronise.
 TEST_F(MpuSkip, an_unchanged_set_writes_nothing)
 {
-    struct arch_mpu_encoded a = {};
+    Loaded a = {};
     seat_domain(&a, 0x20008000u);
 
-    kickos_arm_mpu_program(&a);
+    program(a);
     kickos::testfix::mpu_clear_trace();
-    kickos_arm_mpu_program(&a);
+    program(a);
 
     EXPECT_EQ(descriptors_touched(0, 16), 0u);
     EXPECT_EQ(g_mpu.dsb, 0u);
@@ -179,20 +195,20 @@ TEST_F(MpuSkip, an_unchanged_set_writes_nothing)
 }
 
 // THE CHEAP FORM IS UNSOUND, and this is the arm that says so. MpuSet's mutators re-encode
-// in place and thread slots come from a static pool, so the same image address can hold
+// in place and the records come from static pools, so the same image address can hold
 // different words on a later commit: a commit comparing POINTERS would skip this one.
 TEST_F(MpuSkip, the_same_image_with_changed_words_is_programmed)
 {
-    struct arch_mpu_encoded a = {};
+    Loaded a = {};
     seat_domain(&a, 0x20008000u);
-    kickos_arm_mpu_program(&a);
+    program(a);
 
-    a.rasr[2] |= 0x10000000u; // the XN a retype adds, written into the image in place
+    a.task.slot[2].rasr |= 0x10000000u; // the XN a retype adds, written into the image in place
     kickos::testfix::mpu_clear_trace();
-    kickos_arm_mpu_program(&a);
+    program(a);
 
     EXPECT_EQ(descriptors_touched(0, 8), 1u);
-    EXPECT_EQ(g_mpu.desc[2].rasr, a.rasr[2]);
+    EXPECT_EQ(g_mpu.desc[3].rasr, a.task.slot[2].rasr);
 }
 
 // A partial commit makes a record/hardware disagreement PERMANENT where a total commit
@@ -201,12 +217,12 @@ TEST_F(MpuSkip, the_same_image_with_changed_words_is_programmed)
 // descriptors an outside writer moved.
 TEST_F(MpuSkip, an_invalidation_makes_the_next_commit_total)
 {
-    struct arch_mpu_encoded a = {};
-    struct arch_mpu_encoded b = {};
+    Loaded a = {};
+    Loaded b = {};
     seat_domain(&a, 0x20008000u);
     seat_domain(&b, 0x2000C000u);
-    kickos_arm_mpu_program(&a);
-    kickos_arm_mpu_program(&b);
+    program(a);
+    program(b);
 
     for (size_t i = 0; i < kickos::testfix::MPU_HW_SLOTS; i++)
     {
@@ -215,14 +231,10 @@ TEST_F(MpuSkip, an_invalidation_makes_the_next_commit_total)
     }
     invalidate_record();
     kickos::testfix::mpu_clear_trace();
-    kickos_arm_mpu_program(&b);
+    program(b);
 
     EXPECT_EQ(descriptors_touched(0, 8), 8u);
-    for (size_t i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
-    {
-        EXPECT_EQ(g_mpu.desc[i].rbar, b.rbar[i]) << "slot " << i;
-        EXPECT_EQ(g_mpu.desc[i].rasr, b.rasr[i]) << "slot " << i;
-    }
+    expect_loaded(b);
     EXPECT_NE(g_mpu.ctrl & 1u, 0u);
 }
 
@@ -230,12 +242,12 @@ TEST_F(MpuSkip, an_invalidation_makes_the_next_commit_total)
 // what decides, not the words happening to differ from a zeroed descriptor.
 TEST_F(MpuSkip, without_the_invalidation_the_zeroed_descriptors_stay_zeroed)
 {
-    struct arch_mpu_encoded a = {};
-    struct arch_mpu_encoded b = {};
+    Loaded a = {};
+    Loaded b = {};
     seat_domain(&a, 0x20008000u);
     seat_domain(&b, 0x2000C000u);
-    kickos_arm_mpu_program(&a);
-    kickos_arm_mpu_program(&b);
+    program(a);
+    program(b);
 
     for (size_t i = 0; i < kickos::testfix::MPU_HW_SLOTS; i++)
     {
@@ -243,7 +255,7 @@ TEST_F(MpuSkip, without_the_invalidation_the_zeroed_descriptors_stay_zeroed)
         g_mpu.desc[i].rasr = 0;
     }
     kickos::testfix::mpu_clear_trace();
-    kickos_arm_mpu_program(&b);
+    program(b);
 
     EXPECT_EQ(descriptors_touched(0, 8), 0u);
     EXPECT_EQ(g_mpu.desc[0].rbar, 0u);
@@ -260,19 +272,19 @@ TEST_F(MpuSkip, a_commit_never_reaches_a_chip_fixed_row)
     invalidate_record();
     kickos::testfix::mpu_clear_trace();
 
-    struct arch_mpu_encoded a = {};
-    struct arch_mpu_encoded b = {};
+    Loaded a = {};
+    Loaded b = {};
     seat_domain(&a, 0x20008000u);
     seat_domain(&b, 0x2000C000u);
-    kickos_arm_mpu_program(&a);
-    kickos_arm_mpu_program(&b);
+    program(a);
+    program(b);
 
     EXPECT_EQ(g_mpu.desc[0].touches, 0u);
     EXPECT_EQ(g_mpu.desc[1].touches, 0u);
     EXPECT_EQ(g_mpu.desc[0].rbar, rows[0].base);
     EXPECT_EQ(g_mpu.desc[1].rbar, rows[1].base);
-    // Per-thread grants sit ABOVE the fixed rows, so the stack descriptor is slot 2 + 7.
-    EXPECT_EQ(g_mpu.desc[2 + ARCH_MPU_ENCODED_SLOTS - 1].rbar, b.rbar[ARCH_MPU_ENCODED_SLOTS - 1]);
+    // What a switch loads sits ABOVE the fixed rows.
+    expect_loaded(b, 2);
 }
 
 // A part implementing more descriptors than the image fills has its tail disabled by the
@@ -288,18 +300,18 @@ TEST_F(MpuSkip, the_tail_past_the_image_is_disabled_once)
     }
     kickos::testfix::mpu_clear_trace();
 
-    struct arch_mpu_encoded a = {};
-    struct arch_mpu_encoded b = {};
+    Loaded a = {};
+    Loaded b = {};
     seat_domain(&a, 0x20008000u);
     seat_domain(&b, 0x2000C000u);
 
-    kickos_arm_mpu_program(&a);
+    program(a);
     for (size_t i = ARCH_MPU_ENCODED_SLOTS; i < kickos::testfix::MPU_HW_SLOTS; i++)
     {
         EXPECT_EQ(g_mpu.desc[i].rasr, 0u) << "slot " << i;
     }
     kickos::testfix::mpu_clear_trace();
-    kickos_arm_mpu_program(&b);
+    program(b);
     EXPECT_EQ(descriptors_touched(ARCH_MPU_ENCODED_SLOTS, kickos::testfix::MPU_HW_SLOTS), 0u);
 }
 
@@ -307,14 +319,14 @@ TEST_F(MpuSkip, the_tail_past_the_image_is_disabled_once)
 // commit path returns on it before any descriptor is read.
 TEST_F(MpuSkip, a_null_image_leaves_the_record_alone)
 {
-    struct arch_mpu_encoded a = {};
+    Loaded a = {};
     seat_domain(&a, 0x20008000u);
-    kickos_arm_mpu_program(&a);
+    program(a);
 
     kickos::testfix::mpu_clear_trace();
-    kickos_arm_mpu_program(nullptr);
+    kickos_arm_mpu_program(nullptr, nullptr);
     EXPECT_EQ(descriptors_touched(0, 16), 0u);
 
-    kickos_arm_mpu_program(&a);
+    program(a);
     EXPECT_EQ(descriptors_touched(0, 16), 0u);
 }

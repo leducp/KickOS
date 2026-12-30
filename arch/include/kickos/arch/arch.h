@@ -94,6 +94,7 @@
 #include <kickos/arch/mpu_encoded.h>
 #else
 struct arch_mpu_encoded;
+struct arch_mpu_slot;
 #endif
 
 // 0 where an MPU's region read-only to the thread is read-only to the kernel too, defined in
@@ -446,20 +447,25 @@ struct arch_mpu_region
     uint32_t attr; // OR of the ARCH_MPU_* bits
 };
 
-// Encode n regions and return a bitmask of accepted entries. Reject regions
+// Encode a task's n regions and return a bitmask of accepted entries. Reject regions
 // that fail arch_mpu_region_encodable; never round their bounds. Mark unused
 // slots inactive, including all slots when n is zero. Called at mutation,
 // not switch time. Defined only with KICKOS_HAVE_MPU.
 uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
                          struct arch_mpu_encoded* out);
 
-// Replace the active MPU set on switch-in. Its regions overlap only where ARCH_MPU_OVERLAP
-// decides the shared bytes as the kernel does (kernel/include/kickos/mpuset.h).
+// Encode a thread's stack, readable and writable, for hardware slot ARCH_MPU_STACK_SLOT, by the
+// same rule. Size 0 is no stack. Defined only with KICKOS_HAVE_MPU.
+void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out);
+
+// Replace the active MPU set on switch-in: the regions of the thread's task and its own stack.
+// They overlap only where ARCH_MPU_OVERLAP decides the shared bytes as the kernel does
+// (kernel/include/kickos/mpuset.h).
 // Attributes describe user access. image holds encoded descriptors; regions
 // provides addresses for backends such as sim mprotect, which denies all
-// unlisted arena memory. image is null only without KICKOS_HAVE_MPU.
+// unlisted arena memory. image and stack are null only without KICKOS_HAVE_MPU.
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image);
+                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack);
 
 // Program the set arch_mpu_apply recorded, after a deferred physical switch. No-op when apply
 // programs the hardware at once or no MPU exists; every backend must define it. A grant that
@@ -470,9 +476,10 @@ void kickos_arch_mpu_commit(void);
 // returns (kos_mem_self_grant). It must not become the image a pended switch commits: a
 // deferred backend keeps one stash cell, and the switch epilogue would program the caller's
 // descriptors onto the incoming thread. Arguments as arch_mpu_apply. Every backend must define
-// it; where apply already programs the hardware this is apply.
+// it; where apply already programs the hardware this is apply. It reaches the calling core's unit
+// alone: no kernel runs two cores with an MPU (asserted in arch/common/arch_mpu_stash.cc).
 void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image);
+                        struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack);
 
 #if ARCH_USER_STORE_CHECKED
 // Whether a privileged store into [base, base + n) passes the regions this core has loaded now.
@@ -827,7 +834,7 @@ uintptr_t arch_aspace_user_offset(void);
 void arch_context_second_arg(struct arch_context* ctx, uintptr_t value);
 #endif
 
-// The part of the user half the kernel places spawn windows in, clear of the app window and of
+// The part of the user half the kernel places a task's windows in, clear of the app window and of
 // every address a frame the kernel hands a task can take. Page-aligned; fixed once the first
 // space exists.
 void arch_aspace_window_area(uintptr_t* base, size_t* size);

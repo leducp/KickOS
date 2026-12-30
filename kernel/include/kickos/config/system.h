@@ -23,7 +23,7 @@
 #ifndef KICKOS_MAX_SPAWN_GRANTS
 #define KICKOS_MAX_SPAWN_GRANTS 9
 #endif
-// Windows one thread may hold, staged on the spawner's stack like the grant list.
+// Windows one task may hold.
 #ifndef KICKOS_MAX_THREAD_WINDOWS
 #define KICKOS_MAX_THREAD_WINDOWS 4
 #endif

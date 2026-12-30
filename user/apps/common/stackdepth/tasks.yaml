@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+  # Created by main with a memory window.
+  - name: sdw
+    program: stackdepth_peer
+    stack: @KICKOS_USER_STACK_SIZE@
+    budgets: { threads: 1 }
+    priority: 10
+    ceiling: 10
+    start: on_request

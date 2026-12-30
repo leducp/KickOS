@@ -2170,7 +2170,7 @@ namespace selftest
         int32_t moved; // this thread's own move to core 1, where there is one
     };
     // Each holder's turn, main's helper words, which the holder reaches at `arg`, its task's
-    // mapping of its entry's window.
+    // mapping of its second window.
     constexpr int PW_SA = 0;
     constexpr int PW_SB = 1;
     void pw_cmos(void* arg) // caps: E(SIGNAL)@0
@@ -2178,7 +2178,7 @@ namespace selftest
         kos_sem_t* const mine = static_cast<kos_sem_t*>(arg) + PW_SA;
         kos_sem_t* const theirs = static_cast<kos_sem_t*>(arg) + PW_SB;
         PwSeen seen = {-99, -99, -99, -99, 0, 0};
-        // The CMOS pair is place 0 of this thread's list, and its only window.
+        // The CMOS pair is place 0 of its task's list, and its only port window.
         seen.index = kos_port_reg_write(0, 0, 0x0au);
         seen.nmi = kos_port_reg_write(0, 0, 0x8au);
         seen.unheld = kos_port_reg_write(1, 0, 0);
@@ -2233,21 +2233,20 @@ namespace selftest
         kos_exit(0);
     }
 #if KICKOS_SELFTEST_PEER
-    constexpr kos_window PW_CMOS_WINDOW = {PW_CMOS, 2u, KOS_WINDOW_PORTS, 0};
-    // A holder of `ports`, a thread of the peer's task on core 0 named for the fault it may
-    // take, joined by the entry, which reports it started. Its arg is the entry's first window
-    // where it holds one.
-    int pw_holder(void (*entry)(void*), char const* name, kos_window const& ports)
+    // A thread of the peer's task on core 0 named for the fault it may take, which reaches the
+    // task's ports, window 0, with nothing passed. The entry reports it started and joins it. Its
+    // arg is the task's second window where there is one.
+    int pw_holder(void (*entry)(void*), char const* name)
     // caps: E(SIGNAL | TRANSFER)@0
     {
         peer_seat(10, 1u);
         kos_window x = {};
-        if (kos_window_get(0, &x) != 0)
+        if (kos_window_get(1, &x) != 0)
         {
             x.base = 0;
         }
         auto const h = kos::thread::create(entry, reinterpret_cast<void*>(x.base), name, 10,
-                                           {.core_mask = 1u, .windows = &ports, .window_count = 1});
+                                           {.core_mask = 1u});
         if (not h.valid())
         {
             return 1;
@@ -2297,12 +2296,14 @@ namespace selftest
         kos_window const cmos = {PW_CMOS, 2u, KOS_WINDOW_PORTS, 0};
         kos_window const pic = {0x20u, 2u, KOS_WINDOW_PORTS, 0};
         kos_cap_grant const ecaps[] = {{ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER}};
-        kos_window const xw = xsem_window();
-        TAP_CHECK(PeerRun("pwc").caps(ecaps, 1).windows(&xw, 1).start(&tc) == 0
+        kos_window const other_com = {PW_OTHER_COM, 8u, KOS_WINDOW_PORTS, 0};
+        kos_window const cmos_list[] = {cmos, xsem_window()};
+        kos_window const com_list[] = {other_com, xsem_window()};
+        TAP_CHECK(PeerRun("pwc").caps(ecaps, 1).windows(cmos_list, 2).start(&tc) == 0
                   and heard_reached(ep));
         TAP_CHECK(PeerRun("nop").windows(&cmos, 1).start(&ti) == -KOS_EBUSY);
         TAP_CHECK(PeerRun("nop").windows(&pic, 1).start(&ti) == -KOS_EINVAL);
-        TAP_CHECK(PeerRun("pwb").caps(ecaps, 1).windows(&xw, 1).start(&tb) == 0
+        TAP_CHECK(PeerRun("pwb").caps(ecaps, 1).windows(com_list, 2).start(&tb) == 0
                   and heard_reached(ep));
         kos_sem_post(sa);
         int32_t rounds = -1;
@@ -2326,7 +2327,8 @@ namespace selftest
         TAP_CHECK(seen.rounds == PW_ROUNDS + 1 and seen.moved == moved_to);
         // The CMOS pair is free again, and its index stays closed to the next holder.
         TAP_CHECK(task_end(&tc) == 0);
-        bool const heard = PeerRun("pwi").caps(ecaps, 1).start(&ti) == 0 and heard_reached(ep);
+        bool const heard = PeerRun("pwi").caps(ecaps, 1).windows(&cmos, 1).start(&ti) == 0
+                           and heard_reached(ep);
         TAP_CHECK(heard);
         TAP_CHECK(peer_dead_status(ti) == KOS_EXIT_FAULT);
         // An absence after the death, not an order: nothing is left to send.
@@ -2352,9 +2354,9 @@ namespace selftest
     // address kos_window_get answers, which is not the physical one, is answered no window past
     // its list, and is refused a console write the kernel would read from the device; it reports
     // over an endpoint, its task's data being its own.
-    // While it lives a second task is refused the device; once it has exited, its sibling in
-    // the task faults on the address it left, and the next instance is granted the device and
-    // reaches it again.
+    // While its task lives, the holder ended or not, a second task is refused the device and faults
+    // on the address the holder reads it at, and the holder's sibling reads it there. Once the
+    // task is dead the next one is granted the device and reaches it again.
     constexpr uintptr_t WA_DEV = KICKOS_SELFTEST_SPARE_DEV;
     constexpr uint32_t WA_SIZE = 0x1000u;
     struct WaSeen
@@ -2364,6 +2366,7 @@ namespace selftest
         uint32_t value;
         uint32_t moved;
         int32_t console; // the kernel asked to read the window
+        uintptr_t addr;
     };
     uintptr_t g_wa_addr = 0; // the holder's task's copy, which its sibling reads
     // A bound notification's wait: the gate main raises across tasks without a window, which
@@ -2377,9 +2380,10 @@ namespace selftest
     void wa_holder(void*) // caps: E(SIGNAL)@0, hold@1
     {
         kos_window at = {};
-        WaSeen seen = {-99, -99, 0, 0, -99};
+        WaSeen seen = {-99, -99, 0, 0, -99, 0};
         seen.rc = kos_window_get(0, &at);
         g_wa_addr = at.base;
+        seen.addr = at.base;
         if (seen.rc == 0)
         {
             if (g_wa_addr != WA_DEV)
@@ -2399,9 +2403,8 @@ namespace selftest
     void wa_sibling(void*) // caps: E(SIGNAL)@0, go@2
     {
         wa_gate(handed(2));
-        (void)*reinterpret_cast<volatile uint32_t*>(g_wa_addr);
-        // unreachable: the holder's exit took the mapping with it
-        (void)kos_send(handed(0), "x", 1, KOS_NEVER);
+        uint32_t const value = *reinterpret_cast<volatile uint32_t*>(g_wa_addr);
+        (void)kos_send(handed(0), &value, sizeof(value), KOS_NEVER);
         kos_exit(0);
     }
 #if KICKOS_SELFTEST_PEER
@@ -2409,9 +2412,7 @@ namespace selftest
     // holder has exited.
     int wa_task() // caps: E(SIGNAL | TRANSFER)@0, hold(WAIT | TRANSFER)@1, go(WAIT | TRANSFER)@2
     {
-        kos_window const dev = {WA_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
-        auto const holder = kos::thread::create(wa_holder, nullptr, "wah", 10,
-                                                {.windows = &dev, .window_count = 1});
+        auto const holder = kos::thread::create(wa_holder, nullptr, "wah", 10);
         auto const sibling = kos::thread::create(wa_sibling, nullptr, "was", 10);
         if (not holder.valid() or not sibling.valid())
         {
@@ -2424,8 +2425,7 @@ namespace selftest
             return 1;
         }
         reached(child_cap(0));
-        (void)sibling.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
-        return 0;
+        return sibling.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
     }
 #endif
 #if defined(KICKOS_SELFTEST_BUS_MASTER_DEV)
@@ -2458,25 +2458,26 @@ namespace selftest
     // Receives the report of a holder of the device.
     void wa_report(kos_cap_t ep, WaSeen* seen)
     {
-        *seen = {-99, -99, 0, 0, -99};
+        *seen = {-99, -99, 0, 0, -99, 0};
         struct kos_reply_recv_opts o;
         kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
         (void)kos_reply_recv(KOS_REPLY_NONE, seen, kos_call_lens_pack(0, sizeof(*seen)), &o);
     }
     void t_window_addr()
     {
-        TAP_ASK(.workers = 2, .tasks = 2, .endpoints = 1, .notifies = 2, .peer_workers = 2);
+        TAP_ASK(.tasks = 2, .endpoints = 1, .notifies = 2, .peer_workers = 2);
         kos_cap_t ep = KOS_CAP_NONE;
         kos_cap_t park = KOS_CAP_NONE;
         kos_cap_t go = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;
         kos_task_t other = KOS_TASK_NONE;
+        kos_task_t stranger = KOS_TASK_NONE;
 #if defined(KICKOS_SELFTEST_BUS_MASTER_DEV)
         kos_task_t bt = KOS_TASK_NONE;
 #endif
         ArmHold hold;
         TAP_HOLD(hold.cap(&ep) and hold.cap(&park) and hold.cap(&go) and hold.task(&t)
-                  and hold.task(&other));
+                  and hold.task(&other) and hold.task(&stranger));
 #if defined(KICKOS_SELFTEST_BUS_MASTER_DEV)
         TAP_HOLD(hold.task(&bt));
 #endif
@@ -2485,30 +2486,39 @@ namespace selftest
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER},
                                       {park, KOS_CAP_WAIT | KOS_CAP_TRANSFER},
                                       {go, KOS_CAP_WAIT | KOS_CAP_TRANSFER}};
-        TAP_CHECK(PeerRun("wa").caps(caps, 3).start(&t) == 0);
-        WaSeen first = {-99, -99, 0, 0, -99};
-        wa_report(ep, &first);
         kos_window const dev = {WA_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
+        // On peer1: peer0 is the instance whose fault the run permits.
+        PeerRun held("wa");
+        held.p.instance = "peer1";
+        TAP_CHECK(held.caps(caps, 3).windows(&dev, 1).start(&t) == 0);
+        WaSeen first = {-99, -99, 0, 0, -99, 0};
+        wa_report(ep, &first);
+        TAP_CHECK(first.addr != 0);
         TAP_CHECK(PeerRun("nop").windows(&dev, 1).start(&other) == -KOS_EBUSY);
         // A megabyte past the spare device is outside every aperture this chip states.
         kos_window const outside = {WA_DEV + 0x100000u, WA_SIZE, KOS_WINDOW_DEVICE, 0};
         TAP_CHECK(PeerRun("nop").windows(&outside, 1).start(&other) == -KOS_EINVAL);
         (void)kos_notify(park);
         TAP_CHECK(heard_reached(ep));
+        // The holder has ended, and its task has not.
+        TAP_CHECK(PeerRun("nop").windows(&dev, 1).start(&other) == -KOS_EBUSY);
+        PeerHex const at = peer_hex(first.addr);
+        PeerRun poker("poke", at.s);
+        poker.p.instance = "peer0";
+        TAP_CHECK(poker.start(&stranger) == 0);
+        TAP_CHECK(peer_dead_status(stranger) == KOS_EXIT_FAULT);
+        TAP_CHECK(task_end(&stranger) == 0);
         (void)kos_notify(go);
-        TAP_CHECK(peer_dead_status(t) == KOS_EXIT_FAULT);
-        // An absence after the death, not an order: nothing is left to send.
-        char late = 0;
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(20000));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, &late, kos_call_lens_pack(0, 1), &o)
-                  == -KOS_ETIMEDOUT);
+        uint32_t late = 0;
+        TAP_CHECK(report_await(ep, &late, sizeof(late)));
+        TAP_CHECK(peer_dead_status(t) == 0);
         TAP_CHECK(task_end(&t) == 0);
+        TAP_CHECK(late != 0);
         TAP_CHECK(first.rc == 0 and first.moved == 1u and first.value != 0);
         TAP_CHECK(first.other == -KOS_EBADF);
         TAP_CHECK(first.console == -KOS_EFAULT);
-        // The next instance, in the other task, maps the device again.
-        WaSeen again = {-99, -99, 0, 0, -99};
+        // The next instance, in another task, maps the device again.
+        WaSeen again = {-99, -99, 0, 0, -99, 0};
         (void)kos_notify(park);
         kos_cap_grant const hcaps[] = {{ep, KOS_CAP_SIGNAL}, {park, KOS_CAP_WAIT}};
         TAP_CHECK(PeerRun("wah").caps(hcaps, 2).windows(&dev, 1).start(&other) == 0);
@@ -3794,16 +3804,15 @@ namespace selftest
 #if defined(__x86_64__)
         if (arg == nullptr and peer_is(role, "pwc"))
         {
-            return pw_holder(pw_cmos, "pwc", PW_CMOS_WINDOW);
+            return pw_holder(pw_cmos, "pwc");
         }
         if (arg == nullptr and peer_is(role, "pwb"))
         {
-            kos_window const other = {PW_OTHER_COM, 8u, KOS_WINDOW_PORTS, 0};
-            return pw_holder(pw_other_com, "pwb", other);
+            return pw_holder(pw_other_com, "pwb");
         }
         if (arg == nullptr and peer_is(role, "pwi"))
         {
-            return pw_holder(pw_index, "pwi", PW_CMOS_WINDOW);
+            return pw_holder(pw_index, "pwi");
         }
 #endif
 #if defined(KICKOS_SELFTEST_SPARE_DEV)

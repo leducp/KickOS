@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A thread's protection set: the regions it is granted, and the descriptor words the
-// switch path programs from. The image is DERIVED, so the region array is private and
-// every mutator re-encodes before it returns.
+// A task's protection set: the regions each of its threads reaches beside its own stack, and the
+// descriptor words the switch path programs from. The image is DERIVED, so the region array is
+// private and every mutator re-encodes before it returns.
 //
 // A region the backend cannot name exactly gets NO descriptor: the image never rounds a
 // base or a size, so the set can be narrower than what hardware would have been asked
@@ -20,16 +20,26 @@
 #include <kickos/config.h>
 #include <kickos/config/limits.h>
 
+// Whether a region unit, and no page table, decides what a thread reaches.
+#define KICKOS_REGION_UNIT (KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE)
+
 namespace kickos
 {
-#if KICKOS_HAVE_MPU
-    static_assert(KICKOS_MPU_MAX_REGIONS <= ARCH_MPU_ENCODED_SLOTS,
+    // The regions one task's set holds: where a backend translates, its device windows alone, every
+    // other grant going into the range list; else all of a unit's but a stack's.
+#if KICKOS_HAVE_ASPACE
+    constexpr size_t KICKOS_TASK_REGIONS = KICKOS_MAX_THREAD_WINDOWS;
+#else
+    constexpr size_t KICKOS_TASK_REGIONS = KICKOS_MPU_MAX_REGIONS - 1;
+#endif
+#if KICKOS_REGION_UNIT
+    static_assert(KICKOS_TASK_REGIONS <= ARCH_MPU_TASK_SLOTS,
                   "the encoded image carries fewer descriptor slots than the kernel hands it");
 #endif
-    static_assert(KICKOS_MPU_MAX_REGIONS <= 8, "MpuSet::places_ names a region in three bits");
+    static_assert(KICKOS_TASK_REGIONS <= 8, "MpuSet::places_ names a region in three bits");
     static_assert(KICKOS_MAX_THREAD_WINDOWS <= 4,
-                  "MpuSet::places_ and window_flags_ hold four places of a spawn list");
-    static_assert(KICKOS_MPU_MAX_REGIONS < 32,
+                  "MpuSet::places_ and window_flags_ hold four places of a window list");
+    static_assert(KICKOS_TASK_REGIONS < 32,
                   "the seating bitmask is a uint32_t, and the no-MPU encode shifts by a count "
                   "that reaches the maximum, so 32 is already the undefined shift");
 
@@ -105,7 +115,7 @@ namespace kickos
             return regions_ + count_;
         }
 
-        // The zeroed image that follows grants nothing, as a kmemset'd TCB carries.
+        // The zeroed image that follows grants nothing, as a kmemset'd record carries.
         void clear()
         {
             count_ = 0;
@@ -114,7 +124,7 @@ namespace kickos
             encode();
         }
 
-        // add(), recording the region at `place` in the spawn list with its spawn flags, which
+        // add(), recording the region at `place` in the window list with its window flags, which
         // a later retype of the region leaves alone.
         [[nodiscard]] bool add_window(uintptr_t base, size_t size, uint32_t attr, uint8_t place,
                                       uint8_t flags)
@@ -129,7 +139,7 @@ namespace kickos
             return true;
         }
 
-        // The region of the window at `place` and its spawn flags, or null.
+        // The region of the window at `place` and its window flags, or null.
         arch_mpu_region const* window(uint32_t place, uint8_t* flags) const
         {
             if (place >= 4u)
@@ -146,8 +156,8 @@ namespace kickos
         }
 
         // False, changing nothing, when the set is full. A region the backend seats no
-        // descriptor for is still carried: the kernel's range checks read it, and a privileged
-        // thread's whole-arena grant is never nameable by one descriptor on a power-of-two
+        // descriptor for is still carried: the kernel's range checks read it, and the kernel
+        // task's whole-arena grant is never nameable by one descriptor on a power-of-two
         // backend.
         [[nodiscard]] bool add(uintptr_t base, size_t size, uint32_t attr)
         {
@@ -222,7 +232,21 @@ namespace kickos
         }
 #endif
 
-#if KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
+        // Whether add_enforced_retyping has a slot for this region: one naming exactly it, or a
+        // free one.
+        [[nodiscard]] bool has_room(uintptr_t base, size_t size) const
+        {
+            for (arch_mpu_region const& r : *this)
+            {
+                if (r.base == base and r.size == size)
+                {
+                    return true;
+                }
+            }
+            return not full();
+        }
+
+#if KICKOS_REGION_UNIT
         // Whether this MPU decides every byte `r`, at slot `at`, shares with the set as the
         // kernel's checks do. A region already at `at` is the one `r` replaces.
         [[nodiscard]] __attribute__((noinline)) bool admits(arch_mpu_region const& r,
@@ -277,26 +301,68 @@ namespace kickos
             arch_mpu_region const r = {base, size, attr};
             return admits(r, at, true);
         }
-#endif
 
-        // Drops every device region, which releases the thread's device windows: the one-holder
-        // check reads them here. For a thread past its last return to user code.
-        void drop_devices()
+        // Whether one of these regions, of which this MPU holds a descriptor, reads and writes all
+        // of the stack region [base, base + size) as ordinary memory: the stack then takes none.
+        [[nodiscard]] bool covers_stack(uintptr_t base, size_t size) const
         {
-            uint8_t kept = 0;
             for (uint8_t i = 0; i < count_; i++)
             {
-                if ((regions_[i].attr & ARCH_MPU_DEV) == 0)
+                if (arch_mpu_encoded_seated(&image_, i) and region_covers(regions_[i], base, size))
                 {
-                    regions_[kept] = regions_[i];
-                    kept++;
+                    return true;
                 }
             }
-            count_ = kept;
-            places_ = 0;
-            window_flags_ = 0;
-            encode();
+            return false;
         }
+
+        // Whether a thread of this task can run on the stack region [base, base + size). A
+        // read-only region over a part of it denies the write, a covering block or not.
+        [[nodiscard]] bool admits_stack(uintptr_t base, size_t size) const
+        {
+            arch_mpu_region const stack = {base, size, ARCH_MPU_R | ARCH_MPU_W};
+            for (arch_mpu_region const& r : *this)
+            {
+                if ((r.attr & ARCH_MPU_W) == 0
+                    and not mpu_overlap_expressible(ARCH_MPU_OVERLAP_FAULTS, stack, r))
+                {
+                    return false;
+                }
+            }
+            if (covers_stack(base, size))
+            {
+                return true;
+            }
+            for (uint8_t i = 0; i < count_; i++)
+            {
+                if (not stack_expressible(base, size, regions_[i],
+                                          arch_mpu_encoded_seated(&image_, i)))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Whether one still can once the set holds the writable region `r`, seated, which it is
+        // about to.
+        [[nodiscard]] bool admits_stack_beside(uintptr_t base, size_t size,
+                                               arch_mpu_region const& r) const
+        {
+            return region_covers(r, base, size) or covers_stack(base, size)
+                   or stack_expressible(base, size, r, true);
+        }
+
+        // The descriptor a thread of this task on that stack region carries.
+        void encode_stack(uintptr_t base, size_t size, arch_mpu_slot* out) const
+        {
+            if (covers_stack(base, size))
+            {
+                size = 0;
+            }
+            arch_mpu_encode_stack(base, size, out);
+        }
+#endif
 
         // The linker script's regions, image `image`'s window among them, encodable by
         // construction and never more than a fresh set holds.
@@ -304,40 +370,61 @@ namespace kickos
         {
             count_ = static_cast<uint8_t>(
                 count_
-                + arch_domain_static_regions(&regions_[count_], KICKOS_MPU_MAX_REGIONS - count_,
+                + arch_domain_static_regions(&regions_[count_], KICKOS_TASK_REGIONS - count_,
                                              image));
             encode();
         }
 
+#if KICKOS_REGION_UNIT
+        // For a thread of this task whose own descriptor is `stack`.
         [[gnu::hot]]
-        void apply() const
+        void apply(arch_mpu_slot const* stack) const
         {
-#if KICKOS_HAVE_MPU
-            arch_mpu_apply(regions_, count_, &image_);
-#endif
+            arch_mpu_apply(regions_, count_, &image_, stack);
         }
 
         // Loads this set AT ONCE, for a grant live before its syscall returns. NOT the switch
         // path: on a deferred backend this must not become the image a pended switch's epilogue
         // programs.
-        void apply_now() const
+        void apply_now(arch_mpu_slot const* stack) const
         {
-#if KICKOS_HAVE_MPU
-            arch_mpu_apply_now(regions_, count_, &image_);
-#endif
+            arch_mpu_apply_now(regions_, count_, &image_, stack);
         }
+#endif
 
       private:
         bool full() const
         {
-            return count_ >= KICKOS_MPU_MAX_REGIONS;
+            return count_ >= KICKOS_TASK_REGIONS;
         }
+
+#if KICKOS_REGION_UNIT
+        static bool region_covers(arch_mpu_region const& r, uintptr_t base, size_t size)
+        {
+            constexpr uint32_t RW = ARCH_MPU_R | ARCH_MPU_W;
+            return (r.attr & (RW | ARCH_MPU_NOCACHE | ARCH_MPU_DEV)) == RW and size <= r.size
+                   and base >= r.base and base - r.base <= r.size - size;
+        }
+
+        // Whether this MPU decides every byte the stack shares with `r` as the kernel's checks do.
+        static bool stack_expressible(uintptr_t base, size_t size, arch_mpu_region const& r,
+                                      bool r_seated)
+        {
+            arch_mpu_region const stack = {base, size, ARCH_MPU_R | ARCH_MPU_W};
+            bool const seated = arch_mpu_region_encodable(base, size);
+            if (ARCH_MPU_STACK_SLOT == 0)
+            {
+                return mpu_overlap_expressible(ARCH_MPU_OVERLAP, stack, seated, r, r_seated);
+            }
+            return mpu_overlap_expressible(ARCH_MPU_OVERLAP, r, r_seated, stack, seated);
+        }
+#endif
 
         // The seating bitmask. All-seated where no descriptor exists, honest only because
         // nothing is enforced there either; add_enforced is compiled out where that comes apart.
         uint32_t encode()
         {
-#if KICKOS_HAVE_MPU
+#if KICKOS_REGION_UNIT
             return arch_mpu_encode(regions_, count_, &image_);
 #else
             return (static_cast<uint32_t>(1) << count_) - 1u;
@@ -346,13 +433,13 @@ namespace kickos
 
         static constexpr uint32_t PLACE_SEATED = 8u;
 
-        arch_mpu_region regions_[KICKOS_MPU_MAX_REGIONS] = {};
+        arch_mpu_region regions_[KICKOS_TASK_REGIONS] = {};
         uint8_t count_ = 0;
-        // Bits 2p, 2p + 1: the spawn flags of the window at place p.
+        // Bits 2p, 2p + 1: the flags of the window at place p.
         uint8_t window_flags_ = 0;
         // Bits 4p to 4p + 3: PLACE_SEATED and the region index of the window at place p.
         uint16_t places_ = 0;
-#if KICKOS_HAVE_MPU
+#if KICKOS_REGION_UNIT
         arch_mpu_encoded image_ = {};
 #endif
     };

@@ -7,6 +7,8 @@
 
 #include <kickos/mpuset.h>
 
+#include <kickos/sys/abi.h>
+
 #include "hw.h"
 
 #include <gtest/gtest.h>
@@ -20,6 +22,12 @@ int mpu_overlap_rule_armv7m_sysmpu();
 int mpu_overlap_rule_rv32imac();
 int mpu_overlap_rule_rxv3();
 int mpu_overlap_rule_sim();
+int mpu_stack_slot_armv7m_pmsav7();
+int mpu_stack_slot_armv7m_pmsav8();
+int mpu_stack_slot_armv7m_sysmpu();
+int mpu_stack_slot_rv32imac();
+int mpu_stack_slot_rxv3();
+int mpu_stack_slot_sim();
 
 // A region based here gets no descriptor from the encoder below.
 constexpr uintptr_t UNSEATED = 0x20004100u;
@@ -37,6 +45,17 @@ extern "C" uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_
         }
     }
     return out->seated;
+}
+
+extern "C" void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out)
+{
+    out->base = base;
+    out->size = size;
+}
+
+extern "C" bool arch_mpu_region_encodable(uintptr_t base, size_t size)
+{
+    return base != UNSEATED and size != 0;
 }
 
 namespace
@@ -82,7 +101,7 @@ namespace
         }
     }
 
-    // The shapes thread_create orders as data, windows, stack, so the first named is the lower.
+    // The shapes a task create orders as data, then windows, so the first named is the lower.
     TEST(MpuOverlap, SpawnShapesOnEachBackend)
     {
         arch_mpu_region const data = region(BLOCK, SIZE, RW);
@@ -142,7 +161,7 @@ namespace
         EXPECT_FALSE(mpu_overlap_expressible(ARCH_MPU_OVERLAP_UNION + 1, r, r));
     }
 
-    // One thread's set holds one memory type per byte, under every rule.
+    // One task's set holds one memory type per byte, under every rule.
     TEST(MpuOverlap, TwoMemoryTypesNeverShareAByte)
     {
         arch_mpu_region const cached = region(BLOCK, SIZE, RW);
@@ -188,15 +207,22 @@ namespace
         char const* name;
         int (*rule)();
         HwRun run;
+        int (*stack_slot)();
     };
 
     HwBackend const HW[] = {
-        {"armv7m PMSAv7", mpu_overlap_rule_armv7m_pmsav7, hw_armv7m_pmsav7},
-        {"armv7m PMSAv8", mpu_overlap_rule_armv7m_pmsav8, hw_armv7m_pmsav8},
-        {"armv7m SYSMPU", mpu_overlap_rule_armv7m_sysmpu, hw_armv7m_sysmpu},
-        {"rv32imac PMP", mpu_overlap_rule_rv32imac, hw_rv32imac},
-        {"rxv3 MPU", mpu_overlap_rule_rxv3, hw_rxv3},
-        {"sim mprotect", mpu_overlap_rule_sim, hw_sim},
+        {"armv7m PMSAv7", mpu_overlap_rule_armv7m_pmsav7, hw_armv7m_pmsav7,
+         mpu_stack_slot_armv7m_pmsav7},
+        {"armv7m PMSAv8", mpu_overlap_rule_armv7m_pmsav8, hw_armv7m_pmsav8,
+         mpu_stack_slot_armv7m_pmsav8},
+        {"armv7m SYSMPU", mpu_overlap_rule_armv7m_sysmpu, hw_armv7m_sysmpu,
+         mpu_stack_slot_armv7m_sysmpu},
+        {"rv32imac PMP", mpu_overlap_rule_rv32imac, hw_rv32imac,
+         mpu_stack_slot_rv32imac},
+        {"rxv3 MPU", mpu_overlap_rule_rxv3, hw_rxv3,
+         mpu_stack_slot_rxv3},
+        {"sim mprotect", mpu_overlap_rule_sim, hw_sim,
+         mpu_stack_slot_sim},
     };
 
     // The attributes a thread's region carries.
@@ -246,7 +272,7 @@ namespace
                         uintptr_t const last = std::min(shape.base[0] + shape.size[0],
                                                         shape.base[1] + shape.size[1]) - 1u;
                         uint32_t seated = 0;
-                        (void)b.run(set, 2, first, &seated);
+                        (void)b.run(set, 2, first, &seated, nullptr);
                         if (not mpu_overlap_expressible(rule, set[0], (seated & 1u) != 0, set[1],
                                                         (seated & 2u) != 0))
                         {
@@ -261,7 +287,7 @@ namespace
                         bool const write = (lo & hi & ARCH_MPU_W) != 0;
                         for (uintptr_t const at : {first, (first + last) / 2u, last})
                         {
-                            HwAccess const got = b.run(set, 2, at, &seated);
+                            HwAccess const got = b.run(set, 2, at, &seated, nullptr);
                             EXPECT_EQ(got.read, read)
                                 << b.name << " lower " << lo << " higher " << hi << " at 0x"
                                 << std::hex << at;
@@ -276,6 +302,60 @@ namespace
             if (rule != ARCH_MPU_OVERLAP_FAULTS)
             {
                 EXPECT_GT(admitted, unseated) << b.name << ": no seated pair was admitted";
+            }
+        }
+    }
+
+    // The stack in each unit's own slot, under a region of its task over all or a part of it: where
+    // the predicate admits the pair, each byte of the stack is granted what the kernel's checks grant.
+    TEST(MpuOverlap, EachEncoderDecidesAStackUnderATaskRegionAsTheKernel)
+    {
+        arch_mpu_region const stack = region(BLOCK, SIZE, RW);
+        arch_mpu_region const elsewhere = region(BLOCK + 8u * SIZE, SIZE, RW);
+        arch_mpu_region const overs[] = {
+            region(BLOCK, SIZE, RO), region(BLOCK, SIZE, RW),
+            region(BLOCK + SIZE / 2u, SIZE / 4u, RO), region(BLOCK + SIZE / 2u, SIZE / 4u, RW),
+            region(BLOCK, 2u * SIZE, RO)};
+        for (HwBackend const& b : HW)
+        {
+            int const rule = b.rule();
+            // Whatever part of the stack a region of the task covers, that region decides it, where
+            // one of the two does.
+            if (rule == ARCH_MPU_OVERLAP_HIGHER)
+            {
+                EXPECT_EQ(b.stack_slot(), 0) << b.name;
+            }
+            if (rule == ARCH_MPU_OVERLAP_LOWER)
+            {
+                EXPECT_EQ(b.stack_slot(), 7) << b.name;
+            }
+            uint32_t seated = 0;
+            HwAccess const alone = b.run(nullptr, 0, BLOCK, &seated, &stack);
+            EXPECT_TRUE(alone.read and alone.write) << b.name;
+            for (arch_mpu_region const& over : overs)
+            {
+                bool admitted = mpu_overlap_expressible(rule, over, stack);
+                if (b.stack_slot() == 0)
+                {
+                    admitted = mpu_overlap_expressible(rule, stack, over);
+                }
+                bool const one_decides
+                    = rule == ARCH_MPU_OVERLAP_HIGHER or rule == ARCH_MPU_OVERLAP_LOWER;
+                bool const same = rule == ARCH_MPU_OVERLAP_UNION and over.attr == RW;
+                EXPECT_EQ(admitted, one_decides or same) << b.name << " attr " << over.attr;
+                if (not admitted)
+                {
+                    continue;
+                }
+                arch_mpu_region const set[2] = {elsewhere, over};
+                for (uintptr_t at = BLOCK; at < BLOCK + SIZE; at += SIZE / 8u)
+                {
+                    bool const covered = at >= over.base and at - over.base < over.size;
+                    HwAccess const got = b.run(set, 2, at, &seated, &stack);
+                    EXPECT_TRUE(got.read) << b.name << " at 0x" << std::hex << at;
+                    EXPECT_EQ(got.write, not covered or over.attr == RW)
+                        << b.name << " attr " << over.attr << " at 0x" << std::hex << at;
+                }
             }
         }
     }
@@ -401,5 +481,98 @@ namespace
         ASSERT_TRUE(t.add(BLOCK, SIZE / 2u, RW));
         EXPECT_FALSE(t.retyping_expressible(BLOCK, SIZE, RO));
         EXPECT_TRUE(t.retyping_expressible(BLOCK, SIZE / 2u, RO));
+    }
+
+    // A stack its task's own region covers is encoded with no size, which must seat nothing.
+    TEST(MpuOverlap, AStackOfNoSizeSeatsNoDescriptorOnEachBackend)
+    {
+        struct Encoder
+        {
+            char const* name;
+            HwStackSeated seated;
+        };
+        Encoder const encoders[] = {{"armv6m PMSAv7", hw_armv6m_pmsav7_stack_seated},
+                                    {"armv7m PMSAv7", hw_armv7m_pmsav7_stack_seated},
+                                    {"armv7m PMSAv8", hw_armv7m_pmsav8_stack_seated},
+                                    {"armv7m SYSMPU", hw_armv7m_sysmpu_stack_seated},
+                                    {"rv32imac PMP", hw_rv32imac_stack_seated},
+                                    {"rxv3 MPU", hw_rxv3_stack_seated}};
+        for (Encoder const& e : encoders)
+        {
+            EXPECT_TRUE(e.seated(BLOCK, SIZE)) << e.name;
+            EXPECT_FALSE(e.seated(BLOCK, 0)) << e.name;
+            EXPECT_FALSE(e.seated(0, 0)) << e.name;
+        }
+    }
+
+    // A later grant of the same block changes what the task reaches, not what its create named.
+    TEST(MpuOverlap, ARetypeLeavesTheFlagsOfTheWindow)
+    {
+        constexpr uint8_t PLACE = 2;
+        kickos::MpuSet s;
+        s.clear();
+        ASSERT_TRUE(s.add(BLOCK + 4u * SIZE, SIZE, RW));
+        ASSERT_TRUE(s.add_window(BLOCK, SIZE, RO, PLACE, KOS_WINDOW_RO));
+        ASSERT_TRUE(s.add_enforced_retyping(BLOCK, SIZE, RW));
+        uint8_t flags = 0;
+        arch_mpu_region const* const r = s.window(PLACE, &flags);
+        ASSERT_NE(r, nullptr);
+        EXPECT_EQ(r->base, BLOCK);
+        EXPECT_EQ(r->attr, RW);
+        EXPECT_EQ(flags, KOS_WINDOW_RO);
+        EXPECT_EQ(s.end() - s.begin(), 2);
+    }
+
+    // A stack takes a descriptor of its own unless one seated region of its task reads and writes all
+    // of it.
+    TEST(MpuOverlap, AStackInsideABlockOfItsTaskTakesNoDescriptor)
+    {
+        kickos::MpuSet s;
+        s.clear();
+        ASSERT_TRUE(s.add(BLOCK, SIZE, RW));
+        ASSERT_TRUE(s.add(BLOCK + 2u * SIZE, SIZE, RO));
+        ASSERT_TRUE(s.add(BLOCK + 4u * SIZE, SIZE, RW | ARCH_MPU_NOCACHE));
+        ASSERT_TRUE(s.add(UNSEATED, SIZE, RW));
+        struct Stack
+        {
+            uintptr_t base;
+            size_t size;
+            bool own;
+        };
+        Stack const stacks[] = {{BLOCK, SIZE, false},
+                                {BLOCK + SIZE / 2u, SIZE / 2u, false},
+                                {BLOCK + SIZE - SIZE / 4u, SIZE / 2u, true},
+                                {BLOCK + 2u * SIZE, SIZE / 2u, true},
+                                {BLOCK + 4u * SIZE, SIZE / 2u, true},
+                                {BLOCK + SIZE, 0x80u, true}}; // in the region with no descriptor
+        for (Stack const& k : stacks)
+        {
+            arch_mpu_slot slot = {};
+            s.encode_stack(k.base, k.size, &slot);
+            EXPECT_EQ(arch_mpu_slot_seated(&slot), k.own) << std::hex << k.base;
+        }
+        // Another type under a stack is refused, by any rule.
+        EXPECT_FALSE(s.admits_stack(BLOCK + 4u * SIZE, SIZE / 2u));
+        EXPECT_TRUE(s.admits_stack(BLOCK, SIZE / 2u));
+        EXPECT_TRUE(s.admits_stack(BLOCK + 6u * SIZE, SIZE / 2u));
+        EXPECT_TRUE(s.admits_stack_beside(BLOCK + 6u * SIZE, SIZE / 2u,
+                                          region(BLOCK + 6u * SIZE, SIZE, RW)));
+        EXPECT_FALSE(s.admits_stack_beside(BLOCK + 6u * SIZE, SIZE / 2u,
+                                           region(BLOCK + 6u * SIZE, SIZE, RW | ARCH_MPU_NOCACHE)));
+    }
+
+    // A read-only window over the writable block is a set of its own, but no thread can run on it.
+    TEST(MpuOverlap, AStackUnderAReadOnlyWindowIsRefusedThoughABlockCoversIt)
+    {
+        kickos::MpuSet s;
+        s.clear();
+        ASSERT_TRUE(s.add(BLOCK, SIZE, RW));
+        ASSERT_TRUE(s.add(BLOCK + SIZE / 2u, SIZE / 4u, RO));
+        ASSERT_TRUE(s.overlaps_expressible());
+        EXPECT_FALSE(s.admits_stack(BLOCK + SIZE / 2u, SIZE / 4u));
+        EXPECT_FALSE(s.admits_stack(BLOCK, SIZE));
+        EXPECT_FALSE(s.admits_stack(BLOCK + SIZE / 4u, SIZE / 2u));
+        EXPECT_TRUE(s.admits_stack(BLOCK, SIZE / 2u));
+        EXPECT_TRUE(s.admits_stack(BLOCK + SIZE - SIZE / 4u, SIZE / 4u));
     }
 }

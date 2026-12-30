@@ -2150,7 +2150,7 @@ def whole_pages(page, grant):
 
 
 def check_encoding(f, tasks, dynamic, chip, cluster, manifest):
-    # The spawn checks a window's encoding and count whether or not the build enforces.
+    # The create checks a window's encoding and count whether or not the build enforces.
     silent = [view for view, unit in unit_views(chip, cluster) if unit.silent_gate]
     for grant in dynamic.grants:
         check_window_encoding(f, dynamic, grant, chip, cluster, manifest, silent)
@@ -2163,7 +2163,7 @@ def check_encoding(f, tasks, dynamic, chip, cluster, manifest):
         if count > manifest.thread_windows:
             f.refuse(task.node, "encoding.budget",
                      "%s holds %d windows, its devices, the regions it maps and a watcher's /init/status, and "
-                     "a thread holds at most %d, KICKOS_MAX_THREAD_WINDOWS" % (task.label(), count,
+                     "a task holds at most %d, KICKOS_MAX_THREAD_WINDOWS" % (task.label(), count,
                                                                                 manifest.thread_windows))
 
 

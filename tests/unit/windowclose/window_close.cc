@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// sched::exit_current hands every device window the dying thread holds to arch_periph_disable,
-// once each, and only device windows. The seam's recorder also reads whether the window was
-// still the dying thread's at the call: dropped first, a supervisor could respawn a second holder
-// into it and have the late disable close that holder's block.
+// The last thread of a task to end hands every device window the task holds to
+// arch_periph_disable, once each, and only device windows. The seam's recorder also reads whether
+// the window was still the task's at the call: dropped first, a supervisor could start a second
+// holder on it and have the late disable close that holder's block.
 
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
@@ -29,6 +29,7 @@ namespace kickos
 
             constexpr int SLOT_DYING = 0;
             constexpr int SLOT_PEER = 1;
+            constexpr int SLOT_OTHER = 2;
             constexpr uint8_t PRIO_LOW = 4;
             constexpr uint8_t PRIO_MID = 5;
 
@@ -39,14 +40,14 @@ namespace kickos
             constexpr size_t SIZE = 0x40u;
             constexpr uint32_t DEVICE = ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV;
 
-            void hold(Thread* t, uintptr_t base, uint32_t attr)
+            void hold(Task* t, uintptr_t base, uint32_t attr)
             {
-                EXPECT_TRUE(t->mpu.add(base, SIZE, attr));
+                EXPECT_TRUE(t->set.add(base, SIZE, attr));
             }
 
-            bool holds_device(Thread const* t)
+            bool holds_device(Task const* t)
             {
-                for (arch_mpu_region const& r : t->mpu)
+                for (arch_mpu_region const& r : t->set)
                 {
                     if ((r.attr & ARCH_MPU_DEV) != 0)
                     {
@@ -57,15 +58,16 @@ namespace kickos
             }
         }
 
-        TEST_F(WindowClose, a_holders_death_closes_each_block_it_held)
+        TEST_F(WindowClose, a_tasks_last_death_closes_each_block_it_held)
         {
             Thread* const c = seat_pool(SLOT_DYING, PRIO_MID);
             Thread* const peer = seat_pool(SLOT_PEER, PRIO_LOW);
-            join_task(c, task(0));
+            Task* const own = task(0);
+            join_task(c, own);
             join_task(peer, task(1));
-            hold(c, WINDOW_A, DEVICE);
-            hold(c, MEMORY, ARCH_MPU_R | ARCH_MPU_W);
-            hold(c, WINDOW_B, DEVICE);
+            hold(own, WINDOW_A, DEVICE);
+            hold(own, MEMORY, ARCH_MPU_R | ARCH_MPU_W);
+            hold(own, WINDOW_B, DEVICE);
             kernel().current(kickos_kernel_core()) = c;
 
             run_exit(0);
@@ -74,37 +76,46 @@ namespace kickos
             EXPECT_EQ(g_periph_disabled[0], WINDOW_A);
             EXPECT_EQ(g_periph_disabled[1], WINDOW_B);
             EXPECT_EQ(g_periph_disables_held, 2u)
-                << "each block closes while its window is still the dying thread's";
-            EXPECT_FALSE(holds_device(c)) << "and the windows are released after";
+                << "each block closes while its window is still the task's";
+            EXPECT_FALSE(holds_device(own)) << "and the windows are released after";
         }
 
-        // A fault ends the whole group, and still closes only what the faulting thread held: a
-        // peer's window closes at the peer's own exit.
-        TEST_F(WindowClose, a_fault_closes_the_faulting_holders_blocks_alone)
+        // Neither the end of one thread nor a fault, which ends the whole group, closes anything
+        // while a slain peer has not reached its exit: it may still be running on another core.
+        TEST_F(WindowClose, a_death_that_is_not_the_last_closes_nothing)
         {
             Task* const group = task(0);
             Thread* const c = seat_pool(SLOT_DYING, PRIO_MID);
             Thread* const peer = seat_pool(SLOT_PEER, PRIO_LOW);
             join_task(c, group);
             join_task(peer, group);
-            hold(c, WINDOW_A, DEVICE);
-            hold(peer, WINDOW_PEER, DEVICE);
+            // The last thread of the system would end it.
+            join_task(seat_pool(SLOT_OTHER, PRIO_LOW), task(1));
+            hold(group, WINDOW_A, DEVICE);
+            hold(group, WINDOW_PEER, DEVICE);
             kernel().current(kickos_kernel_core()) = c;
 
             run_exit_faulted(0);
 
-            ASSERT_EQ(g_periph_disables, 1u);
-            EXPECT_EQ(g_periph_disabled[0], WINDOW_A);
-            EXPECT_TRUE(holds_device(peer)) << "the slain peer has not reached its exit yet";
+            EXPECT_EQ(g_periph_disables, 0u);
+            EXPECT_TRUE(holds_device(group)) << "the slain peer has not reached its exit yet";
+
+            kernel().current(kickos_kernel_core()) = peer;
+            run_exit(0);
+
+            EXPECT_EQ(g_periph_disables, 2u);
+            EXPECT_EQ(g_periph_disables_held, 2u);
+            EXPECT_FALSE(holds_device(group));
         }
 
         TEST_F(WindowClose, a_death_holding_no_window_closes_nothing)
         {
             Thread* const c = seat_pool(SLOT_DYING, PRIO_MID);
             Thread* const peer = seat_pool(SLOT_PEER, PRIO_LOW);
-            join_task(c, task(0));
+            Task* const own = task(0);
+            join_task(c, own);
             join_task(peer, task(1));
-            hold(c, MEMORY, ARCH_MPU_R | ARCH_MPU_W);
+            hold(own, MEMORY, ARCH_MPU_R | ARCH_MPU_W);
             kernel().current(kickos_kernel_core()) = c;
 
             run_exit(0);

@@ -1035,7 +1035,7 @@ A chip whose protection unit checks other bus masters than the core defines
 `void arch_dma_confine(uintptr_t device, uintptr_t base, size_t size)`. The boot of a board without an MMU calls it once for
 each device of the composition's `dma`, with the block it just set aside, before any task runs. The chip gives the bus
 master behind `device` read and write there and nothing elsewhere, for good, and does nothing for a device it cannot hold.
-What it programs is in no thread's set: the commit of a switch leaves it alone. The fallback does nothing.
+What it programs is in no task's set: the commit of a switch leaves it alone. The fallback does nothing.
 
 `mk64f` holds the ENET, the only bus master a task can turn on there: region descriptor 11 of the SYSMPU is its own, and
 the commit writes 1 to 10.
@@ -1105,11 +1105,11 @@ from `pin_irq.cc`: a model that shares the backend's mistake passes it. Give `gp
 
 Owning a peripheral window is not enough to reach it: the block must be clocked, and
 the bus must stop classifying the access as supervisor-only. Both live in chip-global
-registers that no per-thread MPU grant can ever cover, so they are a seam of their own
+registers that no MPU grant can ever cover, so they are a seam of their own
 -- `int arch_periph_enable(uintptr_t base)` (`arch/include/kickos/arch/arch.h`),
 reached from userspace as syscall `KOS_SYS_PERIPH_ENABLE` (39) via
 `kos_periph_enable(window)`. The caller names the block by `window`, the place of a device
-window in the list its thread was spawned with (the index `kos_window_get` takes), and the
+window in its task's window list (the index `kos_window_get` takes), and the
 kernel hands the seam the physical base recorded with that window, never a value the caller
 passed. It ungates the clock and drops the bus-side supervisor-protect for the register block
 at `base`, and it is **idempotent**, so a driver calls it as its first act without knowing
@@ -1121,25 +1121,25 @@ possession gate, restores the supervisor-protect the enable dropped for the same
 and nothing more: it quiesces nothing, the module is left as it stands, mid-transfer included,
 and the next open's idle writes recover it. The clock stays on, since the kernel console takes
 its UART back after its driver's death. A backend needs one only where the enable opened a gate
-that is per privilege rather than per thread: `mk64f`'s `AIPS0` and `AIPS1` slots and
+that is per privilege rather than per task: `mk64f`'s `AIPS0` and `AIPS1` slots and
 `imxrt1062`'s AIPSTZ slots, which open to every unprivileged thread. Those two chips define it
 over the enable's own table, `imxrt1062` refusing the console's base, `rx72m` stops its RIIC
 channels again, `cv1800b` puts an I2C or SPI controller or the USB core back in reset, which lets go of an I2C bus and takes the USB device off its own, and `xmc4800` puts ETH0 back in reset, which stops its DMA. Every other chip keeps the fallback, which answers 0 with nothing to undo, its
-core MPU gating each unprivileged access per thread already. It is idempotent and an untabled
+core MPU gating each unprivileged access per task already. It is idempotent and an untabled
 base touches nothing.
 
 On `imxrt1062` the bridge bit is not the gate. The M7's PMSAv7 MPU runs with `PRIVDEFENA` set
 (`arch/arm/common/arch_arm_mpu_pmsav7.cc`), and under it an unprivileged access that matches no
 enabled region faults (ARMv7-M ARM, DDI 0403E, B3.5.8 `MPU_CTRL.PRIVDEFENA`: the default map is
 a background region for privileged access only). The chip's fixed regions grant unprivileged
-code nothing, so the one region over a block an unprivileged thread can hold is its window, and
-a thread without it faults at the core before the bridge is asked. The bridge's unit is 16 KiB,
+code nothing, so the one region over a block an unprivileged thread can have is its task's window, and
+a thread of another task faults at the core before the bridge is asked. The bridge's unit is 16 KiB,
 so opening USB1's slot also opens OTG2 and USBNC. The K64F's M4 has no core MPU at all, only the
 bus-side SYSMPU, whose slave ports leave the peripheral bridge out, which is why the `AIPS` bit
 is the only gate there. A flat build enforces neither and claims nothing. A bus engine's close calls it last, after its own register stores.
-The kernel calls it too, for every device window a dying thread holds, in `sched::exit_current`
-while the window is still that thread's, so the block is closed before a second holder can be
-admitted to it: a slot `AIPS0` opens to all user code stays open exactly as long as one thread
+The kernel calls it too, for every device window an ending task holds, from the exit of its last
+thread, while the window is still that task's, so the block is closed before a second holder can be
+admitted to it: a slot `AIPS0` opens to all user code stays open exactly as long as one task
 holds the window.
 On `mk64f` the DSPI engine's and the UART backend's closes re-protect their blocks too, so
 DSPI0's and UART0's registers fault from the close to the next open; that guarantee is the
@@ -1155,7 +1155,7 @@ or `-KOS_ENOTSUP` (a block the backend cannot gate). The **declining fallback re
 gated fails LOUD on a chip with no backend instead of reading registers that BusFault.
 
 **The gate is possession, not authority.** The syscall refuses `-KOS_EBADF` unless the
-place the caller names holds a region of its spawn list whose `attr` carries `ARCH_MPU_DEV`:
+place the caller names holds a region of its task's window list whose `attr` carries `ARCH_MPU_DEV`:
 a memory window at that place, an empty place and a place past the list all name nothing
 (`kernel/syscall/syscall_mem.cc` (`caller_device_window`), dispatch at
 `kernel/syscall/syscall.cc` (the `KOS_SYS_PERIPH_ENABLE` and `KOS_SYS_PERIPH_DISABLE` arms)).
@@ -1236,13 +1236,13 @@ the ESP32-C6, the chip routes the UART's source through the interrupt matrix whe
 first unmasked.
 
 A porter's in-env check is `periph_enable_unheld` (`selftest`, unguarded so it runs on
-every board): it spawns an unprivileged worker holding a memory window at place 0 and nothing at
+every board): it starts a task holding a memory window at place 0 and nothing at
 place 1, and requires `-KOS_EBADF` for both places, the first pinning the `ARCH_MPU_DEV`
 filter. The **positive** arm has no
 in-env carrier at all: the host sim defines no `arch_periph_enable` (it keeps the declining
 fallback), and the windows its `arch_mpu_region_encodable` admits
 (`arch/sim/sim.cc`) are the fake register block's, which the write seam below needs and which
-`mprotect` closes to every thread not holding one -- every other
+`mprotect` closes to every task not holding one -- every other
 address, and every other shape of those, still fails closed. That arm is silicon-only,
 and `c6blink` and `rxdrv` carry probes for it.
 
@@ -1775,12 +1775,12 @@ states one. Its `arch_dcache_invalidate` is `DCCIMVAC` by address, and it mainta
 `CCR.DC` is clear.
 
 The same macro makes the kernel's copies into and out of user memory maintain an end the owning
-thread's region set holds non-cacheable, as the acquire pair below does under translation: the
+thread's task holds non-cacheable, as the acquire pair below does under translation: the
 kernel reaches another thread's block through the cacheable background map, its own regions being
 the ones loaded.
 
 It also makes every change of a block's memory type maintained once, before the region takes
-effect: a grant that seats a non-cacheable region (a self-grant, a spawn window, a task's data)
+effect: a grant that seats a non-cacheable region (a self-grant, a task's window, its data)
 cleans the block's lines to memory then drops them, so no dirty line an earlier cacheable use left
 is evicted over what the region stores, and a cacheable grant over a block a non-cacheable region
 held since its last sync does the same, so no clean line the kernel's reads left is served stale
@@ -1796,18 +1796,16 @@ after these bullets.** The worst case each backend runs with interrupts masked:
 - armv7m maintains a range by line below the size of the data cache and once over every set and
   way from that size up, so one call runs at most as many operations as the cache has lines: 1,024
   on the i.MX RT1062's 32 KiB cache (256 sets of 4 ways of 32-byte lines), whatever the range. A
-  grant, a retype and a task's data each make one call. A thread create makes up to one call
-  per window, one for its task's data and one for its stack in one masked span
-  (`thread_region_sync`), so up to `KICKOS_MAX_THREAD_WINDOWS` + 2 calls: about 6 x 1,024
-  operations on the RT1062.
+  grant and a retype each make one call, and a thread create one, for its stack. A task create makes
+  one per memory window, one for its data and one for its entry's stack in one masked span, so up to
+  `KICKOS_MAX_THREAD_WINDOWS` + 2 calls: about 6 x 1,024 operations on the RT1062.
 - armv8a and x86_64 sync a mapping's frames outside the kernel lock, in the system call that maps
   them (`presync_prepare`, `kernel/syscall/syscall.cc`), one granule at a time with interrupts
   masked and an interrupt window (`arch_irq_window`) after each: at most one granule's lines in a
   masked span, 64 operations at 64-byte lines over 4 KiB granules, however many granules the
   mapping has. The locked pass maintains nothing: it maps only frames this call synced and no
   other call has mapped since, and otherwise sends the call back to sync again. The calls that
-  sync are a self-grant, a frame capability's map, a spawn's memory windows and its task data,
-  and an explicit task's data. The window opens for every caller, a privileged one included. A
+  sync are a self-grant, a frame capability's map, and a task create's memory windows and data. The window opens for every caller, a privileged one included. A
   caller told to stop is stopped between two rounds (a cancel) or at a window (a slay),
   privileged or not.
 - A copy into or out of a non-cacheable block makes up to three sweeps of what it copies
@@ -1815,8 +1813,8 @@ after these bullets.** The worst case each backend runs with interrupts masked:
   is at most `KOS_EP_MSG_MAX` (256) bytes: at most 5 lines a sweep at 64-byte lines, 15
   operations, and 9 lines a sweep at 32-byte lines, 27 operations.
 - armv8a, x86_64 and rv64imac clear a new reservation's frames (`kos_ram_alloc`) and copy the
-  pristine image of the static data into a new space (a spawn that builds a task, an explicit
-  task, each from the image that task runs) outside the kernel lock in the same way, one granule
+  pristine image of the static data into a new space (a task create, from the image that
+  task runs) outside the kernel lock in the same way, one granule
   under the lock at a time with an interrupt window after each, into a run no range names yet
   (`presync_run`). The source, the frames the loader put the image's window in, which no space
   maps, is written once, before any space runs, so the copy is whole however it is interleaved.
@@ -1872,13 +1870,13 @@ dropped the record when it completed, or been there when the call noted its fram
 on their type; and no free can reach a noted frame, which the caller's own task or capability
 pins for the call's life. So every round a call goes back to stands for another call that
 completed, and two callers over shared frames cannot hold each other back; a peer that keeps
-completing mappings over them can keep one waiting. A spawn's parameters and window list are
+completing mappings over them can keep one waiting. A task create's parameters and window list are
 copied into the kernel once, at its first round, and every round's plan and locked pass read that
 copy, so a sibling rewriting them cannot send it round.
 
 Under translation a cacheable mapping over frames a non-cacheable mapping held since their last
 sync owes the sync as well (`VR_SYNC_OWED` on the reservation, `FrameRun::sync_owed` on a frame
-capability's run), so a spawn window, a task's data and a frame capability's mapping all leave
+capability's run), so a task's window, its data and a frame capability's mapping all leave
 the debt behind at teardown, which maintains nothing.
 
 ### The map editor's acquire pair (`arch_aspace_acquire`, `arch_aspace_release`)
@@ -2103,7 +2101,7 @@ block gated or in reset (`pvprobe` again), and any chip's actual mask column.
 **The gate is a STRICTER possession predicate** than `arch_periph_enable`'s.
 The `KOS_SYS_PERIPH_REG_WRITE` arm (`kernel/syscall/syscall.cc`) first reads the window kind: a
 port write leaves for `port_reg_write_call`, and a kind that is neither is `-KOS_EINVAL`. For a
-device it finds the region at `place` of the caller's spawn list, the lookup
+device it finds the region at `place` of the task's window list, the lookup
 `caller_device_window` (`kernel/syscall/syscall_mem.cc`) makes (`-KOS_EBADF` for none), then
 requires that region to **CONTAIN** the whole word at `offset` (`-KOS_EINVAL` otherwise), compared against the window size so nothing wraps. No
 authority bit and no privileged exception. The containment half is not a refinement, it is what
@@ -2209,7 +2207,7 @@ A porter's in-env check is `periph_reg_write_unheld` (`selftest`, unguarded), TH
 2. A holder of a real DEV window at a base the chip does not table requires a REFUSAL
    that is neither `-KOS_EBADF` (the gate passed) nor 0 (nothing may accept an untabled
    address), so on every board with no backend it pins the default's `-KOS_ENOSYS` at
-   runtime. It finds the window **by attempting the spawn over candidate bases**. On a QEMU
+   runtime. It finds the window **by attempting the create over candidate bases**. On a QEMU
    `virt` chip the window is the RTC's, and there the arm also drives the block's enable and
    disable; a block the discovery found is never gated.
 3. The OFFSET BOUND: the same holder asks for an offset that is 4-aligned and that the
@@ -2380,7 +2378,13 @@ handler tier owns masking and a tier-2 binding has no re-arm path to undo it.
 
 ### MPU commit
 
-- `arch_mpu_apply` stashes the set at the switch decision and `kickos_arch_mpu_commit` programs
+- What a switch loads is two records: the image of the incoming thread's task, seven descriptors
+  (`ARCH_MPU_TASK_SLOTS`), and the one descriptor of its own stack. Both hold register words, encoded when
+  the set or the stack changes and never at a switch. The backend's `mpu_encoded.h` states the hardware
+  number of the stack's slot, `ARCH_MPU_STACK_SLOT`: where the number decides an overlap it is the one that
+  loses, so 0 on PMSAv7, above the chip's fixed rows, and 7 on the PMP. The task's take the other
+  numbers in order.
+- `arch_mpu_apply` stashes the two at the switch decision and `kickos_arch_mpu_commit` programs
   it in the switch epilogue: until the registers
   are swapped the outgoing thread still runs, and under the incoming set it would fault on its own stack. The stash is one cell, so a
   commit that is not a switch's (a self-grant) goes through `arch_mpu_apply_now`, which puts a
@@ -2395,7 +2399,10 @@ handler tier owns masking and a tier-2 binding has no re-arm path to undo it.
   holds the class. The record is per core where the MPU is banked per core (ARM) and per chip
   for the SYSMPU. The PMSAv7 diff is unrolled slot by slot. The rv32 PMP commit writes every
   entry; rv64imac, armv8a, x86_64, the LX6 and the sim hold no record.
-- Each region backend refuses a part too narrow for a full per-thread set: PMSAv7 and PMSAv8
+- `arch_mpu_apply_now` reaches the calling core's unit alone, so `arch/common/arch_mpu_stash.cc` refuses the
+  build of a kernel of several cores over an MPU: a port of such a chip first has a grant load the unit of
+  each core that runs a thread of the task.
+- Each region backend refuses a part too narrow for a full task set and a stack: PMSAv7 and PMSAv8
   at boot, RXv3 at build.
 
 ### Thread-local storage in kernel code and on the boot path
@@ -2975,7 +2982,7 @@ abandoned (the system never returns to boot).
   core: QEMU's `mps2` machines model the alias on all three of their cores, the AN500's M7
   included, so `mps2` answers 1 everywhere, and `an505`, which compiles the same chip file,
   answers 0.
-  Every chip answers `arch_window_gate_open`, asked on every device window of a spawn or a task
+  Every chip answers `arch_window_gate_open`, asked on every device window of a task
   create: 0 refuses it `-KOS_EPERM`. The generated chip tables answer it for a chip with no silent bus gate, opening
   everything. A chip whose bus gate refuses an access without a fault states
   `bus_gate: { traps: false }` in its chip file, which sets `KICKOS_CHIP_SILENT_BUS_GATE` to 1 in
@@ -3001,7 +3008,7 @@ symbol, and both are the fastest path to a correct backend for the next part in 
 `MPU_CTRL_ENABLE | MPU_CTRL_HFNMIENA | MPU_CTRL_PRIVDEFENA`, so HardFault and NMI handlers keep it,
 the chip fixed rows included (`boards.md`, *Every PMSAv7 board*). PMSAv8 enables it without
 `HFNMIENA`, so the MPU is off inside those handlers there and the default memory map applies. The PMSAv7
-reprogram keeps the MPU on and leaves per-thread slot `j` unmapped only between its `MPU_RASR = 0`
+reprogram keeps the MPU on and leaves switched slot `j` unmapped only between its `MPU_RASR = 0`
 and its rewrite; the PMSAv8 commit writes `MPU_CTRL = 0` and reprograms with the MPU off. Both run
 privileged with interrupts masked (`cpsid i`), on the PRIVDEFENA background. `kickos_arm_pmsav8_init`
 refuses fixed rows (invariant `pmsa-reprogram-keeps-the-fixed-rows`), so a PMSAv8 part that needs one,
@@ -3355,7 +3362,7 @@ save-frame, deferred switch.
   unprivileged thread can't fetch its first instruction. Per-task PMP enforcement
   landed at **M2**: `arch_mpu_apply` stashes the incoming set on switch-in and
   `kickos_arch_mpu_commit` programs the data and stack PMP entries (0..7, NAPOT) from the `.Lswitch` epilogue after the
-  physical swap (the deferred-commit seam) (+ `arch_mpu_region_encodable` for the grant check). The user code window is not in a thread's set: `kickos_rv32_init` writes it once as a TOR pair (entry 8 OFF at the first image's code, entry 9 TOR, R and X, at the end of the last image's), turns off every entry the kernel does not program (1 to 7 until the first commit, and 10 to 15), reads them all back, and refuses the boot when the code window did not take or an entry did not clear: a core with fewer entries ignores the writes, and an entry a boot stage locked refuses them until reset. `arch_mpu_code_window_holds` lets the kernel's pointer checks accept a range inside it. **Enforced on qemu-riscv
+  physical swap (the deferred-commit seam) (+ `arch_mpu_region_encodable` for the grant check). The user code window is not in a task's set: `kickos_rv32_init` writes it once as a TOR pair (entry 8 OFF at the first image's code, entry 9 TOR, R and X, at the end of the last image's), turns off every entry the kernel does not program (1 to 7 until the first commit, and 10 to 15), reads them all back, and refuses the boot when the code window did not take or an entry did not clear: a core with fewer entries ignores the writes, and an entry a boot stage locked refuses them until reset. `arch_mpu_code_window_holds` lets the kernel's pointer checks accept a range inside it. **Enforced on qemu-riscv
   and on the ESP32-C6**, whose peripherals also need its APM opened (`architecture.md`). No F/D extension -> soft-float, so the switch banks no FP.
 - **`gp` anchor for full-C++ under MPU** -- RISC-V small-data addresses globals as
   `gp + imm` from one `__global_pointer$`. For a full-C++ app under per-domain

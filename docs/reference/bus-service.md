@@ -195,7 +195,7 @@ says it. An engine refuses `-KOS_ENOTSUP` one the board does not wire to its bus
 - **A GPIO**, on the K64F DSPI, the PL022 and the DW_apb_ssi. The board file names the pin, `chip_selects:
   [PTC4]`. The task that serves the bus holds the window of each port a chip select is on, beside its
   controller's: `devices: [/raw/dspi0, /raw/gpio/2]`. The build names the one that is missing, whatever program
-  serves it. A thread holds four windows at most (`KICKOS_MAX_THREAD_WINDOWS`), one of them the controller's, so
+  serves it. A task holds four windows at most (`KICKOS_MAX_THREAD_WINDOWS`), one of them the controller's, so
   the chip selects of one bus are on three ports at most. Each of those ports is then closed to every other
   task. On the RP2040 and the RP2350 one window drives every pin: `devices: [/raw/spi0, /raw/sio_gpio]`.
 - **The controller's own line**, on the XMC USIC. The chip file lists the lines a channel has,

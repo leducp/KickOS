@@ -2,14 +2,14 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // K64F/DSPI0 driven by the task that holds it, the holder of the slot witness. The AIPS0 slot is
-// the only gate on DSPI0, per privilege and not per thread, so the image witnesses when it is open:
-//   - a windowless thread of the holder's task sets MCR.HALT under a slow transfer, which must
+// the only gate on DSPI0, per privilege and not per task, so the image witnesses when it is open:
+//   - a second thread of the holder's task sets MCR.HALT under a slow transfer, which must
 //     end -KOS_EIO, and the next transfer must complete;
 //   - a transfer at the slowest divider pair the device open accepts must complete;
 //   - K64DSPI_CLOSE_ARM=0: the holder closes, reopens, transfers and returns with the bus open;
 //     the watcher then reads MCR from a task of its own, which must fault: the death closed the
 //     slot;
-//   - K64DSPI_CLOSE_ARM=1: the holder closes and a windowless thread of its task reads MCR,
+//   - K64DSPI_CLOSE_ARM=1: the holder closes and a second thread of its task reads MCR,
 //     which must fault while the holder still lives: the close closed the slot.
 // No fitting is needed: a frame completes whatever SIN reads.
 
@@ -68,7 +68,6 @@ namespace
         return kos_spi_bus_open(b, "/dev/spi0", &cfg);
     }
 
-    // Holds no window: the address arrives as a value, and the open slot is what lets it in.
     void halter(void* arg)
     {
         uintptr_t const win = reinterpret_cast<uintptr_t>(arg);
@@ -139,7 +138,7 @@ int main(int, char**)
 
     say("[k64dspi] bus close rc=%d (want 0)\n", kos_spi_bus_close(&bus));
 #if K64DSPI_CLOSE_ARM
-    kos::print("[k64dspi] after the close, a thread holding no window reads MCR\n");
+    kos::print("[k64dspi] after the close, another thread of the task reads MCR\n");
     auto const p =
         kos::thread::create(probe, reinterpret_cast<void*>(win), "k64cprb", SIBLING_PRIO);
     if (not p.valid())

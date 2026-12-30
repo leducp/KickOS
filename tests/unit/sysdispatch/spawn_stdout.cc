@@ -58,7 +58,7 @@ namespace kickos
                     join_task(spawner, task(0));
                     attach_caps(spawner, KICKOS_SEAM_CAP_WIDTH);
                     k.current(kickos_kernel_core()) = spawner;
-                    EXPECT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_far), sizeof(g_far),
+                    EXPECT_TRUE(spawner->task->set.add(reinterpret_cast<uintptr_t>(&g_far), sizeof(g_far),
                                                  ARCH_MPU_R | ARCH_MPU_W));
                     Endpoint* const ep = endpoint();
                     int const idx = k.endpoints.index_of(ep);
@@ -79,7 +79,7 @@ namespace kickos
                     join_task(spawner, task(0));
                     attach_caps(spawner, KICKOS_SEAM_CAP_WIDTH);
                     k.current(kickos_kernel_core()) = spawner;
-                    EXPECT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_far), sizeof(g_far),
+                    EXPECT_TRUE(spawner->task->set.add(reinterpret_cast<uintptr_t>(&g_far), sizeof(g_far),
                                                  ARCH_MPU_R | ARCH_MPU_W));
                     Endpoint* const ep = endpoint();
                     int const idx = k.endpoints.index_of(ep);

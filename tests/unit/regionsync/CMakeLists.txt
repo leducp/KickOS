@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Philippe Leduc
 
 # The cache maintenance a region chip owes a block when a region of another memory type than its
-# last one is seated over it, at the three seats: a self-grant, and a new thread's windows, task
-# data and stack. Over the REAL kernel/thread/thread.cc, tls.cc and reent.cc,
+# last one is seated over it, at the three seats: a self-grant, a task's window and a new thread's
+# stack. Over the REAL kernel/thread/thread.cc, tls.cc and reent.cc,
 # kernel/syscall/syscall_mem.cc, kernel/grant/grant.cc and kernel/mem/ramown.cc at armv7m's
 # KICKOS_ARCH_ARENA_DCACHE, the arch's maintenance counted in its place. Linked with
 # --gc-sections: only the seats' own callees need a seam.

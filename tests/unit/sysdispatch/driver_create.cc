@@ -182,7 +182,7 @@ namespace kickos
                     join_task(c, task_);
                     attach_caps(c, KICKOS_SEAM_CAP_WIDTH);
                     testfix::seat_authority(c, authority);
-                    EXPECT_TRUE(c->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+                    EXPECT_TRUE(c->task->set.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                            ARCH_MPU_R | ARCH_MPU_W));
                     return c;
                 }

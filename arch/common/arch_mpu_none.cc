@@ -12,20 +12,21 @@
 static_assert(KICKOS_CHIP_REGION_GRANULE == 0, "the chip file states a region unit beside its page tables");
 
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image)
+                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
     (void)regions;
     (void)n;
     (void)image;
+    (void)stack;
 }
 
 void kickos_arch_mpu_commit(void) {}
 
 // Nothing is deferred, so the set is already live when apply returns.
 void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image)
+                        struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
-    arch_mpu_apply(regions, n, image);
+    arch_mpu_apply(regions, n, image, stack);
 }
 
 bool arch_mpu_region_encodable(uintptr_t base, size_t size)

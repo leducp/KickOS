@@ -139,7 +139,7 @@ namespace
         EXPECT_EQ(spawn(p), -KOS_EINVAL);
     }
 
-    TEST_F(Fake, a_device_window_a_live_thread_holds_is_busy)
+    TEST_F(Fake, a_device_window_a_live_task_holds_is_busy)
     {
         kos_window const device = {0x40000000u, 0x100u, KOS_WINDOW_DEVICE, 0};
         fake::EntryParams p = params(task());

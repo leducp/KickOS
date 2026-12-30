@@ -394,7 +394,7 @@ namespace kickos
                 {
                     held[i] = usage(KINDS[i]);
                 }
-                uintptr_t const p = spawn_params(EDIT_PARAMS, 0, 0, 0);
+                uintptr_t const p = spawn_params(EDIT_PARAMS);
                 kos_thread_t child = KOS_THREAD_NONE;
                 ASSERT_EQ(spawn(main_, p, EDIT_OUT, &child), 0);
                 g_slay_victim = kernel().threads.resolve(child);
@@ -433,7 +433,7 @@ namespace kickos
             {
                 std::array<int, 3> const live = live_objects();
                 int const runs = live_runs();
-                uintptr_t const p = spawn_params(EDIT_PARAMS, 0, 0, 0);
+                uintptr_t const p = spawn_params(EDIT_PARAMS);
                 kos_thread_t child = KOS_THREAD_NONE;
                 ASSERT_EQ(spawn(main_, p, EDIT_OUT, &child), 0);
                 uint32_t cap = KCAP_INVALID;
@@ -737,7 +737,7 @@ namespace kickos
             TEST_F(SysStackExit, a_thread_exit_unmaps_its_whole_stack_in_one_call)
             {
                 kos_thread_t child = KOS_THREAD_NONE;
-                ASSERT_EQ(spawn(main_, spawn_params(MAIN_PARAMS, 0, 0, 0),
+                ASSERT_EQ(spawn(main_, spawn_params(MAIN_PARAMS),
                                 MAIN_OUT, &child),
                           0);
                 Thread* const t = kernel().threads.resolve(child);
@@ -1009,7 +1009,7 @@ namespace kickos
             {
                 uint32_t const before = count(KOS_MEM_RANGES_FREE);
                 kos_thread_t child = KOS_THREAD_NONE;
-                ASSERT_EQ(spawn(main_, spawn_params(MAIN_PARAMS, 0, 0, 0),
+                ASSERT_EQ(spawn(main_, spawn_params(MAIN_PARAMS),
                                 MAIN_OUT, &child),
                           0);
                 Thread* const t = kernel().threads.resolve(child);

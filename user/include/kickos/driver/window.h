@@ -17,7 +17,7 @@ extern "C"
 {
 #endif
 
-    // Where the calling thread reaches the device window at place `window` of its spawn list,
+    // Where the calling task reaches the device window at place `window` of its window list,
     // for an engine whose register block is `extent` bytes: 0 for a place that holds no device
     // window, or one shorter than the block.
     static inline uintptr_t kos_device_block_regs(uint32_t window, uint32_t extent)
@@ -40,7 +40,7 @@ extern "C"
         return kos_device_block_regs(window, 0u);
     }
 
-    // The place, in the calling thread's spawn list, of the device window that starts at `base`, or
+    // The place, in the calling task's window list, of the device window that starts at `base`, or
     // KOS_TABLE_NONE.
     static inline uint32_t kos_device_window_at(uintptr_t base)
     {

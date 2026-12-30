@@ -43,7 +43,14 @@ namespace kickos
 #else
     size_t domain_region_count(Domain const*) { return 0; }
     arch_mpu_region const* domain_region_at(Domain const*, size_t) { return nullptr; }
+    Domain* domain_kernel(void) { return nullptr; }
 #endif
+}
+
+extern "C"
+{
+    size_t arch_mpu_min_region(void) { return 32u; }
+    int arch_mpu_region_pow2(void) { return 1; }
 }
 
 namespace

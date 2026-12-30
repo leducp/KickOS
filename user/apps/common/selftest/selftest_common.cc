@@ -359,6 +359,16 @@ namespace selftest
         return rc;
     }
 
+    void* scratch_block()
+    {
+        void* const blk = st_ram<SCRATCH_RAM, 0>();
+        if (blk == nullptr or st_self_grant(blk, SCRATCH_BLK, 0) != 0)
+        {
+            return nullptr;
+        }
+        return blk;
+    }
+
     ArmHold::Held* ArmHold::add(Kind kind, kos_cap_t* c)
     {
         if (n_ == MAX)

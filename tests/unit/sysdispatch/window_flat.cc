@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // A device window on a build that enforces no memory protection, over the REAL
-// kernel/syscall/syscall.cc and kernel/thread/thread.cc: the spawn records the window at its
-// place, kos_window_get answers it there, and a peripheral call names it by that place. A
-// thread's open by window rests on this on every such board.
+// kernel/syscall/syscall.cc and kernel/thread/thread.cc: a task's create records the window at its
+// place, kos_window_get answers it there in each thread of the task, and a peripheral call names it
+// by that place. An open by window rests on this on every such board.
 
 #include <kickos/cap.h>
 #include <kickos/instance.h>
@@ -16,6 +16,7 @@
 #include <kickos/sys/abi.h>
 #include <kickos/sys/errno.h>
 
+#include "create_args.h"
 #include "kseam_test.h"
 #include "region_seam.h"
 #include "stub_seam.h"
@@ -35,12 +36,23 @@ namespace
 
     void entry(void*) {}
 
+    struct Decls
+    {
+        kos_task_decl decl[1];
+        char names[8];
+    };
+    constexpr Decls DECLS = {
+        {{static_cast<uint32_t>(offsetof(Decls, names)), 0u, 0u, 0u, 1024u, 0u, KOS_DECL_ON_REQUEST,
+          PRIO, PRIO, 0u, KICKOS_SEAM_DECL_BUDGETS}},
+        "driver"};
+
     struct Block
     {
-        kos_thread_params p;
+        kos_task_params p;
         kos_window windows[2];
         kos_window got;
-        uint32_t out;
+        uintptr_t args[4];
+        kos_task_t out;
     };
     Block g_block;
 }
@@ -63,14 +75,16 @@ namespace kickos
                     Thread* const c = seat_pool(1, PRIO);
                     join_task(c, task(0));
                     attach_caps(c, KICKOS_SEAM_CAP_WIDTH);
-                    testfix::seat_authority(c, KOS_AUTH_MEMORY);
+                    testfix::seat_authority(c, KOS_AUTH_MEMORY | KOS_AUTH_TASKS);
+                    declare(DECLS.decl, 1);
+                    decl_start(reinterpret_cast<uintptr_t>(&entry));
                     kernel().current(kickos_kernel_core()) = c;
                     hold_block(c);
                 }
 
                 void hold_block(Thread* t)
                 {
-                    ASSERT_TRUE(t->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+                    ASSERT_TRUE(t->task->set.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                            ARCH_MPU_R | ARCH_MPU_W));
                 }
 
@@ -80,49 +94,48 @@ namespace kickos
                 }
             };
 
-            TEST_F(WindowFlat, a_spawned_device_window_is_recorded_at_its_place)
+            TEST_F(WindowFlat, a_tasks_device_window_is_recorded_at_its_place_for_each_thread)
             {
                 g_block.windows[0] = {STUB_WIDE_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
                 g_block.windows[PLACE] = {STUB_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
-                g_block.p.entry = entry;
-                g_block.p.prio = PRIO;
                 g_block.p.windows = g_block.windows;
                 g_block.p.window_count = 2;
-                ASSERT_EQ(thread_create_call(&g_block.p,
-                                             reinterpret_cast<uintptr_t>(&g_block.out)),
+                char const* const argv[] = {"d", nullptr};
+                ASSERT_EQ(task_create_call(0, reinterpret_cast<uintptr_t>(&g_block.p),
+                                           reinterpret_cast<uintptr_t>(&g_block.out),
+                                           reinterpret_cast<uintptr_t>(g_block.args),
+                                           pack_argv(argv, g_block.args)),
                           0);
-                Thread* const child = kernel().threads.resolve(g_block.out);
-                ASSERT_NE(child, nullptr);
-                EXPECT_TRUE(dev_window_held_by(STUB_DEVICE_BASE, 1u, child->task))
+                Task* t = nullptr;
+                {
+                    IrqLock lock;
+                    t = task_resolve(g_block.out);
+                }
+                ASSERT_NE(t, nullptr);
+                EXPECT_TRUE(dev_window_held_by(STUB_DEVICE_BASE, 1u, t))
                     << "a pin's function would be refused the driver here";
-                kernel().current(kickos_kernel_core()) = child;
-                hold_block(child);
+                Thread* const entry = KICKOS_CONTAINER_OF(t->members.head, Thread, member);
+                Thread* const worker = seat_pool(KICKOS_SEAM_THREAD_SLOTS - 1, PRIO);
+                join_task(worker, t);
+                hold_block(worker);
 
                 uintptr_t const got = reinterpret_cast<uintptr_t>(&g_block.got);
-                ASSERT_EQ(call(KOS_SYS_WINDOW_GET, PLACE, got), 0);
-                EXPECT_EQ(g_block.got.kind, KOS_WINDOW_DEVICE);
-                EXPECT_EQ(g_block.got.base, STUB_DEVICE_BASE);
-                EXPECT_EQ(g_block.got.size, 0x100u);
+                for (Thread* const c : {entry, worker})
+                {
+                    kernel().current(kickos_kernel_core()) = c;
+                    g_periph = {};
+                    ASSERT_EQ(call(KOS_SYS_WINDOW_GET, PLACE, got), 0);
+                    EXPECT_EQ(g_block.got.kind, KOS_WINDOW_DEVICE);
+                    EXPECT_EQ(g_block.got.base, STUB_DEVICE_BASE);
+                    EXPECT_EQ(g_block.got.size, 0x100u);
 
-                EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, PLACE), 0);
-                EXPECT_EQ(g_periph.enables, 1u);
-                EXPECT_EQ(g_periph.base, STUB_DEVICE_BASE);
-                EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, 0), 0);
-                EXPECT_EQ(g_periph.base, STUB_WIDE_DEVICE_BASE);
-                EXPECT_EQ(call(KOS_SYS_WINDOW_GET, 2, got), -KOS_EBADF);
-            }
-
-            TEST_F(WindowFlat, a_thread_create_answers_its_priority_before_its_windows)
-            {
-                static kos_window const unreadable[1] = {};
-                g_block.p.entry = entry;
-                g_block.p.prio = 0;
-                g_block.p.windows = unreadable;
-                g_block.p.window_count = 1;
-                uintptr_t const out = reinterpret_cast<uintptr_t>(&g_block.out);
-                EXPECT_EQ(thread_create_call(&g_block.p, out), -KOS_EINVAL);
-                g_block.p.prio = PRIO;
-                EXPECT_EQ(thread_create_call(&g_block.p, out), -KOS_EFAULT);
+                    EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, PLACE), 0);
+                    EXPECT_EQ(g_periph.enables, 1u);
+                    EXPECT_EQ(g_periph.base, STUB_DEVICE_BASE);
+                    EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, 0), 0);
+                    EXPECT_EQ(g_periph.base, STUB_WIDE_DEVICE_BASE);
+                    EXPECT_EQ(call(KOS_SYS_WINDOW_GET, 2, got), -KOS_EBADF);
+                }
             }
 
             TEST_F(WindowFlat, a_chip_with_no_device_that_masters_the_bus_has_no_dma_memory)

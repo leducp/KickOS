@@ -61,7 +61,7 @@ namespace kickos
             join_task(spawner, task(0));
             attach_caps(spawner, KICKOS_SEAM_CAP_WIDTH);
             k.current(kickos_kernel_core()) = spawner;
-            ASSERT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_grants), sizeof(g_grants),
+            ASSERT_TRUE(spawner->task->set.add(reinterpret_cast<uintptr_t>(&g_grants), sizeof(g_grants),
                                          ARCH_MPU_R | ARCH_MPU_W));
             static char const forged[] = "a\n=== PANIC\x1b\x7f";
             static_assert(sizeof(forged) <= KICKOS_THREAD_NAME_MAX);
@@ -89,7 +89,7 @@ namespace kickos
             join_task(spawner, task(0));
             attach_caps(spawner, KICKOS_SEAM_CAP_WIDTH);
             k.current(kickos_kernel_core()) = spawner;
-            ASSERT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_grants), sizeof(g_grants),
+            ASSERT_TRUE(spawner->task->set.add(reinterpret_cast<uintptr_t>(&g_grants), sizeof(g_grants),
                                          ARCH_MPU_R | ARCH_MPU_W));
             char* const last = reinterpret_cast<char*>(&g_grants) + sizeof(g_grants) - 2u;
             memset(last, 'x', 2u);

@@ -422,8 +422,8 @@ def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_s
     sizing.pools["tasks"] = kernel + 1 + len(tasks)
     if translating:
         # Two the kernel keeps, root's, and for each task its own and two spaces of tasks already
-        # dead that it may still hold: the one it borrows its block from and the one its entry
-        # thread's windows map.
+        # dead that it may still hold: the one it borrows its block from and the one its
+        # windows map.
         sizing.pools["domains"] = 3 + 3 * len(tasks)
     else:
         # A task started on request may get a block from its creator. The kernel keeps two for good

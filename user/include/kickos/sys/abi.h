@@ -645,18 +645,18 @@ struct kos_cap_grant
     uint8_t rights_mask;  // subset of the source cap's rights (kos_cap_rights bits)
 };
 
-// What one window of a spawn's list reaches.
+// What one window of a task create's list reaches, in every thread of the task.
 enum kos_window_kind
 {
     // Device registers, R|W and never executable, inside a bus aperture the chip states, which
-    // holds no RAM (-KOS_EINVAL), with one holder: overlapping a window a live thread holds, or
+    // holds no RAM (-KOS_EINVAL), with one holder: overlapping a window a task holds, or
     // another device entry of the same list, is -KOS_EBUSY. Needs KOS_AUTH_MEMORY, and
     // KOS_AUTH_BUS_MASTER as well over a device its chip file marks `bus_master` (-KOS_EPERM).
     // Never a system call's buffer (-KOS_EFAULT). Takes no flag, and its place in the list is
     // what the kos_periph_* calls name.
     KOS_WINDOW_DEVICE = 0,
-    // A block the spawner's task reserved with kos_ram_alloc, or any part on whole granules of
-    // an AMP partition's user share where the spawner is in root's task (<kickos/amp.h>), at
+    // A block the creator's task reserved with kos_ram_alloc, or any part on whole granules of
+    // an AMP partition's user share where the creator is in root's task (<kickos/amp.h>), at
     // the address kos_window_get answers; a list names a block in one window at most
     // (-KOS_EINVAL). The block keeps one memory type wherever it is mapped: a window asking
     // another is -KOS_EBUSY.
@@ -715,18 +715,14 @@ struct kos_thread_params
     // RR slice, in time the thread runs: one preempted comes back to the rest of it. 0 => none.
     // Below 0 or above UINT32_MAX nanoseconds: -KOS_EINVAL.
     kos_duration_t quantum;
-    // The windows this thread holds, each its own and none its task's (0 => none), read
-    // once at the spawn. More than KICKOS_MAX_THREAD_WINDOWS entries: -KOS_EINVAL.
-    // A region backend refuses (-KOS_EINVAL) a child whose data, windows and stack overlap in a
-    // way its MPU cannot decide as the kernel does: any overlap on ARMv8-M.
-    struct kos_window const* windows;
-    uint16_t window_count;
     void* stack_base;    // caller-owned thread stack; 0 => kernel default (KICKOS_USER_STACK_SIZE).
                          // Must be a block the CALLER'S TASK reserved with kos_ram_alloc, a
                          // sibling task's included. Under translation it must ALSO be
                          // reachable in the task the child joins. App static data is neither,
                          // nor is the AMP user share: -KOS_EPERM.
-                         // -KOS_EINVAL unless 16-aligned.
+                         // -KOS_EINVAL unless 16-aligned, and where it overlaps memory of the task
+                         // in a way the MPU cannot decide as the kernel does: on ARMv8-M any overlap
+                         // but a stack that lies whole in one block the task reads and writes.
     uint32_t stack_size; // size of the caller stack (bytes); ignored when stack_base == 0.
                          // -KOS_EINVAL unless a multiple of 16 and at least KICKOS_MIN_STACK_SIZE
                          // plus the carve: the thread's libc state (KICKOS_REENT_CARVE) and the

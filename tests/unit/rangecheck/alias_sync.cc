@@ -124,9 +124,10 @@ namespace kickos
                     unback_all();
                     ASSERT_TRUE(seat_backing(VA, g_mem, sizeof(g_mem), VA + PAGE));
 #else
+                    join_task(owner_, task(0));
                     uintptr_t const base = reinterpret_cast<uintptr_t>(g_mem);
-                    ASSERT_TRUE(owner_->mpu.add(base, PAGE, ARCH_MPU_R | ARCH_MPU_W));
-                    ASSERT_TRUE(owner_->mpu.add(base + PAGE, PAGE,
+                    ASSERT_TRUE(owner_->task->set.add(base, PAGE, ARCH_MPU_R | ARCH_MPU_W));
+                    ASSERT_TRUE(owner_->task->set.add(base + PAGE, PAGE,
                                                 ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_NOCACHE));
 #endif
                     ASSERT_NE(user_space_of(owner_), nullptr)
@@ -253,11 +254,11 @@ namespace kickos
             {
                 uintptr_t const base = reinterpret_cast<uintptr_t>(g_mem);
                 g_owed = false;
-                grant_sync(&owner_->mpu, base, PAGE, ARCH_MPU_R | ARCH_MPU_W);
-                grant_sync(&owner_->mpu, base + PAGE, 2 * PAGE, ARCH_MPU_R | ARCH_MPU_W);
+                grant_sync(&owner_->task->set, base, PAGE, ARCH_MPU_R | ARCH_MPU_W);
+                grant_sync(&owner_->task->set, base + PAGE, 2 * PAGE, ARCH_MPU_R | ARCH_MPU_W);
                 EXPECT_EQ(dcache_count(), 0u)
                     << "a cacheable region retyped, or another extent, owes nothing";
-                grant_sync(&owner_->mpu, base + PAGE, PAGE, ARCH_MPU_R | ARCH_MPU_W);
+                grant_sync(&owner_->task->set, base + PAGE, PAGE, ARCH_MPU_R | ARCH_MPU_W);
                 ASSERT_EQ(dcache_count(), 1u) << "the stale lines of the non-cacheable use go";
                 expect_op(0, PAGE, PAGE, false);
                 EXPECT_EQ(g_marked, 0);
@@ -309,7 +310,8 @@ namespace kickos
             TEST_F(AliasSync, a_device_region_over_the_end_is_not_maintained)
             {
                 Thread* const dev = seat_pool(1, PRIO);
-                ASSERT_TRUE(dev->mpu.add(reinterpret_cast<uintptr_t>(&g_mem[PAGE]), PAGE,
+                join_task(dev, task(1));
+                ASSERT_TRUE(dev->task->set.add(reinterpret_cast<uintptr_t>(&g_mem[PAGE]), PAGE,
                                          ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV
                                              | ARCH_MPU_NOCACHE));
                 ASSERT_TRUE(kaccess_to_user(user_space_of(dev), user(PAGE + 8), g_bytes, LEN));
@@ -319,6 +321,7 @@ namespace kickos
             TEST_F(AliasSync, another_owners_non_cacheable_region_is_not_this_ends)
             {
                 Thread* const other = seat_pool(1, PRIO);
+                join_task(other, task(1));
                 ASSERT_TRUE(kaccess_to_user(user_space_of(other), user(PAGE + 8), g_bytes, LEN));
                 EXPECT_EQ(memcmp(&g_mem[PAGE + 8], g_bytes, LEN), 0);
                 EXPECT_EQ(dcache_count(), 0u) << "the end's owner answers, not the address";

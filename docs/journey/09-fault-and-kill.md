@@ -507,9 +507,9 @@ has been popped.
   so nobody else is cancelled here.
 
 - `mutex_owner_exit` hands over the mutexes it holds (Stop 7).
-- `c->mpu.drop_devices()`: give back any device window the thread held, so a supervisor that
-  restarts a driver can claim the device again.
-- `task_release`: the thread leaves its task. It is counted as **sweeping** until its
+- `task_release`: the thread leaves its task. The last one to leave lets go of the task's device
+  windows, so a supervisor that restarts a driver can claim the device again. As long as one
+  thread is left, the task keeps them. The thread is counted as **sweeping** until its
   capabilities are closed (next stop), so the task slot is not reused under it.
 - `task_end_created_by`: any task this thread created ends with it, one for each hold of the
   lock. A dead thread's pool slot will be reused, and the new occupant must not inherit power
@@ -929,7 +929,7 @@ If any test fails, the same handler panics instead.
    QEMU exit status. Check with `break kickos::task_cancel_mark` and `p t->refcount` (it is now
    more than one).
 2. **An MPU fault with an address.** Run `mpu_fault` (`user/apps/common/mpu_fault/main.cc`),
-   whose thread writes just past its granted region. Predict the CFSR bits and whether
+   whose thread writes just past the region its task was granted. Predict the CFSR bits and whether
    `kickos_fault_record` gets `addr_valid = 1`. Check at `break kickos_fault_record`, and
    compare the address with the `[domain] expect fault at` line the app prints.
 3. **A fault during the exit.** Reason through what Stop 3's `dying` test does if a thread

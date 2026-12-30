@@ -230,7 +230,7 @@ namespace kickos
 
             TEST_F(OutDeliver, a_spawn_whose_handle_is_refused_leaves_no_thread)
             {
-                uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                uintptr_t const p = spawn_params(MAIN_PARAMS);
                 uint32_t const members = task_member_count(task_);
                 size_t const frames = host_pool_used();
 

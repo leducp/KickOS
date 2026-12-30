@@ -171,11 +171,15 @@ namespace kickos
     // waiter with MUTEX_OWNER_DIED, then recompute the dying thread's priority over what it
     // still holds. A word it holds with no waiter keeps its id, which the next taker finds dead.
     void mutex_owner_exit(Thread* dying, Held held);
+    // Whose threads lose a write: where a backend translates, those of a space.
 #if KICKOS_HAVE_ASPACE
-    // `space` no longer maps [base, base + bytes) for a writer: every waiter of that space
-    // parked through an address in it ends with -KOS_EFAULT. Caller holds IrqLock.
-    void word_reach_lost(struct arch_aspace* space, uintptr_t base, size_t bytes, Held held);
+    using WordReachOwner = struct arch_aspace*;
+#else
+    using WordReachOwner = Task const*;
 #endif
+    // `owner` no longer reaches [base, base + bytes) as ordinary writable memory: every waiter of
+    // it parked through an address in there ends with -KOS_EFAULT. Caller holds IrqLock.
+    void word_reach_lost(WordReachOwner owner, uintptr_t base, size_t bytes, Held held);
     // The plain word pair (<kickos/sys.h>, kos_word_wait and kos_word_wake), thread
     // context only, each taking its own IrqLock: word_wake drops it to retry a lost
     // compare-and-swap. A PI record's word answers -KOS_EINVAL to both, as a plain record's does

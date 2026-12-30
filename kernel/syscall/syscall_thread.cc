@@ -36,7 +36,7 @@ namespace kickos
 {
     namespace
     {
-        // spawn_locked built the thread, not yet runnable, with maps left to passes.
+        // The entry thread is built, not yet runnable, with maps left to passes.
         constexpr int SPAWN_PENDING = 1;
         // A pass was refused for a sync another call's completed edit took from its record.
         constexpr int SPAWN_RESYNC = 2;
@@ -53,11 +53,6 @@ namespace kickos
         {
 #if KICKOS_HAVE_ASPACE
             (void)k;
-            // The windows went in after the stack, and go back before it. Both were mapped
-            // inside this spawn's one bracket, so no waiter parked on them.
-            aspace_window_unmap_holder(domain_space(task_domain(tk)),
-                                       domain_ranges_mut(task_domain(tk)),
-                                       static_cast<uint16_t>(slot + 1));
             if (attr.kstack_owned)
             {
                 ustack_free(task_domain(tk),
@@ -75,72 +70,41 @@ namespace kickos
         }
 
 #if KICKOS_HAVE_ASPACE
-        // Maps the admitted windows into tk's space where the kernel chooses, held by `slot`: a
-        // device at its own frames, a memory window at the frames of the spawner's reservation,
-        // whose domain it holds until unmapped. One pass of pages in all, the rest left pending.
-        // spawn_unwind takes back a partial list.
-        int spawn_map_windows(Task* tk, kos_window const* list, uint16_t n, int slot)
+        // Maps the admitted window `w` into `into`'s space where the kernel chooses: a device at its
+        // own frames, a memory window at the frames of the creator's reservation, whose domain it
+        // holds until unmapped. At most `budget` pages, taken off it; the rest stays pending.
+        int window_map(Domain* into, kos_window const& w, uint32_t place, size_t* budget)
         {
-            Domain* const into = task_domain(tk);
-            Domain* const own = thread_domain(sched::current());
-            size_t budget = ASPACE_MAP_PASS_PAGES;
-            for (uint16_t i = 0; i < n; i++)
+            if (w.kind == KOS_WINDOW_PORTS)
             {
-                kos_window const& w = list[i];
-                if (w.kind == KOS_WINDOW_PORTS)
+                return 0; // the switch loads a port window; nothing is mapped
+            }
+            arch_phys_addr_t pa = w.base;
+            uint32_t rights = ARCH_MAP_R | ARCH_MAP_W;
+            enum arch_map_memtype type = ARCH_MAP_DEVICE;
+            Domain* donor = nullptr;
+            if (w.kind == KOS_WINDOW_MEMORY)
+            {
+                pa = aspace_frame_of(w.base);
+                type = ARCH_MAP_NORMAL;
+                donor = thread_domain(sched::current());
+                if ((w.flags & KOS_WINDOW_RO) != 0)
                 {
-                    continue; // the switch loads a port window; nothing is mapped
+                    rights = ARCH_MAP_R;
                 }
-                arch_phys_addr_t pa = w.base;
-                uint32_t rights = ARCH_MAP_R | ARCH_MAP_W;
-                enum arch_map_memtype type = ARCH_MAP_DEVICE;
-                Domain* donor = nullptr;
-                if (w.kind == KOS_WINDOW_MEMORY)
+                if ((w.flags & KOS_WINDOW_UNCACHED) != 0)
                 {
-                    pa = aspace_frame_of(w.base);
-                    type = ARCH_MAP_NORMAL;
-                    donor = own;
-                    if ((w.flags & KOS_WINDOW_RO) != 0)
-                    {
-                        rights = ARCH_MAP_R;
-                    }
-                    if ((w.flags & KOS_WINDOW_UNCACHED) != 0)
-                    {
-                        type = ARCH_MAP_NOCACHE;
-                    }
-                }
-                int const rc = aspace_window_map(domain_payer(into), domain_space(into),
-                                                 domain_ranges_mut(into), pa, w.size, rights,
-                                                 type, static_cast<uint16_t>(slot + 1), i, donor,
-                                                 &budget);
-                if (rc != 0)
-                {
-                    return rc;
+                    type = ARCH_MAP_NOCACHE;
                 }
             }
-            return 0;
+            return aspace_window_map(domain_payer(into), domain_space(into), domain_ranges_mut(into),
+                                     pa, w.size, rights, type, place, donor, budget);
         }
 #endif
 
-        // Whether an entry of `kind` before entry i of a staged window list overlaps it.
-        bool earlier_overlaps(kos_window const* list, uint16_t i, uint8_t kind)
-        {
-            uintptr_t const last = list[i].base + list[i].size - 1u;
-            for (uint16_t j = 0; j < i; j++)
-            {
-                if (list[j].kind == kind
-                    and grant_ranges_overlap(list[i].base, last, list[j].base,
-                                             list[j].base + list[j].size - 1u))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        // Admits entry i of a staged window list, the entries before it already admitted, or
-        // answers why not; the child joins `into`. Caller holds IrqLock. noinline, as
-        // spawn_unwind: its locals would otherwise sit in the armv7m SVC chain's widest frame.
+        // Admits entry i of a staged window list for `into`, which holds the entries before it, or
+        // answers why not. Caller holds IrqLock. noinline: its locals would otherwise sit in the
+        // armv7m SVC chain's widest frame.
         __attribute__((noinline)) int window_admit(kos_window const* list, uint16_t i,
                                                    Task const* into)
         {
@@ -167,8 +131,7 @@ namespace kickos
                 {
                     return -KOS_EINVAL;
                 }
-                if (not port_window_free(w.base, w.size)
-                    or earlier_overlaps(list, i, KOS_WINDOW_PORTS))
+                if (not port_window_free(w.base, w.size))
                 {
                     return -KOS_EBUSY;
                 }
@@ -192,9 +155,8 @@ namespace kickos
                     }
                 }
 #if KICKOS_HAVE_ASPACE
-                // One reservation of the spawner's own, named whole, which the child's space
-                // maps again where the kernel chooses; a handed-off one is another space's. The
-                // spawn's own task data is checked where the window is mapped, after it.
+                // One reservation of the creator's own, named whole, which the new space maps
+                // again where the kernel chooses; a handed-off one is another space's.
                 size_t const g = arch_aspace_granule();
                 VirtualRanges const* const own = domain_ranges(thread_domain(c));
 #if KICKOS_AMP_SHARE
@@ -230,25 +192,8 @@ namespace kickos
                 }
                 return 0;
 #else
-                uint32_t const attr = window_memory_attr(w.flags);
-                int const arc = ram_region_admit(c, w.base, w.size, attr, RAM_ADMIT_GRANT);
-                if (arc != 0)
-                {
-                    return arc;
-                }
-                arch_mpu_region data = {};
-                Domain const* const dom = task_domain(into);
-                if (dom != domain_kernel() and domain_region_count(dom) > 0)
-                {
-                    data = *domain_region_at(dom, 0);
-                }
-                if (data.size != 0 and ((data.attr ^ attr) & ARCH_MPU_NOCACHE) != 0
-                    and grant_ranges_overlap(w.base, w.base + ram_grant_extent(w.size) - 1u,
-                                             data.base, data.base + data.size - 1u))
-                {
-                    return -KOS_EBUSY;
-                }
-                return 0;
+                return ram_region_admit(c, w.base, w.size, window_memory_attr(w.flags),
+                                        RAM_ADMIT_GRANT);
 #endif
             }
             if (w.kind != KOS_WINDOW_DEVICE or w.flags != 0)
@@ -274,14 +219,57 @@ namespace kickos
             {
                 return -KOS_EBUSY; // already held: no stealing
             }
-            if (console_window_withheld(w.base, w.size, into)
-                or earlier_overlaps(list, i, KOS_WINDOW_DEVICE))
+            if (console_window_withheld(w.base, w.size, into))
             {
-                return -KOS_EBUSY; // the console's, or held twice within one list
+                return -KOS_EBUSY;
             }
             return 0;
         }
 
+        // `n` windows at the caller's `from` into window_stage.
+        int windows_in(kos_window const* from, uint16_t n);
+
+        // Gives the task a create built its windows, each at its place in the list: 0, or a refusal
+        // that leaves a part of them, which its caller takes back. Caller holds IrqLock. noinline
+        // as window_admit.
+        __attribute__((noinline)) int windows_give(Task* t, kos_window const* from, uint16_t n)
+        {
+            if (n == 0)
+            {
+                return 0;
+            }
+            kos_window const* const list = kernel().window_stage;
+            int const src = windows_in(from, n);
+            if (src != 0)
+            {
+                return src;
+            }
+#if KICKOS_HAVE_ASPACE
+            size_t budget = ASPACE_MAP_PASS_PAGES;
+#endif
+            for (uint16_t i = 0; i < n; i++)
+            {
+                int rc = window_admit(list, i, t);
+#if KICKOS_HAVE_ASPACE
+                if (rc == 0)
+                {
+                    rc = window_map(task_domain(t), list[i], i, &budget);
+                }
+#endif
+                if (rc != 0)
+                {
+                    return rc;
+                }
+                task_window_seat(t, list[i], static_cast<uint8_t>(i));
+            }
+#if KICKOS_MEMORY_ENFORCED and KICKOS_REGION_UNIT
+            if (not t->set.overlaps_expressible())
+            {
+                return -KOS_EINVAL;
+            }
+#endif
+            return 0;
+        }
 
         int task_create_admit(Thread* c, void* mem_base, size_t mem_size, uint32_t mem_attr)
         {
@@ -352,22 +340,12 @@ namespace kickos
             {
                 return -KOS_EINVAL;
             }
-#if KICKOS_HAVE_ASPACE
-            PresyncRecord const* const r = spawn_record();
-            if (r != nullptr)
-            {
-                *out = r->params;
-                return r->params_rc;
-            }
-#endif
             return user_in(out, p);
         }
 
-        // `p`'s windows into window_stage.
-        int spawn_windows_in(kos_thread_params const* p)
+        int windows_in(kos_window const* from, uint16_t n)
         {
-            uint16_t const n = p->window_count;
-            if (n > KICKOS_MAX_THREAD_WINDOWS or p->windows == nullptr)
+            if (n > KICKOS_MAX_THREAD_WINDOWS or from == nullptr)
             {
                 return -KOS_EINVAL;
             }
@@ -383,7 +361,7 @@ namespace kickos
                 return r->windows_rc;
             }
 #endif
-            return user_in(out, p->windows, n);
+            return user_in(out, from, n);
         }
 
         // A create's `n` grants into grant_stage and the new task's index of each into dest_stage,
@@ -546,42 +524,6 @@ namespace kickos
             return 0;
         }
 
-        // Leaves the admitted window list in window_stage.
-        int spawn_windows_admit(kos_thread_params const* p, Task const* into)
-        {
-            // A window is the thread's own region, carried by no task or domain. The call's
-            // admission and the commit in thread_create run inside one IrqLock, so the pair is
-            // atomic. Snapshotted in one pass and admitted from the copy, as the grant list is.
-            if (p->window_count > 0)
-            {
-                int const rc = spawn_windows_in(p);
-                if (rc != 0)
-                {
-                    return rc;
-                }
-                for (uint16_t i = 0; i < p->window_count; i++)
-                {
-                    int const wrc = window_admit(kernel().window_stage, i, into);
-                    if (wrc != 0)
-                    {
-                        return wrc;
-                    }
-                }
-            }
-#if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
-            // A cacheable stack under one of this spawn's own non-cacheable windows is incoherent;
-            // spawn_stack_admit asked what is held already.
-            if (p->stack_base != nullptr
-                and not stack_type_free(reinterpret_cast<uintptr_t>(p->stack_base),
-                                        arch_ram_region_size(p->stack_size), kernel().window_stage,
-                                        p->window_count))
-            {
-                return -KOS_EBUSY;
-            }
-#endif
-            return 0;
-        }
-
         // The flags, the policy and the quantum.
         int spawn_policy_admit(kos_thread_params const* p)
         {
@@ -601,8 +543,7 @@ namespace kickos
             return 0;
         }
 
-        // Shared by the plan and the locked pass, before any claim. Leaves the admitted window
-        // list in window_stage. Caller holds IrqLock.
+        // Before any claim. Caller holds IrqLock.
         int spawn_admit(kos_thread_params const* p, Task const* into)
         {
             // prio indexes the ready lists and drives a 1u<<prio bitmap shift, so an
@@ -617,20 +558,12 @@ namespace kickos
             {
                 return -KOS_EPERM;
             }
-            int rc = spawn_stack_admit(p, into);
-            if (rc == 0)
-            {
-                rc = spawn_windows_admit(p, into);
-            }
-            if (rc == 0)
-            {
-                rc = spawn_policy_admit(p);
-            }
+            int const rc = spawn_stack_admit(p, into);
             if (rc != 0)
             {
                 return rc;
             }
-            return 0;
+            return spawn_policy_admit(p);
         }
 
         // kill_tag_of never answers KILL_TAG_NONE, so an orphan (a child whose spawner's slot
@@ -684,20 +617,6 @@ namespace kickos
 #endif
     }
 
-    void spawn_presync_enter(kos_thread_params const* p)
-    {
-        PresyncRecord* const r = presync_record();
-        if (r == nullptr)
-        {
-            return;
-        }
-        r->params_rc = static_cast<int16_t>(user_in(&r->params, p));
-        if (r->params_rc == 0)
-        {
-            presync_windows_in(r, r->params.windows, r->params.window_count);
-        }
-    }
-
     void task_spawn_presync_enter(uintptr_t pu)
     {
         PresyncRecord* const r = presync_record();
@@ -712,22 +631,6 @@ namespace kickos
             presync_windows_in(r, r->task_params.windows, r->task_params.window_count);
         }
     }
-
-#if KICKOS_ARCH_ALIAS_DCACHE
-    void spawn_presync_plan()
-    {
-        Thread* const c = sched::current();
-        PresyncRecord const* const r = presync_record();
-        if (c == nullptr or c->task == nullptr or r == nullptr or r->params_rc != 0)
-        {
-            return;
-        }
-        if (spawn_admit(&r->params, c->task) == 0)
-        {
-            presync_windows_note(c, r);
-        }
-    }
-#endif
 
     namespace
     {
@@ -990,8 +893,6 @@ namespace kickos
             attr.policy = Policy::RR;
         }
         attr.quantum_ns = static_cast<uint32_t>(p->quantum.ns);
-        attr.windows = kernel().window_stage;
-        attr.window_count = p->window_count;
         attr.task = tk;
         attr.spawner_tag = k.threads.kill_tag_of(spawner);
         // The first member a non-member seats.
@@ -1054,23 +955,13 @@ namespace kickos
             attr.kstack_owned = true;
 #endif
         }
-        bool pending = false;
 #if KICKOS_HAVE_ASPACE
-        int const wrc = spawn_map_windows(tk, kernel().window_stage, p->window_count, i);
-        if (wrc != 0)
+        if (args != nullptr and aspace_create_pending(domain_ranges(task_domain(tk))))
         {
-            spawn_unwind(k, attr, tk, stack, stack_size, i);
-            return wrc;
-        }
-        pending = aspace_create_pending(domain_ranges(task_domain(tk)),
-                                        static_cast<uint16_t>(i + 1));
-        if (pending)
-        {
-            // Every table its later passes can need, taken before this bracket: no pass after it
-            // is refused.
-            int const trc = presync_tables_arm(
-                domain_payer(task_domain(tk)),
-                aspace_create_tables(domain_ranges(task_domain(tk)), static_cast<uint16_t>(i + 1)));
+            // Every table the create's later passes can need, taken before this bracket: no pass
+            // after it is refused.
+            int const trc = presync_tables_arm(domain_payer(task_domain(tk)),
+                                               aspace_create_tables(domain_ranges(task_domain(tk))));
             if (trc != 0)
             {
                 spawn_unwind(k, attr, tk, stack, stack_size, i);
@@ -1109,11 +1000,11 @@ namespace kickos
             attr.arg_bytes = static_cast<uint16_t>(bytes);
             arg = reinterpret_cast<void*>(va);
         }
-#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
-        attr.regions = thread_regions_stage(task_domain(tk), attr, stack, stack_size);
+#if KICKOS_MEMORY_ENFORCED and KICKOS_REGION_UNIT
         // On PMSAv8 any overlap faults the child's exception entry and the kernel's own reads of
         // its frame.
-        if (not attr.regions->overlaps_expressible())
+        if (not tk->set.admits_stack(reinterpret_cast<uintptr_t>(stack),
+                                     arch_ram_region_size(stack_size)))
         {
             spawn_unwind(k, attr, tk, stack, stack_size, i);
             return -KOS_EINVAL;
@@ -1131,7 +1022,7 @@ namespace kickos
                 return crc_caps;
             }
         }
-        else if (not pending)
+        else
         {
             kos_thread_t const named = k.threads.handle_for(i);
             if (not kaccess_to_user(user_space_of(spawner), out, &named, sizeof(named)))
@@ -1143,17 +1034,6 @@ namespace kickos
         thread_create(&k.threads.slots()[i], p->entry, arg, stack, stack_size, attr);
         Thread* const made = &k.threads.slots()[i];
         *child = made;
-        if (pending)
-        {
-#if KICKOS_HAVE_ASPACE
-            // The spawner's exit abandons it (task_abandon_building) until spawn_finish adds it.
-            if (into == nullptr)
-            {
-                presync_record()->building = static_cast<uint32_t>(k.threads.handle_for(i)) + 1u;
-            }
-#endif
-            return SPAWN_PENDING;
-        }
         // Stays inside the lock: a spawner slain between an allocated child and sched::add never
         // returns to its continuation (switch_book redirects a CANCEL_SLAY thread to the exit
         // stub), leaving a fully built INACTIVE orphan that nothing frees.
@@ -1161,13 +1041,10 @@ namespace kickos
         {
             sched::add(made, lock);
         }
-        presync_commit();
         return 0;
     }
 
-    // noinline: its frame is not on spawn_finish's interrupt windows.
-    __attribute__((noinline)) static int spawn_masked(kos_thread_params const* p, uintptr_t out,
-                                                      int* child)
+    int thread_create_call(kos_thread_params const* p, uintptr_t out)
     {
         IrqLock lock;
 #if KICKOS_HAVE_ASPACE
@@ -1191,20 +1068,15 @@ namespace kickos
             kname = namebuf;
         }
         Thread* made = nullptr;
-        int const rc = spawn_locked(&params, kname, nullptr, nullptr, out, lock, &made);
-        if (rc == SPAWN_PENDING)
-        {
-            *child = kernel().threads.handle_for(kernel().threads.index_of(made));
-        }
-        return rc;
+        return spawn_locked(&params, kname, nullptr, nullptr, out, lock, &made);
     }
 
 #if KICKOS_HAVE_ASPACE
     namespace
     {
-        // A create's maps again from its record, after another call's completed edit dropped
-        // it: noted under the lock, synced outside it. For a task create, its data block too.
-        void create_resync(bool task)
+        // A create's maps again from its record, its data block too, after another call's
+        // completed edit dropped it: noted under the lock, synced outside it.
+        void create_resync()
         {
 #if KICKOS_ARCH_ALIAS_DCACHE
             {
@@ -1216,8 +1088,7 @@ namespace kickos
                 presync_windows_note(c, r);
                 uint32_t attr = 0;
                 kos_task_params const& tp = r->task_params;
-                if (task and tp.block != nullptr and tp.size != 0
-                    and mem_flags_to_attr(tp.flags, &attr))
+                if (tp.block != nullptr and tp.size != 0 and mem_flags_to_attr(tp.flags, &attr))
                 {
                     enum arch_map_memtype type = ARCH_MAP_NORMAL;
                     if ((attr & ARCH_MPU_NOCACHE) != 0)
@@ -1229,8 +1100,6 @@ namespace kickos
                 }
             }
             presync_run();
-#else
-            (void)task;
 #endif
         }
 
@@ -1245,9 +1114,9 @@ namespace kickos
 
         // One locked pass of a create's table reserve, toward a bound over every place its
         // ranges can land, before anything is built: 1 while short, else 0, a refusal kept for
-        // the build's arm to answer. A task create's new task does not exist yet: its reserve is
-        // charged to no task until the arm, and bounded by its declaration's PAGES.
-        __attribute__((noinline)) int create_tables_pass(bool task, uint32_t decl)
+        // the build's arm to answer. The new task does not exist yet: its reserve is charged to no
+        // task until the arm, and bounded by its declaration's PAGES.
+        __attribute__((noinline)) int create_tables_pass(uint32_t decl)
         {
             IrqLock lock;
             Thread* const c = sched::current();
@@ -1265,37 +1134,31 @@ namespace kickos
                     window_tables(r->windows[i].size, &pages, &need);
                 }
             }
-            Task const* payer = domain_payer(task_domain(c->task));
-            if (task)
+            kos_task_params const& tp = r->task_params;
+            if (r->params_rc != 0)
             {
-                kos_task_params const& tp = r->task_params;
-                if (r->params_rc != 0)
-                {
-                    return 0;
-                }
-                if (tp.block != nullptr and tp.size != 0)
-                {
-                    window_tables(tp.size, &pages, &need);
-                }
-                if (create_admit(c, decl) != 0)
-                {
-                    return 0;
-                }
-                payer = nullptr;
-                kos_task_decl const* const d = image_decl(decl);
-                if (pages > ASPACE_MAP_PASS_PAGES
-                    and (d == nullptr
-                         or need > d->budgets[static_cast<size_t>(BudgetKind::PAGES)]))
-                {
-                    r->table_refusal = -KOS_EAGAIN;
-                    return 0;
-                }
+                return 0;
+            }
+            if (tp.block != nullptr and tp.size != 0)
+            {
+                window_tables(tp.size, &pages, &need);
+            }
+            if (create_admit(c, decl) != 0)
+            {
+                return 0;
+            }
+            kos_task_decl const* const d = image_decl(decl);
+            if (pages > ASPACE_MAP_PASS_PAGES
+                and (d == nullptr or need > d->budgets[static_cast<size_t>(BudgetKind::PAGES)]))
+            {
+                r->table_refusal = -KOS_EAGAIN;
+                return 0;
             }
             if (pages <= ASPACE_MAP_PASS_PAGES)
             {
                 return 0;
             }
-            int const rc = presync_tables_take_pass(payer, need);
+            int const rc = presync_tables_take_pass(nullptr, need);
             if (rc < 0)
             {
                 r->table_refusal = static_cast<int16_t>(rc);
@@ -1305,10 +1168,10 @@ namespace kickos
         }
 
         // A create's table reserve, a bounded pass at a time with a window between.
-        __attribute__((noinline)) void create_tables_take(bool task, uint32_t decl)
+        __attribute__((noinline)) void create_tables_take(uint32_t decl)
         {
             presync_record()->table_refusal = 0;
-            while (create_tables_pass(task, decl) > 0)
+            while (create_tables_pass(decl) > 0)
             {
                 presync_yield();
             }
@@ -1341,10 +1204,9 @@ namespace kickos
                 return -KOS_ECANCELED;
             }
             Domain* const d = thread_domain(entry);
-            uint16_t const holder = static_cast<uint16_t>(kernel().threads.index_of(entry) + 1);
             MapPass pass;
             int const rc = aspace_create_pass(domain_payer(d), domain_space(d), domain_ranges_mut(d),
-                                              holder, &pass);
+                                              &pass);
             if (rc > 0)
             {
                 return SPAWN_PENDING;
@@ -1357,14 +1219,14 @@ namespace kickos
         }
 
         // Every pass of create_pass with an interrupt window between: 0 or the refusal.
-        inline __attribute__((always_inline)) int create_passes(int built, bool task)
+        inline __attribute__((always_inline)) int create_passes(int built)
         {
             while (true)
             {
                 int const rc = create_pass(built);
                 if (rc == SPAWN_RESYNC)
                 {
-                    create_resync(task);
+                    create_resync();
                     continue;
                 }
                 if (rc != SPAWN_PENDING)
@@ -1374,60 +1236,8 @@ namespace kickos
                 presync_yield();
             }
         }
-
-        // A thread create's child is mapped, named to its spawner and made runnable, or
-        // abandoned unnamed and the create refused.
-        __attribute__((noinline)) int spawn_finish(int built, uintptr_t out)
-        {
-            int rc = create_passes(built, false);
-            IrqLock lock;
-            Thread* const spawner = sched::current();
-            Thread* const child = task_built(built);
-            if (rc == 0 and child == nullptr)
-            {
-                rc = -KOS_ECANCELED;
-            }
-            if (rc == 0 and task_ended(child->task))
-            {
-                rc = -KOS_EBUSY;
-            }
-            if (rc == 0)
-            {
-                kos_thread_t const named = built;
-                if (not kaccess_to_user(user_space_of(spawner), out, &named, sizeof(named)))
-                {
-                    rc = -KOS_EFAULT;
-                }
-            }
-            if (rc != 0)
-            {
-                task_abandon_building(lock);
-                return rc;
-            }
-            presync_record()->building = 0;
-            sched::add(child, lock);
-            presync_commit();
-            return 0;
-        }
     }
 #endif
-
-    int thread_create_call(kos_thread_params const* p, uintptr_t out)
-    {
-#if KICKOS_HAVE_ASPACE
-        create_tables_take(false, 0u);
-#endif
-        int child = -1;
-        int rc = spawn_masked(p, out, &child);
-#if KICKOS_HAVE_ASPACE
-        if (rc == SPAWN_PENDING)
-        {
-            rc = spawn_finish(child, out);
-        }
-        create_tables_release();
-#endif
-        return rc;
-    }
 
     namespace
     {
@@ -1861,8 +1671,6 @@ namespace kickos
             p.arg = tp.block;
             p.prio = d.priority;
             p.policy = KOS_POLICY_FIFO;
-            p.windows = tp.windows;
-            p.window_count = tp.window_count;
             p.stack_base = tp.stack;
             p.stack_size = tp.stack_size;
             Task* t = nullptr;
@@ -1872,17 +1680,23 @@ namespace kickos
                 return rc;
             }
             cap_seat_authority(t, d.authority);
+            Thread* held = nullptr;
             rc = pins_give(c, tp, t);
+            if (rc == 0)
+            {
+                rc = windows_give(t, tp.windows, tp.window_count);
+            }
+            if (rc == 0)
+            {
+                rc = spawn_locked(&p, image_decl_name(&d), &args, t, 0, lock, &held);
+            }
             if (rc != 0)
             {
-                task_drop_hold(t, lock);
-                return rc;
-            }
-            Thread* held = nullptr;
-            rc = spawn_locked(&p, image_decl_name(&d), &args, t, 0, lock, &held);
-            bool const pending = rc == SPAWN_PENDING;
-            if (rc != 0 and not pending)
-            {
+#if KICKOS_HAVE_ASPACE
+                // Mapped inside this one bracket, so nobody parked on them.
+                aspace_windows_unmap(domain_space(task_domain(t)),
+                                     domain_ranges_mut(task_domain(t)));
+#endif
                 task_drop_hold(t, lock);
                 return rc;
             }
@@ -1891,11 +1705,14 @@ namespace kickos
                 task_ready_seat(t, ready);
             }
             out->entry = kernel().threads.handle_for(kernel().threads.index_of(held));
-            if (pending)
+#if KICKOS_HAVE_ASPACE
+            if (aspace_create_pending(domain_ranges(task_domain(t))))
             {
                 out->task = task_handle(t);
                 return SPAWN_PENDING;
             }
+#endif
+            presync_commit();
             return task_name_and_start(t, held, uout, lock);
         }
 
@@ -1931,7 +1748,7 @@ namespace kickos
         // the handle is written. The entry stays its task's member until it starts.
         __attribute__((noinline)) int task_finish(Created const& made, uintptr_t uout)
         {
-            int rc = create_passes(made.entry, true);
+            int rc = create_passes(made.entry);
             IrqLock lock;
             Thread* const entry = task_built(made.entry);
             if (rc == 0 and (entry == nullptr or task_ended(entry->task)))
@@ -1966,7 +1783,7 @@ namespace kickos
         }
         Created made;
 #if KICKOS_HAVE_ASPACE
-        create_tables_take(true, args.decl);
+        create_tables_take(args.decl);
 #endif
         int rc = task_create_locked(args, pu, out, &made);
 #if KICKOS_HAVE_ASPACE

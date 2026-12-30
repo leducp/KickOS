@@ -100,7 +100,7 @@ void arch_init(void)
 ```
 
 `kickos_arm_pmsav8_init` does the one-time setup. It refuses a part with fewer descriptors than
-a thread's region set needs (`MPU_TYPE.DREGION`, read from the hardware). It programs the
+a task's regions and one stack need (`MPU_TYPE.DREGION`, read from the hardware). It programs the
 memory-attribute table `MPU_MAIR0`: on v8-M a region does not carry its memory type; it carries
 a 3-bit index (`AttrIndx`) into eight attribute bytes, and KickOS fills three of them once:
 slot 0 Normal write-back (`0xFF`), slot 1 Device (`0x04`), slot 2 Normal non-cacheable
@@ -172,18 +172,23 @@ time and never turns the unit off. The commit masks interrupts across the window
 longer held by then.
 
 It still writes only what changed. A per-core record `g_mpu_held` remembers the words last
-written, and the loop skips a slot whose two words already stand:
+written, and the loop skips a slot whose two words already stand. The regions of the task take
+slots 0 to 6, and the stack of the running thread takes slot 7 (`ARCH_MPU_STACK_SLOT`):
 
 ```c
-        if (not total and held->rbar[i] == img->rbar[i] and held->rlar[i] == img->rlar[i])
+        struct arch_mpu_slot const* want = stack;
+        if (i != ARCH_MPU_STACK_SLOT)
+        {
+            want = &img->slot[i];
+        }
+        if (not total and held[i].rbar == want->rbar and held[i].rlar == want->rlar)
         {
             continue;
         }
         reg32(MPU_RNR) = static_cast<uint32_t>(i);
-        reg32(MPU_RBAR) = img->rbar[i];
-        reg32(MPU_RLAR) = img->rlar[i];
-        held->rbar[i] = img->rbar[i];
-        held->rlar[i] = img->rlar[i];
+        reg32(MPU_RBAR) = want->rbar;
+        reg32(MPU_RLAR) = want->rlar;
+        held[i] = *want;
 ```
 
 `MPU_RNR` selects the descriptor; `MPU_RBAR` and `MPU_RLAR` are then that descriptor's two words.
@@ -198,18 +203,18 @@ written, and the loop skips a slot whose two words already stand:
 0xe000ed9c:  0x10000006  0x103fffe1
 (gdb) set {unsigned}0xE000ED98 = 1
 (gdb) x/2wx 0xE000ED9C
-0xe000ed9c:  0x38010003  0x3801ffe1
+0xe000ed9c:  0x38010003  0x380102a1
 (gdb) set {unsigned}0xE000ED98 = 2
 (gdb) x/2wx 0xE000ED9C
-0xe000ed9c:  0x38022003  0x38023fe1
-(gdb) set {unsigned}0xE000ED98 = 3
-(gdb) x/2wx 0xE000ED9C
 0xe000ed9c:  0x00000000  0x00000000
-(gdb) p *g_arch_current.v_._M_b._M_p
-$1 = {sp = 939671484, npriv = 1, resting_npriv = 1, stack_lo = 939663360, stack_hi = 939671552, kernel_sp = 939525200, splim = 939663464}
+(gdb) set {unsigned}0xE000ED98 = 7
+(gdb) x/2wx 0xE000ED9C
+0xe000ed9c:  0x38014943  0x38016921
+(gdb) p/x *g_arch_current.v_._M_b._M_p
+$1 = {sp = 0x38016900, npriv = 0x1, resting_npriv = 0x1, stack_lo = 0x38014ac0, stack_hi = 0x38016940, kernel_sp = 0x38001330, exc_return = 0xfffffffd, splim = 0x38014b28, result = 0x0, result_owed = 0x0}
 ```
 `MPU_CTRL` = 5 (`ENABLE` and `PRIVDEFENA`). Writing `MPU_RNR` from gdb is safe here: the
-commit sets it before every write. Stop 5 decodes the three descriptors.
+commit sets it before every write. Stop 5 decodes the three descriptors in use.
 
 **Why, and the contract:** [Reference: invariants, `mpu-apply-on-every-switch-in` and `pmsa-reprogram-keeps-the-fixed-rows`](../reference/invariants.md),
 [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md)
@@ -252,10 +257,11 @@ in bits 2:1. `RLAR` carries the limit, the `AttrIndx` into `MAIR`, and the enabl
 Now decode Stop 4's words. Descriptor 0: base `0x10000000`, `AP` = `11` (read-only, any
 privilege), `XN` clear; limit `0x103fffe0` plus 31, so up to `0x103fffff`; `AttrIndx` 0
 (Normal); enabled. That is the 4 MiB code bank, readable and executable by the thread.
-Descriptor 1: `0x38010000` to `0x3801ffff`, `AP` = `01` (read-write, any), `XN` set: the
-application's data. Descriptor 2: `0x38022000` to `0x38023fff`, read-write, execute-never: the
-thread's own 8 KiB stack, and you can check it against `stack_lo` and `stack_hi` (`0x38022000`
-and `0x38024000`) in the context printed above. Descriptor 3 is disabled.
+Descriptor 1: `0x38010000` to `0x380102bf`, `AP` = `01` (read-write, any), `XN` set: the
+data of the init's image, 704 bytes. Those two are the task's. Descriptor 7: `0x38014940` to
+`0x3801693f`, read-write, execute-never: the thread's own 8 KiB stack. You can check it against the
+context printed above: `stack_hi` is `0x38016940`, and `stack_lo`, `0x38014ac0`, lies past the C
+library state at the base of the block. Descriptor 2 is disabled, and so are the others.
 
 A region the encoder cannot name exactly gets `RLAR` = 0, which leaves the slot disabled. It is
 never widened to the nearest boundary, because widening would grant bytes nobody asked for.
@@ -266,7 +272,9 @@ one included, and the `PRIVDEFENA` background does not rescue it. Each backend n
 as `ARCH_MPU_OVERLAP` in its `mpu_encoded.h` (`ARCH_MPU_OVERLAP_FAULTS` here,
 `ARCH_MPU_OVERLAP_HIGHER` for PMSAv7). `MpuSet::admits` (`kernel/include/kickos/mpuset.h`)
 reads it when a grant is added: under the faulting rule, a new region that would overlap one
-already seated is refused rather than programmed.
+already seated is refused rather than programmed. A thread's stack is judged the same way against
+the regions of its task (`MpuSet::admits_stack`), with one case that needs no judging: a stack that
+lies whole in a block the task reads and writes takes no descriptor, so nothing overlaps.
 
 **Try it:** the decode above is of Stop 4's output, so there is no separate stop. To see the
 encoder and the overlap rule run on the host, read `tests/unit/mpuoverlap/hw_armv7m_pmsav8.cc`,
@@ -296,12 +304,12 @@ So the software guard in `PendSV_Handler` keeps only its upper bound on this cor
 **Try it:** run to the end of the first commit as in Stop 4, then:
 ```
 (gdb) info registers psp psplim msplim control
-psp            0x38023fe0
-psplim         0x38022068
+psp            0x38016920
+psplim         0x38014b28
 msplim         0x381fc000
 control        0x1
 (gdb) p/x ((unsigned*)g_arch_current.v_._M_b._M_p)[3]
-$1 = 0x38022000
+$1 = 0x38014ac0
 (gdb) p/x &__kickos_ram_end
 $2 = 0x381fc000
 ```
@@ -330,13 +338,13 @@ $1 = 0x4
 (gdb) x/wx 0xE000ED28
 0xe000ed28:  0x00000082
 (gdb) x/wx 0xE000ED34
-0xe000ed34:  0x38029000
+0xe000ed34:  0x381fb000
 (gdb) p/x $lr
 $2 = 0xfffffffd
 ```
 The exception number in `xPSR` is 4, MemManage. `CFSR` = `0x82`: `DACCVIOL` (a data access
 violation) and `MMARVALID` (the address register holds the faulting address). `MMFAR` is the
-address the thread touched, one no region of its set covers. After `continue` the console prints
+address the thread touched, one that neither its task's regions nor its stack covers. After `continue` the console prints
 `=== THREAD FAULT === thread 'domainA' killed, system continues`.
 
 **Why, and the contract:** [Book: Interrupts and traps](../book/interrupts-and-traps.md),
@@ -350,12 +358,11 @@ address the thread touched, one no region of its set covers. After `continue` th
 
 ## Exercises
 
-1. Stop 5 says PMSAv8 needs no power-of-two rounding. Take descriptor 1 (`0x38010000`, 64 KiB)
+1. Stop 5 says PMSAv8 needs no power-of-two rounding. Take descriptor 1 (`0x38010000`, 704 bytes)
    and work out whether PMSAv7 could describe it in one region. Then pick a 48 KiB buffer at
    `0x38010000` and answer the same question for both revisions.
 2. In Stop 4, `finish` once more from a later commit, between two threads of the same task.
-   Predict which of the three descriptors the commit actually rewrites, then step through the
-   loop to check.
+   Predict which descriptors the commit actually rewrites, then step through the loop to check.
 3. Stop 6: `svc_trampoline` moves SP from the thread's stack onto its kernel block, which lies
    below it in memory here, and writes the block's limit beside the move with interrupts
    masked. Say what an interrupt taken between the two instructions would be checked against

@@ -209,6 +209,29 @@ namespace kickos
         return &d->regions[i];
     }
 
+    void domain_regions_seat(Domain const* d, size_t image, MpuSet* set)
+    {
+        set->clear();
+        if (d != domain_kernel())
+        {
+            set->append_statics(image);
+        }
+        bool fitted = true;
+        for (size_t i = 0; i < domain_region_count(d); i++)
+        {
+            arch_mpu_region const* const r = domain_region_at(d, i);
+            fitted = set->add(r->base, r->size, r->attr) and fitted;
+        }
+        KICKOS_ASSERT(fitted);
+#if KICKOS_MEMORY_ENFORCED
+        // Rule 7 backstop: no region may overlap a kernel-reserved block.
+        for (arch_mpu_region const& r : *set)
+        {
+            KICKOS_ASSERT(not grant_hits_reserved(r.base, r.size));
+        }
+#endif
+    }
+
     Domain* domain_kernel(void)
     {
         return &kernel().domains()[KDOM_KERNEL_INDEX];

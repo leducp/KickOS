@@ -6,9 +6,9 @@ By the end of this chapter you will have followed a block of RAM from the moment
 the kernel for it to the moment another thread writes into it, and you will have watched the
 memory protection unit (MPU) refuse a write one byte past the end of what was granted. On the
 way you will see where the block's bytes come from, how the kernel remembers who reserved it,
-how a thread's set of regions is assembled and encoded into MPU descriptor words, and why those
-words are written into the MPU only at the physical context switch and not when the scheduler
-picks the next thread.
+how a grant joins the regions of a task and is encoded into MPU descriptor words, what a thread
+adds to them, and why those words are written into the MPU only at the physical context switch and
+not when the scheduler picks the next thread.
 
 The ideas live in the Book. [Protection follows the CPU, not the scheduler's intent](../book/protection-follows-the-cpu-not-the-schedulers-intent.md)
 is the main one: it explains why the commit sits where Stop 9 finds it.
@@ -27,8 +27,9 @@ multiple of that size. Remember that: it shapes every number in this chapter.
 
 The MPU does not translate addresses. Every thread sees the same physical memory at the same
 addresses, and the MPU only decides which of those addresses each thread may touch. So "sharing
-memory" on this machine never means mapping a page somewhere new. It means adding a row to a
-second thread's table that covers the same bytes.
+memory" on this machine never means mapping a page somewhere new. The threads of one **task** share
+one list of regions, so what the task is granted, each of its threads reaches. Sharing with another
+task means adding a row to that task's list that covers the same bytes.
 
 That is also why this chapter has no **frame object**. On a part with page tables, KickOS hands
 out physical frames as kernel objects (`kos_frame_create`), and a holder maps them into an
@@ -45,23 +46,24 @@ exactly the three things this chapter is about:
 ```
     void* rA = kos_ram_alloc(BLOCK);
     // ...
-    kos_window win = {};
-    win.base = reinterpret_cast<uintptr_t>(rA);
-    win.size = REGION;
-    win.kind = KOS_WINDOW_MEMORY;
-    auto w = kos::thread::create(domainA_worker, nullptr, "domainA", 1,
-                                 {.windows = &win, .window_count = 1});
+    if (kos_mem_self_grant(rA, REGION, 0) != 0)
+    {
+        kos::print("[domain] ERROR: the grant of region A was refused\n");
+        return 1;
+    }
+    auto w = kos::thread::create(domainA_worker, rA, "domainA", 1);
+    // ...
     (void)w.join();
 ```
 
-`main` reserves an 8 KiB block (`BLOCK`), then starts a thread called `domainA` with one
-**window** over the low 4 KiB of that block (`REGION`). The worker reads the window's base with
-`kos_window_get`, writes inside its 4 KiB, which works, then writes at `base + REGION`, the first
-byte of the high half, which nobody granted it. That write faults, the kernel kills `domainA`,
-`main`'s join returns, and the system carries on.
+`main` reserves an 8 KiB block (`BLOCK`), grants its task the low 4 KiB of that block (`REGION`),
+then starts a thread called `domainA`, which gets the block's address as its argument. The worker
+writes inside the 4 KiB, which works although it asked for nothing: the grant is its task's. Then it
+writes at `base + REGION`, the first byte of the high half, which nobody granted. That write faults,
+the kernel kills `domainA`, `main`'s join returns, and the system carries on.
 
-Two stops near the end use the `selftest` image instead, for the two other ways of sharing a
-block: granting it to yourself, and granting it to a thread of another task.
+One stop near the end uses the `selftest` image instead, for the other way of sharing a block:
+giving it to another task.
 
 ```
 qemu-system-arm -M mps2-an386 -nographic -semihosting \
@@ -91,11 +93,12 @@ compiled here, is this:
                 // The block AND the record of who reserved it (ramown.h).
                 block = ram_owner_alloc(c->task, static_cast<size_t>(a0));
             }
-            // Cleared over the extent a region grants, with interrupts open: no other task can
-            // name the block, and the arena never takes one back, so this is its only clear.
+            // ...
             if (block != nullptr)
             {
                 ram_block_clear(block, arch_ram_region_size(static_cast<size_t>(a0)));
+                IrqLock lock;
+                ram_owner_open(sched::current()->task, block);
             }
             return reinterpret_cast<uintptr_t>(block);
 ```
@@ -103,21 +106,20 @@ compiled here, is this:
 Three things to notice. Reserving memory is an **authority** (`AUTH_MEMORY`), a power the task
 was given at spawn, checked on the calling thread. The return value is a pointer, so there is no
 room for an error code: every failure returns `NULL`. And the block is zeroed after the lock is
-dropped, so a large clear does not hold off interrupts.
+dropped, so a large clear does not hold off interrupts. Nobody can name the block before it is
+clean: `ram_owner_open` marks it usable only then.
 
-A reservation grants **no access**. `main` gets an address back, but its own MPU table has no row
-for it, so `main` cannot read or write the block. The `mpu_fault` app relies on that: it never
-touches the block itself.
+A reservation grants **no access**. `main` gets an address back, but its task has no region for
+it, so `main` cannot read or write the block until Stop 5.
 
-**Try it:** `break kickos::ram_owner_alloc if size == 8192`, `continue`, `bt`. The first
-`kos_ram_alloc` of the run is the init's 64-byte private block, which is why the condition is
-there.
+**Try it:** `break main`, `continue`, `delete`, `break kickos::ram_owner_alloc`, `continue`, `bt`.
+The init reserves blocks of its own earlier in the boot, which is why you go to `main` first.
 
 ```
-Breakpoint 1, kickos::ram_owner_alloc (owner=0x20002d44 <kickos::(anonymous namespace)::system_pools+8708>, size=size@entry=8192) at .../kernel/mem/ramown.cc:59
-#1  0x00007048 in (anonymous namespace)::syscall_body (nr=<optimized out>, a0=8192, ...) at .../kernel/syscall/syscall.cc:889
-#2  syscall_dispatch (nr=<optimized out>, a0=8192, ...) at .../kernel/syscall/syscall.cc:431
-#3  0x00000e0e in svc_trampoline () at .../arch/arm/armv7m/switch.S:690
+Breakpoint 2, kickos::ram_owner_alloc (owner=0x200025b8 <kickos::(anonymous namespace)::system_pools+7288>, size=size@entry=8192) at .../kernel/mem/ramown.cc:165
+#1  0x000093aa in (anonymous namespace)::syscall_body (nr=<optimized out>, a0=8192, ...) at .../kernel/syscall/syscall.cc:1201
+#2  syscall_dispatch (nr=<optimized out>, a0=8192, ...) at .../kernel/syscall/syscall.cc:760
+#3  0x00000660 in svc_trampoline () at .../arch/arm/armv7m/switch.S:710
 ```
 
 `owner` is `main`'s task. The kernel's objects (tasks, threads, domains) sit in the pools the
@@ -128,32 +130,34 @@ build sizes, `system_pools`.
 (the paragraph on arena confinement), the `kos_ram_alloc` comment in `user/include/kickos/sys.h`.
 
 ### Stop 2: where the bytes come from
-**Where:** `arch/common/arch_ram_common.cc`, `arch_ram_alloc`; `arch/include/kickos/arch/arch.h`,
-`arch_ram_region_size`
+**Where:** `kernel/mem/ramown.cc`, `ram_ranges_carve` and `place`;
+`arch/common/arch_ram_common.cc`, `arch_ram_alloc` and `arch_ram_carve`;
+`arch/include/kickos/arch/arch.h`, `arch_ram_region_size`
 
 The bytes come from the **user-RAM arena**: one stretch of SRAM between two linker symbols,
 `__kickos_ram_start` and `__kickos_ram_end`. The shared Cortex-M layout in
 `arch/arm/common/cortexm.ld.h` places them, and the chip's linker script includes it
-(`arch/arm/chip/mps2/mps2.ld`; on the f411, `arch/arm/chip/stm32f411/stm32f411.ld`). The
-allocator is a **bump allocator** (`ram_arena_alloc` in `arch/common/ram_arena.h`, its state
-`g_arena`): a counter, `used`, that only grows, and one kept gap, the largest alignment run-up a
-block skipped, which a later block that fits it takes. Nothing is ever given back. The kernel
-takes its own blocks from the same arena: the boot stacks before any app runs, and later a
-default stack for each thread spawned without one. That is why the counter is not zero when the
-first app asks.
+(`arch/arm/chip/mps2/mps2.ld`; on the f411, `arch/arm/chip/stm32f411/stm32f411.ld`). The arena is
+used from both ends, and its state is `g_arena` (`arch/common/ram_arena.h`):
 
-Before it bumps, it rounds the request up to a size one MPU row can describe and aligns the base
-to that size: the code is in [01, Stop 7](01-power-on.md#stop-7-the-arena-hands-out-the-first-two-stacks),
-where the same allocator hands out the boot stacks.
+- **From the top down**, at boot, `ram_ranges_carve` cuts one **range** for each task the
+  composition declares, as large as its RAM budget, for the life of the system. `held` counts what
+  the ranges took.
+- **From the bottom up**, a **bump allocator** (`ram_arena_alloc`) hands out blocks that never come
+  back: the boot stacks, the init's own blocks, and a default stack for each thread spawned
+  without one. `used` counts them, and one kept gap is the largest alignment run-up a block
+  skipped, which a later block that fits it takes.
 
-On PMSAv7 `arch_ram_region_size` rounds up to the next power of two, with a floor of 32 bytes.
-An 8 KiB request is already a power of two, so it stays 8 KiB, but it must start on an 8 KiB
-boundary. A 24-byte request (you will see one at Stop 10) becomes 32 bytes. The rounding is
-done here, at allocation, so a later grant of the whole block never has to round up into a
-neighbour.
+`main` is a declared task, so its block is placed inside its own range (`place`), from the top of
+the range down. When the task is created again after its death, all its blocks go back at once.
 
-**Try it:** at the Stop 1 breakpoint, print the arena bounds and its state, then `finish` and
-print the state again:
+A size is always rounded up to one a single MPU row can describe, and the base is aligned to that
+size. On PMSAv7 `arch_ram_region_size` rounds up to the next power of two, with a floor of 32
+bytes. An 8 KiB request is already a power of two, so it stays 8 KiB, but it must start on an
+8 KiB boundary. A 24-byte request becomes 32 bytes. The rounding is done here, at allocation, so a
+later grant of the whole block never has to round up into a neighbour.
+
+**Try it:** at the Stop 1 breakpoint, print the arena bounds and its state, then `finish`:
 
 ```
 (gdb) p/x (unsigned long)__kickos_ram_start
@@ -161,16 +165,14 @@ $1 = 0x20018400
 (gdb) p/x (unsigned long)__kickos_ram_end
 $2 = 0x203fc000
 (gdb) p/x '(anonymous namespace)::g_arena'
-$3 = {used = 0x5c00, gap_off = 0x240, gap_len = 0x19c0}
+$3 = {used = 0x5c00, gap_off = 0x240, gap_len = 0x19c0, held = 0x2000, spare_off = 0x0, spare_len = 0x0}
 (gdb) finish
-Value returned is $4 = (void *) 0x2001e000
-(gdb) p/x '(anonymous namespace)::g_arena'
-$5 = {used = 0x7c00, gap_off = 0x240, gap_len = 0x19c0}
+Value returned is $4 = (void *) 0x203fa000
 ```
 
-`0x2001e000` is a multiple of `0x2000` (8 KiB): natural alignment at work. The counter was at
-`0x20018400 + 0x5c00 = 0x2001e000`, already aligned, so the block is bumped there and the kept
-gap does not change: 8 KiB does not fit in it.
+`main` is the one task here, and its RAM budget is 8 KiB: `held` is `0x2000`, so its range runs from
+`0x203fc000 - 0x2000 = 0x203fa000` to the end of the arena, and the block takes all of it.
+`0x203fa000` is a multiple of `0x2000`: natural alignment at work.
 
 **Why, and the contract:** [Book: Thread stacks](../book/thread-stacks-and-the-kiss-tension.md)
 (why a no-free bump arena), [Reference: Memory domains](../reference/architecture.md#memory-domains-the-isolation-unit)
@@ -180,11 +182,10 @@ gap does not change: 8 KiB does not fit in it.
 **Where:** `kernel/mem/ramown.cc`, `ram_owner_alloc` and `ram_owner_nameable`;
 `kernel/include/kickos/ramown.h`
 
-The bump allocator keeps no owner, and the MPU does not care who reserved what. So
-`ram_owner_alloc` writes a small record beside the allocation: base, rounded size, and the
-**task** that asked. A task is the group of threads that share one memory domain; ownership is
-per task, so any thread of the reserving task may use the block, and a thread of another task
-may not.
+The arena keeps no owner, and the MPU does not care who reserved what. So `ram_owner_alloc` writes
+a small record beside the allocation, base and rounded size, on a chain that belongs to the
+**task** that asked. A task is the group of threads that share one set of regions; ownership is per
+task, so any thread of the reserving task may use the block, and a thread of another task may not.
 
 ```
         if (not admit(owner, rsz))
@@ -196,50 +197,55 @@ may not.
         {
             return nullptr;
         }
-        void* const p = arch_ram_alloc(size);
-        if (p == nullptr)
+        uintptr_t at = 0;
+        if (task_decl_of(owner) < 0)
         {
-            return nullptr;
+            at = reinterpret_cast<uintptr_t>(arch_ram_alloc(size));
+        }
+        else
+        {
+            at = place(*task_ram_base(owner), range_size(owner), rsz, arch_ram_region_align(size),
+                       &link);
         }
         // ...
-        record(owner, slot, reinterpret_cast<uintptr_t>(p), static_cast<uint32_t>(rsz));
+        record(link, slot, at, static_cast<uint32_t>(rsz));
 ```
 
 The order matters. The task's budget (`admit`: one more block, so many more bytes) and a free
-record are checked before the arena is spent: since the arena never takes a block back,
-allocating first and then finding the table full would lose the block for the life of the
-image. `record` also chains the record onto the task's own list, so a lookup walks only that
-task's blocks.
+record are checked before any memory is taken: the arena never takes back a block of the init's (the
+first arm), so allocating first and then finding the table full would lose it for the life of the
+image. Because the records hang on the task, a lookup walks only that task's blocks.
 
-Later, every path that lets a caller name a range of RAM (a spawn's memory window, a task's
-block, a caller-owned stack, `kos_mem_self_grant`) asks `ram_owner_nameable`: is this range inside
-one block that the caller's task reserved? The owner is stored as a task handle with a generation
-number, so when a task dies its blocks become nameable by nobody, even if its slot is reused.
+Later, every path that lets a caller name a range of RAM (`kos_mem_self_grant`, a new task's memory
+window or block, a caller-owned stack) asks `ram_owner_nameable`: is this range inside one block
+that the caller's task reserved, and that is open?
 
 **Try it:** after the `finish` of Stop 2, print the record table, `kickos_kernel_pools.ram_owners`:
 
 ```
-(gdb) p kickos_kernel_pools.ram_owners[0]
-$6 = {base = 536970752, size = 64, owner = 2, next = 0}
-(gdb) p kickos_kernel_pools.ram_owners[1]
-$7 = {base = 536993792, size = 8192, owner = 3, next = 0}
+(gdb) p/x kickos_kernel_pools.ram_owners[0]
+$5 = {base = 0x20018600, size = 0x40, next = 0x0, open = 0x1}
+(gdb) p/x kickos_kernel_pools.ram_owners[1]
+$6 = {base = 0x2001c000, size = 0x2000, next = 0x1, open = 0x1}
+(gdb) p/x kickos_kernel_pools.ram_owners[2]
+$7 = {base = 0x203fa000, size = 0x2000, next = 0x0, open = 0x0}
 ```
 
-`536993792` is `0x2001e000`. Entry 0 is the init's 64-byte block.
+Entries 0 and 1 are the init's: its 64-byte private block, and the stack it reserved for `main`.
+They are chained (`next` is an index plus one). Entry 2 is `main`'s new block, not open yet: the
+clear has not run.
 
 **Why, and the contract:** [Reference: Invariants](../reference/invariants.md),
 `arena-block-owner-is-the-reserving-task`.
 
-### Stop 4: admitting the window at spawn
-**Where:** `kernel/syscall/syscall_thread.cc`, `spawn_windows_admit` and `window_admit`;
-`kernel/thread/thread.cc`, `ram_region_admit`; `kernel/grant/grant.cc`, `grant_region_admissible`
+### Stop 4: admitting the grant
+**Where:** `kernel/syscall/syscall.cc`, `syscall_body` (the `KOS_SYS_MEM_SELF_GRANT` case);
+`kernel/thread/thread.cc`, `task_self_grant` and `ram_region_admit`; `kernel/grant/grant.cc`,
+`grant_region_admissible`
 
-A `KOS_WINDOW_MEMORY` entry in the spawn's window list asks for a **memory window**: the new
-thread gets access to that range, read/write unless the window's flags say otherwise. The spawn
-path ([08](08-spawn-and-caps.md) walks it whole) copies the list once and admits each window
-before it spends anything (`spawn_windows_admit`). For a memory window `window_admit` refuses an
-unknown flag, and a list that names the same block twice (`-KOS_EINVAL`), then asks
-`ram_region_admit`:
+`kos_mem_self_grant` asks the kernel to let the caller's task use a range it reserved. The syscall
+checks the authority and the arguments, and answers 0 at once if the whole task already reaches the
+range. Otherwise it calls `task_self_grant`, whose first step is `ram_region_admit`:
 
 ```
         if (not grant_nocache_admissible(attr))
@@ -275,147 +281,161 @@ memory type, cached in one place and uncached in another? (`-KOS_EBUSY`.) Notice
 is checked at its **rounded** size (`ram_grant_extent`), the size the MPU row will really cover,
 never at the size the caller typed.
 
-**Try it:** `break kickos::ram_region_admit`, `continue`, `bt 4`, then `finish`:
+The same function admits every other grant of RAM: a memory window or a block for a new task, and
+a stack the caller brings.
+
+**Try it:** from Stop 3, `delete`, `break kickos::ram_region_admit`, `continue`, `bt 3`, then
+`finish`:
 
 ```
-Breakpoint 2, kickos::ram_region_admit (granter=granter@entry=0x200024e8 <...>, base=536993792, size=4096, attr=attr@entry=3, how=how@entry=kickos::RAM_ADMIT_GRANT) at .../kernel/thread/thread.cc:331
-#1  0x000086be in kickos::(anonymous namespace)::window_admit (i=i@entry=0, into=into@entry=0x20002d44 <...>, list=0x200007b8 <...>) at .../kernel/syscall/syscall_thread.cc:226
-#2  0x00008d30 in kickos::(anonymous namespace)::spawn_windows_admit (p=0x20000878 <...>, into=0x20002d44 <...>, staged=false) at .../kernel/syscall/syscall_thread.cc:469
-#3  kickos::(anonymous namespace)::spawn_admit (p=0x20000878 <...>, into=0x20002d44 <...>, staged=false) at .../kernel/syscall/syscall_thread.cc:549
+Breakpoint 3, kickos::ram_region_admit (granter=granter@entry=0x20001fc0 <...>, base=base@entry=541040640, size=size@entry=4096, attr=attr@entry=3, how=how@entry=kickos::RAM_ADMIT_SELF) at .../kernel/thread/thread.cc:319
+#1  0x00003fca in kickos::task_self_grant (c=c@entry=0x20001fc0 <...>, base=base@entry=541040640, size=size@entry=4096, attr=attr@entry=3, held=...) at .../kernel/thread/thread.cc:363
+#2  0x00009480 in (anonymous namespace)::syscall_body (nr=<optimized out>, a0=541040640, a1=4096, ...) at .../kernel/syscall/syscall.cc:1275
 (gdb) finish
-Value returned is $10 = 0
+Value returned is $8 = 0
 ```
 
-`attr=3` is `ARCH_MPU_R | ARCH_MPU_W` (`arch/include/kickos/arch/arch.h`: R is bit 0, W bit 1,
-X bit 2, `ARCH_MPU_DEV` bit 3, `ARCH_MPU_NOCACHE` bit 4). `into` is the task the child joins:
-`main`'s own, the `owner` of Stop 1.
+`541040640` is `0x203fa000`. `attr=3` is `ARCH_MPU_R | ARCH_MPU_W`
+(`arch/include/kickos/arch/arch.h`: R is bit 0, W bit 1, X bit 2, `ARCH_MPU_DEV` bit 3,
+`ARCH_MPU_NOCACHE` bit 4).
 
 **Why, and the contract:** [Reference: Memory domains](../reference/architecture.md#memory-domains-the-isolation-unit)
 ("Rule 7 -- the grant path refuses kernel-reserved blocks"),
 [Reference: Invariants](../reference/invariants.md), `grant-refuses-kernel-reserved-blocks`.
 
-### Stop 5: a window is the thread's, a domain is the task's
-**Where:** `kernel/syscall/syscall_thread.cc`, `spawn_locked`; `kernel/domain/domain.cc`,
-`domain_for`
+### Stop 5: the grant joins the task's set
+**Where:** `kernel/thread/thread.cc`, `task_self_grant`; `kernel/include/kickos/task.h`,
+`Task::set`; `kernel/include/kickos/mpuset.h`, `MpuSet::add_enforced_retyping`;
+`kernel/domain/domain.cc`, `domain_regions_seat`
 
-A thread spawned with `kos::thread::create` joins its spawner's task: `spawn_locked` takes
-`spawner->task` when the call names no other. The window does not change that. It is the
-thread's own region, carried by no task and no domain, so the other threads of `main`'s task do
-not reach the block through it.
+An unprivileged thread has no default access to anything. Everything it may touch, its own stack
+aside, is an explicit list that belongs to its **task**: `Task::set`, an `MpuSet`. There is one
+list per task, so a grant to the task reaches all its threads, and a thread of another task reaches
+none of it.
 
-What every thread of a task shares is its **domain**: the object that holds the task's regions.
-A task gets a region of its own when it is created with a block (`kos_task_create`, its
-`kos_task_params` `block` and `size`, [08](08-spawn-and-caps.md)). On the region backend
-`domain_for` then makes that block the domain's one region:
+`domain_regions_seat` starts the list when the task is created:
 
 ```
-        d->regions[0].base = base;
-        d->regions[0].size = ram_grant_extent(mem_size);
-        d->regions[0].attr = attr;
-        d->region_count = 1;
-```
-
-`main`'s task was created with none, so its domain holds no region.
-
-**Try it:** `break kickos::thread_regions_stage if attr.window_count == 1`, `continue`, then:
-
-```
-Breakpoint 1, kickos::thread_regions_stage (dom=0x20002c04 <...>, attr=..., stack_base=stack_base@entry=0x20020000, stack_size=stack_size@entry=8192) at .../kernel/thread/thread.cc:492
-(gdb) p dom->region_count
-$1 = 0 '\000'
-(gdb) up
-#1  0x0000909c in kickos::spawn_locked (..., kname=kname@entry=0x200012a0 <...> "domainA", args=args@entry=0x0 <g_isr_vector>, into=into@entry=0x0 <g_isr_vector>, ...) at .../kernel/syscall/syscall_thread.cc:1213
-```
-
-`into` is null: the spawn named no task, so `domainA` joins `main`'s.
-
-**Why, and the contract:** [Reference: Memory domains](../reference/architecture.md#memory-domains-the-isolation-unit)
-(a domain owns a region set; threads belong to a task).
-
-### Stop 6: assembling the thread's region set
-**Where:** `kernel/thread/thread.cc`, `thread_regions_stage` and `thread_regions_assemble`;
-`kernel/include/kickos/mpuset.h`, `MpuSet`
-
-An unprivileged thread has no default access to anything. Its whole view of memory is an
-explicit list, built once at spawn, in this order:
-
-```
-        set.clear();
-        if (not attr.privileged)
+        set->clear();
+        if (d != domain_kernel())
         {
-            set.append_statics(task_image(task));
+            set->append_statics(image);
         }
-        // ...
-        if (dom != nullptr)
+        bool fitted = true;
+        for (size_t i = 0; i < domain_region_count(d); i++)
         {
-            size_t const dn = domain_region_count(dom);
-            for (size_t i = 0; i < dn; i++)
-            {
-                arch_mpu_region const* const dr = domain_region_at(dom, i);
-                fitted = set.add(dr->base, dr->size, dr->attr) and fitted;
-            }
+            arch_mpu_region const* const r = domain_region_at(d, i);
+            fitted = set->add(r->base, r->size, r->attr) and fitted;
         }
-        if (not attr.privileged)
-        {
-            fitted = seat_windows(set, attr) and fitted;
-        }
-        if (not attr.privileged and stack_base != nullptr and stack_size != 0)
-        {
-            fitted = set.add(reinterpret_cast<uintptr_t>(stack_base),
-                             arch_ram_region_size(stack_size), ARCH_MPU_R | ARCH_MPU_W)
 ```
 
 First the **statics** (`arch_domain_static_regions` in `kernel/domain/domain.cc`): the code,
-read and execute, and the static data of the task's image, read and write. Then the task's
-domain regions, none here (Stop 5). Then the thread's own windows (Stop 11), here the one memory
-window. Last its own stack. The stack is per thread, which is
-why the MPU must be reloaded on every switch even between two threads of one task.
+read and execute, and the static data of the task's image, read and write. Then the block the
+task was created with, if its creator gave it one (`kos_task_params` `block` and `size`,
+[08](08-spawn-and-caps.md)); `main`'s task has none. After that come the windows its creator gave
+it (Stop 11), none here either. Then the task grants itself more as it runs, and that is this stop.
 
-The result is an `MpuSet`. It holds two things side by side: the list of regions in a portable
-form (`base`, `size`, `attr`), and the same list already **encoded** into the words the MPU
-registers want (`image_`). Every function that changes the list re-encodes before it returns,
-so the encoded image is never stale. The kernel uses the portable list too: when a syscall hands
-the kernel a pointer, `user_range_ok` (`kernel/syscall/syscall_mem.cc`) checks it against these
-same regions, so the kernel never accepts a pointer the thread itself could not use.
-
-**Try it:** `break kickos::thread_regions_stage if attr.window_count == 1` lands on the worker
-(the boot's own threads hold no window). `continue`, `p/x attr.windows[0]`, `finish`:
+`task_self_grant` first asks whether the MPU can hold the new region beside the others and beside
+the stack of every thread of the task (`-KOS_EINVAL` if not), and whether a row is left
+(`-KOS_ENOMEM` if not). A refusal changes nothing. Then it adds the region:
 
 ```
-Breakpoint 3, kickos::thread_regions_stage (dom=0x20002c04 <...>, attr=..., stack_base=stack_base@entry=0x20020000, stack_size=stack_size@entry=8192) at .../kernel/thread/thread.cc:492
-(gdb) p/x attr.windows[0]
-$12 = {base = 0x2001e000, size = 0x1000, kind = 0x1, flags = 0x0}
-(gdb) finish
-Value returned is $13 = (const kickos::MpuSet *) 0x200008b0 <kickos::detail::g_instance+968>
-(gdb) set $s = $
-(gdb) p/x $s->regions_
-$14 = {{base = 0x0, size = 0x400000, attr = 0x5}, {base = 0x20010000, size = 0x8000, attr = 0x3},
-      {base = 0x2001e000, size = 0x1000, attr = 0x3}, {base = 0x20020000, size = 0x2000, attr = 0x3},
+        // Retyped in place: two overlapping descriptors of one block would conflict.
+        bool const seated = set.add_enforced_retyping(base, rsz, attr);
+```
+
+If a region already names exactly this base and size, it is changed in place (a "retype", for
+example from cached to uncached) rather than added twice.
+
+An `MpuSet` holds two things side by side: the list of regions in a portable form (`base`, `size`,
+`attr`), and the same list already **encoded** into the words the MPU registers want (`image_`).
+Every function that changes the list re-encodes before it returns, so the encoded image is never
+stale. The kernel uses the portable list too: when a syscall hands the kernel a pointer,
+`user_range_ok` (`kernel/syscall/syscall_mem.cc`) checks it against these same regions and the
+caller's stack, so the kernel never accepts a pointer the thread itself could not use.
+
+**Try it:** `delete`, `break kickos::MpuSet::add_enforced_retyping`, `continue`, `up`,
+`p/x c->task->set.regions_`, `down`, `finish`, and print the list again:
+
+```
+(gdb) p/x c->task->set.regions_
+$9 = {{base = 0x0, size = 0x400000, attr = 0x5}, {base = 0x20010000, size = 0x8000, attr = 0x3},
       {base = 0x0, size = 0x0, attr = 0x0}, ...}
-(gdb) p $s->count_
-$15 = 4 '\004'
-(gdb) p/x $s->image_
-$16 = {rbar = {0x0, 0x20010000, 0x2001e000, 0x20020000, 0x0, 0x0, 0x0, 0x0},
-      rasr = {0x603002b, 0x1303001d, 0x13030017, 0x13030019, 0x0, 0x0, 0x0, 0x0}}
+(gdb) down
+(gdb) finish
+Value returned is $10 = true
+(gdb) p/x c->task->set.regions_
+$11 = {{base = 0x0, size = 0x400000, attr = 0x5}, {base = 0x20010000, size = 0x8000, attr = 0x3},
+      {base = 0x203fa000, size = 0x1000, attr = 0x3}, {base = 0x0, size = 0x0, attr = 0x0}, ...}
 ```
 
-Four regions: code (4 MiB at 0, `attr = 5` is R|X), static data (32 KiB), the 4 KiB window, and
-the 8 KiB stack, which the spawn took from the arena right after the block (`0x20020000`).
-The other four rows are empty.
+Three regions: code (4 MiB at 0, `attr = 5` is R|X), static data (32 KiB), and the 4 KiB that were
+just granted. The list holds seven at most on this board: the eighth MPU row is for the stack of
+the running thread.
 
 **Why, and the contract:** [Reference: Memory domains](../reference/architecture.md#memory-domains-the-isolation-unit)
-("Region-set contract"), [Book: Privilege is three axes](../book/privilege-is-three-axes-not-one-bit.md).
+("Region-set contract"), [Book: Privilege is three axes](../book/privilege-is-three-axes-not-one-bit.md),
+the `kos_mem_self_grant` comment in `user/include/kickos/sys.h`.
+
+### Stop 6: a thread adds one region, its stack
+**Where:** `kernel/syscall/syscall_thread.cc`, `spawn_locked`; `kernel/thread/thread.cc`,
+`thread_create` and `thread_stack_seat`; `kernel/include/kickos/mpuset.h`, `MpuSet::encode_stack`
+
+A thread spawned with `kos::thread::create` joins its spawner's task: `spawn_locked` takes
+`spawner->task` when the call names no other. It brings no list of memory of its own; the call has
+no parameter for one. So `domainA` reaches the 4 KiB because its task does, and it reaches them
+from its first instruction.
+
+One thing is its own: its stack. `thread_create` encodes it into one MPU row, kept in the thread's
+control block (`Thread::stack_slot`):
+
+```
+    void thread_stack_seat(Thread* t)
+    {
+        t->task->set.encode_stack(reinterpret_cast<uintptr_t>(t->stack_base),
+                                  stack_extent(t->stack_size), &t->stack_slot);
+    }
+```
+
+That is why the MPU must be reloaded even on a switch between two threads of one task: neither
+reaches the other's stack. There is one exception. When a region of the task already reads and
+writes the whole stack, because the program made the stack from a block it granted itself,
+`encode_stack` leaves the row empty: the task's region serves it, and every thread of the task
+reaches that stack.
+
+**Try it:** `delete`, `break kickos::thread_stack_seat`, `continue`. The first stop is still inside
+`main`'s grant: the new region may cover a stack, so the grant encodes the row of each thread again.
+`continue` once more to reach the spawn, `bt 3`, then:
+
+```
+Breakpoint 5, kickos::thread_stack_seat (t=0x20002090 <...>) at .../kernel/thread/thread.cc:418
+#1  0x00004262 in kickos::thread_create (t=0x20002090 <...>, entry=0x111bd <(anonymous namespace)::domainA_worker(void*)>, arg=0x203fa000, stack_base=0x2001e000, stack_size=8192, attr=...) at .../kernel/thread/thread.cc:521
+#2  0x0000a46a in kickos::spawn_locked (..., args=args@entry=0x0 <g_isr_vector>, into=into@entry=0x0 <g_isr_vector>, ...) at .../kernel/syscall/syscall_thread.cc:1034
+(gdb) p/x t->task->set.image_
+$12 = {slot = {{rbar = 0x0, rasr = 0x603002b}, {rbar = 0x20010000, rasr = 0x1303001d},
+               {rbar = 0x203fa000, rasr = 0x13030017}, {rbar = 0x0, rasr = 0x0}, ...}}
+(gdb) finish
+(gdb) p/x kickos::kickos_kernel_pools.threads[2].stack_slot
+$13 = {rbar = 0x2001e000, rasr = 0x13030019}
+```
+
+`into` is null: the spawn named no task, so `domainA` joins `main`'s. The task's three regions are
+those of Stop 5, now seen as encoded words. The 8 KiB stack comes from the bottom of the arena,
+right after `main`'s.
+
+**Why, and the contract:** [Reference: Memory domains](../reference/architecture.md#memory-domains-the-isolation-unit)
+(threads belong to a task), [Book: Thread stacks](../book/thread-stacks-and-the-kiss-tension.md).
 
 ### Stop 7: one region as two register words
-**Where:** `arch/arm/common/arch_mpu_encode_default.cc`, `arch_mpu_encode` and `mpu_rasr`
+**Where:** `arch/arm/common/arch_mpu_encode_default.cc`, `arch_mpu_encode`, `encode_slot` and `mpu_rasr`
 
 A PMSAv7 row is two 32-bit registers. **RBAR** holds the base address. **RASR** holds the size,
 the access permissions, the memory type, and an enable bit. `arch_mpu_encode` fills both for
-each region, but only if `arch_mpu_region_encodable` says one row can describe it exactly;
+each region of a task (`arch_mpu_encode_stack` does it for a stack), but only if `arch_mpu_region_encodable` says one row can describe it exactly;
 otherwise the region gets no row at all, never a rounded one. The returned bitmask says which
 regions got a row.
 
-Take the window's word, `0x13030017`, apart:
+Take the word of the 4 KiB grant, `0x13030017`, apart:
 
 | Bits | Field | Value | Meaning |
 |---|---|---|---|
@@ -428,8 +448,8 @@ Take the window's word, `0x13030017`, apart:
 The code region's `0x0603002b` has XN clear and AP `110` (read-only for everyone), and SIZE 21,
 which is 4 MiB.
 
-**Try it:** no new commands: compare `rasr[2]` (the 4 KiB window, SIZE 11) and `rasr[3]` (the
-8 KiB stack, `0x13030019`, SIZE 12) in the output of Stop 6.
+**Try it:** no new commands: compare the third slot (the 4 KiB grant, SIZE 11) and `stack_slot`
+(the 8 KiB stack, `0x13030019`, SIZE 12) in the output of Stop 6.
 
 **Why, and the contract:** [Book: The CPU reads ahead: memory types](../book/memory-types-and-speculative-access.md)
 (why device and normal memory are different types), the ARMv7-M Architecture Reference Manual,
@@ -439,25 +459,28 @@ section B3.5 (the MPU registers).
 **Where:** `kernel/sched/sched.cc`, `switch_book`; `arch/common/arch_mpu_stash.cc`,
 `arch_mpu_apply`
 
-`main` returns from the spawn and parks in its join, so the scheduler picks `domainA`. In `switch_book`, the
-bookkeeping half of a switch, the kernel names the incoming thread's regions:
+`main` returns from the spawn and sleeps until the worker says it runs, so the scheduler picks
+`domainA`. In `switch_book`, the bookkeeping half of a switch, the kernel names what the incoming
+thread may touch:
 
 ```
             // What the incoming thread may touch is installed here and nowhere else.
             (void)aspace_activate_for(next);
-            next->mpu.apply();
+            thread_regions_apply(next);
 ```
 
-On Cortex-M that does **not** touch the MPU yet. `MpuSet::apply` calls `arch_mpu_apply`, which
-only stores a pointer to the incoming thread's encoded image in one global cell:
+On Cortex-M that does **not** touch the MPU yet. `thread_regions_apply` calls `arch_mpu_apply`,
+which only stores two pointers in one global cell: the encoded image of the incoming thread's
+task, and the row of its stack:
 
 ```
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image)
+                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
     (void)regions;
     (void)n;
-    g_pend_image = image;
+    g_mpu_stash.image = image;
+    g_mpu_stash.stack = stack;
 }
 ```
 
@@ -465,21 +488,25 @@ The reason is the subject of the Book chapter. At this moment the **outgoing** t
 still inside its syscall) is the one running on the CPU. The real switch of stacks happens later,
 in the PendSV exception ([01, Stop 13](01-power-on.md#stop-13-the-first-pendsv-switches-to-root-and-turns-the-mpu-on)
 and [03, Stop 8](03-sleep.md#stop-8-the-switch-happens-when-the-lock-opens) show it). If the MPU were
-loaded now, `main` would run its last instructions under `domainA`'s regions, where its own stack
-is not mapped, and fault on it.
+loaded now, `main` would run its last instructions under `domainA`'s regions, where the row of its
+own stack is gone.
 
 **Try it:** from Stop 6, `delete`, then
-`break arch_mpu_apply if image->rbar[2] == 0x2001e000`, `continue`, `bt 4`:
+`break arch_mpu_apply if stack->rbar == 0x2001e000`, `continue`, `bt 5`:
 
 ```
-Breakpoint 4, arch_mpu_apply (regions=0x200026e4 <...>, n=4, image=0x20002748 <...>) at .../arch/common/arch_mpu_stash.cc:41
-#1  0x0000c3fe in kickos::(anonymous namespace)::switch_book (next=0x20002660 <...>, me=0, held=...) at .../kernel/sched/sched.cc:399
-#2  kickos::(anonymous namespace)::switch_to (me=0, held=..., next=0x20002660 <...>) at .../kernel/sched/sched.cc:509
-#3  kickos::(anonymous namespace)::pick_and_seat (held=..., woken=<optimized out>) at .../kernel/sched/sched.cc:545
+Breakpoint 6.1, arch_mpu_apply (regions=0x200025f0 <...>, n=3, image=0x20002648 <...>, stack=0x20002114 <...>) at .../arch/common/arch_mpu_stash.cc:34
+#1  0x0000095a in kickos::thread_regions_apply (t=0x20002090 <...>) at .../kernel/include/kickos/thread.h:566
+#2  kickos::(anonymous namespace)::switch_book (next=0x20002090 <...>, me=..., held=...) at .../kernel/sched/sched.cc:397
+#3  kickos::(anonymous namespace)::switch_to (me=..., held=..., next=0x20002090 <...>) at .../kernel/sched/sched.cc:522
+#4  kickos::(anonymous namespace)::pick_and_seat (held=..., woken=<optimized out>) at .../kernel/sched/sched.cc:559
+(gdb) p/x g_mpu_stash
+$14 = {image = 0x20002648, stack = 0x20002044}
 ```
 
-The image pointer `0x20002748` points into the new thread's own control block (`next` is
-`0x20002660`): the spawn copied the staged `MpuSet` of Stop 6 into `Thread::mpu`.
+The image pointer `0x20002648` points into the task, and the stack pointer `0x20002114` into the
+new thread's control block (`next` is `0x20002090`). The stash still holds what the last switch
+left, `main`'s: the same image, because both threads are of one task, and another stack row.
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
 [Reference: Invariants](../reference/invariants.md), `mpu-apply-on-every-switch-in`.
@@ -510,19 +537,20 @@ the stash:
 seats that thread's C library state pointer and finishes the switch's timer bookkeeping
 ([3. Sleep](03-sleep.md)).
 
-`kickos_arch_mpu_commit` reads `g_pend_image`, masks interrupts with `cpsid i`, and calls
-`kickos_arm_mpu_program`. That function keeps a copy of the words the MPU already holds,
+`kickos_arch_mpu_commit` reads `g_mpu_stash`, masks interrupts with `cpsid i`, and calls
+`kickos_arm_mpu_program`. The stack's row is MPU row 0 and the task's regions take the rows above
+it, in order. That function keeps a copy of the words the MPU already holds,
 `g_mpu_held`, and writes only the rows that differ. For each changed row it selects the row
 (`MPU_RNR`), disables it, writes the base, then writes the size and permissions, so the row is
 never live with a new base and an old size:
 
 ```
-static __attribute__((noinline)) void mpu_write_slot(uint32_t slot, uint32_t rbar, uint32_t rasr)
+static __attribute__((noinline)) void mpu_write_slot(uint32_t slot, struct arch_mpu_slot const* s)
 {
     reg32(MPU_RNR) = slot;
     reg32(MPU_RASR) = 0;
-    reg32(MPU_RBAR) = rbar;
-    reg32(MPU_RASR) = rasr;
+    reg32(MPU_RBAR) = s->rbar;
+    reg32(MPU_RASR) = s->rasr;
 }
 ```
 
@@ -532,149 +560,153 @@ time.
 `PRIVDEFENA` is the **background region**: privileged code (the kernel) may touch any address
 the rows do not cover. That is how the kernel spends no rows on itself.
 
-**Try it:** from Stop 8, `delete`, `break kickos_arm_mpu_program if img->rbar[2] == 0x2001e000`,
-`continue`, then look at the record before and after:
+**Try it:** from Stop 8, `delete`,
+`break kickos_arm_mpu_program if stack->rbar == 0x2001e000`, `continue`, then look at the record
+before and after:
 
 ```
-Breakpoint 5, kickos_arm_mpu_program (img=0x20002748 <...>) at .../arch/arm/common/arch_arm_mpu_pmsav7.cc:84
-#1  0x00000e80 in kickos_arch_mpu_commit () at .../arch/arm/common/kickos_arch_mpu_commit_default.cc:31
-#2  0x00000ae6 in PendSV_Handler () at .../arch/arm/armv7m/switch.S:281
+Breakpoint 7, kickos_arm_mpu_program (img=0x20002648 <...>, stack=0x20002114 <...>) at .../arch/arm/common/arch_arm_mpu_pmsav7.cc:86
+#1  0x000006bc in kickos_arch_mpu_commit () at .../arch/arm/common/kickos_arch_mpu_commit_default.cc:34
 (gdb) p/x g_mpu_held[0]
-$17 = {rbar = {0x0, 0x20010000, 0x2001c000, 0x0, ...}, rasr = {0x603002b, 0x1303001d, 0x13030019, 0x0, ...}}
+$15 = {{rbar = 0x2001c000, rasr = 0x13030019}, {rbar = 0x0, rasr = 0x603002b},
+      {rbar = 0x20010000, rasr = 0x1303001d}, {rbar = 0x203fa000, rasr = 0x13030017}, ...}
 (gdb) finish
 (gdb) p/x g_mpu_held[0]
-$18 = {rbar = {0x0, 0x20010000, 0x2001e000, 0x20020000, ...}, rasr = {0x603002b, 0x1303001d, 0x13030017, 0x13030019, ...}}
+$16 = {{rbar = 0x2001e000, rasr = 0x13030019}, {rbar = 0x0, rasr = 0x603002b},
+      {rbar = 0x20010000, rasr = 0x1303001d}, {rbar = 0x203fa000, rasr = 0x13030017}, ...}
 ```
 
-Before: `main`'s rows (code, static data, `main`'s stack at `0x2001c000`). After: rows 0 and 1
-are the same for both threads and were not rewritten; rows 2 and 3 now hold the window and
-`domainA`'s stack. You can read the hardware itself: write the row number into `MPU_RNR`, then
-read `MPU_RBAR` and `MPU_RASR`. (This changes `MPU_RNR`, which the next commit sets again
-before it writes anything.)
+Before: `main`'s stack at `0x2001c000` in row 0, then the code, the static data and the grant in
+rows 1 to 3. After: row 0 names `domainA`'s stack. The other rows are the task's, the same for both
+threads, and were not rewritten: a switch inside a task costs one row. You can read the hardware
+itself: write the row number into `MPU_RNR`, then read `MPU_RBAR` and `MPU_RASR`. (This changes
+`MPU_RNR`, which the next commit sets again before it writes anything.)
 
 ```
-(gdb) set *(unsigned *)0xE000ED98 = 2
+(gdb) set *(unsigned *)0xE000ED98 = 3
 (gdb) x/2wx 0xE000ED9C
-0xe000ed9c:	0x2001e002	0x13030017
+0xe000ed9c:	0x203fa003	0x13030017
 (gdb) x/wx 0xE000ED94
 0xe000ed94:	0x00000007
 (gdb) info registers psp control
-psp            0x20021fe0          537010144
+psp            0x2001ffe0          537001952
 control        0x1                 1
 ```
 
 `RBAR` reads back with the row number in its low bits. `MPU_CTRL` is 7: enabled, the rows kept
 in force in HardFault and NMI handlers too (`HFNMIENA`), and the background region. The process stack
-pointer is already inside `domainA`'s stack (`0x20020000` to `0x20022000`), and `CONTROL` bit 0
+pointer is already inside `domainA`'s stack (`0x2001e000` to `0x20020000`), and `CONTROL` bit 0
 says the thread will run unprivileged.
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md)
 ("The fix: commit protection in the switch epilogue"), [Reference: Invariants](../reference/invariants.md),
 `mpu-apply-on-every-switch-in` and `pmsa-reprogram-keeps-the-fixed-rows`.
 
-### Stop 10: granting a block to yourself
-**Where:** `kernel/syscall/syscall.cc`, `syscall_body` (the `KOS_SYS_MEM_SELF_GRANT` case);
-`kernel/thread/thread.cc`, `thread_self_grant`; `kernel/include/kickos/mpuset.h`,
-`MpuSet::add_enforced_retyping`; `arch/common/arch_mpu_stash.cc`, `arch_mpu_apply_now`
+### Stop 10: a grant does not wait for a switch
+**Where:** `kernel/thread/thread.cc`, `task_self_grant`; `arch/common/arch_mpu_stash.cc`,
+`arch_mpu_apply_now`
 
-A thread that reserved a block and wants to use it itself calls `kos_mem_self_grant`. The
-`selftest` image does this in its `t_irqdrv` arm, which [07](07-interrupt-to-a-driver.md) walks.
-The image reserves 24 bytes for that arm when it starts, a fake device register block of 16 bytes
-and two semaphore words, and the arm's `main` grants them to itself.
-
-`thread_self_grant` runs the same admission as Stop 4, then adds a row to the caller's own set.
-If a row already names exactly this base and size, it is changed in place (a "retype", for
-example from cached to uncached) rather than added twice. Then comes the one difference from a
-spawn:
+Go back to `main`'s grant of Stop 5. There is no context switch there: `main` keeps running, and
+its next instruction may touch the block. A stash would come too late. So `task_self_grant` ends
+with the one call that writes the MPU at once:
 
 ```
         // Must be effective BEFORE the return: the caller's next instruction may
         // dereference the region, and on a deferred-switch arch apply() only STASHES.
         // apply_now and NOT apply plus commit: a switch to another thread may already be
         // pended, and the pair would leave its epilogue the caller's image to program.
-        c->mpu.apply_now();
+        set.apply_now(&c->stack_slot);
 ```
 
-There is no context switch here: the caller keeps running, and its next instruction may touch the
-block. So `arch_mpu_apply_now` programs the MPU at once. It saves the stash cell, puts the
-caller's image there, commits, and puts the old value back, all with interrupts masked, so a
-switch that was already pending still finds its own thread's image in the stash.
+`arch_mpu_apply_now` saves the stash cell, puts the caller's pointers there, commits, and puts the
+old value back, all with interrupts masked, so a switch that was already pending still finds its own
+thread's regions in the stash.
 
-**Try it:** run the `selftest` image (`.../user/apps/common/selftest/selftest`).
-`break kickos::thread_self_grant if size == 24`, `continue`, `p/x c->mpu.regions_`, `finish`,
-`p/x c->mpu.regions_`:
+The other threads of the task need nothing more. This board has one core, so none of them runs
+during the call. The next switch to one of them hands the commit the same image, which already holds
+the new region. When the call returns, the grant is live for every thread of the task.
+
+**Try it:** run `mpu_fault` again. `break main`, `continue`, `break arch_mpu_apply_now`,
+`continue`, `break kickos_arm_mpu_program`, `continue`, then look at the record around it:
 
 ```
-Breakpoint 1, kickos::thread_self_grant (c=c@entry=0x20004288 <...>, base=base@entry=537019808, size=size@entry=24, attr=attr@entry=3) at .../kernel/thread/thread.cc:375
-(gdb) p/x c->mpu.regions_
-$1 = {{base = 0x0, size = 0x400000, attr = 0x5}, {base = 0x20010000, size = 0x2000, attr = 0x3},
-      {base = 0x20016000, size = 0x2000, attr = 0x3}, {base = 0x20024380, size = 0x40, attr = 0x3},
-      {base = 0x0, size = 0x0, attr = 0x0}, ...}
+Breakpoint 3, kickos_arm_mpu_program (img=0x20002648 <...>, stack=0x20002044 <...>) at .../arch/arm/common/arch_arm_mpu_pmsav7.cc:86
+#1  0x000006bc in kickos_arch_mpu_commit () at .../arch/arm/common/kickos_arch_mpu_commit_default.cc:34
+#2  0x000032d0 in arch_mpu_apply_now (regions=<optimized out>, n=<optimized out>, image=0x20002648 <...>, stack=0x20002044 <...>) at .../arch/common/arch_mpu_stash.cc:51
+#3  0x000040da in kickos::MpuSet::apply_now (this=0x200025f0 <...>, stack=0x20002044 <...>) at .../kernel/include/kickos/mpuset.h:400
+(gdb) p/x g_mpu_held[0]
+$1 = {{rbar = 0x2001c000, rasr = 0x13030019}, {rbar = 0x0, rasr = 0x603002b},
+      {rbar = 0x20010000, rasr = 0x1303001d}, {rbar = 0x0, rasr = 0x0}, ...}
 (gdb) finish
-Value returned is $2 = 0
-(gdb) p/x c->mpu.regions_
-$3 = {{base = 0x0, size = 0x400000, attr = 0x5}, {base = 0x20010000, size = 0x2000, attr = 0x3},
-      {base = 0x20016000, size = 0x2000, attr = 0x3}, {base = 0x20024380, size = 0x40, attr = 0x3},
-      {base = 0x200245a0, size = 0x20, attr = 0x3}, ...}
+(gdb) p/x g_mpu_held[0]
+$2 = {{rbar = 0x2001c000, rasr = 0x13030019}, {rbar = 0x0, rasr = 0x603002b},
+      {rbar = 0x20010000, rasr = 0x1303001d}, {rbar = 0x203fa000, rasr = 0x13030017}, ...}
 ```
 
-The 24 bytes became a 32-byte row, the smallest PMSAv7 can describe.
+Row 3 was empty and holds the grant, and `main` has not left its syscall.
 
 **Why, and the contract:** the `kos_mem_self_grant` comment in `user/include/kickos/sys.h`,
 [Reference: Invariants](../reference/invariants.md), `mpu-apply-on-every-switch-in` (why the
 stash is one cell).
 
 ### Stop 11: sharing a block with another task
-**Where:** `kernel/thread/thread.cc`, `seat_windows` and `window_memory_attr`;
+**Where:** `kernel/syscall/syscall_thread.cc`, `windows_give` and `window_admit`;
+`kernel/thread/thread.cc`, `task_window_seat` and `window_memory_attr`;
 `kernel/syscall/syscall_mem.cc`, `window_get_call`; `system/init/compose/walk.cc`
 
-A window is not limited to the spawner's own task. A task create takes a window list too
-(`kos_task_params` `windows`, for its entry thread), admitted the same way, so a block one task
-reserved can reach a thread of another task. Either way the window belongs to the one thread it
-was given to, not to its task. `seat_windows` turns each window into a row:
+A task can only grant itself what it reserved, so a second task cannot name the block. Its creator
+gives it the block, as a **window** in the task create (`kos_task_params` `windows`).
+`windows_give` copies the list once and admits each entry before the new task has a thread: a
+memory window goes through the `ram_region_admit` of Stop 4, checked against what the **creator**
+reserved. Then `task_window_seat` turns the window into a region of the new task's set:
 
 ```
-                size_t size = w.size;
-                uint32_t rights = ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV;
-                if (w.kind == KOS_WINDOW_MEMORY)
-                {
-                    size = ram_grant_extent(w.size);
-                    rights = window_memory_attr(w.flags);
-                }
-                fitted = set.add_window(w.base, size, rights, static_cast<uint8_t>(i), w.flags)
-                         and fitted;
+        size_t size = w.size;
+        uint32_t rights = ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV;
+        if (w.kind == KOS_WINDOW_MEMORY)
+        {
+            // ...
+            size = ram_grant_extent(w.size);
+            rights = window_memory_attr(w.flags);
+            // ...
+        }
+        bool const seated = t->set.add_window(w.base, size, rights, place, w.flags);
 ```
 
 A memory window takes the rounded size of its block and the rights its flags ask for:
 `KOS_WINDOW_RO` drops the write bit, `KOS_WINDOW_UNCACHED` adds `ARCH_MPU_NOCACHE`. A device
 window (`KOS_WINDOW_DEVICE`, the default kind) is never rounded, because rounding would hand the
 holder the neighbouring device's registers; it gets `ARCH_MPU_DEV`, which encodes as device
-memory. That is the window a userspace driver receives in [07](07-interrupt-to-a-driver.md). The
-holder finds its windows with `kos_window_get`, which reads them back out of its own region set.
+memory. That is the window a userspace driver receives in [07](07-interrupt-to-a-driver.md). A
+window belongs to the task, so every thread of it reaches the memory and finds the window with
+`kos_window_get`, which reads it back out of the task's set.
 
 The same mechanism is how a whole system shares memory. The init (`system/init/compose/walk.cc`)
 reserves each shared region of the composition with `kos_ram_alloc`, so the init's task owns it,
 and hands it to every task that names it as a `KOS_WINDOW_MEMORY` window. A task finds it by
 name with `kos_grant_mem`.
 
-**Try it:** the `selftest` arm `t_window_memory_ro` gives one 32-byte block to two threads. The
-first is a thread of `main`'s task with a writable window. The second is the entry thread of a
-task it creates from another image, with `KOS_WINDOW_RO`.
-`break '(anonymous namespace)::t_window_memory_ro'`, `continue`, `delete`,
-`break kickos::thread_regions_stage if attr.window_count == 1`, `continue`,
-`p/x attr.windows[0]`, `finish`, `p/x $->image_`, and the same again for the second thread:
+**Try it:** run the `selftest` image (`.../user/apps/common/selftest/selftest`). Its arm
+`t_window_memory_ro` gives one 32-byte block to one new task after another, first with a writable
+window, then with `KOS_WINDOW_RO`. `break '(anonymous namespace)::t_window_memory_ro'`,
+`continue`, `delete`, `break kickos::task_window_seat`, `continue`, `p/x w`; then `delete`,
+`break kickos::thread_stack_seat`, `continue`, `p/x t->task->set.image_` shows the finished set.
+The same again for the second task:
 
 ```
-$4 = {base = 0x200245e0, size = 0x20, kind = 0x1, flags = 0x0}
-$6 = {rbar = {0x0, 0x20010000, 0x200245e0, 0x2001a000, ...}, rasr = {0x603002b, 0x13030019, 0x13030009, 0x13030019, ...}}
+$1 = (const kos_window &) @0x200006b0: {base = 0x203f6340, size = 0x20, kind = 0x1, flags = 0x0}
+$2 = {slot = {{rbar = 0x0, rasr = 0x603002b}, {rbar = 0x20012000, rasr = 0x13030015},
+              {rbar = 0x203f6340, rasr = 0x13030009}, {rbar = 0x0, rasr = 0x0}, ...}}
 
-$7 = {base = 0x200245e0, size = 0x20, kind = 0x1, flags = 0x1}
-$9 = {rbar = {0x0, 0x20012000, 0x200245e0, 0x2001a000, ...}, rasr = {0x603002b, 0x13030015, 0x12030009, 0x13030019, ...}}
+$3 = (const kos_window &) @0x200006b0: {base = 0x203f6340, size = 0x20, kind = 0x1, flags = 0x1}
+$4 = {slot = {{rbar = 0x0, rasr = 0x603002b}, {rbar = 0x20012000, rasr = 0x13030015},
+              {rbar = 0x203f6340, rasr = 0x12030009}, {rbar = 0x0, rasr = 0x0}, ...}}
 ```
 
-Row 2 is the window in both. Its two words differ in one hex digit: AP `011` (unprivileged
-read/write) became `010` (unprivileged read-only). SIZE 4 is 2^5 = 32 bytes. Row 1 differs too:
-the second thread runs another image, whose static data is its own (2 KiB at `0x20012000`).
+The third slot is the window in both. Its two words differ in one hex digit: AP `011`
+(unprivileged read/write) became `010` (unprivileged read-only). SIZE 4 is 2^5 = 32 bytes. The
+second slot is the static data of the new task's own image (2 KiB at `0x20012000`), not that of its
+creator.
 
 **Why, and the contract:** [Reference: Memory domains](../reference/architecture.md#memory-domains-the-isolation-unit)
 ("Cross-domain sharing = a region deliberately mapped into two domains"), the `kos_window_get`
@@ -686,8 +718,8 @@ and `kos_grant_mem` comments in `user/include/kickos/sys.h`,
 **Where:** `arch/arm/armv7m/arch_armv7m.cc`, `HardFault_Handler` and
 `kickos_armv7m_fault_report`; then `kickos_fault_kill_thread`
 
-Back in `mpu_fault`, `domainA` writes `0x1111` at `base + 64`. Row 2 allows it. Then it writes
-at `base + REGION`, `0x2001f000`, through `poke`, a function the worker calls through a pointer
+Back in `mpu_fault`, `domainA` writes `0x1111` at `base + 64`. Row 3 allows it. Then it writes
+at `base + REGION`, `0x203fb000`, through `poke`, a function the worker calls through a pointer
 so that the store is its first instruction. No row covers that address, and an unprivileged
 thread gets no background region, so the MPU refuses the store. The core takes a **MemManage**
 exception. The `qemu` vector table (`KICKOS_CORE_VECTORS_V7M` in
@@ -707,6 +739,7 @@ __attribute__((naked)) void HardFault_Handler(void)
         "mov r1, lr          \n"
         "bl kickos_armv7m_fault_report \n"
         "bx r0               \n");
+    // ...
 }
 ```
 
@@ -717,41 +750,41 @@ system keeps running. Only a fault that cannot be contained, one in the kernel i
 to the panic dump. What the kill does, and who survives it, is
 [9. Fault and kill](09-fault-and-kill.md).
 
-**Try it:** run `mpu_fault` again. `break kickos_armv7m_fault_report`, `continue`. In this build
-gdb names the stop after a C library line of the app image, so ask the symbol table where the
-core is, then read the two arguments from `r0` and `r1`, the stacked frame, and the fault
-registers: `CFSR` at `0xE000ED28` and `MMFAR` (the faulting address) at `0xE000ED34`.
+**Try it:** run `mpu_fault` again. `break kickos_armv7m_fault_report`, `continue`. Read the two
+arguments from `r0` and `r1`, the stacked frame, and the fault registers: `CFSR` at `0xE000ED28`
+and `MMFAR` (the faulting address) at `0xE000ED34`.
 
 ```
-(gdb) info symbol $pc
-kickos_armv7m_fault_report in section .text
+Breakpoint 1, kickos_armv7m_fault_report (frame=0x2001ffd8, exc_return=4294967293) at .../arch/arm/armv7m/arch_armv7m.cc:501
 (gdb) p/x $r0
-$1 = 0x20021fc8
+$1 = 0x2001ffd8
 (gdb) p/x $r1
 $2 = 0xfffffffd
 (gdb) x/8wx $r0
-0x20021fc8:	0x2001f000	0x00002222	0x00000000	0x00011769
-0x20021fd8:	0x00000001	0x000117b5	0x00011768	0x61000000
+0x2001ffd8:	0x203fb000	0x00002222	0x20010150	0x000111b9
+0x2001ffe8:	0x00000001	0x00011213	0x000111b8	0x21000000
 (gdb) info symbol ((unsigned*)$r0)[6]
 (anonymous namespace)::poke(int volatile*, int) in section .kickos_image1_text
 (gdb) x/wx 0xE000ED28
 0xe000ed28:	0x00000082
 (gdb) x/wx 0xE000ED34
-0xe000ed34:	0x2001f000
+0xe000ed34:	0x203fb000
 ```
 
 The frame holds `r0` to `r3`, `r12`, `lr`, `pc` and `xPSR`: `poke` was called with the cell
-`0x2001f000` and the value `0x2222`, and the stacked `pc` is `poke` itself. `CFSR = 0x82` is two
+`0x203fb000` and the value `0x2222`, and the stacked `pc` is `poke` itself. `CFSR = 0x82` is two
 bits of its MemManage byte: bit 1, a data access violation, and bit 7, "the address in MMFAR is
 valid". `exc_return = 0xfffffffd` says the frame is on the process stack, the thread's own, at
-`0x20021fc8`. `continue`, and the console shows the kill:
+`0x2001ffd8`. `continue`, and the console shows the kill:
 
 ```
+[domain] expect fault at 0x203fb000 by the store at 0x111b9
+[domain] A: writing my own region
 [domain] A: my region ok; writing domain B (expect fault)
 
 === THREAD FAULT === thread 'domainA' killed, system continues
-  PC=0x11768 CFSR=0x82
-  ADDR=0x2001f000
+  PC=0x111b8 CFSR=0x82
+  ADDR=0x203fb000
 ```
 
 **Why, and the contract:** [Book: Whoever stacks the trap frame owns the bounds check](../book/whoever-stacks-the-trap-frame-owns-the-bounds-check.md),
@@ -771,18 +804,19 @@ mean the same thing, but every stop above changes underneath. The walk is
   capability, `kos_aspace_self` names the caller's address space, and `kos_frame_map` maps the
   run into any space whose capability the caller holds: true sharing between address spaces.
 - **Stop 6-9:** there is no region list to encode. `aspace_activate_for` in `switch_book` installs
-  the incoming thread's page-table root, and the protection is whatever the tables say. Grants
-  are task-wide there, so another thread of the same task does reach a thread's stack: the per-thread stack row is a
-  strength of the region backend only.
+  the incoming thread's page-table root, and the protection is whatever the tables say. A grant is
+  the task's on both kinds of part. The stack is not: with page tables another thread of the same
+  task does reach a thread's stack, and the per-thread stack row is a strength of the region backend
+  only.
 - **Stop 12:** a stray access is a translation or permission fault on the page tables, reported
   by the same `kickos_fault_kill_thread` path.
 
 ## Where to next
 
-- [7. An interrupt to a driver](07-interrupt-to-a-driver.md): a device window and a self-granted
-  block, put to work by a userspace driver.
-- [8. Spawn and capabilities](08-spawn-and-caps.md): the rest of the spawn path that Stops 4 to 6 cut
-  into.
+- [7. An interrupt to a driver](07-interrupt-to-a-driver.md): a granted block and a device window,
+  put to work by a userspace driver.
+- [8. Spawn and capabilities](08-spawn-and-caps.md): the rest of the spawn path that Stop 6 cuts
+  into, and the task create of Stop 11.
 - [9. Fault and kill](09-fault-and-kill.md): what happens after Stop 12.
 - [10. The MMU](10-the-mmu.md): the same API over page tables.
 - [13. ARMv8-M](13-armv8m.md): PMSAv8, where rows are base and limit instead of power-of-two
@@ -793,10 +827,10 @@ mean the same thing, but every stop above changes underneath. The walk is
 1. Change `REGION` in `mpu_fault` to 3000. Predict what `ram_region_admit` sees as `rsz`, and
    whether the worker's second write still faults. Check with `break kickos::ram_region_admit`
    and by watching the console.
-2. In Stop 9, rows 0 and 1 were not rewritten. Predict which rows a switch from `domainA` back to
+2. In Stop 9, rows 1 to 3 were not rewritten. Predict which rows a switch from `domainA` back to
    `main` rewrites. Check with
-   `break kickos_arm_mpu_program if img->rbar[2] == 0x2001c000` and `p/x g_mpu_held[0]` before
+   `break kickos_arm_mpu_program if stack->rbar == 0x2001c000` and `p/x g_mpu_held[0]` before
    and after `finish`.
-3. Predict what happens if `main` writes into the block it reserved, without a self-grant.
-   Which function reports it, and what does `MMFAR` hold? Add the write to a copy of the app and
-   check with `break kickos_armv7m_fault_report`.
+3. Predict what happens if `main` never calls `kos_mem_self_grant`. Which of the worker's two
+   writes faults, which function reports it, and what does `MMFAR` hold? Remove the call from a
+   copy of the app and check with `break kickos_armv7m_fault_report`.

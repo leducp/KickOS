@@ -29,6 +29,8 @@
 
 namespace kickos
 {
+    constinit MpuSet const task_no_regions;
+
     namespace
     {
         // This incarnation's entry thread was started, so the triggers of its pins are its own.
@@ -150,6 +152,7 @@ namespace kickos
 #endif
             // A task whose members are all cancelled ends with this status.
             t->exit_status = KOS_EXIT_CANCELLED;
+            domain_regions_seat(d, image, &t->set);
         }
 
         // Nothing of `t` is left to reach its creator's memory. Once: `parent` ends here.
@@ -385,6 +388,15 @@ namespace kickos
             pin_lender(t) = 0;
         }
 
+        // No thread is left: nothing holds a region or a window against another task.
+        void regions_drop(Task* t)
+        {
+            t->set.clear();
+#if KICKOS_ARCH_HAS_PORTS
+            t->ports = {};
+#endif
+        }
+
         // The slot and its domain go back, and the generation bump is what stops a handle
         // still naming this task from resolving onto its successor.
         void free_task(Task* t, Held held)
@@ -417,6 +429,7 @@ namespace kickos
             // Nulling makes the debris FAIL-CLOSED: task_domain answers null, which every
             // reader already handles, rather than a Domain* the pool may have re-handed.
             t->domain = nullptr;
+            regions_drop(t);
             t->creator_tag = ThreadPool::KILL_TAG_NONE;
             t->gen++;
             free_put(t);
@@ -521,7 +534,14 @@ namespace kickos
         {
             return nullptr;
         }
-        return task_seat(d, 0, err);
+        Task* const t = task_seat(d, 0, err);
+#if KICKOS_MEMORY_ENFORCED and KICKOS_REGION_UNIT
+        if (t != nullptr and not t->set.overlaps_expressible())
+        {
+            kpanic(diag::kBootRegionsOverlap);
+        }
+#endif
+        return t;
     }
 
     namespace
@@ -1362,30 +1382,9 @@ namespace kickos
         return t;
     }
 
-#if KICKOS_HAVE_ASPACE
-    void task_abandon_building(Held held)
-    {
-        PresyncRecord* const r = presync_record();
-        if (r == nullptr or r->building == 0)
-        {
-            return;
-        }
-        Thread* const t = task_built(static_cast<int>(r->building - 1u));
-        r->building = 0;
-        if (t == nullptr)
-        {
-            return;
-        }
-        t->task_role = TASK_ROLE_MEMBER;
-        // Added first: a thread not yet added takes no cancel.
-        sched::add(t, held);
-        thread_cancel_kind(t, CANCEL_SLAY, held);
-    }
-#endif
-
     bool task_sheds(Task const* t)
     {
-        if (not task_ended(t))
+        if (t == nullptr)
         {
             return false;
         }
@@ -1669,6 +1668,17 @@ namespace kickos
         {
             return false;
         }
+        // Each block is re-gated while its window is still held, so no second holder is admitted
+        // first.
+        for (arch_mpu_region const& r : t->set)
+        {
+            if ((r.attr & ARCH_MPU_DEV) != 0)
+            {
+                // -KOS_ENOSYS and -KOS_EINVAL are the answers for a block nothing gates.
+                (void)arch_periph_disable(r.base);
+            }
+        }
+        regions_drop(t);
         if (t->creator_tag != ThreadPool::KILL_TAG_NONE)
         {
             // Emptied, not freed: the creator's hold keeps the record. Its domain reference

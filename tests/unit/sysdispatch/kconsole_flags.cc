@@ -44,7 +44,7 @@ namespace kickos
                     kernel().current(kickos_kernel_core()) = caller_;
                     g_kconsole_writes = 0;
                     g_kconsole_waits = false;
-                    ASSERT_TRUE(caller_->mpu.add(reinterpret_cast<uintptr_t>(g_text),
+                    ASSERT_TRUE(caller_->task->set.add(reinterpret_cast<uintptr_t>(g_text),
                                                  sizeof(g_text), ARCH_MPU_R));
                 }
 

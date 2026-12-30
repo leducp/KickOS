@@ -8,6 +8,9 @@
 #define arch_mpu_apply hw_rv32imac_apply_unused
 #define arch_mpu_apply_now hw_rv32imac_apply_now_unused
 #define arch_mpu_encoded hw_pmp_encoded
+#define arch_mpu_slot hw_pmp_slot
+#define arch_mpu_slot_seated hw_pmp_slot_seated
+#define arch_mpu_encode_stack hw_pmp_encode_stack
 #define arch_mpu_encoded_seated hw_pmp_seated
 #define arch_mpu_region_encodable hw_pmp_encodable
 
@@ -67,11 +70,32 @@ namespace
     }
 }
 
-HwAccess hw_rv32imac(arch_mpu_region const* regions, size_t n, uintptr_t addr, uint32_t* seated)
+bool hw_rv32imac_stack_seated(uintptr_t base, size_t size)
+{
+    // Not zeroed: the encoder owes every word.
+    hw_pmp_slot own = {~0u, ~0u};
+    kickos::rv32::pmp_encode_stack(base, size, &own);
+    return hw_pmp_slot_seated(&own);
+}
+
+HwAccess hw_rv32imac(arch_mpu_region const* regions, size_t n, uintptr_t addr, uint32_t* seated,
+                     arch_mpu_region const* stack)
 {
     hw_pmp_encoded img = {};
     *seated = kickos::rv32::pmp_encode(regions, n, &img);
-    int const cfg = pmp_match(img.addr, img.cfg, ARCH_MPU_ENCODED_SLOTS, addr);
+    hw_pmp_slot own = {};
+    if (stack != nullptr)
+    {
+        kickos::rv32::pmp_encode_stack(stack->base, stack->size, &own);
+    }
+    uint32_t entries[ARCH_MPU_ENCODED_SLOTS];
+    for (unsigned i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
+    {
+        entries[i] = img.addr[i];
+    }
+    entries[ARCH_MPU_STACK_SLOT] = own.addr;
+    uint32_t const cfg_words[2] = {img.cfg[0], img.cfg[1] | own.cfg1};
+    int const cfg = pmp_match(entries, cfg_words, ARCH_MPU_ENCODED_SLOTS, addr);
     if (cfg < 0)
     {
         return {false, false};
@@ -79,8 +103,8 @@ HwAccess hw_rv32imac(arch_mpu_region const* regions, size_t n, uintptr_t addr, u
     return {(cfg & 1) != 0, (cfg & 2) != 0};
 }
 
-// What user mode is granted at `at` by a thread's set `regions` under the boot code window
-// [base, top): the thread's entries 0..7, then entries 8 and 9. `exec` is the X bit.
+// What user mode is granted at `at` by a task's set `regions` under the boot code window
+// [base, top): the switched entries 0..7, then entries 8 and 9. `exec` is the X bit.
 HwAccess hw_rv32imac_code_window(arch_mpu_region const* regions, size_t n, uintptr_t base,
                                  uintptr_t top, uintptr_t at, bool* exec)
 {
@@ -89,7 +113,7 @@ HwAccess hw_rv32imac_code_window(arch_mpu_region const* regions, size_t n, uintp
     kickos::rv32::PmpCodeWindow const w = kickos::rv32::pmp_code_window(base, top);
     uint32_t addr[16] = {};
     uint32_t cfg[4] = {img.cfg[0], img.cfg[1], w.cfg2, 0};
-    for (unsigned i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
+    for (unsigned i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
     {
         addr[i] = img.addr[i];
     }

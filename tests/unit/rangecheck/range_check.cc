@@ -109,12 +109,14 @@ namespace kickos
                     ASSERT_NE(ranges_, nullptr)
                         << "without a space the domain holds no list and the translating half "
                            "of the walk is never entered";
+#else
+                    join_task(caller_, task(0));
 #endif
                 }
 
                 void grant(uintptr_t base, size_t size, uint32_t attr)
                 {
-                    ASSERT_TRUE(caller_->mpu.add(base, size, attr))
+                    ASSERT_TRUE(caller_->task->set.add(base, size, attr))
                         << "the set must hold every region an arm seats";
                 }
 
@@ -157,6 +159,7 @@ namespace kickos
 #endif
             };
 
+#if not KICKOS_HAVE_ASPACE
             TEST_F(RangeCheck, one_rw_region_admits_both_halves)
             {
                 grant(BASE, SPAN, ARCH_MPU_R | ARCH_MPU_W);
@@ -173,6 +176,7 @@ namespace kickos
                 EXPECT_FALSE(user_readable_and_writable_ok(BASE, 64, 64));
                 expect_agrees(BASE, 64, 64);
             }
+#endif
 
             TEST_F(RangeCheck, a_write_only_region_refuses_the_pair)
             {
@@ -191,6 +195,7 @@ namespace kickos
                 expect_agrees(BASE, 64, 64);
             }
 
+#if not KICKOS_HAVE_ASPACE
             // Two regions, each carrying one half. The separate checks accept, so the merged
             // walk must too: a merge that demanded ONE region carrying both bits would refuse
             // a range the caller can genuinely read and write.
@@ -202,7 +207,6 @@ namespace kickos
                 EXPECT_TRUE(user_readable_and_writable_ok(BASE, 64, SPAN));
             }
 
-#if not KICKOS_HAVE_ASPACE
             // A region without W over a writable one, as a read-only window over a block the
             // thread also holds writable. Whichever the backend obeys, the set answers no
             // write there, so neither check hands the kernel the write the thread may lack.
@@ -215,7 +219,6 @@ namespace kickos
                 EXPECT_FALSE(user_readable_and_writable_ok(BASE, 64, 64));
                 expect_agrees(BASE, 64, 64);
             }
-#endif
 
             // THE ONE-LENGTH MUTATION. The write half is longer than the region, and only a
             // check that measures each half on its own length refuses it.
@@ -237,6 +240,7 @@ namespace kickos
                 expect_agrees(BASE, 0, 64);
                 expect_agrees(BASE, 0, 0);
             }
+#endif
 
             TEST_F(RangeCheck, an_extent_that_wraps_is_refused)
             {
@@ -295,6 +299,7 @@ namespace kickos
                 expect_agrees(BASE, 64, 64);
             }
 
+#if not KICKOS_HAVE_ASPACE
             // One half from the granted set and the other from the static extent.
             TEST_F(RangeCheck, the_two_halves_may_come_from_different_answerers)
             {
@@ -304,9 +309,35 @@ namespace kickos
                 EXPECT_TRUE(separately(BASE, 64, 64));
                 EXPECT_TRUE(user_readable_and_writable_ok(BASE, 64, 64));
             }
+#endif
+
+            // A stack is its thread's alone, whatever its task holds.
+            TEST_F(RangeCheck, a_stack_answers_both_halves_to_its_own_thread_alone)
+            {
+                caller_->stack_base = reinterpret_cast<void*>(BASE);
+                caller_->stack_size = SPAN;
+                EXPECT_TRUE(user_readable_and_writable_ok(BASE + SPAN - 64u, 64, 64));
+                expect_agrees(BASE + SPAN - 64u, 64, 64);
+                EXPECT_FALSE(user_readable_and_writable_ok(BASE + SPAN - 32u, 64, 0));
+                expect_agrees(BASE + SPAN - 32u, 64, 0);
+                EXPECT_FALSE(user_range_ok(BASE, 64, ARCH_MPU_R | ARCH_MPU_X));
+                Thread* const mate = seat_pool(1, 4);
+                join_task(mate, caller_->task);
+                kernel().current(kickos_kernel_core()) = mate;
+                EXPECT_FALSE(user_readable_ok(BASE, 64));
+                EXPECT_FALSE(user_writable_ok(BASE, 64));
+                kernel().current(kickos_kernel_core()) = caller_;
+#if not KICKOS_HAVE_ASPACE
+                EXPECT_FALSE(task_range_writable_ok(BASE, 64)) << "its task cannot reach it";
+                grant(BASE, 64, ARCH_MPU_R);
+                EXPECT_TRUE(user_readable_ok(BASE, 64));
+                EXPECT_FALSE(user_writable_ok(BASE, 64)) << "a read-only window over it";
+                EXPECT_FALSE(user_readable_and_writable_ok(BASE, 64, 64));
+#endif
+            }
 
 #if defined(ARCH_MPU_CODE_WINDOW_FIXED)
-            // rv32imac's code window is in no thread's region set, so a read from rodata is
+            // rv32imac's code window is in no task's region set, so a read from rodata is
             // answered by the window alone.
             TEST_F(RangeCheck, the_fixed_code_window_answers_the_read_half)
             {
@@ -341,13 +372,24 @@ namespace kickos
                 expect_agrees(BASE, 64, 64);
             }
 
-            // One half from the region set and the other from the list.
-            TEST_F(RangeCheck, the_two_halves_may_come_from_the_set_and_the_list)
+            // One half from the thread's stack and the other from the list.
+            TEST_F(RangeCheck, the_list_is_asked_past_the_stack)
             {
-                grant(BASE, SPAN, ARCH_MPU_R);
+                caller_->stack_base = reinterpret_cast<void*>(BASE);
+                caller_->stack_size = 32;
+                EXPECT_FALSE(user_readable_and_writable_ok(BASE, 32, 64));
                 seat_list(ARCH_MAP_W);
-                EXPECT_TRUE(separately(BASE, 64, 64));
-                EXPECT_TRUE(user_readable_and_writable_ok(BASE, 64, 64));
+                EXPECT_TRUE(separately(BASE, 32, 64));
+                EXPECT_TRUE(user_readable_and_writable_ok(BASE, 32, 64));
+            }
+
+            // It records where the device is, not where its task reaches it.
+            TEST_F(RangeCheck, a_device_windows_region_answers_nothing)
+            {
+                grant(BASE, SPAN, ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV);
+                EXPECT_FALSE(user_readable_ok(BASE, 64));
+                EXPECT_FALSE(user_writable_ok(BASE, 64));
+                expect_agrees(BASE, 64, 64);
             }
 
             // A domain holding no space holds no list, which is the arm the `ranges != null`
@@ -398,7 +440,7 @@ namespace kickos
                                 {
                                     g_text_readable = ((hooks & 1) != 0);
                                     g_data_writable = ((hooks & 2) != 0);
-                                    caller_->mpu.clear();
+                                    caller_->task->set.clear();
                                     if (wrapping)
                                     {
                                         grant(BASE, WRAP_SPAN, ARCH_MPU_R | ARCH_MPU_W);

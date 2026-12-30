@@ -170,10 +170,11 @@ namespace
         unsigned char* pvreg = nullptr;
 
         // The running thread's resting region set, so the syscall raise lowers back
-        // to exactly it. This is the caller's own TCB regions[], valid only while
+        // to exactly it: its task's regions and its own stack, valid only while
         // that thread runs.
         struct arch_mpu_region const* applied = nullptr;
         size_t applied_n = 0;
+        struct arch_mpu_slot const* applied_stack = nullptr;
         // False only while the arena stands at `applied`.
         bool arena_open = true;
 
@@ -412,14 +413,26 @@ namespace
             uintptr_t base;
             size_t size;
         };
-        // Cap above KICKOS_MPU_MAX_REGIONS (8); extra entries are clamped.
-        constexpr size_t CAP = 32;
-        SortedRegion sorted[CAP];
-        size_t m = 0;
-        for (size_t i = 0; i < sim().applied_n and m < CAP; i++)
+        // In slot order: the stack, then the task's.
+        struct arch_mpu_region held[ARCH_MPU_ENCODED_SLOTS] = {};
+        size_t n = 0;
+        if (sim().applied_stack != nullptr)
         {
-            uintptr_t const b = sim().applied[i].base;
-            size_t const s = sim().applied[i].size;
+            held[0] = {sim().applied_stack->base, sim().applied_stack->size,
+                       ARCH_MPU_R | ARCH_MPU_W};
+            n = 1;
+        }
+        for (size_t i = 0; i < sim().applied_n and n < ARCH_MPU_ENCODED_SLOTS; i++)
+        {
+            held[n] = sim().applied[i];
+            n++;
+        }
+        SortedRegion sorted[ARCH_MPU_ENCODED_SLOTS];
+        size_t m = 0;
+        for (size_t i = 0; i < n; i++)
+        {
+            uintptr_t const b = held[i].base;
+            size_t const s = held[i].size;
             if (not arena_region_valid(b, s))
             {
                 continue;
@@ -462,7 +475,7 @@ namespace
             mprotect(sim().pvreg, SIM_PVREG_SPAN, prot);
         }
         kickos::sim::protect_in_slot_order(
-            sim().applied, sim().applied_n, region_enforced,
+            held, n, region_enforced,
             [](uintptr_t base, size_t size, int prot) {
                 mprotect(reinterpret_cast<void*>(host_address(base, size)), size, prot);
             });
@@ -1196,10 +1209,10 @@ void arch_timer_disarm(void)
 // POSTURE: that would PROT_NONE an outgoing idle's arena-resident stack and fault the
 // swap itself. It RECORDS the incoming set and RAISES the arena, and the incoming
 // thread's resting posture is applied at its return-to-user boundary: the
-// syscall return, the ISR return, or the trampoline for a fresh thread. The regions pointer is
-// the caller's TCB regions[], stable while the thread runs.
+// syscall return, the ISR return, or the trampoline for a fresh thread. Both pointers are
+// into the kernel's records, stable while the thread runs.
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image)
+                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
     (void)image;
     if (sim().arena == nullptr)
@@ -1208,6 +1221,7 @@ void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
     }
     sim().applied = regions;
     sim().applied_n = n;
+    sim().applied_stack = stack;
     arena_raise_all();
 }
 
@@ -1216,9 +1230,9 @@ void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
 uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
                          struct arch_mpu_encoded* out)
 {
-    if (n > ARCH_MPU_ENCODED_SLOTS)
+    if (n > ARCH_MPU_TASK_SLOTS)
     {
-        n = ARCH_MPU_ENCODED_SLOTS;
+        n = ARCH_MPU_TASK_SLOTS;
     }
     uint32_t seated = 0;
     for (size_t i = 0; i < n; i++)
@@ -1232,15 +1246,25 @@ uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
     return seated;
 }
 
+void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out)
+{
+    out->base = base;
+    out->size = 0;
+    if (region_enforced(base, size))
+    {
+        out->size = size;
+    }
+}
+
 // Empty: arch_mpu_apply above already programs mprotect as it records. The symbol must still
 // resolve, arch.h requiring a definition of it from every backend.
 void kickos_arch_mpu_commit(void) {}
 
 // Nothing is deferred on this backend, so the set is already live when apply returns.
 void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image)
+                        struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
-    arch_mpu_apply(regions, n, image);
+    arch_mpu_apply(regions, n, image, stack);
 }
 
 // --- Fault isolation --------------------------------------------------------

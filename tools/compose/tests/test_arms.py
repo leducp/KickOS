@@ -2862,7 +2862,7 @@ SCENARIOS = [
     ("board.pin-unknown", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO31]\n")], [("    pins: ", "board.pin-unknown")])),
     ("form.duplicate-entry", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO10]\n")],
                                      [("    pins: ", "form.duplicate-entry")])),
-    ("form.enum", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10]\n    authority: [pinmux]\n")],
+    ("form.enum", c6blink([("    authority: [tasks]\n", "    authority: [pinmux]\n")],
                           [("    authority: ", "form.enum")])),
     # A task that holds the console device may name the console's pins.
     (None, on_xmc([("    lines: { irq: /raw/usic0/sr0 }\n", "    lines: { irq: /raw/usic0/sr0 }\n    pins: [P1.5]\n")],

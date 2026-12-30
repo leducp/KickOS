@@ -70,8 +70,8 @@ The way out is to notice that the expensive part of the syscall -- the check -- 
 to be paid *per toggle*. It can be paid **once**, and the result made into a standing fact the
 hardware itself enforces.
 
-KickOS already grants a driver its device's registers as an MMIO region the MPU maps into that
-one thread and no other ([Chapter 3.7](peripheral-isolation-and-the-hardware-ceiling.md)). That grant is a *capability*: possessing it is exactly
+KickOS already grants a driver its device's registers as an MMIO region the MPU opens to that
+one task and no other ([Chapter 3.7](peripheral-isolation-and-the-hardware-ceiling.md)). That grant is a *capability*: possessing it is exactly
 the authority to touch those addresses, and the MPU is the thing that checks -- on every access,
 in hardware, at zero software cost. A pin's set/clear register is just one more address. So the
 move is to fold the pin's toggle register into the driver's grant. Then:

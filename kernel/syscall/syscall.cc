@@ -250,7 +250,7 @@ namespace
             return true;
         }
 #endif
-        return nr == KOS_SYS_THREAD_CREATE or nr == KOS_SYS_TASK_CREATE;
+        return nr == KOS_SYS_TASK_CREATE;
     }
 
 #if KICKOS_ARCH_ALIAS_DCACHE
@@ -298,10 +298,6 @@ namespace
             IrqLock lock;
             bool const entering = presync_begin();
             Thread* const c = sched::current();
-            if (nr == KOS_SYS_THREAD_CREATE and entering)
-            {
-                spawn_presync_enter(reinterpret_cast<kos_thread_params const*>(a0));
-            }
             if (nr == KOS_SYS_TASK_CREATE and entering)
             {
                 task_spawn_presync_enter(a1);
@@ -316,10 +312,6 @@ namespace
                 else if (nr == KOS_SYS_FRAME_MAP)
                 {
                     frame_map_plan(c, a0, a1, a3);
-                }
-                else if (nr == KOS_SYS_THREAD_CREATE and cap_out_check(a1) == 0)
-                {
-                    spawn_presync_plan();
                 }
 #else
                 (void)a2;
@@ -439,8 +431,6 @@ namespace
     // KOS_SYS_MEM_SELF_GRANT's checks, which every pass asks again. Under IrqLock.
     int self_grant_args(Thread* c, uintptr_t base, size_t size, uintptr_t flags, uint32_t* attr)
     {
-        // The reach is the backend's: a translating one maps into the task's space, a region one
-        // into the calling thread's set.
         if (not cap_check_authority(c, AUTH_MEMORY))
         {
             return -KOS_EPERM;
@@ -1265,24 +1255,27 @@ uint64_t syscall_body(uintptr_t nr,
             {
                 return static_cast<uint64_t>(arc);
             }
-            // Already reachable costs no descriptor. Where the mapping CARRIES the memory type
-            // the question is asked of the TYPE in both directions: a request naming no type
-            // over a block mapped non-cacheable is the way back from a DMA buffer to ordinary
+            // Already reachable by the whole task costs no descriptor. Where the mapping CARRIES the
+            // memory type the question is asked of the TYPE in both directions: a request naming no
+            // type over a block mapped non-cacheable is the way back from a DMA buffer to ordinary
             // memory. Privileged reach comes from the CACHEABLE background map on a region chip.
+            // Elsewhere a block granted whole still changes its recorded type, which a stack in it
+            // and another task's window are asked.
             bool already = false;
             if (grant_memtype_programmed())
             {
-                already = user_range_typed_ok(base, size, attr);
+                already = task_range_typed_ok(base, size, attr);
             }
             else
             {
-                already = user_range_ok(base, size, ARCH_MPU_R | ARCH_MPU_W);
+                already = task_range_writable_ok(base, size)
+                          and not task_block_retypes(base, ram_grant_extent(size), attr);
             }
             if (already)
             {
                 return 0;
             }
-            return static_cast<uint64_t>(thread_self_grant(c, base, size, attr));
+            return static_cast<uint64_t>(task_self_grant(c, base, size, attr, lock));
 #endif
         }
         case KOS_SYS_PERIPH_ENABLE:

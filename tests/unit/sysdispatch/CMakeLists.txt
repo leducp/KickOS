@@ -143,6 +143,18 @@ kickos_add_unit_test(NAME sys_ram_life SOURCES ram_life.cc
 kickos_add_unit_test(NAME spawn_unwind SOURCES spawn_unwind.cc task_stop.cc spawn_badge.cc spawn_stdout.cc program_create.cc
   driver_create.cc spawn_refs.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
+# The region posture with a data cache over the arena and the real domain layer: what a create owes
+# its task's data block.
+kickos_add_kseam(kickos_kseam_sysdispatch_region_dcache
+  EXTRA region_seam.cc stub_seam.cc ${_sys_region} "${_k}/domain/domain.cc"
+  INCLUDES "${_k}/syscall" "${CMAKE_CURRENT_SOURCE_DIR}"
+  POSTURE KICKOS_ARCH_ARENA_DCACHE=1 KSEAM_REAL_DOMAIN=1)
+kickos_add_unit_test(NAME sys_block_sync SOURCES block_sync.cc
+  LIBRARIES kickos_kseam_sysdispatch_region_dcache)
+# The static regions, empty.
+target_link_options(sys_block_sync PRIVATE -Wl,--gc-sections
+  -Wl,--defsym=__kickos_code_start=main -Wl,--defsym=__kickos_code_end=main
+  -Wl,--defsym=__kickos_appdata_start=main -Wl,--defsym=__kickos_appdata_end=main)
 # The region posture with the partition's user share in the arena, which the gate's link places
 # at the address the share's constants name: a spawn's stack over the share, through the dispatch.
 kickos_add_kseam(kickos_kseam_sysdispatch_region_share
@@ -174,7 +186,7 @@ kickos_add_unit_test(NAME sys_thread_join SOURCES thread_join.cc
 # The peripheral calls' place gate, the register bound and what the seams are handed.
 kickos_add_unit_test(NAME sys_periph_place SOURCES periph_place.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
-# A spawned device window where no memory protection is enforced.
+# A task's device window where no memory protection is enforced.
 kickos_add_kseam(kickos_kseam_sysdispatch_flat
   EXTRA region_seam.cc stub_seam.cc ${_sys_region}
   INCLUDES "${_k}/syscall" "${CMAKE_CURRENT_SOURCE_DIR}"

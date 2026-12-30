@@ -5,7 +5,7 @@
 > A worked example of the rule that governs every isolation
 > claim KickOS makes: *you can only enforce what the silicon enforces.* The same
 > microkernel design -- an unprivileged userspace driver granted just its own
-> device window -- is a genuine per-thread capability on one chip and physically
+> device window -- is a genuine per-task capability on one chip and physically
 > impossible on another, and nothing in the OS can close that gap. The lesson is to
 > read the hardware honestly and state the per-chip ceiling, not a portable promise.
 > Points into `../reference/architecture.md` (Memory domains -- the peripheral-MMIO
@@ -17,8 +17,8 @@ A microkernel's pitch is that a driver is just an unprivileged program: it is ha
 the registers of *its* device and nothing else, so a bug in it cannot corrupt the
 kernel or another driver. KickOS makes exactly this promise for memory -- a thread
 sees its own code, its own data, its own stack, and any region deliberately shared
-with it, and the MPU faults everything else ([Chapter 7](memory-protection.md)). The natural next step is to
-make a *peripheral* one more region in that set: grant the driver thread the device's
+with its task, and the MPU faults everything else ([Chapter 7](memory-protection.md)). The natural next step is to
+make a *peripheral* one more region in that set: grant the driver's task the device's
 register block, deny it to everyone else.
 
 The catch is that "deny it to everyone else" is not a decision the OS gets to make on
@@ -50,13 +50,13 @@ placement is everything:
   peripheral access at all.
 
 For RAM the distinction does not matter: both kinds guard the SRAM the stacks and
-data live in, so per-thread memory isolation is uniform across the fleet. For
-*peripherals* it is the whole game. A CPU-side unit can carve a per-thread device
+data live in, so memory isolation between tasks is uniform across the fleet. For
+*peripherals* it is the whole game. A CPU-side unit can carve a per-task device
 window; a bus-slave-side unit is blind to devices and something else must gate them.
 
 ## The K64F case: SYSMPU cannot gate peripherals
 
-The FRDM-K64F makes the question concrete. Consider an unprivileged driver thread
+The FRDM-K64F makes the question concrete. Consider an unprivileged driver task
 granted *only* a periodic timer's (the PIT's) register window and its interrupt, whose
 job each tick is to write-1-clear the timer's own flag through that granted window --
 the direct unprivileged device write a working grant must allow. A privileged bring-up
@@ -84,16 +84,16 @@ difference is privilege. The conclusion is forced:
 The fix confirms the mechanism: the privileged shim clears the supervisor-protect bit
 for the timer's peripheral slot, and the unprivileged driver then ticks cleanly. So
 user-mode peripheral access on K64F *is* controllable -- just not by the MPU, and not
-per-thread.
+per task.
 
-## Why the opened slot is not per-thread isolation
+## Why the opened slot is not per-task isolation
 
 Opening the AIPS slot gets the driver working, but read what the knob actually is. The
 bridge decides by *privilege and master* -- "may user-mode code touch this peripheral
 slot?" -- and there is exactly one user privilege level and one CPU master. It has no
-notion of *which* unprivileged thread, because a thread is a software idea the bus has
+notion of *which* unprivileged task, because a task is a software idea the bus has
 never heard of. So the moment the slot is opened for the driver, it is open to **every**
-unprivileged thread in the system. And the granularity is a whole 4 KB peripheral slot,
+unprivileged task in the system. And the granularity is a whole 4 KB peripheral slot,
 coarser than the MPU's byte-level windows: a register outside the fine SYSMPU window
 but inside the same slot is still reachable.
 
@@ -112,22 +112,22 @@ silicon will not draw.
 Surveying the other MPU-capable targets against the same question shows the K64F is
 the outlier, and shows *why*:
 
-| Chip / unit | Unit sits | Sees MMIO? | Per-thread peripheral window? |
+| Chip / unit | Unit sits | Sees MMIO? | Per-task peripheral window? |
 |---|---|---|---|
 | XMC4800 -- ARM v7-M PMSA | CPU-side | yes | **yes** -- and no second gate to fight |
-| ESP32-C6 -- RISC-V PMP | CPU-side | yes | **yes** -- PMP discriminates per thread; a coarse APM gate must be opened once |
+| ESP32-C6 -- RISC-V PMP | CPU-side | yes | **yes** -- PMP discriminates per task; a coarse APM gate must be opened once |
 | RX72M -- RX MPU | CPU-side | yes | **yes** (the CPU-side RX MPU sees the peripheral aperture) |
-| K64F -- SYSMPU | bus-slave-side | **no** | **no** -- AIPS gates per privilege, not per thread |
+| K64F -- SYSMPU | bus-slave-side | **no** | **no** -- AIPS gates per privilege, not per task |
 
 Two chips are worth pairing. The ESP32-C6 has the *same shape* as the K64F -- a
 separate bus-side permission unit (its "APM") that defaults to denying user-mode
 peripheral access -- yet the *opposite* outcome. The difference is that on the C6 the
-*per-thread* unit is the PMP, and the PMP *does* see peripheral addresses. So the APM
+unit that is reloaded for each task is the PMP, and the PMP *does* see peripheral addresses. So the APM
 becomes a one-time "open the peripheral aperture to user mode" switch, after which the
-PMP still draws the per-thread line. On the K64F the per-thread unit (SYSMPU) is blind
+PMP still draws the per-task line. On the K64F the unit reloaded for each task (SYSMPU) is blind
 to peripherals, so its second gate (AIPS) is the *only* peripheral authority -- and it
-cannot draw a per-thread line. Same architectural pattern, and the capability turns on
-one detail: whether the unit that knows about threads is also the unit that sees
+cannot draw a per-task line. Same architectural pattern, and the capability turns on
+one detail: whether the unit that knows about tasks is also the unit that sees
 devices.
 
 ## The lesson
@@ -139,7 +139,7 @@ and writing it as a portable guarantee would be a promise the K64F cannot keep.
 
 So the rule KickOS follows, in the reference and in the code, is to state the ceiling
 per chip rather than a single portable claim: memory isolation is uniform; peripheral
-isolation is per-thread where the hardware sees devices from the CPU side, and coarser
+isolation is per-task where the hardware sees devices from the CPU side, and coarser
 (kernel-vs-user, or syscall-mediated) where it does not. The honest sentence is the
 title of this chapter -- the OS cannot enforce a boundary the silicon will not draw,
 and the design's job is to know, per target, where that ceiling sits. The exact

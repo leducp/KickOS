@@ -1156,12 +1156,12 @@ namespace
     // The ready handshake every tier-1 IRQ arm below shares; safe only because they are
     // strictly sequential and each initialises it.
     kos_sem_t g_irq_ready = KOS_SEM_INIT(0);
-    void* g_mmio = nullptr; // fake device MMIO word, granted to the driver
+    void* g_mmio = nullptr; // fake device MMIO word
     constexpr uint32_t IRQDRV_DEV = 4u * sizeof(int);
     constexpr uint32_t IRQDRV_BLK = IRQDRV_DEV + 2u * sizeof(kos_sem_t);
-    constexpr RamAsk IRQDRV_RAM = {IRQDRV_BLK};
+    static_assert(IRQDRV_BLK <= SCRATCH_BLK);
     // Word 0 is the device, words 1..3 are what the driver saw, then its done and ready
-    // semaphores. The block is the driver's memory window, which main reaches at its own address.
+    // semaphores.
     kos_sem_t* irqdrv_sem(void* blk, int i)
     {
         return reinterpret_cast<kos_sem_t*>(static_cast<char*>(blk) + IRQDRV_DEV) + i;
@@ -1177,11 +1177,6 @@ namespace
         kos_cap_t const irq = handed(0);
         kos_cap_t const note = handed(1);
         kos_notify_bind(note);
-        kos_window win = {};
-        if (kos_window_get(0, &win) == 0)
-        {
-            mmio = reinterpret_cast<void*>(win.base);
-        }
         volatile int* const dev = static_cast<volatile int*>(mmio);
         kos_sem_post(irqdrv_sem(mmio, IRQDRV_READY)); // bound to the object + about to park
         for (int i = 0; i < 3; i++)
@@ -1192,20 +1187,13 @@ namespace
             kos_sem_post(irqdrv_sem(mmio, IRQDRV_DONE));
         }
     }
-    // main's part of the device, played by a thread of its task whose grant of the block dies
-    // with it, so no descriptor of main's outlives the arm.
+    // The device's part, played by a thread of main's task.
     kos_sem_t g_irqdev_inited = KOS_SEM_INIT(0);
-    int32_t g_irqdev_granted = -1;
+    bool g_irqdev_ready = false;
     int g_irqdev_raised = 0;
     int g_irqdev_seen[3] = {};
     void irq_device(void* mmio) // caps: line(SIGNAL)@0
     {
-        g_irqdev_granted = st_self_grant(mmio, IRQDRV_BLK, 0);
-        if (g_irqdev_granted != 0)
-        {
-            kos_sem_post(&g_irqdev_inited);
-            return;
-        }
         volatile int* const dev = static_cast<volatile int*>(mmio);
         for (int i = 0; i < 4; i++)
         {
@@ -1213,12 +1201,9 @@ namespace
         }
         kos_sem_t* const done = irqdrv_sem(mmio, IRQDRV_DONE);
         kos_sem_t* const ready = irqdrv_sem(mmio, IRQDRV_READY);
-        if (kos_sem_init(done, 0) != 0 or kos_sem_init(ready, 0) != 0)
-        {
-            g_irqdev_granted = -KOS_EINVAL;
-        }
+        g_irqdev_ready = kos_sem_init(done, 0) == 0 and kos_sem_init(ready, 0) == 0;
         kos_sem_post(&g_irqdev_inited);
-        if (g_irqdev_granted != 0 or kos_sem_wait(ready, after_us(STALL_TOLERANT_US)) != 0)
+        if (not g_irqdev_ready or kos_sem_wait(ready, after_us(STALL_TOLERANT_US)) != 0)
         {
             return;
         }
@@ -1239,12 +1224,10 @@ namespace
     }
     void t_irqdrv()
     {
-        // The device word is arena memory: app static data sits outside the arena and cannot be
-        // granted to the driver.
-        g_mmio = st_ram<IRQDRV_RAM, 0>();
+        g_mmio = scratch_block();
         TAP_CHECK(g_mmio != nullptr);
         TAP_CHECK(kos_sem_init(&g_irqdev_inited, 0) == 0);
-        g_irqdev_granted = -1;
+        g_irqdev_ready = false;
         g_irqdev_raised = 0;
         for (int i = 0; i < 3; i++)
         {
@@ -1257,31 +1240,23 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.cap(&irq) and hold.cap(&note) and hold.thread(&drv) and hold.thread(&devw));
         TAP_ASK_LINE(&irq, .workers = 2, .notifies = 1, .irq_line = IRQ_LINE);
-#if KICKOS_HAVE_ASPACE
-        // A worker's transient stack can share the block's leaf table, which its grant keeps.
-        TAP_CHECK(st_self_grant(g_mmio, IRQDRV_BLK, 0) == 0);
-#endif
         note = notify_for_line(irq);
         TAP_CHECK(note != KOS_CAP_NONE);
         hand(irq, note);
         devw = irq_spawn(irq_device, g_mmio, "irqdev", 15);
         TAP_CHECK(devw.valid());
         TAP_CHECK(kos_sem_wait(&g_irqdev_inited, after_us(STALL_TOLERANT_US)) == 0);
-        TAP_CHECK(g_irqdev_granted == 0);
+        TAP_CHECK(g_irqdev_ready);
         // A claim leaves the line MASKED and the ready handshake fires BEFORE the driver's
         // first wait, so arm the line here: otherwise a raise can land on a masked line
         // and the driver's first arm discards it.
         kos_irq_ack(irq);
-        kos_window const mmio_window = {reinterpret_cast<uintptr_t>(g_mmio), IRQDRV_BLK,
-                                        KOS_WINDOW_MEMORY, 0};
 #if KICKOS_KERNEL_CORES > 1
         uint32_t const drv_core = TAP_PIN_CORE;
 #else
         uint32_t const drv_core = 0;
 #endif
-        drv = kos::thread::create(irq_driver, g_mmio, "irqdrv", 15,
-                                  {.core_mask = drv_core, .windows = &mmio_window,
-                                   .window_count = 1});
+        drv = kos::thread::create(irq_driver, g_mmio, "irqdrv", 15, {.core_mask = drv_core});
         TAP_CHECK(drv.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_irqdev_raised == 3);
@@ -2791,97 +2766,68 @@ namespace
 #endif
 
 #if not KICKOS_HAVE_ASPACE
-    void* g_cstk_grant_base = nullptr;
-    uint32_t g_cstk_grant_size = 0;
-    int g_cstk_grant_rc = 1;
-    void caller_stack_grant_worker(void*) // caps: g_cstk_ep(SIGNAL)@0
+    // cstk_ran of a peer's entry: the create's refusal, or its end status once it has reported.
+    int cstk_peer_ran(PeerRun& run, kos_task_t* t)
     {
-        g_cstk_grant_rc = st_self_grant(g_cstk_grant_base, g_cstk_grant_size, 0);
-        (void)kos_send(handed(0), "", 0, KOS_NEVER);
+        int const rc = run.start(t);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        char b = 0;
+        bool const reported = report_await(g_cstk_ep, &b, 0);
+        int const status = peer_dead_status(*t);
+        if (task_end(t) != 0 or not reported)
+        {
+            return -KOS_ETIMEDOUT;
+        }
+        return status;
     }
 
-    // A child whose stack shares its block with another region of its own: refused where the
-    // MPU faults on an address two regions cover, run everywhere else.
+    // A child whose stack lies whole in memory its task reads and writes runs on every MPU. One
+    // whose stack leaves that memory is refused where the MPU faults on an address two regions
+    // cover, and runs everywhere else.
     void t_caller_stack_overlap()
     {
-        TAP_ASK(.workers = 1, .endpoints = 1);
+        TAP_ASK(.endpoints = 1);
         void* const raw = st_ram<CSTK_RAM, 0>();
         TAP_CHECK(raw != nullptr);
         void* const stk = cstk_stack(raw);
         uint32_t const size = CSTK_STK;
-        uint32_t const reserve = CSTK_RESERVE;
         int want = 0;
         if (ST_MPU_OVERLAP == ARCH_MPU_OVERLAP_FAULTS)
         {
             want = -KOS_EINVAL;
         }
         kos_task_t task = KOS_TASK_NONE;
-        kos::thread::Handle tw;
-        kos::thread::Handle tg;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&g_cstk_ep) and hold.task(&task) and hold.thread(&tw)
-                  and hold.thread(&tg));
+        TAP_HOLD(hold.cap(&g_cstk_ep) and hold.task(&task));
         TAP_CHECK(kos_endpoint_create(&g_cstk_ep) == 0);
         kos_cap_grant caps[] = {{g_cstk_ep, KOS_CAP_SIGNAL}};
-        // The stack inside its task's data region.
-        int drc = want;
+        // The stack inside its task's block, under a window of its task, and half out of its block.
+        kos_window const w = {reinterpret_cast<uintptr_t>(stk), size, KOS_WINDOW_MEMORY, 0};
+        int drc = 0;
+        int wrc = 0;
+        int prc = want;
         if (KICKOS_SELFTEST_PEERS > 0)
         {
             // The entry's stack, in the block the task is created over.
-            drc = PeerRun("cstk").caps(caps, 1).block(stk, size).stack(stk, size).start(&task);
-            if (drc == 0)
-            {
-                char b = 0;
-                if (not report_await(g_cstk_ep, &b, 0))
-                {
-                    drc = -KOS_ETIMEDOUT;
-                }
-                TAP_CHECK(peer_dead_status(task) == 0);
-                TAP_CHECK(task_end(&task) == 0);
-            }
+            PeerRun peer("cstk");
+            peer.caps(caps, 1).stack(stk, size);
+            drc = cstk_peer_ran(peer.block(stk, size), &task);
+            prc = cstk_peer_ran(peer.block(stk, size / 2u), &task);
+            wrc = cstk_peer_ran(peer.block(nullptr, 0).windows(&w, 1), &task);
         }
         else
         {
             tap::partial("data-region half not run: this image declares no peer");
         }
-        // The stack under a window of the same spawn.
-        int wrc = want;
-        if (drc == want)
-        {
-            kos_window const w = {reinterpret_cast<uintptr_t>(stk), size, KOS_WINDOW_MEMORY, 0};
-            hand(g_cstk_ep);
-            tw = kos::thread::create(caller_stack_worker, nullptr, "cstkW", 10,
-                                     {.stack = stk, .stack_size = size, .windows = &w,
-                                      .window_count = 1});
-            wrc = cstk_ran(tw);
-        }
-        // A self-grant over the running thread's own stack and past it: an overlap only where a
-        // region is not a power of two, the reserve then being wider than the stack.
-        g_cstk_grant_base = raw;
-        g_cstk_grant_size = reserve;
-        g_cstk_grant_rc = 1;
-        int grc = 0;
-        if (drc == want and wrc == want)
-        {
-            hand(g_cstk_ep);
-            tg = kos::thread::create(caller_stack_grant_worker, nullptr, "cstkG", 10,
-                                     {.stack = stk, .stack_size = size});
-            grc = cstk_ran(tg);
-        }
         TAP_CHECK(hold.close(&g_cstk_ep) == 0);
-        tap::diag("a stack in its task's block %d, under its own window %d, over its self-grant %d"
-                  " (want %d)", drc, wrc, grc, want);
-        TAP_CHECK(drc == want);
-        TAP_CHECK(wrc == want);
-        TAP_CHECK(grc == 0);
-        if (ST_MPU_OVERLAP == ARCH_MPU_OVERLAP_FAULTS and reserve != size)
-        {
-            TAP_CHECK(g_cstk_grant_rc == -KOS_EINVAL);
-        }
-        else
-        {
-            TAP_CHECK(g_cstk_grant_rc == 0);
-        }
+        tap::diag("a stack in its task's block %d, under a window of its task %d, half out of its "
+                  "block %d (want %d)", drc, wrc, prc, want);
+        TAP_CHECK(drc == 0);
+        TAP_CHECK(wrc == 0);
+        TAP_CHECK(prc == want);
     }
 #endif
 
@@ -2927,7 +2873,6 @@ namespace
     // The parked words the scribble covers below the published SP: either hardware frame shape,
     // {s16-s31} and the callee block.
     constexpr uint32_t PF_WINDOW = 256u;
-    constexpr RamAsk PF_RAM = {CSTK_RESERVE};
 
     // The victim's mailbox, a local of its own frame above the parked words.
     enum PfBox : uint32_t
@@ -3086,7 +3031,7 @@ namespace
     // The victim's task status, and its report where the scribble makes it send one.
     void pf_run(PfScribble how, uint32_t* verdict, int* status)
     {
-        void* const raw = st_ram<PF_RAM, 0>();
+        void* const raw = st_ram<CSTK_RAM, 0>();
         TAP_CHECK(raw != nullptr);
         kos_cap_t ep = KOS_CAP_NONE;
         kos_task_t task = KOS_TASK_NONE;
@@ -3158,12 +3103,9 @@ namespace
         void* const raw = st_ram<CSTK_RAM, 0>();
         TAP_CHECK(raw != nullptr);
         // Allocation grants nothing, and where a backend translates the block is not even
-        // mapped: a child started on it would fault on its first push. A region backend
-        // seats the child's stack descriptor itself, and a grant there would hold one of
-        // main's own descriptors for the life of the run.
-#if KICKOS_HAVE_ASPACE
+        // mapped: a child started on it would fault on its first push. The worker's stack then
+        // lies in a block its task reads and writes, on every backend.
         TAP_CHECK(st_self_grant(raw, CSTK_RESERVE, 0) == 0);
-#endif
         void* const stk = cstk_stack(raw);
         // One KICKOS_STACK_ALIGN unit below the least floor a spawn charges, with an aligned
         // base, so only the size check can reject it.
@@ -3216,7 +3158,6 @@ namespace
     enum CstkFault
     {
         CSTK_FINE,
-        CSTK_NO_GRANT,
         CSTK_NOT_BUILT,
         CSTK_NOT_ENDED,
         CSTK_WRITTEN,
@@ -3315,15 +3256,6 @@ namespace
     void cstk_free_owner(void*)
     {
         CstkFree& job = g_cstk_free;
-#if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
-        // This thread's own, and gone with it.
-        job.rc = st_self_grant(job.stack, CSTK_STK, 0);
-        if (job.rc != 0)
-        {
-            job.fault = CSTK_NO_GRANT;
-            return;
-        }
-#endif
         for (uint32_t round = 0; round < job.rounds; round++)
         {
             for (job.end = CSTK_RETURNS; job.end < CSTK_ENDS; job.end++)
@@ -3342,9 +3274,7 @@ namespace
         TAP_ASK(.workers = 2);
         void* const raw = st_ram<CSTK_RAM, 0>();
         TAP_CHECK(raw != nullptr);
-#if KICKOS_HAVE_ASPACE
         TAP_CHECK(st_self_grant(raw, CSTK_RESERVE, 0) == 0);
-#endif
         kos::thread::Handle owner;
         ArmHold hold;
         TAP_HOLD(hold.thread(&owner));
@@ -3442,47 +3372,136 @@ namespace
     }
 #endif
 
-    // --- A self-granted range shared by two threads of one task --------------------
-    // The two workers are plain spawns, so they are threads of main's task and share the
-    // globals below with it. Each ASKS for the range itself, which is the portable
-    // floor: a grant guarantees access to its HOLDER and says nothing about a peer. main
-    // never reaches it, so no descriptor of main's outlives the arm.
+#if KICKOS_HAVE_ASPACE
+    long mem_census(uint32_t which)
+    {
+        uint32_t n = 0;
+        if (kos_mem_count(which, &n) != 0)
+        {
+            return -1;
+        }
+        return static_cast<long>(n);
+    }
+    // A grant never unmaps, so the tables an arm's grant builds outlive the arm: a frame held as
+    // a table is not one the arm leaked.
+    long frames_census()
+    {
+        long const free = mem_census(KOS_MEM_FRAMES_FREE);
+        long const tables = mem_census(KOS_MEM_TABLES_HELD);
+        if (free < 0 or tables < 0)
+        {
+            return -1;
+        }
+        return free + tables;
+    }
+    long tables_census() { return mem_census(KOS_MEM_TABLES_HELD); }
+    long spaces_census() { return mem_census(KOS_MEM_SPACES_HELD); }
+    long ranges_census() { return mem_census(KOS_MEM_RANGES_FREE); }
+#endif
+
+    // --- A self-grant reaches the threads that are there already --------------------------
+    // Two threads of main's task park before main grants the task a block: a writer on a stack
+    // the kernel gave it and, where a stack takes a region, a dweller whose stack is that block.
+    // The block is refused another memory type while the dweller lives, and half of the block is
+    // refused where the MPU faults on an address two regions cover. The dweller then goes on, on
+    // its stack, and ends; the writer writes the block, which main reads.
     volatile int* g_dshared = nullptr;
-    int g_dreadback = -1;
     constexpr int DOM_SENTINEL = 0x5A5A;
-    constexpr RamAsk DOM_RAM = {256};
+    kos_sem_t g_dom_go = KOS_SEM_INIT(0);
     void dom_writer(void*)
     {
-        (void)st_self_grant(const_cast<int*>(g_dshared), 256, 0);
+        kos_sem_post(&g_done);
+        (void)kos_sem_wait(&g_dom_go, KOS_NEVER);
         *g_dshared = DOM_SENTINEL;
     }
-    void dom_reader(void*)
+#if not KICKOS_HAVE_ASPACE
+    constexpr int DEEP_WORDS = 32;
+    constexpr int DEEP_SUM = DEEP_WORDS * (DEEP_WORDS - 1) / 2;
+    // DEEP_SUM, through words written to and read from the caller's stack.
+    __attribute__((noinline)) int deep_sum()
     {
-        (void)st_self_grant(const_cast<int*>(g_dshared), 256, 0);
-        g_dreadback = *g_dshared;
+        int volatile deep[DEEP_WORDS];
+        for (int i = 0; i < DEEP_WORDS; i++)
+        {
+            deep[i] = i;
+        }
+        int sum = 0;
+        for (int i = 0; i < DEEP_WORDS; i++)
+        {
+            sum = sum + deep[i];
+        }
+        return sum;
     }
+    kos_sem_t g_dom_dwell = KOS_SEM_INIT(0);
+    int g_dom_sum = 0;
+    void dom_dweller(void*)
+    {
+        kos_sem_post(&g_done);
+        (void)kos_sem_wait(&g_dom_dwell, KOS_NEVER);
+        g_dom_sum = deep_sum();
+    }
+#endif
     void t_domain_share()
     {
         TAP_ASK(.workers = 2);
-        g_dshared = static_cast<volatile int*>(st_ram<DOM_RAM, 0>());
-        TAP_CHECK(g_dshared != nullptr);
-#if KICKOS_HAVE_ASPACE
-        // A worker's transient stack can share the block's leaf table, which its grant keeps.
-        TAP_CHECK(st_self_grant(const_cast<int*>(g_dshared), 256, 0) == 0);
-#endif
+        void* const raw = st_ram<CSTK_RAM, 0>();
+        TAP_CHECK(raw != nullptr);
+        g_dshared = static_cast<volatile int*>(raw);
         kos::thread::Handle w;
-        kos::thread::Handle r;
+        kos::thread::Handle d;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&w) and hold.thread(&r));
-        g_dreadback = -1;
-        // One worker at a time: a spawn or an exit during a measured grant is credited to it.
+        TAP_HOLD(hold.thread(&w) and hold.thread(&d));
+        TAP_CHECK(kos_sem_init(&g_dom_go, 0) == 0);
+#if KICKOS_HAVE_ASPACE
+        long const before = tables_census();
+#endif
         w = kos::thread::create(dom_writer, nullptr, "domW", 10);
         TAP_CHECK(w.valid());
+        TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
+#if not KICKOS_HAVE_ASPACE
+        TAP_CHECK(kos_sem_init(&g_dom_dwell, 0) == 0);
+        g_dom_sum = 0;
+        d = kos::thread::create(dom_dweller, nullptr, "domD", 10,
+                                {.stack = cstk_stack(raw), .stack_size = CSTK_STK});
+        TAP_CHECK(d.valid());
+        TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
+#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU
+        int const retyped = kos_mem_self_grant(raw, CSTK_RESERVE, KOS_MEM_NOCACHE);
+        if (retyped == -KOS_ENOTSUP)
+        {
+            tap::partial("type under a live stack not run (no uncached memory on this board)");
+        }
+        else
+        {
+            TAP_CHECK(retyped == -KOS_EBUSY);
+        }
+        // Half of the block leaves a part of the dweller's stack in two regions. Only the MPU that
+        // refuses it is asked: a grant that passes stays to the end of the run.
+        if (ST_MPU_OVERLAP == ARCH_MPU_OVERLAP_FAULTS)
+        {
+            TAP_CHECK(kos_mem_self_grant(raw, CSTK_RESERVE / 2u, 0) == -KOS_EINVAL);
+        }
+#endif
+#endif
+        int const granted = kos_mem_self_grant(raw, CSTK_RESERVE, 0);
+        TAP_CHECK(granted == 0);
+#if not KICKOS_HAVE_ASPACE
+        kos_sem_post(&g_dom_dwell);
+        TAP_CHECK(thread_end(&d) == 0);
+        TAP_CHECK(g_dom_sum == DEEP_SUM);
+#endif
+        *g_dshared = 0;
+        kos_sem_post(&g_dom_go);
         TAP_CHECK(hold.joined());
-        r = kos::thread::create(dom_reader, nullptr, "domR", 10);
-        TAP_CHECK(r.valid());
-        TAP_CHECK(hold.joined());
-        TAP_CHECK(g_dreadback == DOM_SENTINEL);
+#if KICKOS_HAVE_ASPACE
+        // The grant's tables stay, a leaf the writer's stack brought in among them.
+        long const after = tables_census();
+        if (before >= 0 and after >= 0)
+        {
+            tap::census_expect(tables_census, after - before);
+        }
+#endif
+        TAP_CHECK(*g_dshared == DOM_SENTINEL);
     }
 
     // One task cannot use another's reservation through self-grant, a created task's block, or
@@ -3500,7 +3519,6 @@ namespace
     // main's block doubles as the stack the third case names, so it must clear the spawn's
     // own size and alignment gates and leave ownership the only thing that can refuse it.
     constexpr uint32_t XG_STK = CSTK_STK;
-    constexpr RamAsk XG_RAM = {XG_STK};
 #if KICKOS_SELFTEST_PEER
     void xg_noop(void*) {}
     void xg_worker(void* arg) // caps: E(SIGNAL)@0
@@ -3526,39 +3544,20 @@ namespace
         (void)kos_send(child_cap(0), rep, sizeof(rep), KOS_NEVER);
     }
 #endif
-    // Holds main's block granted until main posts, so the peer names a range that really is
-    // live somewhere, and gives the grant back with its death.
-    kos_sem_t g_xg_held = KOS_SEM_INIT(0);
-    kos_sem_t g_xg_release = KOS_SEM_INIT(0);
-    int32_t g_xg_granted = -1;
-    void xg_holder(void* blk)
-    {
-        g_xg_granted = st_self_grant(blk, XG_STK, 0);
-        kos_sem_post(&g_xg_held);
-        (void)kos_sem_wait(&g_xg_release, KOS_NEVER);
-    }
     void t_cross_task_block()
     {
         // Its own task, and the one its create names.
-        TAP_ASK(.workers = 2, .tasks = 2, .endpoints = 1);
+        TAP_ASK(.tasks = 2, .endpoints = 1);
         kos_cap_t ep = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;
-        kos::thread::Handle h;
-        TAP_CHECK(kos_sem_init(&g_xg_held, 0) == 0 and kos_sem_init(&g_xg_release, 0) == 0);
-        g_xg_granted = -1;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.task(&t) and hold.thread(&h));
+        TAP_HOLD(hold.cap(&ep) and hold.task(&t));
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
-        void* const theirs = st_ram<XG_RAM, 0>();
-        TAP_CHECK(theirs != nullptr);
-#if KICKOS_HAVE_ASPACE
-        // A worker's transient stack can share the block's leaf table, which its grant keeps.
-        TAP_CHECK(st_self_grant(theirs, XG_STK, 0) == 0);
-#endif
-        h = kos::thread::create(xg_holder, theirs, "xgH", 10);
-        TAP_CHECK(h.valid());
-        TAP_CHECK(kos_sem_wait(&g_xg_held, after_us(STALL_TOLERANT_US)) == 0);
-        TAP_CHECK(g_xg_granted == 0);
+        void* const raw = st_ram<CSTK_RAM, 0>();
+        TAP_CHECK(raw != nullptr);
+        // Granted, so that the peer names a range that really is live somewhere.
+        TAP_CHECK(st_self_grant(raw, CSTK_RESERVE, 0) == 0);
+        void* const theirs = cstk_stack(raw);
         kos_cap_grant caps[] = {{ep, KOS_CAP_SIGNAL}};
         PeerHex const at = peer_hex(reinterpret_cast<uintptr_t>(theirs));
         TAP_CHECK(PeerRun("xg", at.s).caps(caps, 1).start(&t) == 0);
@@ -3568,8 +3567,6 @@ namespace
         TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, rep, kos_call_lens_pack(0, sizeof(rep)), &o)
                   == static_cast<int32_t>(sizeof(rep)));
         TAP_CHECK(peer_dead_status(t) == 0);
-        kos_sem_post(&g_xg_release);
-        TAP_CHECK(hold.joined());
         TAP_CHECK(rep[XG_AUTH] == -KOS_EINVAL);
         TAP_CHECK(rep[XG_FOREIGN] == -KOS_EPERM);
         TAP_CHECK(rep[XG_MEMBASE] == -KOS_EPERM);
@@ -3597,64 +3594,43 @@ namespace
 
 #if KICKOS_MEMORY_ENFORCED && KICKOS_FAULT_ISOLATION
     // --- A read-only memory window ------------------------------------------------------
-    // Children name main's block as a memory window, main itself never reaching it, each at
-    // the address kos_window_get answers: the block's own on a region board, one the kernel
-    // chose on a translating one. The first writes a byte through a read-write window; the
-    // second, in a task of its own, reads it through a read-only one and faults on its write,
-    // which ends that task and nothing else; on a region board the third holds it both ways and
-    // has the kernel refuse a write into it; the last reads back through a read-write window
-    // what the faulted and the refused writes left.
+    // Peers name main's block as a memory window, main itself never reaching it, each at the
+    // address kos_window_get answers: the block's own on a region board, one the kernel chose on a
+    // translating one. The first writes a byte through a read-write window; the second reads it
+    // through a read-only one and faults on its write, which ends that task and nothing else; on a
+    // region board the third holds it both ways and has the kernel refuse a write into it; the last
+    // reads back through a read-write window what the faulted and the refused writes left.
     constexpr unsigned char WRO_BYTE = 0x5A;
-    // What a child reports before it writes: a child in a task of its own holds its own copy of
-    // the app's data where a space is per task, so the report travels over an endpoint.
+    constexpr int WRO_WROTE = 1; // the end status of a peer that wrote its byte
+    // What a peer reports before it writes.
     struct WroSeen
     {
         int32_t read;
         int32_t moved; // the window's address differs from the block's
     };
-    Atomic<int32_t, Order::RELAXED> g_wro_put{-1}; // what the child writes, or -1 for none
-    Atomic<int32_t, Order::RELAXED> g_wro_wrote{0}; // seen by main for a child of its own task
-    void wro_child(void* arg) // caps: E(SIGNAL)@0
+#if KICKOS_SELFTEST_PEER
+    // Writes `put` unless it is -1.
+    int wro_task(char const* block, char const* put) // caps: E(SIGNAL)@0
     {
         kos_window w = {};
-        void* at = nullptr;
         WroSeen seen = {-1, -1};
         if (kos_window_get(0, &w) == 0)
         {
-            at = reinterpret_cast<void*>(w.base);
             seen.moved = 0;
-            if (at != arg)
+            if (w.base != peer_word(block))
             {
                 seen.moved = 1;
             }
-            seen.read = *static_cast<volatile unsigned char*>(at);
+            seen.read = *reinterpret_cast<volatile unsigned char*>(w.base);
         }
-        (void)kos_send(handed(0), &seen, sizeof(seen), KOS_NEVER);
-        if (seen.read >= 0 and g_wro_put >= 0)
+        (void)kos_send(child_cap(0), &seen, sizeof(seen), KOS_NEVER);
+        if (seen.read < 0 or peer_is(put, "-1"))
         {
-            *static_cast<volatile unsigned char*>(at) = static_cast<unsigned char>(g_wro_put.load());
-            g_wro_wrote = 1;
+            return 0;
         }
-        kos_exit(0);
-    }
-    // Parks holding its window until main posts g_wro_hold.
-    kos_sem_t g_wro_hold = KOS_SEM_INIT(0);
-    void wro_hold_child(void*)
-    {
-        kos_sem_wait(&g_wro_hold, KOS_NEVER);
-        kos_exit(0);
-    }
-#if KICKOS_SELFTEST_PEER
-    // wro_child as a peer's entry, writing `put` unless it is -1.
-    int wro_task(char const* block, char const* put)
-    {
-        g_wro_put = static_cast<int32_t>(peer_word(put));
-        if (peer_is(put, "-1"))
-        {
-            g_wro_put = -1;
-        }
-        wro_child(reinterpret_cast<void*>(peer_word(block)));
-        return 0;
+        *reinterpret_cast<volatile unsigned char*>(w.base) =
+            static_cast<unsigned char>(peer_word(put));
+        return WRO_WROTE;
     }
 #if not KICKOS_HAVE_ASPACE
     // Holds the block as its own task's block and through a read-only window, and names it as
@@ -3668,86 +3644,64 @@ namespace
     }
 #endif
 #endif
-    // One child of main's task through one window, reporting on `ep`: 0 when it joined, and
-    // its report.
-    int wro_run(void* blk, uint32_t size, uint8_t flags, int32_t put, kos_cap_t ep,
-                WroSeen* seen, kos::thread::Handle* c)
-    {
-        g_wro_put = put;
-        g_wro_wrote = 0;
-        *seen = {-1, -1};
-        kos_window const w = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, flags};
-        hand(ep);
-        *c = kos::thread::create(wro_child, blk, "wro", 10,
-                                 {.windows = &w, .window_count = 1});
-        int rc = c->error();
-        if (rc == 0)
-        {
-            struct kos_reply_recv_opts o;
-            kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-            (void)kos_reply_recv(KOS_REPLY_NONE, seen, kos_call_lens_pack(0, sizeof(*seen)), &o);
-            rc = thread_end(c);
-        }
-        return rc;
-    }
-    constexpr RamAsk WRO_RAM = {ST_GRANULES(1), ST_GRANULES(1), ST_GRANULES(1), ST_GRANULES(1)};
-    // The report of the peer reporting on `ep`.
-    bool wro_seen(kos_cap_t ep, WroSeen* seen)
+    // Runs a peer that reports on `ep` to its end: its report, and its end status or the create's
+    // refusal.
+    int wro_run(PeerRun& run, kos_cap_t ep, WroSeen* seen, kos_task_t* t)
     {
         *seen = {-2, -2};
-        return report_await(ep, seen, sizeof(*seen));
+        int const rc = run.start(t);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        bool const reported = report_await(ep, seen, sizeof(*seen));
+        int const status = peer_dead_status(*t);
+        if (task_end(t) != 0 or not reported)
+        {
+            return PEER_UNDEAD;
+        }
+        return status;
     }
+    constexpr RamAsk WRO_RAM = {ST_GRANULES(1), ST_GRANULES(1), ST_GRANULES(1), ST_GRANULES(1)};
     void t_window_memory_ro()
     {
         size_t const g = arena_granule();
-        TAP_ASK(.workers = 1, .tasks = 2, .endpoints = 1);
+        TAP_ASK(.tasks = 2, .endpoints = 1);
         void* const blk = st_ram<WRO_RAM, 0>();
         TAP_CHECK(blk != nullptr);
         kos_task_t t = KOS_TASK_NONE;
         kos_task_t nc_task = KOS_TASK_NONE;
         kos_task_t cached_task = KOS_TASK_NONE;
         kos_cap_t ep = KOS_CAP_NONE;
-        kos::thread::Handle child;
-        kos::thread::Handle holder;
         ArmHold hold;
         TAP_HOLD(hold.cap(&ep) and hold.task(&t) and hold.task(&nc_task)
-                 and hold.task(&cached_task) and hold.thread(&child) and hold.thread(&holder));
+                 and hold.task(&cached_task));
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
         uint32_t const size = static_cast<uint32_t>(g);
-        WroSeen seen = {-1, -1};
-        TAP_CHECK(wro_run(blk, size, 0, WRO_BYTE, ep, &seen, &child) == 0);
-        TAP_CHECK(g_wro_wrote == 1);
-        TAP_CHECK(seen.moved == KICKOS_HAVE_ASPACE);
-        // peer0, the instance whose fault the run permits, writes through a read-only window.
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}};
         PeerHex const at = peer_hex(reinterpret_cast<uintptr_t>(blk));
         PeerHex const put = peer_hex(WRO_BYTE);
-        kos_window const ro_only = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY,
-                                    KOS_WINDOW_RO};
-        PeerRun faulter("wro", at.s, put.s);
-        faulter.p.instance = "peer0";
-        TAP_CHECK(faulter.caps(caps, 1).windows(&ro_only, 1).start(&t) == 0);
-        TAP_CHECK(wro_seen(ep, &seen));
-        TAP_CHECK(peer_dead_status(t) == KOS_EXIT_FAULT);
-        TAP_CHECK(seen.read == WRO_BYTE);
-        TAP_CHECK(task_end(&t) == 0);
-        // A list names a block once.
-        kos_window const twice[] = {
-            {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, 0},
-            {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, KOS_WINDOW_RO}};
-        TAP_CHECK(kos::thread::create(wro_hold_child, nullptr, "wrod", 10,
-                                      {.windows = twice, .window_count = 2}).error()
-                  == -KOS_EINVAL);
-        // Held as the task's block and through no window, the block is no window:
-        // kos_window_get answers the create's list alone.
-        TAP_CHECK(PeerRun("wro", at.s, "-1").caps(caps, 1).block(blk, size).start(&t) == 0);
-        TAP_CHECK(wro_seen(ep, &seen));
-        TAP_CHECK(peer_dead_status(t) == 0);
-        TAP_CHECK(task_end(&t) == 0);
-        TAP_CHECK(seen.read == -1 and seen.moved == -1);
-#if not KICKOS_HAVE_ASPACE
+        kos_window const rw = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, 0};
         kos_window const ro = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY,
                                KOS_WINDOW_RO};
+        WroSeen seen = {-1, -1};
+        PeerRun writer("wro", at.s, put.s);
+        TAP_CHECK(wro_run(writer.caps(caps, 1).windows(&rw, 1), ep, &seen, &t) == WRO_WROTE);
+        TAP_CHECK(seen.moved == KICKOS_HAVE_ASPACE);
+        // peer0, the instance whose fault the run permits, writes through a read-only window.
+        PeerRun faulter("wro", at.s, put.s);
+        faulter.p.instance = "peer0";
+        TAP_CHECK(wro_run(faulter.caps(caps, 1).windows(&ro, 1), ep, &seen, &t) == KOS_EXIT_FAULT);
+        TAP_CHECK(seen.read == WRO_BYTE);
+        // A list names a block once.
+        kos_window const twice[] = {rw, ro};
+        TAP_CHECK(PeerRun("nop").windows(twice, 2).start(&t) == -KOS_EINVAL);
+        // Held as the task's block and through no window, the block is no window:
+        // kos_window_get answers the create's list alone.
+        PeerRun blocked("wro", at.s, "-1");
+        TAP_CHECK(wro_run(blocked.caps(caps, 1).block(blk, size), ep, &seen, &t) == 0);
+        TAP_CHECK(seen.read == -1 and seen.moved == -1);
+#if not KICKOS_HAVE_ASPACE
         int const sys = PeerRun("wros", at.s).block(blk, size).windows(&ro, 1).start(&t);
         // Only an MPU letting the higher-numbered window decide reads the block as the kernel
         // does; elsewhere the pair would fault the child or let it write.
@@ -3761,33 +3715,29 @@ namespace
             TAP_CHECK(sys == -KOS_EINVAL);
         }
 #endif
-        TAP_CHECK(wro_run(blk, size, 0, -1, ep, &seen, &child) == 0);
+        PeerRun reader("wro", at.s, "-1");
+        TAP_CHECK(wro_run(reader.caps(caps, 1).windows(&rw, 1), ep, &seen, &t) == 0);
         TAP_CHECK(seen.read == WRO_BYTE);
         TAP_CHECK(hold.close(&ep) == 0);
         // A block held uncached keeps that type: a cacheable window over it, and the owner's
         // own cacheable grant, are both refused while the uncached window lives.
         void* const other = st_ram<WRO_RAM, 1>();
-        TAP_CHECK(kos_sem_init(&g_wro_hold, 0) == 0);
         kos_window const nc = {reinterpret_cast<uintptr_t>(other), size, KOS_WINDOW_MEMORY,
                                KOS_WINDOW_UNCACHED};
-        holder = kos::thread::create(wro_hold_child, nullptr, "wroh", 10,
-                                     {.windows = &nc, .window_count = 1});
-        if (holder.error() == -KOS_ENOTSUP)
+        int const uncached = PeerRun("hold").windows(&nc, 1).start(&nc_task);
+        if (uncached == -KOS_ENOTSUP)
         {
             tap::partial("type agreement not run (no uncached memory on this board)");
             return;
         }
-        TAP_CHECK(holder.valid());
+        TAP_CHECK(uncached == 0);
         kos_window const cached = {reinterpret_cast<uintptr_t>(other), size, KOS_WINDOW_MEMORY,
                                    0};
-        TAP_CHECK(kos::thread::create(wro_hold_child, nullptr, "wroc", 10,
-                                      {.windows = &cached, .window_count = 1}).error()
-                  == -KOS_EBUSY);
+        TAP_CHECK(PeerRun("nop").windows(&cached, 1).start(&t) == -KOS_EBUSY);
         TAP_CHECK(st_self_grant(other, g, 0) == -KOS_EBUSY);
         // Nor may a new task take the block as its cacheable block.
         TAP_CHECK(PeerRun("nop").block(other, size).start(&t) == -KOS_EBUSY);
-        kos_sem_post(&g_wro_hold);
-        TAP_CHECK(thread_end(&holder) == 0);
+        TAP_CHECK(task_end(&nc_task) == 0);
         // One create asking for a block as cacheable task block and through an uncached window
         // is refused too, though neither mapping exists when its windows are admitted.
         void* const both = st_ram<WRO_RAM, 2>();
@@ -3804,13 +3754,12 @@ namespace
 
 #if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
     // --- A kernel store into a block the loaded map holds read-only --------------------------
-    // Threads of main's task hold main's blocks through windows, main never reaching them. A
-    // receiver holds one read-write and a sender read-only, so the kernel delivers under the
-    // sender's map. Where a read-only region binds the kernel too (ARCH_USER_STORE_CHECKED) the
-    // send and the receive answer -KOS_EFAULT and the block is untouched; so do a send and a call
-    // meeting a receive whose info lies in the block, a reply into a caller whose stack the server
-    // holds read-only, and a spawn naming a stack its spawner holds read-only. A thread spawned on
-    // a stack another thread holds read-only runs, first switched in from that thread.
+    // Peers hold main's blocks through windows, main never reaching them. A receiver holds one
+    // read-write and a sender read-only, so the kernel delivers under the sender's map. Where a
+    // read-only region binds the kernel too (ARCH_USER_STORE_CHECKED) the send and the receive
+    // answer -KOS_EFAULT and the block is untouched; so do a send and a call meeting a receive whose
+    // info lies in the block, and a reply into a caller whose stack the server holds read-only. A
+    // thread spawned on a stack another task holds read-only runs, first switched in from that task.
     constexpr uint32_t RS_WORD = 0xA5C3E10Fu;
     constexpr uint32_t RS_STACK = 4096;
 #if ARCH_USER_STORE_CHECKED
@@ -3824,29 +3773,22 @@ namespace
     constexpr uint32_t RS_GRANULES = 1;
     constexpr RamAsk RS_RAM = {ST_GRANULES(RS_GRANULES)};
 #endif
-    // [0] the receive, [1] the send, [2] the reply, [3] the call, [4] the spawn, [5] the receive
-    // a send meets, [6] that send, [7] the receive a call meets, [8] the register form of that
-    // call, [9] its buffer form, [10] the holder's reply, [11] the control's receive, [12] its
-    // reply, [13] its register call.
-    constexpr int RS_RCS = 14;
-    Atomic<int32_t, Order::RELAXED> g_rs_rc[RS_RCS];
-    // What the buffer held after the receive at that index, and [8] after the register call,
-    // whose refusal leaves the box as the parked receiver zeroed it.
-    Atomic<uint32_t, Order::RELAXED> g_rs_seen[RS_RCS];
-    Atomic<uint32_t, Order::RELAXED> g_rs_word{0}; // what the receiver reads after its receive
-    void rs_receiver(void* at) // caps: E(WAIT)@0
+    // What a peer reports on R once its calls are over: the party it played, its call's answer, a
+    // second answer (a receiver's reply, a caller's register call) and the word it read.
+    enum RsWho : int32_t
     {
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, handed(0), KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        g_rs_rc[0] = kos_reply_recv(KOS_REPLY_NONE, at, kos_call_lens_pack(0, sizeof(uint32_t)), &o);
-        g_rs_word = *static_cast<uint32_t volatile*>(at);
-    }
-    void rs_sender(void*) // caps: E(SIGNAL)@0
+        RS_TAKER, // the receiver or the server
+        RS_GIVER, // the sender or the caller
+        RS_PARTIES
+    };
+    struct RsRep
     {
-        uint32_t const word = RS_WORD;
-        g_rs_rc[1] = kos_send(handed(0), &word, sizeof(word), after_us(STALL_TOLERANT_US));
-    }
-#if ARCH_USER_STORE_CHECKED
+        int32_t who;
+        int32_t rc;
+        int32_t second;
+        uint32_t seen;
+    };
+#if KICKOS_SELFTEST_PEER or ARCH_USER_STORE_CHECKED
 #if KICKOS_ARCH_HAS_IPC_FASTPATH
     extern "C" int32_t arch_syscall_reg(uint32_t* io);
     // The register form alone, never re-issued: KOS_CALL_REG_FALLBACK is the fastpath's refusal.
@@ -3860,103 +3802,147 @@ namespace
         return arch_syscall_reg(io);
     }
 #endif
-    struct RsInfo
+#endif
+#if KICKOS_SELFTEST_PEER
+    int rs_report(RsRep const& rep)
     {
-        struct kos_reply_recv_opts* opts; // null: on the receiver's own stack
-        uint32_t* box;
-        int slot;
-    };
-    RsInfo g_rs_info[3];
-    void rs_info_receiver(void* arg) // caps: E(WAIT)@0
+        return kos_send(child_cap(1), &rep, sizeof(rep), KOS_NEVER);
+    }
+    uintptr_t rs_window(uint32_t place)
     {
-        RsInfo const* const r = static_cast<RsInfo const*>(arg);
-        struct kos_reply_recv_opts own;
-        struct kos_reply_recv_opts* o = r->opts;
-        if (o == nullptr)
+        kos_window w = {};
+        if (kos_window_get(place, &w) != 0)
         {
-            o = &own;
+            return 0;
         }
-        kos_reply_recv_opts_init(o, handed(0), 0, after_us(STALL_TOLERANT_US));
-        uint32_t volatile* const box = r->box;
+        return w.base;
+    }
+    // A receiver parks above main; a sender or a caller runs below it.
+    int rs_receiver() // caps: E(WAIT)@0, R(SIGNAL)@1
+    {
+        void* const at = reinterpret_cast<void*>(rs_window(0) + sizeof(uint32_t));
+        RsRep rep = {RS_TAKER, 1, 1, 0};
+        struct kos_reply_recv_opts o;
+        kos_reply_recv_opts_init(&o, child_cap(0), KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
+        rep.rc = kos_reply_recv(KOS_REPLY_NONE, at, kos_call_lens_pack(0, sizeof(uint32_t)), &o);
+        rep.seen = *static_cast<uint32_t volatile*>(at);
+        return rs_report(rep);
+    }
+    int rs_sender() // caps: E(SIGNAL)@0, R(SIGNAL)@1
+    {
+        peer_seat(TAP_PRIO_AFTER);
+        uint32_t const word = RS_WORD;
+        RsRep rep = {RS_GIVER, 1, 1, 0};
+        rep.rc = kos_send(child_cap(0), &word, sizeof(word), after_us(STALL_TOLERANT_US));
+        return rs_report(rep);
+    }
+#if ARCH_USER_STORE_CHECKED
+    // Its buffer is window 1; its options lie in window 0, or on its own stack.
+    int rs_info_receiver(bool own_stack) // caps: E(WAIT)@0, R(SIGNAL)@1
+    {
+        struct kos_reply_recv_opts own;
+        struct kos_reply_recv_opts* o = &own;
+        if (not own_stack)
+        {
+            o = reinterpret_cast<struct kos_reply_recv_opts*>(rs_window(0) + arena_granule());
+        }
+        kos_reply_recv_opts_init(o, child_cap(0), 0, after_us(STALL_TOLERANT_US));
+        uint32_t volatile* const box = reinterpret_cast<uint32_t volatile*>(rs_window(1));
         *box = 0;
-        int32_t const rc
-            = kos_reply_recv(KOS_REPLY_NONE, r->box, kos_call_lens_pack(0, sizeof(uint32_t)), o);
-        g_rs_rc[r->slot] = rc;
-        g_rs_seen[r->slot] = *box;
-        if (rc >= 0 and o->info.reply_to != KOS_REPLY_NONE)
+        RsRep rep = {RS_TAKER, 1, 1, 0};
+        rep.rc = kos_reply_recv(KOS_REPLY_NONE, const_cast<uint32_t*>(box),
+                                kos_call_lens_pack(0, sizeof(uint32_t)), o);
+        rep.seen = *box;
+        if (rep.rc >= 0 and o->info.reply_to != KOS_REPLY_NONE)
         {
             uint32_t const back = RS_WORD;
-            g_rs_rc[r->slot + 1] = kos_reply(o->info.reply_to, &back, sizeof(back));
+            rep.second = kos_reply(o->info.reply_to, &back, sizeof(back));
         }
+        return rs_report(rep);
     }
-    void rs_info_sender(void*) // caps: E(SIGNAL)@0
+    // The register form, whose refusal leaves the box as the parked receiver zeroed it, then the
+    // buffer form unless `reg_only`.
+    int rs_caller_peer(bool reg_only) // caps: E(SIGNAL)@0, R(SIGNAL)@1
     {
-        uint32_t const word = RS_WORD;
-        g_rs_rc[6] = kos_send(handed(0), &word, sizeof(word), after_us(STALL_TOLERANT_US));
-    }
-    void rs_info_caller(void* box) // caps: E(SIGNAL)@0
-    {
+        peer_seat(TAP_PRIO_AFTER);
+        RsRep rep = {RS_GIVER, 1, 1, 0};
 #if KICKOS_ARCH_HAS_IPC_FASTPATH
-        g_rs_rc[8] = rs_call_reg(RS_WORD_REG);
-        g_rs_seen[8] = *static_cast<uint32_t volatile*>(box);
-#else
-        (void)box;
+        rep.second = rs_call_reg(RS_WORD_REG);
+        rep.seen = *reinterpret_cast<uint32_t volatile*>(rs_window(1));
 #endif
-        uint32_t word = RS_WORD;
-        g_rs_rc[9] = kos_call_generic(handed(0), &word, sizeof(word), sizeof(word),
+        if (not reg_only)
+        {
+            uint32_t word = RS_WORD;
+            rep.rc = kos_call_generic(child_cap(0), &word, sizeof(word), sizeof(word),
                                       after_us(STALL_TOLERANT_US));
+        }
+        return rs_report(rep);
     }
-#if KICKOS_ARCH_HAS_IPC_FASTPATH
-    void rs_control_caller(void*) // caps: E(SIGNAL)@0
-    {
-        g_rs_rc[13] = rs_call_reg(RS_WORD_REG);
-    }
-#endif
-    void* g_rs_stack = nullptr;
-    void rs_server(void*) // caps: E(WAIT)@0
+    // Holds window 0 read-only while it takes a call, sleeps where `sleeps`, and replies.
+    int rs_server(bool sleeps) // caps: E(WAIT)@0, R(SIGNAL)@1
     {
         uint32_t got = 0;
+        RsRep rep = {RS_TAKER, 1, 1, 0};
         struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, handed(0), 0, after_us(STALL_TOLERANT_US));
-        if (kos_reply_recv(KOS_REPLY_NONE, &got, kos_call_lens_pack(0, sizeof(got)), &o) >= 0)
+        kos_reply_recv_opts_init(&o, child_cap(0), 0, after_us(STALL_TOLERANT_US));
+        rep.rc = kos_reply_recv(KOS_REPLY_NONE, &got, kos_call_lens_pack(0, sizeof(got)), &o);
+        if (rep.rc >= 0)
         {
+            if (sleeps)
+            {
+                kos_sleep_for(kos_us(1000));
+            }
             uint32_t const back = RS_WORD;
-            g_rs_rc[2] = kos_reply(o.info.reply_to, &back, sizeof(back));
+            rep.second = kos_reply(o.info.reply_to, &back, sizeof(back));
         }
+        return rs_report(rep);
     }
+#endif
+#endif
+    // Starts the party that parks, then the other, and hears both out: heard[who], or false.
+    bool rs_pair(PeerRun& taker, PeerRun& giver, kos_cap_t rep, kos_task_t* t, RsRep* heard)
+    {
+        bool ok = taker.start(&t[0]) == 0 and giver.start(&t[1]) == 0;
+        for (int i = 0; i < RS_PARTIES; i++)
+        {
+            heard[i] = {-1, 1, 1, 0};
+        }
+        for (int i = 0; i < RS_PARTIES and ok; i++)
+        {
+            RsRep r = {-1, 1, 1, 0};
+            ok = report_await(rep, &r, sizeof(r)) and r.who >= 0 and r.who < RS_PARTIES;
+            if (ok)
+            {
+                heard[r.who] = r;
+            }
+        }
+        for (int i = 0; i < RS_PARTIES; i++)
+        {
+            if (t[i] != KOS_TASK_NONE)
+            {
+                ok = task_end(&t[i]) == 0 and ok;
+            }
+        }
+        return ok and heard[RS_TAKER].who == RS_TAKER and heard[RS_GIVER].who == RS_GIVER;
+    }
+#if ARCH_USER_STORE_CHECKED
+    void* g_rs_stack = nullptr;
+    int32_t g_rs_call = 1;
     // Under the fastpath the answer comes through the switch that resumes it, under the server's
     // map.
     void rs_caller(void*) // caps: E(SIGNAL)@0
     {
 #if KICKOS_ARCH_HAS_IPC_FASTPATH
-        g_rs_rc[3] = rs_call_reg(0);
+        g_rs_call = rs_call_reg(0);
 #else
         uint32_t word = 0;
-        g_rs_rc[3] = kos_call(handed(0), &word, sizeof(word), sizeof(word), KOS_NEVER);
+        g_rs_call = kos_call(handed(0), &word, sizeof(word), sizeof(word), KOS_NEVER);
 #endif
-    }
-    void rs_noop(void*) {}
-    void rs_spawner(void*)
-    {
-        g_rs_rc[4] = kos::thread::create(rs_noop, nullptr, "rsn", 10,
-                                         {.stack = g_rs_stack, .stack_size = RS_STACK})
-                         .error();
     }
     // Holder above main above fresh: fresh first switches in from the holder.
     constexpr uint8_t RS_MAIN_PRIO = TAP_PRIO_PARKS - 1;
     constexpr uint8_t RS_FRESH_PRIO = TAP_PRIO_PARKS - 2;
     Atomic<uint32_t, Order::RELAXED> g_rs_fresh_ran{0};
-    void rs_holder(void*) // caps: E(WAIT)@0
-    {
-        uint32_t got = 0;
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, handed(0), 0, after_us(STALL_TOLERANT_US));
-        if (kos_reply_recv(KOS_REPLY_NONE, &got, kos_call_lens_pack(0, sizeof(got)), &o) >= 0)
-        {
-            kos_sleep_for(kos_us(1000));
-            g_rs_rc[10] = kos_reply(o.info.reply_to, &got, sizeof(got));
-        }
-    }
     void rs_fresh(void*)
     {
         g_rs_fresh_ran = 1;
@@ -3964,199 +3950,148 @@ namespace
 #endif
     void t_window_ro_store()
     {
-        TAP_ASK(.workers = 2, .endpoints = 1);
+        TAP_ASK(.workers = 1, .tasks = 2, .endpoints = 2);
         kos_cap_t ep = KOS_CAP_NONE;
-        kos::thread::Handle first;
-        kos::thread::Handle second;
+        kos_cap_t rep = KOS_CAP_NONE;
+        kos_task_t t[2] = {KOS_TASK_NONE, KOS_TASK_NONE};
+        kos::thread::Handle w;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.thread(&first) and hold.thread(&second));
+        TAP_HOLD(hold.cap(&ep) and hold.cap(&rep) and hold.task(&t[0]) and hold.task(&t[1])
+                 and hold.thread(&w));
         void* const blk = st_ram<RS_RAM, 0>();
         TAP_CHECK(blk != nullptr);
-        TAP_CHECK(kos_endpoint_create(&ep) == 0);
-        for (int i = 0; i < RS_RCS; i++)
-        {
-            g_rs_rc[i] = 1;
-            g_rs_seen[i] = 0;
-        }
-        g_rs_word = 0;
+        TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_endpoint_create(&rep) == 0);
+        kos_cap_grant const takes[] = {{ep, KOS_CAP_WAIT}, {rep, KOS_CAP_SIGNAL}};
+        kos_cap_grant const gives[] = {{ep, KOS_CAP_SIGNAL}, {rep, KOS_CAP_SIGNAL}};
+        RsRep heard[RS_PARTIES];
+        RsRep const& taker = heard[RS_TAKER];
+        RsRep const& giver = heard[RS_GIVER];
         uint32_t const size = static_cast<uint32_t>(arena_granule()) * RS_GRANULES;
         kos_window const rw = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, 0};
         kos_window const ro = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY,
                                KOS_WINDOW_RO};
-        // The receiver parks before the sender, which runs below main, sends.
-        void* const at = static_cast<unsigned char*>(blk) + sizeof(uint32_t);
-        hand(ep);
-        first = kos::thread::create(rs_receiver, at, "rsr", TAP_PRIO_PARKS,
-                                    {.core_mask = TAP_PIN_CORE, .windows = &rw, .window_count = 1});
-        hand(ep);
-        second = kos::thread::create(rs_sender, nullptr, "rss", TAP_PRIO_AFTER,
-                                     {.core_mask = TAP_PIN_CORE, .windows = &ro, .window_count = 1});
-        TAP_CHECK(first.valid() and second.valid());
-        TAP_CHECK(hold.joined());
-        first = kos::thread::Handle();
-        second = kos::thread::Handle();
-        tap::diag("send %ld, receive %ld, word 0x%x", static_cast<long>(g_rs_rc[1].load()),
-                  static_cast<long>(g_rs_rc[0].load()), static_cast<unsigned>(g_rs_word.load()));
+        PeerRun receiver("rsr");
+        PeerRun sender("rss");
+        TAP_CHECK(rs_pair(receiver.caps(takes, 2).windows(&rw, 1),
+                          sender.caps(gives, 2).windows(&ro, 1), rep, t, heard));
+        tap::diag("send %ld, receive %ld, word 0x%x", static_cast<long>(giver.rc),
+                  static_cast<long>(taker.rc), static_cast<unsigned>(taker.seen));
 #if ARCH_USER_STORE_CHECKED
-        TAP_CHECK(g_rs_rc[1] == -KOS_EFAULT and g_rs_rc[0] == -KOS_EFAULT);
-        TAP_CHECK(g_rs_word != RS_WORD);
+        TAP_CHECK(giver.rc == -KOS_EFAULT and taker.rc == -KOS_EFAULT);
+        TAP_CHECK(taker.seen != RS_WORD);
         // The same block, read-write to the receiver and read-only to its peer, holds the
         // receive's info, its buffer in block 2: a send, then the register and the buffer form of
         // a call, and the register form again meeting a receive whose info is on its stack.
-        uint32_t* const box = static_cast<uint32_t*>(st_ram<RS_RAM, 2>());
+        void* const box = st_ram<RS_RAM, 2>();
         TAP_CHECK(box != nullptr);
         uint32_t const box_size = static_cast<uint32_t>(arena_granule());
-        kos_window const rw_info[] = {
-            rw, {reinterpret_cast<uintptr_t>(box), box_size, KOS_WINDOW_MEMORY, 0}};
-        kos_window const ro_info[] = {
-            ro, {reinterpret_cast<uintptr_t>(box), box_size, KOS_WINDOW_MEMORY, 0}};
-        auto* const opts = reinterpret_cast<struct kos_reply_recv_opts*>(
-            static_cast<unsigned char*>(blk) + arena_granule());
-        g_rs_info[0] = {opts, box, 5};
-        g_rs_info[1] = {opts, box, 7};
-        g_rs_info[2] = {nullptr, box, 11};
-        hand(ep);
-        first = kos::thread::create(rs_info_receiver, &g_rs_info[0], "rsi", TAP_PRIO_PARKS,
-                                    {.core_mask = TAP_PIN_CORE, .windows = rw_info,
-                                     .window_count = 2});
-        hand(ep);
-        second = kos::thread::create(rs_info_sender, nullptr, "rsj", TAP_PRIO_AFTER,
-                                     {.core_mask = TAP_PIN_CORE, .windows = &ro, .window_count = 1});
-        TAP_CHECK(first.valid() and second.valid());
-        TAP_CHECK(hold.joined());
-        first = kos::thread::Handle();
-        second = kos::thread::Handle();
-        hand(ep);
-        first = kos::thread::create(rs_info_receiver, &g_rs_info[1], "rsi", TAP_PRIO_PARKS,
-                                    {.core_mask = TAP_PIN_CORE, .windows = rw_info,
-                                     .window_count = 2});
-        hand(ep);
-        second = kos::thread::create(rs_info_caller, box, "rsl", TAP_PRIO_AFTER,
-                                     {.core_mask = TAP_PIN_CORE, .windows = ro_info,
-                                      .window_count = 2});
-        TAP_CHECK(first.valid() and second.valid());
-        TAP_CHECK(hold.joined());
-        first = kos::thread::Handle();
-        second = kos::thread::Handle();
-        tap::diag("info: send %ld, receive %ld, seen 0x%x", static_cast<long>(g_rs_rc[6].load()),
-                  static_cast<long>(g_rs_rc[5].load()), static_cast<unsigned>(g_rs_seen[5].load()));
+        kos_window const rw_box = {reinterpret_cast<uintptr_t>(box), box_size, KOS_WINDOW_MEMORY, 0};
+        kos_window const rw_info[] = {rw, rw_box};
+        kos_window const ro_info[] = {ro, rw_box};
+        PeerRun info("rsi");
+        info.caps(takes, 2).windows(rw_info, 2);
+        TAP_CHECK(rs_pair(info, sender, rep, t, heard));
+        tap::diag("info: send %ld, receive %ld, seen 0x%x", static_cast<long>(giver.rc),
+                  static_cast<long>(taker.rc), static_cast<unsigned>(taker.seen));
+        TAP_CHECK(giver.rc == -KOS_EFAULT and taker.rc == -KOS_EFAULT);
+        TAP_CHECK(taker.seen == RS_WORD);
+        PeerRun caller("rsl");
+        TAP_CHECK(rs_pair(info, caller.caps(gives, 2).windows(ro_info, 2), rep, t, heard));
         tap::diag("info: register call %ld, seen 0x%x; call %ld, receive %ld, seen 0x%x",
-                  static_cast<long>(g_rs_rc[8].load()), static_cast<unsigned>(g_rs_seen[8].load()),
-                  static_cast<long>(g_rs_rc[9].load()), static_cast<long>(g_rs_rc[7].load()),
-                  static_cast<unsigned>(g_rs_seen[7].load()));
-        TAP_CHECK(g_rs_rc[6] == -KOS_EFAULT and g_rs_rc[5] == -KOS_EFAULT);
-        TAP_CHECK(g_rs_seen[5] == RS_WORD);
+                  static_cast<long>(giver.second), static_cast<unsigned>(giver.seen),
+                  static_cast<long>(giver.rc), static_cast<long>(taker.rc),
+                  static_cast<unsigned>(taker.seen));
 #if KICKOS_ARCH_HAS_IPC_FASTPATH
-        TAP_CHECK(g_rs_rc[8] == KOS_CALL_REG_FALLBACK and g_rs_seen[8] == 0);
+        TAP_CHECK(giver.second == KOS_CALL_REG_FALLBACK and giver.seen == 0);
 #endif
-        TAP_CHECK(g_rs_rc[9] == -KOS_EFAULT and g_rs_rc[7] == -KOS_EFAULT);
-        TAP_CHECK(g_rs_seen[7] == RS_WORD);
+        TAP_CHECK(giver.rc == -KOS_EFAULT and taker.rc == -KOS_EFAULT);
+        TAP_CHECK(taker.seen == RS_WORD);
 #if KICKOS_ARCH_HAS_IPC_FASTPATH
-        hand(ep);
-        first = kos::thread::create(rs_info_receiver, &g_rs_info[2], "rsi", TAP_PRIO_PARKS,
-                                    {.core_mask = TAP_PIN_CORE, .windows = rw_info,
-                                     .window_count = 2});
-        hand(ep);
-        second = kos::thread::create(rs_control_caller, nullptr, "rsl", TAP_PRIO_AFTER,
-                                     {.core_mask = TAP_PIN_CORE, .windows = ro_info,
-                                      .window_count = 2});
-        TAP_CHECK(first.valid() and second.valid());
-        TAP_CHECK(hold.joined());
-        first = kos::thread::Handle();
-        second = kos::thread::Handle();
+        PeerRun own_info("rsio");
+        PeerRun reg_caller("rslr");
+        TAP_CHECK(rs_pair(own_info.caps(takes, 2).windows(rw_info, 2),
+                          reg_caller.caps(gives, 2).windows(ro_info, 2), rep, t, heard));
         tap::diag("control: register call %ld, receive %ld, reply %ld",
-                  static_cast<long>(g_rs_rc[13].load()), static_cast<long>(g_rs_rc[11].load()),
-                  static_cast<long>(g_rs_rc[12].load()));
-        TAP_CHECK(g_rs_rc[13] == static_cast<int32_t>(sizeof(uint32_t)));
-        TAP_CHECK(g_rs_rc[11] == static_cast<int32_t>(sizeof(uint32_t)) and g_rs_rc[12] == 0);
-        TAP_CHECK(g_rs_seen[11] == RS_WORD_REG);
+                  static_cast<long>(giver.second), static_cast<long>(taker.rc),
+                  static_cast<long>(taker.second));
+        TAP_CHECK(giver.second == static_cast<int32_t>(sizeof(uint32_t)));
+        TAP_CHECK(taker.rc == static_cast<int32_t>(sizeof(uint32_t)) and taker.second == 0);
+        TAP_CHECK(taker.seen == RS_WORD_REG);
 #endif
         g_rs_stack = st_ram<RS_RAM, 1>();
         TAP_CHECK(g_rs_stack != nullptr);
         kos_window const ro_stack = {reinterpret_cast<uintptr_t>(g_rs_stack), RS_STACK,
                                      KOS_WINDOW_MEMORY, KOS_WINDOW_RO};
-        // The server parks, then the caller on the stack the server holds read-only calls it.
+        // The server parks, then a caller on the stack the server holds read-only calls it.
+        RsRep served = {-1, 1, 1, 0};
+        g_rs_call = 1;
+        TAP_CHECK(PeerRun("rsv").caps(takes, 2).windows(&ro_stack, 1).start(&t[0]) == 0);
         hand(ep);
-        first = kos::thread::create(rs_server, nullptr, "rsv", TAP_PRIO_PARKS,
-                                    {.core_mask = TAP_PIN_CORE, .windows = &ro_stack,
-                                     .window_count = 1});
-        hand(ep);
-        second = kos::thread::create(rs_caller, nullptr, "rsc", TAP_PRIO_PARKS,
-                                     {.stack = g_rs_stack, .stack_size = RS_STACK,
-                                      .core_mask = TAP_PIN_CORE});
-        TAP_CHECK(first.valid() and second.valid());
-        TAP_CHECK(hold.joined());
-        first = kos::thread::Handle();
-        second = kos::thread::Handle();
-        first = kos::thread::create(rs_spawner, nullptr, "rsk", TAP_PRIO_PARKS,
-                                    {.core_mask = TAP_PIN_CORE, .windows = &ro_stack,
-                                     .window_count = 1});
-        TAP_CHECK(first.valid());
-        TAP_CHECK(hold.joined());
-        first = kos::thread::Handle();
-        tap::diag("reply %ld, call %ld, spawn %ld", static_cast<long>(g_rs_rc[2].load()),
-                  static_cast<long>(g_rs_rc[3].load()), static_cast<long>(g_rs_rc[4].load()));
-        TAP_CHECK(g_rs_rc[2] == -KOS_EFAULT and g_rs_rc[3] == -KOS_EFAULT);
-        TAP_CHECK(g_rs_rc[4] == -KOS_EFAULT);
+        w = kos::thread::create(rs_caller, nullptr, "rsc", TAP_PRIO_PARKS,
+                                {.stack = g_rs_stack, .stack_size = RS_STACK,
+                                 .core_mask = TAP_PIN_CORE});
+        TAP_CHECK(w.valid());
+        TAP_CHECK(report_await(rep, &served, sizeof(served)));
+        TAP_CHECK(thread_end(&w) == 0 and task_end(&t[0]) == 0);
+        tap::diag("reply %ld, call %ld", static_cast<long>(served.second),
+                  static_cast<long>(g_rs_call));
+        TAP_CHECK(served.second == -KOS_EFAULT and g_rs_call == -KOS_EFAULT);
         g_rs_fresh_ran = 0;
-        TAP_CHECK(kos_thread_set_priority(RS_MAIN_PRIO) == 0);
-        second = kos::thread::create(rs_fresh, nullptr, "rsf", RS_FRESH_PRIO,
-                                     {.stack = g_rs_stack, .stack_size = RS_STACK,
-                                      .core_mask = TAP_PIN_CORE});
-        hand(ep);
-        first = kos::thread::create(rs_holder, nullptr, "rsh", TAP_PRIO_PARKS,
-                                    {.core_mask = TAP_PIN_CORE, .windows = &ro_stack,
-                                     .window_count = 1});
+        TAP_CHECK(main_above(RS_MAIN_PRIO));
+        w = kos::thread::create(rs_fresh, nullptr, "rsf", RS_FRESH_PRIO,
+                                {.stack = g_rs_stack, .stack_size = RS_STACK,
+                                 .core_mask = TAP_PIN_CORE});
+        int const held = PeerRun("rsh").caps(takes, 2).windows(&ro_stack, 1).start(&t[0]);
+        uint32_t const ran_early = g_rs_fresh_ran;
         uint32_t word = RS_WORD;
-        int32_t const held_call = kos_call(ep, &word, sizeof(word), sizeof(word),
-                                           after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_thread_set_priority(g_self->priority) == 0);
-        TAP_CHECK(first.valid() and second.valid());
+        int32_t held_call = 1;
+        if (held == 0)
+        {
+            held_call = kos_call(ep, &word, sizeof(word), sizeof(word), after_us(STALL_TOLERANT_US));
+        }
+        TAP_CHECK(main_back());
+        TAP_CHECK(w.valid() and held == 0);
+        served = {-1, 1, 1, 0};
+        TAP_CHECK(report_await(rep, &served, sizeof(served)));
         TAP_CHECK(hold.joined());
-        first = kos::thread::Handle();
-        second = kos::thread::Handle();
-        tap::diag("holder: call %ld, reply %ld, ran %u", static_cast<long>(held_call),
-                  static_cast<long>(g_rs_rc[10].load()),
-                  static_cast<unsigned>(g_rs_fresh_ran.load()));
-        TAP_CHECK(held_call == static_cast<int32_t>(sizeof(word)) and g_rs_rc[10] == 0);
-        TAP_CHECK(g_rs_fresh_ran == 1);
+        tap::diag("holder: call %ld, reply %ld, ran %u, before the call %u",
+                  static_cast<long>(held_call), static_cast<long>(served.second),
+                  static_cast<unsigned>(g_rs_fresh_ran.load()), static_cast<unsigned>(ran_early));
+        TAP_CHECK(held_call == static_cast<int32_t>(sizeof(word)) and served.second == 0);
+        TAP_CHECK(g_rs_fresh_ran == 1 and ran_early == 0);
 #else
-        TAP_CHECK(g_rs_rc[1] == static_cast<int32_t>(sizeof(uint32_t))
-                  and g_rs_rc[0] == static_cast<int32_t>(sizeof(uint32_t)));
-        TAP_CHECK(g_rs_word == RS_WORD);
+        TAP_CHECK(giver.rc == static_cast<int32_t>(sizeof(uint32_t))
+                  and taker.rc == static_cast<int32_t>(sizeof(uint32_t)));
+        TAP_CHECK(taker.seen == RS_WORD);
 #endif
     }
 #endif
 
     // --- MMIO grant boundary: privileged-only + encodable-only -------------------
-    // The positive grant is HW-only, so this arm pins the refusals of a list no board seats; that
-    // of a task without KOS_AUTH_MEMORY is authority_cap's.
-    void mmio_noop(void*) {}
+    // The positive grant is HW-only, so this arm pins the refusals of a list no board seats. A
+    // creator without KOS_AUTH_MEMORY is refused on the host (spawn_unwind, sys_memtype_admit).
     void t_mmio_grant()
     {
+        TAP_ASK(.tasks = 1);
+        kos_task_t t = KOS_TASK_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.task(&t));
         // Non-encodable window (size 1, unaligned base): rejected -KOS_EINVAL, not rounded.
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "mmiobad", 10,
-                                      {.windows = DeviceWindow(0x1001u, 1).list(),
-                                       .window_count = 1}).error() == -KOS_EINVAL);
-        // A non-null base with size 0 is rejected at the boundary (before domain_for).
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "mmio0", 10,
-                                      {.windows = DeviceWindow(0x2000u, 0).list(),
-                                       .window_count = 1}).error() == -KOS_EINVAL);
+        TAP_CHECK(PeerRun("nop").windows(DeviceWindow(0x1001u, 1).list(), 1).start(&t)
+                  == -KOS_EINVAL);
+        // A non-null base with size 0 is rejected at the boundary (before any task is made).
+        TAP_CHECK(PeerRun("nop").windows(DeviceWindow(0x2000u, 0).list(), 1).start(&t)
+                  == -KOS_EINVAL);
         // A window whose base+size wraps the address space is rejected -KOS_EINVAL (32-bit
         // MCU; on the 64-bit sim the fail-closed encoder rejects it first, either way EINVAL).
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "mmioW2", 10,
-                                      {.windows = DeviceWindow(0xFFFFFFF0u, 0x20).list(),
-                                       .window_count = 1}).error() == -KOS_EINVAL);
+        TAP_CHECK(PeerRun("nop").windows(DeviceWindow(0xFFFFFFF0u, 0x20).list(), 1).start(&t)
+                  == -KOS_EINVAL);
         // The list's own refusals, ahead of any entry's geometry: a count past the bound, a
         // count with no list, the ports kind no board grants yet, an unknown kind, and a flag
         // on a device window.
         kos_window const over[1] = {};
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winover", 10,
-                                      {.windows = over, .window_count = UINT16_MAX}).error()
-                  == -KOS_EINVAL);
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winnull", 10,
-                                      {.window_count = 1}).error()
-                  == -KOS_EINVAL);
+        TAP_CHECK(PeerRun("nop").windows(over, UINT16_MAX).start(&t) == -KOS_EINVAL);
+        TAP_CHECK(PeerRun("nop").windows(nullptr, 1).start(&t) == -KOS_EINVAL);
         kos_window const odd[] = {{0x1000u, 8u, KOS_WINDOW_PORTS, 0},
                                   {0x1000u, 0x1000u, 3u, 0},
                                   {0x1000u, 0x1000u, KOS_WINDOW_DEVICE, KOS_WINDOW_RO}};
@@ -4170,16 +4105,12 @@ namespace
 #endif
         for (int i = 0; i < 3; i++)
         {
-            TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winodd", 10,
-                                          {.windows = &odd[i], .window_count = 1}).error()
-                      == odd_rc[i]);
+            TAP_CHECK(PeerRun("nop").windows(&odd[i], 1).start(&t) == odd_rc[i]);
         }
 #if KICKOS_HAVE_ASPACE
-        // A memory window must name one of the spawner's own reservations, whole.
+        // A memory window must name one of the creator's own reservations, whole.
         kos_window const mem = {0x1000u, 0x1000u, KOS_WINDOW_MEMORY, 0};
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winmem", 10,
-                                      {.windows = &mem, .window_count = 1}).error()
-                  == -KOS_EPERM);
+        TAP_CHECK(PeerRun("nop").windows(&mem, 1).start(&t) == -KOS_EPERM);
 #endif
     }
 
@@ -4255,23 +4186,20 @@ namespace
         TAP_CHECK(g_stkarena_rc == -KOS_EPERM);
     }
 
-    // What a window holder parks on until main releases it.
-    kos_sem_t g_devhold = KOS_SEM_INIT(0);
-    // --- Rule 7 at the spawn: a grant outside the arena or over a reserved block -----
+    // --- Rule 7 at the create: a grant outside the arena or over a reserved block -----
     // The predicates themselves are held on the host (grantnocache); these are the two
-    // refusals a spawn reaches them by.
-    void grant_noop(void*) {}
+    // refusals a create reaches them by.
     void t_grant_reserved()
     {
+        TAP_ASK(.tasks = 1);
+        kos_task_t t = KOS_TASK_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.task(&t));
         // A task whose block lies outside the arena is refused with -KOS_EPERM (policy
         // refusal), not -KOS_ENOMEM, before any slot is claimed. 0xE0000000 is 2048-aligned,
         // so ONLY arena containment can reject it.
-        if (KICKOS_SELFTEST_PEERS > 0)
-        {
-            kos_task_t t = KOS_TASK_NONE;
-            TAP_CHECK(PeerRun("nop").block(reinterpret_cast<void*>(0xE0000000u), 2048).start(&t)
-                      == -KOS_EPERM);
-        }
+        TAP_CHECK(PeerRun("nop").block(reinterpret_cast<void*>(0xE0000000u), 2048).start(&t)
+                  == -KOS_EPERM);
 #if defined(KICKOS_SELFTEST_RESERVED_BASE)
         // A device window inside the chip's first reserved block that lies in an aperture,
         // naturally aligned and a power of two from 32 bytes so every region backend can encode
@@ -4283,48 +4211,41 @@ namespace
         {
             rsize = 2u * rsize;
         }
-        auto const rc = kos::thread::create(grant_noop, nullptr, "rsvd", 10,
-                                            {.windows = DeviceWindow(rbase, rsize).list(),
-                                             .window_count = 1});
+        int const rc = PeerRun("nop").windows(DeviceWindow(rbase, rsize).list(), 1).start(&t);
         TAP_CHECK(rbase % rsize == 0 and rsize <= KICKOS_SELFTEST_RESERVED_SIZE);
-        TAP_CHECK(rc.error() == -KOS_EPERM);
+        TAP_CHECK(rc == -KOS_EPERM);
 #else
-        tap::partial("reserved-block spawn not run (no reserved block lies in an aperture)");
+        tap::partial("reserved-block create not run (no reserved block lies in an aperture)");
 #endif
 #if defined(KICKOS_SELFTEST_CODE_MAP_BLOCKS)
         // The blocks that remap or rewrite the flash every task's code runs from.
-        kos::thread::Handle stray;
-        ArmHold hold;
-        TAP_HOLD(hold.thread(&stray));
         uintptr_t const code_map[] = {KICKOS_SELFTEST_CODE_MAP_BLOCKS};
         int const answers[] = {KICKOS_SELFTEST_CODE_MAP_ANSWERS};
         static_assert(sizeof(code_map) / sizeof(code_map[0]) == sizeof(answers) / sizeof(answers[0]));
         for (size_t i = 0; i < sizeof(code_map) / sizeof(code_map[0]); i++)
         {
-            stray = kos::thread::create(grant_noop, nullptr, "rsvd", 10,
-                                        {.windows = DeviceWindow(code_map[i], 0x1000).list(),
-                                         .window_count = 1});
-            if (stray.error() != answers[i])
+            int const answer =
+                PeerRun("nop").windows(DeviceWindow(code_map[i], 0x1000).list(), 1).start(&t);
+            if (answer != answers[i])
             {
                 tap::fail("window 0x%lx answered %d, not %d", static_cast<unsigned long>(code_map[i]),
-                          stray.error(), answers[i]);
+                          answer, answers[i]);
                 return;
+            }
+            if (answer == 0)
+            {
+                TAP_CHECK(task_end(&t) == 0);
             }
         }
 #endif
     }
 
     // --- One holder per device window (-KOS_EBUSY) --------------------------------
-    // A DEV window overlapping one a LIVE domain already holds is refused, matched on
+    // A DEV window overlapping one a LIVE task already holds is refused, matched on
     // RANGES: exact duplicate and partial overlap refuse, adjacent-but-disjoint admits. The
-    // holder MUST stay alive for the whole matrix and parks on a semaphore, a reschedule
-    // between two spawns otherwise letting it exit and turning every refusal into an
-    // admission. The window is DISCOVERED; the sim admits exactly one, so a WIN-sized search
-    // there reports PARTIAL while on any other enforcing board it must FAIL.
-    void devexcl_hold(void*)
-    {
-        kos_sem_wait(&g_devhold, KOS_NEVER); // hold the window until main releases it
-    }
+    // holder MUST stay alive for the whole matrix, so it parks for good and is slain. The window
+    // is DISCOVERED; the sim admits exactly one, so a WIN-sized search there reports PARTIAL
+    // while on any other enforcing board it must FAIL.
     void t_dev_window_exclusive()
     {
         // Each half must be a window the chip's MPU can state, or the partial overlap is refused
@@ -4348,25 +4269,22 @@ namespace
 #endif
         // Step 2*WIN so both `base` and its sibling `base + WIN` stay WIN-aligned: PMSA needs
         // natural alignment, so an unaligned base would be refused as unencodable, not held.
-        TAP_ASK(.workers = 2);
-        kos::thread::Handle holder;
-        kos::thread::Handle adj;
-        // Every spawn the arm expects refused: one admitted by mistake parks holding its window.
-        kos::thread::Handle stray;
+        TAP_ASK(.tasks = 2);
+        kos_task_t holder = KOS_TASK_NONE;
+        kos_task_t adj = KOS_TASK_NONE;
+        // Every create the arm expects refused: one admitted by mistake parks holding its window.
+        kos_task_t stray = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&holder) and hold.thread(&adj) and hold.thread(&stray));
-        TAP_CHECK(kos_sem_init(&g_devhold, 0) == 0);
+        TAP_HOLD(hold.task(&holder) and hold.task(&adj) and hold.task(&stray));
         uintptr_t win = 0;
         bool any_admissible = false;
         int last = 0;
         for (uintptr_t b = ST_DEV_BASE; b < ST_DEV_BASE + ST_DEV_SPAN; b += 2u * WIN)
         {
-            // Both windows at once, by a child that exits at once: admitted only where each is
+            // Both windows at once, by a task that ends at once: admitted only where each is
             // admissible and nothing holds either.
             kos_window const pair[] = {DeviceWindow(b, WIN).w, DeviceWindow(b + WIN, WIN).w};
-            stray = kos::thread::create(grant_noop, nullptr, "devfree", 10,
-                                        {.windows = pair, .window_count = 2});
-            last = stray.error();
+            last = PeerRun("nop").windows(pair, 2).start(&stray);
             if (last == -KOS_EBUSY or last == -KOS_ENOMEM)
             {
                 any_admissible = true;
@@ -4375,19 +4293,17 @@ namespace
             {
                 break;
             }
-            if (not stray.valid())
+            if (last != 0)
             {
                 continue; // held, reserved, alias or not encodable on this chip
             }
             any_admissible = true;
-            TAP_CHECK(thread_end(&stray) == 0);
-            // An exited thread holds no window, so a refusal here is a window never given back.
-            holder = kos::thread::create(devexcl_hold, nullptr, "devheld", 10,
-                                         {.windows = DeviceWindow(b, WIN).list(),
-                                          .window_count = 1});
-            if (not holder.valid())
+            TAP_CHECK(task_end(&stray) == 0);
+            // A dead task holds no window, so a refusal here is a window never given back.
+            int const again = PeerRun("hold").windows(DeviceWindow(b, WIN).list(), 1).start(&holder);
+            if (again != 0)
             {
-                tap::fail("the window a joined child held was refused rc %d", holder.error());
+                tap::fail("the window a dead task held was refused rc %d", again);
                 return;
             }
             win = b;
@@ -4400,15 +4316,13 @@ namespace
             // The sim admits exactly one DEV window shape (64 KiB), never a WIN-sized one.
             // Assert that premise instead of skipping: the sim gate reads a skip as an arm
             // that stopped running (FAIL_REGULAR_EXPRESSION "# skipped: [1-9]").
-            stray = kos::thread::create(devexcl_hold, nullptr, "devnone", 10,
-                                        {.windows = DeviceWindow(0x40000000u, WIN).list(),
-                                         .window_count = 1});
-            TAP_CHECK(not stray.valid());
+            TAP_CHECK(PeerRun("hold").windows(DeviceWindow(0x40000000u, WIN).list(), 1).start(&stray)
+                      != 0);
             tap::partial("board mints no DEV window; exclusivity runs on enforcing boards "
                          "(e.g. the qemu base variant)");
 #else
             // An enforcing board with no admissible DEV base means the discovery loop or the
-            // spawn's admission regressed. Passing here would silently drop every -KOS_EBUSY
+            // create's admission regressed. Passing here would silently drop every -KOS_EBUSY
             // assertion below while the gate stayed green.
             tap::fail("no DEV-admissible window pair in [0x%lx, 0x%lx) (last rc %d)",
                       static_cast<unsigned long>(ST_DEV_BASE),
@@ -4420,7 +4334,7 @@ namespace
         {
             if (last != -KOS_EBUSY)
             {
-                tap::fail("DEV pair spawn refused rc %d, expected 0 or -KOS_EBUSY", last);
+                tap::fail("DEV pair create refused rc %d, expected 0 or -KOS_EBUSY", last);
                 return;
             }
             tap::skip("every DEV-admissible window is already held (pair rc %d)", last);
@@ -4430,49 +4344,31 @@ namespace
         //    check within the list can refuse it.
         kos_window const twice[] = {DeviceWindow(win + WIN, WIN).w,
                                     DeviceWindow(win + WIN, WIN).w};
-        stray = kos::thread::create(devexcl_hold, nullptr, "devtwice", 10,
-                                    {.windows = twice, .window_count = 2});
-        TAP_CHECK(stray.error() == -KOS_EBUSY);
+        TAP_CHECK(PeerRun("hold").windows(twice, 2).start(&stray) == -KOS_EBUSY);
         // 1. Exact duplicate of the live holder's window: refused, and specifically
         //    EBUSY, not EPERM (the window is admissible) and not ENOMEM (the pool has
         //    room; the refusal lands before a slot is claimed).
-        stray = kos::thread::create(devexcl_hold, nullptr, "devdup", 10,
-                                    {.windows = DeviceWindow(win, WIN).list(), .window_count = 1});
-        TAP_CHECK(stray.error() == -KOS_EBUSY);
+        TAP_CHECK(PeerRun("hold").windows(DeviceWindow(win, WIN).list(), 1).start(&stray)
+                  == -KOS_EBUSY);
         // 2. Partial overlap: the upper half of the held window. Its own base/size are
         //    independently admissible, so only the overlap scan can refuse it.
-        stray = kos::thread::create(devexcl_hold, nullptr, "devpart", 10,
-                                    {.windows = DeviceWindow(win + WIN / 2u, WIN / 2u).list(),
-                                     .window_count = 1});
-        TAP_CHECK(stray.error() == -KOS_EBUSY);
+        TAP_CHECK(PeerRun("hold").windows(DeviceWindow(win + WIN / 2u, WIN / 2u).list(), 1)
+                      .start(&stray)
+                  == -KOS_EBUSY);
         // A run that ends off every unit's granule, over the same window: its shape is refused.
-        stray = kos::thread::create(devexcl_hold, nullptr, "devodd", 10,
-                                    {.windows = DeviceWindow(win, WIN - 8u).list(),
-                                     .window_count = 1});
-        TAP_CHECK(stray.error() == -KOS_EINVAL);
+        TAP_CHECK(PeerRun("hold").windows(DeviceWindow(win, WIN - 8u).list(), 1).start(&stray)
+                  == -KOS_EINVAL);
         // 3. Adjacent but disjoint (base == held last + 1): admitted. This is the mk64f PIT
         //    CH2 shape: a grant flush against a block, which must not be read as overlapping.
-        adj = kos::thread::create(devexcl_hold, nullptr, "devadj", 10,
-                                  {.windows = DeviceWindow(win + WIN, WIN).list(),
-                                   .window_count = 1});
-        TAP_CHECK(adj.valid());
-        // The post is what frees the windows, and the joins say they are free.
-        kos_sem_post(&g_devhold);
-        kos_sem_post(&g_devhold);
-        TAP_CHECK(thread_end(&holder) == 0 and thread_end(&adj) == 0);
+        TAP_CHECK(PeerRun("hold").windows(DeviceWindow(win + WIN, WIN).list(), 1).start(&adj) == 0);
+        TAP_CHECK(task_end(&holder) == 0 and task_end(&adj) == 0);
         // The SAME grant refused above must now succeed, so the refusal tracked live holders
         // and not the address, and it succeeds as one list with its neighbour, whose second
         // entry is then held as the first is.
         kos_window const both[] = {DeviceWindow(win, WIN).w, DeviceWindow(win + WIN, WIN).w};
-        holder = kos::thread::create(devexcl_hold, nullptr, "devagain", 10,
-                                     {.windows = both, .window_count = 2});
-        TAP_CHECK(holder.valid());
-        stray = kos::thread::create(devexcl_hold, nullptr, "devsecond", 10,
-                                    {.windows = DeviceWindow(win + WIN, WIN).list(),
-                                     .window_count = 1});
-        TAP_CHECK(stray.error() == -KOS_EBUSY);
-        kos_sem_post(&g_devhold);
-        TAP_CHECK(hold.joined());
+        TAP_CHECK(PeerRun("hold").windows(both, 2).start(&holder) == 0);
+        TAP_CHECK(PeerRun("hold").windows(DeviceWindow(win + WIN, WIN).list(), 1).start(&stray)
+                  == -KOS_EBUSY);
     }
 
 #if not KICKOS_ARCH_SIM
@@ -4481,53 +4377,51 @@ namespace
 
     // --- A device window lies inside a bus aperture --------------------------------------
     // main holds AUTH_MEMORY and AUTH_BUS_MASTER. A window over the kernel's own data lies in no
-    // aperture the chip states. A window over the chip's first bus master is refused a peer,
-    // whose task holds no AUTH_BUS_MASTER, and main's spawn of it passes that check, as an
-    // admission or as a holder's -KOS_EBUSY; on a chip whose bus gate opens nothing to the bus
-    // masters, it is -KOS_EPERM.
+    // aperture the chip states. A window over the chip's first bus master is refused a peer that
+    // asks it for a task it creates, holding no AUTH_BUS_MASTER, and main's create over it passes
+    // that check, as an admission or as a holder's -KOS_EBUSY; on a chip whose bus gate opens
+    // nothing to the bus masters, it is -KOS_EPERM.
     constexpr uint32_t APW = 0x100u;
 #if KICKOS_SELFTEST_PEER and defined(KICKOS_SELFTEST_REGION_BUS_MASTER)
-    // What a task short of KOS_AUTH_BUS_MASTER is answered.
+    // What a task short of KOS_AUTH_BUS_MASTER is answered, or 1 where its create of the same task
+    // with no window does not go through.
     int apw_master_peer()
     {
         DeviceWindow const master(KICKOS_SELFTEST_REGION_BUS_MASTER, APW);
-        return kos::thread::create(grant_noop, nullptr, "apwm", 10,
-                                   {.windows = master.list(), .window_count = 1})
-            .error();
+        kos_task_t t = KOS_TASK_NONE;
+        if (PeerRun("nop").start(&t) != 0 or task_end(&t) != 0)
+        {
+            return 1;
+        }
+        int const rc = PeerRun("nop").windows(master.list(), 1).start(&t);
+        if (rc == 0)
+        {
+            (void)slay_dead(t, after_us(STALL_TOLERANT_US));
+        }
+        return rc;
     }
 #endif
     void t_dev_window_aperture()
     {
-        TAP_ASK(.workers = 1, .tasks = 1, .peer_workers = 1);
-        kos::thread::Handle stray;
+        TAP_ASK(.tasks = 2);
         kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&stray) and hold.task(&t));
+        TAP_HOLD(hold.task(&t));
         uintptr_t const kram =
             reinterpret_cast<uintptr_t>(_sdata) & ~static_cast<uintptr_t>(APW - 1u);
-        stray = kos::thread::create(grant_noop, nullptr, "apwram", 10,
-                                    {.windows = DeviceWindow(kram, APW).list(), .window_count = 1});
-        TAP_CHECK(stray.error() == -KOS_EINVAL);
-        if (stray.valid())
-        {
-            TAP_CHECK(thread_end(&stray) == 0);
-        }
+        TAP_CHECK(PeerRun("nop").windows(DeviceWindow(kram, APW).list(), 1).start(&t)
+                  == -KOS_EINVAL);
 #if defined(KICKOS_SELFTEST_REGION_BUS_MASTER)
         TAP_CHECK(PeerRun("apwm").start(&t) == 0);
         TAP_CHECK(peer_dead_status(t) == -KOS_EPERM);
         TAP_CHECK(task_end(&t) == 0);
         DeviceWindow const master(KICKOS_SELFTEST_REGION_BUS_MASTER, APW);
-        stray = kos::thread::create(grant_noop, nullptr, "apwbm", 10,
-                                    {.windows = master.list(), .window_count = 1});
+        int const own = PeerRun("nop").windows(master.list(), 1).start(&t);
 #if defined(KICKOS_SELFTEST_BUS_MASTER_REFUSED)
-        TAP_CHECK(stray.error() == -KOS_EPERM);
+        TAP_CHECK(own == -KOS_EPERM);
 #else
-        TAP_CHECK(stray.valid() or stray.error() == -KOS_EBUSY);
+        TAP_CHECK(own == 0 or own == -KOS_EBUSY);
 #endif
-        if (stray.valid())
-        {
-            TAP_CHECK(thread_end(&stray) == 0);
-        }
 #else
         tap::partial("the chip file marks no bus master");
 #endif
@@ -4535,43 +4429,49 @@ namespace
 
     // --- A device window is no buffer of a kernel copy -----------------------------------
     // The holder names its window as kos_window_get's out pointer and as a call's buffer.
-    struct OutBuf
+#if KICKOS_SELFTEST_PEER
+    // 0, or which of the two was not refused -KOS_EFAULT.
+    int outbuf_holder()
     {
-        int32_t get;
-        int32_t call;
-    };
-    OutBuf g_outbuf = {-99, -99};
-    void outbuf_holder(void* arg)
-    {
-        uintptr_t const b = reinterpret_cast<uintptr_t>(arg);
-        g_outbuf.get = kos_window_get(0, reinterpret_cast<kos_window*>(b));
-        g_outbuf.call = kos_call_generic(KOS_CAP_NONE, reinterpret_cast<void*>(b), 0,
-                                         sizeof(kos_window), KOS_POLL);
+        kos_window w = {};
+        if (kos_window_get(0, &w) != 0)
+        {
+            return 1;
+        }
+        if (kos_window_get(0, reinterpret_cast<kos_window*>(w.base)) != -KOS_EFAULT)
+        {
+            return 2;
+        }
+        if (kos_call_generic(KOS_CAP_NONE, reinterpret_cast<void*>(w.base), 0, sizeof(kos_window),
+                             KOS_POLL)
+            != -KOS_EFAULT)
+        {
+            return 3;
+        }
+        return 0;
     }
+#endif
     void t_dev_window_out_buffer()
     {
-        TAP_ASK(.workers = 1);
-        kos::thread::Handle h;
+        TAP_ASK(.tasks = 1);
+        kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&h));
+        TAP_HOLD(hold.task(&t));
+        int rc = -KOS_EINVAL;
         for (uintptr_t b = ST_DEV_BASE; b < ST_DEV_BASE + ST_DEV_SPAN; b += APW)
         {
-            g_outbuf = {-99, -99};
-            h = kos::thread::create(outbuf_holder, reinterpret_cast<void*>(b), "obuf", 10,
-                                    {.windows = DeviceWindow(b, APW).list(), .window_count = 1});
-            if (h.valid() or h.error() == -KOS_ENOMEM)
+            rc = PeerRun("obuf").windows(DeviceWindow(b, APW).list(), 1).start(&t);
+            if (rc == 0 or rc == -KOS_ENOMEM)
             {
                 break;
             }
         }
-        if (not h.valid())
+        if (rc != 0)
         {
-            tap::fail("no device window admitted (last rc %d)", h.error());
+            tap::fail("no device window admitted (last rc %d)", rc);
             return;
         }
-        TAP_CHECK(thread_end(&h) == 0);
-        TAP_CHECK(g_outbuf.get == -KOS_EFAULT);
-        TAP_CHECK(g_outbuf.call == -KOS_EFAULT);
+        TAP_CHECK(peer_dead_status(t) == 0);
     }
 #endif
     // Memory no unprivileged thread reaches: [0] the last words of the kernel's own .bss, [1] an
@@ -7723,33 +7623,6 @@ namespace
         }
     };
 
-#if KICKOS_HAVE_ASPACE
-    long mem_census(uint32_t which)
-    {
-        uint32_t n = 0;
-        if (kos_mem_count(which, &n) != 0)
-        {
-            return -1;
-        }
-        return static_cast<long>(n);
-    }
-    // A grant never unmaps, so the tables an arm's grant builds outlive the arm: a frame held as
-    // a table is not one the arm leaked.
-    long frames_census()
-    {
-        long const free = mem_census(KOS_MEM_FRAMES_FREE);
-        long const tables = mem_census(KOS_MEM_TABLES_HELD);
-        if (free < 0 or tables < 0)
-        {
-            return -1;
-        }
-        return free + tables;
-    }
-    long tables_census() { return mem_census(KOS_MEM_TABLES_HELD); }
-    long spaces_census() { return mem_census(KOS_MEM_SPACES_HELD); }
-    long ranges_census() { return mem_census(KOS_MEM_RANGES_FREE); }
-#endif
-
     // --- the cap-gen half of the handle codec: a recycled slot stales the old handle -------
     void t_cap_gen_reuse()
     {
@@ -7932,14 +7805,11 @@ namespace
         {
             return 2;
         }
-        // KOS_AUTH_MEMORY's three gates and KOS_AUTH_TASKS's, each refused on the word alone.
+        // Two of KOS_AUTH_MEMORY's gates and KOS_AUTH_TASKS's, each refused on the word alone.
         kos_task_params p{};
         p.instance = "peer0";
         kos_task_t t = KOS_TASK_NONE;
         if (st_ram_own(own) != nullptr or st_self_grant(block, own, 0) != -KOS_EPERM
-            or kos::thread::create(auth_worker, nullptr, "authM", 10,
-                                   {.windows = DeviceWindow(0x1000u, 4096).list(),
-                                    .window_count = 1}).error() != -KOS_EPERM
             or kos_task_create(PEER_PROGRAM, &p, &t) != -KOS_EPERM)
         {
             return 9;
@@ -8063,64 +7933,66 @@ namespace
 
     // --- Peripheral enable: possession is the whole gate ------------------------
     // kos_periph_enable and kos_periph_disable name a device window by its place in the
-    // caller's spawn list, and no authority bit gates them. The place check runs before the
-    // chip backend, so both arms stop in kernel code and never reach silicon. The worker holds
+    // caller's task's list, and no authority bit gates them. The place check runs before the
+    // chip backend, so both halves stop in kernel code and never reach silicon. The peer holds
     // a memory window at place 0 and nothing at place 1: on a region board the memory window
     // is a region seated at a place like a device's, which pins the ARCH_MPU_DEV filter.
-    Atomic<int32_t, Order::RELAXED> g_pe_unheld{1}; // sentinel: the contract returns 0 or a negative code
-    Atomic<int32_t, Order::RELAXED> g_pe_ram{1};
-    constexpr uint8_t PD_UNHELD_OK = 1u << 0;
-    constexpr uint8_t PD_RAM_OK = 1u << 1;
-    constexpr uint8_t PD_CLOCK_OK = 1u << 2;
-    Atomic<uint8_t, Order::RELAXED> g_pd{0};
+    constexpr int PE_UNHELD_OK = 1 << 0;
+    constexpr int PE_RAM_OK = 1 << 1;
+    constexpr int PD_UNHELD_OK = 1 << 2;
+    constexpr int PD_RAM_OK = 1 << 3;
+    constexpr int PE_CLOCK_OK = 1 << 4;
     constexpr RamAsk PE_RAM = {ST_GRANULES(1)};
-    void periph_enable_worker(void*)
+#if KICKOS_SELFTEST_PEER
+    // The bit of each refusal that answered -KOS_EBADF, or of a clock that read 0.
+    int periph_enable_peer()
     {
-        g_pe_unheld = kos_periph_enable(1);
-        uint8_t pd = 0u;
+        int seen = 0;
+        if (kos_periph_enable(1) == -KOS_EBADF)
+        {
+            seen |= PE_UNHELD_OK;
+        }
         if (kos_periph_disable(1) == -KOS_EBADF)
         {
-            pd = static_cast<uint8_t>(pd | PD_UNHELD_OK);
+            seen |= PD_UNHELD_OK;
         }
-        g_pe_ram = kos_periph_enable(0);
+        if (kos_periph_enable(0) == -KOS_EBADF)
+        {
+            seen |= PE_RAM_OK;
+        }
         if (kos_periph_disable(0) == -KOS_EBADF)
         {
-            pd = static_cast<uint8_t>(pd | PD_RAM_OK);
+            seen |= PD_RAM_OK;
         }
         if (kos_periph_clock_hz(0) == 0u and kos_periph_clock_hz(1) == 0u)
         {
-            pd = static_cast<uint8_t>(pd | PD_CLOCK_OK);
+            seen |= PE_CLOCK_OK;
         }
-        g_pd = pd;
+        return seen;
     }
+#endif
     void t_periph_enable_unheld()
     {
-        TAP_ASK(.workers = 1);
+        TAP_ASK(.tasks = 1);
         void* const blk = st_ram<PE_RAM, 0>();
         TAP_CHECK(blk != nullptr);
-        kos::thread::Handle w;
+        kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&w));
+        TAP_HOLD(hold.task(&t));
         kos_window const mem = {reinterpret_cast<uintptr_t>(blk),
                                 static_cast<uint32_t>(arena_granule()), KOS_WINDOW_MEMORY, 0};
-        w = kos::thread::create(periph_enable_worker, nullptr, "peW", 10,
-                                {.windows = &mem, .window_count = 1});
-        TAP_CHECK(w.valid());
-        TAP_CHECK(hold.joined());
-        int32_t const pe_unheld = g_pe_unheld;
-        TAP_CHECK(pe_unheld == -KOS_EBADF);
-        int32_t const pe_ram = g_pe_ram;
-        TAP_CHECK(pe_ram == -KOS_EBADF);
-        uint8_t const pd = g_pd;
-        TAP_CHECK(pd == (PD_UNHELD_OK | PD_RAM_OK | PD_CLOCK_OK));
+        TAP_CHECK(PeerRun("pe").windows(&mem, 1).start(&t) == 0);
+        int const seen = peer_dead_status(t);
+        tap::diag("answered as stated: 0x%x", static_cast<unsigned>(seen));
+        TAP_CHECK(seen == (PE_UNHELD_OK | PE_RAM_OK | PD_UNHELD_OK | PD_RAM_OK | PE_CLOCK_OK));
     }
 
     // --- Privileged register write: the same possession gate, plus the refusal ------
-    // Arm 2 finds its DEV window by TRYING the spawn; a board that mints no window reports
+    // Arm 2 finds its DEV window by TRYING the create; a board that mints no window reports
     // PARTIAL. Where the build names a device (KICKOS_SELFTEST_PERIPH_BASE) the window is that
     // device's, and the arm also drives its enable and disable: a block the discovery found is
     // never gated. Arm 3 runs from the UNHELD worker, alignment being checked before the place.
-    // Arm 4 reuses arm 2's window, at place 0 of its holder. PRW_OFFSET MUST be 4-aligned or
+    // Arm 4 reuses arm 2's window, at place 0 of its holder's task. PRW_OFFSET MUST be 4-aligned or
     // arm 2 stops short of the chip layer, and the BASE keeps it unnameable: the discovery loop
     // steps 0x1000 and the tree's only allowlist is XMC4800's.
     constexpr uint32_t PRW_OFFSET = 0x4u;
@@ -8131,9 +8003,8 @@ namespace
     // candidate base stays WIN-aligned (PMSA masks an unaligned base down).
     constexpr uint32_t PRW_WIN = 0x100u;
 #endif
-    // One byte of .bss carries every arm's verdict, not a result word per arm: .bss comes out
-    // of the arena on the smallest parts. Each worker stores only its own bits, and the bits
-    // main reads after a join are that worker's alone.
+    // The unheld worker's bits come back in one byte of .bss, which comes out of the arena on the
+    // smallest parts, and the holder's as its end status.
     constexpr uint8_t PRW_UNHELD_OK = 1u << 0;     // arm 1: a place with no window refused
     constexpr uint8_t PRW_HELD_RAN = 1u << 1;      // arm 2: a window was minted
     constexpr uint8_t PRW_HELD_OK = 1u << 2;       // arm 2: declined by the chip layer
@@ -8143,14 +8014,15 @@ namespace
     constexpr uint8_t PRW_FAR_OK = 1u << 6;        // arm 4: the last aligned offset there is
     constexpr uint8_t PRW_OTHER_OK = 1u << 7;      // arm 4: the place after the window's
     Atomic<uint8_t, Order::RELAXED> g_prw{0};
+#if KICKOS_SELFTEST_PEER
     // Past the seam: every answer but the place's and the bound's.
     bool prw_reached(int32_t rc)
     {
         return rc != -KOS_EBADF and rc != -KOS_EINVAL;
     }
-    void periph_reg_write_held_worker(void*)
+    int periph_reg_write_held()
     {
-        uint32_t seen = PRW_HELD_RAN;
+        int seen = PRW_HELD_RAN;
         int32_t const held = kos_periph_reg_write(0, PRW_OFFSET, 0);
         if (held == -KOS_ENOTSUP or held == -KOS_EPERM)
         {
@@ -8179,8 +8051,9 @@ namespace
             seen |= PRW_GATE_OK;
         }
 #endif
-        g_prw = static_cast<uint8_t>(seen);
+        return seen;
     }
+#endif
     void periph_reg_write_worker(void*)
     {
         uint32_t seen = 0;
@@ -8196,16 +8069,13 @@ namespace
         }
         g_prw = static_cast<uint8_t>(seen);
     }
-    void prw_bare_worker(void*)
-    {
-    }
     void t_periph_reg_write_unheld()
     {
-        TAP_ASK(.workers = 1);
+        TAP_ASK(.workers = 1, .tasks = 1);
         kos::thread::Handle w;
-        kos::thread::Handle holder;
+        kos_task_t holder = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&w) and hold.thread(&holder));
+        TAP_HOLD(hold.thread(&w) and hold.task(&holder));
         w = kos::thread::create(periph_reg_write_worker, nullptr, "prwW", 10);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
@@ -8219,31 +8089,27 @@ namespace
         // Arms 2 and 4 share one window.
 #if defined(KICKOS_SELFTEST_PERIPH_BASE)
         DeviceWindow const regs(KICKOS_SELFTEST_PERIPH_BASE, PRW_WIN);
-        holder = kos::thread::create(periph_reg_write_held_worker, nullptr, "prwH", 10,
-                                     {.windows = regs.list(), .window_count = 1});
-        TAP_CHECK(holder.valid());
+        int held = PeerRun("prwh").windows(regs.list(), 1).start(&holder);
+        TAP_CHECK(held == 0);
 #else
+        int held = -KOS_EINVAL;
         for (uintptr_t b = ST_DEV_BASE; b < ST_DEV_BASE + ST_DEV_SPAN; b += 0x1000u)
         {
-            holder = kos::thread::create(periph_reg_write_held_worker, nullptr, "prwH", 10,
-                                         {.windows = DeviceWindow(b, PRW_WIN).list(),
-                                          .window_count = 1});
-            if (holder.valid() or holder.error() == -KOS_ENOMEM)
+            held = PeerRun("prwh").windows(DeviceWindow(b, PRW_WIN).list(), 1).start(&holder);
+            if (held == 0 or held == -KOS_ENOMEM)
             {
                 break;
             }
         }
 #endif
-        // A window the space cannot map also answers -KOS_ENOMEM: the same spawn without it
+        // A window the space cannot map also answers -KOS_ENOMEM: the same create without it
         // tells the two apart.
-        if (holder.error() == -KOS_ENOMEM)
+        if (held == -KOS_ENOMEM)
         {
-            holder = kos::thread::create(prw_bare_worker, nullptr, "prwB", 10);
-            TAP_CHECK(holder.valid());
-            TAP_CHECK(hold.joined());
-            holder = kos::thread::Handle();
+            TAP_CHECK(PeerRun("nop").start(&holder) == 0);
+            TAP_CHECK(peer_dead_status(holder) == 0);
         }
-        if (not holder.valid())
+        if (held != 0)
         {
             // The sim admits exactly one DEV window shape (64 KiB, at the base its fake
             // register block landed on), and PRW_WIN is not it, so this discovery loop
@@ -8253,8 +8119,8 @@ namespace
                          "periph_reg_write_mask");
             return;
         }
-        TAP_CHECK(hold.joined());
-        uint8_t const prw_held = g_prw;
+        int const prw_held = peer_dead_status(holder);
+        TAP_CHECK(prw_held >= 0);
         TAP_CHECK((prw_held & PRW_HELD_RAN) != 0);
         TAP_CHECK((prw_held & PRW_HELD_OK) != 0);
         // Arm 4. -KOS_ENOTSUP on either of these would mean the offset reached the chip
@@ -8292,14 +8158,13 @@ namespace
     constexpr unsigned PVS_OFF_NOTRIM = 1u << 5;    // and the register kept its value
     constexpr unsigned PVS_UNLISTED_OK = 1u << 6;   // untabled offset refused, no store
     constexpr unsigned PVS_BEYOND_OK = 1u << 7;     // tabled but uncontained: -KOS_EINVAL
-    // Sim-only, so this byte costs no static RAM on a board with an arena floor.
-    Atomic<unsigned char, Order::RELAXED> g_pvs{0};
-    void pvs_worker(void*)
+#if KICKOS_SELFTEST_PEER
+    int pvs_holder()
     {
         kos_window held = {};
         if (kos_window_get(0, &held) != 0)
         {
-            return;
+            return 0;
         }
         unsigned seen = PVS_RAN;
         volatile uint32_t* const reg = reinterpret_cast<volatile uint32_t*>(held.base + PVS_REG);
@@ -8340,24 +8205,31 @@ namespace
         {
             seen |= PVS_BEYOND_OK;
         }
-        g_pvs = static_cast<unsigned char>(g_pvs | seen);
+        return static_cast<int>(seen);
     }
+    // Reports where the block's first window is, for tasks that hold none of it.
+    int pvs_at() // caps: E(SIGNAL)@0
+    {
+        kos_window held = {};
+        (void)kos_window_get(0, &held);
+        uintptr_t const at = held.base;
+        return kos_send(child_cap(0), &at, sizeof(at), KOS_NEVER);
+    }
+#endif
     void t_periph_reg_write_mask()
     {
-        TAP_ASK(.workers = 1);
-        kos::thread::Handle w;
+        TAP_ASK(.tasks = 1);
+        kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create(pvs_worker, nullptr, "pvsW", 10,
-                                {.windows = DeviceWindow(PVS_BASE, PVS_WIN).list(),
-                                 .window_count = 1});
-        if (not w.valid())
+        TAP_HOLD(hold.task(&t));
+        int const rc = PeerRun("pvs").windows(DeviceWindow(PVS_BASE, PVS_WIN).list(), 1).start(&t);
+        if (rc != 0)
         {
-            tap::fail("no DEV window at the sim's fake register block (rc %d)", w.error());
+            tap::fail("no DEV window at the sim's fake register block (rc %d)", rc);
             return;
         }
-        TAP_CHECK(hold.joined());
-        unsigned char const pvs = g_pvs;
+        int const pvs = peer_dead_status(t);
+        TAP_CHECK(pvs >= 0);
         TAP_CHECK((pvs & PVS_RAN) != 0);
         TAP_CHECK((pvs & PVS_STORE_OK) != 0);
         TAP_CHECK((pvs & PVS_STORE_LANDED) != 0);
@@ -8373,14 +8245,13 @@ namespace
     // a half twice is refused though nothing holds it; the holder of both reaches the seam
     // through each place, the chip layer answering the second as the base it does not table;
     // and while it lives the second half alone is refused.
-    constexpr unsigned WL_FIRST_OK = 1u << 0;
-    constexpr unsigned WL_SECOND_OK = 1u << 1;
-    constexpr unsigned WL_ADDR_OK = 1u << 2; // each window answers at its place, nothing past
-
-    Atomic<unsigned char, Order::RELAXED> g_wl{0};
-    void wl_holder(void*)
+    constexpr uint32_t WL_FIRST_OK = 1u << 0;
+    constexpr uint32_t WL_SECOND_OK = 1u << 1;
+    constexpr uint32_t WL_ADDR_OK = 1u << 2; // each window answers at its place, nothing past
+#if KICKOS_SELFTEST_PEER
+    int wl_holder() // caps: E(SIGNAL)@0
     {
-        unsigned seen = 0;
+        uint32_t seen = 0;
         if (kos_periph_reg_write(0, PVS_REG, PVS_IN) == 0)
         {
             seen |= WL_FIRST_OK;
@@ -8399,84 +8270,56 @@ namespace
         {
             seen |= WL_ADDR_OK;
         }
-        g_wl = static_cast<unsigned char>(seen);
-        kos_sem_wait(&g_devhold, KOS_NEVER);
+        (void)kos_send(child_cap(0), &seen, sizeof(seen), KOS_NEVER);
+        while (true)
+        {
+            kos_sleep_for(kos_s(1));
+        }
     }
-    // The respawn from a death wake: the server holding the window takes the call and exits
-    // holding it, and its teardown wakes the caller. The window must already be free for the
-    // caller's respawn.
-    Atomic<int32_t, Order::RELAXED> g_wl_call{-99};
-    Atomic<int32_t, Order::RELAXED> g_wl_respawn{-99};
-    void wl_noop(void*) {}
-    void wl_server(void*) // caps: E(WAIT)@0
+    // Ends holding the call, whose caller the teardown answers -KOS_EPIPE.
+    int wl_server() // caps: E(WAIT)@0
     {
         char b[4];
         struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, handed(0), 0, KOS_NEVER);
+        kos_reply_recv_opts_init(&o, child_cap(0), 0, KOS_NEVER);
         (void)kos_reply_recv(KOS_REPLY_NONE, b, kos_call_lens_pack(0, sizeof(b)), &o);
-        kos_exit(0); // holding the call, whose caller the teardown answers -KOS_EPIPE
+        return 0;
     }
-    void wl_caller(void*) // caps: E(SIGNAL)@0
-    {
-        char b[4] = {};
-        g_wl_call = kos_call(handed(0), b, sizeof(b), sizeof(b), after_us(STALL_TOLERANT_US));
-        auto const again = kos::thread::create(wl_noop, nullptr, "wlN", 10,
-                                               {.windows = DeviceWindow(PVS_BASE, PVS_WIN).list(),
-                                                .window_count = 1});
-        g_wl_respawn = again.error();
-        if (again.valid())
-        {
-            (void)again.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
-        }
-    }
+#endif
     void t_window_list()
     {
+        TAP_ASK(.tasks = 2, .endpoints = 1);
         kos_cap_t ep = KOS_CAP_NONE;
-        kos::thread::Handle twice;
-        kos::thread::Handle h;
-        kos::thread::Handle second;
-        kos::thread::Handle sv;
-        kos::thread::Handle cl;
+        kos_task_t t = KOS_TASK_NONE;
+        kos_task_t other = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.thread(&twice) and hold.thread(&h)
-                 and hold.thread(&second) and hold.thread(&sv) and hold.thread(&cl));
-        TAP_ASK(.workers = 2, .endpoints = 1);
-        TAP_CHECK(kos_sem_init(&g_devhold, 0) == 0);
-        g_wl = 0;
-        kos_window const dup[] = {DeviceWindow(PVS_BASE, PVS_WIN).w, DeviceWindow(PVS_BASE, PVS_WIN).w};
-        twice = kos::thread::create(wl_holder, nullptr, "wltwice", 10,
-                                    {.windows = dup, .window_count = 2});
-        TAP_CHECK(twice.error() == -KOS_EBUSY);
-        kos_window const both[] = {DeviceWindow(PVS_BASE, PVS_WIN).w,
-                                   DeviceWindow(PVS_BASE + PVS_WIN, PVS_WIN).w};
-        h = kos::thread::create(wl_holder, nullptr, "wlboth", 10,
-                                {.windows = both, .window_count = 2});
-        TAP_CHECK(h.valid());
-        second = kos::thread::create(wl_holder, nullptr, "wlsecond", 10,
-                                     {.windows = DeviceWindow(PVS_BASE + PVS_WIN, PVS_WIN).list(),
-                                      .window_count = 1});
-        TAP_CHECK(second.error() == -KOS_EBUSY);
-        TAP_CHECK(kos_sem_post(&g_devhold) == 0);
-        // Its windows are free once it is gone, which the respawn below needs.
-        TAP_CHECK(thread_end(&h) == 0);
-        unsigned char const wl = g_wl;
+        TAP_HOLD(hold.cap(&ep) and hold.task(&t) and hold.task(&other));
+        TAP_CHECK(kos_endpoint_create(&ep) == 0);
+        DeviceWindow const lower(PVS_BASE, PVS_WIN);
+        DeviceWindow const upper(PVS_BASE + PVS_WIN, PVS_WIN);
+        kos_window const dup[] = {lower.w, lower.w};
+        TAP_CHECK(PeerRun("nop").windows(dup, 2).start(&t) == -KOS_EBUSY);
+        kos_window const both[] = {lower.w, upper.w};
+        kos_cap_grant const signals[] = {{ep, KOS_CAP_SIGNAL}};
+        TAP_CHECK(PeerRun("wlh").caps(signals, 1).windows(both, 2).start(&t) == 0);
+        uint32_t wl = 0;
+        TAP_CHECK(report_await(ep, &wl, sizeof(wl)));
+        TAP_CHECK(PeerRun("nop").windows(upper.list(), 1).start(&other) == -KOS_EBUSY);
+        TAP_CHECK(task_end(&t) == 0);
         TAP_CHECK((wl & WL_FIRST_OK) != 0);
         TAP_CHECK((wl & WL_SECOND_OK) != 0);
         TAP_CHECK((wl & WL_ADDR_OK) != 0);
 
-        TAP_CHECK(kos_endpoint_create(&ep) == 0);
-        g_wl_call = -99;
-        g_wl_respawn = -99;
-        hand(ep);
-        sv = kos::thread::create(wl_server, nullptr, "wlS", 10,
-                                 {.windows = DeviceWindow(PVS_BASE, PVS_WIN).list(),
-                                  .window_count = 1});
-        hand(ep);
-        cl = kos::thread::create(wl_caller, nullptr, "wlC", 12);
-        TAP_CHECK(sv.valid() and cl.valid());
-        TAP_CHECK(hold.joined());
-        TAP_CHECK(g_wl_call == -KOS_EPIPE);
-        TAP_CHECK(g_wl_respawn == 0);
+        // The server ends holding main's call: the call is answered, and once the server's death
+        // is told its window is free.
+        kos_cap_grant const waits[] = {{ep, KOS_CAP_WAIT}};
+        TAP_CHECK(PeerRun("wls").caps(waits, 1).windows(lower.list(), 1).start(&t) == 0);
+        char b[4] = {};
+        int32_t const call = kos_call(ep, b, sizeof(b), sizeof(b), after_us(STALL_TOLERANT_US));
+        TAP_CHECK(peer_dead_status(t) == 0);
+        int const respawn = PeerRun("nop").windows(lower.list(), 1).try_start("peer1", &other);
+        TAP_CHECK(call == -KOS_EPIPE);
+        TAP_CHECK(respawn == 0);
     }
 #endif // KICKOS_ARCH_SIM
 
@@ -9693,110 +9536,76 @@ namespace
     }
 #endif
 
-    // --- A window asked by its place ------------------------------------------------------
-    // Each list holds a device window, on x86 a port window, and a block of main's as a memory
-    // window, in more than one order, each list spawned once the one before has exited and
-    // given its ranges back. The child asks each window by its place and gets the kind, size and
-    // flags it was spawned with: a device at its physical base on a region board and where the
-    // kernel mapped it on a translating one, a port window at its first port, the block likewise;
-    // nothing past the list. It writes a byte through the block, and a second child holding only
-    // the block, read-only, reads that byte at its own place 0.
+    // --- What a task's window list answers ------------------------------------------------
+    // A peer asks each place of its list, a device and a block in each order, and is answered the
+    // base it reaches it at, its size and the kind and flags it was given: a device at its physical
+    // base on a region board and where the kernel mapped it on a translating one, a port window at
+    // its first port, the block likewise; nothing past the list. It writes a byte through the
+    // block, and a second peer holding only the block, read-only, reads that byte at its own place
+    // 0. Two peers alive at once each answer their own place 0.
 #if KICKOS_HAVE_MPU || defined(KICKOS_SELFTEST_SPARE_DEV)
     constexpr unsigned char WG_BYTE = 0x3C;
     constexpr int WG_MAX = 3;
     struct WgSeen
     {
-        int n;
         int32_t rc[WG_MAX];
         kos_window got[WG_MAX];
         int32_t past;
         int32_t bad_out;
         int32_t read;
-        int32_t regrant;
-        int32_t retyped;
     };
-    WgSeen g_wg;
-    // What one of two holders alive at once answered for its place 0.
-    struct WgHold
+    static_assert(sizeof(WgSeen) <= KOS_EP_MSG_MAX);
+#if KICKOS_SELFTEST_PEER
+    int wg_peer(char const* count) // caps: E(SIGNAL)@0
     {
-        int32_t rc;
-        kos_window got;
-    };
-    WgHold g_wg_hold[2];
-    void wg_child(void*)
-    {
-        for (int i = 0; i < g_wg.n; i++)
+        int const n = static_cast<int>(peer_word(count));
+        WgSeen seen = {};
+        for (int i = 0; i < n and i < WG_MAX; i++)
         {
-            g_wg.rc[i] = kos_window_get(static_cast<uint32_t>(i), &g_wg.got[i]);
-            if (g_wg.rc[i] == 0 and g_wg.got[i].kind == KOS_WINDOW_MEMORY)
+            seen.rc[i] = kos_window_get(static_cast<uint32_t>(i), &seen.got[i]);
+            if (seen.rc[i] == 0 and seen.got[i].kind == KOS_WINDOW_MEMORY
+                and (seen.got[i].flags & KOS_WINDOW_RO) == 0)
             {
-                *reinterpret_cast<volatile unsigned char*>(g_wg.got[i].base) = WG_BYTE;
+                *reinterpret_cast<volatile unsigned char*>(seen.got[i].base) = WG_BYTE;
+            }
+            else if (seen.rc[i] == 0 and seen.got[i].kind == KOS_WINDOW_MEMORY)
+            {
+                seen.read = *reinterpret_cast<volatile unsigned char*>(seen.got[i].base);
             }
         }
         kos_window past = {};
-        g_wg.past = kos_window_get(static_cast<uint32_t>(g_wg.n), &past);
-        g_wg.bad_out = kos_window_get(0, nullptr);
+        seen.past = kos_window_get(static_cast<uint32_t>(n), &past);
+        seen.bad_out = kos_window_get(0, nullptr);
+        return kos_send(child_cap(0), &seen, sizeof(seen), KOS_NEVER);
     }
-    void wg_reader(void*)
-    {
-        kos_window w = {};
-        if (kos_window_get(0, &w) == 0 and w.kind == KOS_WINDOW_MEMORY
-            and w.flags == KOS_WINDOW_RO)
-        {
-            g_wg.read = *reinterpret_cast<volatile unsigned char*>(w.base);
-#if not KICKOS_HAVE_ASPACE && KICKOS_MEMORY_ENFORCED
-            // A self-grant of the same block retypes the window's region in place, read-write;
-            // the window still answers the flags it was spawned with.
-            g_wg.regrant = st_self_grant(reinterpret_cast<void*>(w.base), w.size, 0);
-            kos_window again = {};
-            if (kos_window_get(0, &again) == 0)
-            {
-                g_wg.retyped = again.flags;
-            }
 #endif
-        }
-    }
-    kos_sem_t g_wg_gate = KOS_SEM_INIT(0);
-    void wg_holder(void* arg)
+    // Runs a peer over `list` and has its report on `ep`: 0, or the create's refusal.
+    int wg_run(kos_window const* list, int n, kos_cap_t ep, kos_task_t* t, WgSeen* seen)
     {
-        WgHold* const h = static_cast<WgHold*>(arg);
-        h->rc = kos_window_get(0, &h->got);
-        kos_sem_wait(&g_wg_gate, KOS_NEVER);
-    }
-    // Spawns a child holding `list`: its handle once it has been joined, else invalid.
-    kos::thread::Handle wg_spawn(void (*entry)(void*), kos_window const* list, int n)
-    {
-        g_wg.n = n;
-        for (int i = 0; i < WG_MAX; i++)
+        *seen = {};
+        kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}};
+        PeerHex const count = peer_hex(static_cast<uintptr_t>(n));
+        int const rc = PeerRun("wg", count.s).caps(caps, 1)
+                           .windows(list, static_cast<uint16_t>(n)).start(t);
+        if (rc != 0)
         {
-            g_wg.rc[i] = -99;
+            return rc;
         }
-        g_wg.past = -99;
-        g_wg.bad_out = -99;
-        g_wg.read = -1;
-        g_wg.regrant = -99;
-        g_wg.retyped = -99;
-        auto const h = kos::thread::create(entry, nullptr, "wgc", 10,
-                                           {.windows = list,
-                                            .window_count = static_cast<uint16_t>(n)});
-        if (h.valid() and h.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) != 0)
+        bool const heard = report_await(ep, seen, sizeof(*seen));
+        if (task_end(t) != 0 or not heard)
         {
-            if (h.cancel(KOS_CANCEL_SLAY) == 0)
-            {
-                (void)h.join_for(std::chrono::microseconds{ARM_SLAY_US});
-            }
-            return kos::thread::Handle(KOS_THREAD_NONE, -KOS_ETIMEDOUT);
+            return -KOS_ETIMEDOUT;
         }
-        return h;
+        return 0;
     }
-    // Whether the child answered `list` window by window and nothing past it.
-    bool wg_answered(kos_window const* list, int n)
+    // Whether the peer answered `list` window by window and nothing past it.
+    bool wg_answered(kos_window const* list, int n, WgSeen const& seen)
     {
-        bool ok = g_wg.past == -KOS_EBADF and g_wg.bad_out == -KOS_EFAULT;
+        bool ok = seen.past == -KOS_EBADF and seen.bad_out == -KOS_EFAULT;
         for (int i = 0; i < n; i++)
         {
-            kos_window const& got = g_wg.got[i];
-            ok = ok and g_wg.rc[i] == 0 and got.kind == list[i].kind
+            kos_window const& got = seen.got[i];
+            ok = ok and seen.rc[i] == 0 and got.kind == list[i].kind
                  and got.size == list[i].size and got.flags == list[i].flags and got.base != 0;
             if (list[i].kind == KOS_WINDOW_PORTS)
             {
@@ -9811,111 +9620,210 @@ namespace
         }
         return ok;
     }
-    // Two holders of a memory window each, the second spawned while the first is parked
-    // holding its own: each answers the window it was spawned with.
     constexpr RamAsk WG_RAM = {ST_GRANULES(1), ST_GRANULES(2)};
-    bool wg_siblings(kos_window const& first)
+    // The first device window this board admits that nothing holds: 0, or the last refusal.
+    int device_find(kos_window* dev, kos_task_t* t)
     {
-        void* const blk = st_ram<WG_RAM, 1>();
-        kos::thread::Handle h[2];
-        ArmHold hold;
-        if (blk == nullptr or not(hold.thread(&h[0]) and hold.thread(&h[1]))
-            or kos_sem_init(&g_wg_gate, 0) != 0)
-        {
-            return false;
-        }
-        kos_window const second = {reinterpret_cast<uintptr_t>(blk), 2u * first.size,
-                                   KOS_WINDOW_MEMORY, 0};
-        kos_window const lists[2] = {first, second};
-        for (int i = 0; i < 2; i++)
-        {
-            g_wg_hold[i] = {-99, {}};
-            h[i] = kos::thread::create(wg_holder, &g_wg_hold[i], "wgh", 10,
-                                       {.windows = &lists[i], .window_count = 1});
-        }
-        for (int i = 0; i < 2; i++)
-        {
-            if (h[i].valid())
-            {
-                (void)kos_sem_post(&g_wg_gate);
-            }
-        }
-        bool ok = h[0].valid() and h[1].valid() and hold.joined();
-        for (int i = 0; i < 2; i++)
-        {
-            WgHold const& r = g_wg_hold[i];
-            ok = ok and r.rc == 0 and r.got.kind == KOS_WINDOW_MEMORY
-                 and r.got.size == lists[i].size;
-        }
-        return ok and g_wg_hold[0].got.base != g_wg_hold[1].got.base;
-    }
-    void t_window_get()
-    {
-        TAP_ASK(.workers = 2);
-        size_t const g = arena_granule();
-        void* const blk = st_ram<WG_RAM, 0>();
-        TAP_CHECK(blk != nullptr);
-        kos_window const mem = {reinterpret_cast<uintptr_t>(blk), static_cast<uint32_t>(g),
-                                KOS_WINDOW_MEMORY, 0};
-        // The first device this board admits that nothing holds.
-        kos_window dev = {};
-        kos::thread::Handle h;
 #if defined(KICKOS_SELFTEST_SPARE_DEV)
-        dev = {KICKOS_SELFTEST_SPARE_DEV, 0x1000u, KOS_WINDOW_DEVICE, 0};
-        kos_window first[] = {dev, mem};
-        h = wg_spawn(wg_child, first, 2);
+        (void)t;
+        *dev = {KICKOS_SELFTEST_SPARE_DEV, 0x1000u, KOS_WINDOW_DEVICE, 0};
+        return 0;
 #elif KICKOS_ARCH_SIM
-        dev = {PVS_BASE, PVS_WIN, KOS_WINDOW_DEVICE, 0};
-        kos_window first[] = {dev, mem};
-        h = wg_spawn(wg_child, first, 2);
+        (void)t;
+        *dev = {PVS_BASE, PVS_WIN, KOS_WINDOW_DEVICE, 0};
+        return 0;
 #else
         constexpr uint32_t WIN = 0x100u;
-        kos_window first[] = {dev, mem};
+        int rc = -KOS_EINVAL;
         for (uintptr_t b = ST_DEV_BASE; b < ST_DEV_BASE + ST_DEV_SPAN; b += 2u * WIN)
         {
-            first[0] = {b, WIN, KOS_WINDOW_DEVICE, 0};
-            h = wg_spawn(wg_child, first, 2);
-            if (h.valid() or h.error() == -KOS_ENOMEM)
+            *dev = {b, WIN, KOS_WINDOW_DEVICE, 0};
+            rc = PeerRun("nop").windows(dev, 1).start(t);
+            if (rc == 0)
+            {
+                return task_end(t);
+            }
+            if (rc == -KOS_ENOMEM)
             {
                 break;
             }
         }
+        return rc;
 #endif
-        if (not h.valid())
+    }
+    void t_window_get()
+    {
+        TAP_ASK(.tasks = 2, .endpoints = 1);
+        size_t const g = arena_granule();
+        void* const blk = st_ram<WG_RAM, 0>();
+        void* const wide = st_ram<WG_RAM, 1>();
+        TAP_CHECK(blk != nullptr and wide != nullptr);
+        kos_cap_t ep = KOS_CAP_NONE;
+        kos_task_t t = KOS_TASK_NONE;
+        kos_task_t other = KOS_TASK_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&ep) and hold.task(&t) and hold.task(&other));
+        TAP_CHECK(kos_endpoint_create(&ep) == 0);
+        kos_window const mem = {reinterpret_cast<uintptr_t>(blk), static_cast<uint32_t>(g),
+                                KOS_WINDOW_MEMORY, 0};
+        kos_window dev = {};
+        int const found = device_find(&dev, &t);
+        if (found != 0)
         {
-            tap::fail("no device window admitted (last rc %d)", h.error());
+            tap::fail("no device window admitted (last rc %d)", found);
             return;
         }
-        dev = first[0];
-        bool const first_ok = wg_answered(first, 2);
+        WgSeen seen = {};
+        kos_window const first[] = {dev, mem};
+        TAP_CHECK(wg_run(first, 2, ep, &t, &seen) == 0 and wg_answered(first, 2, seen));
         kos_window const second[] = {mem, dev};
-        bool const second_ok = wg_spawn(wg_child, second, 2).valid() and wg_answered(second, 2);
+        TAP_CHECK(wg_run(second, 2, ep, &t, &seen) == 0 and wg_answered(second, 2, seen));
 #if KICKOS_HAVE_ASPACE && defined(__x86_64__)
         kos_window const com = {selftest::other_com(), 8u, KOS_WINDOW_PORTS, 0};
         kos_window const ports_first[] = {com, mem};
+        TAP_CHECK(wg_run(ports_first, 2, ep, &t, &seen) == 0 and wg_answered(ports_first, 2, seen));
         kos_window const mem_first[] = {mem, com};
+        TAP_CHECK(wg_run(mem_first, 2, ep, &t, &seen) == 0 and wg_answered(mem_first, 2, seen));
         kos_window const all[] = {dev, com, mem};
-        bool const ports_ok = wg_spawn(wg_child, ports_first, 2).valid()
-                              and wg_answered(ports_first, 2)
-                              and wg_spawn(wg_child, mem_first, 2).valid()
-                              and wg_answered(mem_first, 2)
-                              and wg_spawn(wg_child, all, 3).valid() and wg_answered(all, 3);
-#else
-        bool const ports_ok = true;
+        TAP_CHECK(wg_run(all, 3, ep, &t, &seen) == 0 and wg_answered(all, 3, seen));
 #endif
         kos_window const ro = {mem.base, mem.size, KOS_WINDOW_MEMORY, KOS_WINDOW_RO};
-        bool const read = wg_spawn(wg_reader, &ro, 1).valid();
-        WgSeen const reader = g_wg;
-        // Two holders alive at once in main's task, each answered its own place 0.
-        bool const siblings_ok = wg_siblings(mem);
-        TAP_CHECK(first_ok);
-        TAP_CHECK(second_ok);
-        TAP_CHECK(ports_ok);
-        TAP_CHECK(read and reader.read == WG_BYTE);
-#if not KICKOS_HAVE_ASPACE && KICKOS_MEMORY_ENFORCED
-        TAP_CHECK(reader.regrant == 0 and reader.retyped == KOS_WINDOW_RO);
+        TAP_CHECK(wg_run(&ro, 1, ep, &t, &seen) == 0 and wg_answered(&ro, 1, seen));
+        TAP_CHECK(seen.read == WG_BYTE);
+        // Two holders alive at once, each answered its own place 0.
+        kos_window const lists[2] = {
+            mem, {reinterpret_cast<uintptr_t>(wide), 2u * mem.size, KOS_WINDOW_MEMORY, 0}};
+        kos_task_t* const holder[2] = {&t, &other};
+        kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}};
+        WgSeen both[2] = {};
+        for (int i = 0; i < 2; i++)
+        {
+            TAP_CHECK(PeerRun("wgh").caps(caps, 1).windows(&lists[i], 1).start(holder[i]) == 0);
+            TAP_CHECK(report_await(ep, &both[i], sizeof(both[i])));
+        }
+        int const first_state = kos_task_state(t, nullptr);
+        TAP_CHECK(first_state >= 0 and not state_ended(first_state));
+        TAP_CHECK(wg_answered(&lists[0], 1, both[0]) and wg_answered(&lists[1], 1, both[1]));
+    }
+
+    // --- Windows are the task's, in each thread, until its last one is out --------------------
+    // A peer's worker, created with nothing passed, finds the device and the block at the places
+    // its entry does, writes the block through its own and ends. The task still holds the device:
+    // another task is refused it. The next task is given it at once when the death is told.
+    constexpr int WT_GOT_OK = 1 << 0;  // the worker's places are the entry's
+    constexpr int WT_BYTE_OK = 1 << 1; // the entry reads what the worker wrote
+    constexpr int WT_KEPT_OK = 1 << 2; // the places answer the same once the worker has ended
+    constexpr int WT_REG_OK = 1 << 3;  // the worker's store is in the device, where one may be made
+#if KICKOS_SELFTEST_PEER
+    kos_window g_wt_got[2] = {};
+    int32_t g_wt_rc[2] = {-99, -99};
+    void wt_worker(void*)
+    {
+        for (uint32_t i = 0; i < 2; i++)
+        {
+            g_wt_rc[i] = kos_window_get(i, &g_wt_got[i]);
+        }
+        if (g_wt_rc[0] != 0 or g_wt_rc[1] != 0)
+        {
+            return;
+        }
+#if KICKOS_ARCH_SIM
+        *reinterpret_cast<volatile uint32_t*>(g_wt_got[0].base + PVS_REG) = PVS_IN;
+#elif defined(KICKOS_SELFTEST_SPARE_DEV)
+        (void)*reinterpret_cast<volatile uint32_t*>(g_wt_got[0].base);
 #endif
-        TAP_CHECK(siblings_ok);
+        *reinterpret_cast<volatile unsigned char*>(g_wt_got[1].base) = WG_BYTE;
+    }
+    bool wt_same(kos_window const& a, kos_window const& b)
+    {
+        return a.base == b.base and a.size == b.size and a.kind == b.kind and a.flags == b.flags;
+    }
+    int wt_peer() // caps: E(SIGNAL)@0, its release N(WAIT)@1
+    {
+        kos_window mine[2] = {};
+        kos_window kept[2] = {};
+        if (kos_window_get(0, &mine[0]) != 0 or kos_window_get(1, &mine[1]) != 0)
+        {
+            return 1;
+        }
+        // An earlier arm may have left the worker's own values in both.
+        *reinterpret_cast<unsigned char volatile*>(mine[1].base) = static_cast<unsigned char>(~WG_BYTE);
+#if KICKOS_ARCH_SIM
+        *reinterpret_cast<uint32_t volatile*>(mine[0].base + PVS_REG) = PVS_IN ^ 1u;
+#endif
+        auto const w = kos::thread::create(wt_worker, nullptr, "wtW", 10);
+        if (not w.valid() or w.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) != 0)
+        {
+            return 2;
+        }
+        uint32_t seen = 0;
+        if (g_wt_rc[0] == 0 and g_wt_rc[1] == 0 and wt_same(mine[0], g_wt_got[0])
+            and wt_same(mine[1], g_wt_got[1]))
+        {
+            seen |= WT_GOT_OK;
+        }
+        if (*reinterpret_cast<volatile unsigned char*>(mine[1].base) == WG_BYTE)
+        {
+            seen |= WT_BYTE_OK;
+        }
+#if KICKOS_ARCH_SIM
+        if (*reinterpret_cast<volatile uint32_t*>(mine[0].base + PVS_REG) == PVS_IN)
+        {
+            seen |= WT_REG_OK;
+        }
+#else
+        seen |= WT_REG_OK;
+#endif
+        if (kos_window_get(0, &kept[0]) == 0 and kos_window_get(1, &kept[1]) == 0
+            and wt_same(mine[0], kept[0]) and wt_same(mine[1], kept[1]))
+        {
+            seen |= WT_KEPT_OK;
+        }
+        (void)kos_send(child_cap(0), &seen, sizeof(seen), KOS_NEVER);
+        peer_park(child_cap(1));
+        return 0;
+    }
+#endif
+    void t_window_task_wide()
+    {
+        TAP_ASK(.tasks = 2, .endpoints = 1, .notifies = 2, .caps = 1, .peer_workers = 1);
+        void* const blk = st_ram<WG_RAM, 0>();
+        TAP_CHECK(blk != nullptr);
+        kos_cap_t ep = KOS_CAP_NONE;
+        kos_cap_t release = KOS_CAP_NONE;
+        kos_cap_t note = KOS_CAP_NONE;
+        kos_task_t t = KOS_TASK_NONE;
+        kos_task_t next = KOS_TASK_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&ep) and hold.cap(&release) and hold.bound(&note) and hold.task(&t)
+                 and hold.task(&next));
+        kos_window dev = {};
+        int const found = device_find(&dev, &t);
+        if (found != 0)
+        {
+            tap::fail("no device window admitted (last rc %d)", found);
+            return;
+        }
+        TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_notify_create(&release) == 0
+                  and kos_notify_create(&note) == 0 and kos_notify_bind(note) == 0);
+        kos_window const list[] = {
+            dev, {reinterpret_cast<uintptr_t>(blk), static_cast<uint32_t>(arena_granule()),
+                  KOS_WINDOW_MEMORY, 0}};
+        kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}, {release, KOS_CAP_WAIT}};
+        TAP_CHECK(PeerRun("wt").bound(note).caps(caps, 2).windows(list, 2).start(&t) == 0);
+        uint32_t seen = 0;
+        TAP_CHECK(report_await(ep, &seen, sizeof(seen)));
+        tap::diag("a worker's places: 0x%x", static_cast<unsigned>(seen));
+        TAP_CHECK(seen == (WT_GOT_OK | WT_BYTE_OK | WT_KEPT_OK | WT_REG_OK));
+        TAP_CHECK(PeerRun("nop").bound(note).windows(&dev, 1).start(&next) == -KOS_EBUSY);
+        TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, t, note, nullptr) == 0);
+        TAP_CHECK(kos_notify(release) == 0);
+        uint32_t bits = 0;
+        int const told = kos_notify_wait(1u, after_us(STALL_TOLERANT_US), &bits);
+        int const taken = PeerRun("nop").windows(&dev, 1).try_start("peer1", &next);
+        TAP_CHECK(told == 0);
+        TAP_CHECK(taken == 0);
+        TAP_CHECK(peer_dead_status(t) == 0);
     }
 #endif
 
@@ -9925,19 +9833,25 @@ namespace
     // counted on the host (region_sync, alias_sync): no emulated board models a data cache.
     constexpr uint32_t UG_BLK = 64;
     constexpr uint32_t UG_STACK = 4096;
+    // [0] a peer's uncached window, [1] a peer's block, [2] where no unit seats regions the
+    // cacheable block, else a peer's stack. main's own are SCRATCH_RAM's block, non-cacheable for
+    // the length of the arm, and CSTK_RAM's, cacheable.
 #if KICKOS_MEMORY_ENFORCED
-    constexpr RamAsk UG_RAM = {UG_BLK, UG_BLK, UG_BLK, UG_BLK, UG_STACK};
+    constexpr RamAsk UG_RAM = {UG_BLK, UG_BLK, UG_STACK};
+#define UG_STACK_ASK CSTK_RAM
 #else
-    constexpr RamAsk UG_RAM = {UG_BLK, UG_BLK, UG_BLK, UG_BLK};
+    constexpr RamAsk UG_RAM = {UG_BLK, UG_BLK, UG_BLK};
+#define UG_STACK_ASK ST_NO_RAM
 #endif
+    static_assert(UG_BLK <= SCRATCH_BLK);
     constexpr size_t UG_LEN = 16;
     // [0] the first block's self-grant, non-cacheable where the board seats one, [1] the
     // second's, cacheable, [2] and [3] the receives into each, [4] the first block's retype to
     // cacheable: 0, the call's refusal, or -1 where a receive delivered other bytes.
     unsigned char* g_ug_blk[2] = {};
+    uint32_t g_ug_size[2] = {};
     bool g_ug_nocache = false;
     Atomic<int32_t, Order::RELAXED> g_ug_rc[5];
-    // A fresh region set of its own, which main's is not by this point of the run.
     void ug_receiver(void*) // caps: E(WAIT)@0
     {
         uint32_t flags[2] = {0, 0};
@@ -9947,7 +9861,7 @@ namespace
         }
         for (int i = 0; i < 2; i++)
         {
-            g_ug_rc[i] = st_self_grant(g_ug_blk[i], UG_BLK, flags[i]);
+            g_ug_rc[i] = st_self_grant(g_ug_blk[i], g_ug_size[i], flags[i]);
         }
         for (int i = 0; i < 2; i++)
         {
@@ -9974,45 +9888,37 @@ namespace
             }
             g_ug_rc[2 + i] = rc;
         }
-        g_ug_rc[4] = st_self_grant(g_ug_blk[0], UG_BLK, 0);
+        g_ug_rc[4] = st_self_grant(g_ug_blk[0], g_ug_size[0], 0);
     }
-    void ug_noop(void*) {}
 #if KICKOS_MEMORY_ENFORCED
-    // A child's cacheable stack over a block a thread holds non-cacheable is refused; once that
-    // holder is gone the block is a stack again.
-    void* g_ug_stk = nullptr;
-    int32_t g_ug_stk_rc = 99;
-    void ug_stack_worker(void*)
+    void ug_noop(void*) {}
+    kos_sem_t g_ug_go = KOS_SEM_INIT(0);
+    void ug_parked(void*)
     {
-        g_ug_stk_rc = -KOS_EINVAL;
-        if (st_self_grant(g_ug_stk, UG_STACK, KOS_MEM_NOCACHE) == 0)
-        {
-            auto const child = kos::thread::create(ug_noop, nullptr, "ugs", 10,
-                                                   {.stack = g_ug_stk, .stack_size = UG_STACK});
-            g_ug_stk_rc = child.error();
-            if (child.valid())
-            {
-                (void)child.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
-            }
-        }
+        (void)kos_sem_wait(&g_ug_go, KOS_NEVER);
     }
 #endif
     void t_uncached_grant_sync()
     {
-        TAP_ASK(.workers = 2, .tasks = 1, .endpoints = 1);
+        TAP_ASK(.workers = 1, .tasks = 1, .endpoints = 1);
         kos_cap_t ep = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;
-        kos::thread::Handle holder;
         kos::thread::Handle receiver;
-        kos::thread::Handle worker;
         kos::thread::Handle child;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.task(&t) and hold.thread(&holder)
-                 and hold.thread(&receiver) and hold.thread(&worker) and hold.thread(&child));
-        g_ug_blk[0] = static_cast<unsigned char*>(st_ram<UG_RAM, 0>());
-        g_ug_blk[1] = static_cast<unsigned char*>(st_ram<UG_RAM, 1>());
-        void* const win = st_ram<UG_RAM, 2>();
-        void* const hand = st_ram<UG_RAM, 3>();
+        TAP_HOLD(hold.cap(&ep) and hold.task(&t) and hold.thread(&receiver)
+                 and hold.thread(&child));
+        g_ug_blk[0] = static_cast<unsigned char*>(st_ram<SCRATCH_RAM, 0>());
+        g_ug_size[0] = SCRATCH_BLK;
+#if KICKOS_MEMORY_ENFORCED
+        g_ug_blk[1] = static_cast<unsigned char*>(st_ram<CSTK_RAM, 0>());
+        g_ug_size[1] = CSTK_RESERVE;
+#else
+        g_ug_blk[1] = static_cast<unsigned char*>(st_ram<UG_RAM, 2>());
+        g_ug_size[1] = UG_BLK;
+#endif
+        void* const win = st_ram<UG_RAM, 0>();
+        void* const hand = st_ram<UG_RAM, 1>();
         TAP_CHECK(g_ug_blk[0] != nullptr and g_ug_blk[1] != nullptr and win != nullptr
                   and hand != nullptr);
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
@@ -10021,11 +9927,8 @@ namespace
         {
             kos_window const w = {reinterpret_cast<uintptr_t>(win), UG_BLK, KOS_WINDOW_MEMORY,
                                   KOS_WINDOW_UNCACHED};
-            holder = kos::thread::create(ug_noop, nullptr, "ugw", 10,
-                                         {.windows = &w, .window_count = 1});
-            int const held = holder.error();
-            bool const gone = hold.joined();
-            holder = kos::thread::Handle();
+            int const held = PeerRun("hold").windows(&w, 1).start(&t);
+            bool const gone = held == 0 and task_end(&t) == 0;
             int const trc = PeerRun("hold").block(hand, UG_BLK, KOS_MEM_NOCACHE).start(&t);
             tap::diag("uncached window: %ld, task block: %ld", static_cast<long>(held),
                       static_cast<long>(trc));
@@ -10070,38 +9973,90 @@ namespace
         {
             return;
         }
-        g_ug_stk = st_ram<UG_RAM, 4>();
-        worker = kos::thread::create(ug_stack_worker, nullptr, "ugk", TAP_PRIO_PARKS);
-        TAP_CHECK(worker.valid());
-        TAP_CHECK(hold.joined());
-        worker = kos::thread::Handle();
+        // main's block as a stack: refused while main's task holds it non-cacheable, and held to
+        // its type while a thread stands on it.
+        void* const blk = g_ug_blk[1];
+        void* const stk = cstk_stack(blk);
+        TAP_CHECK(kos_sem_init(&g_ug_go, 0) == 0);
+        TAP_CHECK(st_self_grant(blk, CSTK_RESERVE, KOS_MEM_NOCACHE) == 0);
         child = kos::thread::create(ug_noop, nullptr, "ugs", 10,
-                                    {.stack = g_ug_stk, .stack_size = UG_STACK});
-        int32_t const again = child.error();
-        bool const rejoined = child.valid() and hold.joined();
-        child = kos::thread::Handle();
-        tap::diag("a stack over a block held non-cacheable: %ld, once its holder is gone: %ld",
-                  static_cast<long>(g_ug_stk_rc), static_cast<long>(again));
-        TAP_CHECK(g_ug_stk_rc == -KOS_EBUSY);
-        TAP_CHECK(again == 0 and rejoined);
-        // The same block again, for a stack inside the spawn's own uncached window and then an
-        // entry's over its task's non-cacheable block.
-        kos_window const uw = {reinterpret_cast<uintptr_t>(g_ug_stk), UG_STACK, KOS_WINDOW_MEMORY,
+                                    {.stack = stk, .stack_size = CSTK_STK});
+        int const uncached = child.error();
+        tap::diag("a stack over a block held non-cacheable: %d", uncached);
+        TAP_CHECK(st_self_grant(blk, CSTK_RESERVE, 0) == 0);
+        TAP_CHECK(uncached == -KOS_EBUSY);
+        child = kos::thread::create(ug_parked, nullptr, "ugs", 10,
+                                    {.stack = stk, .stack_size = CSTK_STK});
+        TAP_CHECK(child.valid());
+        int const retype = st_self_grant(blk, CSTK_RESERVE, KOS_MEM_NOCACHE);
+        kos_sem_post(&g_ug_go);
+        TAP_CHECK(thread_end(&child) == 0);
+        tap::diag("that type under a live stack: %d", retype);
+        TAP_CHECK(retype == -KOS_EBUSY);
+        // An entry's stack inside its task's own uncached window, then over its task's
+        // non-cacheable block.
+        void* const lent = st_ram<UG_RAM, 2>();
+        kos_window const uw = {reinterpret_cast<uintptr_t>(lent), UG_STACK, KOS_WINDOW_MEMORY,
                                KOS_WINDOW_UNCACHED};
-        child = kos::thread::create(ug_noop, nullptr, "ugv", 10,
-                                    {.stack = g_ug_stk, .stack_size = UG_STACK, .windows = &uw,
-                                     .window_count = 1});
-        int32_t const over_window = child.error();
+        int32_t const over_window =
+            PeerRun("nop").windows(&uw, 1).stack(lent, UG_STACK).start(&t);
         tap::diag("inside its own uncached window: %ld", static_cast<long>(over_window));
         TAP_CHECK(over_window == -KOS_EBUSY);
         int32_t const over_data = PeerRun("nop")
-                                      .block(g_ug_stk, UG_STACK, KOS_MEM_NOCACHE)
-                                      .stack(g_ug_stk, UG_STACK)
+                                      .block(lent, UG_STACK, KOS_MEM_NOCACHE)
+                                      .stack(lent, UG_STACK)
                                       .start(&t);
         tap::diag("over its task's non-cacheable block: %ld", static_cast<long>(over_data));
         TAP_CHECK(over_data == -KOS_EBUSY);
 #endif
     }
+
+#if KICKOS_MEMORY_ENFORCED
+    // --- A block granted by a thread whose stack lies in it ------------------------------------
+    // No other arm grants main's task this block, so the thread's stack holds a region of its own
+    // until its grant, which covers it. The thread then goes on, on that stack, and writes the end
+    // of the block.
+    static_assert(CSTK_STK < UG_STACK);
+    constexpr uint32_t OSG_END = UG_STACK - 64u;
+    static_assert(sizeof(kos_window) <= UG_STACK - OSG_END);
+    constexpr unsigned char OSG_BYTE = 0xA7;
+    struct OwnStackGrant
+    {
+        unsigned char* block;
+        int before; // a kernel write to the end of the block, ahead of the grant
+        int granted;
+        int sum;
+    };
+    OwnStackGrant g_osg = {};
+    void osg_worker(void*)
+    {
+        g_osg.before = kos_window_get(0, reinterpret_cast<kos_window*>(g_osg.block + OSG_END));
+        g_osg.granted = kos_mem_self_grant(g_osg.block, UG_STACK, 0);
+        g_osg.sum = deep_sum();
+        if (g_osg.granted == 0)
+        {
+            *static_cast<unsigned char volatile*>(g_osg.block + OSG_END) = OSG_BYTE;
+        }
+    }
+    void t_self_grant_own_stack()
+    {
+        TAP_ASK(.workers = 1);
+        g_osg = {static_cast<unsigned char*>(st_ram<UG_RAM, 2>()), 1, 1, 0};
+        TAP_CHECK(g_osg.block != nullptr);
+        kos::thread::Handle w;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&w));
+        w = kos::thread::create(osg_worker, nullptr, "osgW", 10,
+                                {.stack = g_osg.block, .stack_size = CSTK_STK});
+        TAP_CHECK(w.valid());
+        TAP_CHECK(hold.joined());
+        tap::diag("the block's end before the grant %d, the grant %d", g_osg.before, g_osg.granted);
+        TAP_CHECK(g_osg.before == -KOS_EFAULT);
+        TAP_CHECK(g_osg.granted == 0);
+        TAP_CHECK(g_osg.sum == DEEP_SUM);
+        TAP_CHECK(*static_cast<unsigned char volatile*>(g_osg.block + OSG_END) == OSG_BYTE);
+    }
+#endif
 #endif
 
     // The entry parks on a semaphore nothing posts, a sibling spins in its own code. The arm
@@ -10879,60 +10834,37 @@ namespace
     // base+limit backend, 4 on a pow2 one. A self-grant of 4 granules from its base is owned
     // only in the second case. A self-grant of one granule over a 1-byte block is owned and one
     // byte more is not, whatever the neighbours, which is what checks the granule the selftest
-    // assumes against the allocator. Without enforcement the grant answers "already reachable"
-    // for any address. Not registered under translation, whose reservations come out of a
-    // first-fit bitmap.
+    // assumes against the allocator. The blocks are mem_self_grant_nonpow2's and
+    // mem_self_grant's, so the grants here take no region those arms do not. Without enforcement
+    // the grant answers "already reachable" for any address. Not registered under translation,
+    // whose reservations come out of a first-fit bitmap.
 #if not KICKOS_HAVE_ASPACE
-    constexpr RamAsk RM_RAM = {ST_GRANULES(3), 1};
 #if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU
+#define RM_ASK SG_RAM
     Atomic<int32_t, Order::RELAXED> g_rm_rc{-1};
-    Atomic<int, Order::RELAXED> g_rm_ran{0};
     Atomic<int32_t, Order::RELAXED> g_rm_exact_rc{-1};
     Atomic<int32_t, Order::RELAXED> g_rm_over_rc{0};
-    Atomic<int, Order::RELAXED> g_rm_granule_ran{0};
+    Atomic<int, Order::RELAXED> g_rm_ran{0};
     void rm_worker(void*)
     {
-        void* const blk = st_ram<RM_RAM, 0>();
-        if (blk != nullptr)
-        {
-            g_rm_rc = st_self_grant(blk, 4u * arena_granule(), 0);
-            g_rm_ran = 1;
-        }
+        void* const blk = sgnp_pick();
+        void* const one = st_ram<SG_RAM, 0>();
+        g_rm_over_rc = st_self_grant(one, arena_granule() + 1u, 0);
+        g_rm_exact_rc = st_self_grant(one, arena_granule(), 0);
+        g_rm_rc = st_self_grant(blk, 4u * arena_granule(), 0);
+        g_rm_ran = 1;
     }
-    // Its own thread: the granted granule takes a region slot the 4-granule probe may need.
-    void rm_granule_worker(void*)
-    {
-        void* const one = st_ram<RM_RAM, 1>();
-        if (one != nullptr)
-        {
-            g_rm_over_rc = st_self_grant(one, arena_granule() + 1u, 0);
-            g_rm_exact_rc = st_self_grant(one, arena_granule(), 0);
-            g_rm_granule_ran = 1;
-        }
-    }
+#else
+#define RM_ASK ST_NO_RAM
 #endif
     void t_region_mode()
     {
 #if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU
         size_t const g = arena_granule();
-        void* const blk = st_ram<RM_RAM, 0>();
-        void* const one = st_ram<RM_RAM, 1>();
-        TAP_CHECK(blk != nullptr and one != nullptr);
+        void* const one = st_ram<SG_RAM, 0>();
+        TAP_CHECK(sgnp_pick() != nullptr and one != nullptr);
         // Unprivileged with AUTH_MEMORY: a privileged caller is answered "already reachable".
         TAP_ASK(.workers = 1);
-        {
-            kos::thread::Handle w;
-            ArmHold hold;
-            TAP_HOLD(hold.thread(&w));
-            w = kos::thread::create(rm_granule_worker, nullptr, "rmG", 10);
-            TAP_CHECK(w.valid());
-            TAP_CHECK(hold.joined());
-        }
-        TAP_CHECK(g_rm_granule_ran == 1);
-        int32_t const exact = g_rm_exact_rc;
-        int32_t const over = g_rm_over_rc;
-        TAP_CHECK(exact == 0);
-        TAP_CHECK(over == -KOS_EPERM or over == -KOS_EINVAL);
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
@@ -10940,6 +10872,10 @@ namespace
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_rm_ran == 1);
+        int32_t const exact = g_rm_exact_rc;
+        int32_t const over = g_rm_over_rc;
+        TAP_CHECK(exact == 0);
+        TAP_CHECK(over == -KOS_EPERM or over == -KOS_EINVAL);
         int32_t const rc = g_rm_rc;
         bool pow2 = false;
         if (rc == 0)
@@ -11252,6 +11188,80 @@ namespace
         {
             return apw_master_peer();
         }
+#endif
+#if KICKOS_HAVE_MPU and not KICKOS_ARCH_SIM
+        if (argc == 2 and peer_is(role, "obuf"))
+        {
+            return outbuf_holder();
+        }
+#endif
+        if (argc == 2 and peer_is(role, "pe"))
+        {
+            return periph_enable_peer();
+        }
+        if (argc == 2 and peer_is(role, "prwh"))
+        {
+            return periph_reg_write_held();
+        }
+#if KICKOS_ARCH_SIM
+        if (argc == 2 and peer_is(role, "pvs"))
+        {
+            return pvs_holder();
+        }
+        if (argc == 2 and peer_is(role, "pvsat"))
+        {
+            return pvs_at();
+        }
+        if (argc == 2 and peer_is(role, "wlh"))
+        {
+            return wl_holder();
+        }
+        if (argc == 2 and peer_is(role, "wls"))
+        {
+            return wl_server();
+        }
+#endif
+#if KICKOS_HAVE_MPU || defined(KICKOS_SELFTEST_SPARE_DEV)
+        if (argc == 3 and peer_is(role, "wg"))
+        {
+            return wg_peer(a0);
+        }
+        if (argc == 2 and peer_is(role, "wgh"))
+        {
+            (void)wg_peer("1");
+            while (true)
+            {
+                kos_sleep_for(kos_s(1));
+            }
+        }
+        if (argc == 2 and peer_is(role, "wt"))
+        {
+            return wt_peer();
+        }
+#endif
+#if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
+        if (argc == 2 and peer_is(role, "rsr"))
+        {
+            return rs_receiver();
+        }
+        if (argc == 2 and peer_is(role, "rss"))
+        {
+            return rs_sender();
+        }
+#if ARCH_USER_STORE_CHECKED
+        if (argc == 2 and (peer_is(role, "rsi") or peer_is(role, "rsio")))
+        {
+            return rs_info_receiver(peer_is(role, "rsio"));
+        }
+        if (argc == 2 and (peer_is(role, "rsl") or peer_is(role, "rslr")))
+        {
+            return rs_caller_peer(peer_is(role, "rslr"));
+        }
+        if (argc == 2 and (peer_is(role, "rsv") or peer_is(role, "rsh")))
+        {
+            return rs_server(peer_is(role, "rsh"));
+        }
+#endif
 #endif
         if (argc == 2 and peer_is(role, "pdslow"))
         {
@@ -11635,32 +11645,23 @@ namespace
     }
 
 #if KICKOS_ARCH_SIM
-    // Where the block's first window is, for tasks that hold none of it.
-    uintptr_t volatile g_pvs_at = 0;
-    void pvs_at(void*)
-    {
-        kos_window held = {};
-        if (kos_window_get(0, &held) == 0)
-        {
-            g_pvs_at = held.base;
-        }
-    }
-
     // The fake register block answers only a holder of its window: a task holding none faults on
     // a store to its first window and to the console's.
     void t_pvreg_unheld()
     {
-        TAP_ASK(.workers = 1, .tasks = 1);
-        kos::thread::Handle w;
+        TAP_ASK(.tasks = 1, .endpoints = 1);
+        kos_cap_t ep = KOS_CAP_NONE;
+        kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&w));
-        g_pvs_at = 0;
-        w = kos::thread::create(pvs_at, nullptr, "pvsA", 10,
-                                {.windows = DeviceWindow(PVS_BASE, PVS_WIN).list(),
-                                 .window_count = 1});
-        TAP_CHECK(w.valid());
-        TAP_CHECK(hold.joined());
-        uintptr_t const base = g_pvs_at;
+        TAP_HOLD(hold.cap(&ep) and hold.task(&t));
+        TAP_CHECK(kos_endpoint_create(&ep) == 0);
+        kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}};
+        TAP_CHECK(PeerRun("pvsat").caps(caps, 1).windows(DeviceWindow(PVS_BASE, PVS_WIN).list(), 1)
+                      .start(&t)
+                  == 0);
+        uintptr_t base = 0;
+        TAP_CHECK(report_await(ep, &base, sizeof(base)));
+        TAP_CHECK(task_end(&t) == 0);
         TAP_CHECK(base != 0);
         if (base == 0)
         {
@@ -11901,7 +11902,7 @@ int main(int, char**)
     TAP_ADD("cond_timed_wait", t_cond_timed_wait);
     TAP_ADD_PINNED("cond_killed_waiter", t_cond_killed_waiter);
 #if KICKOS_MEMORY_ENFORCED
-    TAP_ADD_PINNED("mutex_forged_foreign", t_mutex_forged_foreign, WFO_RAM);
+    TAP_ADD_PINNED("mutex_forged_foreign", t_mutex_forged_foreign, SCRATCH_RAM);
 #endif
     TAP_ADD("prio_self_raise_lower", t_prio_self_raise_lower);
     TAP_ADD("prio_self_boosted", t_prio_self_boosted);
@@ -12013,7 +12014,7 @@ int main(int, char**)
     TAP_ADD("task_slay_gate", t_task_slay_gate);
     TAP_ADD_PINNED("arm_hold", t_arm_hold);
     TAP_ADD_IRQ("irq_thread_ctx", t_irq);
-    TAP_ADD_IRQ("irq_as_event", t_irqdrv, IRQDRV_RAM);
+    TAP_ADD_IRQ("irq_as_event", t_irqdrv, SCRATCH_RAM);
     TAP_ADD_IRQ("irq_mask_coalesce", t_irq_mask);
     TAP_ADD_IRQ("irq_discard", t_irq_discard);
     TAP_ADD_IRQ("irq_raise_masked", t_irq_raise_masked);
@@ -12039,7 +12040,9 @@ int main(int, char**)
 #if KICKOS_HAVE_ASPACE
     TAP_ADD("caller_stack_arena", t_caller_stack_arena);
 #endif
-    TAP_ADD("cross_task_block", t_cross_task_block, XG_RAM);
+    // Before any arm that grants CSTK_RAM's block.
+    TAP_ADD("domain_share", t_domain_share, CSTK_RAM);
+    TAP_ADD("cross_task_block", t_cross_task_block, CSTK_RAM);
     TAP_ADD("mmio_grant", t_mmio_grant);
 #if KICKOS_FAULT_ISOLATION
     TAP_ADD("task_exit_driver_trap", t_task_exit_driver_trap);
@@ -12055,6 +12058,7 @@ int main(int, char**)
 #endif
 #if KICKOS_HAVE_MPU || defined(KICKOS_SELFTEST_SPARE_DEV)
     TAP_ADD("window_get", t_window_get, WG_RAM);
+    TAP_ADD("window_task_wide", t_window_task_wide, WG_RAM);
 #endif
 #if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
     TAP_ADD_PINNED("window_ro_store", t_window_ro_store, RS_RAM);
@@ -12068,9 +12072,8 @@ int main(int, char**)
 #endif
     TAP_ADD("mem_self_grant_nonpow2", t_selfgrant_nonpow2, SGNP_RAM);
 #if not KICKOS_HAVE_ASPACE
-    TAP_ADD("region_mode", t_region_mode, RM_RAM);
+    TAP_ADD("region_mode", t_region_mode, SGNP_RAM, RM_ASK);
 #endif
-    TAP_ADD("domain_share", t_domain_share, DOM_RAM);
     TAP_ADD("caller_stack", t_caller_stack, CSTK_RAM);
     TAP_ADD("caller_stack_free", t_caller_stack_free, CSTK_RAM);
     TAP_ADD("reent_stack", t_reent_stack, CSTK_RAM);
@@ -12081,8 +12084,8 @@ int main(int, char**)
     TAP_ADD("svc_in_it_block", t_svc_in_it_block);
 #endif
 #if defined(__arm__) and not KICKOS_HAVE_ASPACE and KICKOS_FAULT_ISOLATION
-    TAP_ADD("parked_frame_exc_return", t_parked_frame_exc_return, PF_RAM);
-    TAP_ADD("parked_frame_ipsr", t_parked_frame_ipsr, PF_RAM);
+    TAP_ADD("parked_frame_exc_return", t_parked_frame_exc_return, CSTK_RAM);
+    TAP_ADD("parked_frame_ipsr", t_parked_frame_ipsr, CSTK_RAM);
 #endif
 #if KICKOS_HAVE_MPU
     TAP_ADD("stackbase_arena", t_stackbase_arena);
@@ -12136,11 +12139,13 @@ int main(int, char**)
     TAP_ADD_PINNED("mutex_frame_two_addresses", t_mutex_frame_two_addresses);
     TAP_ADD_PINNED("mutex_window_forged", t_mutex_window_forged, WTW_RAM);
     TAP_ADD_PINNED("mutex_unmap_ends_wait", t_mutex_unmap_ends_wait);
-    TAP_ADD_PINNED("mutex_retype_ends_wait", t_mutex_retype_ends_wait, WRT_RAM);
     TAP_ADD_PINNED("task_start_once", t_task_start_once, TS_RAM);
 #if KICKOS_FAULT_ISOLATION
     TAP_ADD_PINNED("task_start_dead_starter", t_task_start_dead_starter, DS_RAM);
 #endif
+#endif
+#if KICKOS_MEMORY_ENFORCED
+    TAP_ADD_PINNED("mutex_retype_ends_wait", t_mutex_retype_ends_wait, WRT_ASK);
 #endif
     TAP_ADD_IRQ("irq_kernel_line_reserved", t_irq_kernel_line_reserved);
 #if defined(__XTENSA__)
@@ -12197,7 +12202,7 @@ int main(int, char**)
     TAP_ADD("amp_port_seating", t_amp_port_seating);
     TAP_ADD("amp_port_unnamed", t_amp_port_unnamed);
 #if KICKOS_AMP_OWN_IMAGE && KICKOS_MEMORY_ENFORCED && KICKOS_AMP_USER_SHARE_SIZE != 0
-    TAP_ADD("amp_share_window", t_amp_share_window, ASW_RAM);
+    TAP_ADD("amp_share_window", t_amp_share_window, SCRATCH_RAM);
 #endif
 #if KICKOS_AMP_OWN_IMAGE and KICKOS_HAVE_ASPACE and KICKOS_AMP_USER_SHARE_SIZE != 0
     TAP_ADD_PINNED("amp_share_mutex", t_amp_share_mutex);
@@ -12221,7 +12226,7 @@ int main(int, char**)
     TAP_ADD("amp_far_share", t_amp_far_share);
     TAP_ADD("amp_far_server_gone", t_amp_far_server_gone);
 #endif
-    TAP_ADD("amp_crossing_task_local", t_amp_crossing_task_local, AG_RAM);
+    TAP_ADD("amp_crossing_task_local", t_amp_crossing_task_local, SCRATCH_RAM);
 #if KICKOS_AMP_OWN_IMAGE
     // The last to need the peer, whose node it ends.
     TAP_ADD("amp_node_gone", t_amp_node_gone);
@@ -12229,7 +12234,6 @@ int main(int, char**)
 #endif
     TAP_ADD("ipc_one_buffer_both_ends", t_ipc_one_buffer_both_ends);
     TAP_ADD("confused_deputy", t_confused_deputy, CD_RAM);
-    TAP_ADD("mem_self_grant", t_selfgrant, SG_ASK);
 #undef TAP_ADD
 // Region 9.
 #if KICKOS_SELFTEST_REGION(9)
@@ -12238,7 +12242,11 @@ int main(int, char**)
 #define TAP_ADD(name, ...) TAP_ADD_ELIDED(name, __VA_ARGS__)
 #endif
 #if not KICKOS_HAVE_ASPACE
-    TAP_ADD_PINNED("uncached_grant_sync", t_uncached_grant_sync, UG_RAM);
+    TAP_ADD_PINNED("uncached_grant_sync", t_uncached_grant_sync, UG_RAM, SCRATCH_RAM, UG_STACK_ASK);
+#if KICKOS_MEMORY_ENFORCED
+    // After uncached_grant_sync, whose peers take the block uncached.
+    TAP_ADD("self_grant_own_stack", t_self_grant_own_stack, UG_RAM);
+#endif
 #endif
     TAP_ADD("program_api", t_program_api);
     TAP_ADD("task_authority", t_task_authority);
@@ -12251,6 +12259,8 @@ int main(int, char**)
     TAP_ADD("image_restart_churn", t_image_restart_churn);
     TAP_ADD("ram_comes_back", t_ram_comes_back);
     TAP_ADD("image_nonblock", t_image_nonblock);
+    // Last: it leaves main's task no region.
+    TAP_ADD("mem_self_grant", t_selfgrant, SG_ASK);
 #undef TAP_ADD
 // A region this file cuts but the build does not know about is elided from EVERY image and
 // runs nowhere, which no plan check can see.

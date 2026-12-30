@@ -67,8 +67,8 @@ extern "C"
     struct kos_spi_bus
     {
         struct kos_spi_calls const* calls;
-        uintptr_t regs;  // where the opening thread reaches the register window, for an own bus
-        uint16_t window; // that window's place in the opening thread's spawn list, for an own bus
+        uintptr_t regs;  // where the task reaches the register window, for an own bus
+        uint16_t window; // that window's place in the task's window list, for an own bus
         kos_cap_t ep;    // the endpoint of the service, for a served bus
         kos_cap_t hold;  // the one it takes a transaction's transfers on, KOS_CAP_NONE for none
         void const* board; // IMPLEMENTATION-PRIVATE: the engine's board device row, or null
@@ -126,8 +126,8 @@ extern "C"
     int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name,
                              struct kos_spi_bus_config const* cfg);
 
-    // kos_spi_bus_open for a thread handed its window by its spawn. `window` is the place of the controller's
-    // device window in the calling thread's spawn list, as kos_window_get takes it: -KOS_EBADF for a place that
+    // kos_spi_bus_open for a window named by its place. `window` is the place of the controller's
+    // device window in the task's window list, as kos_window_get takes it: -KOS_EBADF for a place that
     // holds none, or one shorter than the engine's register block. `device` is that window's /raw path, which
     // finds the board device for an engine that reads one, which muxes the pins it wires and answers
     // -KOS_ENOENT for a path no board device is over; null for a device no board entry wires. A refusal but one

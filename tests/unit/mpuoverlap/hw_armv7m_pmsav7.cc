@@ -10,6 +10,9 @@
 #define arch_mpu_apply hw_pmsav7_apply_unused
 #define arch_mpu_apply_now hw_pmsav7_apply_now_unused
 #define arch_mpu_encoded hw_pmsav7_encoded
+#define arch_mpu_slot hw_pmsav7_slot
+#define arch_mpu_slot_seated hw_pmsav7_slot_seated
+#define arch_mpu_encode_stack hw_pmsav7_encode_stack
 #define arch_mpu_encoded_seated hw_pmsav7_seated
 #define arch_mpu_region_encodable hw_pmsav7_encodable
 #define arch_mpu_min_region hw_pmsav7_min_region
@@ -31,39 +34,62 @@ extern "C" bool hw_pmsav7_encodable(uintptr_t base, size_t size)
     return kickos::arm::region_encodable(base, size, g_min_region, true);
 }
 
-HwAccess hw_armv6m_pmsav7(arch_mpu_region const* regions, size_t n, uintptr_t addr,
-                          uint32_t* seated)
+bool hw_armv7m_pmsav7_stack_seated(uintptr_t base, size_t size)
+{
+    // Not zeroed: the encoder owes every word.
+    hw_pmsav7_slot own = {~0u, ~0u};
+    hw_pmsav7_encode_stack(base, size, &own);
+    return hw_pmsav7_slot_seated(&own) or (own.rasr & 1u) != 0;
+}
+
+bool hw_armv6m_pmsav7_stack_seated(uintptr_t base, size_t size)
 {
     g_min_region = 256u;
-    HwAccess const got = hw_armv7m_pmsav7(regions, n, addr, seated);
+    bool const seated = hw_armv7m_pmsav7_stack_seated(base, size);
+    g_min_region = 32u;
+    return seated;
+}
+
+HwAccess hw_armv6m_pmsav7(arch_mpu_region const* regions, size_t n, uintptr_t addr,
+                          uint32_t* seated, arch_mpu_region const* stack)
+{
+    g_min_region = 256u;
+    HwAccess const got = hw_armv7m_pmsav7(regions, n, addr, seated, stack);
     g_min_region = 32u;
     return got;
 }
 
 HwAccess hw_armv7m_pmsav7(arch_mpu_region const* regions, size_t n, uintptr_t addr,
-                          uint32_t* seated)
+                          uint32_t* seated, arch_mpu_region const* stack)
 {
     hw_pmsav7_encoded img = {};
     *seated = hw_pmsav7_encode(regions, n, &img);
+    hw_pmsav7_slot own = {};
+    if (stack != nullptr)
+    {
+        hw_pmsav7_encode_stack(stack->base, stack->size, &own);
+    }
+    hw_pmsav7_slot slots[ARCH_MPU_ENCODED_SLOTS];
+    hw_slots(img, own, slots);
     int ap = -1;
     // A region below the part's floor, or a subregion disabled in one, is UNPREDICTABLE there.
     for (unsigned i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
     {
-        uint64_t const size = uint64_t(1) << (((img.rasr[i] >> 1) & 0x1Fu) + 1u);
-        if ((img.rasr[i] & 1u) != 0 and (size < g_min_region or (size < 256u and (img.rasr[i] & 0xFF00u) != 0)))
+        uint64_t const size = uint64_t(1) << (((slots[i].rasr >> 1) & 0x1Fu) + 1u);
+        if ((slots[i].rasr & 1u) != 0 and (size < g_min_region or (size < 256u and (slots[i].rasr & 0xFF00u) != 0)))
         {
             *seated = 0;
         }
     }
     for (unsigned i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
     {
-        uint32_t const rasr = img.rasr[i];
+        uint32_t const rasr = slots[i].rasr;
         if ((rasr & 1u) == 0)
         {
             continue;
         }
         uint64_t const size = uint64_t(1) << (((rasr >> 1) & 0x1Fu) + 1u);
-        uint64_t const base = img.rbar[i] & ~uint64_t(0x1F) & ~(size - 1u);
+        uint64_t const base = slots[i].rbar & ~uint64_t(0x1F) & ~(size - 1u);
         if (addr < base or addr - base >= size)
         {
             continue;

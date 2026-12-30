@@ -511,7 +511,7 @@ there. A brand-new thread has never been switched out, so there is nothing to re
 trick is to write, by hand, exactly the frame the switch would have saved. The first switch
 then "restores" a thread that never ran, and the core lands at its entry point.
 
-`thread_create` fills the thread control block (name, priority, task, MPU region set) and
+`thread_create` fills the thread control block (name, priority, task, stack descriptor) and
 calls the arch function `arch_context_init` for the frame:
 
 ```c++
@@ -599,37 +599,41 @@ thread slot 0. `kernel_sp` is the top of root's own kernel stack, where its sysc
 [Reference: `switch-preserves-thread-state`](../reference/invariants.md#context-switch--fp-saverestore),
 [Reference: `root-unprivileged-idle-alone-privileged`](../reference/invariants.md#syscall-privilege--the-userkernel-boundary)
 
-### Stop 9: root's memory regions are composed once, at creation
+### Stop 9: root's memory regions are composed once, with its task
 
-**Where:** `kernel/thread/thread.cc`, `thread_regions_boot`, `thread_regions_assemble`;
-`kernel/include/kickos/mpuset.h`, `MpuSet`
+**Where:** `kernel/domain/domain.cc`, `domain_regions_seat`; `kernel/thread/thread.cc`,
+`thread_stack_seat`; `kernel/include/kickos/mpuset.h`, `MpuSet`
 
-Each thread carries its own MPU region set (an `MpuSet`), composed when the thread is created.
-The switch only copies it into the hardware (Stop 13). For root on this board the set has
-three regions:
+What a thread may touch comes from two places. Its **task** holds an MPU region set (`Task::set`,
+an `MpuSet`), which every thread of the task shares. `domain_regions_seat` fills it when the task
+is made. The **thread** holds one region more, its own stack (`Thread::stack_slot`), which
+`thread_create` seats. The switch only copies both into the hardware (Stop 13). For root on this
+board that makes three regions:
 
 1. the whole flash, read and execute: root fetches its code and reads constants;
 2. its image's data window, read and write: the init's (image 0) data, bss and heap;
 3. root's own stack block, read and write, its C library state included.
 
-Nothing else. In particular the kernel's `.data` and `.bss` (at `0x20000000`) and every other
-thread's stack are outside all three. `MpuSet` also keeps the regions already encoded in the
-MPU's register format (`image_`), so the switch writes words and computes nothing.
+The first two are the task's, the third is root's. Nothing else. In particular the kernel's
+`.data` and `.bss` (at `0x20000000`) and every other thread's stack are outside all three.
+`MpuSet` also keeps the regions already encoded in the MPU's register format (`image_`), and
+`stack_slot` is encoded too, so the switch writes words and computes nothing.
 
 **Try it:** at `kickos::sched::start`, as in Stop 8:
 
 ```
-(gdb) p/x $t->mpu
+(gdb) p/x $t->task->set
 $1 = {... regions_ = {{base = 0x0, size = 0x400000, attr = 0x5},
-      {base = 0x20018000, size = 0x400, attr = 0x3},
-      {base = 0x2001a000, size = 0x2000, attr = 0x3}, ...}, count_ = 0x3, ...
-      image_ = {rbar = {0x0, 0x20018000, 0x2001a000, 0x0, ...},
-                rasr = {0x603002b, 0x13030013, 0x13030019, 0x0, ...}}}
+      {base = 0x20018000, size = 0x400, attr = 0x3}, ...}, count_ = 0x2, ...
+      image_ = {slot = {{rbar = 0x0, rasr = 0x603002b}, {rbar = 0x20018000, rasr = 0x13030013},
+                        {rbar = 0x0, rasr = 0x0}, ...}}}
+(gdb) p/x $t->stack_slot
+$2 = {rbar = 0x2001a000, rasr = 0x13030019}
 ```
 
 `attr = 0x5` is read and execute, `0x3` read and write. In the encoded `rasr` words you can
 see the size field (bits 5:1: `0x15` for 4 MiB, `0x9` for 1 KiB, `0xc` for 8 KiB) and, on the
-two data regions, bit 28: execute-never.
+two data regions, the stack among them, bit 28: execute-never.
 
 **Why, and the contract:** [Book: protection follows the CPU, not the scheduler's intent](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
 [Reference: memory domains](../reference/architecture.md#memory-domains-the-isolation-unit)
@@ -725,7 +729,7 @@ The first timer call is a disarm, from `sched::start`. Frame #1 names a header l
 
 `kmain` has added idle and root to the ready queues. `sched::start` takes the kernel lock (an
 `IrqLock`, which raises `BASEPRI`), picks the most urgent ready thread (root, at priority 31;
-idle is always last), records it as running, stashes its MPU set, sets the timer, and hands
+idle is always last), records it as running, stashes its MPU regions, sets the timer, and hands
 over to the arch:
 
 ```c++
@@ -733,15 +737,16 @@ over to the arch:
             seat_running(first, me);
             // ...
             struct arch_aspace* const rspace = aspace_activate_for(first);
-            first->mpu.apply();
+            thread_regions_apply(first);
             // ...
             ktime_rearm(first, lock);
             // ...
             arch_start(&kernel().boot(me), &first->ctx);
 ```
 
-`first->mpu.apply()` does **not** touch the MPU. It only records which region set the next
-switch must load (`arch_mpu_apply` in `arch/common/arch_mpu_stash.cc`). On ARMv7-M,
+`thread_regions_apply` does **not** touch the MPU. It only records which region set and which
+stack descriptor the next switch must load (`arch_mpu_apply` in `arch/common/arch_mpu_stash.cc`).
+On ARMv7-M,
 `arch_start` does not switch either. It reuses the normal switch path: it marks "no current
 thread", names root as the next one, and pends PendSV.
 
@@ -881,8 +886,9 @@ lr             0xfffffff9          -7
 (gdb) p g_arch_current
 $1 = {v_ = {_M_b = {_M_p = 0x0 <g_isr_vector>}}}
 (gdb) continue
-Breakpoint 2, kickos_arm_mpu_program (img=0x20002458 <kickos::(anonymous namespace)::system_pools+6424>) at
-    .../arch/arm/common/arch_arm_mpu_pmsav7.cc:84
+Breakpoint 2, kickos_arm_mpu_program (img=0x20002580 <kickos::(anonymous namespace)::system_pools+7232>,
+    stack=0x20001f74 <kickos::(anonymous namespace)::system_pools+5684>) at
+    .../arch/arm/common/arch_arm_mpu_pmsav7.cc:86
 (gdb) x/wx 0xE000ED94
 0xe000ed94:	0x00000000
 (gdb) finish
@@ -892,7 +898,8 @@ Breakpoint 2, kickos_arm_mpu_program (img=0x20002458 <kickos::(anonymous namespa
 
 The low byte of `xpsr` is the active exception: `0xe`, PendSV. `lr = 0xfffffff9` says the
 exception interrupted thread mode running on `MSP`: the boot code in `sched::start`.
-`MPU_CTRL` goes from 0 to 7: `ENABLE` (bit 0), `HFNMIENA` (bit 1) and `PRIVDEFENA` (bit 2).
+`MPU_CTRL` goes from 0 to 7: `ENABLE` (bit 0), `HFNMIENA` (bit 1) and `PRIVDEFENA` (bit 2). `img`
+points into root's task and `stack` into root's thread, the two homes Stop 9 showed.
 
 **Why, and the contract:** [Book: protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
 [Reference: `mpu-apply-on-every-switch-in`](../reference/invariants.md#syscall-privilege--the-userkernel-boundary),
@@ -1118,8 +1125,9 @@ root's `0x3ff`. The stack is one power-of-two block from the arena on this board
 When the init blocks, the scheduler picks the `main` thread, and a PendSV restores its
 fabricated frame exactly as in Stop 13. This time the outgoing thread (the init) is saved
 first, and the MPU record is already valid. `main` runs the application's image, not the
-init's, so its region set differs from root's in two regions: the data window and the stack. The
-commit rewrites those two descriptors and leaves the flash one. The thread starts in
+init's, and it is another task, so three descriptors change: its stack, its data window, and a
+small block the init granted its own task, which `main`'s task does not have. The commit rewrites
+those and leaves the flash one. The thread starts in
 `kickos_program_entry`, the start the program's image header names:
 
 ```c++
@@ -1147,9 +1155,10 @@ where a composition runs it as a program. When `main` returns, `exit` runs, and 
 composition says the system `ends: main`, the whole system shuts down with that status. `hello`
 returns 0 after its ten rounds.
 
-**Try it:** first the switch into `main`. The set waiting for the commit names the application's
-data window at `0x20010000` (32 KiB) and `main`'s stack at `0x2001c000`, where root's named
-`0x20018000` and `0x2001a000`; the flash region is the same words.
+**Try it:** first the switch into `main`. The stash (`g_mpu_stash`) holds two pointers: the task's
+set, which names the application's data window at `0x20010000` (32 KiB), and `main`'s stack
+descriptor, at `0x2001c000`. Root's named `0x20018000` and `0x2001a000`; the flash region is the
+same words.
 
 ```
 (gdb) break kickos::init::Walk::wake
@@ -1157,11 +1166,13 @@ data window at `0x20010000` (32 KiB) and `main`'s stack at `0x2001c000`, where r
 (gdb) break kickos_arch_mpu_commit
 (gdb) continue
 (gdb) bt
-#0  kickos_arch_mpu_commit () at .../arch/arm/common/kickos_arch_mpu_commit_default.cc:22
-#1  0x00000ae6 in PendSV_Handler () at .../arch/arm/armv7m/switch.S:281
-(gdb) p/x *kickos_arm_mpu_pending()
-$1 = {rbar = {0x0, 0x20010000, 0x2001c000, 0x0, 0x0, 0x0, 0x0, 0x0},
-      rasr = {0x603002b, 0x1303001d, 0x13030019, 0x0, 0x0, 0x0, 0x0, 0x0}}
+#0  kickos_arch_mpu_commit () at .../arch/arm/common/kickos_arch_mpu_commit_default.cc:25
+#1  0x00000334 in PendSV_Handler () at .../arch/arm/armv7m/switch.S:300
+(gdb) p/x *g_mpu_stash.image
+$1 = {slot = {{rbar = 0x0, rasr = 0x603002b}, {rbar = 0x20010000, rasr = 0x1303001d},
+              {rbar = 0x0, rasr = 0x0}, ...}}
+(gdb) p/x *g_mpu_stash.stack
+$2 = {rbar = 0x2001c000, rasr = 0x13030019}
 ```
 
 Then `main` itself:

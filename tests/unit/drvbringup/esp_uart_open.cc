@@ -28,7 +28,7 @@ namespace
     namespace ru = kickos::espuart::reg::uart;
 
     constexpr uintptr_t BASE = 0x60000000u;
-    // The place of the spawn list that holds the window.
+    // The place of the window list that holds the window.
     constexpr uint32_t PLACE = 2u;
     constexpr uint32_t CLOCK_HZ = 80000000u;
     constexpr uint32_t WORDS = 64u;

@@ -4,7 +4,7 @@
 // The Arm PL011 backend of <kickos/driver/uart.h>. A chip's regs/pl011.h supplies the register
 // layout, kickos::pl011::clock_hz(window) (UARTCLK in Hz, 0 if unknown) and enable(window) (makes
 // the registers answer; 0 or a kos_periph_enable refusal), `window` being the place of the PL011's
-// device window in the caller's spawn list.
+// device window in the task's window list.
 //
 // Section numbers cite Arm PrimeCell UART (PL011) TRM, DDI 0183G (r1p5).
 //

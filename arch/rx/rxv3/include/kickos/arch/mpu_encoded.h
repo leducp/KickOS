@@ -12,23 +12,36 @@
 
 #include <kickos/arch/mpu_overlap.h>
 
-// Descriptor slots the image carries. kernel/include/kickos/mpuset.h static_asserts that
-// KICKOS_MPU_MAX_REGIONS fits.
+// Descriptors a switch programs: the task's, then the running thread's stack.
+// kernel/include/kickos/mpuset.h static_asserts that KICKOS_MPU_MAX_REGIONS fits.
 #define ARCH_MPU_ENCODED_SLOTS 8
+#define ARCH_MPU_TASK_SLOTS (ARCH_MPU_ENCODED_SLOTS - 1)
 
 // RX72M UM 17.1.4: the permissions of every region an access hits are ORed.
 #define ARCH_MPU_OVERLAP ARCH_MPU_OVERLAP_UNION
+#define ARCH_MPU_STACK_SLOT ARCH_MPU_TASK_SLOTS
+
+struct arch_mpu_slot
+{
+    uint32_t rspage; // region start page
+    uint32_t repage; // region end page + UAC + V
+};
 
 struct arch_mpu_encoded
 {
-    uint32_t rspage[ARCH_MPU_ENCODED_SLOTS]; // region start page
-    uint32_t repage[ARCH_MPU_ENCODED_SLOTS]; // region end page + UAC + V
+    struct arch_mpu_slot slot[ARCH_MPU_TASK_SLOTS];
 };
 
-// Whether slot `i` holds a descriptor: V, REPAGEn bit 0.
+// V, REPAGEn bit 0.
+static inline bool arch_mpu_slot_seated(struct arch_mpu_slot const* s)
+{
+    return (s->repage & 1u) != 0u;
+}
+
+// Whether slot `i` holds a descriptor.
 static inline bool arch_mpu_encoded_seated(struct arch_mpu_encoded const* img, unsigned i)
 {
-    return (img->repage[i] & 1u) != 0u;
+    return arch_mpu_slot_seated(&img->slot[i]);
 }
 
 #endif

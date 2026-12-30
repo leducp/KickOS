@@ -13,7 +13,6 @@
 #include <kickos/endpoint.h> // EP_SERVED_NONE
 #include <kickos/list.h>
 #include <kickos/lock_id.h>
-#include <kickos/mpuset.h>
 #include <kickos/pools.h>
 #include <kickos/reply.h>
 #include <kickos/notify.h> // KOS_NOTIFY_UNBOUND, and the Notification the wait edge names
@@ -280,12 +279,14 @@ namespace kickos
         // kstack_owned, cancel_kind and spawner_tag fit the padding before `task`, and lock_id
         // too on a 64-bit target; moving them grows every TCB.
 
-        // The task this thread belongs to, owner of the memory domain the group shares. That
-        // domain's regions are copied into `mpu` below at create, plus this thread's own private
-        // regions, its stack and any DEV window it asked for. Keep it a pointer: an index beside
-        // it would land past the saturated padding above and cost 8 bytes on every 32-bit TCB.
+        // The task this thread belongs to, which holds everything it reaches but its own stack.
+        // Keep it a pointer: an index beside it would land past the saturated padding above and
+        // cost 8 bytes on every 32-bit TCB.
         Task* task = nullptr;
-        MpuSet mpu;
+#if KICKOS_REGION_UNIT
+        // The descriptor of its stack, thread_stack_seat's.
+        arch_mpu_slot stack_slot = {};
+#endif
 
         intptr_t wait_result = 0; // wake-status channel (mutex: 0 / -KOS_EOWNERDEAD;
                                   // endpoint: byte count >= 0, or -KOS_EPIPE); the waker
@@ -467,8 +468,8 @@ namespace kickos
         return members + (alignof(uint64_t) - members % alignof(uint64_t)) % alignof(uint64_t);
     }
 
-    // deadline_ns onwards, minus the MPU set, on one kernel core. RXv3, which aligns uint64_t to
-    // 4, measures the same as every other 32-bit target.
+    // deadline_ns onwards, minus the stack's descriptor, on one kernel core. RXv3, which aligns
+    // uint64_t to 4, measures the same as every other 32-bit target.
     constexpr size_t thread_scalar_bytes()
     {
         size_t bytes = 144;
@@ -494,8 +495,13 @@ namespace kickos
 
     // Rounded to the TCB's alignment: a 16-byte-aligned host TCB leaves an alignment tail the
     // measured scalar bytes do not carry.
+#if KICKOS_REGION_UNIT
+    constexpr size_t thread_slot_bytes = sizeof(arch_mpu_slot);
+#else
+    constexpr size_t thread_slot_bytes = 0;
+#endif
     constexpr size_t thread_members_bytes =
-        thread_head_bytes() + sizeof(MpuSet) + thread_scalar_bytes();
+        thread_head_bytes() + thread_slot_bytes + thread_scalar_bytes();
     constexpr size_t KICKOS_THREAD_EXPECTED_SIZE =
         (thread_members_bytes + alignof(Thread) - 1) / alignof(Thread) * alignof(Thread);
 
@@ -543,6 +549,24 @@ namespace kickos
         return task_domain(t->task);
     }
 
+    // What `t` reaches beside its own stack; an empty set once it has left its task.
+    inline __attribute__((always_inline)) MpuSet const& thread_regions(Thread const* t)
+    {
+        if (t->task == nullptr)
+        {
+            return task_no_regions;
+        }
+        return t->task->set;
+    }
+
+    // Loads what `t` may touch, at a switch to it.
+    inline __attribute__((always_inline)) void thread_regions_apply([[maybe_unused]] Thread const* t)
+    {
+#if KICKOS_REGION_UNIT
+        thread_regions(t).apply(&t->stack_slot);
+#endif
+    }
+
     // Recover the TCB owning a ready/wait list node (nullptr-safe).
     inline Thread* thread_of(ListNode* n)
     {
@@ -570,11 +594,6 @@ namespace kickos
         // what an attr struct that forgets the field gets.
         uint32_t core_mask = 0;
 #endif
-        // The spawn's window list, already staged and admitted by thread_create_call. Each
-        // lands in this thread's own region set and never in its task's domain, and a device
-        // window's region is the whole of its holder's possession record.
-        kos_window const* windows = nullptr;
-        uint16_t window_count = 0;
         // Pre-resolved task: thread_create_call sets it so a task- or domain-pool exhaustion fails
         // the spawn before anything is built. null => thread_create resolves one from privileged,
         // which only idle and root do.
@@ -589,11 +608,6 @@ namespace kickos
         bool kstack_owned = false;
         // The new thread's TaskRole (Thread::task_role).
         uint8_t task_role = 0;
-#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
-        // The region set staged and judged for this thread: thread_regions_stage for a spawn,
-        // thread_regions_boot for idle and root. thread_create seats it as staged.
-        MpuSet const* regions = nullptr;
-#endif
     };
 
 #if KICKOS_KERNEL_STACKS

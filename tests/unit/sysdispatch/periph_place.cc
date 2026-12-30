@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The peripheral calls over the REAL kernel/syscall/syscall.cc at the region posture: a call
-// names a device window by its place in the caller's spawn list, the seam is handed the base
+// names a device window by its place in the task's window list, the seam is handed the base
 // recorded with that window, and the seam's answer is the caller's, refusals included. The
 // recorders stand in for the seams: the generated defaults cannot link beside them.
 
@@ -79,7 +79,7 @@ namespace kickos
 
                 void hold_device()
                 {
-                    ASSERT_TRUE(caller_->mpu.add_window(WINDOW, SIZE, DEVICE, PLACE, 0));
+                    ASSERT_TRUE(caller_->task->set.add_window(WINDOW, SIZE, DEVICE, PLACE, 0));
                 }
 
                 uint32_t seam_calls() const
@@ -128,13 +128,13 @@ namespace kickos
                 EXPECT_EQ(write(PLACE, 0), -KOS_EBADF);
                 EXPECT_EQ(clock(PLACE), 0u);
 
-                ASSERT_TRUE(caller_->mpu.add_window(WINDOW, SIZE, MEMORY, PLACE, 0));
+                ASSERT_TRUE(caller_->task->set.add_window(WINDOW, SIZE, MEMORY, PLACE, 0));
                 EXPECT_EQ(disable(PLACE), -KOS_EBADF) << "a memory window at the place";
                 EXPECT_EQ(enable(PLACE), -KOS_EBADF);
                 EXPECT_EQ(write(PLACE, 0), -KOS_EBADF);
                 EXPECT_EQ(clock(PLACE), 0u);
 
-                ASSERT_TRUE(caller_->mpu.add_window(WINDOW + SIZE, SIZE, DEVICE, 0, 0));
+                ASSERT_TRUE(caller_->task->set.add_window(WINDOW + SIZE, SIZE, DEVICE, 0, 0));
                 EXPECT_EQ(disable(1), -KOS_EBADF) << "the place beside a device window";
                 EXPECT_EQ(disable(KICKOS_MAX_THREAD_WINDOWS), -KOS_EBADF) << "past every list";
                 EXPECT_EQ(disable(WINDOW + SIZE), -KOS_EBADF) << "a held base is no place";

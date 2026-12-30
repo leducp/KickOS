@@ -71,7 +71,7 @@ namespace
     // The frames MSLS brackets, each as its words, and whether the last one is still open.
     std::vector<std::vector<uint32_t>> g_frames;
 
-    // The one place of the calling thread's spawn list that holds a window.
+    // The one place of the task's window list that holds a window.
     constexpr uint32_t PLACE = 1u;
 
     uint32_t g_word_us = 0;

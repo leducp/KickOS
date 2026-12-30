@@ -95,8 +95,8 @@
   - *source:* kernel/syscall/word.cc (word_ref, word_open, word_writable); kernel/syscall/syscall_mem.cc (thread_writable_ok, thread_writable_found); kernel/sync/sync.cc (lock_attempt, unlock_attempt); tests/unit/sysdispatch/word_ref.cc; tests/unit/mutextimed; tests/unit/ampshare/share_word.cc (split from: mutex-word-is-keyed-on-its-memory)
 
 - **`a-waiter-can-always-write-its-word`** -- A waiting thread can always write the word it waits on. A call that takes this write access away (an unmap, a stack free, a retype) first ends the waits on that word with -KOS_EFAULT. On a translating board, a forged owner id counts only when it names a thread that can write the word. So in private memory, an id that names a thread of another space is treated as if its owner had died. An id that names a live thread of the same space is waited on, like any owner.
-  - *applies:* the keyed wait's word, thread exit, unmap and retype; every backend (a region board's reach shrinks only by its own thread)
-  - *source:* kernel/sync/sync.cc (word_reach_lost); kernel/syscall/word.cc (word_could_hold); kernel/include/kickos/aspace.h (aspace_remap_takes_write); tests/unit/sysdispatch/word_ref.cc; selftest (the unmap and retype arms) (split from: mutex-word-is-keyed-on-its-memory)
+  - *applies:* the keyed wait's word, thread exit, unmap and retype; every backend
+  - *source:* kernel/sync/sync.cc (word_reach_lost); kernel/syscall/word.cc (word_could_hold); kernel/include/kickos/aspace.h (aspace_remap_takes_write); kernel/thread/thread.cc (task_self_grant); tests/unit/sysdispatch/word_ref.cc; tests/unit/regionsync; selftest (the unmap and retype arms) (split from: mutex-word-is-keyed-on-its-memory)
 
 - **`trap-path-reseats-a-caller-owned-register-before-using-it`** -- A trap entry never computes a kernel address from a register that the interrupted thread controls (on RISC-V: gp, tp, sp).
   - *applies:* trap entry, privilege boundary; rv32imac (rv64imac seats its anchor from a link-time word)
@@ -215,9 +215,9 @@
   - *applies:* user/kernel boundary, authority model; kernel (all arches)
   - *source:* kernel/include/kickos/task.h (Task::authority); kernel/include/kickos/cap.h (CapAuthority, CAP_AUTH_ALL); system/include/kickos/sys/cap_index.h (KOS_CAP_AUTHORITY); kernel/syscall/cap.cc (cap_check_authority, cap_seat_authority, cap_narrow); kernel/init/kmain.cc (root's seat); architecture.md "Object model, capabilities & IPC" (was: privilege-escalation-gated)
 
-- **`mpu-apply-on-every-switch-in`** -- On a build that enforces with an MPU (`KICKOS_HAVE_MPU`; a board's flat variant does not), a thread always runs under its own region set. At its first start and at every switch-in, the whole set replaces the previous one. A self-grant is active before the call returns. An unprivileged thread reaches only its explicit set: its code, its data, its domain regions and its stack. A region that the backend cannot describe is never applied. A part with too few MPU regions for a full per-thread set is refused at boot or at build, never silently cut short. A chip that resolves to enforcing but declares no region unit fails to configure.
+- **`mpu-apply-on-every-switch-in`** -- On a build that enforces with an MPU (`KICKOS_HAVE_MPU`; a board's flat variant does not), a thread always runs under the region set of its task and the region of its own stack. At its first start and at every switch-in, the whole set replaces the previous one. A grant is active for every thread of the task before the call returns. An unprivileged thread reaches only that: its code, its data, its domain regions and its stack. A region that the backend cannot describe is never applied. A part with too few MPU regions for a full per-thread set is refused at boot or at build, never silently cut short. A chip that resolves to enforcing but declares no region unit fails to configure.
   - *applies:* context switch, MPU, user/kernel boundary; kernel + sim + the MCU MPU backends
-  - *source:* kernel/sched/sched.cc (switch_book, start); kernel/include/kickos/mpuset.h (MpuSet::apply); arch/common/arch_mpu_stash.cc; each backend's kickos_arch_mpu_commit and arch_mpu_apply_now; tests/static/check_mpu_record.sh; porting.md "MPU commit" (was: mpu-commit-writes-what-changed)
+  - *source:* kernel/sched/sched.cc (switch_book, start); kernel/include/kickos/thread.h (thread_regions_apply); kernel/thread/thread.cc (task_self_grant, thread_stack_seat); arch/common/arch_mpu_stash.cc; each backend's kickos_arch_mpu_commit and arch_mpu_apply_now; tests/static/check_mpu_record.sh; porting.md "MPU commit" (was: mpu-commit-writes-what-changed)
 
 - **`pmsa-reprogram-keeps-the-fixed-rows`** -- On PMSAv7, the fixed MPU regions of a chip hold at every moment. This includes the time when a thread's regions are being written, and the time inside HardFault and NMI. A PMSAv8 chip cannot declare fixed regions: boot refuses them, because the PMSAv8 commit runs with the MPU off.
   - *applies:* MPU, context switch, fault/NMI paths; the ARM PMSA backends (armv7m, armv6m, PMSAv8), imxrt1062 above all
@@ -265,15 +265,15 @@
   - *applies:* address spaces, task creation, restart, thread creation; every backend
   - *source:* kernel/mem/aspace.cc (aspace_image_seed, data_copy); kernel/task/image.cc; user/src/image_start.cc (kickos_image_crt0, kickos_image_start_once); user/src/root_entry.cc (kickos_task_start); tests/unit/presync; tests/unit/sysdispatch; selftest (process_data_from_image, image_foreign_unmapped); TODO.md "Known limits"
 
-- **`dev-window-access-is-thread-scoped-its-lifetime-task-scoped`** -- Exactly one thread holds a device window: the thread that asked for it, never its task. Only that thread has access to the device through it.
-  - The window is closed (device disabled, any per-privilege bus gate shut) when its holder dies, before anyone else can be granted it.
+- **`a-device-window-belongs-to-one-task`** -- Exactly one task holds a device window. All its threads have access to the device through it, on every board.
+  - The window is closed (device disabled, any per-privilege bus gate shut) when its task gives it back or ends, before anyone else can be granted it. The end of one thread closes none.
   - A window has one holder at a time. A grant that overlaps a live one, even partly, is refused -KOS_EBUSY. This includes two entries of one spawn list.
-  - A dying holder lets go of the window before its teardown wakes a supervisor. So the supervisor can respawn into the window at once.
+  - An ending task lets go of its windows before it is reported dead. So a supervisor can start the next one at once.
   - Two tasks can hold channels that share one module gate only with explicit consent (`accepts: [coarse_gate]`).
   - A window over a bus-master device needs `AUTH_BUS_MASTER` as well as `AUTH_MEMORY`.
   - A thread spawned into an existing task may not bring a memory base of its own (-KOS_EINVAL).
   - *applies:* MMIO isolation, memory domains, thread lifecycle; kernel + every enforcing chip
-  - *source:* kernel/include/kickos/mpuset.h (MpuSet::drop_devices); kernel/thread/thread.cc (dev_window_free); kernel/sched/sched.cc (exit_current); kernel/syscall/syscall_thread.cc (the window's admission); tools/compose/kickos_compose/composition.py (`coarse_gate`); tests/unit/windowclose (was: dev-window-has-one-holder)
+  - *source:* kernel/thread/thread.cc (dev_window_free, task_window_seat); kernel/sched/sched.cc (window_step); kernel/task/task.cc (task_release); kernel/syscall/syscall_thread.cc (window_admit, windows_give); tools/compose/kickos_compose/composition.py (`coarse_gate`); tests/unit/windowclose; tests/unit/windowholder (was: dev-window-has-one-holder, dev-window-access-is-thread-scoped-its-lifetime-task-scoped)
 
 - **`a-task-ends-whole`** -- The whole task ends when one of its threads faults, makes a panic call, or calls `exit()` or `abort()`. It also ends when its entry thread ends for any reason, when a `KOS_THREAD_ESSENTIAL` thread ends, or when its creator slays it. Every other member is then slain (`a-slay-needs-no-consent`). A thread that ends in any other way ends alone. An ended task takes no new member (-KOS_EBUSY). The task is reported dead, and its slot is reused, only once every thread has ended and the task's capabilities are released. When a thread ends, by any cause, every task it created ends too. A task starts again only once the tasks that its last run created are gone.
   - *applies:* thread lifecycle, scheduler, driver teardown; kernel (all arches)
@@ -287,7 +287,7 @@
   - *applies:* thread lifecycle, scheduler above one core; kernel (all arches)
   - *source:* kernel/sched/sched.cc (switch_book); kernel/thread/park.cc (thread_cancel_kind, sched::reseat); kernel/include/kickos/thread.h (thread_slay_claim_pending); user/apps/common/slaypeer and tests/integration/check_slaypeer.sh (was: task-scoped-death-and-a-cancel-that-reaches-every-park)
 
-- **`privileged-write-seam-possession-and-allowlist`** -- The peripheral calls (enable, disable, clock rate, register write) and the port write name a window by its place in the calling thread's spawn list. No call takes an address, so a thread cannot name a block that it does not hold.
+- **`privileged-write-seam-possession-and-allowlist`** -- The peripheral calls (enable, disable, clock rate, register write) and the port write name a window by its place in the task's window list. No call takes an address, so a thread cannot name a block that its task does not hold.
   - A peripheral call acts only on the block that its device window covers. The port write acts only on a port inside its port window.
   - A place that holds no such window answers -KOS_EBADF. The clock rate call has no error code: it answers 0 for a place that holds no device window, and also for a block with no clock.
   - A register write needs the whole register inside the window (-KOS_EINVAL otherwise). It also needs the (block, offset) pair on the chip's exact allowlist (-KOS_EPERM otherwise). A value with any bit outside the entry's mask is refused whole (-KOS_EPERM), never trimmed. A write to a block whose clock is off, or that is in reset, is refused -KOS_EIO.

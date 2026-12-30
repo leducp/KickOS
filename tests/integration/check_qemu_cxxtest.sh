@@ -60,6 +60,12 @@ getentropy refuses with ENOSYS
 random_device refuses to construct with no source
 ARMS
 fi
+# A build with its MPU off compiles this check out.
+if ! has_e '^ +mpu +off'; then
+    need_arms <<'ARMS'
+a std::thread reaches its task's window
+ARMS
+fi
 need_arms <<'ARMS'
 exception caught by exact type
 exception caught by std::exception base

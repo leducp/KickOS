@@ -5,10 +5,9 @@
 // On a translating backend a domain also holds the address space its task's threads run under,
 // one per task.
 //
-// Each thread carries its own stack region, layered on at switch-in composition (thread.cc).
-// Under an MPU that region is per-thread and a sibling faults on it; under translation the
-// mapping is task-wide and a sibling reaches it. Portable code may rely only on the weaker
-// floor: a thread-scoped grant guarantees access to its holder.
+// A stack is the one region a thread does not share with its task under an MPU, where a sibling
+// faults on it; under translation the mapping is task-wide and a sibling reaches it. Portable code
+// may rely on neither.
 //
 // Non-immortal domains are refcounted by the live tasks holding them, plus one reference per
 // explicit task's creator hold, and returned to the pool at zero.
@@ -20,21 +19,18 @@
 #include <stdint.h>
 
 #include <kickos/arch/arch.h>
-#include <kickos/config.h> // KICKOS_MPU_MAX_REGIONS
+#include <kickos/config.h>
 #include <kickos/list.h>
 #include <kickos/vrange.h>
 
 namespace kickos
 {
     struct Task; // kickos/task.h
+    class MpuSet; // kickos/mpuset.h
 
-    // How many region descriptors one domain records. Where a backend translates only the
-    // kernel singleton describes one, every grant going into the range list instead.
-#if KICKOS_HAVE_ASPACE
+    // How many region descriptors one domain records: the whole arena of the kernel's, the shared
+    // block of a task's. Where a backend translates that block goes into the range list instead.
     enum : size_t { KICKOS_DOMAIN_REGIONS = 1 };
-#else
-    enum : size_t { KICKOS_DOMAIN_REGIONS = KICKOS_MPU_MAX_REGIONS };
-#endif
 
     struct Domain
     {
@@ -77,6 +73,10 @@ namespace kickos
     // null-safe and returns 0; domain_region_at requires i < domain_region_count(d).
     size_t domain_region_count(Domain const* d);
     arch_mpu_region const* domain_region_at(Domain const* d, size_t i);
+
+    // What every thread of a new task of `d` reaches from its create on, into `set`: image
+    // `image`'s code and static data and the task's shared block, or the arena for the kernel's own.
+    void domain_regions_seat(Domain const* d, size_t image, MpuSet* set);
 
     // The (index, generation) handle a CAP_ASPACE entry stores, and its inverse; SlotPool's
     // codec. domain_resolve answers null for a slot whose generation has moved.
@@ -196,8 +196,8 @@ namespace kickos
 
     enum RamAdmit : uint8_t
     {
-        RAM_ADMIT_GRANT, // a region of another thread or task
-        RAM_ADMIT_SELF   // the granter's own: its regions do not hold the block against it
+        RAM_ADMIT_GRANT, // a region of another task, or a stack
+        RAM_ADMIT_SELF   // the granter's task's own: its regions do not hold the block against it
     };
 
     // The admission of one RAM data region `granter` names, on the extent its descriptor

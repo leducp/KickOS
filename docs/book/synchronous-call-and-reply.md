@@ -89,7 +89,7 @@ already waiting to receive, a call is a direct handoff: under one critical secti
 kernel copies the request into the server's buffer, tells it the reply address, and
 switches straight to the server. The server runs the transaction -- touching its device
 registers -- *under its own MMIO grant*, because it is an ordinary unprivileged thread
-whose memory-protection regions include exactly that device window and nothing else
+of a task whose memory-protection regions include that device window and no other device
 ([Chapter 7](memory-protection.md)). Then it replies, and the kernel switches straight back to the caller.
 
 KickOS also has a register form of this handoff, on the architectures with no address

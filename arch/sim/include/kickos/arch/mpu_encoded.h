@@ -8,21 +8,36 @@
 #define KICKOS_ARCH_MPU_ENCODED_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <kickos/arch/mpu_overlap.h>
 
-// Descriptor slots the image carries. kernel/include/kickos/mpuset.h static_asserts that
-// KICKOS_MPU_MAX_REGIONS fits.
+// Descriptors a switch programs: the task's, then the running thread's stack.
+// kernel/include/kickos/mpuset.h static_asserts that KICKOS_MPU_MAX_REGIONS fits.
 #define ARCH_MPU_ENCODED_SLOTS 8
+#define ARCH_MPU_TASK_SLOTS (ARCH_MPU_ENCODED_SLOTS - 1)
 
-// The regions are mprotected in slot order, so the last call over a page decides it.
+// The stack then the task's regions are mprotected in slot order, so the last call over a page
+// decides it.
 #define ARCH_MPU_OVERLAP ARCH_MPU_OVERLAP_HIGHER
+#define ARCH_MPU_STACK_SLOT 0
+
+struct arch_mpu_slot
+{
+    uintptr_t base;
+    size_t size; // 0 for none
+};
 
 struct arch_mpu_encoded
 {
     uint32_t seated; // bit i: regions[i] is one mprotect call
 };
+
+static inline bool arch_mpu_slot_seated(struct arch_mpu_slot const* s)
+{
+    return s->size != 0u;
+}
 
 // Whether slot `i` holds a descriptor.
 static inline bool arch_mpu_encoded_seated(struct arch_mpu_encoded const* img, unsigned i)

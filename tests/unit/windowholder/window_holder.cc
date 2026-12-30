@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// dev_window_free and dev_window_held_by over the real thread pool: a live thread holding
-// an overlapping device region holds the window, an exited one and an adjacent region do not,
-// and only a holder outside the task asked about counts against it.
+// dev_window_free and dev_window_held_by over the real task pool: a task whose set carries an
+// overlapping device region holds the window, whatever its threads do, and an adjacent region or a
+// memory region holds nothing.
 
 #include <kickos/instance.h>
 #include <kickos/kernel.h>
@@ -21,31 +21,14 @@ extern "C" uint32_t arch_mpu_encode(arch_mpu_region const*, size_t n, arch_mpu_e
 namespace
 {
     using kickos::Task;
-    using kickos::Thread;
-    using kickos::ThreadState;
 
     constexpr uintptr_t WINDOW = 0x40000000u;
     constexpr size_t SIZE = 0x100u;
+    constexpr uint32_t DEVICE = ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV;
 
-    Task* task(uintptr_t n)
+    Task* task(int slot)
     {
-        return reinterpret_cast<Task*>(n * 0x100u);
-    }
-
-    Thread& holder(int slot, Task* t, uintptr_t base, ThreadState state)
-    {
-        kickos::Kernel& k = kickos::kernel();
-        Thread& th = k.threads.slots()[slot];
-        // Any state, BLOCKED included, on a thread no park ran for.
-        *reinterpret_cast<ThreadState*>(&th.state) = state;
-        th.task = t;
-        th.mpu.clear();
-        EXPECT_TRUE(th.mpu.add(base, SIZE, ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV));
-        if (k.threads.next <= slot)
-        {
-            k.threads.next = slot + 1;
-        }
-        return th;
+        return &kickos::kernel().tasks()[slot];
     }
 
     class WindowHolder : public ::testing::Test
@@ -53,29 +36,30 @@ namespace
     protected:
         void SetUp() override
         {
-            kickos::Kernel& k = kickos::kernel();
-            for (Thread& th : k.threads.all())
+            for (Task& t : kickos::kernel().tasks())
             {
-                th.state.to<ThreadState::INACTIVE>();
-                th.mpu.clear();
+                t.set.clear();
             }
-            k.threads.next = 0;
         }
     };
 }
 
-TEST_F(WindowHolder, a_blocked_holder_is_found_and_told_from_another_task_s)
+TEST_F(WindowHolder, a_holder_is_found_and_told_from_another_task)
 {
-    holder(0, task(1), WINDOW, ThreadState::BLOCKED);
+    ASSERT_TRUE(task(1)->set.add(WINDOW, SIZE, DEVICE));
     EXPECT_FALSE(kickos::dev_window_free(WINDOW, SIZE));
+    EXPECT_FALSE(kickos::dev_window_free(WINDOW + SIZE - 1u, SIZE)) << "one byte of it";
     EXPECT_TRUE(kickos::dev_window_held_by(WINDOW, SIZE, task(1)));
     EXPECT_FALSE(kickos::dev_window_held_by(WINDOW, SIZE, task(2)));
+    EXPECT_FALSE(kickos::dev_window_held_by(WINDOW, SIZE, nullptr));
 }
 
-TEST_F(WindowHolder, an_exited_thread_and_an_adjacent_window_hold_nothing)
+TEST_F(WindowHolder, a_released_an_adjacent_and_a_memory_region_hold_nothing)
 {
-    holder(0, task(2), WINDOW, ThreadState::EXITED);
-    holder(1, task(2), WINDOW + SIZE, ThreadState::READY);
+    ASSERT_TRUE(task(2)->set.add(WINDOW, SIZE, DEVICE));
+    task(2)->set.clear();
+    ASSERT_TRUE(task(2)->set.add(WINDOW + SIZE, SIZE, DEVICE));
+    ASSERT_TRUE(task(1)->set.add(WINDOW, SIZE, ARCH_MPU_R | ARCH_MPU_W));
     EXPECT_TRUE(kickos::dev_window_free(WINDOW, SIZE));
     EXPECT_FALSE(kickos::dev_window_held_by(WINDOW, SIZE, task(2)));
 }

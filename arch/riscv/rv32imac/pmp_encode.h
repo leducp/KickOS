@@ -67,34 +67,34 @@ namespace kickos
         inline uint32_t pmp_encode(struct arch_mpu_region const* regions, size_t n,
                                    struct arch_mpu_encoded* out)
         {
-            if (n > ARCH_MPU_ENCODED_SLOTS)
-            {
-                n = ARCH_MPU_ENCODED_SLOTS;
-            }
+            out->cfg[0] = 0;
+            out->cfg[1] = 0;
             uint32_t seated = 0;
-            uint8_t cfg[ARCH_MPU_ENCODED_SLOTS];
-            size_t i = 0;
-            for (; i < n; i++)
+            for (size_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
             {
                 out->addr[i] = 0;
-                cfg[i] = 0;
-                if (arch_mpu_region_encodable(regions[i].base, regions[i].size))
+                if (i < n and arch_mpu_region_encodable(regions[i].base, regions[i].size))
                 {
                     out->addr[i] = pmp_napot_addr(regions[i].base, regions[i].size);
-                    cfg[i] = pmp_cfg(regions[i].attr);
+                    out->cfg[i / 4u] |= static_cast<uint32_t>(pmp_cfg(regions[i].attr))
+                                        << (8u * (i % 4u));
                     seated |= static_cast<uint32_t>(1) << i;
                 }
             }
-            for (; i < ARCH_MPU_ENCODED_SLOTS; i++)
-            {
-                out->addr[i] = 0;
-                cfg[i] = 0;
-            }
-            out->cfg[0] = static_cast<uint32_t>(cfg[0]) | (static_cast<uint32_t>(cfg[1]) << 8)
-                        | (static_cast<uint32_t>(cfg[2]) << 16) | (static_cast<uint32_t>(cfg[3]) << 24);
-            out->cfg[1] = static_cast<uint32_t>(cfg[4]) | (static_cast<uint32_t>(cfg[5]) << 8)
-                        | (static_cast<uint32_t>(cfg[6]) << 16) | (static_cast<uint32_t>(cfg[7]) << 24);
             return seated;
+        }
+
+        inline void pmp_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out)
+        {
+            static_assert(ARCH_MPU_STACK_SLOT / 4u == 1u, "the stack's cfg byte is in pmpcfg1");
+            out->addr = 0;
+            out->cfg1 = 0;
+            if (arch_mpu_region_encodable(base, size))
+            {
+                out->addr = pmp_napot_addr(base, size);
+                out->cfg1 = static_cast<uint32_t>(pmp_cfg(ARCH_MPU_R | ARCH_MPU_W))
+                            << (8u * (ARCH_MPU_STACK_SLOT % 4u));
+            }
         }
     }
 }

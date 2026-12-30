@@ -295,12 +295,12 @@ namespace kickos
         // The other cores' idle TCBs. Outside the thread pool, exactly as idle_tcb is.
         Thread idle_tcb_peer[KICKOS_KERNEL_CORES - 1];
 #endif
-        // A spawn's window list, staged here and not on the spawner's stack, whose every byte
+        // A create's window list, staged here and not on the creator's stack, whose every byte
         // is one of each thread's kernel block on the trap red zone. Read only within the
         // IrqLock hold that wrote it, which is the cross-core kernel lock above one core.
         kos_window window_stage[KICKOS_MAX_THREAD_WINDOWS] = {};
         // A create's delegations and their destinations, read once from the caller as it
-        // starts: its admission and its spawn read these, under the same rule as window_stage.
+        // starts: its admission and its build read these, under the same rule as window_stage.
         kos_cap_grant grant_stage[KICKOS_MAX_SPAWN_GRANTS] = {};
         uint16_t dest_stage[KICKOS_MAX_SPAWN_GRANTS] = {};
 #ifdef KICKOS_CHIP_PIN_COUNT
@@ -315,10 +315,6 @@ namespace kickos
         // A create's parameter copies, under the same rule as window_stage. The presync record
         // holds them where there is one.
         CreateStage create_stage;
-#endif
-#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
-        // A spawn's region set, under the same rule as window_stage.
-        MpuSet spawn_regions;
 #endif
 #if KICKOS_HAVE_ASPACE
         // Per thread slot (aspace.h, presync_begin), and how many are live. Under IrqLock, but
