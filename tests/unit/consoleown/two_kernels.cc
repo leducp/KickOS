@@ -42,6 +42,9 @@ namespace
     // Per kernel: the notices it gave its peers, and whether the first was given masked.
     int g_notices[2] = {};
     bool g_masked_at_notice[2] = {};
+    // As the lines of stopped peers were offered to the console: the wakes so far, and the masks.
+    int g_wakes_at_say = -1;
+    int g_masks_at_say = -1;
 }
 
 extern "C"
@@ -96,6 +99,11 @@ namespace kickos
 {
     bool dev_window_free(uintptr_t, size_t) { return true; }
     void console_wake(Held, Thread*) { g_wakes[kickos_instance_index()]++; }
+    void endpoint_far_stopped_say(void)
+    {
+        g_wakes_at_say = g_wakes[kickos_instance_index()];
+        g_masks_at_say = g_masks;
+    }
     bool cap_check_authority(Thread*, uint32_t) { return true; }
 
     namespace sched
@@ -244,6 +252,19 @@ namespace
     {
         run_isolated([]() { expect_told(kpanic_enter); });
         run_isolated([]() { expect_told(kpanic_enter_unlocked); });
+    }
+
+    // A writer woken first takes the room, and the ring refuses the line again.
+    TEST(ConsoleTwoKernels, RoomInTheRingGoesToAStoppedPeersLineAheadOfTheWriters)
+    {
+        run_isolated([]() {
+            instance_select(0u);
+            g_masks = 0;
+            console_tx_room_freed();
+            EXPECT_EQ(g_wakes_at_say, 0);
+            EXPECT_EQ(g_masks_at_say, 0) << "the line is printed under the lock";
+            EXPECT_EQ(g_wakes[0], 1);
+        });
     }
 
     TEST(ConsoleTwoKernels, AnOrderedEndTellsThePeersBeforeTheCoreStops)

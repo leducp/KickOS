@@ -435,7 +435,8 @@ namespace kickos
         // than RING_SLOTS gets a reply refused at publish, which no path can retry. THE RESERVE
         // IS OWED BY A TOOK ALONE: a malformed slot owes no reply, so it is dropped and the tail
         // advances whatever the reply ring holds. A slot whose record still owes an answer is left
-        // unread the same way, the verdict STANDING, which holds up that lane alone.
+        // unread the same way, the verdict STANDING, which holds up that lane alone. A stopped node
+        // drains no reply, so its calls are taken with no slot reserved.
         Verdict take_call(uint32_t from, uint32_t lane, uint32_t* out_len, uint32_t* out_port,
                           ReplyTag* out_tag, uint32_t* out_badge, uint32_t* out_slot);
 

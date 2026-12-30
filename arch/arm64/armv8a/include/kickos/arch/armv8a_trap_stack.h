@@ -42,7 +42,7 @@
 #define KICKOS_ARMV8A_TRAP_ENTRY_FRAME 0
 #define KICKOS_ARMV8A_TRAP_NEED_USER 0
 
-/* IRQ and IRQK. 848 on qemu-arm64-amp, 736 qemu-arm64-gicv3 and smp12, 688 amp2-n0 and amp3,
+/* IRQ and IRQK. 912 on qemu-arm64-amp, 736 qemu-arm64-gicv3 and smp12, 688 amp2-n0 and amp3,
  * 672 amp2-n1, 656 smp, smp2, smpiso and a710, 576 qemu-arm64 and imx8mp-evk. On the others
  * above one core it is the console drain's wake, whose switch spins on the kernel lock and
  * services a route ask that GICv3 refuses:
@@ -51,18 +51,20 @@
  *   -> pick_and_seat[96] -> klock_attach[48] -> arch_kernel_lock -> kickos_doorbell_poll
  *   -> kickos_doorbell_service -> kickos_irq_route_service[48] -> arch_irq_mask[48]
  *   -> wait_gicd_rwp[48] -> kpanic_refuse_unlocked[32]
- * On qemu-arm64-amp the AMP doorbell's payload drain wins, a ring's resynchronisation answering
- * its held calls:
- *   kickos_armv8a_irq[32] -> kickos_armv8a_gic_dispatch[32] -> kickos_doorbell_service[32]
- *   -> kickos_amp_node_service[32] -> amp::node_service[176] -> amp::take_reply[160]
- *   -> amp::depth_ok[144] -> amp::send[128] -> arch_ipi_send[32]
- *   -> kickos_armv8a_gic_doorbell_send[80]
+ * On qemu-arm64-amp the line of a stopped peer wins, offered again by the console drain and handed to
+ * the driver that waits for it:
+ *   kickos_armv8a_irq[32] -> kickos_armv8a_gic_dispatch[32] -> kickos_isr_irq[32]
+ *   -> console_tx_isr[80] -> console_tx_room_freed[32] -> endpoint_far_stopped_say[144]
+ *   -> kconsole_isr_record[48] -> cap_console_deliver[64] -> DeferredWake::wake[32]
+ *   -> sched::wake_no_resched[32] -> pi_drain_deaths[80] -> pi_settle_from[32]
+ *   -> notify_lend_owe[48] -> start_watch_owe_into[64] -> task_decl_dying_owe[64] -> slot_of[32]
+ *   -> Kernel::tasks[64]
  * Reserved at that reading. */
-#define KICKOS_ARMV8A_TRAP_DEPTH_IRQ 848
+#define KICKOS_ARMV8A_TRAP_DEPTH_IRQ 912
 
 /* An interrupt's whole extent below the sp it interrupts, FRAME + DEPTH_IRQ, which
  * arch_armv8a.cc asserts: the frame term of every class an interrupt can land under. */
-#define KICKOS_ARMV8A_TRAP_NEST 1648
+#define KICKOS_ARMV8A_TRAP_NEST 1712
 
 /* The EL0 synchronous entry on the block, the syscall and the fault it contains. 2016 on
  * qemu-arm64-gicv3 and smp12 under the KickOS toolchain's GCC 16.2, a task create seeding the
@@ -78,7 +80,7 @@
 /* An interrupt nested below arch_irq_window, the one place a system call opens interrupts on the
  * block: the EL0 synchronous entry's frame and an interrupt's whole extent, FRAME + NEST, which
  * arch_armv8a.cc asserts. */
-#define KICKOS_ARMV8A_TRAP_WINDOW 2448
+#define KICKOS_ARMV8A_TRAP_WINDOW 2512
 
 /* The system call's descent to arch_irq_window, above SYSWIN's frame. 352 on every armv8a
  * preset:
@@ -93,7 +95,7 @@
  *   -> console_wake[48] -> ...
  *   -> klock_attach[48] -> arch_kernel_lock -> ... -> wait_gicd_rwp[48]
  *   -> kpanic_refuse_unlocked[32]
- * NEST + 2048 = 3696 is the block's deepest need, against 4092 above the canary. */
+ * NEST + 2048 = 3760 is the block's deepest need, against 4092 above the canary. */
 #define KICKOS_ARMV8A_TRAP_DEPTH_EXITK 2048
 
 /* The same stubs through the switch. 1856 on qemu-arm64-gicv3 and smp12, 1808 on

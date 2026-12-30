@@ -94,6 +94,26 @@ TEST(ConsoleHeldRtt, ARecordLineOfferedAgainIsOnRttOnce)
     });
 }
 
+TEST(ConsoleHeldRtt, AnInterruptsRecordOfferedAgainIsOnRttOnce)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing);
+        consoleseam::set_slot_free(0);
+        consoleseam::g_current = thread(1);
+        while (kickos::kconsole_write_user("f", 1, false) > 0)
+        {
+        }
+        g_rtt.clear();
+        ringleaves::g_in_isr = true;
+        EXPECT_EQ(kickos::kconsole_isr_record("line\n", 5), 0);
+        consoleseam::set_slot_free(1);
+        console_tx_isr();
+        EXPECT_EQ(kickos::kconsole_isr_record("line\n", 5, true), 5);
+        ringleaves::g_in_isr = false;
+        EXPECT_EQ(g_rtt, "line\n");
+    });
+}
+
 // The control: a kernel line is offered once, and RTT carries it whatever the chip did with it.
 TEST(ConsoleHeldRtt, AKernelLineReachesRttUnderADriver)
 {

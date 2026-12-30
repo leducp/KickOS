@@ -30,6 +30,29 @@ namespace kickos
         // The kernel's line on the device a published console driver's death gave back.
         inline constexpr char const kConsoleReclaimed[] =
             "\nkernel: console driver task ended, console reclaimed\n";
+        // A line of an AMP node: a peer's kernel has stopped. node_stopped_line writes it.
+        inline constexpr char const kNodeStoppedHead[] = "KickOS: node ";
+        inline constexpr char const kNodeStoppedTail[] = " stopped\n";
+        // Two digits: a node mask is 32 bits wide.
+        inline constexpr unsigned kNodeStoppedMax = sizeof(kNodeStoppedHead) + sizeof(kNodeStoppedTail);
+        constexpr unsigned node_stopped_line(char (&out)[kNodeStoppedMax], unsigned node)
+        {
+            unsigned at = 0;
+            for (char const* c = kNodeStoppedHead; *c != '\0'; c++)
+            {
+                out[at++] = *c;
+            }
+            if (node >= 10u)
+            {
+                out[at++] = static_cast<char>('0' + node / 10u);
+            }
+            out[at++] = static_cast<char>('0' + node % 10u);
+            for (char const* c = kNodeStoppedTail; *c != '\0'; c++)
+            {
+                out[at++] = *c;
+            }
+            return at;
+        }
         inline constexpr char const kBlockInIsr[] = "kickos: blocking operation from ISR context";
         inline constexpr char const kResumeNoSwitch[] = "wq_confirm_resume: switch never landed";
         inline constexpr char const kUserPanicNoMsg[] = "user panic (no readable message)";

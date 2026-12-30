@@ -84,6 +84,8 @@ namespace kickos
         extern uint32_t g_held_len;
         extern uint32_t g_held_off;
         extern uint32_t g_console_noted;
+        // The room the last refused writer asked the console's ring for.
+        extern uint32_t g_room_wanted;
         extern uint32_t g_console_reclaimed;
         // The formats kprintf_fault was handed, oldest first, past the last one dropped. Reset
         // clears them.

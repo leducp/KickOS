@@ -174,6 +174,18 @@ fault records and panic included, goes to its own UART, or nowhere when its entr
 (`KICKOS_CONSOLE_CHIP` and `KICKOS_CONSOLE_RTT` are then 0 in that image, so no path of its
 kernel touches a UART, and no node's kernel touches another node's UART, its bring-up included).
 
+**A kernel prints `KickOS: node <n> stopped` when a peer's kernel has stopped**, once a peer
+(`endpoint_far_stopped_say`). The doorbell interrupt that ended the calls parked on that peer prints it, with
+the kernel lock released, as an interrupt's record line (`kconsole_isr_record`): queued whole in the
+kernel's ring, or held for the driver of a published console, and it never waits for the device. A peer
+that stopped before this node booted is printed as this node opens its ports, after the banner. A line a
+full ring refuses is offered again once the TX interrupt has made room, ahead of the waiting writers, and
+at the next doorbell. Elsewhere only a later doorbell offers it again: on a published console whose driver
+holds too many lines, on a reclaimed one, and on one with no TX interrupt. The stopped peer rings no more, so
+between two nodes such a line is lost. The calls to that peer answer `-KOS_EPIPE` all the same. A kernel whose
+entry is `none` prints nothing, as for its other lines: it does not use its tasks' relay, which may be on the
+node that stopped.
+
 A node's tasks write their own UART, or another node's console as an ordinary cross-node service:
 
 - The owner node's composition runs the stock relay, the program `amprelay`
@@ -233,7 +245,9 @@ returns; the bytes leave later, in an interrupt.
   `irq_line < 0` and is drained instead by `drain_in_producer`, in the producer's own
   context, by every producer until its own line has left. Each byte is taken and pushed
   under the lock into a slot found free there, so producers drain one ring in order and none
-  holds a byte across a preemption; only the wait for a slot runs with the lock open.
+  holds a byte across a preemption; only the wait for a slot runs with the lock open. An
+  interrupt's record line there sends the bytes that find a slot free and waits for none: the
+  rest goes ahead of the next producer's line.
 
 **Why the lock is brief, and why it is correct.** The drain ISR runs at
 `PRIO_DEVICE` (0x30). `IrqLock` raises `BASEPRI` to 0x20, which masks everything

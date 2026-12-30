@@ -913,8 +913,14 @@ next doorbell service:
 - ends every other call and send parked on that node with `-KOS_EPIPE`, deadline or not: one that waits
   for an answer, and one that waits for a slot of the ring;
 - refuses every later call and send to it with `-KOS_EPIPE`, `KOS_POLL` included;
-- drops the calls and sends of the stopped node that no receiver has taken, as a local request dies with
-  its sender. One a receiver has taken is that receiver's to answer, and its reply answers 0.
+- drops the calls of the stopped node that no receiver has taken: nobody is left to take the answer. One a
+  receiver has taken is that receiver's to answer, and its reply answers 0;
+- keeps the sends of the stopped node that no receiver has taken. A later receive takes them, in their
+  order: a last print line or a last sensor value is still of use, and its bytes are in the window, not in
+  the dead node's memory. A send its sender had withdrawn before the stop is not delivered. Where the
+  endpoint dies first, the send goes with it. A blocked send between two threads of one node still dies
+  with its sender;
+- prints `KickOS: node <n> stopped` on its kernel's console, once (`console.md`, *An AMP node's console*).
 
 `-KOS_EPIPE` does not say whether the stopped node had taken the request. Nothing else changes for the
 peer, and only a chip reset brings the node back.
@@ -924,7 +930,13 @@ each peer (`amp::stop_tell`), and then a doorbell. It takes no ring slot, so a f
 back. It stays there, so a peer that was masked or had not booted finds it at its next service or in
 `amp::window_init`. The stopping node writes it with its interrupts masked for good, takes no lock and
 waits for nothing. The peer reads the word before it drains the replies. A chip that stops another node
-itself, as the ESP32-C6's HP node does, calls `kickos_amp_node_stopped` instead (`arch.h`).
+itself, as the ESP32-C6's HP node does, calls `kickos_amp_node_stopped` instead (`arch.h`). The same rules
+hold: the window is in the HP SRAM, which the stop leaves as it was, and a slot counts only once the head
+index past it is written, so a node stopped in the middle of a publication has published nothing.
+
+An answer to a stopped node, a refusal or the count of a send, is written while its reply ring has room,
+and nobody reads it. Past that it is dropped, so the call slot always comes back and every send left in
+the ring is taken in.
 
 Three limits:
 

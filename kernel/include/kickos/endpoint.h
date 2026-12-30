@@ -152,6 +152,10 @@ namespace kickos
         uint32_t stopped = 0;
         // Bit n: node n's parked callers and senders are still to be told.
         uint32_t stop_owed = 0;
+        // Bit n: the line that says node n stopped is still to be printed.
+        uint32_t stop_unsaid = 0;
+        // Bit n: the console refused that line once.
+        uint32_t stop_refused = 0;
     };
 
     // Wake this node's threads waiting in a blocking far send or call for a slot of a lane that
@@ -170,9 +174,13 @@ namespace kickos
     // Whether `node` is stopped for good.
     bool endpoint_far_node_stopped(uint32_t node);
     // Fail with -KOS_EPIPE every far call and send parked on a node stopped since the last pass,
-    // and withdraw those it sent here that no receiver has taken. Run by the node service after
-    // its drain, so a reply already in the ring is delivered.
+    // and withdraw the calls it made here that no receiver has taken: its sends stay for one. Run by
+    // the node service after its drain, so a reply already in the ring is delivered.
     void endpoint_far_stopped_abort(Held held);
+    // Print the line of each node stopped since the last call, once a node. A line the console
+    // refuses is offered again by the next doorbell, or once the console's ring has room for it.
+    // Interrupt or kernel init, no lock held.
+    void endpoint_far_stopped_say(void);
     // Withdraw the far send or call `t` published, as `t` leaves its WAIT_EP_FAR_REPLY park.
     void endpoint_far_call_withdraw(Thread const* t);
 

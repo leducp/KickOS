@@ -4,7 +4,8 @@
 #
 # Boots a partition whose nodes stop one after the other, by a panic or an ordered shutdown, and
 # asserts that each node still running saw it: its parked callers ended with -KOS_EPIPE, its later
-# calls were refused, and it went on. The emulator ends with the last node, so a node that hangs or
+# calls were refused, its kernel printed the stop once, and it went on; and that the last node took
+# the send each other left behind. The emulator ends with the last node, so a node that hangs or
 # takes the machine with it fails here too, and it ends with that node's own status, which it gives
 # only once it has seen the others stop.
 #
@@ -75,14 +76,24 @@ while [ "$victim" -ge 0 ]; do
     if [ "$victim" -ne "$LAST" ]; then
         said "node $victim did not answer node $LAST before it stopped" \
             "^ampstop: node $victim answers node $LAST\$"
+        if heard "$LAST" "$victim"; then
+            said "node $LAST did not take the send of node $victim" \
+                "^ampstop: node $LAST took the send node $victim left, and no call\$"
+        fi
         node=0
+        lines=0
         while [ "$node" -lt "$NODES" ]; do
+            if { [ "$node" -lt "$victim" ] || [ "$node" -eq "$LAST" ]; } && ! is_mute "$node"; then
+                lines=$((lines + 1))
+            fi
             if { [ "$node" -lt "$victim" ] || [ "$node" -eq "$LAST" ]; } && heard "$node" "$victim"; then
                 said "node $node did not outlive node $victim" \
                     "^ampstop: node $node outlived node $victim: [0-9]+ parked callers ended, later ones refused\$"
             fi
             node=$((node + 1))
         done
+        seen="$(printf '%s\n' "$ALL" | grep -cE "^KickOS: node $victim stopped\$")"
+        [ "$seen" -eq "$lines" ] || fail "$seen kernel(s) printed that node $victim stopped and $lines should have"
     fi
     victim=$((victim - 1))
 done

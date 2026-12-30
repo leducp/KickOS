@@ -7,6 +7,8 @@
 #include "amp_hold_seam.h"
 
 #include <kickos/arch/arch.h>
+#include <kickos/console_tx.h>
+#include <kickos/kernel.h>
 #include <kickos/stdout_port.h>
 
 namespace kickos
@@ -18,6 +20,25 @@ namespace kickos
         uint32_t g_frame_results = 0;
         void (*g_after_snapshot)() = nullptr;
         uint32_t g_snapshot_hooks = 0;
+        std::string g_printed;
+        uint32_t g_offers = 0;
+        uint32_t g_offers_again = 0;
+        bool g_console_full = false;
+    }
+
+    int kconsole_isr_record(char const* buf, size_t n, bool again)
+    {
+        amphold::g_offers++;
+        if (again)
+        {
+            amphold::g_offers_again++;
+        }
+        if (amphold::g_console_full)
+        {
+            return 0;
+        }
+        amphold::g_printed.append(buf, n);
+        return static_cast<int>(n);
     }
 
     void amp_hold_after_snapshot()
@@ -39,6 +60,11 @@ extern "C"
     {
         kickos::amphold::g_raises++;
         kickos::amphold::g_raise_mask |= cores;
+    }
+
+    uint32_t console_tx_line_needed(char const*, size_t n, int)
+    {
+        return static_cast<uint32_t>(n);
     }
 
     // One thread of execution: the pairing this orders has no second side here.

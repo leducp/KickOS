@@ -1109,7 +1109,7 @@ count, not a time: one run of the handler makes, for each of the seven paths, at
 four lines, then one node service where a stop was requested, all with interrupts off. A
 record line is never written at the device from the handler: it is held whole for a published
 console's driver or queued whole in a ring that a TX interrupt drains, and dropped otherwise (before
-the ring is armed, after a reclaim or a panic, on a ring with no TX interrupt or with no room).
+the ring is armed, after a reclaim or a panic, or on a ring with no room).
 
 - **Master 1, the LP CPU**, on the amp2 HP node: node 1's stop is requested. The HP kernel
   requests the PMU's sleep flow with stall and reset enabled and every wake source cleared (TRM

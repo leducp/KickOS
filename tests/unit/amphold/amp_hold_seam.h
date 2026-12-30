@@ -6,6 +6,8 @@
 
 #include <stdint.h>
 
+#include <string>
+
 namespace kickos
 {
     namespace amphold
@@ -18,6 +20,11 @@ namespace kickos
         // Fired after far_hold_copy snapshots a slot, before its second liveness check.
         extern void (*g_after_snapshot)();
         extern uint32_t g_snapshot_hooks;
+        // What an interrupt printed, and what it offered the console a second time.
+        extern std::string g_printed;
+        extern uint32_t g_offers;
+        extern uint32_t g_offers_again;
+        extern bool g_console_full;
     }
 }
 

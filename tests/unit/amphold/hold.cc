@@ -231,6 +231,10 @@ namespace kickos
                     KSeam::SetUp();
                     amp_reset();
                     amphold::g_raises = 0;
+                    amphold::g_printed.clear();
+                    amphold::g_offers = 0;
+                    amphold::g_offers_again = 0;
+                    amphold::g_console_full = false;
                     amphold::g_raise_mask = 0;
                     g_after_service = nullptr;
                     amphold::g_after_snapshot = nullptr;
@@ -3521,9 +3525,9 @@ namespace kickos
             EXPECT_EQ(endpoint_far_send_waiting(OTHER, OTHER_LANE.index), 0u);
         }
 
-        // A stopped node's request is withdrawn where no receiver has taken it, and one a receiver
-        // did take is still that receiver's to answer.
-        TEST_F(AmpHold, a_stopped_nodes_held_request_reaches_no_receiver)
+        // A stopped node's call is withdrawn where no receiver has taken it, and one a receiver did
+        // take is still that receiver's to answer.
+        TEST_F(AmpHold, a_stopped_nodes_held_call_reaches_no_receiver)
         {
             uint32_t ep = KCAP_INVALID;
             seat_receiver(1, PRIO_RECEIVER, &ep);
@@ -3556,6 +3560,174 @@ namespace kickos
             peer_dies(nullptr);
             EXPECT_EQ(endpoint_reply(reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u), 0);
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 1u);
+        }
+
+        namespace
+        {
+            int32_t receive_now(uint32_t ep, kos_reply_recv_opts* opts)
+            {
+                poison_rbuf();
+                kos_reply_recv_opts_init(opts, ep, 0, KOS_POLL);
+                return endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
+                                           kos_call_lens_pack(0, RECV_CAP),
+                                           reinterpret_cast<uintptr_t>(opts));
+            }
+
+            void takes_the_send(uint32_t ep, uint8_t fill)
+            {
+                uint32_t const tail = call_ring().tail.v[SERVED.index].load();
+                kos_reply_recv_opts opts{};
+                ASSERT_EQ(receive_now(ep, &opts), static_cast<int32_t>(CALL_LEN)) << "the send was lost";
+                EXPECT_TRUE(rbuf_holds(fill));
+                EXPECT_EQ(opts.info.reply_to, KOS_REPLY_NONE);
+                EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 1u) << "the send kept its slot";
+            }
+
+            // The dead node read none of the answers it was given.
+            void fill_answer_ring()
+            {
+                amp::Ring& r = answer_ring();
+                r.head.v[0].store(r.tail.v[0].load() + amp::RING_SLOTS);
+            }
+        }
+
+        TEST_F(AmpHold, a_stopped_nodes_held_send_is_taken_by_a_later_receive)
+        {
+            uint32_t ep = KCAP_INVALID;
+            seat_receiver(1, PRIO_RECEIVER, &ep);
+            peer_sends(CALL_FILL);
+            doorbell();
+            peer_dies(nullptr);
+            ASSERT_NO_FATAL_FAILURE(takes_the_send(ep, CALL_FILL));
+            kos_reply_recv_opts opts{};
+            EXPECT_EQ(receive_now(ep, &opts), -KOS_EAGAIN) << "the send was taken twice";
+        }
+
+        // The notice is read before the call ring, and a dead node rings no second time: one pass
+        // takes in every send, with no slot of the reply ring to reserve for any.
+        TEST_F(AmpHold, a_stopped_nodes_unread_sends_are_all_taken_with_its_reply_ring_full)
+        {
+            uint32_t ep = KCAP_INVALID;
+            seat_receiver(1, PRIO_RECEIVER, &ep);
+            fill_answer_ring();
+            uint32_t const answers = answer_ring().head.v[0].load();
+            peer_calls(0xF0u);
+            for (uint32_t i = 1; i < SERVED.slots; i++)
+            {
+                peer_sends(static_cast<uint8_t>(0x10u * i));
+            }
+            peer_dies(nullptr);
+            for (uint32_t i = 1; i < SERVED.slots; i++)
+            {
+                ASSERT_NO_FATAL_FAILURE(takes_the_send(ep, static_cast<uint8_t>(0x10u * i))) << i;
+            }
+            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), call_ring().head.v[SERVED.index].load());
+            EXPECT_EQ(answer_ring().head.v[0].load(), answers) << "an unread answer was overwritten";
+        }
+
+        TEST_F(AmpHold, an_answer_a_stopped_node_has_no_room_for_gives_its_call_slot_back)
+        {
+            uint32_t ep = KCAP_INVALID;
+            seat_receiver(1, PRIO_RECEIVER, &ep);
+            kos_reply_t reply_to = KOS_REPLY_NONE;
+            take_and_keep(ep, &reply_to);
+            ASSERT_FALSE(HasFailure());
+            uint32_t const tail = call_ring().tail.v[SERVED.index].load();
+            uint32_t const unsent = amp::counts(ME).of[KOS_AMP_COUNT_REPLY_UNSENT].load();
+            fill_answer_ring();
+            peer_dies(nullptr);
+            EXPECT_EQ(answer_one(reply_to), 0);
+            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 1u) << "the call slot is lost";
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_REPLY_UNSENT].load(), unsent);
+        }
+
+        // An answer the full ring refused while the node still ran.
+        TEST_F(AmpHold, an_answer_owed_to_a_node_that_then_stops_gives_its_call_slot_back)
+        {
+            uint32_t ep = KCAP_INVALID;
+            seat_receiver(1, PRIO_RECEIVER, &ep);
+            kos_reply_t reply_to = KOS_REPLY_NONE;
+            take_and_keep(ep, &reply_to);
+            ASSERT_FALSE(HasFailure());
+            uint32_t const tail = call_ring().tail.v[SERVED.index].load();
+            fill_answer_ring();
+            EXPECT_EQ(answer_one(reply_to), 0);
+            ASSERT_EQ(call_ring().tail.v[SERVED.index].load(), tail) << "nothing is owed";
+            peer_dies(nullptr);
+            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 1u);
+        }
+
+        TEST_F(AmpHold, a_stopped_nodes_held_send_goes_back_with_its_endpoint)
+        {
+            uint32_t ep = KCAP_INVALID;
+            Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
+            peer_sends(CALL_FILL);
+            uint32_t const tail = call_ring().tail.v[SERVED.index].load();
+            fill_answer_ring();
+            peer_dies(nullptr);
+            ASSERT_EQ(call_ring().tail.v[SERVED.index].load(), tail) << "the send is not held";
+            {
+                IrqLock lock;
+                ASSERT_EQ(handle_close(r, ep, lock), 0);
+            }
+            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 1u);
+        }
+
+        TEST_F(AmpHold, a_stopped_nodes_held_send_a_resynchronisation_freed_is_not_delivered)
+        {
+            uint32_t ep = KCAP_INVALID;
+            seat_receiver(1, PRIO_RECEIVER, &ep);
+            peer_sends(CALL_FILL);
+            peer_dies(nullptr);
+            fill_answer_ring();
+            resync_under_the_hold();
+            kos_reply_recv_opts opts{};
+            EXPECT_EQ(receive_now(ep, &opts), -KOS_EAGAIN);
+            EXPECT_TRUE(rbuf_untouched(g_rbuf));
+        }
+
+        // --- the line that says so ----------------------------------------------------------
+        TEST_F(AmpHold, each_stopped_node_is_printed_once)
+        {
+            run_above_the_waiters();
+            doorbell();
+            EXPECT_EQ(amphold::g_offers, 0u);
+            both_peers_die(nullptr);
+            EXPECT_EQ(amphold::g_printed, "KickOS: node 1 stopped\nKickOS: node 2 stopped\n");
+            doorbell();
+            kickos_amp_node_stopped(PEER);
+            doorbell();
+            EXPECT_EQ(amphold::g_offers, 2u) << "a line was offered again";
+        }
+
+        TEST_F(AmpHold, a_node_that_stopped_before_this_one_booted_is_printed_as_its_calls_open)
+        {
+            notice_of(PEER).store(amp::NODE_STOPPED);
+            amp::window_init();
+            amp::calls_open();
+            EXPECT_EQ(amphold::g_printed, "KickOS: node 1 stopped\n");
+        }
+
+        TEST_F(AmpHold, a_stopped_nodes_line_a_full_console_refused_is_offered_again)
+        {
+            run_above_the_waiters();
+            amphold::g_console_full = true;
+            peer_dies(nullptr);
+            EXPECT_EQ(amphold::g_offers, 1u);
+            EXPECT_EQ(amphold::g_offers_again, 0u);
+            EXPECT_EQ(g_room_wanted, strlen("KickOS: node 1 stopped\n")) << "nothing brings the line back";
+            amphold::g_console_full = false;
+            endpoint_far_stopped_say();
+            EXPECT_EQ(amphold::g_printed, "KickOS: node 1 stopped\n");
+            EXPECT_EQ(amphold::g_offers_again, 1u) << "a debug probe reads the line twice";
+            endpoint_far_stopped_say();
+            EXPECT_EQ(amphold::g_offers, 2u);
+        }
+
+        TEST(AmpLine, a_node_of_two_digits_fits_its_line)
+        {
+            char line[diag::kNodeStoppedMax];
+            EXPECT_EQ(std::string(line, diag::node_stopped_line(line, 31u)), "KickOS: node 31 stopped\n");
         }
 
         // --- a node its chip stopped ------------------------------------------------------
@@ -3611,6 +3783,19 @@ namespace kickos
             EXPECT_TRUE(cbuf_holds(g_cbuf, REPLY_FILL, REPLY_LEN));
             EXPECT_EQ(c->wait_kind, WAIT_NONE);
             EXPECT_EQ(call(far), -KOS_EPIPE) << "the next call to the stopped node parked";
+        }
+
+        // The stop is a request: the node may run on for a few instructions, and publish.
+        TEST_F(AmpHold, what_a_node_publishes_behind_its_chips_stop_is_a_send_or_nothing)
+        {
+            uint32_t ep = KCAP_INVALID;
+            seat_receiver(1, PRIO_RECEIVER, &ep);
+            node_stops(nullptr);
+            peer_calls(0x10u);
+            peer_sends(CALL_FILL);
+            doorbell();
+            ASSERT_NO_FATAL_FAILURE(takes_the_send(ep, CALL_FILL));
+            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), call_ring().head.v[SERVED.index].load());
         }
 
         TEST_F(AmpHold, senders_waiting_for_a_stopped_nodes_ring_are_told_and_no_other)
