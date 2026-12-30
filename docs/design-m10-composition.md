@@ -303,7 +303,7 @@ so two entries may name one pin.
 | `budgets` | mapping | no | a figure per budget kind of the kernel build (`KICKOS_BUDGET_*`), the budget of each task that states none of that kind in place of the build's default, raised to what the task holds; `cap_slots` is refused here, a task's capability slots being `caps`. `ram_bytes` on a board that does not translate is RAM set aside for the task, used or not, and 0 where nothing states it: a task that calls `kos_ram_alloc` states the bytes it reserves |
 | `caps` | integer | no | the slots of the capability table of each task that states none of its own, in whole chunks. All threads of a task share its table. Without it: a slot for each object the task's budgets allow and for each capability it is passed |
 | `reserve` | mapping | no | a figure per budget kind, added to the pool that kind sizes beside every task's budget and the init's |
-| `shared` | list | no | shared regions: `name` (a `/shm` path), a nonzero `size` and `cache`, and `partition: true` for a partition region, which lives in the partition's user share and every node naming it maps |
+| `shared` | list | no | shared regions: `name` (a `/shm` path), a nonzero `size`, and either `cache` or `partition: true`: a partition region lives in the partition's user share, every node naming it maps it, and it takes no `cache` |
 | `tasks` | list | yes | in declaration order; ready tasks start in that order |
 | `dma` | mapping | no | the DMA memory of each device that has some, by device path: its bytes, set aside at boot for the device whoever holds it, used or not. The device is a `bus_master` that a task's `devices` or `dynamic_devices` names. `reference/dma.md` says what the holder gets |
 | `dynamic_devices` | list of device paths | no | device windows no task holds at boot, any of which a task holding `memory` may grant a task it spawns at run time |
@@ -493,7 +493,7 @@ file states what the part is, never a verdict -- and each name says where it may
 | `device_not_isolated` | task | a device grant the unit cannot see | `covers_devices: false` (the K64F) |
 | `coarse_gate` | task | a gate wider than the window, so the neighbours come along | a `device_gate` wider than the window, a whole-port register bank, or the channels of a `module_gate` module held by different tasks, the kernel's console counting as one |
 | `bus_master` | task | a device that writes memory by physical address | `bus_master: true` (DMA engines, virtio, Ethernet and USB controllers) |
-| `cached_incoherent` | composition | a `cached` region shared without coherence | `data_cache`, `cores` `smp`, or a `bus_master` reaching the region |
+| `cached_incoherent` | composition | a `cached` region a bus master reaches past the data cache | `data_cache` and a `bus_master` reaching the region |
 
 A platform-wide limitation is accepted once, at the top of the composition; one that belongs to
 a grant is accepted on the task holding it, so the risk sits beside the grant that takes it, and
@@ -509,16 +509,17 @@ board spends (console, LEDs, parts, buses or reserved pins) or another task hold
 pin with who has it.
 Port I/O is not on the list: it has a real grant.
 
-A shared region's `cache` is `cached` or `uncached`, and it is required, since whether a
+The `cache` of a region one node keeps is `cached` or `uncached`, and it is required, since whether a
 region may sit in a data cache is a decision about who touches it and never a default. It
 becomes the region's memory type in the table: `uncached` is `KOS_MEM_NOCACHE`, the one memory
 type the kernel knows, and `cached` is ordinary memory. Admission checks it against what
 the region is shared with. Among tasks of one image a `cached` region is sound: they run on
 one core, or on a shared kernel's cores, which the multicore contract admits only where memory
-is coherent. Where a bus master reaches a region, or where a region is shared across the nodes
-of a partition whose chip file does not declare those nodes coherent -- the i.MX 8M Plus's A53
-cluster and M7 are not -- `cached` is refused unless the platform limitation is accepted and
-the users do their own cache maintenance. And `uncached` is refused where the protection unit
+is coherent. Where a bus master reaches a region, `cached` is refused unless the platform limitation is
+accepted and the users do their own cache maintenance. A partition region states no `cache`: it has the memory type of the
+window it lives in, which the kernel build derives from the chip file: uncached where the nodes'
+cores are not declared coherent, as the i.MX 8M Plus's A53 cluster and M7 are not. Nothing
+accepts a cached window there. And `uncached` is refused where the protection unit
 cannot express a memory type and the memory is data-cached; where the part has no data cache
 over it, as the ESP32-C6's SRAM has none, both values are equivalent and both admitted.
 
@@ -607,9 +608,9 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   states. `memory.uncached`, `memory.cached-incoherent`.
 - **Partition**: the node compositions admitted together by the partition build
   (`kickos_compose(<system> PARTITION <node0.yaml>...)`, `kickos_compose partition`): `partition.device`, `partition.line`, `partition.pin`, `partition.port`,
-  `partition.unserved`, `partition.region`, `partition.cached-incoherent`,
-  `partition.gate-budget`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a `cached` region shared across
-  nodes the chip file does not declare coherent, unless accepted. One composition's admission
+  `partition.unserved`, `partition.region`, `partition.cached-incoherent`, `partition.window-cached`,
+  `partition.gate-budget`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a window mapped cached
+  over nodes the chip file does not declare coherent. One composition's admission
   cannot see either: the partition build admits the node compositions together. A node composition
   admitted alone passes unless it names a crossing or a partition region, and the tool prints what
   it did not check against the other nodes.

@@ -38,6 +38,10 @@ namespace kickos
         {
             return;
         }
+#if KICKOS_AMP_WINDOW_UNCACHED
+        // Before the clear: a dirty line a loader left would be written back over the zeroes.
+        arch_dcache_invalidate(amp_share_kernel_view(), AMP_SHARE_SIZE);
+#endif
         kmemset(amp_share_kernel_view(), 0, AMP_SHARE_SIZE);
 #if KICKOS_ARCH_ARENA_DCACHE
         arch_dcache_invalidate(amp_share_kernel_view(), AMP_SHARE_SIZE);

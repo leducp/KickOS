@@ -10,7 +10,6 @@ heap: 16384
 shared:
   - name: /shm/ampbook
     size: 256
-    cache: cached
     partition: true
 
 tasks:

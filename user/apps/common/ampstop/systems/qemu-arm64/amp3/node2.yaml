@@ -10,7 +10,6 @@ heap: 16384
 shared:
   - name: /shm/ampstop
     size: 512
-    cache: cached
     partition: true
 
 tasks:

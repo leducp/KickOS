@@ -63,13 +63,13 @@
       "name": "qemu-arm64-amp2-n0",
       "displayName": "QEMU virt (AArch64 Cortex-A53, EL1), node 0 of a two-image AMP partition",
       "inherits": "qemu-arm64",
-      "cacheVariables": { "KICKOS_TEST_SHAPE": "amp", "KICKOS_CONFIG_VARIANT": "amp2", "KICKOS_AMP_NODE_ID": "0" }
+      "cacheVariables": { "KICKOS_TEST_SHAPE": "amp", "KICKOS_CONFIG_VARIANT": "amp2", "KICKOS_AMP_NODE_ID": "0", "KICKOS_TEST_AMP_WINDOW_UNCACHED": "ON" }
     },
     {
       "name": "qemu-arm64-amp2-n1",
       "displayName": "QEMU virt (AArch64 Cortex-A53, EL1), node 1 of a two-image AMP partition",
       "inherits": "qemu-arm64",
-      "cacheVariables": { "KICKOS_TEST_SHAPE": "amp", "KICKOS_CONFIG_VARIANT": "amp2", "KICKOS_AMP_NODE_ID": "1" }
+      "cacheVariables": { "KICKOS_TEST_SHAPE": "amp", "KICKOS_CONFIG_VARIANT": "amp2", "KICKOS_AMP_NODE_ID": "1", "KICKOS_TEST_AMP_WINDOW_UNCACHED": "ON" }
     },
     {
       "name": "qemu-arm64-amp3-n0",

@@ -596,6 +596,12 @@ partition does not name. No syscall is involved and nothing is minted at run tim
 the words its slots carry, belong to that version. They hold no version number, and at run time no node
 checks another's.
 
+**The window is cached or uncached for the whole partition, and the chip file decides.** Where the nodes'
+cores are not coherent, every node maps all of it non-cacheable, the kernels' part and the tasks'
+share (`docs/reference/porting.md`, *Data-cache maintenance*). `KOS_AMP_SHARE_UNCACHED` and the two flag macros of
+`<kickos/amp.h>` say which to a program. Between nodes the window carries plain loads, stores and
+fences: no compare-and-swap and no atomic addition, in the kernel or in a task.
+
 **A node that serves must not return from `main`.** Root returning ends that node's kernel
 (`<kickos/sys/init.h>`). The other nodes run on, and every call to it fails with `-KOS_EPIPE` until
 the chip resets (*A node that stops* below). A node that only calls may return as any app does.

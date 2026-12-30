@@ -128,7 +128,7 @@ def manifest(facts, knobs):
             "reset_owner": knob(knobs, "KICKOS_AMP_RESET_OWNER", 0),
             "ports": facts["amp"]["ports"],
             "share": Hex(knob(knobs, "KICKOS_AMP_USER_SHARE_SIZE", 0)),
-            "share_cache": "cached",
+            "window_cache": "cached",
             "image": "shared",
         }
         if knob(knobs, "KICKOS_AMP_OWN_IMAGE", 0):
@@ -145,8 +145,8 @@ def manifest(facts, knobs):
                 at += size
             target["amp"]["slices"] = slices
             target["amp"]["window"] = [Hex(at), Hex(knob(knobs, "KICKOS_AMP_SHARED_SIZE"))]
-        if knobs.get("KICKOS_AMP_USER_SHARE_UNCACHED") is True:
-            target["amp"]["share_cache"] = "uncached"
+        if facts["amp"]["window_uncached"]:
+            target["amp"]["window_cache"] = "uncached"
 
     # The rule the kernel applies whether or not the build enforces: it rounds every arena block and
     # checks every device window by it. A translating build has none, its page being the chip file's.

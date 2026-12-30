@@ -1719,8 +1719,28 @@ core: the LX6 refuses the second bind at boot.
 ### Data-cache maintenance (`arch_dcache_flush`, `arch_dcache_invalidate`)
 
 Make this core's writes over a range visible to an observer that does not snoop, and such an
-observer's writes visible to this core. A DMA engine on a non-snooping bus is the ordinary case;
-a companion core across a window that is not coherent is the other.
+observer's writes visible to this core. A DMA engine on a non-snooping bus is the ordinary case.
+
+**The window of an AMP partition needs none, because its memory type is derived.** It is cached where the
+chip file states that the cores of all the nodes see one memory coherently (`data_cache: false`, or
+one cluster with `smp: true`), and normal non-cacheable everywhere else, for the kernels' part and
+for the tasks' share alike (`kickos_amp_window_type`, `cmake/amp_share.cmake`). No option states it. The
+configure refuses a window that must be uncached where the kernel does not translate, where a page
+entry carries no memory type, and where the nodes share one image.
+
+A port that lets a node have an image of its own owes three things under `KICKOS_AMP_WINDOW_UNCACHED`:
+
+- its boot tables map the whole window with the non-cacheable type, and nothing else it maps reaches
+  the window. `tests/static/check_image_rules.sh` reads the type out of the built tables:
+  `arm64_window` in the window's own blocks of both roots' level-2 tables, `rv64_node_map` in the
+  kernel window's table, where it also refuses a leaf outside the node's memory. Neither looks for
+  another alias of the window, so that part is the port's to hold;
+- its `arch_dcache_invalidate` runs before `arch_init`: `arch_amp_shared_zero` drops the lines a
+  loader left over the window before it clears it, as `amp_share_clear` does for the tasks' share;
+- its barriers reach a node outside the core's own shareability domains: `dmb sy` in place of
+  `dmb ish` on armv8a. RV64's fences name no domain.
+
+`tools/amp/build-partition.sh` refuses to merge two images whose window types differ.
 
 **Concepts, so no line size crosses the seam.** The backend reads its own line size and rounds
 the range out to it, which is what keeps a caller from carrying a figure that has to stay in step:

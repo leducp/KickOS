@@ -290,6 +290,8 @@ config KICKOS_AMP_SHARED_SIZE
 	default 0x0
 	help
 	  Sits above every node's slice and holds the window and the per-node counts.
+	  Its memory type is derived: cached where the chip file states the partition's
+	  cores coherent, uncached where it does not.
 	  Sized so a part whose protection unit can
 	  describe the partition has one region to name.
 
@@ -303,16 +305,6 @@ config KICKOS_AMP_USER_SHARE_SIZE
 	  as a reservation at boot, so root maps it, or any whole-granule part of it, as it
 	  maps a block of its own. A whole number of the protection unit's granules, a page
 	  on a translating node. Zero seats nothing.
-
-config KICKOS_AMP_USER_SHARE_UNCACHED
-	bool "The tasks' share is uncached"
-	depends on KICKOS_AMP_POSTURE_OWN_IMAGE
-	help
-	  The share's one memory type, a fact of the whole partition. Every mapping of it
-	  carries it, the kernel's own included, and a window or a grant asking the other
-	  is refused. Only a translating build maps the kernel's view with a type of its
-	  own, so the configure refuses it elsewhere; on a translating node whose kernel
-	  maps in 2 MiB blocks an uncached share is a whole number of them.
 
 # Optional separate text span for XIP targets. Shared writable data stays
 # in the data span. Zero selects a single span.

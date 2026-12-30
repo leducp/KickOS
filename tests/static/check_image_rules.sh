@@ -37,12 +37,17 @@
 #   no_alloc     an image whose programs never allocate defines no _malloc_r or _free_r in its
 #                ELF or any embedded program's, read where kos_exit is defined: newlib's
 #                allocator is in every link's archive members, and --gc-sections alone drops it
-#   arm64_share  in both boot roots' level-2 tables (kickos_arm64_ram_table and
-#                kickos_arm64_kernel_ram_table) every valid block holding part of the AMP user
-#                share selects the MAIR_EL1 slot given, and those blocks cover the whole share
+#   arm64_window  in both boot roots' level-2 tables (kickos_arm64_ram_table and
+#                kickos_arm64_kernel_ram_table) every valid block holding part of the window all AMP
+#                nodes write selects the MAIR_EL1 slot given, is inner shareable where that slot is 0, the
+#                cached one, and those blocks cover the whole window. Nothing outside those two tables
+#                is read. Cores do not keep a cached block that is not shareable coherent.
+#                No emulator models a data cache, so no run misses a wrong type
 #   rv64_node_map  the kernel window's boot table (kickos_rv64_kernel_l1) maps every 2 MiB of the two
-#                spans given, an AMP node's slice and the region every node writes, and nothing else:
-#                a peer's slice left mapped shows in no run, the PMP refusing the access as well
+#                spans given, an AMP node's slice and the window every node writes, each with the
+#                memory type given with it (bits 63:54, as rv64_wx takes them), and nothing else:
+#                a peer's slice left mapped shows in no run, the PMP refusing the access as well.
+#                Takes a relocatable object too
 #   rx_user_psw  no .kickos_image<n>_text instruction is clrpsw i, setpsw i or an mvtc to psw:
 #                user mode ignores a write to PSW.I without a trap, so an interrupt mask
 #                there masks nothing
@@ -82,7 +87,9 @@ for _t in "$OD" "$NM" "$RE"; do
 done
 
 scratch_dir
-image_listing "$ELF" "$NM" "$OD" 100 --no-show-raw-insn
+_floor=100
+case "$ELF" in *.o | *.obj) _floor=5 ;; esac
+image_listing "$ELF" "$NM" "$OD" "$_floor" --no-show-raw-insn
 D="$TMP/dis"
 N="$TMP/nm"
 S="$TMP/sec"
@@ -420,8 +427,8 @@ ctl_no_alloc() {
     N="$TMP/n.p"
 }
 
-rule_arm64_share() {
-    awk -v t1="$T1" -v t2="$T2" -v base="$SHARE_BASE" -v size="$SHARE_SIZE" -v want="$SHARE_ATTR" \
+rule_arm64_window() {
+    awk -v t1="$T1" -v t2="$T2" -v base="$WIN_BASE" -v size="$WIN_SIZE" -v want="$WIN_ATTR" \
         "$AWKLIB"'
         {
             x = hex($1)
@@ -435,18 +442,21 @@ rule_arm64_share() {
             if (out + 2 ^ 21 <= base || out >= base + size) next
             n[t]++
             if (int(lo / 4) % 8 != want)
-                printf "%s: the share block at 0x%x selects MAIR slot %d, not %d\n", t, out, int(lo / 4) % 8, want
+                printf "%s: the window block at 0x%x selects MAIR slot %d, not %d\n", t, out, int(lo / 4) % 8, want
+            sh = hex(substr($2, 14, 1)) % 4
+            if (want == 0 && sh != 3)
+                printf "%s: the cached window block at 0x%x has shareability %d, not 3, inner\n", t, out, sh
         }
         END {
             blocks = int((base + size - 1) / 2 ^ 21) - int(base / 2 ^ 21) + 1
             split("kickos_arm64_ram_table kickos_arm64_kernel_ram_table", ts, " ")
             for (i = 1; i <= 2; i++)
                 if (n[ts[i]] != blocks)
-                    printf "%s maps %d of the share'"'"'s %d block(s)\n", ts[i], n[ts[i]], blocks
+                    printf "%s maps %d of the window'"'"'s %d block(s)\n", ts[i], n[ts[i]], blocks
         }' "$W"
 }
-ctl_arm64_share() {
-    awk -v t1="$T1" -v base="$SHARE_BASE" -v size="$SHARE_SIZE" "$AWKLIB"'
+ctl_arm64_window() {
+    awk -v t1="$T1" -v base="$WIN_BASE" -v size="$WIN_SIZE" "$AWKLIB"'
         !done && hex($1) >= t1 && hex($1) < t1 + 4096 && hex(substr($2, 15, 2)) % 4 == 1 {
             out = hex(substr($2, 5, 12))
             out -= out % 2 ^ 21
@@ -469,12 +479,17 @@ rule_rv64_node_map() {
             if (lo % 2 != 1) next
             out = int((hex(substr($2, 1, 8)) % 2 ^ 22 * 2 ^ 32 + lo) / 2 ^ 10) * 2 ^ 12
             held = 0
-            for (i = 1; i <= n; i += 2)
-                if (out >= s[i] && out < s[i] + s[i + 1]) { held = 1; got[i]++ }
+            top = substr($2, 1, 2) int(hex(substr($2, 3, 1)) / 4) * 4
+            for (i = 1; i <= n; i += 3)
+                if (out >= s[i] && out < s[i] + s[i + 1]) {
+                    held = 1
+                    got[i]++
+                    if (top != s[i + 2]) printf "the leaf of 0x%x holds %s at bit 54 and above, not %s\n", out, top, s[i + 2]
+                }
             if (!held) printf "a leaf maps 0x%x, which is not this node'"'"'s\n", out
         }
         END {
-            for (i = 1; i <= n; i += 2)
+            for (i = 1; i <= n; i += 3)
                 if (got[i] * 2 ^ 21 != s[i + 1]) printf "%d leaves map the 0x%x bytes at 0x%x\n", got[i], s[i + 1], s[i]
         }' "$W"
 }
@@ -598,18 +613,18 @@ case "$RULE" in
         XI="$(sed 1d "$TMP/maps" | tr '\n' ' ')"
         XI="${XI% }" ;;
     rv64_node_map)
-        [ "$#" -eq 4 ] || fail "rv64_node_map takes the base and the size of the slice and of the region above"
-        NODE_SPANS="$(($1)) $(($2)) $(($3)) $(($4))"
+        [ "$#" -eq 6 ] || fail "rv64_node_map takes the base, the size and the memory type of the slice and of the window"
+        NODE_SPANS="$(($1)) $(($2)) $3 $(($4)) $(($5)) $6"
         _a="$(addr_of kickos_rv64_kernel_l1)"
         [ -n "$_a" ] || fail "no kickos_rv64_kernel_l1 in $ELF"
         # Past what a shell's signed arithmetic holds: the low word alone is added to.
         _hi="${_a%????????}"
-        image_words "$OD" "$ELF" 8 --start-address="0x$_a" \
+        image_words "$OD" "$ELF" 8 -j .mmu_boot --start-address="0x$_a" \
             --stop-address="$(printf '0x%s%08x' "$_hi" $((0x${_a#"$_hi"} + 4096)))" > "$W" ;;
-    arm64_share)
-        SHARE_BASE="${1:?arm64_share takes the share's base}"
-        SHARE_SIZE="${2:?arm64_share takes the share's size}"
-        SHARE_ATTR="${3:?arm64_share takes the MAIR_EL1 slot the share selects}"
+    arm64_window)
+        WIN_BASE="${1:?arm64_window takes the window's base}"
+        WIN_SIZE="${2:?arm64_window takes the window's size}"
+        WIN_ATTR="${3:?arm64_window takes the MAIR_EL1 slot the window selects}"
         : > "$W"
         for _t in kickos_arm64_ram_table kickos_arm64_kernel_ram_table; do
             _a="$(addr_of "$_t")"

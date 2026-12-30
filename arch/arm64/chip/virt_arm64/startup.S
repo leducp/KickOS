@@ -95,18 +95,10 @@ level-2 table and level-1 entry a wider partition needs."
 #define SHARED_L2_LO    ((KICKOS_AMP_SHARED_BASE - KICKOS_AMP_PARTITION_BASE) / L2_BLOCK_SIZE)
 #define SHARED_L2_HI    (SHARED_L2_LO + KICKOS_AMP_SHARED_SIZE / L2_BLOCK_SIZE)
 
-/* An uncached user share is mapped non-cacheable here too, a block at a time, so no cacheable
-   alias of it exists in either root. */
-#if KICKOS_AMP_USER_SHARE_UNCACHED
-#if ((KICKOS_AMP_USER_SHARE_SIZE) % L2_BLOCK_SIZE) != 0 || (KICKOS_AMP_USER_SHARE_SIZE) == 0
-#error "an uncached KICKOS_AMP_USER_SHARE_SIZE is not a whole number of L2_BLOCK_SIZE blocks. \
-This table maps 2 MiB blocks and nothing finer, so the kernel's own view of the share could only \
-be non-cacheable together with the kernel objects below it in the same block. Make the share a \
-multiple of 2 MiB, and KICKOS_AMP_SHARED_SIZE wide enough to hold it above those objects."
-#endif
-#define SHARE_NC_L2_LO  (SHARED_L2_HI - KICKOS_AMP_USER_SHARE_SIZE / L2_BLOCK_SIZE)
+#if KICKOS_AMP_WINDOW_UNCACHED
+#define SHARED_L2_ATTR  ATTR_NOCACHE
 #else
-#define SHARE_NC_L2_LO  SHARED_L2_HI
+#define SHARED_L2_ATTR  (ATTR_NORMAL + SH_INNER)
 #endif
 #endif
 

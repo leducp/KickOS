@@ -287,6 +287,26 @@ class Generated(unittest.TestCase):
             view = self.view(os.path.join(PLATFORM, name, "chip.yaml"), arch)
             self.assertIn(("KICKOS_CHIP_MEMORY_TYPE", value, None), chip.limit_values(view), name)
 
+    def test_the_cores_that_see_one_memory_reach_the_cmake_facts(self):
+        # What the AMP window's memory type is derived from (cmake/amp_share.cmake).
+        for name, arch, cores, typed in (("virt_arm64", "armv8a", "4", "ON"), ("imx8mp", "armv8a", "4", "ON"),
+                                         ("imx8mp", "armv7m", "1", "ON"), ("cv1800b", "rv64imac", "1", "ON"),
+                                         ("virt_rv64", "rv64imac", "ALL", "OFF"), ("rp2350", "armv7m", "ALL", "ON"),
+                                         ("esp32c6", "rv32imac", "ALL", "OFF")):
+            facts = chip.generate(self.view(os.path.join(PLATFORM, name, "chip.yaml"), arch))["chip.cmake"]
+            self.assertIn("\nset(KICKOS_CHIP_COHERENT_CORES %s)\n" % cores, facts, (name, arch))
+            self.assertIn("\nset(KICKOS_CHIP_MEMORY_TYPE %s)\n" % typed, facts, (name, arch))
+
+    def test_two_clusters_of_one_arch_are_not_coherent(self):
+        view = self.view(os.path.join(PLATFORM, "esp32c6", "chip.yaml"), "rv32imac")
+        # Each cluster coherent within itself, and two cores wide.
+        view.chip.smp = {"hp": True, "lp": True}
+        view.chip.core_max = {"hp": 2, "lp": 2}
+        for data_cache, cores in ((False, "ALL"), (True, "1")):
+            view.chip.data_cache = data_cache
+            facts = chip.generate(view)["chip.cmake"]
+            self.assertIn("\nset(KICKOS_CHIP_COHERENT_CORES %s)\n" % cores, facts)
+
     def test_a_silent_bus_gate_reaches_the_limits_and_the_cmake_facts(self):
         for name, arch, value, fact in (("esp32c6", "rv32imac", 1, "ON"), ("imxrt1062", "armv7m", 0, "OFF"),
                                         ("stm32f411", "armv7m", 0, "OFF")):

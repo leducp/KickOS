@@ -20,8 +20,8 @@
 # KICKOS_AMP_NODE_ID: the geometry and the port list are stated once in the shared defconfig,
 # and every node derives its own share, link base and capabilities from its index.
 # Each node's script holds its image to that derivation (arch/common/amp_partition.ld.h), the
-# fingerprint below refuses a peer configured from anything else, and the window's layout
-# below refuses a peer whose shared objects sit elsewhere.
+# fingerprint below refuses a peer configured from anything else, the window's memory type one that
+# maps it otherwise, and the window's layout one whose shared objects sit elsewhere.
 
 set -eu
 
@@ -93,6 +93,14 @@ image_fp() { # <elf>
         END { if (hi != "" && lo != "") { print hi lo } }'
 }
 
+# The memory type this image maps the window with, "cached" or "uncached", as the symbol its link
+# defines. The chip file decides it and the fingerprint does not hash it.
+image_window() { # <elf>
+    "$READELF" -sW "$1" 2>/dev/null | awk '
+        $8 == "kickos_amp_window_uncached" { v = $2; sub(/^0+/, "", v); seen = 1 }
+        END { if (seen && v == "") print "cached"; else if (seen && v == "1") print "uncached" }'
+}
+
 # The window every node writes, as one image lays it out: .amp_shared's type, address and size,
 # then the value, size and name of every symbol in it. Each script bounds the window only against
 # its own derivation, so a derivation or an object that differs by node, or an input the
@@ -128,6 +136,13 @@ NODE0_FP="$(image_fp "$NODE0_ELF")"
     echo "build-partition.sh: $NODE0_ELF carries no Kconfig fingerprint, so the" >&2
     echo "  agreement below would pass on every peer without comparing anything. The link" >&2
     echo "  defines kickos_amp_config_fp_hi and _lo on every own-image AMP node." >&2
+    exit 1
+}
+
+NODE0_WINDOW="$(image_window "$NODE0_ELF")"
+[ -n "$NODE0_WINDOW" ] || {
+    echo "build-partition.sh: $NODE0_ELF does not say how it maps the window. The link defines" >&2
+    echo "  kickos_amp_window_uncached on every own-image AMP node." >&2
     exit 1
 }
 
@@ -184,6 +199,15 @@ EOF
         echo "  $bdir/generated/.config for the knob that differs." >&2
         exit 1
     fi
+    peer_window="$(image_window "$elf")"
+    if [ "$peer_window" != "$NODE0_WINDOW" ]; then
+        echo "build-partition.sh: the nodes map the window they share with different memory types:" >&2
+        echo "    node 0: $NODE0_WINDOW" >&2
+        echo "    node $node: ${peer_window:-not stated}" >&2
+        echo "  A cached mapping on one node hides what the other writes past its cache. Each build" >&2
+        echo "  derives the type from its chip file (kickos_amp_window_type, cmake/amp_share.cmake)." >&2
+        exit 1
+    fi
     shared_layout "$elf" > "$WORK/layout$node"
     if ! cmp -s "$WORK/layout0" "$WORK/layout$node"; then
         echo "build-partition.sh: node $node lays out .amp_shared apart from node 0, so one" >&2
@@ -191,7 +215,7 @@ EOF
         diff "$WORK/layout0" "$WORK/layout$node" >&2 || :
         exit 1
     fi
-    echo "== partition: node $node agrees with node 0 on Kconfig $peer_fp and on .amp_shared =="
+    echo "== partition: node $node agrees with node 0 on Kconfig $peer_fp, on a $peer_window window and on .amp_shared =="
     ELF_LINES="$ELF_LINES
 $elf"
     node=$((node + 1))

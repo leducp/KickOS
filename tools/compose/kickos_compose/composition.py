@@ -40,7 +40,7 @@ USE_FIELDS = ("path", "chip_selects", "addresses", "rights")
 # The chip select of a device nothing selects.
 NO_SELECT = "none"
 SHARED_FIELDS = ("name", "size", "cache", "partition")
-SHARED_REQUIRED = ("name", "size", "cache")
+SHARED_REQUIRED = ("name", "size")
 NOCACHE_REFUSED = "refused"
 NOCACHE_PROGRAMMED = "programmed"
 NOCACHE_ALREADY = "already"
@@ -196,6 +196,7 @@ class Region:
         self.size = None
         self.size_node = None
         self.cache = None
+        # What a refusal of its type names: its `cache`, or a partition region's name.
         self.cache_node = None
         # Whether it lives in the partition's user share.
         self.partition = False
@@ -326,7 +327,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     defaults = read_budgets(f, top.get("budgets"), "the composition's `budgets`")
     cap_slots = read_caps(f, top.get("caps"), "the composition's `caps`")
     reserve = read_budgets(f, top.get("reserve"), "the composition's `reserve`")
-    shared = check_shared(f, top)
+    shared = check_shared(f, top, manifest)
     tasks = []
     if "tasks" in top:
         items = f.sequence(top["tasks"], "`tasks`")
@@ -687,8 +688,9 @@ def amp_port(path):
     return index_below(parts[2], AMP_PORTS)
 
 
-def check_shared(f, top):
-    """Each declared region's path, mapped to its Region."""
+def check_shared(f, top, manifest):
+    """Each declared region's path, mapped to its Region. A partition region has the memory type of the
+    window it lives in, which the kernel build states."""
     shared = {}
     if "shared" not in top:
         return shared
@@ -715,12 +717,24 @@ def check_shared(f, top):
         partition = False
         if "partition" in values:
             partition = f.boolean(values["partition"], "%s partition" % what) is True
+        cache_node = values.get("cache")
+        if partition:
+            if "cache" in values:
+                f.refuse(values["cache"], "form.inapplicable",
+                         "%s is a partition region, so it takes no `cache`: it has the memory type of the window it "
+                         "lives in, which the kernel build derives from the chip file" % what)
+            cache = None
+            cache_node = values.get("name")
+            if manifest is not None:
+                cache = manifest.amp_window_cache
+        elif "cache" not in values:
+            f.refuse(item, "form.missing", "%s needs `cache`" % what)
         if name is None:
             continue
         region = Region(name, values["name"])
         region.size = size
         region.cache = cache
-        region.cache_node = values.get("cache")
+        region.cache_node = cache_node
         region.size_node = values.get("size")
         region.partition = partition
         if name in shared:
@@ -2354,11 +2368,6 @@ def check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accept
             master = grant
     accepted = [name for name, node in accepts]
     for region in shared.values():
-        if (region.partition and manifest.amp_window is not None and region.cache is not None
-                and region.cache != manifest.amp_share_cache):
-            f.refuse(region.cache_node, "partition.region",
-                     "partition region `%s` is `%s`, and the partition's user share it lives in is `%s`, the one "
-                     "memory type every mapping of it carries" % (region.path, region.cache, manifest.amp_share_cache))
         if region.cache == "uncached":
             for view, unit in unit_views(chip, cluster):
                 if nocache_support(chip, unit, manifest) == NOCACHE_REFUSED:

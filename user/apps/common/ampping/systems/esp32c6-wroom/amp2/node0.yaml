@@ -12,7 +12,6 @@ accepts: [no_protection, no_privilege_split]
 shared:
   - name: /shm/ampbook
     size: 256
-    cache: cached
     partition: true
 
 tasks:

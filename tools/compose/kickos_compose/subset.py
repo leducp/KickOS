@@ -59,7 +59,7 @@ RULES = (
     "supply.stack", "supply.args", "supply.arena", "supply.ram-bytes", "supply.size", "supply.init-windows", "supply.ranges", "supply.dma",
     "manifest.amp", "manifest.description-unknown", "manifest.default-unknown",
     "manifest.target", "manifest.psci",
-    "partition.device", "partition.port", "partition.unserved", "partition.region", "partition.cached-incoherent",
+    "partition.device", "partition.port", "partition.unserved", "partition.region", "partition.cached-incoherent", "partition.window-cached",
     "partition.gate-budget", "partition.lone", "partition.line", "partition.bootloader", "partition.stdout",
     "partition.led", "partition.pin",
 )

@@ -147,7 +147,13 @@ void arch_ipi_raise(uint32_t cores)
 // direction release and acquire leave free.
 void arch_ipi_fence(void)
 {
+#if KICKOS_AMP_WINDOW_UNCACHED
+    // SY: the node on the other side may be outside this cluster's shareability domains, as
+    // arch_dcache_flush's observer.
+    __asm volatile("dmb sy" ::: "memory");
+#else
     __asm volatile("dmb ish" ::: "memory");
+#endif
 }
 
 // One poke and one wait over `peers`; the effect is the ISB every serviced core runs.

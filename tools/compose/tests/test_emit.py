@@ -937,6 +937,14 @@ class Partitioned(unittest.TestCase):
         self.assertIn("set(KICKOS_COMPOSE_GATE 1)", texts[2])
         self.assertIn("kickos_gate_row_count = 0;", texts[3])
 
+    def test_a_partition_region_takes_the_type_of_the_window(self):
+        for cache, flags in (("uncached", "KOS_MEM_NOCACHE | KOS_TABLE_REGION_PARTITION"),
+                             ("cached", "KOS_TABLE_REGION_PARTITION")):
+            paths = self.nodes(ARM64_PAIR, mutate(ARM64_AMP, [("window_cache: uncached", "window_cache: " + cache)])[0])
+            report, texts = emit.emit_system(None, self.manifest, "table.c", paths)
+            self.assertEqual([str(r) for r in report.refusals], [])
+            self.assertIn(".offset = 0x0u, .flags = %s" % flags, texts[0])
+
     def test_a_far_stdout_is_a_port_in_the_fragment(self):
         paths = self.nodes(ARM64_PAIR, ARM64_AMP, FAR_STDOUT)
         report, texts = emit.emit_system(None, self.manifest, "table.c", paths)
@@ -949,10 +957,10 @@ class Partitioned(unittest.TestCase):
         self.assertIn("set(KICKOS_COMPOSE_STDOUT_PORT 2)\n", texts[2])
 
     # A partition region of a granule and one byte, declared first on node 0 and last on node 1.
-    LOG = {0: [("  - name: /shm/book\n", "  - name: /shm/log\n    size: 0x1001\n    cache: uncached\n"
+    LOG = {0: [("  - name: /shm/book\n", "  - name: /shm/log\n    size: 0x1001\n"
                 "    partition: true\n  - name: /shm/book\n")],
            1: [("    partition: true\ntasks:", "    partition: true\n  - name: /shm/log\n    size: 0x1001\n"
-                "    cache: uncached\n    partition: true\ntasks:")]}
+                "    partition: true\ntasks:")]}
 
     def test_partition_regions_are_placed_in_node_0_s_declaration_order(self):
         paths = self.nodes(ARM64_PAIR, ARM64_AMP, self.LOG)
@@ -1107,7 +1115,7 @@ class Partitioned(unittest.TestCase):
     def test_only_node_0_and_a_chip_with_a_gate_emit_one(self):
         node_1 = ("    node: 0\n", "    node: 1\n")
         lone_c6 = mutate(C6_AMP, [("  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n"
-                                   "    share: 0x4000\n    share_cache: cached\n"
+                                   "    share: 0x4000\n    window_cache: cached\n"
                                    "    slices: [[0x40800000, 0x3C000], [0x4083C000, 0x3C000]]\n"
                                    "    window: [0x40878000, 0x8000]\n", "")])[0]
         cases = [(ARM64_PAIR, ARM64_AMP, {}, "kickos_gate_row_count = 0;"),

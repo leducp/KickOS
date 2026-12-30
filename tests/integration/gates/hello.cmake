@@ -136,27 +136,24 @@ endif()
 if(NOT KICKOS_ARCH STREQUAL "sim")
   kickos_image_rule(no_alloc hello)
 endif()
-# The kernel's own view of an AMP user share: MAIR_EL1 slot 2 is Normal non-cacheable, slot 0
-# write-back (arch/arm64/common/vmsa.h).
-set(_hello_share_size 0)
-if(KICKOS_CHIP STREQUAL "virt_arm64" AND KICKOS_AMP_OWN_IMAGE
-   AND NOT "${KICKOS_AMP_USER_SHARE_SIZE}" STREQUAL "")
-  math(EXPR _hello_share_size "${KICKOS_AMP_USER_SHARE_SIZE}")
+# The kernel's own view of the window every AMP node writes, whole. MAIR_EL1 slot 2 is Normal
+# non-cacheable, slot 0 write-back (arch/arm64/common/vmsa.h).
+if(KICKOS_AMP_NODE AND KICKOS_AMP_OWN_IMAGE)
+  math(EXPR _hello_window "${KICKOS_AMP_PARTITION_BASE} + ${KICKOS_AMP_SLICES_SIZE}")
 endif()
-if(_hello_share_size GREATER 0)
-  math(EXPR _hello_share_base "${KICKOS_AMP_PARTITION_BASE} + ${KICKOS_AMP_SLICES_SIZE} + ${KICKOS_AMP_SHARED_SIZE} - ${_hello_share_size}")
-  set(_hello_share_slot 0)
-  if(KICKOS_AMP_USER_SHARE_UNCACHED)
-    set(_hello_share_slot 2)
+if(KICKOS_CHIP STREQUAL "virt_arm64" AND KICKOS_AMP_OWN_IMAGE)
+  set(_hello_window_slot 0)
+  if(KICKOS_AMP_WINDOW_UNCACHED)
+    set(_hello_window_slot 2)
   endif()
-  kickos_image_rule(arm64_share hello ${_hello_share_base} ${_hello_share_size} ${_hello_share_slot})
+  kickos_image_rule(arm64_window hello ${_hello_window} ${KICKOS_AMP_SHARED_SIZE} ${_hello_window_slot})
 endif()
 
+# This emulated machine's entries carry no memory type.
 if(KICKOS_ARCH STREQUAL "rv64imac" AND KICKOS_AMP_OWN_IMAGE)
   math(EXPR _hello_slice "${KICKOS_AMP_PARTITION_BASE} + ${KICKOS_AMP_IMAGE_OFFSET}")
-  math(EXPR _hello_shared "${KICKOS_AMP_PARTITION_BASE} + ${KICKOS_AMP_SLICES_SIZE}")
-  kickos_image_rule(rv64_node_map hello ${_hello_slice} ${KICKOS_AMP_IMAGE_SIZE}
-                    ${_hello_shared} ${KICKOS_AMP_SHARED_SIZE})
+  kickos_image_rule(rv64_node_map hello ${_hello_slice} ${KICKOS_AMP_IMAGE_SIZE} 000
+                    ${_hello_window} ${KICKOS_AMP_SHARED_SIZE} 000)
 endif()
 
 # The memory barriers no run can miss (tests/static/check_image_rules.sh, rule barrier), each where
@@ -185,8 +182,13 @@ if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_KERNEL_CORES GREATER 1)
 endif()
 if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_ARM64_GIC_VERSION EQUAL 3
    AND (KICKOS_AMP_NODE OR KICKOS_NUM_CORES GREATER 1))
-  list(APPEND _barriers "arch_ipi_fence=^dmb ish$"
-       "kickos_armv8a_gic_doorbell_send=^dsb ish$=^msr icc_sgi1r_el1,")
+  # The full system where the window is uncached: a node may be outside this cluster's domains.
+  set(_domain ish)
+  if(KICKOS_AMP_WINDOW_UNCACHED)
+    set(_domain sy)
+  endif()
+  list(APPEND _barriers "arch_ipi_fence=^dmb ${_domain}$"
+       "kickos_armv8a_gic_doorbell_send=^dsb ${_domain}$=^msr icc_sgi1r_el1,")
 elseif(KICKOS_ARCH MATCHES "^rv(32|64)imac$" AND KICKOS_AMP_NODE)
   # objdump's word for `fence iorw, iorw`: over memory alone, the store that opens this node's
   # doorbell could reach the controller after the load of the rings, and a ring between them is lost.
