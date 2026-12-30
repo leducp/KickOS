@@ -16,6 +16,7 @@ namespace pinmodel
     Channel g_channel[CHANNELS];
     void (*g_after_fired)() = nullptr;
     bool g_keeps_by_interrupting = false;
+    bool g_closed = false;
 
     namespace
     {
@@ -57,6 +58,7 @@ namespace pinmodel
         }
         g_after_fired = nullptr;
         g_keeps_by_interrupting = false;
+        g_closed = false;
     }
 
     void drive(uint32_t channel, bool level)
@@ -92,6 +94,10 @@ extern "C"
 {
     int arch_pin_irq_parent(uint32_t)
     {
+        if (g_closed)
+        {
+            return -KOS_EPERM;
+        }
         return PARENT;
     }
 

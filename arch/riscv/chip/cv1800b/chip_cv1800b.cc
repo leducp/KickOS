@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Sophgo CV1800B, on its C906 main core. "datasheet" below is the CV1800B/CV1801B preliminary
+// Sophgo CV1800B, on one of its two C906. "datasheet" below is the CV1800B/CV1801B preliminary
 // datasheet, "C906" the XuanTie C906 user manual (openc906, 2024-06-27).
 //
 // THE MMIO ADDRESSES BELOW ARE VIRTUAL: KICKOS_RV64_VA_BASE plus the physical address, the same
@@ -16,7 +16,9 @@
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
 #include <kickos/sys/abi.h>
+#include <kickos/arch/amp_shared.h>
 #include <kickos/arch/clk_q32.h> // KICKOS_NS_PER_SEC (canonical 1e9 ns/sec)
+#include <kickos/arch/doorbell_protocol.h>
 #include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 
@@ -32,6 +34,29 @@
 
 #if KICKOS_NUM_CORES != 1
 #error "the CV1800B's second C906 is no peer of the first: one core per kernel"
+#endif
+
+#if KICKOS_AMP_NODE
+#include "irq.h"
+#include "mailbox.h"
+#endif
+
+// An own-image node given no console touches no UART on any path.
+#if KICKOS_AMP_OWN_IMAGE && !KICKOS_CONSOLE_CHIP
+#define CV1800B_CONSOLE 0
+#else
+#define CV1800B_CONSOLE 1
+#endif
+#if defined(KICKOS_AMP_CONSOLE_UART) && KICKOS_AMP_CONSOLE_UART > 0
+#error "KICKOS_AMP_CONSOLES names a UART this kernel drives no console on: it has /raw/uart0 alone"
+#endif
+
+// The clocks, the resets, the pads and the watchdog: node 0's alone in an AMP partition, whose PMP entries
+// close them to node 1 (platform/cv1800b/chip.yaml), so a store there would stop its kernel.
+#if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID != 0
+#define CV1800B_SYSTEM_BLOCKS 0
+#else
+#define CV1800B_SYSTEM_BLOCKS 1
 #endif
 
 extern "C"
@@ -70,6 +95,7 @@ namespace
     constexpr uintptr_t UART_LSR = UART0_BASE + ns::REG_LSR;
     constexpr uint32_t UART_POLL_BOUND = KICKOS_RV64_UART_POLL_BOUND;
 
+#if CV1800B_CONSOLE
     int ns16550_tx_slot_free(void) { return (r32(UART_LSR) & ns::LSR_THRE) != 0; }
     void ns16550_tx_push(uint8_t b) { r32(UART0_BASE + ns::REG_THR) = b; }
     void ns16550_tx_irq_enable(void) {}
@@ -113,6 +139,7 @@ namespace
         }
         r32(UART0_BASE + ns::REG_MCR) = mcr;
     }
+#endif
 
     namespace eth_gate = kickos::cv1800b::eth_gate;
     namespace i2c_gate = kickos::cv1800b::i2c_gate;
@@ -144,7 +171,7 @@ namespace
         KICKOS_BOARD_CONSOLE_RX_SELECT << pinmux::FUNCTION_SHIFT);
     static_assert(CONSOLE_TX.rc == 0 and CONSOLE_RX.rc == 0, "the console's pins are none of PADS");
 
-#if defined(KICKOS_BOARD_LED_BIT)
+#if defined(KICKOS_BOARD_LED_BIT) && CV1800B_SYSTEM_BLOCKS
     constexpr uintptr_t LED_PORT = DEV_VA + KICKOS_BOARD_LED_PORT_BASE;
     constexpr uintptr_t LED_DR = LED_PORT + 0x00;  // GPIO_SWPORTA_DR (datasheet, 12.5.5)
     constexpr uintptr_t LED_DDR = LED_PORT + 0x04; // GPIO_SWPORTA_DDR, 1: an output
@@ -154,14 +181,38 @@ namespace
     static_assert(LED.rc == 0, "the diagnostic LED is none of PADS");
 #endif
 
+#if CV1800B_CONSOLE
     console_tx_backend const ns16550_console_backend = {
         ns16550_tx_slot_free, ns16550_tx_push, ns16550_tx_irq_enable, ns16550_tx_irq_disable,
         &kickos_console_tx_storage};
+#endif
+
+#if KICKOS_AMP_NODE
+    using kickos::cv1800b::irq::MAILBOX_IRQ;
+#endif
+
+    constexpr uint32_t lesser(uint32_t a, uint32_t b)
+    {
+        if (a < b)
+        {
+            return a;
+        }
+        return b;
+    }
 
     namespace plic = kickos::rv64::plic;
     constexpr uintptr_t PLIC_BASE = DEV_VA + KICKOS_LAYOUT_PLIC_BASE;
+    // The controller of the second core ends at the mailbox's line, the last of C906L_intr_num in Sophgo's
+    // CV180X-Interrupt-v1.xlsx: a load of the enable word past it faults (measured).
+#if KICKOS_AMP_NODE && KICKOS_AMP_SELF_CORE != 0
+    constexpr uint32_t PLIC_SOURCES = 61;
+    static_assert(PLIC_SOURCES == MAILBOX_IRQ, "not the numbers of the second core");
+#else
     constexpr uint32_t PLIC_SOURCES = 101; // datasheet, Table 3-5
-    constexpr uint32_t PLIC_CONTEXT = 1;   // hart 0's supervisor context (C906, 10.1)
+#endif
+    // The kernel's lines a source can raise. A mask of any other touches no register.
+    constexpr uint32_t PLIC_LINES = lesser(KICKOS_IRQ_FREE_BASE, PLIC_SOURCES + 1u);
+    constexpr uint32_t PLIC_CONTEXT = 1;   // hart 0's supervisor context (C906, 10.1), of each core's own PLIC
 
     constexpr uint64_t TIME_HZ = KICKOS_CHIP_TIMEBASE_HZ;
     constexpr uint64_t NS_PER_TICK = kickos::KICKOS_NS_PER_SEC / TIME_HZ;
@@ -178,6 +229,31 @@ namespace
     {
         __asm volatile("fence iorw, iorw" ::: "memory");
     }
+
+    // A block arch_periph_enable gates.
+    constexpr bool gated(uintptr_t base)
+    {
+        return i2c_gate::index_of(base) != i2c_gate::COUNT or spi_gate::index_of(base) != spi_gate::COUNT
+               or base == USB0_BASE or base == ETH0_BASE;
+    }
+
+#if KICKOS_AMP_NODE
+    namespace mailbox = kickos::cv1800b::mailbox;
+    constexpr uintptr_t MAILBOX = DEV_VA + kickos::cv1800b::mmap::MAILBOX_BASE;
+
+    // The ring goes, then the claim, then the window is read: a ring from here on interrupts again.
+    void doorbell_service(void)
+    {
+        uint32_t const rung = mailbox::take(MAILBOX, KICKOS_AMP_SELF_CORE);
+        plic::complete_enabled(PLIC_BASE, PLIC_CONTEXT, MAILBOX_IRQ);
+        device_settle();
+        if ((rung & mailbox::REFUSED) != 0u)
+        {
+            kickos_amp_node_stopped(1u);
+        }
+        kickos_doorbell_service();
+    }
+#endif
 
     // WDT0, whose timeout resets the system (datasheet, 3.8.6).
     constexpr uintptr_t WDT_CR = DEV_VA + KICKOS_LAYOUT_WDT0_BASE;
@@ -241,29 +317,46 @@ void arch_timer_disarm(void)
 
 bool arch_console_write_sync(char const* buf, size_t n)
 {
+#if CV1800B_CONSOLE
     return kickos::console_poll::write<ns16550_tx_slot_free, ns16550_tx_push>(buf, n);
+#else
+    (void)buf;
+    (void)n;
+    return false;
+#endif
 }
 
 console_tx_backend const* arch_console_tx_backend(int* irq_line)
 {
     *irq_line = -1; // no TX line is routed through the PLIC; the producer drains
+#if CV1800B_CONSOLE
     return &ns16550_console_backend;
+#else
+    return nullptr;
+#endif
 }
 
 // TEMT: the FIFO and the shift register are both idle.
 void arch_console_flush_sync(void)
 {
+#if CV1800B_CONSOLE
     uint32_t spin = 0;
     while ((r32(UART_LSR) & ns::LSR_TEMT) == 0 and spin < UART_POLL_BOUND)
     {
         spin++;
     }
+#endif
 }
 
 void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 {
+#if CV1800B_CONSOLE
     *base = CONSOLE_WIN_BASE;
     *size = CONSOLE_WIN_SIZE;
+#else
+    *base = 0;
+    *size = 0;
+#endif
 }
 
 // Panic-path reclaim: absolute stores only, no read-modify-write, safe to repeat from a nested
@@ -271,6 +364,7 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 // the divisor would then go out as two characters. With no divisor captured the part is not reset.
 void arch_console_reclaim(void)
 {
+#if CV1800B_CONSOLE
     if (g_console_dll != 0 or g_console_dlm != 0)
     {
         r32(UART0_BASE + ns::REG_SRR) = ns::SRR_ALL;
@@ -284,14 +378,21 @@ void arch_console_reclaim(void)
     r32(UART0_BASE + ns::REG_IER) = 0;
     r32(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE;
     r32(UART0_BASE + ns::REG_MCR) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
+#if CV1800B_SYSTEM_BLOCKS
     // Last: a task may have given the pins another function.
     pad_write(CONSOLE_TX);
     pad_write(CONSOLE_RX);
+#endif
+#endif
 }
 
 // The I2C, SPI and Ethernet controllers alone: the other blocks run on what the loader left them.
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
+    if (not CV1800B_SYSTEM_BLOCKS)
+    {
+        return 0;
+    }
     if (i2c_gate::index_of(base) != i2c_gate::COUNT)
     {
         return i2c_gate::clock_hz(DEV_VA);
@@ -309,9 +410,13 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
 
 int arch_periph_enable(uintptr_t base)
 {
-    if (base == UART0_PA)
+    if (CV1800B_CONSOLE and base == UART0_PA)
     {
         return -KOS_EBUSY;
+    }
+    if (not CV1800B_SYSTEM_BLOCKS and gated(base))
+    {
+        return -KOS_EPERM;
     }
     uint32_t const i2c = i2c_gate::index_of(base);
     uint32_t const spi = spi_gate::index_of(base);
@@ -348,6 +453,10 @@ int arch_periph_enable(uintptr_t base)
 // left as it is: its DMA goes on when its driver dies.
 int arch_periph_disable(uintptr_t base)
 {
+    if (not CV1800B_SYSTEM_BLOCKS and gated(base))
+    {
+        return -KOS_EPERM;
+    }
     uint32_t const i2c = i2c_gate::index_of(base);
     uint32_t const spi = spi_gate::index_of(base);
     if (i2c != i2c_gate::COUNT)
@@ -371,6 +480,10 @@ int arch_periph_disable(uintptr_t base)
 // KOS_SYS_PINMUX_SET over the pads the chip file lists (pinmux.h holds the func encoding).
 int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
+    if (not CV1800B_SYSTEM_BLOCKS)
+    {
+        return -KOS_EPERM;
+    }
     pinmux::Plan const p = pinmux::plan(pin, func);
     if (p.rc == 0)
     {
@@ -379,7 +492,7 @@ int arch_pinmux_set(uint32_t pin, uint32_t func)
     return p.rc;
 }
 
-#if defined(KICKOS_BOARD_LED_BIT)
+#if defined(KICKOS_BOARD_LED_BIT) && CV1800B_SYSTEM_BLOCKS
 // The port has no register for one pin: read-modify-writes, safe only because this runs on the one core
 // with interrupts masked.
 void arch_diag_led_set(int on)
@@ -402,26 +515,44 @@ void arch_diag_led_init(void)
 
 int arch_rv_hw_init(void)
 {
-    plic::init(PLIC_BASE, PLIC_CONTEXT, KICKOS_IRQ_FREE_BASE, PLIC_SOURCES);
+    plic::init(PLIC_BASE, PLIC_CONTEXT, PLIC_LINES, PLIC_SOURCES);
+#if KICKOS_AMP_NODE
+    mailbox::open(MAILBOX, KICKOS_AMP_SELF_CORE);
+    // The controller may still hold a ring of before (measured), which would be claimed as one of now.
+    plic::line_unmask(PLIC_BASE, PLIC_CONTEXT, PLIC_LINES, MAILBOX_IRQ);
+    int const old = plic::line_take(PLIC_BASE, PLIC_CONTEXT);
+    if (old == MAILBOX_IRQ)
+    {
+        plic::complete_enabled(PLIC_BASE, PLIC_CONTEXT, MAILBOX_IRQ);
+    }
+#endif
     return 1;
 }
 
 [[gnu::hot]]
 void arch_rv_hw_mask(int line)
 {
-    plic::line_mask(PLIC_BASE, PLIC_CONTEXT, KICKOS_IRQ_FREE_BASE, line);
+    plic::line_mask(PLIC_BASE, PLIC_CONTEXT, PLIC_LINES, line);
 }
 
 [[gnu::hot]]
 void arch_rv_hw_unmask(int line)
 {
-    plic::line_unmask(PLIC_BASE, PLIC_CONTEXT, KICKOS_IRQ_FREE_BASE, line);
+    plic::line_unmask(PLIC_BASE, PLIC_CONTEXT, PLIC_LINES, line);
 }
 
 [[gnu::hot]]
 int arch_rv_hw_take(void)
 {
-    return plic::line_take(PLIC_BASE, PLIC_CONTEXT);
+    int const line = plic::line_take(PLIC_BASE, PLIC_CONTEXT);
+#if KICKOS_AMP_NODE
+    if (line == MAILBOX_IRQ)
+    {
+        doorbell_service();
+        return 0;
+    }
+#endif
+    return line;
 }
 
 // Nothing on this board stops the machine, so it waits for a reset.
@@ -472,8 +603,12 @@ void Reset_Handler(void)
     {
         *b = 0;
     }
+#if CV1800B_CONSOLE
     arch_console_flush_sync();
     capture_divisor();
+#endif
+    // Ahead of arch_init, for node 0 to clear before node 1 runs. Node 1's call is a no-op.
+    arch_amp_shared_zero();
     kickos_crt_tail();
 }
 

@@ -917,15 +917,16 @@ uint32_t kos_periph_clock_hz(uint32_t window);
 // first act: where the bus gates the block, earlier reads BusFault or return stale values and
 // earlier writes are silently discarded. Idempotent.
 // Returns 0, also for a block with nothing to gate; -KOS_EBADF (the place holds no device
-// window); -KOS_EBUSY (a block the kernel holds); -KOS_EIO (a block that never left reset); or
-// -KOS_ENOTSUP (a block the chip cannot gate, every block on a chip with no backend).
+// window); -KOS_EBUSY (a block the kernel holds); -KOS_EIO (a block that never left reset);
+// -KOS_EPERM (this AMP node does not reach the block's gate); or -KOS_ENOTSUP (a block the chip cannot
+// gate, every block on a chip with no backend).
 int kos_periph_enable(uint32_t window);
 
 // Undo kos_periph_enable's supervisor-protect drop; the clock stays, except on a chip whose one
 // gate is the block's own clock. Where the bus gates the block, it is unreachable from user mode
 // afterwards, its holder included, until the next kos_periph_enable. The end of the holder's task
 // does the same. Idempotent. Returns 0 (also with nothing to undo), -KOS_EBADF, -KOS_EBUSY, -KOS_EIO (a
-// block that would not stop) or -KOS_ENOTSUP, as kos_periph_enable does.
+// block that would not stop), -KOS_EPERM or -KOS_ENOTSUP, as kos_periph_enable does.
 int kos_periph_disable(uint32_t window);
 
 // The DMA memory of the device window the caller's task holds at place `window`: the memory the device may
@@ -981,6 +982,7 @@ int kos_cap_narrow(kos_cap_t cap, uint32_t mask);
 //   -KOS_EACCES  a pin the task does not hold, one lent to it by a task since dead included.
 //   -KOS_EINVAL  a function the chip file does not state for the pin, or -KOS_EACCES for one of a
 //                device no thread of the task holds the window of.
+//   -KOS_EPERM   this AMP node does not reach the pads.
 //   -KOS_EINVAL  bits the chip does not define.
 int kos_pinmux_set(kos_pin_t pin, uint32_t word);
 

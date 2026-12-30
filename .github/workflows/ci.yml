@@ -758,7 +758,7 @@ jobs:
         run: |
           cmake --preset milkv-duo
           cmake --build --preset milkv-duo
-          tests/ci/ctest_named.sh 'image_rv64_node_map_cv1800b' --test-dir build/milkv-duo -L host -LE tree
+          tests/ci/ctest_named.sh '' --test-dir build/milkv-duo -L host -LE tree
 
   # The own-image RV64 pair, one kernel per hart, each held to its own memory by locked PMP entries.
   # Do not retry: console interleaving and publication races must remain visible.

@@ -181,6 +181,17 @@ TEST_F(IrqPin, a_claim_refuses_a_line_that_is_no_pins)
     EXPECT_FALSE(irq_attach(line_of(PIN), [](void*) {}, nullptr));
 }
 
+TEST_F(IrqPin, a_claim_refuses_a_port_closed_to_this_node)
+{
+    Thread* const t = holder(0, CORE_A);
+    testfix::seat_authority(t, AUTH_IRQ | AUTH_PINS);
+    uint32_t cap = 0;
+    pinmodel::g_closed = true;
+    EXPECT_EQ(claim(t, PIN, &cap), -KOS_EPERM);
+    pinmodel::g_closed = false;
+    EXPECT_EQ(claim(t, PIN, &cap), 0) << "and the refusal took nothing";
+}
+
 TEST_F(IrqPin, a_channel_has_one_line_at_a_time)
 {
     Watch const w = watch(0, PIN, KOS_PIN_TRIGGER_RISE);

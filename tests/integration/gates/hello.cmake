@@ -149,32 +149,18 @@ if(KICKOS_CHIP STREQUAL "virt_arm64" AND KICKOS_AMP_OWN_IMAGE)
   kickos_image_rule(arm64_window hello ${_hello_window} ${KICKOS_AMP_SHARED_SIZE} ${_hello_window_slot})
 endif()
 
-# This emulated machine's entries carry no memory type.
+# The emulated machine's entries carry no memory type. Of the CV1800B's, 600 is cacheable and
+# bufferable, 200 bufferable alone (arch/riscv/chip/cv1800b/boot_layout.ld.h).
 if(KICKOS_ARCH STREQUAL "rv64imac" AND KICKOS_AMP_OWN_IMAGE)
   math(EXPR _hello_slice "${KICKOS_AMP_PARTITION_BASE} + ${KICKOS_AMP_IMAGE_OFFSET}")
-  kickos_image_rule(rv64_node_map hello ${_hello_slice} ${KICKOS_AMP_IMAGE_SIZE} 000
-                    ${_hello_window} ${KICKOS_AMP_SHARED_SIZE} 000)
-endif()
-# The CV1800B's do. Its two cores make no partition of any board yet, so its own startup.S is assembled
-# for one, with the window's type derived from its chip file as a board's is.
-if(KICKOS_CHIP STREQUAL "cv1800b" AND NOT KICKOS_AMP_NODE)
-  include(amp_share)
-  kickos_amp_window_type(_pair_uncached CORES 0 1 COHERENT "${KICKOS_CHIP_COHERENT_CORES}" FORCED OFF
-                         OWN_IMAGE 1 TRANSLATES "${KICKOS_HAVE_ASPACE}"
-                         MEMORY_TYPE "${KICKOS_CHIP_MEMORY_TYPE}" CHIP "${KICKOS_CHIP}"
-                         ORIGIN "tests/integration/amp_window/cv1800b_pair.S")
-  add_library(amp_window_cv1800b OBJECT "${PROJECT_SOURCE_DIR}/tests/integration/amp_window/cv1800b_pair.S")
-  target_include_directories(amp_window_cv1800b PRIVATE
-    $<TARGET_PROPERTY:kickos_chip_cv1800b,INCLUDE_DIRECTORIES>
-    "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b")
-  target_compile_definitions(amp_window_cv1800b PRIVATE
-    $<TARGET_PROPERTY:kickos_chip_cv1800b,COMPILE_DEFINITIONS> PAIR_WINDOW_UNCACHED=${_pair_uncached})
-  target_compile_options(amp_window_cv1800b PRIVATE $<TARGET_PROPERTY:kickos_chip_cv1800b,COMPILE_OPTIONS>)
-  # 600 is cacheable and bufferable, 200 bufferable alone (boot_layout.ld.h).
-  add_test(NAME image_rv64_node_map_cv1800b
-    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_image_rules.sh" rv64_node_map "${CMAKE_OBJDUMP}"
-            "$<TARGET_OBJECTS:amp_window_cv1800b>" 0x82000000 0x1E00000 600 0x83E00000 0x200000 200)
-  kickos_host_gate(image_rv64_node_map_cv1800b)
+  set(_hello_types 000 000)
+  if(KICKOS_CHIP STREQUAL "cv1800b")
+    set(_hello_types 600 200)
+  endif()
+  list(GET _hello_types 0 _hello_slice_type)
+  list(GET _hello_types 1 _hello_window_type)
+  kickos_image_rule(rv64_node_map hello ${_hello_slice} ${KICKOS_AMP_IMAGE_SIZE} ${_hello_slice_type}
+                    ${_hello_window} ${KICKOS_AMP_SHARED_SIZE} ${_hello_window_type})
 endif()
 
 # The memory barriers no run can miss (tests/static/check_image_rules.sh, rule barrier), each where
@@ -226,11 +212,14 @@ if(KICKOS_ARCH STREQUAL "rv64imac")
          "arch_irq_clear_pending=^fence rw,rw$" "arch_kernel_lock=^fence r,rw$"
          "arch_kernel_unlock=^fence rw,w$")
   endif()
-  if(KICKOS_NUM_CORES GREATER 1 OR KICKOS_AMP_NODE)
+  # The CV1800B's cores ring each other by a mailbox, whose clear is a claim's, in supervisor mode.
+  if(KICKOS_CHIP STREQUAL "cv1800b" AND KICKOS_AMP_NODE)
+    list(APPEND _barriers "arch_rv_hw_take=^fence$" "kickos_rv64_doorbell_send=^fence$=^sw ")
+  elseif(KICKOS_NUM_CORES GREATER 1 OR KICKOS_AMP_NODE)
     list(APPEND _barriers "kickos_rv64_mtrap=^fence o,r$=^csrs mip,")
   endif()
   # Node 0 of an AMP partition holds the park of every hart.
-  if(KICKOS_NUM_CORES GREATER 1 OR (KICKOS_AMP_NODE AND KICKOS_AMP_NODE_ID EQUAL 0))
+  if(KICKOS_NUM_CORES GREATER 1 OR (KICKOS_CHIP STREQUAL "virt_rv64" AND KICKOS_AMP_NODE AND KICKOS_AMP_NODE_ID EQUAL 0))
     list(APPEND _barriers "_start=^fence o,r$=^ld t0,0[(]s10[)]$" "_start=^fence r,rw$")
   endif()
 endif()

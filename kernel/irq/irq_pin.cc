@@ -141,9 +141,15 @@ namespace kickos
         {
             return -KOS_EINVAL;
         }
-        if (channel_of(pin_of(line)) < 0)
+        int const channel = channel_of(pin_of(line));
+        if (channel < 0)
         {
             return -KOS_ENOTSUP;
+        }
+        int const parent = arch_pin_irq_parent(static_cast<uint32_t>(channel));
+        if (parent < 0)
+        {
+            return parent;
         }
         return 0;
     }

@@ -105,6 +105,8 @@ devices:
         when: doorbell
         symbol: MAILBOX_IRQ
     ref: "1.5 Memory map, p.30"
+  # The start address and the enable of each core. The memory map calls the page reserved.
+  sec_sys: { window: [0x020B0000, 0x1000], owner: kernel, when: partition, ref: "vendor SDK, fsbl/plat/cv180x/include/platform_def.h, no document" }
 
   plic: { window: [0x70000000, 0x4000000], owner: kernel, ref: "C906 user manual, 10.1; mapbaddr" }
   clint: { window: [0x74000000, 0x10000], owner: kernel, ref: "C906 user manual, 9.1; mapbaddr" }

@@ -216,7 +216,7 @@ config KICKOS_AMP_OWN_IMAGE
 
 config KICKOS_AMP_CLOCK_SHARED
 	int
-	default 1 if !KICKOS_AMP_POSTURE_NONE && (CHIP_VIRT_ARM64 || CHIP_VIRT_RV64 || CHIP_RP2350)
+	default 1 if !KICKOS_AMP_POSTURE_NONE && (CHIP_VIRT_ARM64 || CHIP_VIRT_RV64 || CHIP_RP2350 || CHIP_CV1800B)
 	default 0
 	help
 	  Every node of the partition reads the kernel clock from one counter, with one
