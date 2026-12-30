@@ -2330,6 +2330,17 @@ ARM64_DMA_CHIP = [("virt_arm64/chip.yaml", ARM64_DMA)]
 ARM64_ACCEPT = ("shared:\n", "accepts: [cached_incoherent]\nshared:\n")
 
 
+def accepting(*names):
+    return ("shared:\n", "accepts: [%s]\nshared:\n" % ", ".join(names))
+
+
+def with_authority(names):
+    return ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    authority: [%s]\n" % names)
+
+
+RUN_TIME_MASTER = with_authority("memory, tasks, bus_master")
+MEMORY_ALONE = with_authority("memory, tasks")
+MASTER_ALONE = with_authority("tasks, bus_master")
 # The emulated RV64 pair, and a pair of the CV1800B's two cores, whose locked PMP entries hold each node.
 RV64_AMP = amp_of(RV64_MANIFEST, 1, "[[0, 2], [1, 3]]", "0x200000", "cached",
                   "[[0x80000000, 0x2000000], [0x82000000, 0x1C00000]]", "[0x83C00000, 0x400000]")
@@ -3175,8 +3186,53 @@ SCENARIOS = [
                                             [(None, None, "partition.window-cached")],
                                             ARM64_CACHED_AMP,
                                             [("virt_arm64/chip.yaml", [("smp: true", "smp: false")])])),
-    (None, partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT], 1: [ARM64_ACCEPT]}, [],
+    (None, partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT],
+                                             1: [accepting("cached_incoherent", "peer_bus_master")]}, [],
                        ARM64_CACHED_AMP, ARM64_DMA_CHIP)),
+    # The node whose memory the device can write is the one that accepts it, by its own composition.
+    (None, partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER, 1: [accepting("peer_bus_master")]}, [],
+                       ARM64_AMP, ARM64_DMA_CHIP)),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [accepting("peer_bus_master")]},
+                                         [(0, "    devices: ", "partition.bus-master")], ARM64_AMP, ARM64_DMA_CHIP,
+                                         names="so it can write to the memory of node(s) 1: each needs `peer_bus_master`")),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR,
+                                         {1: [("    serves: /amp/3\n",
+                                               "    serves: /amp/3\n    devices: [/raw/dma]\n    accepts: [bus_master]\n")]},
+                                         [(1, "    devices: ", "partition.bus-master")], ARM64_AMP, ARM64_DMA_CHIP,
+                                         names="memory of node(s) 0:")),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR + ARM64_PAIR[:1],
+                                         {0: ARM64_MASTER, 1: [accepting("peer_bus_master")]},
+                                         [(0, "    devices: ", "partition.bus-master")], ARM64_AMP3, ARM64_DMA_CHIP,
+                                         names="memory of node(s) 2:")),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR,
+                                         {0: [("heap: 0\n", "heap: 0\naccepts: [bus_master]\ndynamic_devices: [/raw/dma]\n")]},
+                                         [(0, "dynamic_devices: ", "partition.bus-master")], ARM64_AMP, ARM64_DMA_CHIP)),
+    # A task that may take one at run time counts as holding one: `memory` alone takes none, nor does `bus_master` alone.
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR, {0: [RUN_TIME_MASTER]}, [(0, "    authority: ", "partition.bus-master")],
+                                         ARM64_AMP, names="so it may take `/raw/virtio/0` at run time, a bus master")),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR, {1: [RUN_TIME_MASTER]}, [(1, "    authority: ", "partition.bus-master")],
+                                         ARM64_AMP)),
+    (None, partitioned("arm64", ARM64_PAIR, {0: [RUN_TIME_MASTER], 1: [accepting("peer_bus_master")]}, [], ARM64_AMP)),
+    (None, partitioned("arm64", ARM64_PAIR, {0: [MEMORY_ALONE]}, [], ARM64_AMP)),
+    (None, partitioned("arm64", ARM64_PAIR, {0: [MASTER_ALONE]}, [], ARM64_AMP)),
+    ("partition.bus-master", partitioned("imx", IMX_PAIR, {0: [RUN_TIME_MASTER]}, [(0, "    authority: ", "partition.bus-master")],
+                                         IMX_AMP)),
+    # The locked entries of node 1 close what its composition does not name. Node 0's leave the rest open.
+    ("partition.bus-master", partitioned("rv64", RV64_PAIR, {0: [RUN_TIME_MASTER]}, [(0, "    authority: ", "partition.bus-master")],
+                                         RV64_AMP)),
+    (None, partitioned("rv64", RV64_PAIR, {1: [RUN_TIME_MASTER]}, [], RV64_AMP)),
+    # No task can start the RP2350's, and the ESP32-C6's kernel gives none.
+    (None, partitioned("rp", RP_PAIR, {0: [RUN_TIME_MASTER], 1: [RUN_TIME_MASTER]}, [], RP_AMP)),
+    (None, partitioned("c6", C6_PAIR, {0: [RUN_TIME_MASTER], 1: [RUN_TIME_MASTER]}, [], C6_AMP)),
+    # The RP2350's gate gives its DMA controller to no node, whatever a peer accepts.
+    ("partition.gate-budget", partitioned("rp", RP_PAIR,
+                                          {0: [("    uses: [/amp/3]\n",
+                                                "    uses: [/amp/3]\n    devices: [/raw/dma]\n    accepts: [bus_master]\n")]},
+                                          [(0, "    devices: ", "partition.gate-budget")], RP_AMP)),
+    ("encoding.bus-master", partitioned("c6", C6_PAIR,
+                                        {0: [("    uses: [/amp/3]\n",
+                                              "    uses: [/amp/3]\n    devices: [/raw/gdma]\n    accepts: [bus_master]\n")]},
+                                        [(0, "    devices: ", "encoding.bus-master")], C6_AMP)),
     (None, on_duo(None, None, [])),
     # The number of a line is its cluster's: 30 is USB0 on the main core and UART0 on the second.
     (None, on_duo("    lines: { irq: /raw/usb0/irq }\n", "    lines: { irq: /raw/uart0/irq }\n", [])),
@@ -3277,7 +3333,8 @@ SCENARIOS = [
     ("ownership.console", partitioned("rv64", RV64_PAIR,
                                       {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/uart0]\n")]},
                                       [(1, "    devices: ", "ownership.console")], RV64_CONSOLES)),
-    ("partition.cached-incoherent", partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
+    ("partition.cached-incoherent", partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT],
+                                                                       1: [accepting("peer_bus_master")]},
                                                 [(1, "  - name: /shm/book", "partition.cached-incoherent")], ARM64_CACHED_AMP,
                                                 ARM64_DMA_CHIP, names="`/raw/dma` on node 0")),
     # The chip starts its A53 cores itself, so two A53 nodes and two A53 cores stand on `none`.

@@ -497,6 +497,13 @@ file states what the part is, never a verdict -- and each name says where it may
 | `coarse_gate` | task | a gate wider than the window, so the neighbours come along | a `device_gate` wider than the window, a whole-port register bank, or the channels of a `module_gate` module held by different tasks, the kernel's console counting as one |
 | `bus_master` | task | a device that writes memory by physical address | `bus_master: true` (DMA engines, virtio, Ethernet and USB controllers) |
 | `cached_incoherent` | composition | a `cached` region a bus master reaches past the data cache | `data_cache` and a `bus_master` reaching the region |
+| `peer_bus_master` | composition | another node of the partition holds a device that can write to this node's memory | a `bus_master` in another node's composition |
+
+`peer_bus_master` is needed too where a task of another node holds the authorities `memory` and `bus_master`, which let it take such a
+device at run time, unless nothing there would let it reach one. It is written by the node that loses the promise, not by the one that holds the device.
+No protection unit and no PMP entry stops such a device, so the partition build refuses it unless every other
+node accepts it. A partition gate that can give the device to no node, as the RP2350's and the ESP32-C6's,
+refuses it whatever the others accept.
 
 A platform-wide limitation is accepted once, at the top of the composition; one that belongs to
 a grant is accepted on the task holding it, so the risk sits beside the grant that takes it, and
@@ -612,7 +619,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Partition**: the node compositions admitted together by the partition build
   (`kickos_compose(<system> PARTITION <node0.yaml>...)`, `kickos_compose partition`): `partition.device`, `partition.line`, `partition.pin`, `partition.port`,
   `partition.unserved`, `partition.region`, `partition.cached-incoherent`, `partition.window-cached`,
-  `partition.gate-budget`, `partition.core`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a window mapped cached
+  `partition.gate-budget`, `partition.bus-master`, `partition.core`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a window mapped cached
   over nodes the chip file does not declare coherent. One composition's admission
   cannot see either: the partition build admits the node compositions together. A node composition
   admitted alone passes unless it names a crossing or a partition region, and the tool prints what

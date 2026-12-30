@@ -7,6 +7,8 @@
 version: 1
 stdout: /amp/6
 ends: never
+# The suite of the other node takes a bus master at run time, by its authority.
+accepts: [peer_bus_master]
 # The least heap that holds newlib's stdout buffer, so a printed line leaves in one write.
 heap: 1088
 

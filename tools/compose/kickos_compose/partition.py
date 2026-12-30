@@ -11,9 +11,9 @@ import copy
 from . import pmp
 from .chip import function_window
 from .composition import (
-    Cache, admit_composition, amp_port, gate_unit, psci_released, read_composition, region_size,
+    Cache, admit_composition, amp_port, device_windows, gate_unit, psci_released, read_composition, region_size,
 )
-from .descriptions import cluster_views, coherent, node_cluster
+from .descriptions import cluster_views, coherent, node_cluster, unit_views
 from .manifest import read_manifest
 from .subset import File, Report, line_of
 from .supply import FarStdout
@@ -98,6 +98,7 @@ def admit_partition(paths, manifest_path):
     place_regions(files, admitted, manifest)
     check_window_type(report, manifest_path, admitted, manifest)
     check_cached(files, admitted)
+    check_bus_masters(files, admitted)
     partition.rows = partition_gate(files, admitted, manifest)
     if report.refusals:
         return report, None
@@ -484,6 +485,62 @@ def check_cached(files, admitted):
                             "`cached_incoherent` in its `accepts` and does its own cache maintenance" % (path, reason))
 
 
+def check_bus_masters(files, admitted):
+    """partition.bus-master: a device that writes memory by physical address, held on one node of a
+    partition or within reach of a task's authority there, unless every other node accepts
+    `peer_bus_master`. One the partition gate can give to no node is refused by it."""
+    for k, made in enumerate(admitted):
+        exposed = [j for j, peer in enumerate(admitted)
+                   if j != k and "peer_bus_master" not in [name for name, node in peer.accepts]]
+        for grant in mem_grants(made):
+            if not exposed or not grant.device.bus_master or not assignable(made.chip.partition_gate, grant):
+                continue
+            refuse_bus_master(files, k, exposed, grant.node, "%s holds `%s` on node %d" % (grant.task.label(), grant.path, k))
+        master = run_time_master(made, k)
+        if not exposed or master is None:
+            continue
+        for task in made.tasks:
+            if "bus_master" in task.authority and "memory" in task.authority:
+                refuse_bus_master(files, k, exposed, task.authority_nodes["bus_master"],
+                                  "%s holds the authorities `memory` and `bus_master` on node %d, so it may take `%s` at "
+                                  "run time" % (task.label(), k, master))
+
+
+def refuse_bus_master(files, k, exposed, node, holding):
+    files[k].refuse(node, "partition.bus-master",
+                    "%s, a bus master, which writes memory by physical address past every protection unit, so it can "
+                    "write to the memory of node(s) %s: each needs `peer_bus_master` in the `accepts` of its own "
+                    "composition, %s" % (holding, ", ".join(str(j) for j in exposed),
+                                         ", ".join(files[j].filename for j in exposed)))
+
+
+def run_time_master(made, k):
+    """The path of a bus master that a task of node `k` may take at run time by its authority alone, no
+    composition naming it, or None."""
+    chip = made.chip
+    # The kernel refuses every window over one where the bus gate is silent (encoding.bus-master).
+    if any(unit.silent_gate for view, unit in unit_views(chip, made.cluster)):
+        return None
+    if is_pmp(chip) and k != 0:
+        return None
+    for device, path, base, size in device_windows(chip, made.cluster):
+        # One an `accessctrl` gate gives to no node takes nothing from a task (platform/rp2350/chip.yaml, dma).
+        unassigned = (chip.partition_gate is not None and chip.partition_gate.kind == "accessctrl"
+                      and device.gate_register is None)
+        if device.bus_master and device.owner != "kernel" and not unassigned:
+            return path
+    return None
+
+
+def assignable(gate, grant):
+    """Whether the partition gate can give the device of `grant` to one node."""
+    if gate is None or gate.kind == "pmp":
+        return True
+    if gate.kind == "accessctrl":
+        return grant.device.gate_register is not None
+    return any(fronted(unit, grant) for unit in gate.gates.values())
+
+
 def fronted(gate, grant):
     return any(base <= grant.base and grant.end() <= base + size for base, size in gate.ranges)
 
@@ -623,7 +680,7 @@ def derive_gate(chip, manifest, grants, nodes, refuse, lines=()):
                 rows.append(Row(0, k, console[1], console[2], "rw", console[0].gate_register))
         for k, grant in grants:
             register = grant.device.gate_register
-            if register is None:
+            if not assignable(gate, grant):
                 refuse(k, grant, "%s holds `%s` on node %d, which no register of partition gate `%s` assigns, so "
                                  "no node's kernel can keep it from the others"
                        % (grant.task.label(), grant.path, k, gate.device))
@@ -642,7 +699,7 @@ def derive_gate(chip, manifest, grants, nodes, refuse, lines=()):
                 rows.append(Row(0, k, grant.base, grant.size, "rw", register, grant))
         return rows
     for k, grant in grants:
-        if not any(fronted(unit, grant) for unit in gate.gates.values()):
+        if not assignable(gate, grant):
             refuse(k, grant, "%s holds `%s` on node %d, which the ranges of no gate of the partition front, so no "
                              "node's kernel can keep it from the others" % (grant.task.label(), grant.path, k))
     for index, (name, unit) in enumerate(gate.gates.items()):

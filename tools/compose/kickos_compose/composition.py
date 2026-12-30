@@ -46,9 +46,9 @@ NOCACHE_PROGRAMMED = "programmed"
 NOCACHE_ALREADY = "already"
 LIMITATIONS = (
     "no_protection", "no_privilege_split", "device_not_isolated", "coarse_gate", "bus_master",
-    "cached_incoherent",
+    "cached_incoherent", "peer_bus_master",
 )
-COMPOSITION_LIMITATIONS = ("no_protection", "no_privilege_split", "cached_incoherent")
+COMPOSITION_LIMITATIONS = ("no_protection", "no_privilege_split", "cached_incoherent", "peer_bus_master")
 TASK_LIMITATIONS = ("device_not_isolated", "coarse_gate", "bus_master")
 # The bits of a watcher's notification, the i-th task it watches raising bit i.
 WATCH_BITS = 32
@@ -1932,7 +1932,7 @@ def check_partitioned(f, tasks, shared, manifest, partition):
                          "admitted apart from its partition: admit every node's with `kickos_compose partition`, or "
                          "kickos_compose(... PARTITION ...) in CMake" % (task.label(), path))
     f.note("node %s of %d is admitted apart from its partition: its devices, interrupt lines, pins, `bootloader` "
-           "authority, `boot` and far `stdout` were not checked against the other nodes"
+           "authority, bus masters, `boot` and far `stdout` were not checked against the other nodes"
            % (manifest.amp_node, manifest.amp_nodes))
 
 
