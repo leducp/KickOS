@@ -348,6 +348,19 @@ namespace kickos
                 return true;
             }
 
+            // Publish an answer. A stopped node gives no slot of its reply ring back, so an answer
+            // to it that finds none is settled all the same, or the call slot it holds is lost.
+            Sent answer(uint32_t to, ReplyTag const& tag, uint32_t word, void const* payload,
+                        uint32_t len)
+            {
+                Sent const sent = send(to, PORT_REPLY, tag, word, payload, len);
+                if (sent != Sent::OK and endpoint_far_node_stopped(to))
+                {
+                    return Sent::OK;
+                }
+                return sent;
+            }
+
             // WHAT A NODE OWES A CALLER WHOSE ROUTE IT HAS STOPPED BELIEVING. Every live record
             // names a far caller parked on an answer this node is about to destroy, and under
             // no limit that caller has no deadline; the answer owed is an empty PORT_REPLY
@@ -380,7 +393,7 @@ namespace kickos
                     }
                     ReplyTag const tag = r.tag;
                     count_up(me, KOS_AMP_COUNT_REPLY_UNSENT);
-                    if (send(from, PORT_REPLY, tag, KOS_BADGE_NONE, nullptr, 0u) == Sent::OK)
+                    if (answer(from, tag, KOS_BADGE_NONE, nullptr, 0u) == Sent::OK)
                     {
                         record_drop(r);
                         continue;
@@ -424,6 +437,11 @@ namespace kickos
                                uint32_t badge, uint32_t len, uint32_t slot, Held held)
             {
                 if (call_slot_withdrawn(me, from, slot))
+                {
+                    return false;
+                }
+                // Nobody is left to take the answer. A send's bytes are still worth a receiver.
+                if ((tag.seq & REPLY_SEND) == 0u and endpoint_far_node_stopped(from))
                 {
                     return false;
                 }
@@ -980,7 +998,9 @@ namespace kickos
             // AFTER the verdict, because only a TOOK owes a reply. The cursor has NOT moved and
             // must not: a refusal that advanced it would skip this call for good.
             Verdict const admitted = reply_reserved(me, from, slot);
-            if (admitted != Verdict::TOOK)
+            // A stopped node drains no answer, so its ring never has the slot reserved here.
+            if (admitted != Verdict::TOOK
+                and not (admitted == Verdict::RESERVE and endpoint_far_node_stopped(from)))
             {
                 count_up(me, KOS_AMP_COUNT_REPLY_RESERVE);
                 return admitted;
@@ -1015,7 +1035,7 @@ namespace kickos
                     {
                         continue;
                     }
-                    if (send(from, PORT_REPLY, r.tag, r.word, nullptr, 0u) != Sent::OK)
+                    if (answer(from, r.tag, r.word, nullptr, 0u) != Sent::OK)
                     {
                         r.defers = static_cast<uint8_t>(r.defers + 1u);
                         if (r.defers < DEFER_PASSES)
@@ -1161,8 +1181,7 @@ namespace kickos
             for (uint32_t from = 0;
                  not g_calls_held.of[me] and from < NODE_MAX and done < SERVICE_PER_CALL; from++)
             {
-                // A stopped node's caller is as dead as it is.
-                if (from == me or endpoint_far_node_stopped(from))
+                if (from == me)
                 {
                     continue;
                 }
@@ -1284,7 +1303,7 @@ namespace kickos
 
         namespace
         {
-            void inbound_answer(uint32_t token, uint32_t answer, void const* payload, uint32_t len)
+            void inbound_answer(uint32_t token, uint32_t word, void const* payload, uint32_t len)
             {
                 Inbound* const r = record_of(token);
                 if (r == nullptr)
@@ -1298,7 +1317,7 @@ namespace kickos
                 ReplyTag const tag = r->tag;
                 uint32_t const me = self();
                 ring_hold(me);
-                Sent const sent = send(from, PORT_REPLY, tag, answer, payload, len);
+                Sent const sent = answer(from, tag, word, payload, len);
                 if (sent == Sent::OK)
                 {
                     record_drop(*r);
@@ -1321,7 +1340,7 @@ namespace kickos
                 // call slot back and keeps a later call off the same masked slot, and
                 // node_service publishes an empty answer for it once the producer's own strike
                 // bound has made that ring believable.
-                record_defer(*r, Inbound::PENDING_HELD, answer);
+                record_defer(*r, Inbound::PENDING_HELD, word);
             }
         }
 

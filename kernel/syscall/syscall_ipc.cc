@@ -1645,7 +1645,7 @@ namespace kickos
                 thread_abort_park(t, -KOS_EPIPE, held);
             }
         }
-        // Theirs too: a local request not yet taken dies with its sender.
+        // Their calls too, whose answer nobody is left to take.
         for (FarHeld& h : g_far_held[amp::self()])
         {
             if (h.ep1 == 0u)
@@ -1653,7 +1653,8 @@ namespace kickos
                 continue;
             }
             amp::Inbound const* const in = amp::inbound_at(h.record);
-            if (in != nullptr and (owed & (1u << in->from)) != 0u)
+            if (in != nullptr and (owed & (1u << in->from)) != 0u
+                and (in->tag.seq & amp::REPLY_SEND) == 0u)
             {
                 far_held_clear(h);
                 amp::inbound_withdraw(h.record);

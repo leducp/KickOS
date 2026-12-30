@@ -2883,18 +2883,32 @@ namespace
         EXPECT_EQ(1u << NODE_B, fix::g_stopped);
     }
 
-    TEST_F(AmpWindow, a_stopped_nodes_unread_call_is_left_unread)
+    void send_from(uint32_t from, uint32_t seq, uint8_t byte)
     {
-        uint8_t const payload[1] = {0x41u};
-        ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, PORT_A, payload, 1u));
-        ASSERT_EQ(amp::Sent::OK, send_as(NODE_C, NODE_A, PORT_A, payload, 1u));
-        uint32_t const took = amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK];
+        fix::g_node = from;
+        ASSERT_EQ(amp::Sent::OK, amp::send(NODE_A, PORT_A, amp::ReplyTag{1u, seq}, 0u, &byte, 1u));
+        fix::g_node = NODE_A;
+    }
+
+    // Nobody is left to take a call's answer; a send waits for a receiver as before.
+    TEST_F(AmpWindow, a_stopped_nodes_unread_calls_are_dropped_and_its_sends_kept)
+    {
+        ASSERT_NO_FATAL_FAILURE(send_from(NODE_B, 0u, 0x41u));
+        ASSERT_NO_FATAL_FAILURE(send_from(NODE_B, amp::REPLY_SEND, 0x42u));
+        ASSERT_NO_FATAL_FAILURE(send_from(NODE_C, 0u, 0x43u));
+        BoundPort bound(NODE_A, PORT_A, 0u);
+        fix::g_hold_port = PORT_A;
         fix::g_node = NODE_B;
         amp::stop_tell();
         service_as(NODE_A);
-        EXPECT_EQ(took + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK]);
-        amp::Ring const& living = amp::ring_for(amp::Class::CALL, NODE_A, NODE_C);
-        EXPECT_EQ(living.head.v[LANE_A].load(), living.tail.v[LANE_A].load());
+        ASSERT_EQ(2u, fix::g_held_count);
+        EXPECT_EQ(0x42u, static_cast<uint8_t const*>(amp::hold_payload(fix::g_held[0]))[0]);
+        EXPECT_EQ(0x43u, static_cast<uint8_t const*>(amp::hold_payload(fix::g_held[1]))[0]);
+        amp::Ring const& calls = amp::ring_for(amp::Class::CALL, NODE_A, NODE_B);
+        EXPECT_EQ(calls.head.v[LANE_A].load(), calls.tail.v[LANE_A].load() + 1u)
+            << "the dropped call kept its slot";
+        amp::Ring const& answers = amp::ring_for(amp::Class::REPLY, NODE_B, NODE_A);
+        EXPECT_EQ(answers.head.v[0].load(), answers.tail.v[0].load()) << "the dropped call was answered";
     }
 
     // =======================================================================================

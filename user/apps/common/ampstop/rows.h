@@ -17,8 +17,8 @@ namespace ampstop
 {
     constexpr uint32_t SELF = KOS_AMP_SELF_NODE;
     constexpr uint32_t NODES = KICKOS_AMP_NODES;
-    // One task each. Node 1 of a pair serves three ports, so its lane has two slots: two of them
-    // wait for a slot there.
+    // One task each. Node 1 of a pair serves three ports, so its lane has one slot, which the first
+    // keeps: the others wait for it.
     constexpr uint32_t CALLERS = 4;
 
     // What the emulator ends with, plus the node that ended it: no other node's end reads the same,
@@ -79,9 +79,10 @@ namespace ampstop
         return KOS_CAP_NONE;
     }
 
-    inline int32_t keep(kos_cap_t ep, bool send, kos_monotonic_t until)
+    // The message names its node and `index`, its sender there.
+    inline int32_t keep(kos_cap_t ep, bool send, kos_monotonic_t until, uint32_t index)
     {
-        unsigned char msg[4] = {OP_KEEP, 0, 0, 0};
+        unsigned char msg[4] = {OP_KEEP, static_cast<unsigned char>(SELF), static_cast<unsigned char>(index), 0};
         if (send)
         {
             return kos_send(ep, msg, sizeof(msg), until);

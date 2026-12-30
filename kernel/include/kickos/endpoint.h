@@ -170,8 +170,8 @@ namespace kickos
     // Whether `node` is stopped for good.
     bool endpoint_far_node_stopped(uint32_t node);
     // Fail with -KOS_EPIPE every far call and send parked on a node stopped since the last pass,
-    // and withdraw those it sent here that no receiver has taken. Run by the node service after
-    // its drain, so a reply already in the ring is delivered.
+    // and withdraw the calls it made here that no receiver has taken: its sends stay for one. Run by
+    // the node service after its drain, so a reply already in the ring is delivered.
     void endpoint_far_stopped_abort(Held held);
     // Withdraw the far send or call `t` published, as `t` leaves its WAIT_EP_FAR_REPLY park.
     void endpoint_far_call_withdraw(Thread const* t);

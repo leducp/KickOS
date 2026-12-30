@@ -5,6 +5,8 @@
 // the other, the highest first, by a panic or by an ordered shutdown, while every node that still
 // runs has calls and sends with no deadline parked on it (caller.cc). Each of those must end with
 // -KOS_EPIPE, each later one must be refused the same way, and the next node to stop still answers.
+// Each node leaves a send and, where the lane has room, a call behind on the last one, which nobody
+// there receives before the stop: the send must still be taken afterwards, and the call must be gone.
 
 #include "rows.h"
 
@@ -49,6 +51,34 @@ namespace
     {
         printf("ampstop: node %u: %s, %ld\n", static_cast<unsigned>(SELF), what, rc);
         exit(1);
+    }
+
+    int32_t receive_now(unsigned char (&msg)[4], kos_reply_recv_opts* opts)
+    {
+        kos_reply_recv_opts_init(opts, crossing(SELF), 0, KOS_POLL);
+        return kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), opts);
+    }
+
+    void take_what_is_left(uint32_t victim)
+    {
+        unsigned char msg[4] = {};
+        kos_reply_recv_opts opts;
+        int32_t const n = receive_now(msg, &opts);
+        if (n != static_cast<int32_t>(sizeof(msg)))
+        {
+            give_up("the send left behind was not taken, rc", n);
+        }
+        if (msg[0] != OP_KEEP or msg[1] != victim or msg[2] != 1u or opts.info.reply_to != KOS_REPLY_NONE)
+        {
+            give_up("another message was taken, of caller", msg[2]);
+        }
+        int32_t const more = receive_now(msg, &opts);
+        if (more != -KOS_EAGAIN)
+        {
+            give_up("a second message was left behind, rc", more);
+        }
+        printf("ampstop: node %u took the send node %u left, and no call\n", static_cast<unsigned>(SELF),
+               static_cast<unsigned>(victim));
     }
 
     void outlive(uint32_t victim)
@@ -102,7 +132,7 @@ namespace
         {
             for (kos_monotonic_t const until : deadlines)
             {
-                int32_t const rc = keep(ep, send, until);
+                int32_t const rc = keep(ep, send, until, 0);
                 if (rc != -KOS_EPIPE)
                 {
                     give_up("a later call was not refused, rc", rc);
@@ -111,6 +141,28 @@ namespace
         }
         printf("ampstop: node %u outlived node %u: %u parked callers ended, later ones refused\n",
                static_cast<unsigned>(SELF), static_cast<unsigned>(victim), static_cast<unsigned>(CALLERS));
+        if (SELF == LAST)
+        {
+            take_what_is_left(victim);
+        }
+    }
+
+    void leave_behind()
+    {
+        set(&g_rows[SELF].go, get(&g_rows[SELF].go) | (1u << LAST));
+        uint32_t const* const caller = g_rows[SELF].caller[LAST];
+        for (uint32_t i = 0; i < 2u; i++)
+        {
+            wait_bit(&caller[i], ENTERED | ENDED);
+        }
+        kos_sleep_for(kos_ns(PARK_NS));
+        for (uint32_t i = 0; i < 2u; i++)
+        {
+            if (get(&caller[i]) != ENTERED)
+            {
+                give_up("a message was not left behind, error", get(&caller[i]) & 0xFFFFu);
+            }
+        }
     }
 
     [[noreturn]] void stop()
@@ -156,6 +208,7 @@ namespace
                 (void)kos_reply(opts.info.reply_to, msg, static_cast<size_t>(n));
             }
         }
+        leave_behind();
         // Each end on each side of a pair, over the partitions of two and of three.
         if ((NODES == 2u) == (SELF == 1u))
         {
