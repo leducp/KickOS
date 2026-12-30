@@ -48,7 +48,7 @@ foreach(_last IN LISTS _ampstop_lasts)
             "${_ampstop_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"
             "$<TARGET_FILE:${_image}>" ${_ampstop_peers}
     DEPENDS ${_image} ${_ampstop_before}
-    COMMENT "assembling the partition node ${_last} outlives")
+    COMMENT "assembling the partition node ${_last} outlives" VERBATIM)
   add_custom_target(amp_partition_${_image} DEPENDS "${_ampstop_artefact}")
   set_target_properties(${_image} PROPERTIES KICKOS_AMP_ARTEFACT "${_ampstop_artefact}")
   set(_ampstop_before "${_ampstop_artefact}")
