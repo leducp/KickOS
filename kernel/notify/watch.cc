@@ -149,6 +149,10 @@ namespace kickos
             {
                 return -KOS_EINVAL;
             }
+            if (KICKOS_AMP_SHARED_IMAGE)
+            {
+                return -KOS_ENOTSUP;
+            }
             Target to{};
             int const rc = target_of(c, notify_cap, CAP_SIGNAL, &to);
             if (rc != 0)

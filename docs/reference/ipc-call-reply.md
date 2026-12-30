@@ -920,6 +920,7 @@ next doorbell service:
   the dead node's memory. A send its sender had withdrawn before the stop is not delivered. Where the
   endpoint dies first, the send goes with it. A blocked send between two threads of one node still dies
   with its sender;
+- raises the bit of each task that watches that node (*Watching a node* below);
 - prints `KickOS: node <n> stopped` on its kernel's console, once (`console.md`, *An AMP node's console*).
 
 `-KOS_EPIPE` does not say whether the stopped node had taken the request. Nothing else changes for the
@@ -941,9 +942,33 @@ the ring is taken in.
 Three limits:
 
 - A node that hangs without a panic says nothing. A deadline on the call, or a watchdog, is the answer.
-- A task that waits on a word of the partition's shared memory is not told. A call to the node tells it.
+- A task that waits on a word of the partition's shared memory is not told, unless it watches the node.
 - Every node can write the whole window. A kernel gone wild can so write another node's notice, and that
   node is then refused for good by the peer that reads it. Any value but the notice's own is ignored.
+
+**Watching a node.** A task names the node in its composition, and the bit comes through the one wait beside
+everything else it watches:
+
+```yaml
+watches: [/amp/node1]
+```
+
+```c
+uint32_t const gone = kos_grant_watch("/amp/node1");
+uint32_t bits = 0;
+kos_notify_wait(gone, KOS_NEVER, &bits);
+```
+
+The bit is raised once, in the same doorbell service that ends the calls parked on that node. Where the node
+stopped before the task started, or before a restart of it, the bit is there at its first wait. The task needs
+no port of the node. `kos_task_status` answers `-KOS_ENOTSUP` for this entry, which is no task.
+
+In the kernel it is a watch of kind `KOS_WATCH_NODE` (`kos_watch`), its source the node's index. It asks no
+authority: it tells what the console prints, and only on a notification the caller may already signal. It is
+kept in the notification (`Notification::node_bits`) and ends with it. A capability arms and disarms its own bit
+alone, so a task given a badged signal on another one's notification cannot take its watch away. `-KOS_ENOENT` is a
+node the partition does not have, or a build that is no AMP node, `-KOS_EINVAL` this node itself, and
+`-KOS_ENOTSUP` a partition whose nodes share one image: the others run no kernel, and none would tell.
 
 **The serving side (`endpoint_far_call_deliver`, `kernel/syscall/syscall_ipc.cc`).** The doorbell
 service takes one CALL and HOLDS its ring slot: that slot IS this node's record of the far caller

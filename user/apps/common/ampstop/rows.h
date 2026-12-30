@@ -40,7 +40,9 @@ namespace ampstop
         uint32_t go;      // bit n: its callers may call node n
         uint32_t parked;  // bit n: its callers are parked on node n
         uint32_t caller[NODES][CALLERS];
-        uint32_t rsv[29 - NODES * CALLERS];
+        uint32_t watching; // its watcher is about to sleep
+        uint32_t told;     // bit n: node n's stop woke its watcher
+        uint32_t rsv[27 - NODES * CALLERS];
     };
     static_assert(sizeof(Row) == 128u, "a row is two lines of its own");
 

@@ -429,7 +429,10 @@ call, whatever the entry is:
   `kos_grant_watcher(0, &badge)`, `kos_grant_watcher(1, &badge)`, up to `KOS_CAP_NONE`. `badge` is the one
   that watcher's requests carry, so the program tells each only what its rights let it know;
 - a device the task drives itself, one its `devices` name, by its `/dev` or its `/raw` path: the task is given
-  every interrupt line the chip file states for that device, and each of them raises the bit.
+  every interrupt line the chip file states for that device, and each of them raises the bit;
+- another node of an AMP partition, as `/amp/node1`: the bit is raised when that node's kernel stops
+  (`reference/ipc-call-reply.md`, *Watching a node*). `watches` alone takes such a path. The init arms the
+  watch ahead of each start of the task, so a node that stopped earlier is told to every incarnation.
 
 ```yaml
 - name: gps
@@ -466,7 +469,7 @@ one of them, and the bit speaks for both.
 
 A bit says where to look and not what happened: two events before one wait are one raise.
 `kos_task_status(i, &status)` reads the deaths of the i-th entry's task, so a change of `deaths` tells
-that a server was restarted.
+that a server was restarted. For a node it answers `-KOS_ENOTSUP`.
 
 `stdout` names the endpoint of the task that takes the console, or
 `kernel`. For a task started on request, its creator hands the console over (`start: on_request`, above). For any
@@ -549,8 +552,9 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Form**: an unknown field, an ambiguous scalar, a missing required field, a version the tool
   does not know. `form.*`.
 - **Order**: a `uses` or `watches` naming something not declared above it, so references point
-  backward and no dependency graph is solved; an `ends` naming no task. `order.undeclared`,
-  `order.forward`. A `uses` or
+  backward and no dependency graph is solved; an `ends` naming no task; a watched AMP node the partition
+  does not have, or any on a build that is no AMP node. `order.undeclared`,
+  `order.forward`. A watched node that is this one; a `uses` or
   `watches` naming a task started on request, which the init never starts; a watched path the task does not use; a watched device the task drives itself that
   has no line, or whose lines another watched one has. `form.inapplicable`.
 - **Restart**: `restart` on the task `ends` names, whose one exit ends the system. `restart.ends`.
@@ -643,7 +647,7 @@ task      name u32, program u32 (its program, a string the init finds it by),
           flags u16 (console: the task that takes the console; on_request),
           first_grant u16, grant_count u16, cap_grant_count u16,
           first_use u16, use_count u16      -> ref[]: the tasks whose endpoints it uses
-          first_watch u16, watch_count u16  -> ref[]: the tasks it watches, a path's being its server
+          first_watch u16, watch_count u16  -> ref[]: the tasks it watches, a path's being its server, and the AMP nodes
           first_pin u16, pin_count u16      -> pin[]: the pins the init gives it
           priority u8, ceiling u8 (the grant's priority ceiling), cap_slots u8, restart_max u8
 
@@ -661,7 +665,8 @@ grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, re
           mints the delegated copy with; for a watcher, and for a line of a device its holder
           watches, the bit it raises plus one; 0 for none), rsv0 u32 (zero)
 
-ref       name u32 (the path used, or what `watches` names), task u16, rsv0 u16 (zero)
+ref       name u32 (the path used, or what `watches` names), task u16 (none for an AMP node), node u16 (that
+          node's index, else 0)
 region    name u32, size u32, flags u8 (uncached)
 strings   the names, NUL-terminated
 args      its argv as kos_task_create gives it to the kernel, in words of the machine: the count
@@ -815,7 +820,7 @@ spawn delegates, which the entry passes it.
   device. It takes the name a line has in `lines`, or the path of one a watched device gave. `kos_task_status(i, &status)` reports the i-th watched task's name, or that of the task serving
   the i-th watched path, its
   liveness, deaths, restarts left and dependency-down state. On a chip that holds one task no
-  task watches, so it answers `-KOS_EINVAL` for every `i`.
+  task watches, so it answers `-KOS_EINVAL` for every `i`. An entry that is an AMP node answers `-KOS_ENOTSUP`.
 
 An absent grant returns an invalid handle whose accessors return null, zero or
 `KOS_CAP_NONE`. The table and `kos_self()` are readable conveniences, not authority: kernel
@@ -891,7 +896,7 @@ init spends exactly:
 
 The init keeps for life its own notification, each AMP port, every served endpoint, the console's
 included, with HANDOUT, and each watcher's notification. While it starts or restarts a
-task it holds besides that task's lines, one badged copy of its own notification, one while it binds a line,
+task it holds besides that task's lines, one badged copy of its own notification, one while it binds a line or arms the watch of a node,
 and one for each badged use of the task and for each task that watches it. Its budgets and its capability table, as wide as it holds, are
 counted at what it keeps plus the most one start holds, whatever order the starts come in.
 

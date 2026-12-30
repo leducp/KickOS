@@ -341,6 +341,11 @@ int kos_task_status(uint32_t i, struct kos_task_status* out)
         return -KOS_EINVAL;
     }
     Table const t = table();
+    uint16_t const task = t.ref[self->first_watch + i].task;
+    if (task == KOS_TABLE_NONE)
+    {
+        return -KOS_ENOTSUP;
+    }
     kos_table_grant const* grant = nullptr;
     for (uint16_t k = 0; k < self->grant_count and grant == nullptr; k++)
     {
@@ -355,7 +360,6 @@ int kos_task_status(uint32_t i, struct kos_task_status* out)
         return -KOS_EINVAL;
     }
     // The watcher's own block holds the tasks it watches alone, in `watches` order.
-    uint16_t const task = t.ref[self->first_watch + i].task;
     auto const record = static_cast<kickos::init::StatusRecord const*>(block.addr) + i;
 
     kickos::init::StatusFields fields;

@@ -68,3 +68,11 @@ tasks:
     ceiling: 5
     serves: /amp/6
     budgets: { threads: 1 }
+
+  - name: watcher
+    program: ampstop_watcher
+    stack: 8192
+    priority: 8
+    ceiling: 8
+    watches: [/amp/node1]
+    maps: { /shm/ampstop: rw }

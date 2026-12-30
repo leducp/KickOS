@@ -13,7 +13,7 @@ import shutil
 import sys
 
 from kickos_compose import emit, supply
-from test_arms import (ARM64_OWN_UART, ARM64_PROGRAM_CONSOLE, C6_MANIFEST, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
+from test_arms import (ARM64_AMP, ARM64_OWN_UART, ARM64_PROGRAM_CONSOLE, C6_MANIFEST, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
                        SYSTEMS, TREE, XMC_PROTECTION, manifest_of, mutate, read, write)
 
 F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
@@ -117,6 +117,29 @@ tasks:
     watches: [drv]
 """
 
+# A task watched by one that watches the other node of its partition too, on node 0 of two.
+NODE_WATCH = """version: 1
+board: qemu-arm64
+stdout: kernel
+ends: never
+heap: 0
+
+tasks:
+  - name: worker
+    program: worker
+    stack: 4096
+    priority: 8
+    ceiling: 8
+
+  - name: guard
+    program: guard
+    stack: 4096
+    priority: 10
+    ceiling: 10
+    watches: [worker, /amp/node1]
+    restart: { max: 1 }
+"""
+
 
 def golden(name):
     return read(os.path.join(SYSTEMS, name))
@@ -150,6 +173,7 @@ FIXTURES = {
     "init_priority": (golden("qemu-arm64.yaml").replace("heap: 65536\n", "heap: 65536\ninit: { priority: 7 }\n"),
                       MANIFESTS["qemu-arm64.yaml"]),
     "driver_restart": (DRIVER_RESTART, MANIFESTS["xmc4800-relax.yaml"]),
+    "node_watch": (NODE_WATCH, ARM64_AMP),
     "chain_ends": (CHAIN.replace("ends: never", "ends: top"), MANIFESTS["qemu-x86_64.yaml"]),
 }
 for board, manifest in DEFAULTS.items():

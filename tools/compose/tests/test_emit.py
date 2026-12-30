@@ -426,7 +426,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 14\n", "  table: 9\n")]
+        edits = [("  table: 15\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])

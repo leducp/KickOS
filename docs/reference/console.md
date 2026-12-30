@@ -182,7 +182,7 @@ that stopped before this node booted is printed as this node opens its ports, af
 full ring refuses is offered again once the TX interrupt has made room, ahead of the waiting writers, and
 at the next doorbell. Elsewhere only a later doorbell offers it again: on a published console whose driver
 holds too many lines, on a reclaimed one, and on one with no TX interrupt. The stopped peer rings no more, so
-between two nodes such a line is lost. The calls to that peer answer `-KOS_EPIPE` all the same. A kernel whose
+between two nodes such a line is lost. The calls to that peer answer `-KOS_EPIPE` and the watches on it are raised all the same. A kernel whose
 entry is `none` prints nothing, as for its other lines: it does not use its tasks' relay, which may be on the
 node that stopped.
 

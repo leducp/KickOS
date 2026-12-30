@@ -80,7 +80,7 @@ namespace kickos
         // parking or woken finds what it lends to; cleared by a look that finds none. In the
         // padding before hold_mark.
         uint8_t lend_mark = 0;
-        // The holdings epoch that last counted this slot (cap.cc), in the tail padding.
+        // The holdings epoch that last counted this slot (cap.cc), in the padding behind lend_mark.
         uint16_t hold_mark = 0;
 #if KICKOS_AMP_NODE
         // The bits the NODE watches on each node raise here.
@@ -198,8 +198,8 @@ namespace kickos
     bool notify_lend_owe(Thread* w);
 
 #if KICKOS_AMP_NODE
-    // Raise the bits of every NODE watch on a node of the set `nodes`. O(the notification pool). Caller
-    // holds IrqLock, in an interrupt.
+    // Raise the bits of every NODE watch on a node of the set `nodes`. O(the notification pool) for
+    // each of them. Caller holds IrqLock, in an interrupt.
     void notify_nodes_stopped(uint32_t nodes, Held held);
 #endif
 

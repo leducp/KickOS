@@ -900,7 +900,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 14
+  table: 15
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -1076,6 +1076,8 @@ SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: r
 # A golden system against its control manifest, each with edits: (rules, system, edits, manifest
 # edits, anywhere).
 ADMISSION_ARMS = [
+    # A kernel build of no partition has no node to watch.
+    ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [sensor, /amp/node1]")], [], False),
     # A task started on request takes the console `stdout` names, whatever is declared before it.
     (None, "qemu-arm64.yaml", [ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare")], [], False),
     # A program serves the standard output: on the board's console device, or on none, which leaves the
@@ -1385,7 +1387,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 14\n", "  table: 14\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 15\n", "  table: 15\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1414,11 +1416,11 @@ MANIFEST_ARMS = [
     ("form.missing", [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n", "  enforced: false\n")], True),
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 14\n", "  table: 9\n")], False),
+    ("form.version", [("  table: 15\n", "  table: 9\n")], False),
     ("form.boolean", [("  enforced: true\n", "  enforced: yes\n")], False),
     ("form.type", [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: six\n")], False),
     ("form.type", [("  chip: platform/xmc4800/chip.yaml\n", "  chip: [platform/xmc4800/chip.yaml]\n")], False),
-    ("form.range", [("  table: 14\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 15\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
     ("form.missing", [("  select_bits: %d\n" % SELECT_BITS, "")], True),
@@ -2315,6 +2317,11 @@ SPARE = ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n  - name
 C6_HP_SMALL = [("regions: { value: 16,", "regions: { value: 2,")]
 # The HP gate fronting less than timg1.
 C6_HP_NARROW = [("ranges: [[0x60000000, 0xB0000]]", "ranges: [[0x60000000, 0x9000]]")]
+# A node's one task watching `paths`, written behind `after`.
+def watching(paths, after="    uses: [/amp/3]\n"):
+    return (after, after + "    watches: [%s]\n" % paths)
+
+
 # Two UART0 instances one ACCESSCTRL register assigns.
 RP_UART_REPEAT = [("    window: [0x40070000, 0x4000]\n    gate_register: 0xA0\n",
                    "    window: [0x40070000, 0x4000]\n    count: 2\n    stride: 0x4000\n    gate_register: 0xA0\n"),
@@ -3007,6 +3014,29 @@ SCENARIOS = [
                                    [(0, "    uses: ", "partition.port")], ARM64_AMP)),
     ("partition.port", partitioned("arm64", ARM64_PAIR, {0: [("uses: [/amp/3]", "uses: [/amp/1]")]},
                                    [(0, "    uses: ", "partition.port")], ARM64_AMP)),
+    # A node watched from each side, beside a task.
+    (None, partitioned("arm64", ARM64_PAIR, {0: [watching("/amp/node1")], 1: [watching("/amp/node0", "    serves: /amp/3\n")]},
+                       [], ARM64_AMP)),
+    (None, partitioned("arm64", ARM64_PAIR + ARM64_PAIR[:1], {0: [watching("/amp/node2, /amp/node1")]}, [], ARM64_AMP3)),
+    ("order.undeclared", partitioned("arm64", ARM64_PAIR, {0: [watching("/amp/node2")]},
+                                     [(0, "    watches: ", "order.undeclared")], ARM64_AMP,
+                                     names="the partition has 2 nodes, the last of them `/amp/node1`")),
+    ("form.inapplicable", partitioned("arm64", ARM64_PAIR, {0: [watching("/amp/node0")]},
+                                      [(0, "    watches: ", "form.inapplicable")], ARM64_AMP,
+                                      names="which is this composition's own node")),
+    ("form.inapplicable", partitioned("arm64", ARM64_PAIR, {1: [watching("/amp/node1", "    serves: /amp/3\n")]},
+                                      [(1, "    watches: ", "form.inapplicable")], ARM64_AMP)),
+    ("form.duplicate-entry", partitioned("arm64", ARM64_PAIR, {0: [watching("/amp/node1, /amp/node1")]},
+                                         [(0, "    watches: ", "form.duplicate-entry")], ARM64_AMP)),
+    ("name.namespace", partitioned("arm64", ARM64_PAIR, {0: [watching("/amp/node01")]},
+                                   [(0, "    watches: ", "name.namespace")], ARM64_AMP)),
+    ("name.namespace", partitioned("arm64", ARM64_PAIR, {0: [("uses: [/amp/3]", "uses: [/amp/3, /amp/node1]")]},
+                                   [(0, "    uses: ", "name.namespace")], ARM64_AMP,
+                                   names="/amp/node<index>, is named in `watches` alone")),
+    # A port is no node.
+    ("order.undeclared", partitioned("arm64", ARM64_PAIR, {0: [watching("/amp/3")]},
+                                     [(0, "    watches: ", "order.undeclared")], ARM64_AMP,
+                                     names="which no task of this composition serves")),
     ("partition.unserved", partitioned("arm64", ARM64_PAIR, {0: [("uses: [/amp/3]", "uses: [/amp/0, /amp/3]")]},
                                        [(0, "    uses: ", "partition.unserved")],
                                        ARM64_AMP.replace("[[0, 2], [1, 3], [1, 4]]", "[[0, 2], [1, 0], [1, 3], [1, 4]]"))),
@@ -3166,6 +3196,9 @@ SCENARIOS = [
     ("partition.lone", partitioned("arm64", ARM64_PAIR, {0: ARM64_CROSSING_ONLY},
                                    [(0, "    uses: ", "partition.lone")], ARM64_AMP, paths=single_emit)),
     (None, partitioned("arm64", ARM64_PAIR, {0: ARM64_CROSSING_ONLY}, [], ARM64_SHARED, paths=single_emit)),
+    ("form.inapplicable", partitioned("arm64", ARM64_PAIR, {0: ARM64_CROSSING_ONLY + [watching("/amp/node1")]},
+                                      [(0, "    watches: ", "form.inapplicable")], ARM64_SHARED, paths=single_emit,
+                                      names="share one image")),
     ("partition.port", partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    uses: [/amp/3]\n")]},
                                    [(1, "    uses: ", "partition.port")], C6_AMP)),
     ("partition.region", partitioned("arm64", ARM64_PAIR, {0: [("    uses: [/amp/3]\n", "")]},

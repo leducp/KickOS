@@ -59,3 +59,11 @@ tasks:
     ceiling: 8
     uses: [/amp/3]
     maps: { /shm/ampstop: rw }
+
+  - name: watcher
+    program: ampstop_watcher
+    stack: 8192
+    priority: 8
+    ceiling: 8
+    watches: [/amp/node1]
+    maps: { /shm/ampstop: rw }

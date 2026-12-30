@@ -635,7 +635,9 @@ member's capability sweep is done.
 The gate there is CREATORSHIP rather than possession, and the address space stays on `Domain`.
 0 from a cancel or from `KOS_SYS_TASK_SLAY` means the stop is COMMITTED and never that the group
 is gone; neither takes a time argument. Waiting for the end is a join of a member, or the task's
-`KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`).
+`KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`). The end of another AMP
+node's kernel is the `KOS_NODE_STOPPED` event of a `KOS_WATCH_NODE` watch (`ipc-call-reply.md`, *Watching a
+node*).
 
 **The tasks a thread created end with it.** A thread that dies by any cause ends every task it created, as
 a slay does, on every board (`task_end_created_by`): only a creator lends memory to a task, so no borrower
@@ -1719,7 +1721,8 @@ list and the run pool bound what it can keep. The per-task admission walks the a
 table and its members' bindings with interrupts masked, in time linear in its capability slots:
 each charged entry costs a `SlotPool::live_index`, and each IRQ binding's notification a
 `SlotPool::index_of`, which divides on the 64-bit targets, where `sizeof(Notification)` is 24,
-and not on the 32-bit ones, where it is 16. An IRQ binding's attach to a notification (a
+and not on the 32-bit ones, where it is 16. On an AMP node a notification holds one word more for each node
+of the partition, so it divides there too unless the size is a power of two. An IRQ binding's attach to a notification (a
 `kos_watch` of an IRQ line) and a console publish run that admission for
 every task instead, still masked, in time linear in the capability slots of every task.
 The contract below is code-synced to `kernel/include/kickos/cap.h`,

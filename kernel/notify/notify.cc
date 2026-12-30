@@ -214,12 +214,9 @@ namespace kickos
             }
             Notification* const n = k.notifies.slot(i);
             uint32_t mask = 0;
-            for (uint32_t node = 0; node < KICKOS_AMP_NODES; node++)
+            for (uint32_t left = nodes; left != 0u; left = left & (left - 1u))
             {
-                if ((nodes & (1u << node)) != 0u)
-                {
-                    mask = mask | n->node_bits[node];
-                }
+                mask = mask | n->node_bits[__builtin_ctz(left)];
             }
             if (mask != 0u)
             {

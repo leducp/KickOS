@@ -53,6 +53,7 @@ VARIANTS = [
     ("qemu-arm64.yaml", "qemu-arm64-node.yaml", ARM64_UNPINNED + [
         PARTITION_REGION,
         ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, /amp/3]\n    maps: { /shm/book: rw }\n"),
+        ("    watches: [sensor]\n", "    watches: [sensor, /amp/node1]\n"),
     ], ARM64_AMP),
 ]
 
@@ -133,6 +134,9 @@ EXPECTED = {
                                      "cap_slot": "cap0+1", "window": "none"}),
         ("grant", {"kind": "endpoint_use"}, {"cap_slot": "cap0+0"}),
         ("task", {"name": "app"}, {"uses": "0+1", "grants": "3+3"}),
+        ("task", {"name": "health"}, {"watches": "1+2"}),
+        ("ref", {"#": "1"}, {"name": "sensor", "task": "0", "node": "0"}),
+        ("ref", {"#": "2"}, {"name": "/amp/node1", "task": "none", "node": "1"}),
         ("region", {"name": "/shm/book"}, {"size": "0x1000", "offset": "0x0", "flags": "uncached,partition"}),
         ("region", {"name": "/shm/history"}, {"offset": "0x0", "flags": "-"}),
         ("grant", {"kind": "region", "flags": "uncached"}, {"target": "1", "window": "0"}),

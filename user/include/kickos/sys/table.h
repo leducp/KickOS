@@ -116,7 +116,7 @@ struct kos_table_task
     uint16_t cap_grant_count;
     uint16_t first_use; // ref[]: the tasks whose endpoints it uses
     uint16_t use_count;
-    uint16_t first_watch; // ref[]: the tasks it watches
+    uint16_t first_watch; // ref[]: the tasks and AMP nodes it watches
     uint16_t watch_count;
     uint16_t first_pin; // pin[]: the pins the init gives it
     uint16_t pin_count;
@@ -159,9 +159,9 @@ struct kos_table_grant
 
 struct kos_table_ref
 {
-    uint32_t name; // the path used, or what `watches` names: a task or a path
-    uint16_t task;
-    uint16_t rsv0;
+    uint32_t name; // the path used, or what `watches` names: a task, a path or an AMP node
+    uint16_t task; // KOS_TABLE_NONE for a watched AMP node
+    uint16_t node; // that AMP node's index, else 0
 };
 
 struct kos_table_region
@@ -273,7 +273,7 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, rsv0) == 36, "grant.rsv0 (tab
 KOS_STATIC_ASSERT(sizeof(struct kos_table_ref) == 8, "a ref is 8 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, name) == 0, "ref.name (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, task) == 4, "ref.task (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, rsv0) == 6, "ref.rsv0 (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, node) == 6, "ref.node (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_region) == 16, "a region is 16 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_region, name) == 0, "region.name (table layout)");

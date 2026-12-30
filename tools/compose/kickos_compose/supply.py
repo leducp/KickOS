@@ -92,12 +92,15 @@ def kept_by_init(tasks, manifest):
 def start_of(task):
     """What the init holds past what it keeps while it starts or restarts `task`: the badged copy of
     the init's notification and of each notification of a task that watches it, its
-    lines, the copy each line it watches is bound through, one at a time, and the badged copy of
-    each endpoint a use of it is badged on, two for a bus."""
+    lines, the copy each AMP node and each line it watches is bound through, one at a time, and the
+    badged copy of each endpoint a use of it is badged on, two for a bus."""
     held = Held()
     held.lines = len(task.lines)
     held.copies = (1 + len(task.watchers) + len([badge for badge in task.use_badges.values() if badge])
                    + len(task.hold_uses))
+    # The nodes come ahead of everything but the copy of the init's own.
+    if task.watched_nodes:
+        held.copies = max(held.copies, 2 - held.lines)
     # Its lines come first, and the copy a watched one is bound through is closed before the next.
     watched = {id(line) for lines in task.watched_lines.values() for line in lines}
     bound = [k + 1 for k, line in enumerate(task.lines) if id(line) in watched]
