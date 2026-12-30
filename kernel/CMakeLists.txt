@@ -137,6 +137,11 @@ else()
 endif()
 target_compile_definitions(kickos_kernel PRIVATE ${KICKOS_BANNER_IDENTITY}
   KICKOS_ARCH_NAME="${KICKOS_ARCH}" KICKOS_CPU_NAME="${_kickos_cpu}")
+# An option, which the unit tests do not take from the kernel, and not in the simulator's context.h, which they share: their
+# switches are their own.
+if(KICKOS_ARCH STREQUAL "sim")
+  target_compile_options(kickos_kernel PRIVATE -DKICKOS_ARCH_SWITCH_LANDS_LATER=1)
+endif()
 
 set_target_properties(kickos_kernel PROPERTIES EXPORT_NAME kernel_archive)
 kickos_export_targets(kickos_kernel)

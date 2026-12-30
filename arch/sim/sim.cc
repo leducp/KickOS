@@ -304,6 +304,13 @@ namespace
         }
     }
 
+    // Once the incoming thread's memory is in force, or its slice pays for the host calls. Masked.
+    void switch_landed()
+    {
+        auto const at = reinterpret_cast<uintptr_t>(sim().current) - offsetof(struct arch_context, opaque);
+        kickos_switch_landed(reinterpret_cast<struct arch_context const*>(at));
+    }
+
     // makecontext takes ints, so the context pointer travels as two.
     void trampoline(unsigned hi, unsigned lo)
     {
@@ -323,6 +330,7 @@ namespace
         {
             arch_irq_state_t s = arch_irq_save();
             arena_lower_to_applied();
+            switch_landed();
             arch_irq_restore(s);
         }
         if (c->privileged)
@@ -500,6 +508,11 @@ namespace
         if (sim().arena_open and sim().current != nullptr and sim().current->raised == 0)
         {
             arena_lower_to_applied();
+        }
+        // Also where nothing was swapped: an ISR that switched away and back booked a landing.
+        if (sim().current != nullptr)
+        {
+            switch_landed();
         }
     }
 
@@ -1075,6 +1088,7 @@ void arch_switch(struct arch_context* from, struct arch_context* to)
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
     trace_emit_switch_in();
 #endif
+    switch_landed();
 }
 
 void arch_start(struct arch_context* boot, struct arch_context* first)
