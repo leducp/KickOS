@@ -477,8 +477,8 @@ namespace kickos
             // The deferred answer's badge word: KOS_BADGE_NONE or a REPLY_* word.
             // Meaningless unless pending.
             uint8_t word;
-            // The one thread that may answer, its pool slot plus one: 0 until a receive landed the
-            // call, and once the record is dead or pending.
+            // The thread that received the call, its pool slot plus one: 0 until a receive landed
+            // the call, and once the record is dead or pending.
             uint8_t taker;
         };
 
@@ -492,13 +492,14 @@ namespace kickos
         // table, a free record, or a record whose generation has moved past this token's.
         Inbound const* inbound_at(uint32_t token);
 
-        // Makes the record `token` names `taker`'s to answer, a pool slot plus one, and answers its
-        // reply address: KOS_REPLY_NONE over a token naming nothing.
+        // Seats `taker`, a pool slot plus one, as the thread that received the call of the record
+        // `token` names, and answers its reply address: KOS_REPLY_NONE over a token naming nothing.
         kos_reply_t inbound_take(uint32_t token, uint8_t taker);
 
         // The token of the record `reply_to` names, an address with REPLY_FAR in its low byte, or
-        // FAR_RECORD_NONE where `taker` owes no answer of that address.
-        uint32_t inbound_of(kos_reply_t reply_to, uint8_t taker);
+        // FAR_RECORD_NONE where no thread owes an answer of that address. `*taker` is the thread
+        // that received the call, untouched where none did: the caller tells whether it may answer.
+        uint32_t inbound_of(kos_reply_t reply_to, uint8_t* taker);
 
         // The token of a record of this node that `taker` still owes an answer, or
         // FAR_RECORD_NONE. O(the records of this node).

@@ -43,9 +43,22 @@ The number is opaque to a program. What the kernel puts in it (`kickos/reply.h`)
 
 **Resolving it (`reply_caller`, `syscall_ipc.cc`).** The number is the server's own, so nothing in it
 is trusted. Under one `IrqLock`: the slot is in range, its `call_id` is exactly this number, and that
-thread waits in `WAIT_EP_REPLY` on the thread that replies. Anything else is `-KOS_ESRCH` and touches
-nothing. A made-up number is harmless: a server can only answer a caller that waits on it, and only
-in the call that caller is in. Only the thread that received a call can answer it.
+thread waits in `WAIT_EP_REPLY` on a thread of the task that replies. Anything else is `-KOS_ESRCH`
+and touches nothing. A made-up number is harmless: a task can only answer a caller that waits on one
+of its threads, and only in the call that caller is in.
+
+**Any thread of the task that received a call can answer it**, with `kos_reply` or `kos_reply_recv`, so
+one thread can receive and a pool of workers answer. The address is all a worker needs. Two
+things stay with the thread that received the call, whoever answers:
+
+- **The caller's priority.** It is lent to the thread that received, until the call is answered. The
+  kernel cannot know which worker will answer, so a program gives its workers a priority that fits
+  their callers.
+- **The caller's fate.** When the thread that received a call ends, the caller gets `-KOS_EPIPE`, even if
+  another thread kept the address.
+
+A call is answered once. Of two threads that answer it at the same time, on two cores included, one gets 0 and
+the other `-KOS_ESRCH`, and the caller is woken once.
 
 **Every kept caller lends its priority until it is answered or gives up** (*Priority donation*
 below), so a server that keeps many runs at the highest of theirs, and each reply looks through the
@@ -108,7 +121,7 @@ returned, and what it stores there before the call returns may be overwritten.
 | `-KOS_EBADF` | bad endpoint cap |
 | `-KOS_EACCES` | missing `CAP_SIGNAL` |
 | `-KOS_ECONNREFUSED` | the endpoint is dead for good, whatever the deadline, and nothing was sent: none holds `CAP_WAIT` (`recv_holders == 0`) and none holds `KOS_CAP_HANDOUT` (`handout_holders == 0`), so no receiver can come (`endpoint_servable`). A far call's is the serving node's answer (the far-call section) |
-| `-KOS_EPIPE` | the server died holding the request, mid-transaction; for a far call, also a peer ring whose index this node cannot believe, or a reply slot a resynchronisation took back, or a node that stopped, at once and whatever the deadline (*A node that stops* below) |
+| `-KOS_EPIPE` | the thread that received the call ended before anyone answered it; for a far call, also a peer ring whose index this node cannot believe, or a reply slot a resynchronisation took back, or a node that stopped, at once and whatever the deadline (*A node that stops* below) |
 | `-KOS_ENOTSUP` | the receiver took an info-less recv and cannot host a call |
 | `-KOS_EAGAIN` | `KOS_POLL`, under which a call, always waiting for its reply, is refused; nothing was sent |
 | `-KOS_ETIMEDOUT` | any other deadline passed; no reply was received and none can arrive later |
@@ -171,7 +184,7 @@ receive's validation, so it receives nothing and never parks. An address answers
 |---|---|
 | `0` | the reply is on its way and the caller woken; the bytes are in its buffer once its `kos_call` returns, and may never be if it is killed before that |
 | `-KOS_EFAULT` | `buf` not readable by the server for `len`, or the reply copy was refused (see below). The caller is answered `-KOS_EFAULT` too |
-| `-KOS_ESRCH` | no call of that address waits for this thread: it was answered, timed out, was killed, is another thread's to answer, or the number never was an address. Nothing is touched |
+| `-KOS_ESRCH` | no call of that address waits for this task: it was answered, timed out, was killed, was received by another task, or the number never was an address. Nothing is touched |
 
 `ESRCH` is POSIX's answer for an identifier that names nobody, and it is the one answer for every
 address that reaches no caller, `KOS_REPLY_NONE` included: the kernel cannot tell a number a server
@@ -543,8 +556,11 @@ sole effective-priority writer):
   on a mutex passes the boost on to its holder, along the whole chain (`pi_raise`). A receive that
   changes `Endpoint::server` recomputes both threads (`endpoint_recv_locked`): the callers still
   queued lend to the new server from there on, and the server before keeps nothing of theirs.
-- **D3 -- revert by recompute, through ONE funnel.** On reply, and when a caller stops waiting, the server's priority is recomputed by `thread_effective_prio`, never
-  restored-to-base. `mutex_unlock`'s revert is rebased onto the SAME funnel -- two live
+- **D3 -- revert by recompute, through ONE funnel.** On reply, and when a caller stops waiting, the kernel
+  recomputes the priority of the thread that received the call (`thread_effective_prio`). It never restores
+  the base priority. When another thread of the task answers, that one keeps its own priority; the receiver's
+  new one counts at once wherever it runs, and passes on to the holder of a mutex it waits for
+  (`pi_settle`). `mutex_unlock`'s revert is rebased onto the SAME funnel -- two live
   recomputes would let a driver that unlocks a mutex mid-transaction deflate below its call
   donation.
 - **D4 -- the return handoff.** `kos_reply` deflates (D3) then wakes the caller; the caller
@@ -894,8 +910,8 @@ across two configurations and neither kernel can check the result.
 every clause above asks for. **The SERVING node's receiver holds an ordinary reply address**, with
 `REPLY_FAR` in its low byte, that names the call's record (`amp::inbound_take`) and carries the
 record's own count of deaths, moved on by every answer, withdrawal and resynchronisation. The record
-remembers which thread took it, and answers that thread alone (`amp::inbound_of`): any other, or a
-number naming a dead record, reads `-KOS_ESRCH`. The index in the number is the record's among this
+remembers which thread took it, and any thread of that one's task may answer it
+(`amp::inbound_of`): a thread of another task, or a number naming a dead record, reads `-KOS_ESRCH`. The index in the number is the record's among this
 node's own, so no number names another node's.
 
 **A server that never answers a far call keeps a record of the shared window in use.** The record is
@@ -1071,7 +1087,7 @@ A caller is answered exactly once per park:
 | `kos_reply` with the address of a call that is over, whoever its caller waits on now | refused by the number or the wait, `-KOS_ESRCH` to server | untouched |
 | `kos_call` deadline expires in `CALL_SEND_WAIT` | timer unwinds `send_waiters`, reverts D2 | woken, `-KOS_ETIMEDOUT`, never taken |
 | `kos_call` deadline expires in `CALL_REPLY_WAIT` | timer unwinds the donor list, reverts D3 | woken, `-KOS_ETIMEDOUT`; the server still keeps the address |
-| server dies with calls unanswered (fault -> exit) | `cap_teardown` answers each one on `reply_waiters`, and each far record it took | every one woken, `-KOS_EPIPE`; a far one, an empty answer |
+| the thread that received the calls ends with some unanswered (fault -> exit) | `cap_teardown` answers each one on `reply_waiters`, and each far record it took | every one woken, `-KOS_EPIPE`; a far one, an empty answer |
 | the far server's node stops | its notice in the window, the doorbell service (`endpoint_far_stopped_abort`) | woken, `-KOS_EPIPE`, unless its reply was already in the ring |
 | server dies while caller still in `CALL_SEND_WAIT`, a `CAP_WAIT` or `KOS_CAP_HANDOUT` holder remaining, its own task included | nothing: the endpoint can still be served | stays parked under its deadline |
 | the last `CAP_WAIT` and `KOS_CAP_HANDOUT` holder goes while caller still in `CALL_SEND_WAIT` | the drop drains `send_waiters` | woken, `-KOS_ECONNREFUSED` |
@@ -1100,7 +1116,8 @@ walks a shorter chain and never a torn one.
   edge yet. No current consumer nests calls (SPI/I2C services call no one). The revert when a
   mutex waiter stops waiting (expiry or cancel) walks the same edges and stops at the same
   place, so a mutex owner parked in a call does not lower the server it donates to until that
-  server's own next recompute.
+  server's own next recompute. The same holds for a thread that waits in a call of its own while another
+  thread of its task answers a call it received.
 - **An UNTIMED call still parks indefinitely.** A `kos_call` of `KOS_NEVER` has no
   deadline, and an endpoint that can still be served keeps it parked, whether or not a server
   ever comes back; a finite timeout is the bounded form, and its deadline covers both phases (the wait on `send_waiters` and

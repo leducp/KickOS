@@ -1292,10 +1292,11 @@ namespace kickos
 
     namespace
     {
-        // The caller `reply_to` names while it waits in that very call for a reply from `c`, else
-        // nullptr. The address is the server's own number, so nothing in it is trusted.
+        // The caller `reply_to` names while it waits in that very call for a reply from a thread
+        // of `c`'s task, else nullptr. The address is the server's own number, so nothing in it is
+        // trusted.
         [[gnu::hot]]
-        Thread* reply_caller(Thread* c, kos_reply_t reply_to)
+        Thread* reply_caller(Thread const* c, kos_reply_t reply_to)
         {
             // The low byte 0 names no slot and wraps out of range.
             uint32_t const index = reply_who(reply_to) - 1u;
@@ -1305,7 +1306,12 @@ namespace kickos
                 return nullptr;
             }
             Thread* const t = &tp.slots()[index];
-            if (t->call_id != reply_to or t->wait_server() != c)
+            if (t->call_id != reply_to)
+            {
+                return nullptr;
+            }
+            Thread const* const server = t->wait_server();
+            if (server != c and (server == nullptr or server->task != c->task))
             {
                 return nullptr;
             }
@@ -1314,9 +1320,9 @@ namespace kickos
     }
 
     // Reply with IrqLock held, adding wakes to dw. Returns 0, -KOS_EFAULT, or -KOS_ESRCH where
-    // `reply_to` names no call waiting on `c`, whose refusal touches nothing. A server buffer the
-    // boundary check refused (`readable` false) is copied from nowhere: the caller is answered
-    // -KOS_EFAULT.
+    // `reply_to` names no call waiting on `c`'s task, whose refusal touches nothing. A server
+    // buffer the boundary check refused (`readable` false) is copied from nowhere: the caller is
+    // answered -KOS_EFAULT.
     [[gnu::hot]]
     int endpoint_reply_locked(Thread* c, kos_reply_t reply_to, uintptr_t buf, size_t len,
                               bool readable, DeferredWake* dw)
@@ -1326,8 +1332,10 @@ namespace kickos
         // empty replies from service failure in their payload.
         if (reply_who(reply_to) == REPLY_FAR)
         {
-            uint32_t const record = amp::inbound_of(reply_to, reply_who(c->call_id));
-            if (record == amp::FAR_RECORD_NONE)
+            uint8_t taker = 0;
+            uint32_t const record = amp::inbound_of(reply_to, &taker);
+            if (record == amp::FAR_RECORD_NONE
+                or kernel().threads.slots()[taker - 1u].task != c->task)
             {
                 return -KOS_ESRCH;
             }
@@ -1346,6 +1354,7 @@ namespace kickos
         {
             return -KOS_ESRCH;
         }
+        Thread* const server = caller->wait_server();
         reply_donor_unpark(caller);
         size_t const n = ipc_len_min(len, caller->call_rx_cap);
         bool const ok =
@@ -1358,7 +1367,14 @@ namespace kickos
             caller->wait_result = -KOS_EFAULT;
         }
         caller->call_state = CALL_NONE;
-        sched::set_prio(c, thread_effective_prio(c), dw->held());
+        if (server == c)
+        {
+            sched::set_prio(c, thread_effective_prio(c), dw->held());
+        }
+        else
+        {
+            pi_settle(server, dw->held());
+        }
         // Defer rescheduling so a fused receive can park first.
         dw->wake(caller);
         if (not ok)

@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "book.h"
 
@@ -19,6 +20,8 @@
 
 #define AMP_HOLD_POLL_NS (1000ull * 1000ull)
 #define AMP_WALL_DAY_NS (86400ull * 1000000000ull)
+#define AMP_WORKER_PRIO 4
+#define AMP_POOL_LEN 16u
 
 // True once node 0 stored `seq`, false after AMP_HOLD_NS of the monotonic clock without it. The
 // clock and not a count of polls: on a loaded host each poll's sleep overruns, and a hold counted
@@ -87,6 +90,48 @@ static bool ampecho_band_intact(void)
 }
 #endif
 
+// The worker's call and its answer. On a region board neither thread reaches the other's stack.
+struct ampecho_job
+{
+    kos_reply_t reply_to;
+    unsigned char msg[AMP_POOL_LEN];
+    size_t len;
+    int rc;
+};
+
+static void ampecho_worker(void* arg)
+{
+    struct ampecho_job* const job = arg;
+    job->msg[2] = AMP_POOL_MARK;
+    job->rc = kos_reply(job->reply_to, job->msg, job->len);
+}
+
+// True once a second thread of this task answered the call.
+static bool ampecho_pool(kos_reply_t reply_to, unsigned char const* msg, size_t len)
+{
+    static struct ampecho_job job;
+    if (len < 3u or len > sizeof(job.msg))
+    {
+        return false;
+    }
+    job.reply_to = reply_to;
+    memcpy(job.msg, msg, len);
+    job.len = len;
+    job.rc = -KOS_EAGAIN;
+    struct kos_thread_params p = {0};
+    kos_thread_t h = KOS_THREAD_NONE;
+    int status = 0;
+    p.entry = ampecho_worker;
+    p.arg = &job;
+    p.name = "worker";
+    p.prio = AMP_WORKER_PRIO;
+    if (kos_thread_create(&p, &h) != 0 or kos_thread_join(h, &status, KOS_NEVER) != 0)
+    {
+        return false;
+    }
+    return job.rc == 0;
+}
+
 int main(void)
 {
     kos_cap_t ep = KOS_CAP_NONE;
@@ -152,6 +197,14 @@ int main(void)
         if (msg[0] == AMP_STOP_MARK and got >= 1)
         {
             (void)kos_shutdown(0, KOS_SHUTDOWN_HALT);
+        }
+        if (got >= 1 and msg[0] == AMP_POOL_MARK)
+        {
+            if (ampecho_pool(info.reply_to, msg, (size_t)got))
+            {
+                continue;
+            }
+            msg[0] = 0;
         }
         // The caller's own bytes, unchanged: the far-call arms check the payload.
         (void)kos_reply(info.reply_to, msg, (size_t)got);

@@ -819,6 +819,25 @@ namespace selftest
         TAP_CHECK(seen1 - seen0 == 1u);
     }
 
+    // --- A far call received by one thread of the peer's task and answered by another ---------
+    void t_amp_far_call_pool()
+    {
+        uint32_t far_node = 0;
+        kos_cap_t const far = amp_far_answered(&far_node);
+        TAP_SKIP_UNLESS(far != KOS_CAP_NONE and amp_peer_kernel_live(far_node),
+                        "no peer kernel answers a far call on this partition");
+        for (unsigned char round = 0; round < 3; round++)
+        {
+            unsigned char msg[AMP_FAR_LEN] = {AMP_POOL_MARK, round};
+            int32_t const got = amp_echo_call(far, msg, sizeof(msg));
+            tap::diag("far call pool: node %u, call %ld, bytes 0x%x 0x%x",
+                      static_cast<unsigned>(far_node), static_cast<long>(got),
+                      static_cast<unsigned>(msg[0]), static_cast<unsigned>(msg[2]));
+            TAP_CHECK(got == static_cast<int32_t>(sizeof(msg)));
+            TAP_CHECK(msg[0] == AMP_POOL_MARK and msg[1] == round and msg[2] == AMP_POOL_MARK);
+        }
+    }
+
 #if KICKOS_HAVE_ASPACE
     // --- A far reply into a page unmapped under its parked caller ---------------------------
     // The unmap below lands between the request's copy and the reply's, the echo holding it.

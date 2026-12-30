@@ -321,18 +321,20 @@ int32_t kos_call_generic(kos_cap_t ep, void* buf, size_t send_len, size_t recv_c
                          kos_monotonic_t until);
 
 // Answer the call `reply_to` names (kos_recv_info.reply_to): copy `len` reply bytes to the parked
-// caller and wake it. Only the thread that received the call can answer it. A server may keep as
-// many addresses as it likes and answer them in any order; each caller lends it its priority until
-// it is answered or gives up. The kernel puts no bound on them: a server that wants one stops
-// receiving, and later callers wait in the kernel's queue.
+// caller and wake it. Any thread of the task that received the call can answer it, once. A server
+// may keep as many addresses as it likes and answer them in any order. The kernel puts no bound on
+// them: a server that wants one stops receiving, and later callers wait in the kernel's queue.
+// Whoever answers, two things stay with the THREAD that received the call. The caller's
+// priority stays lent to it until the call is answered or given up, so a program that hands calls
+// to workers gives them a fitting priority itself. And when that thread ends, the caller is answered -KOS_EPIPE.
 // To refuse a call, answer it with an error of your own protocol. A request dropped without an
-// answer leaves a caller under KOS_NEVER parked until the server dies, which answers it -KOS_EPIPE.
+// answer leaves a caller under KOS_NEVER parked until the thread that received it ends.
 // 0 does not say the bytes are in the caller's buffer: they are once its kos_call returns, and may
 // never be where the caller is killed before that.
 // -> 0, or a negative -KOS_E*: EFAULT (bad reply buffer; the caller is answered -KOS_EFAULT), or
-// ESRCH (no call of that address waits for this thread: it was answered, timed out or died, or
-// the number never was an address; nothing is touched). A caller on another node that gave up is not
-// seen from here: its reply answers 0, and its own node drops it.
+// ESRCH (no call of that address waits for this task: it was answered, timed out or died, another
+// task received it, or the number never was an address; nothing is touched). A caller on another
+// node that gave up is not seen from here: its reply answers 0, and its own node drops it.
 int kos_reply(kos_reply_t reply_to, void const* buf, size_t len);
 // Reply and receive using one buffer. lens packs reply_len and recv_cap.
 // KOS_REPLY_NONE skips the reply. Returns received bytes, -KOS_ENOTIFY for an

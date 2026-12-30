@@ -66,5 +66,27 @@ namespace kickos
                 << "the kept address answered a stranger's far call";
             EXPECT_NE(amp::inbound_at(record), nullptr) << "the stranger's record was released";
         }
+
+        // The address the record will have is no secret: a server counts its own calls.
+        TEST_F(StaleReply, a_far_call_no_thread_received_yet_has_no_one_to_answer_it)
+        {
+            amp::window_init();
+            amp::calls_open();
+            amp::ReplyTag const tag = {0x0A0B0C0Du, 0x1234u};
+            constexpr uint8_t TAKER = 2u;
+            IrqLock lock;
+            uint32_t record = amp::inbound_seat(PEER, 1u, tag, KOS_BADGE_NONE);
+            ASSERT_NE(record, amp::FAR_RECORD_NONE);
+            kos_reply_t const before = amp::inbound_take(record, TAKER);
+            uint8_t taker = 0;
+            ASSERT_EQ(amp::inbound_of(before, &taker), record);
+            ASSERT_EQ(taker, TAKER);
+            amp::inbound_forget(record);
+            record = amp::inbound_seat(PEER, 1u, tag, KOS_BADGE_NONE);
+            kos_reply_t const guessed = before + (1ull << 16);
+            EXPECT_EQ(amp::inbound_of(guessed, &taker), amp::FAR_RECORD_NONE);
+            EXPECT_EQ(amp::inbound_take(record, TAKER), guessed) << "fixture: a wrong guess";
+            amp::inbound_forget(record);
+        }
     }
 }

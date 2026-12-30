@@ -1261,7 +1261,7 @@ namespace kickos
             return record_address(token_index(token) - record_index(self(), 0u, 0u), *r);
         }
 
-        uint32_t inbound_of(kos_reply_t reply_to, uint8_t taker)
+        uint32_t inbound_of(kos_reply_t reply_to, uint8_t* taker)
         {
             uint32_t const at = static_cast<uint8_t>(reply_to >> ADDRESS_INDEX_SHIFT);
             if (at >= NODE_RECORDS)
@@ -1270,10 +1270,11 @@ namespace kickos
             }
             uint32_t const index = record_index(self(), 0u, 0u) + at;
             Inbound const& r = (&g_inbound[0][0][0])[index];
-            if (r.taker != taker or record_address(at, r) != reply_to)
+            if (r.taker == 0u or record_address(at, r) != reply_to)
             {
                 return FAR_RECORD_NONE;
             }
+            *taker = r.taker;
             return record_token(index, static_cast<uint16_t>(r.gen));
         }
 

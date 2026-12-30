@@ -6089,6 +6089,175 @@ namespace
         TAP_CHECK(count('P') == KEPT_AT_DEATH);
     }
 
+    // --- Any thread of the task answers a call one of them received ---------------------------
+    // Every thread is pinned to one core, so a rank orders them: the receiver parks behind the
+    // address it hands over, main answers, and the loan its caller made goes back at that moment.
+    constexpr uint8_t SIB_RECEIVER = 5;
+    constexpr uint8_t SIB_MEDIUM = 8; // between the receiver's own priority and the lent one
+    constexpr uint8_t SIB_CALLER = 12;
+    constexpr uint8_t SIB_ANSWERER = 14;
+    kos_sem_t g_sib_go = KOS_SEM_INIT(0);
+    kos_sem_t g_sib_medium_go = KOS_SEM_INIT(0);
+    kos_reply_t g_sib_first = KOS_REPLY_NONE;  // the receiver's call, main's to answer
+    kos_reply_t g_sib_second = KOS_REPLY_NONE; // main's, the receiver's to answer
+    Atomic<int32_t, Order::RELAXED> g_sib_rc{-99};
+    // Keeps one call for main, waits for main's turn to be over, then answers `g_sib_second`.
+    void sib_receiver(void*)
+    {
+        char req[4];
+        struct kos_reply_recv_opts opts;
+        kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
+        if (kos_reply_recv(KOS_REPLY_NONE, req, kos_call_lens_pack(0, sizeof(req)), &opts) > 0)
+        {
+            g_sib_first = opts.info.reply_to;
+        }
+        (void)kos_sem_wait(&g_sib_go, after_us(STALL_TOLERANT_US));
+        log_put('r');
+        g_sib_rc = kos_reply(g_sib_second, SR_GOOD, 4);
+    }
+    void sib_ending_receiver(void*)
+    {
+        char req[4];
+        struct kos_reply_recv_opts opts;
+        kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
+        if (kos_reply_recv(KOS_REPLY_NONE, req, kos_call_lens_pack(0, sizeof(req)), &opts) > 0)
+        {
+            g_sib_first = opts.info.reply_to;
+        }
+    }
+    void sib_medium(void*)
+    {
+        (void)kos_sem_wait(&g_sib_medium_go, after_us(STALL_TOLERANT_US));
+        log_put('m');
+    }
+    void sib_caller(void*)
+    {
+        sr_answered_calls(1);
+    }
+    bool sib_reset()
+    {
+        log_reset();
+        g_sib_first = KOS_REPLY_NONE;
+        g_sib_second = KOS_REPLY_NONE;
+        g_sib_rc = -99;
+        return kos_sem_init(&g_sib_go, 0) == 0 and kos_sem_init(&g_sib_medium_go, 0) == 0;
+    }
+    void t_reply_by_sibling()
+    {
+        TAP_ASK(.workers = 3, .endpoints = 1);
+        kos::thread::Handle sv;
+        kos::thread::Handle md;
+        kos::thread::Handle cl;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_ep) and hold.thread(&sv) and hold.thread(&md) and hold.thread(&cl));
+        TAP_CHECK(sib_reset());
+        TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
+        sv = irq_spawn(sib_receiver, nullptr, "rsR", SIB_RECEIVER);
+        md = irq_spawn(sib_medium, nullptr, "rsM", SIB_MEDIUM);
+        cl = irq_spawn(sib_caller, nullptr, "rsC", SIB_CALLER);
+        TAP_CHECK(sv.valid() and md.valid() and cl.valid());
+        // Each ran until it parked, main being the lowest of them.
+        TAP_CHECK(g_sib_first != KOS_REPLY_NONE);
+        g_sib_second = g_sib_first;
+        TAP_CHECK(main_above(SIB_ANSWERER));
+        int const answered = kos_reply(g_sib_first, SR_GOOD, 4);
+        int const again = kos_reply(g_sib_first, SR_BAD, 4);
+        (void)kos_sem_post(&g_sib_go);
+        (void)kos_sem_post(&g_sib_medium_go);
+        TAP_CHECK(main_back());
+        TAP_CHECK(hold.joined());
+        TAP_CHECK(hold.close(&g_ep) == 0);
+        TAP_CHECK(answered == 0);
+        TAP_CHECK(again == -KOS_ESRCH);
+        TAP_CHECK(g_sib_rc.load() == -KOS_ESRCH); // the receiver, after its sibling
+        TAP_CHECK(log_eq("Kmr"));                // the receiver no longer lent its caller's rank
+    }
+
+    // Main answers the receiver's call and takes the next in one kernel entry, and the receiver
+    // answers main's.
+    void t_reply_recv_by_sibling()
+    {
+        TAP_ASK(.workers = 3, .endpoints = 1);
+        kos::thread::Handle sv;
+        kos::thread::Handle cl[2];
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_ep) and hold.thread(&sv) and hold.thread(&cl[0])
+                 and hold.thread(&cl[1]));
+        TAP_CHECK(sib_reset());
+        TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
+        sv = irq_spawn(sib_receiver, nullptr, "rrR", SIB_RECEIVER);
+        cl[0] = irq_spawn(sib_caller, nullptr, "rrC", SIB_CALLER);
+        cl[1] = irq_spawn(sib_caller, nullptr, "rrD", SIB_CALLER);
+        TAP_CHECK(sv.valid() and cl[0].valid() and cl[1].valid());
+        TAP_CHECK(g_sib_first != KOS_REPLY_NONE);
+        char msg[8];
+        memcpy(msg, SR_GOOD, 4);
+        struct kos_reply_recv_opts opts;
+        kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
+        TAP_CHECK(kos_reply_recv(g_sib_first, msg, kos_call_lens_pack(4, sizeof(msg)), &opts) == 4);
+        g_sib_second = opts.info.reply_to;
+        TAP_CHECK(g_sib_second != KOS_REPLY_NONE and g_sib_second != g_sib_first);
+        TAP_CHECK(kos_sem_post(&g_sib_go) >= 0);
+        TAP_CHECK(hold.joined());
+        TAP_CHECK(hold.close(&g_ep) == 0);
+        TAP_CHECK(g_sib_rc.load() == 0);
+        TAP_CHECK(count('K') == 2 and count('X') == 0 and count('r') == 1);
+    }
+
+    // The thread that received a call ends: its caller is told, whoever kept the address.
+    void t_reply_receiver_ends()
+    {
+        TAP_ASK(.workers = 2, .endpoints = 1);
+        kos::thread::Handle sv;
+        kos::thread::Handle cl;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_ep) and hold.thread(&sv) and hold.thread(&cl));
+        TAP_CHECK(sib_reset());
+        TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
+        sv = irq_spawn(sib_ending_receiver, nullptr, "reR", SIB_RECEIVER);
+        cl = irq_spawn(kept_caller, nullptr, "reC", SIB_CALLER);
+        TAP_CHECK(sv.valid() and cl.valid());
+        TAP_CHECK(thread_end(&sv) == 0);
+        TAP_CHECK(g_sib_first != KOS_REPLY_NONE);
+        TAP_CHECK(kos_reply(g_sib_first, SR_BAD, 4) == -KOS_ESRCH);
+        TAP_CHECK(hold.joined());
+        TAP_CHECK(hold.close(&g_ep) == 0);
+        TAP_CHECK(log_eq("P"));
+    }
+
+    // A thread of another task holds the number and answers nobody with it.
+#if KICKOS_SELFTEST_PEER
+    // kos_reply's answer, its exit status.
+    int reply_stranger(char const* low, char const* high)
+    {
+        kos_reply_t const to = kos_u64_join(static_cast<uint32_t>(peer_word(low)),
+                                            static_cast<uint32_t>(peer_word(high)));
+        return kos_reply(to, "BAD!", 4);
+    }
+#endif
+    void t_reply_other_task()
+    {
+        TAP_ASK(.workers = 1, .tasks = 1, .endpoints = 1);
+        log_reset();
+        kos_task_t t = KOS_TASK_NONE;
+        kos::thread::Handle cl;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_ep) and hold.task(&t) and hold.thread(&cl));
+        TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
+        cl = kos::thread::create(sib_caller, nullptr, "roC", SIB_CALLER);
+        TAP_CHECK(cl.valid());
+        kos_reply_t const kept = sr_take();
+        TAP_CHECK(kept != KOS_REPLY_NONE);
+        PeerHex const low = peer_hex(static_cast<uint32_t>(kept));
+        PeerHex const high = peer_hex(static_cast<uint32_t>(kept >> 32));
+        TAP_CHECK(PeerRun("rpother", low.s, high.s).start(&t) == 0);
+        TAP_CHECK(peer_dead_status(t) == -KOS_ESRCH);
+        TAP_CHECK(kos_reply(kept, SR_GOOD, 4) == 0);
+        TAP_CHECK(hold.joined());
+        TAP_CHECK(hold.close(&g_ep) == 0);
+        TAP_CHECK(log_eq("K"));
+    }
+
     // --- Timed recv: the deadline expires with nobody sending ---------------------------
     // Runs in main with NO worker: nothing arrives, so the deadline alone is what expires
     // and no cross-domain copy is involved. Both lengths are past KOS_EP_MSG_MAX: a length
@@ -11050,6 +11219,10 @@ namespace
         {
             return capdest_peer();
         }
+        if (argc == 4 and peer_is(role, "rpother"))
+        {
+            return reply_stranger(a0, argv[3]);
+        }
         if (argc == 2 and peer_is(role, "hor"))
         {
             return ho_receiver();
@@ -11796,6 +11969,10 @@ int main(int, char**)
     TAP_ADD("reply_any_order", t_reply_any_order);
     TAP_ADD("reply_recv_whole_address", t_reply_recv_whole_address);
     TAP_ADD("reply_server_death", t_reply_server_death);
+    TAP_ADD_PINNED("reply_by_sibling", t_reply_by_sibling);
+    TAP_ADD_PINNED("reply_recv_by_sibling", t_reply_recv_by_sibling);
+    TAP_ADD_PINNED("reply_receiver_ends", t_reply_receiver_ends);
+    TAP_ADD("reply_other_task", t_reply_other_task);
     TAP_ADD("reboot_priv", t_reboot_denied);
     TAP_ADD("periph_enable_unheld", t_periph_enable_unheld, PE_RAM);
     TAP_ADD("periph_reg_write_unheld", t_periph_reg_write_unheld);
@@ -11977,6 +12154,8 @@ int main(int, char**)
     TAP_ADD("migrate_running", t_migrate_running);
     TAP_ADD("resched_reaches_pinned_caller", t_resched_reaches_pinned_caller);
     TAP_ADD("close_races_use", t_close_races_use);
+    TAP_ADD("reply_answered_once", t_reply_answered_once);
+    TAP_ADD("reply_loan_across_cores", t_reply_loan_across_cores);
     TAP_ADD("sem_units_across_cores", t_sem_units_across_cores);
     TAP_ADD("cond_turns_across_cores", t_cond_turns_across_cores);
     TAP_ADD("prio_self_lower_moves_waiter", t_prio_self_lower_moves_waiter);
@@ -12030,6 +12209,7 @@ int main(int, char**)
     // Each needs a peer that is running, and skips by name where none answers.
     TAP_ADD("amp_far_call", t_amp_far_call);
     TAP_ADD("amp_far_call_held", t_amp_far_call_held);
+    TAP_ADD("amp_far_call_pool", t_amp_far_call_pool);
     TAP_ADD("amp_far_send_held", t_amp_far_send_held);
     TAP_ADD("amp_share_crossing", t_amp_share_crossing);
 #if KICKOS_HAVE_ASPACE

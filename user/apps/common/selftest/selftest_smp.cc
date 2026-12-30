@@ -1163,6 +1163,253 @@ namespace selftest
         TAP_CHECK(g_cr_live >= CR_ROUNDS / 2u and g_cr_woken >= CR_ROUNDS / 2u);
     }
 
+    // --- One call, two threads that answer it at once ---------------------------------------
+    // The receiver and a sibling on another core both answer every call. One is told 0 and the
+    // other -KOS_ESRCH, and the caller returns once, with the winner's word. Each waits a time of
+    // its own before its answer, every pair of the two in turn, so either may be first.
+    constexpr uint32_t AO_LAGS = 64;
+    constexpr uint32_t AO_LAG_READS = 8; // empty turns of the loop per step of a wait
+    constexpr uint32_t AO_ROUNDS = AO_LAGS * AO_LAGS;
+    constexpr uint8_t AO_PRIO = 10;
+    constexpr uint8_t AO_CALLER_PRIO = 12;
+    kos_cap_t g_ao_ep = KOS_CAP_NONE;
+    kos_reply_t g_ao_to = KOS_REPLY_NONE; // written before g_ao_round
+    Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> g_ao_round{0};
+    Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> g_ao_tried{0}; // the sibling's last round
+    Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> g_ao_over{0};
+    Atomic<int32_t, Order::RELAXED> g_ao_sibling_rc{0};
+    Atomic<uint32_t, Order::RELAXED> g_ao_done[2]; // the receiver's rounds, the caller's
+    Atomic<uint32_t, Order::RELAXED> g_ao_won[2];  // answers told 0: the receiver's, the sibling's
+    Atomic<uint32_t, Order::RELAXED> g_ao_got[2];  // words the caller got, by who wrote them
+    Atomic<int32_t, Order::RELAXED> g_ao_wrong{0};
+
+    int ao_answer(uint32_t who, uint32_t round, uint32_t lag)
+    {
+        for (uint32_t i = 0; i < (lag % AO_LAGS) * AO_LAG_READS; i++)
+        {
+            (void)g_ao_over.load();
+        }
+        uint32_t const word = round * 2u + who;
+        return kos_reply(g_ao_to, &word, sizeof(word));
+    }
+    // One round of the receiver: 0, or what went wrong.
+    int32_t ao_receive(uint32_t round)
+    {
+        uint32_t req = 0;
+        struct kos_reply_recv_opts o;
+        kos_reply_recv_opts_init(&o, g_ao_ep, 0, after_us(STALL_TOLERANT_US));
+        int32_t const got =
+            kos_reply_recv(KOS_REPLY_NONE, &req, kos_call_lens_pack(0, sizeof(req)), &o);
+        if (got != static_cast<int32_t>(sizeof(req)) or req != round)
+        {
+            return -KOS_EPIPE;
+        }
+        g_ao_to = o.info.reply_to;
+        g_ao_round = round;
+        int const mine = ao_answer(0u, round, round);
+        // Bounded: main, below this thread, could not end the wait for a sibling that never ran.
+        kos_monotonic_t const until = after_us(STALL_TOLERANT_US);
+        while (g_ao_tried != round)
+        {
+            if (kos_monotonic_now().ns >= until.ns)
+            {
+                return -KOS_ETIMEDOUT;
+            }
+        }
+        int const other = g_ao_sibling_rc;
+        if (mine == 0 and other == -KOS_ESRCH)
+        {
+            g_ao_won[0] = g_ao_won[0] + 1u;
+            return 0;
+        }
+        if (mine == -KOS_ESRCH and other == 0)
+        {
+            g_ao_won[1] = g_ao_won[1] + 1u;
+            return 0;
+        }
+        return -KOS_EIO;
+    }
+    void ao_receiver(void*)
+    {
+        for (uint32_t round = 1; round <= AO_ROUNDS and g_ao_wrong == 0; round++)
+        {
+            int32_t const rc = ao_receive(round);
+            if (rc != 0)
+            {
+                g_ao_wrong = rc;
+            }
+            g_ao_done[0] = round;
+        }
+        g_ao_over = 1;
+    }
+    void ao_sibling(void*)
+    {
+        uint32_t seen = 0;
+        while (true)
+        {
+            while (g_ao_round == seen)
+            {
+                if (g_ao_over != 0)
+                {
+                    return;
+                }
+            }
+            seen = g_ao_round;
+            g_ao_sibling_rc = ao_answer(1u, seen, seen / AO_LAGS);
+            g_ao_tried = seen;
+        }
+    }
+    void ao_caller(void*)
+    {
+        for (uint32_t round = 1; round <= AO_ROUNDS and g_ao_wrong == 0; round++)
+        {
+            uint32_t word = round;
+            int32_t const rc =
+                kos_call(g_ao_ep, &word, sizeof(word), sizeof(word), after_us(STALL_TOLERANT_US));
+            if (rc != static_cast<int32_t>(sizeof(word)) or word / 2u != round)
+            {
+                if (g_ao_wrong == 0)
+                {
+                    g_ao_wrong = -KOS_EINVAL;
+                }
+                return;
+            }
+            g_ao_got[word % 2u] = g_ao_got[word % 2u] + 1u;
+            g_ao_done[1] = round;
+        }
+    }
+    void t_reply_answered_once()
+    {
+        uint32_t const away = nonisolated_peer_core();
+        TAP_SKIP_UNLESS(away != 0, "a second core this arm may use beside the boot core");
+        TAP_ASK(.workers = 3, .endpoints = 1);
+        g_ao_to = KOS_REPLY_NONE;
+        g_ao_round = 0;
+        g_ao_tried = 0;
+        g_ao_over = 0;
+        g_ao_wrong = 0;
+        for (int i = 0; i < 2; i++)
+        {
+            g_ao_done[i] = 0;
+            g_ao_won[i] = 0;
+            g_ao_got[i] = 0;
+        }
+        kos::thread::Handle receiver;
+        kos::thread::Handle sibling;
+        kos::thread::Handle caller;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_ao_ep) and hold.thread(&receiver) and hold.thread(&sibling)
+                 and hold.thread(&caller));
+        TAP_CHECK(kos_endpoint_create(&g_ao_ep) == 0);
+        sibling = kos::thread::create(ao_sibling, nullptr, "aoS", AO_PRIO,
+                                      {.core_mask = 1u << away});
+        receiver = kos::thread::create(ao_receiver, nullptr, "aoR", AO_PRIO,
+                                       {.core_mask = 1u << PL_HOME});
+        caller = kos::thread::create(ao_caller, nullptr, "aoC", AO_CALLER_PRIO,
+                                     {.core_mask = 1u << PL_HOME});
+        TAP_CHECK(receiver.valid() and sibling.valid() and caller.valid());
+        bool const moved = hold.joined_rounds(g_ao_done, 2);
+        tap::diag("%u calls answered twice at once: the receiver won %u, its sibling %u, wrong %ld",
+                  static_cast<unsigned>(g_ao_done[0]), static_cast<unsigned>(g_ao_won[0]),
+                  static_cast<unsigned>(g_ao_won[1]), static_cast<long>(g_ao_wrong));
+        TAP_CHECK(moved);
+        TAP_CHECK(g_ao_wrong == 0);
+        TAP_CHECK(g_ao_done[0] == AO_ROUNDS and g_ao_done[1] == AO_ROUNDS);
+        TAP_CHECK(g_ao_got[0] == g_ao_won[0] and g_ao_got[1] == g_ao_won[1]);
+        TAP_CHECK(g_ao_won[0] != 0 and g_ao_won[1] != 0);
+        TAP_CHECK(hold.close(&g_ao_ep) == 0);
+    }
+
+    // --- The loan ends on the core the receiver runs on -------------------------------------
+    // The receiver spins at its caller's priority on one core, above a thread ready there, and
+    // main answers from another core: the receiver falls to its own priority where it runs, and
+    // the ready thread takes the core from it.
+    constexpr uint8_t LC_RECEIVER_PRIO = 5;
+    constexpr uint8_t LC_READY_PRIO = 8;
+    constexpr uint8_t LC_CALLER_PRIO = 12;
+    constexpr uint64_t LC_LENT_NS = 5000000ull;
+    kos_cap_t g_lc_ep = KOS_CAP_NONE;
+    kos_reply_t g_lc_to = KOS_REPLY_NONE; // written before g_lc_taken
+    kos_sem_t g_lc_go = KOS_SEM_INIT(0);
+    Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> g_lc_taken{0};
+    Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> g_lc_ready_ran{0};
+    Atomic<uint32_t, Order::RELAXED> g_lc_receiver_saw{0};
+    Atomic<int32_t, Order::RELAXED> g_lc_call_rc{-99};
+    void lc_receiver(void*)
+    {
+        char req[4];
+        struct kos_reply_recv_opts o;
+        kos_reply_recv_opts_init(&o, g_lc_ep, 0, after_us(STALL_TOLERANT_US));
+        if (kos_reply_recv(KOS_REPLY_NONE, req, kos_call_lens_pack(0, sizeof(req)), &o) <= 0)
+        {
+            return;
+        }
+        g_lc_to = o.info.reply_to;
+        kos_monotonic_t const until = after_us(STALL_TOLERANT_US);
+        g_lc_taken = 1;
+        while (g_lc_ready_ran == 0 and kos_monotonic_now().ns < until.ns)
+        {
+        }
+        g_lc_receiver_saw = g_lc_ready_ran.load();
+    }
+    void lc_ready(void*)
+    {
+        if (kos_sem_wait(&g_lc_go, after_us(STALL_TOLERANT_US)) == 0)
+        {
+            g_lc_ready_ran = 1;
+        }
+    }
+    void lc_caller(void*)
+    {
+        char b[4] = {'c', 'a', 'l', 'l'};
+        g_lc_call_rc = kos_call(g_lc_ep, b, sizeof(b), sizeof(b), after_us(STALL_TOLERANT_US));
+    }
+    void t_reply_loan_across_cores()
+    {
+        uint32_t const away = nonisolated_peer_core();
+        TAP_SKIP_UNLESS(away != 0, "a second core this arm may use beside the boot core");
+        TAP_ASK(.workers = 3, .endpoints = 1);
+        g_lc_to = KOS_REPLY_NONE;
+        g_lc_taken = 0;
+        g_lc_ready_ran = 0;
+        g_lc_receiver_saw = 0;
+        g_lc_call_rc = -99;
+        kos::thread::Handle receiver;
+        kos::thread::Handle ready;
+        kos::thread::Handle caller;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_lc_ep) and hold.thread(&receiver) and hold.thread(&ready)
+                 and hold.thread(&caller));
+        TAP_CHECK(kos_sem_init(&g_lc_go, 0) == 0);
+        TAP_CHECK(kos_endpoint_create(&g_lc_ep) == 0);
+        // Main stays off `away`, where the receiver keeps every lower thread out.
+        TAP_CHECK(kos_thread_affinity(kos_thread_self(), 1u << PL_HOME) >= 0);
+        receiver = kos::thread::create(lc_receiver, nullptr, "lcR", LC_RECEIVER_PRIO,
+                                       {.core_mask = 1u << away});
+        ready = kos::thread::create(lc_ready, nullptr, "lcM", LC_READY_PRIO,
+                                    {.core_mask = 1u << away});
+        caller = kos::thread::create(lc_caller, nullptr, "lcC", LC_CALLER_PRIO,
+                                     {.core_mask = 1u << PL_HOME});
+        bool const spawned = receiver.valid() and ready.valid() and caller.valid();
+        kos_monotonic_t const until = after_us(STALL_TOLERANT_US);
+        while (spawned and g_lc_taken == 0 and kos_monotonic_now().ns < until.ns)
+        {
+            kos_sleep_for(kos_ns(100000));
+        }
+        (void)kos_sem_post(&g_lc_go);
+        kos_sleep_for(kos_ns(LC_LENT_NS));
+        uint32_t const early = g_lc_ready_ran;
+        char const answer[4] = {'b', 'a', 'c', 'k'};
+        int const answered = kos_reply(g_lc_to, answer, sizeof(answer));
+        bool const joined = hold.joined();
+        TAP_CHECK(kos_thread_affinity(kos_thread_self(), 0) >= 0);
+        TAP_CHECK(spawned and joined);
+        TAP_CHECK(early == 0); // the loan held the ready thread off
+        TAP_CHECK(answered == 0 and g_lc_call_rc == static_cast<int32_t>(sizeof(answer)));
+        TAP_CHECK(g_lc_receiver_saw == 1u);
+        TAP_CHECK(hold.close(&g_lc_ep) == 0);
+    }
+
     // --- Units counted across cores --------------------------------------------------------
     // Two posters pinned to one core and two takers pinned to another run rounds on one
     // semaphore word, with a waiter parked on it from the start: every unit posted is taken

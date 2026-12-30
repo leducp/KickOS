@@ -48,7 +48,7 @@ close on every path that does not reply.
 
 **A reply address.** Look again at who is protected from whom. The danger is a server answering
 somebody who never called it. The kernel can rule that out at the moment of the reply, from the
-*caller's* side: is this thread blocked, waiting for a reply from this very server? Then the
+*caller's* side: is this thread blocked, waiting for a reply from this very task? Then the
 name the server presents needs no protection of its own. It can be a plain number, handed over with the
 request as a network packet carries its sender's address, and kept by the server wherever it likes.
 
@@ -62,8 +62,10 @@ the number is how the server says which one it means.
   may keep as many addresses as it has memory for and answer them in any order: a driver can keep a
   slow request and go on serving.
 - **A made-up number is harmless.** The kernel answers only a thread that waits for a reply from the
-  thread that replies, in the call the number names. A server that invents numbers can at best answer
+  task that replies, in the call the number names. A server that invents numbers can at best answer
   one of its own callers.
+- **Any thread of the server can answer.** One thread receives and gives the number to a worker, as it
+  would give any other number, and the worker answers.
 - **A late reply reaches nobody.** A caller may give up while the server still keeps its address, and
   call again. The number counts the calls, so the old one names a call that is over, and the reply is
   refused. The count goes on when a new thread takes a dead one's place, and it is wide enough never
@@ -132,7 +134,9 @@ waiting for a reply and queued callers, and routes the mutex path through it too
 one place that computes a thread's effective priority, and it looks at every source at once:
 the thread's base, the mutexes it holds that others wait on, the callers it has not answered
 yet, and the callers queued on the endpoint it serves. A server that keeps several callers runs at the
-highest of their priorities until that one is answered. Withdraw a donation and the recompute simply stops
+highest of their priorities until that one is answered. The priority is lent to the thread that
+received the call, even when a worker answers it: the kernel cannot know which worker will. So a
+server with a pool gives its workers a priority that fits their callers. Withdraw a donation and the recompute simply stops
 counting that source; anything else still boosting the thread survives. Two separate
 recompute paths would eventually disagree and let a driver deflate below a donation it still
 owes -- one funnel or the invariant rots.
@@ -147,8 +151,8 @@ copies anything, so such a call fails with no side effect.
 How many callers a server keeps is the server's own affair. When it has enough, it stops receiving:
 the callers behind them wait in the kernel's queue, highest priority first, and nothing is refused.
 
-Everything else is the death matrix in the Reference. A server that dies wakes every caller it had
-not answered with a broken-pipe error. A caller that gave up is simply gone, and the late reply is
+Everything else is the death matrix in the Reference. When a thread ends, each caller
+whose call it received, and that nobody has answered, wakes with a broken-pipe error. A caller that gave up is simply gone, and the late reply is
 refused. The guarantee a client gets is narrower than "a call always returns", and the difference
 matters.
 

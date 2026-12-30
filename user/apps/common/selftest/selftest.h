@@ -929,6 +929,7 @@ namespace selftest
 #if KICKOS_AMP_OWN_IMAGE
     KICKOS_SELFTEST_LOCAL void t_amp_share_crossing();
     KICKOS_SELFTEST_LOCAL void t_amp_far_call_held();
+    KICKOS_SELFTEST_LOCAL void t_amp_far_call_pool();
     KICKOS_SELFTEST_LOCAL void t_amp_far_send_held();
 #if KICKOS_HAVE_ASPACE
     KICKOS_SELFTEST_LOCAL void t_amp_far_reply_unmapped();
@@ -956,6 +957,8 @@ namespace selftest
     KICKOS_SELFTEST_LOCAL void t_migrate_running();
     KICKOS_SELFTEST_LOCAL void t_resched_reaches_pinned_caller();
     KICKOS_SELFTEST_LOCAL void t_close_races_use();
+    KICKOS_SELFTEST_LOCAL void t_reply_answered_once();
+    KICKOS_SELFTEST_LOCAL void t_reply_loan_across_cores();
     KICKOS_SELFTEST_LOCAL void t_sem_units_across_cores();
     KICKOS_SELFTEST_LOCAL void t_cond_turns_across_cores();
     KICKOS_SELFTEST_LOCAL void t_prio_self_lower_moves_waiter();

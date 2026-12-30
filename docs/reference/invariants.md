@@ -458,10 +458,10 @@
   - *applies:* wait queues, timed waits; kernel (all arches)
   - *source:* kernel/sync/sync.cc (wq_block, wq_pop_highest); kernel/sched/sched.cc (wake_no_resched); kernel/time/time.cc (ktime_on_timer); kernel/syscall/syscall_ipc.cc (the timed parks)
 
-- **`abandoned-reply-cannot-reach-a-later-call`** -- A server may keep the reply address of a call for as long as it likes, and use it after that call timed out or its caller died. The address then reaches nobody: not a later call of the same thread, not a thread that took the dead one's place, not a caller that waits for another thread. The reply touches nothing and answers -KOS_ESRCH.
+- **`abandoned-reply-cannot-reach-a-later-call`** -- A server may keep the reply address of a call for as long as it likes, and use it after that call timed out or its caller died. The address then reaches nobody: not a later call of the same thread, not a thread that took the dead one's place, not a caller that waits for another task. The reply touches nothing and answers -KOS_ESRCH. Any thread of the task that received a call can answer it.
   - A server does not learn that a caller on another node gave up. Its reply to that one answers 0, and the caller's node drops it.
   - *applies:* IPC call/reply, local and far; kernel (all arches)
-  - *source:* kernel/include/kickos/reply.h; kernel/syscall/syscall_ipc.cc (reply_caller, endpoint_far_reply_deliver); kernel/thread/thread.cc (thread_create); kernel/amp/ampwindow.cc (inbound_of); tests/unit/fusedwake/reply_address.cc; tests/unit/amphold; selftest (t_reply_abandoned, t_reply_slot_reuse, t_reply_stale_caller)
+  - *source:* kernel/include/kickos/reply.h; kernel/syscall/syscall_ipc.cc (reply_caller, endpoint_far_reply_deliver); kernel/thread/thread.cc (thread_create); kernel/amp/ampwindow.cc (inbound_of); tests/unit/fusedwake/reply_address.cc; tests/unit/amphold; selftest (t_reply_abandoned, t_reply_slot_reuse, t_reply_stale_caller, t_reply_by_sibling, t_reply_other_task)
 
 - **`a-blocked-send-is-a-rendezvous`** -- A blocked send or call is a rendezvous, local or far.
   - It is refused -KOS_ECONNREFUSED only when its endpoint can never be served again: no receiver is left, and no holder of `CAP_WAIT` or HANDOUT is left. Otherwise it parks under its own deadline. When the last such holder goes, every sender parked there is refused.
