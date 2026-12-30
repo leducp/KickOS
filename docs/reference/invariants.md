@@ -474,6 +474,12 @@
   - *applies:* AMP far IPC; every AMP node
   - *source:* kernel/syscall/syscall_ipc.cc (far_call_land, far_reply_land); kernel/syscall/cap.cc (cap_teardown); kernel/amp/ampwindow.cc; tests/unit/amphold/hold.cc; tests/unit/ampwindow/window.cc; ipc-call-reply.md "A FAR call"
 
+- **`amp-nodes-map-their-shared-memory-alike`** (`KICKOS_AMP_NODE`) -- All nodes of an AMP partition map their shared memory the same way. It is cached only when the chip file says that their caches stay in step.
+  - This holds for the kernels' part and for the tasks' part.
+  - A build that cannot map it this way is refused. So are two images that map it differently, when they are put together.
+  - *applies:* AMP partitions, memory type; every AMP build
+  - *source:* cmake/amp_share.cmake; tools/compose/kickos_compose/partition.py; tools/amp/build-partition.sh; kernel/amp/ampshare.cc; tests/static/check_amp_share.sh; tests/static/check_image_rules.sh; tests/unit/ampshare
+
 - **`amp-a-stopped-node-holds-nobody`** (`KICKOS_AMP_NODE`) -- When the kernel of an AMP node stops, by a panic, a terminal fault or an ordered shutdown, no thread of another node stays parked on it. Its peers run on.
   - Each call or send parked on that node ends with -KOS_EPIPE, whatever its deadline. A reply that the node published before it stopped is still delivered.
   - Each later call or send to it is refused -KOS_EPIPE at once, until the chip resets.
