@@ -1051,8 +1051,15 @@ uint32_t kickos_amp_node_core(uint32_t node);
 // Node `node` has been stopped for good: every far send and call to it fails with -KOS_EPIPE, at
 // once if it is to come, and if parked at the next kickos_amp_node_service, once it has delivered
 // what the inbound ring already holds. The caller runs that service; this raises nothing.
-// Defined where KICKOS_AMP_STOPS_NODES is 1.
+// A node whose own kernel stops says so itself, in the window: this call is for a chip that stops
+// another node.
 void kickos_amp_node_stopped(uint32_t node);
+
+#if KICKOS_AMP_OWN_IMAGE
+// Nonzero while a peer's kernel has started and has not said that it stopped. For an arch_shutdown
+// that ends more than its own node, an emulator's.
+int kickos_amp_peer_runs(void);
+#endif
 #endif
 
 // Allocate/free a physical frame for translation tables through the kernel

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+//
+// The partition region of the ampstop images, `/shm/ampstop`: one row per node, written by that
+// node's tasks alone.
+
+#ifndef KICKOS_USER_APPS_COMMON_AMPSTOP_ROWS_H
+#define KICKOS_USER_APPS_COMMON_AMPSTOP_ROWS_H
+
+#include <stdint.h>
+#include <stdio.h>
+
+#include <kickos/amp.h>
+#include <kickos/sys.h>
+
+namespace ampstop
+{
+    constexpr uint32_t SELF = KOS_AMP_SELF_NODE;
+    constexpr uint32_t NODES = KICKOS_AMP_NODES;
+    // One task each. Node 1 of a pair serves three ports, so its lane has two slots: two of them
+    // wait for a slot there.
+    constexpr uint32_t CALLERS = 4;
+
+    constexpr uint64_t POLL_NS = 5ull * 1000ull * 1000ull;
+
+    constexpr unsigned char OP_ECHO = 1;
+    constexpr unsigned char OP_KEEP = 2; // never answered
+
+    // A caller's word: 0, then ENTERED, then ENDED with the error it ended with.
+    constexpr uint32_t ENTERED = 1u;
+    constexpr uint32_t ENDED = 0x10000u;
+
+    struct Row
+    {
+        uint32_t serving; // it receives on its port, and will stop
+        uint32_t go;      // bit n: its callers may call node n
+        uint32_t parked;  // bit n: its callers are parked on node n
+        uint32_t caller[NODES][CALLERS];
+        uint32_t rsv[29 - NODES * CALLERS];
+    };
+    static_assert(sizeof(Row) == 128u, "a row is two lines of its own");
+
+    inline Row* rows()
+    {
+        kos_window_t const region = kos_grant_mem("/shm/ampstop");
+        if (kos_window_size(region) < NODES * sizeof(Row))
+        {
+            return nullptr;
+        }
+        return static_cast<Row*>(kos_window_addr(region));
+    }
+
+    inline void set(uint32_t* word, uint32_t v)
+    {
+        __atomic_store_n(word, v, __ATOMIC_RELEASE);
+    }
+
+    inline uint32_t get(uint32_t const* word)
+    {
+        return __atomic_load_n(word, __ATOMIC_ACQUIRE);
+    }
+
+    // The capability for the first port the partition names `node`.
+    inline kos_cap_t crossing(uint32_t node)
+    {
+        for (uint32_t i = 0; i < KOS_AMP_PORT_COUNT; i++)
+        {
+            if (kos_amp_entry_node(i) == node)
+            {
+                char name[16];
+                (void)snprintf(name, sizeof(name), "/amp/%u", static_cast<unsigned>(kos_amp_entry_port(i)));
+                return kos_grant_endpoint(name);
+            }
+        }
+        return KOS_CAP_NONE;
+    }
+
+    inline int32_t keep(kos_cap_t ep, bool send, kos_monotonic_t until)
+    {
+        unsigned char msg[4] = {OP_KEEP, 0, 0, 0};
+        if (send)
+        {
+            return kos_send(ep, msg, sizeof(msg), until);
+        }
+        return kos_call(ep, msg, sizeof(msg), sizeof(msg), until);
+    }
+}
+
+#endif

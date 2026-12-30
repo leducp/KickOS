@@ -928,6 +928,7 @@ namespace selftest
 #endif
     KICKOS_SELFTEST_LOCAL void t_amp_far_share();
     KICKOS_SELFTEST_LOCAL void t_amp_far_server_gone();
+    KICKOS_SELFTEST_LOCAL void t_amp_node_gone();
 #if KICKOS_MEMORY_ENFORCED && KICKOS_AMP_USER_SHARE_SIZE != 0
     KICKOS_SELFTEST_LOCAL void t_amp_share_window();
 #endif

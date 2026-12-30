@@ -2,10 +2,15 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // kernel/init/console.cc with two kernels in one process: what one does with its console, a publish, a
-// write under way, a driver's death, a panic or a fault report, is nothing to the other.
+// write under way, a driver's death, a panic or a fault report, is nothing to the other. Each end of a
+// kernel tells its AMP peers.
 
 #include <gtest/gtest.h>
 
+#include <stdio.h>
+#include <unistd.h>
+
+#include <kickos/ampwindow.h>
 #include <kickos/arch/arch.h>
 #include <kickos/cap.h>
 #include <kickos/console_tx.h>
@@ -33,12 +38,20 @@ namespace
     kickos::Thread g_writer[2];
     // Run once by the next write, inside its bracket.
     void (*g_inside)(void) = nullptr;
+    int g_masks = 0; // taken and not given back
+    // Per kernel: the notices it gave its peers, and whether the first was given masked.
+    int g_notices[2] = {};
+    bool g_masked_at_notice[2] = {};
 }
 
 extern "C"
 {
-    arch_irq_state_t arch_irq_save(void) { return 0; }
-    void arch_irq_restore(arch_irq_state_t) {}
+    arch_irq_state_t arch_irq_save(void)
+    {
+        g_masks++;
+        return 0;
+    }
+    void arch_irq_restore(arch_irq_state_t) { g_masks--; }
 
     int console_tx_insert_line(char const*, size_t n, int)
     {
@@ -60,6 +73,23 @@ extern "C"
 
     int console_tx_armed(void) { return 0; }
     void console_tx_deinit(void) {}
+}
+
+namespace kickos::amp
+{
+    void stop_tell(void)
+    {
+        unsigned const kernel = kickos_instance_index();
+        if (g_notices[kernel] == 0)
+        {
+            g_masked_at_notice[kernel] = g_masks > 0;
+        }
+        g_notices[kernel]++;
+        if (g_masks > 0)
+        {
+            fprintf(stderr, "SEAM: told, masked\n");
+        }
+    }
 }
 
 namespace kickos
@@ -198,5 +228,32 @@ namespace
             EXPECT_TRUE(kickos::console_handover_undo(&g_writer[0]));
             write_on(0u, 0);
         });
+    }
+
+    void expect_told(void (*way)(void))
+    {
+        instance_select(1u);
+        g_masks = 0;
+        way();
+        EXPECT_GE(g_notices[1], 1);
+        EXPECT_TRUE(g_masked_at_notice[1]);
+        EXPECT_EQ(g_notices[0], 0);
+    }
+
+    TEST(ConsoleTwoKernels, APanicTellsThePeersOfItsOwnKernelWithInterruptsMasked)
+    {
+        run_isolated([]() { expect_told(kpanic_enter); });
+        run_isolated([]() { expect_told(kpanic_enter_unlocked); });
+    }
+
+    TEST(ConsoleTwoKernels, AnOrderedEndTellsThePeersBeforeTheCoreStops)
+    {
+        EXPECT_EXIT(
+            {
+                dup2(STDERR_FILENO, STDOUT_FILENO);
+                instance_select(0u);
+                kickos_terminate(5);
+            },
+            ::testing::ExitedWithCode(43), "SEAM: told, masked\nSEAM: arch_shutdown\\(5\\)");
     }
 }

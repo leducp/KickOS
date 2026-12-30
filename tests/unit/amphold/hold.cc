@@ -62,9 +62,19 @@ namespace kickos
             constexpr uint32_t RECV_CAP = 16;
             constexpr amp::ReplyTag PEER_TAG = {0x0A0B0C0Du, 0x00001234u};
 
+            // The word peer `from` leaves in this node's inbox of replies as it stops.
+            Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE>& notice_of(uint32_t from)
+            {
+                return amp::ring_for(amp::Class::REPLY, ME, from).head.stopped;
+            }
+
             // This node's rows seated the way boot does.
             void amp_reset()
             {
+                for (uint32_t from = 1; from < amp::NODE_MAX; from++)
+                {
+                    notice_of(from).store(0u);
+                }
                 amp::window_init();
                 amp::calls_open();
             }
@@ -3405,7 +3415,150 @@ namespace kickos
             EXPECT_GT(claimed, 0);
         }
 
-        // --- a stopped node ---------------------------------------------------------------
+        // --- a node that says it has stopped ----------------------------------------------
+        namespace
+        {
+            void peer_dies(Thread*)
+            {
+                notice_of(PEER).store(amp::NODE_STOPPED);
+                doorbell();
+            }
+
+            void peer_dies_behind_its_reply(Thread*)
+            {
+                peer_replies(published_tag());
+                notice_of(PEER).store(amp::NODE_STOPPED);
+                doorbell();
+            }
+
+            void peer_dies_under_a_killed_caller(Thread* parked)
+            {
+                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
+                peer_dies(parked);
+            }
+
+            void peer_dies_then_its_caller_is_killed(Thread* parked)
+            {
+                peer_dies(parked);
+                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
+            }
+
+            void both_peers_die(Thread*)
+            {
+                notice_of(PEER).store(amp::NODE_STOPPED);
+                notice_of(OTHER).store(amp::NODE_STOPPED);
+                doorbell();
+            }
+        }
+
+        TEST_F(AmpReplyHold, a_peers_notice_ends_the_call_parked_on_it_and_refuses_the_next)
+        {
+            uint32_t far = KCAP_INVALID;
+            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
+            g_caller = c;
+            wake_next_park(peer_dies);
+            EXPECT_EQ(call(far), -KOS_EPIPE);
+            EXPECT_EQ(c->wait_kind, WAIT_NONE);
+
+            uint32_t const sent = amp::counts(ME).of[KOS_AMP_COUNT_SENT].load();
+            EXPECT_EQ(call(far), -KOS_EPIPE);
+            EXPECT_EQ(send_far(far, DEADLINE_POLL), -KOS_EPIPE);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_SENT].load(), sent);
+        }
+
+        TEST_F(AmpReplyHold, a_reply_published_ahead_of_its_nodes_notice_is_delivered)
+        {
+            uint32_t far = KCAP_INVALID;
+            seat_caller(1, PRIO_RECEIVER, &far);
+            wake_next_park(peer_dies_behind_its_reply);
+            ASSERT_EQ(call(far), static_cast<int32_t>(REPLY_LEN));
+            EXPECT_TRUE(cbuf_holds(g_cbuf, REPLY_FILL, REPLY_LEN));
+            EXPECT_EQ(call(far), -KOS_EPIPE);
+        }
+
+        TEST_F(AmpReplyHold, a_notice_older_than_this_nodes_boot_refuses_its_first_call)
+        {
+            uint32_t far = KCAP_INVALID;
+            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
+            notice_of(PEER).store(amp::NODE_STOPPED);
+            amp::window_init();
+            amp::calls_open();
+            EXPECT_EQ(call(far), -KOS_EPIPE);
+            EXPECT_EQ(c->wait_kind, WAIT_NONE);
+        }
+
+        // The kill came first and keeps its own result; the notice finds nothing to end.
+        TEST_F(AmpReplyHold, a_caller_killed_as_its_peer_dies_keeps_the_result_of_the_first)
+        {
+            uint32_t far = KCAP_INVALID;
+            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
+            wake_next_park(peer_dies_under_a_killed_caller);
+            EXPECT_EQ(call(far), -KOS_ECANCELED);
+            EXPECT_EQ(c->wait_kind, WAIT_NONE);
+        }
+
+        TEST_F(AmpReplyHold, a_caller_killed_behind_its_peers_notice_leaves_nothing_parked)
+        {
+            uint32_t far = KCAP_INVALID;
+            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
+            wake_next_park(peer_dies_then_its_caller_is_killed);
+            EXPECT_EQ(call(far), -KOS_EPIPE);
+            EXPECT_EQ(c->wait_kind, WAIT_NONE);
+            EXPECT_EQ(c->cancel_kind, CANCEL_KILL);
+        }
+
+        TEST_F(AmpHold, two_peers_that_die_at_once_each_end_their_own_waiters)
+        {
+            run_above_the_waiters();
+            fill_raw(outbound_ring(), OUTBOUND);
+            fill_raw(other_ring(), OTHER_LANE);
+            Thread* const peer = far_waiter(1, PRIO_BELOW, PEER, OUTBOUND);
+            Thread* const other = far_waiter(2, PRIO_BELOW, OTHER, OTHER_LANE);
+            both_peers_die(nullptr);
+            EXPECT_EQ(peer->wait_result, -KOS_EPIPE);
+            EXPECT_EQ(other->wait_result, -KOS_EPIPE);
+            EXPECT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 0u);
+            EXPECT_EQ(endpoint_far_send_waiting(OTHER, OTHER_LANE.index), 0u);
+        }
+
+        // A stopped node's request is withdrawn where no receiver has taken it, and one a receiver
+        // did take is still that receiver's to answer.
+        TEST_F(AmpHold, a_stopped_nodes_held_request_reaches_no_receiver)
+        {
+            uint32_t ep = KCAP_INVALID;
+            seat_receiver(1, PRIO_RECEIVER, &ep);
+            peer_calls(CALL_FILL);
+            uint32_t const tail = call_ring().tail.v[SERVED.index].load();
+            uint32_t const answers = answer_ring().head.v[0].load();
+            doorbell();
+            ASSERT_EQ(call_ring().tail.v[SERVED.index].load(), tail) << "the call is not held";
+            peer_dies(nullptr);
+
+            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 1u);
+            EXPECT_EQ(answer_ring().head.v[0].load(), answers);
+            kos_reply_recv_opts opts{};
+            kos_reply_recv_opts_init(&opts, ep, 0, KOS_POLL);
+            EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
+                                          kos_call_lens_pack(0, RECV_CAP),
+                                          reinterpret_cast<uintptr_t>(&opts)),
+                      -KOS_EAGAIN);
+            EXPECT_TRUE(rbuf_untouched(g_rbuf));
+        }
+
+        TEST_F(AmpHold, a_request_taken_before_its_node_stopped_is_still_answered)
+        {
+            uint32_t ep = KCAP_INVALID;
+            seat_receiver(1, PRIO_RECEIVER, &ep);
+            kos_reply_t reply_to = KOS_REPLY_NONE;
+            take_and_keep(ep, &reply_to);
+            ASSERT_FALSE(HasFailure());
+            uint32_t const tail = call_ring().tail.v[SERVED.index].load();
+            peer_dies(nullptr);
+            EXPECT_EQ(endpoint_reply(reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u), 0);
+            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 1u);
+        }
+
+        // --- a node its chip stopped ------------------------------------------------------
         // Once a node is stopped for good, a far call to it fails at once instead of parking; a
         // caller parked on its answer is told, and so is a sender waiting for its ring, by the
         // node service the stopping context runs after the stop, once it delivers what the inbound

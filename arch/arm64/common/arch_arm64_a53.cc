@@ -141,6 +141,13 @@ void arch_timer_disarm(void)
 // to a two-field block, where AArch32 passes the reason in the register.
 void arch_shutdown(int status)
 {
+#if KICKOS_AMP_OWN_IMAGE
+    // SYS_EXIT ends the whole emulator, so it is the last running node's to make.
+    if (kickos_amp_peer_runs() != 0)
+    {
+        halt_masked();
+    }
+#endif
     uint64_t block[2];
     block[0] = ADP_Stopped_ApplicationExit;
     block[1] = static_cast<uint64_t>(static_cast<unsigned>(status));

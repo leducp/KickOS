@@ -6,7 +6,8 @@
 //   nm --undefined-only <the object> | comm -23 - <its defined symbols>
 //
 // which is arch_cpu_id, arch_ipi_send, arch_ipi_fence, endpoint_far_call_deliver,
-// endpoint_far_hold, endpoint_far_reply_deliver and endpoint_far_send_wake at four nodes;
+// endpoint_far_hold, endpoint_far_reply_deliver, endpoint_far_send_wake,
+// endpoint_far_node_stopped, endpoint_far_stopped_abort and kickos_amp_node_stopped at four nodes;
 // kmemcpy folds to memcpy where no address space is enforced. One thread of execution runs the
 // arms, so the doorbell only records: servicing it here would take a call an arm has not yet
 // inspected.
@@ -46,6 +47,8 @@ namespace kickos
         bool g_reply_refused = false;
         uint8_t g_reply_first = 0;
         uint32_t g_reply_hold = 0;
+        uint32_t g_stopped = 0;
+        uint32_t g_replies_at_stop = 0;
 
         void reset()
         {
@@ -72,6 +75,7 @@ namespace kickos
                         r.head.v[lane].store(0u);
                         r.tail.v[lane].store(0u);
                     }
+                    r.head.stopped.store(0u);
                     for (uint32_t i = 0; i < amp::RING_SLOTS; i++)
                     {
                         r.slot[i].len.store(0u);
@@ -114,6 +118,8 @@ namespace kickos
             g_reply_refused = false;
             g_reply_first = 0;
             g_reply_hold = 0;
+            g_stopped = 0;
+            g_replies_at_stop = 0;
         }
     }
 
@@ -167,6 +173,15 @@ namespace kickos
     {
     }
 
+    bool endpoint_far_node_stopped(uint32_t node)
+    {
+        return (ampfix::g_stopped & (1u << node)) != 0u;
+    }
+
+    void endpoint_far_stopped_abort(Held)
+    {
+    }
+
     // A caller that takes the reply HOLDS it: releasing it is the arm's, as landing it is a
     // resumed caller's.
     bool endpoint_far_reply_deliver(uint32_t from, amp::ReplyTag const& tag, uint32_t hold,
@@ -193,6 +208,12 @@ namespace kickos
 
 extern "C"
 {
+
+void kickos_amp_node_stopped(uint32_t node)
+{
+    kickos::ampfix::g_stopped |= 1u << node;
+    kickos::ampfix::g_replies_at_stop = kickos::ampfix::g_replies;
+}
 
 #if KICKOS_NUM_CORES > 1
 uint32_t arch_cpu_id(void)

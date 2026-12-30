@@ -50,6 +50,10 @@ namespace kickos
         extern uint8_t g_reply_first; // payload[0] read through the hold, or 0 at zero length
         extern uint32_t g_reply_hold;  // the hold the last routing handed a caller that took it
 
+        // The nodes the window reported stopped, and g_replies as the last report found it.
+        extern uint32_t g_stopped;
+        extern uint32_t g_replies_at_stop;
+
         void reset();
     }
 }

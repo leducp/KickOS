@@ -21,7 +21,7 @@ tasks:
     program: main
     priority: 5
     ceiling: 5
-    authority: [realtime]
+    authority: [realtime, system]
     serves: /amp/3
     maps: { /shm/share: rw }
 

@@ -4,6 +4,7 @@
 // Minimal in-kernel debug console: write-only, routed to the arch console bottom edge
 // (sim: host stdout). Reserved for panic, early boot and fault reporting.
 
+#include <kickos/ampwindow.h>
 #include <kickos/kernel.h>
 #include <kickos/sched.h>
 #include <kickos/arch/arch.h>
@@ -1245,6 +1246,9 @@ namespace
 extern "C" void kpanic_enter(void)
 {
     (void)arch_irq_save(); // never restored: the panic/fault path does not return
+#if KICKOS_AMP_NODE
+    kickos::amp::stop_tell();
+#endif
     // Both paths disarm before they store PANICKED, so a panic that reads it returns without the
     // lock another core may hold bare.
     ConsoleState const seen = g_console_state.get();
@@ -1301,6 +1305,9 @@ extern "C" void kickos_fault_report_begin(void)
 extern "C" void kpanic_enter_unlocked(void)
 {
     (void)arch_irq_save();
+#if KICKOS_AMP_NODE
+    kickos::amp::stop_tell();
+#endif
     console_tx_disarm();
 #if KICKOS_KERNEL_CORES > 1
     kickos::fence_release();
@@ -1353,6 +1360,11 @@ extern "C" void kickos_terminate(int status)
     // The RING being empty is not the DEVICE being idle: arch_shutdown can stop the core with
     // a byte still in the UART FIFO or shift register, truncating the last line.
     arch_console_flush_sync();
+#if KICKOS_AMP_NODE
+    // Masked for good: the notice is the last thing this node publishes.
+    (void)arch_irq_save();
+    kickos::amp::stop_tell();
+#endif
     arch_shutdown(status);
 }
 
