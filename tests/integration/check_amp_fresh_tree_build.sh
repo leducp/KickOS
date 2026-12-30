@@ -29,7 +29,7 @@ scratch_dir "/var/tmp/kickos-amp-fresh-$PRESET.XXXXXX"
     || { tail -n 40 "$TMP/cfg.log" >&2; fail "$PRESET does not configure in a fresh tree"; }
 for target in all amp_partition "$@"; do
     if ! "$CMAKE" --build "$TMP/b" --target "$target" > "$TMP/$target.log" 2>&1; then
-        grep -E 'error|FAILED' "$TMP/$target.log" | sed -n '1,20p' >&2
+        grep -m1 -A 20 -E 'error|FAILED' "$TMP/$target.log" >&2
         fail "$PRESET does not build $target in a fresh tree"
     fi
 done
