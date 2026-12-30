@@ -269,8 +269,8 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       their chip PRs, and the RPs join `system/driver/dw_i2c`: a folder `system/driver/<chip>/i2c/`, a namespace per hardware
       block, `i2c_engine.h` naming it, and a composition for `i2cscan`. The XMC one also needs the
       chip's `pad` in `platform/xmc4800/chip.yaml` and an `i2c` class on its USIC.
-- [ ] **The `i2c` program on a real bus**: it has run on a bus in software alone. Then with a device of another maker,
-      and its recovery of a held bus on the RIIC. A 10-bit address under 0x80 cannot be named in a composition, and no such device has been met.
+- [ ] **The `i2c` program with a device of another maker**: on a real bus it has only met the Milk-V Duo's own second
+      controller. Also its recovery of a held bus, on the RIIC. A 10-bit address under 0x80 cannot be named in a composition, and no such device has been met.
 - [ ] **A stuck I2C bus on a controller with no clock-pulse primitive**, the DW_apb_i2c's among them. One shared
       helper on the GPIO class bit-bangs the bus's two pins. Until then such an engine answers `-KOS_EBUSY` at
       open, or at the first transfer where it cannot read a line (`user/include/kickos/driver/i2c.h`), and the
@@ -660,7 +660,6 @@ Owed to a real part:
       any length; from the interrupt to the thread, 1.2 us, 1.6 at worst.
 - [ ] **`memcpy` moves one byte at a time in a program on this board**: newlib is built for size there. By words of 8 bytes the
       same 1518 bytes out of uncached memory take 37 us in place of 294, and into it 7 in place of 96.
-- [ ] `i2cloop` on the `i2c` program, `i2cloop_own` and `i2cscan`: none has run on the board as it is now.
 - [ ] I2C with a device that is not this chip's own, and with resistors on the bus.
 - [ ] SPI with a real device, and at 46.875 MHz: the datasheet asks for 9.5 ns of input setup (Table 2-24), and a slow
       device needs `RX_SAMPLE_DLY`, which the class has no setting for.
