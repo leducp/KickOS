@@ -620,13 +620,13 @@ namespace kickos
              i++)
         {
             VirtualRange const* const e = ranges->at(i);
-            if (e == nullptr or (e->flags & VR_IMAGE) != 0 or e->state != VirtualState::Granted
-                or (e->rights & ARCH_MAP_W) == 0)
+            if (e == nullptr or (e->flags & VR_IMAGE) != 0 or (e->rights & ARCH_MAP_W) == 0)
             {
                 continue;
             }
+            // The pages an unmap has not reached yet are still written.
             arch_phys_addr_t const lo = range_first_frame(space, e);
-            arch_phys_addr_t const hi = lo + static_cast<arch_phys_addr_t>(e->pages) * g;
+            arch_phys_addr_t const hi = lo + static_cast<arch_phys_addr_t>(vr_mapped(e)) * g;
             if (lo != 0 and pa >= lo and pa < hi)
             {
                 return true;
@@ -1146,7 +1146,7 @@ namespace kickos
             r->map_at = 0;
             return false;
         }
-        bool const noted = ranges->set_pending(r->map_at, VR_UNWIND_MEMTYPE, e->pages);
+        bool const noted = ranges->unwind(r->map_at, e->pages, holder);
         KICKOS_ASSERT(noted);
         return true;
     }
@@ -1159,6 +1159,11 @@ namespace kickos
             return;
         }
         presync_drop(*r);
+        if (r->minting != 0)
+        {
+            frame_run_release(static_cast<int>(r->minting - 1u));
+            r->minting = 0;
+        }
         if (presync_unstage(*r) or r->stage_taken)
         {
             start_watch_poke();
@@ -1589,7 +1594,7 @@ namespace kickos
         }
         if (same and vr_pending(e))
         {
-            if (e->pending != static_cast<uint8_t>(memtype + 1u))
+            if (e->pending != static_cast<uint8_t>(memtype + 1u) or (e->flags & VR_UNWIND) != 0)
             {
                 return -KOS_EBUSY;
             }
@@ -1707,7 +1712,7 @@ namespace kickos
         }
         if (n < mapped)
         {
-            bool const noted = ranges->set_pending(va, VR_UNWIND_MEMTYPE, mapped - n);
+            bool const noted = ranges->unwind(va, mapped - n, holder);
             KICKOS_ASSERT(noted);
             return;
         }
@@ -1716,15 +1721,13 @@ namespace kickos
         pass->done = true;
     }
 
-    int aspace_cap_unmap(struct arch_aspace* space, VirtualRanges* ranges, uintptr_t va,
-                         int run_obj, MapPass* pass)
+    int aspace_cap_unmap(VirtualRanges* ranges, uintptr_t va, int run_obj, uint16_t holder)
     {
-        *pass = MapPass{};
-        if (space == nullptr or ranges == nullptr)
+        VirtualRange const* e = nullptr;
+        if (ranges != nullptr)
         {
-            return -KOS_EINVAL;
+            e = ranges->at_base(va);
         }
-        VirtualRange const* const e = ranges->at_base(va);
         // The range must be one aspace_cap_map placed and must name this run: a page count
         // alone accepts the image and every handoff, which carry VR_BORROWED too.
         if (e == nullptr or e->base != va or (e->flags & VR_FRAMECAP) == 0)
@@ -1740,25 +1743,8 @@ namespace kickos
         {
             return -KOS_EBUSY;
         }
-        size_t const g = arch_aspace_granule();
-        uint32_t const pages = e->pages;
-        uint32_t const n = static_cast<uint32_t>(pass_pages(pages));
-        uintptr_t const top = va + static_cast<uintptr_t>(pages - n) * g;
-        if (arch_aspace_unmap(space, top, n) != ARCH_ASPACE_OK)
-        {
-            return -KOS_ENOMEM;
-        }
-        pass->base = top;
-        pass->bytes = static_cast<size_t>(n) * g;
-        if (n < pages)
-        {
-            bool const cut = ranges->shrink(va, pages - n);
-            KICKOS_ASSERT(cut);
-            return 0;
-        }
-        ranges->release(va);
-        frame_run_release(run_obj);
-        pass->done = true;
+        bool const taken = ranges->unwind(va, e->pages, holder);
+        KICKOS_ASSERT(taken);
         return 0;
     }
 

@@ -16,8 +16,6 @@
 
 namespace bench
 {
-    using kos::child_cap;
-
     // Both call/reply peers are SPAWNED, so the figure is worker-to-worker and not main's.
     constexpr uint32_t CALLREPLY_REPS = 20000;
 
@@ -35,12 +33,16 @@ namespace bench
     constexpr uintptr_t CR_XTASK = 1u << 11;
     static_assert(KOS_EP_MSG_MAX <= CR_LEN_MASK, "a message length must fit its field");
 
-    inline void callreply_server(void*) // caps: E(WAIT)@0
+    // The endpoint of both peers: the capability a peer task is given, or main's own, which it
+    // writes before it creates the two threads.
+    inline kos_cap_t g_cr_ep = kos::child_cap(0);
+
+    inline void callreply_server(void*)
     {
         unsigned char buf[KOS_EP_MSG_MAX];
         struct kos_reply_recv_opts opts;
         memset(&opts, 0, sizeof(opts));
-        opts.ep = child_cap(0);
+        opts.ep = g_cr_ep;
         opts.until = KOS_NEVER;
         kos_reply_t reply_to = KOS_REPLY_NONE;
         size_t reply_len = 0;
@@ -52,8 +54,8 @@ namespace bench
             reply_to = KOS_REPLY_NONE;
             if (n < 0 or opts.info.reply_to == KOS_REPLY_NONE)
             {
-                // A reply-less message is measure_callreply's stop sentinel: a parked
-                // receiver pins its own WAIT cap, so nothing but a message ends that park.
+                // A reply-less message is the stop sentinel of the row whose other peer was
+                // refused: it reaches a server in a task of its own too.
                 break;
             }
             reply_to = opts.info.reply_to;
@@ -64,8 +66,9 @@ namespace bench
             kos_reply(reply_to, buf, reply_len);
         }
     }
-    inline void callreply_caller(void* arg) // caps: E(SIGNAL)@0
+    inline void callreply_caller(void* arg)
     {
+        kos_cap_t const ep = g_cr_ep;
         uintptr_t const params = reinterpret_cast<uintptr_t>(arg);
         unsigned char buf[KOS_EP_MSG_MAX];
         size_t const len = static_cast<size_t>(params & CR_LEN_MASK);
@@ -83,7 +86,7 @@ namespace bench
         {
             while (reps < CALLREPLY_REPS)
             {
-                got = kos_call_generic(child_cap(0), buf, len, len, KOS_NEVER);
+                got = kos_call_generic(ep, buf, len, len, KOS_NEVER);
                 if (got != want)
                 {
                     break;
@@ -96,7 +99,7 @@ namespace bench
             while (reps < CALLREPLY_REPS)
             {
                 // In place: the reply lands back in the request buffer.
-                got = kos_call(child_cap(0), buf, len, len, KOS_NEVER);
+                got = kos_call(ep, buf, len, len, KOS_NEVER);
                 if (got != want)
                 {
                     break;

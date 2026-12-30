@@ -227,7 +227,7 @@ and the syscall door sits beside them.
 | `kernel/sync/` | IPC and synchronization | The wait and wake on a word of user memory that semaphores use, the mutex's contended wait and its priority inheritance, the wait queue; the kernel lock on multicore | 03, 04, 11 |
 | `kernel/irq/` | Interrupts | Interrupts delivered as events to user space, and which core takes a line | 07 |
 | `kernel/notify/` | Interrupts | Notification objects (a word of pending bits) | 07 |
-| `kernel/syscall/` | The door; IPC | `syscall_dispatch` (`syscall.cc`), which routes each syscall number; the capability table (`cap.cc`), each thread's list of the kernel objects it may use, which every object-naming syscall checks; one file per syscall family, among them the message endpoints (`syscall_ipc.cc`) | 02, 05, 08 |
+| `kernel/syscall/` | The door; IPC | `syscall_dispatch` (`syscall.cc`), which routes each syscall number; the capability table (`cap.cc`), each task's list of the kernel objects its threads may use, which every object-naming syscall checks; one file per syscall family, among them the message endpoints (`syscall_ipc.cc`) | 02, 05, 08 |
 | `kernel/init/` | Boot | `kmain` (`kmain.cc`: the boot sequence and the banner), the kernel console and its TX ring, the fault and panic reporter, the diagnostic LED | 01, 09 |
 | `kernel/klib/` | - | `kprintf` formatting and string helpers for the kernel | - |
 | `kernel/ktrace/` | - | Telemetry records | - |

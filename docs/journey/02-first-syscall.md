@@ -440,9 +440,9 @@ inside it, so `finish` prints `Value returned is ... = true`.
 ### Stop 8: resolving the handle
 **Where:** `kernel/syscall/cap.cc`, `cap_resolve_e` and `cap_lookup`
 
-The first argument of a send is a *handle*: the number that picks a slot in the calling thread's
-capability table, a per-thread array of `CapEntry` slots that each name one kernel object and the
-rights this thread has over it. Such a slot is a *capability*. User code never sees a kernel pointer. Every syscall that names an object
+The first argument of a send is a *handle*: the number that picks a slot in the capability
+table of the calling thread's task, an array of `CapEntry` slots that each name one kernel object and
+the rights this task has over it. Such a slot is a *capability*. User code never sees a kernel pointer. Every syscall that names an object
 turns the handle into the object through one function, `cap_resolve_e`, before it touches the
 object, links a queue, or changes a counter. One function means one place to audit.
 
@@ -452,15 +452,16 @@ object, links a queue, or changes a counter. One function means one place to aud
         // ...
         if (cap_handle == KOS_CAP_STDOUT)
         {
-            return stdout_entry_of(c);
+            return stdout_entry_of(c->task);
         }
+        CapTable const& table = c->task->caps;
         uint32_t const idx = cap_handle & KCAP_INDEX_MASK;
         // ...
-        if (idx >= thread_cap_capacity(c))
+        if (idx >= table.width)
         {
-            return nullptr; // capacity 0 (no run) is caught here too: nothing is in range
+            return nullptr; // width 0 (no run) is caught here too: nothing is in range
         }
-        CapEntry& e = *cap_slot(c->caps, idx);
+        CapEntry& e = *cap_slot(table.chunks, idx);
         if (e.type == static_cast<uint8_t>(CapType::CAP_EMPTY))
         {
             return nullptr;
@@ -699,7 +700,7 @@ through semihosting, and on the F411 `arch/arm/chip/stm32f411/chip_stm32f411.cc`
   and the park that follows.
 - [5. Call and reply](05-call-and-reply.md): the `KOS_SYS_CALL_REG` fast path that `SVC_Handler`
   tests for.
-- [8. Spawn and capabilities](08-spawn-and-caps.md): how a spawned thread's table gets its
+- [8. Spawn and capabilities](08-spawn-and-caps.md): how a new task's table gets its
   capabilities.
 - [9. Fault and kill](09-fault-and-kill.md): what happens when the `PSP_GUARD` check fails.
 - [14. RISC-V](14-riscv.md): the same stops through `ecall` and a different trap entry;
@@ -707,7 +708,7 @@ through semihosting, and on the F411 `arch/arm/chip/stm32f411/chip_stm32f411.cc`
 
 ## Exercises
 
-1. `main`'s capability table has 16 slots (`p c->cap_width` at a `cap_resolve_e` stop). Predict
+1. `main`'s capability table has 24 slots (`p c->task->caps.width` at a `cap_resolve_e` stop). Predict
    what `kos_send(40, "x", 1, KOS_POLL)` from `main` returns and which test in `cap_lookup` refuses it. Then
    predict the answer for `(1u << 16) | 2`, which names slot 2 with generation 1. Slot 2 is
    empty, so which test refuses it first, the empty slot or the generation? Check both with

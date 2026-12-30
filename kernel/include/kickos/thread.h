@@ -193,11 +193,6 @@ namespace kickos
         // Written with wild_stack_contained; here for the spare bit.
         uint8_t slain_by_fault : 1 = 0;
 
-        // This thread's addressable capacity, 0 when it holds no run: root's the init's width,
-        // another's its task's declared width or the one its spawn asked, so no reader may assume
-        // one. In the padding before `id`.
-        uint8_t cap_width = 0;
-
         // Assigned in thread_create (KICKOS_TID_* above); 0 is idle-only after wrap.
         uint16_t id = 0;
 
@@ -209,15 +204,11 @@ namespace kickos
         ThreadStateCell state;
         bool privileged = false;
         // Set where a slay claim rebuilds the context, or at the top of exit_current, and never
-        // cleared: this thread is on its way into its own capability teardown. `state` cannot
+        // cleared: this thread is on its way into its own teardown. `state` cannot
         // serve as the marker, the sweep releasing IrqLock between chunks. Gates the
         // take of a call by it and the wake-during-teardown switch deferral, which is
         // priority-conditional: sched::wake admits a strictly higher peer.
         bool dying = false;
-        // Count of CAP_IRQ entries in this thread's table; cap_teardown's pre-pass is the only
-        // reader and releases nothing at zero. Fits the padding before quantum_ns; moving it
-        // grows every TCB.
-        uint8_t cap_irq_live = 0;
         // A TaskRole, set at spawn: whether this thread's exit ends its group (task_end).
         uint8_t task_role = 0;
         // The slice in slice_left_ns began under a lent priority and is not in use at the
@@ -261,9 +252,6 @@ namespace kickos
         // the zero a fresh TCB carries means none (kickos/notify.h says why zero and not -1).
         // Written under IrqLock.
         int32_t notify_bound = KOS_NOTIFY_UNBOUND;
-        // CapAuthority (AUTH_*) bits, read by cap_check_authority without IrqLock (cap.h), so it
-        // stays one aligned word: seated before the thread first runs, then only narrowed.
-        uint32_t authority = 0;
         // What is left of a round-robin slice while the thread is switched out, and what it was
         // while the thread runs. 0 is no slice: the next run starts a whole one.
         uint32_t slice_left_ns = 0;
@@ -389,24 +377,14 @@ namespace kickos
         HeadList reply_waiters;
 
         // Its task's member list (task_member_join), and its spawner slot's `children`. `reclaim`
-        // holds its capability run on its task's run list from the attach to the end of its
-        // sweep (task_run_join), then the slot on the thread pool's reclaimable list while it is
-        // EXITED (ThreadPool::retire).
+        // holds the slot on the thread pool's reclaimable list while it is EXITED
+        // (ThreadPool::retire).
         ListNode member;
         ListNode reclaim;
         ListNode child;
         // The threads this slot's occupant spawned, through their `child`.
         HeadList children;
 
-        // Per-THREAD capability table (cap.h): its slot's directory row, null for idle. The run
-        // is reserved from the slab by the CALLER before thread_create, so an exhausted slab
-        // fails the spawn instead of leaving a half-built thread. Every scan site must be
-        // bounded by thread_cap_capacity: capacities differ per thread and 0 is legal.
-        CapEntry** caps = nullptr;
-        // Head of the run's free-slot list (cap.h), a slot index biased by one. KCAP_FREE_NONE
-        // is 0, so the thread_create kmemset leaves it EMPTY and not "slot 0": a thread whose
-        // list was never threaded refuses every mint.
-        uint16_t cap_free_head = KCAP_FREE_NONE;
         // Endpoints where ep->server == this thread, chained through Endpoint::next_served
         // (endpoint.h). The SEND_WAIT donor enumeration for thread_effective_prio, which runs
         // interrupt-masked and may walk neither the capability table nor the endpoint pool.
@@ -489,15 +467,14 @@ namespace kickos
         return members + (alignof(uint64_t) - members % alignof(uint64_t)) % alignof(uint64_t);
     }
 
-    // deadline_ns onwards, minus the MPU set and the capability directory pointer, on one
-    // kernel core. RXv3, which aligns uint64_t to 4, measures the same as every other 32-bit
-    // target.
+    // deadline_ns onwards, minus the MPU set, on one kernel core. RXv3, which aligns uint64_t to
+    // 4, measures the same as every other 32-bit target.
     constexpr size_t thread_scalar_bytes()
     {
-        size_t bytes = 152;
+        size_t bytes = 144;
         if (sizeof(void*) == 8)
         {
-            bytes = 232;
+            bytes = 224;
         }
 #if KICKOS_KERNEL_CORES > 1
         // Thread::affinity and the core bytes after it. The RXv3 figure is derived from the
@@ -506,7 +483,7 @@ namespace kickos
 #endif
 #if KICKOS_AMP_NODE
         // Thread::far_hold, in padding before wait_obj where a pointer is 8. A 32-bit TCB pays its
-        // width, which the tail padding after the capability group then absorbs.
+        // width.
         if (sizeof(void*) == 4)
         {
             bytes = bytes + sizeof(uint32_t);
@@ -518,7 +495,7 @@ namespace kickos
     // Rounded to the TCB's alignment: a 16-byte-aligned host TCB leaves an alignment tail the
     // measured scalar bytes do not carry.
     constexpr size_t thread_members_bytes =
-        thread_head_bytes() + sizeof(MpuSet) + sizeof(CapEntry**) + thread_scalar_bytes();
+        thread_head_bytes() + sizeof(MpuSet) + thread_scalar_bytes();
     constexpr size_t KICKOS_THREAD_EXPECTED_SIZE =
         (thread_members_bytes + alignof(Thread) - 1) / alignof(Thread) * alignof(Thread);
 
@@ -542,25 +519,6 @@ namespace kickos
                   "Thread grew tail padding beyond its alignment: the last member no longer "
                   "closes the struct, so the TCB now has slack a new member would land in for "
                   "free");
-    // One CAP_IRQ entry occupies one slot, so a thread's count is bounded by its own table.
-    static_assert(KCAP_WIDTH_CEILING <= UINT8_MAX,
-                  "a thread could hold more CAP_IRQ entries than Thread::cap_irq_live can "
-                  "count, and cap_teardown's pre-pass would skip a release it owes. The field "
-                  "is a byte because that is what the TCB padding holds");
-
-    // A thread's capability-table capacity: the width it was seated with if it holds a run,
-    // else 0.
-    inline uint32_t thread_cap_capacity(Thread const* t)
-    {
-        return t->cap_width; // 0 == no run: attach and detach keep the two in step
-    }
-
-    // Return t's run to the slab and clear everything that travels with it: a stale width
-    // answers thread_cap_capacity for a table that no longer exists. Caller holds IrqLock.
-    inline void thread_cap_release(Thread* t)
-    {
-        cap_slab_detach(t->caps, &t->cap_free_head, &t->cap_width);
-    }
 
     // Whether `t`'s slay claim is still OUTSTANDING: it has been slain, or its fault deferred,
     // and the claim, which is a switch INTO it (kernel/sched/sched.cc, switch_book), has not
@@ -631,13 +589,6 @@ namespace kickos
         bool kstack_owned = false;
         // The new thread's TaskRole (Thread::task_role).
         uint8_t task_role = 0;
-        // The new thread's slot's directory row, its run pre-reserved (cap_slab_attach): an
-        // exhausted slab must fail the spawn BEFORE anything is built. Null, or an empty row, is
-        // legal and means the thread holds no capabilities. The free-list head and the seated
-        // capacity travel with it: a run seated without its head refuses every mint.
-        CapEntry** cap_dir = nullptr;
-        uint16_t cap_free_head = KCAP_FREE_NONE;
-        uint8_t cap_width = 0;
 #if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
         // The region set staged and judged for this thread: thread_regions_stage for a spawn,
         // thread_regions_boot for idle and root. thread_create seats it as staged.

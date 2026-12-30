@@ -900,7 +900,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 13
+  table: 14
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -1224,27 +1224,24 @@ ADMISSION_ARMS = [
      True),
     ("form.missing", "xmc4800-relax.yaml", [],
      [("  cap_slots: { default: 64, pool: cap_slab }\n", "  cap_slots: { pool: cap_slab }\n")], True),
-    # A declaration's capability tables: whole chunks within the widest one thread seats, its slots no
-    # fewer than its threads take at its width, and its CAP_SLOTS budget stated there alone.
-    ("supply.cap-width", "xmc4800-relax.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    caps: { width: 249 }\n")],
+    # A task's capability table: whole chunks within the widest one, its CAP_SLOTS budget stated there
+    # alone.
+    ("supply.cap-width", "xmc4800-relax.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    caps: 249\n")],
      [], False),
-    (None, "xmc4800-relax.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    caps: { width: 248 }\n")], [], False),
-    ("supply.budget", "xmc4800-relax.yaml",
-     [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    caps: { width: 16, slots: 8 }\n")], [], False),
-    (None, "xmc4800-relax.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    caps: { width: 9, slots: 9 }\n")],
-     [], False),
-    ("form.unknown-field", "xmc4800-relax.yaml",
-     [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    caps: { wide: 8 }\n")], [], False),
-    ("form.unknown-field", "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ncaps: { slot: 8 }\n")], [], False),
-    (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ncaps: { width: 16, slots: 64 }\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    caps: 248\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    caps: 9\n")], [], False),
+    ("form.type", "xmc4800-relax.yaml",
+     [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    caps: { slots: 8 }\n")], [], False),
+    ("form.type", "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ncaps: many\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ncaps: 64\n")], [], False),
     ("supply.budget-kind", "xmc4800-relax.yaml",
      [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { cap_slots: 8 }\n")], [], False),
     ("supply.budget-kind", "xmc4800-relax.yaml", [("budgets: { threads: 1 }\n", "budgets: { cap_slots: 8 }\n")], [], False),
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\nreserve: { cap_slots: 8 }\n")], [], False),
     # A task is passed its endpoint, its notification and its line, above the reserved indices.
-    ("supply.cap-width", "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    caps: { width: 3 }\n")],
+    ("supply.cap-width", "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    caps: 3\n")],
      [("  cap_chunk: 8\n", "  cap_chunk: 1\n")], False),
-    (None, "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    caps: { width: 4 }\n")],
+    (None, "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    caps: 4\n")],
      [("  cap_chunk: 8\n", "  cap_chunk: 1\n")], False),
     # Three strings and 7 + 11 + 9 bytes, the name and every NUL counted.
     (None, "qemu-arm64.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(3, 27)], False),
@@ -1388,7 +1385,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 13\n", "  table: 13\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 14\n", "  table: 14\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1417,11 +1414,11 @@ MANIFEST_ARMS = [
     ("form.missing", [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n", "  enforced: false\n")], True),
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 13\n", "  table: 9\n")], False),
+    ("form.version", [("  table: 14\n", "  table: 9\n")], False),
     ("form.boolean", [("  enforced: true\n", "  enforced: yes\n")], False),
     ("form.type", [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: six\n")], False),
     ("form.type", [("  chip: platform/xmc4800/chip.yaml\n", "  chip: [platform/xmc4800/chip.yaml]\n")], False),
-    ("form.range", [("  table: 13\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 14\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
     ("form.missing", [("  select_bits: %d\n" % SELECT_BITS, "")], True),
@@ -2682,10 +2679,9 @@ SCENARIOS = [
     # A console module with no line states none the kernel could hold.
     (None, on_xmc(XMC_KERNEL_CONSOLE + [("    watches: [/dev/spi0]\n    lines: { irq: /raw/usic0/sr1 }\n", "")], [],
                   XMC_NO_LINES, None)),
-    (("supply.cap-width", "supply.spawn-grants"),
+    ("supply.spawn-grants",
      on_xmc([XMC_APP_USIC1, ("/raw/usic1/ch1]\n", "/raw/usic1/ch1]\n    watches: [/raw/usic1/ch0]\n")],
-            [("  - name: app", "supply.cap-width"),
-             ("  - name: app", "supply.spawn-grants")], [], XMC_MANIFEST,
+            [("  - name: app", "supply.spawn-grants")], [], XMC_MANIFEST,
             names="a watched device gives it every line, 6 here: name the ones it takes in its `lines`")),
     ("ownership.kernel", on_arm64([ARM64_OWN_UART], [("    watches: [/dev/uart1]", "ownership.kernel")],
                                   [("lines: { global: { number: 40, ", "lines: { global: { number: 30, ")])),

@@ -627,6 +627,70 @@ namespace kickos
                 EXPECT_EQ(*word, taker->lock_id) << "the dead holder's word was not taken";
             }
 
+            // The mapping of LONG_PAGES an unmap takes back, what a try by g_taker answers and
+            // whether g_holder could hold g_held, at the unmap's first window.
+            constexpr uint32_t LONG_PAGES = ASPACE_MAP_PASS_PAGES + 1u;
+            constexpr uintptr_t THERE_VA = RUN_VA + 4u * LONG_PAGES * G;
+            Thread* g_unmapper = nullptr;
+            Thread* g_holder = nullptr;
+            Thread* g_taker = nullptr;
+            WordRef g_held;
+            int32_t g_try_rc = 1;
+            bool g_could_hold = false;
+            bool g_page_there = false;
+
+            void try_the_word_hook(uint32_t)
+            {
+                if (running() != g_unmapper or g_try_rc != 1)
+                {
+                    return;
+                }
+                g_page_there =
+                    arch_aspace_frame_at(domain_space(thread_domain(g_holder)), THERE_VA) != 0;
+                {
+                    IrqLock lock;
+                    g_could_hold = word_could_hold(g_holder, g_held);
+                }
+                g_try_rc = err(call_as(g_taker, KOS_SYS_MUTEX_LOCK, RUN_VA + AT, 0));
+                running() = g_unmapper;
+            }
+
+            // A thread that can still write the word is no dead holder of it, whatever an unmap
+            // under way over its mapping has taken back already.
+            TEST_F(WordRefSpace, a_holder_keeps_its_word_until_the_unmap_reaches_the_word_s_page)
+            {
+                RunCaps const run = mint(LONG_PAGES);
+                ASSERT_NE(run.obj, FRAME_RUN_NONE);
+                ASSERT_EQ(map_run(run, RUN_VA), 0);
+                g_unmapper = main_;
+                g_holder = spawn_peer();
+                g_taker = spawn_sibling();
+                ASSERT_NE(g_holder, nullptr);
+                ASSERT_NE(g_taker, nullptr);
+                uint32_t const acap = space_cap(main_, thread_domain(g_holder));
+                ASSERT_NE(acap, KCAP_INVALID);
+                ASSERT_EQ(err(call_as(main_, KOS_SYS_FRAME_MAP, run.fcap, acap, va_word(THERE_VA),
+                                      0)),
+                          0);
+                uint32_t* const word =
+                    reinterpret_cast<uint32_t*>(host_pool_bytes(run.base, 1) + AT);
+                *word = g_holder->lock_id;
+                g_held = named(main_, RUN_VA + AT);
+                ASSERT_TRUE(holds(g_holder, g_held));
+                g_try_rc = 1;
+                sys_seam_reset();
+                on_window(try_the_word_hook);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_FRAME_UNMAP, run.fcap, acap, THERE_VA)), 0);
+                on_window(nullptr);
+                ASSERT_TRUE(g_page_there) << "fixture: no window with the word's page mapped";
+                EXPECT_TRUE(g_could_hold);
+                EXPECT_EQ(g_try_rc, -KOS_EBUSY) << "a second thread took a word its holder writes";
+                EXPECT_EQ(*word, g_holder->lock_id);
+                EXPECT_FALSE(holds(g_holder, g_held)) << "the word's page is gone";
+                EXPECT_EQ(call_released(g_taker, KOS_SYS_MUTEX_LOCK, RUN_VA + AT, 0),
+                          -KOS_EOWNERDEAD);
+            }
+
             // Every call that takes from a space the write a waiter parked through ends that wait,
             // so the death walk's store through the waiter's own address can always land.
             TEST_F(WordRefSpace, a_waiter_through_a_frame_cap_word_ends_when_its_run_is_unmapped)

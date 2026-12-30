@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Per-thread capabilities reference generational objects with type and rights.
+// A task's capabilities reference generational objects with type and rights; every thread of the
+// task reaches them under the same handles.
 // Resolution checks both capability and object generations.
 // Callers hold IrqLock continuously through resolution and object use.
 // Exceptions: cap_check_authority needs no lock; cap_teardown requires none held.
@@ -43,7 +44,7 @@ namespace kickos
     // index is then unmintable, which is what the pseudo-handles below stand on.
     static constexpr uint32_t KCAP_RESERVED_INDEX = KCAP_INDEX_MASK;
 
-    // The widest table any system may seat: Thread::cap_irq_live counts a table's CAP_IRQ
+    // The widest table any system may seat: CapTable::irq_live counts a table's CAP_IRQ
     // entries in one byte. It is below KCAP_RESERVED_INDEX, so no table seats the reserved index.
     static constexpr uint32_t KCAP_WIDTH_CEILING = UINT8_MAX;
     static_assert(KCAP_WIDTH_CEILING < KCAP_RESERVED_INDEX,
@@ -104,7 +105,7 @@ namespace kickos
     static_assert(CAP_RIGHTS_ALL < (1u << KCAP_RIGHTS_BITS),
                   "a rights bit no longer fits the entry's rights field");
 
-    // The thread's authority word, held in Thread::authority.
+    // The task's authority word, held in Task::authority.
     enum CapAuthority : uint32_t
     {
         AUTH_MEMORY = KOS_AUTH_MEMORY,
@@ -126,7 +127,7 @@ namespace kickos
     static constexpr uint32_t CAP_AUTH_ALL = KOS_AUTH_ALL;
 
     // Carries the object pool's handle codec verbatim (no re-encoding). gen is bumped on
-    // close: the per-thread use-after-close ABA guard.
+    // close: the use-after-close ABA guard.
     // INVARIANT: a cap names its object ONLY by generational handle, never by a physical
     // address or a region base, and no physaddr is ever stored here or delivered as a
     // badge or payload.
@@ -175,12 +176,12 @@ namespace kickos
         return e.badge;
     }
 
-    // Allocate each thread's capability chunks at spawn and return them at the end of its
+    // A task's capability chunks are taken whole when it is created and returned at the end of its
     // capability sweep. cap_install never grows a table: only attach and detach change the chunk
     // list.
     //
-    // A thread's chunk DIRECTORY lives in the pools' storage, one row per thread-pool slot, and
-    // the TCB holds a pointer to its row. The row's length is the system's (cap_dir_length), so
+    // A task's chunk DIRECTORY lives in the pools' storage, one row per task-pool slot, and its
+    // CapTable holds a pointer to its row. The row's length is the system's (cap_dir_length), so
     // no table width is fixed when the kernel is compiled.
     static constexpr uint32_t KCAP_CHUNK_SLOTS = KCAP_CHUNK_TARGET;
     static constexpr uint32_t KCAP_CHUNK_SHIFT = 3;
@@ -206,7 +207,7 @@ namespace kickos
     static_assert(KCAP_WIDTH_MAX <= KCAP_WIDTH_CEILING and KCAP_WIDTH_MAX % KCAP_CHUNK_SLOTS == 0,
                   "the widest table is whole chunks within the width ceiling");
 
-    // The entry a thread-relative index names. `index` must already be bound-tested.
+    // The entry an index of the table names. `index` must already be bound-tested.
     [[gnu::hot]]
     inline CapEntry* cap_slot(CapEntry* const* dir, uint32_t index)
     {
@@ -413,28 +414,38 @@ namespace kickos
         kcap_free_set_prev(h, self);
     }
 
-    // Thread-pool slot `slot`'s directory row, cap_dir_length() entries in the pools' storage.
+    // A task's capability table (Task::caps). Every member stays zero-initialised, as Task's do.
+    struct CapTable
+    {
+        // The directory row of the task's slot, null until a run is attached.
+        CapEntry** chunks = nullptr;
+        // Head of the run's free-slot list, a slot index biased by one. KCAP_FREE_NONE is 0, so a
+        // table whose list was never threaded refuses every mint.
+        uint16_t free_head = KCAP_FREE_NONE;
+        // The addressable slots, 0 for no run: every scan is bounded by it.
+        uint8_t width = 0;
+        // CAP_IRQ entries in the table; the sweep's pre-pass is the only reader and releases
+        // nothing at zero.
+        uint8_t irq_live = 0;
+    };
+    static_assert(KCAP_WIDTH_CEILING <= UINT8_MAX,
+                  "a table could hold more CAP_IRQ entries than CapTable::irq_live can count, and "
+                  "the sweep's pre-pass would skip a release it owes");
+
+    // Task-pool slot `slot`'s directory row, cap_dir_length() entries in the pools' storage.
     CapEntry** cap_directory(int slot);
 
     // The entries of every directory row: the chunks of the widest table the system seats.
     uint32_t cap_dir_length();
 
-    // The init's table width: root's, and the W of every record that is no declaration's.
-    uint32_t cap_root_width();
-
     // Reserve a run of `width` addressable slots, kcap_chunks_for(`width`) chunks, into the
-    // directory `dir` and thread its free list: false leaves `dir` empty, `*free_head`
-    // KCAP_FREE_NONE, `*out_width` 0 and the slab untouched. On success `*out_width` is `width`.
-    // The width travels with the head: a capacity left naming a run this call did not build has
-    // cap_lookup index a null chunk pointer. O(the seated width).
-    [[nodiscard]] bool cap_slab_attach(CapEntry** dir, uint32_t width, uint16_t* free_head,
-                                       uint8_t* out_width);
+    // directory row `dir`, thread its free list and seat it in `*t`: false leaves `dir` and `*t`
+    // empty and the slab untouched. O(the seated width).
+    [[nodiscard]] bool cap_table_attach(CapTable* t, CapEntry** dir, uint32_t width);
 
-    // Return the run `dir` holds to the slab and clear `*free_head` AND `*out_width`.
-    // A run holding nothing is a no-op, so an unwind path may call it unconditionally. A head
-    // left naming a slot in a chunk this call gave away answers cap_run_peek_free for a table
-    // that no longer exists. O(the directory's chunks).
-    void cap_slab_detach(CapEntry** dir, uint16_t* free_head, uint8_t* out_width);
+    // Return `t`'s run to the slab and clear `*t`: a head or a width left behind would name slots
+    // of a chunk this call gave away. A table holding no run is a no-op. O(the directory's chunks).
+    void cap_table_detach(CapTable* t);
 
     // Carve the slab and thread the free list. Call once, before any thread exists.
     void cap_slab_init();
@@ -443,7 +454,7 @@ namespace kickos
     // sound ONLY as part of resetting the endpoint pool.
     void cap_console_reset();
 
-    // The one resolve chokepoint: validate a per-thread cap handle and return the named
+    // The one resolve chokepoint: validate a handle in the table of c's task and return the named
     // global object, or nullptr (bad index, empty, stale cap-gen, wrong type, or
     // missing rights). Returns void* (dispatch-on-type over the object pools); the
     // caller casts to the type it asked for. On nullptr, *err is KOS_EBADF (bad index /
@@ -474,7 +485,7 @@ namespace kickos
     // without one.
     uint32_t cap_obj_generation(CapType type, int obj_handle);
 
-    // Install a cap naming `obj_handle` into the head free slot of c's table. 0 and the cap
+    // Install a cap naming `obj_handle` into the head free slot of the table of c's task. 0 and the cap
     // handle in *out_cap (cap-gen << KCAP_INDEX_BITS | index), or -KOS_EMFILE with *out_cap left
     // KCAP_INVALID when the table is full.
     //
@@ -489,29 +500,29 @@ namespace kickos
     [[nodiscard]] int cap_install_copy(Thread* c, int obj_handle, CapType type, uint8_t rights,
                                        uint32_t badge, uint32_t* out_cap);
 
-    // Whether `index` is a dynamic index of `c`'s table holding no capability.
-    bool cap_slot_vacant(Thread const* c, int index);
+    // Whether `index` is a dynamic index of `t` holding no capability.
+    bool cap_slot_vacant(CapTable const& t, int index);
 
     // Install at a specified empty index without changing the refcount, and return the entry.
-    // Delegated cap i uses child index KICKOS_CAP_FIRST_DYNAMIC + i. Panics in every build on an
+    // Delegated cap i uses index KICKOS_CAP_FIRST_DYNAMIC + i. Panics in every build on an
     // index cap_slot_vacant refuses, so a caller handed the index tests it first. `obj_handle` must
     // name a live object now: no lookup asks its pool again.
     //
     // `badge` is NOT defaulted, and that is the whole of it: a released entry keeps the badge
     // its last occupant left, so every install site has to say what this one carries.
     // KCAP_BADGE_NONE for every kind but a badged CAP_ENDPOINT or CAP_NOTIFY.
-    CapEntry* cap_install_at(Thread* c, int index, int obj_handle, CapType type, uint8_t rights,
+    CapEntry* cap_install_at(CapTable* t, int index, int obj_handle, CapType type, uint8_t rights,
                              uint32_t badge);
 
-    // Empty the live entry `e` at `index` of c's table, stale its handle and settle the IRQ count
+    // Empty the live entry `e` at `index` of `t`, stale its handle and settle the IRQ count
     // it held. EVERY path that empties a live entry goes through here. The free-list links
     // overwrite `obj`, so a caller reads what it needs of the entry first.
-    void cap_slot_vacate(Thread* c, uint32_t index, CapEntry* e);
+    void cap_slot_vacate(CapTable* t, uint32_t index, CapEntry* e);
 
     // Type-agnostic close: bump the slot's cap-gen (stale the handle), empty the entry,
     // then drop one reference to the named object (freeing it at refs -> 0). Returns 0,
     // -KOS_EBADF if the handle does not resolve, or -KOS_EPERM for a reserved index, the
-    // kernel's seat. Succeeds while other holders remain open.
+    // kernel's seat. Succeeds while other holders remain open. May switch, as its last act.
     int handle_close(Thread* c, uint32_t cap_handle, Held held);
 
     // Slots released per IrqLock hold in cap_teardown: the cap on the interrupt-masked window.
@@ -522,19 +533,18 @@ namespace kickos
                   "teardown chunk must not span the narrowest table, or no board ever exercises "
                   "the preemption point");
 
-    // Close all capabilities before reclaiming the TCB, and answer -KOS_EPIPE to every caller still
-    // waiting for a reply from `c`. If zero refs would strand a waiter, retain one reference.
-    // Caller must not hold IrqLock: teardown releases it between chunks.
-    // c->dying must be set to prevent new installs and reclaim during the sweep.
-    // Release every CAP_IRQ before the first gap so peers can reclaim those
-    // lines. cap_irq_live skips this scan when empty; every IRQ-cap writer
-    // must maintain the count. `payer`, c's task record, pays for what a release here leaves
-    // retiring, where c->task may already be null; nullptr names c->task.
-    void cap_teardown(Thread* c, Task const* payer = nullptr);
+    // What dying `c` serves and owes, before its TCB is reclaimed: no endpoint names it as server
+    // any more, and every caller still waiting for its reply is answered -KOS_EPIPE. `emptied` is
+    // the task its exit left without a thread, null where siblings remain: its capabilities are
+    // closed first and its table goes back.
+    // Caller must not hold IrqLock: teardown releases it between chunks. c->dying must be set,
+    // which refuses `c` a new call.
+    // Releases every CAP_IRQ before the first gap so peers can reclaim those lines.
+    void cap_teardown(Thread* c, Task* emptied);
 
 #if KICKOS_KERNEL_CORES > 1
-    // The task record a release that leaves an object retiring charges: the swept thread's in
-    // cap_teardown, else the calling thread's task. Caller holds IrqLock.
+    // The task record a release that leaves an object retiring charges: the swept task in
+    // cap_teardown, else the calling thread's. Caller holds IrqLock.
     Task const* cap_drop_payer();
 #endif
 
@@ -634,20 +644,17 @@ namespace kickos
         return idx;
     }
 
-    // Per-task pool usage is derived from the capability tables of the task's own members
-    // (task_members), counting each object slot once regardless of alias count. Delegated
-    // objects count against the holding task.
-    // A dying member with surviving siblings must stay a member until teardown finishes, or
-    // its still-allocated objects disappear from the budget. It leaves early only when the task
-    // becomes empty and may be reused.
+    // Per-task pool usage is derived from the task's capability table and its members' bindings,
+    // counting each object slot once regardless of alias count. Delegated objects count against
+    // the holding task.
     // Each derivation marks the slots it counts, so all three take IrqLock from their caller.
 
-    // ENDPOINTS, NOTIFICATIONS or IRQ_BINDINGS `t`'s members hold, counted up to its budget;
+    // ENDPOINTS, NOTIFICATIONS or IRQ_BINDINGS `t` holds, counted up to its budget;
     // FRAME_RUNS or PAGES of the runs its record pays for (<kickos/frame_pool.h>); 0 for any
     // other kind. task_usage's arm for these kinds.
     uint32_t task_object_usage(Task const* t, BudgetKind kind);
 
-    // Check a spawn's grants against the destination task's budgets. Count each object once,
+    // Check a create's grants against the new task's budgets. Count each object once,
     // including notifications retained by granted IRQs. `spawner` holds every grant's source.
     [[nodiscard]] bool task_object_admit_grants(Task const* t, Thread* spawner,
                                                 kos_cap_grant const* grants, int n);
@@ -658,22 +665,21 @@ namespace kickos
 
     // The single authority chokepoint: may thread `c` ask the kernel to do `need` (one or more
     // AUTH_* bits)? True if its authority word carries every requested bit. nullptr is
-    // false. The ONE cap.h entry point that does NOT require IrqLock: once `c` has first run,
-    // only cap_narrow writes its word, and only to clear bits, so a read racing it from
-    // another core, stale or torn, can show a bit `c` has since given up but none it never held.
+    // false. The ONE cap.h entry point that does NOT require IrqLock: once the task has a thread,
+    // only cap_narrow writes its word, and only to clear bits, so a read racing a sibling's
+    // can show a bit the task has since given up but none it never held.
     bool cap_check_authority(Thread* c, uint32_t need);
 
-    // Seat thread t's authority word, before t first runs: a later seat could set a bit under
-    // cap_check_authority's unlocked read. Non-delegable: it is TCB state, not a capability, so
-    // there is no entry a cap_grant could copy. auth == 0 clears it.
-    void cap_seat_authority(Thread* t, uint32_t auth);
+    // Seat task t's authority word, before its first thread runs: a later seat could set a bit
+    // under cap_check_authority's unlocked read. Non-delegable: it is task state, not a
+    // capability, so there is no entry a cap_grant could copy. auth == 0 clears it.
+    void cap_seat_authority(Task* t, uint32_t auth);
 
-    // Narrow in place, never widening (the rule a cap_grant mask and
-    // kos_thread_params::authority obey): thread c's authority word where `cap_handle` is
+    // Narrow in place, never widening: the authority word of c's task where `cap_handle` is
     // KOS_CAP_AUTHORITY, the rights of the cap it names otherwise. Dropping CAP_WAIT or
     // CAP_HANDOUT from an endpoint cap moves its holder counts as a close would. Returns 0,
-    // -KOS_EBADF (c holds no authority, or the handle names no cap), or -KOS_EPERM (a reserved
-    // index).
+    // -KOS_EBADF (the task holds no authority, or the handle names no cap), or -KOS_EPERM (a
+    // reserved index). May switch, as its last act.
     int cap_narrow(Thread* c, uint32_t cap_handle, uint32_t mask, Held held);
 }
 

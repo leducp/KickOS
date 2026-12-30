@@ -161,7 +161,7 @@ TEST_F(IrqBindOwn, a_bound_thread_s_death_clears_the_binding_and_leaves_the_pend
         b.server->dying = true;
         notify_unbind_self(b.server, lock);
     }
-    cap_teardown(b.server);
+    testfix::sweep(b.server);
 
     ASSERT_NE(kernel().notifies.resolve(b.obj), nullptr) << "the keeper's reference was lost";
     EXPECT_EQ(bound_thread(b.obj), nullptr);
@@ -177,7 +177,7 @@ TEST_F(IrqBindOwn, the_attached_line_holds_the_last_reference_and_releases_it_at
 
     {
         IrqLock lock;
-        ASSERT_EQ(notify_unbind(b.server, b.note), 0);
+        ASSERT_EQ(notify_unbind(b.server), 0);
         ASSERT_EQ(handle_close(b.server, b.note, lock), 0);
     }
     ASSERT_NE(kernel().notifies.resolve(b.obj), nullptr)
@@ -203,10 +203,10 @@ TEST_F(IrqBindOwn, teardown_releases_the_object_through_the_last_holder_it_close
         b.server->dying = true;
         notify_unbind_self(b.server, lock);
     }
-    cap_teardown(b.server);
+    testfix::sweep(b.server);
 
     EXPECT_EQ(kernel().notifies.resolve(b.obj), nullptr);
-    EXPECT_EQ(b.server->cap_irq_live, 0);
+    EXPECT_EQ(b.server->task->caps.irq_live, 0);
     EXPECT_EQ(b.server->notify_bound, KOS_NOTIFY_UNBOUND);
 }
 

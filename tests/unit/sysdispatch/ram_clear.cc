@@ -52,7 +52,7 @@ namespace kickos
                     ASSERT_TRUE(ram_ranges_carve());
                     Thread* const c = seat_pool(1, 10);
                     join_task(c, task(KICKOS_SEAM_TASKS - 1));
-                    cap_seat_authority(c, AUTH_MEMORY);
+                    testfix::seat_authority(c, AUTH_MEMORY);
                     kernel().current(kickos_kernel_core()) = c;
                 }
 
@@ -82,7 +82,7 @@ namespace kickos
             TEST_F(SysRamClear, a_caller_without_memory_authority_gets_no_block)
             {
                 Thread* const c = kernel().current(kickos_kernel_core());
-                cap_seat_authority(c, 0);
+                testfix::seat_authority(c, 0);
                 EXPECT_EQ(syscall_dispatch(KOS_SYS_RAM_ALLOC, REGION_MIN, 0, 0, 0, 0), 0u);
                 IrqLock lock;
                 EXPECT_EQ(task_usage(c->task, BudgetKind::RAM_BLOCKS), 0u);

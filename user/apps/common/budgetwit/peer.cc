@@ -97,72 +97,8 @@ namespace
         return 0;
     }
 
-    // The sweeper's children, each above the last: one fills its table with badged copies of
-    // the shared endpoint at index 2 and returns. Its sweep closes the only receive capability
-    // of the endpoint at index 1 in its first chunk, which wakes the entry parked sending there,
-    // so the child stays mid-sweep for as long as the entry or a later child runs above it. The
-    // child never receives, so the entry's send lends it no priority. The entry parks nowhere
-    // else until it reports, or a paused child would finish its sweep.
-    void sweep_child(void* arg)
-    {
-        uint32_t const badge = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
-        kos_cap_t copy = KOS_CAP_NONE;
-        while (kos_endpoint_badge(KOS_SPAWN_DELEGATED_CAP0 + 1, badge, &copy) == 0)
-        {
-        }
-    }
-
-    // Children paused in their sweeps one after another until the THREADS budget refuses one.
-    int role_sweep()
-    {
-        Report r{};
-        kos_cap_t shared = KOS_CAP_NONE;
-        r.rc2 = kos_endpoint_create(&shared);
-        while (r.rc2 == 0 and r.count < SWEEP_CAP)
-        {
-            kos_cap_t wake = KOS_CAP_NONE;
-            r.rc2 = kos_endpoint_create(&wake);
-            if (r.rc2 != 0)
-            {
-                break;
-            }
-            kos_cap_grant const grant[2] = {{wake, KOS_CAP_WAIT},
-                                            {shared, KOS_CAP_SIGNAL | KOS_CAP_HANDOUT}};
-            kos_thread_params p{};
-            p.entry = sweep_child;
-            p.arg = reinterpret_cast<void*>(static_cast<uintptr_t>(r.count + 1));
-            p.name = "sweep";
-            p.prio = static_cast<uint8_t>(SWEEP_CHILD_PRIO + r.count);
-            p.caps = grant;
-            p.cap_count = 2;
-            kos_thread_t t = KOS_THREAD_NONE;
-            int const rc = kos_thread_create(&p, &t);
-            if (rc != 0)
-            {
-                r.rc = rc;
-                (void)kos_handle_close(wake);
-                break;
-            }
-            // The child's capability is then the endpoint's only receiver.
-            uint32_t word = 0;
-            if (kos_cap_narrow(wake, KOS_CAP_SIGNAL) == 0)
-            {
-                r.extra = kos_send(wake, &word, sizeof(word), kos::after(CALL_BOUND));
-            }
-            (void)kos_handle_close(wake);
-            // Woken by the child's sweep, which stays paused below this entry.
-            if (r.extra == -KOS_ECONNREFUSED)
-            {
-                r.paused++;
-            }
-            r.count++;
-        }
-        report(REPORT, r);
-        return 0;
-    }
-
-    // The free slots of the calling thread's table: a notification and its copies until the table
-    // refuses, all closed again; a negative code where something else refused.
+    // The free slots of the task's table: a notification and its copies until the table refuses,
+    // all closed again; a negative code where something else refused.
     int32_t table_room()
     {
         kos_cap_t n = KOS_CAP_NONE;
@@ -170,10 +106,10 @@ namespace
         {
             return -1;
         }
-        kos_cap_t copies[WIDTHS_WIDE];
+        kos_cap_t copies[TABLE_SLOTS];
         int32_t c = 0;
         int rc = 0;
-        while (rc == 0 and c < static_cast<int32_t>(WIDTHS_WIDE))
+        while (rc == 0 and c < static_cast<int32_t>(TABLE_SLOTS))
         {
             rc = kos_notify_badge(n, static_cast<uint32_t>(c) % 32u, &copies[c]);
             if (rc == 0)
@@ -193,121 +129,48 @@ namespace
         return c + 1;
     }
 
-    // A widths worker: its table's room before it parks and once released.
-    struct Worker
-    {
-        kos_sem_t release = KOS_SEM_INIT(0);
-        int32_t seated = 0;
-        int32_t kept = 0;
-        kos_thread_t thread = KOS_THREAD_NONE;
-    };
-    // In the task's statics: a thread's stack is its own, and its workers write their counts.
-    Worker g_workers[WIDTHS_SMALL];
-    Worker g_extra;
-    Worker g_wide;
-    kos_sem_t g_seated = KOS_SEM_INIT(0);
+    // What the worker leaves open: the notification first.
+    kos_cap_t g_left[TABLE_LEFT];
 
-    void width_worker(void* arg)
+    void table_worker(void* arg)
     {
-        Worker* const w = static_cast<Worker*>(arg);
-        w->seated = table_room();
-        (void)kos_sem_post(&g_seated);
-        (void)kos_sem_wait(&w->release, KOS_NEVER);
-        w->kept = table_room();
+        TableReport* const r = static_cast<TableReport*>(arg);
+        r->worker = table_room();
+        (void)kos_notify_create(&g_left[0]);
+        for (int i = 1; i < TABLE_LEFT; i++)
+        {
+            (void)kos_notify_badge(g_left[0], static_cast<uint32_t>(i), &g_left[i]);
+        }
     }
 
-    // A worker of `width` slots, its own seated before the call returns; the spawn's code.
-    int width_spawn(Worker* w, uint16_t width)
+    // In the task's statics: a thread's stack is its own on a region board.
+    TableReport g_table;
+
+    // One table for the entry and a worker, and what the worker opened outlives it.
+    int role_table()
     {
+        TableReport& r = g_table;
+        r.entry = table_room();
         kos_thread_params p{};
-        p.entry = width_worker;
-        p.arg = w;
-        p.name = "width";
+        p.entry = table_worker;
+        p.arg = &r;
+        p.name = "table";
         p.prio = PEER_PRIO - 1;
-        p.cap_width = width;
-        int const rc = kos_thread_create(&p, &w->thread);
-        if (rc == 0)
+        kos_thread_t t = KOS_THREAD_NONE;
+        if (kos_thread_create(&p, &t) == 0)
         {
-            (void)kos_sem_wait(&g_seated, kos::after(CALL_BOUND));
+            (void)kos_thread_join(t, nullptr, kos::after(CALL_BOUND));
         }
-        return rc;
-    }
-
-    // Releases `w`, which counts its table again, and waits for its end: its sweep done.
-    void width_end(Worker* w)
-    {
-        (void)kos_sem_post(&w->release);
-        (void)kos_thread_join(w->thread, nullptr, kos::after(CALL_BOUND));
-    }
-
-    // Workers at widths that grow past the declared one and the budget's refusals beside them,
-    // then a replacement wider than any of them once two have ended, then the declared width at
-    // every slot the budget backs.
-    int role_widths()
-    {
-        WidthsReport r{};
-        for (int i = 0; i < 3; i++)
+        r.left = table_room();
+        for (kos_cap_t const h : g_left)
         {
-            g_workers[i] = Worker{};
-            r.seated[i] = width_spawn(&g_workers[i], WIDTHS_ASK[i]);
-            if (r.seated[i] == 0)
+            if (kos_notify(h) == 0)
             {
-                r.seated[i] = g_workers[i].seated;
+                r.worked++;
             }
+            (void)kos_handle_close(h);
         }
-        g_extra = Worker{};
-        r.over = width_spawn(&g_extra, WIDTHS_WIDTH);
-        kos_cap_t own = KOS_CAP_NONE;
-        (void)kos_notify_create(&own);
-        kos_cap_grant const two[2] = {{own, KOS_CAP_SIGNAL}, {own, KOS_CAP_SIGNAL}};
-        kos_thread_params p{};
-        p.entry = width_worker;
-        p.arg = &g_extra;
-        p.name = "floor";
-        p.prio = PEER_PRIO - 1;
-        p.caps = two;
-        p.cap_count = 2;
-        p.cap_width = KOS_CAP_FIRST_DYNAMIC + 1;
-        kos_thread_t floor = KOS_THREAD_NONE;
-        r.floor = kos_thread_create(&p, &floor);
-        (void)kos_handle_close(own);
-        width_end(&g_workers[0]);
-        width_end(&g_workers[2]);
-        for (int i = 0; i < 3; i++)
-        {
-            if (i != 1)
-            {
-                r.kept[i] = g_workers[i].kept;
-            }
-        }
-        g_wide = Worker{};
-        r.wide = width_spawn(&g_wide, WIDTHS_WIDE);
-        r.wide_seated = g_wide.seated;
-        width_end(&g_workers[1]);
-        r.kept[1] = g_workers[1].kept;
-        if (r.wide == 0)
-        {
-            width_end(&g_wide);
-        }
-        while (r.small < WIDTHS_SMALL)
-        {
-            g_workers[r.small] = Worker{};
-            int const rc = width_spawn(&g_workers[r.small], 0);
-            if (rc != 0)
-            {
-                r.small_rc = rc;
-                break;
-            }
-            r.small++;
-        }
-        if (r.small == WIDTHS_SMALL)
-        {
-            r.small_rc = width_spawn(&g_extra, 0);
-        }
-        for (int i = 0; i < r.small; i++)
-        {
-            width_end(&g_workers[i]);
-        }
+        r.closed = table_room();
         report(REPORT, r);
         return 0;
     }
@@ -475,7 +338,6 @@ namespace
             p.entry = racer;
             p.arg = reinterpret_cast<void*>(static_cast<uintptr_t>(i));
             p.name = "racer";
-            p.authority = KOS_AUTH_MEMORY;
             p.prio = static_cast<uint8_t>(PEER_PRIO + i);
             kos_thread_t t = KOS_THREAD_NONE;
             (void)kos_thread_create(&p, &t);
@@ -522,17 +384,13 @@ int main(int argc, char** argv)
     {
         return role_all(1);
     }
-    if (is(role, "sweep"))
-    {
-        return role_sweep();
-    }
     if (is(role, "ram"))
     {
         return role_ram();
     }
-    if (is(role, "widths"))
+    if (is(role, "table"))
     {
-        return role_widths();
+        return role_table();
     }
     if (is(role, "relaunch"))
     {

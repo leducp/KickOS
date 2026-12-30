@@ -123,7 +123,7 @@ namespace kickos
                 {
                     SysFixture::SetUp();
                     declare(CONSOLE.decl, 1);
-                    cap_seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_CONSOLE);
+                    testfix::seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_CONSOLE);
                     IrqLock lock;
                     int const obj =
                         kernel().endpoints.handle_for(kernel().endpoints.index_of(endpoint()));
@@ -194,7 +194,7 @@ namespace kickos
         {
             stage(1);
             ASSERT_EQ(err(publish_as_current(ep_)), 0);
-            cap_seat_authority(main_, AUTH_MEMORY | AUTH_TASKS);
+            testfix::seat_authority(main_, AUTH_MEMORY | AUTH_TASKS);
             EXPECT_EQ(err(publish_as_current(KOS_CAP_NONE)), 0);
             expect_the_kernel_s();
             EXPECT_EQ(err(publish_as_current(ep_)), -KOS_EPERM);
@@ -253,7 +253,7 @@ namespace kickos
         {
             stage(1);
             ASSERT_EQ(err(publish_as_current(ep_)), 0);
-            cap_seat_authority(other_, AUTH_CONSOLE);
+            // It holds KOS_AUTH_CONSOLE, as its whole task does.
             EXPECT_EQ(err(call_as(other_, KOS_SYS_CONSOLE_PUBLISH, KOS_CAP_NONE)), -KOS_EPERM);
             sched::yield();
             running() = other_;

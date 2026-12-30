@@ -37,8 +37,8 @@ enum kos_cap_index
 // index field. Written to a minting call's out-parameter on EVERY failure.
 #define KOS_CAP_NONE 0xFFFFFFFFu
 
-// The thread's authority word is NOT a capability-table entry; it lives in the TCB
-// beside `privileged`. This pseudo-handle is the name kos_cap_narrow takes for it.
+// The task's authority word is NOT a capability-table entry. This pseudo-handle is the name
+// kos_cap_narrow takes for it.
 //
 // Its low KCAP_INDEX_BITS are all ones, and the codec's capacity rule (cap.h) reserves that
 // index and never seats a slot on it, so no table can mint this word at any width.

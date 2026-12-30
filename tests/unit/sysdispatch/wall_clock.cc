@@ -47,7 +47,7 @@ namespace kickos
 
                 int32_t set(uint32_t authority, uint64_t unix_ns)
                 {
-                    cap_seat_authority(caller_, authority);
+                    testfix::seat_authority(caller_, authority);
                     return static_cast<int32_t>(syscall_dispatch(KOS_SYS_REALTIME_SET,
                                                                  kos_u64_lo(unix_ns),
                                                                  kos_u64_hi(unix_ns), 0, 0, 0));

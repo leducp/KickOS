@@ -58,7 +58,10 @@ namespace kickos
         // On a reservation: a mapping of its frames of another type than cacheable has been
         // installed, in any space, since they were last synced, so a cacheable one owes them a
         // sync. Survives that mapping's teardown, which syncs nothing.
-        VR_SYNC_OWED = 1u << 6
+        VR_SYNC_OWED = 1u << 6,
+        // On a pending VR_FRAMECAP range: its pages are being taken back, so no map of the run
+        // resumes it.
+        VR_UNWIND = 1u << 7
     };
 
     // What the kernel placed rather than the caller: the process image, every thread stack
@@ -77,10 +80,6 @@ namespace kickos
     // record's default is all-zero and the domain array stays in .bss: a nonzero sentinel
     // would move it into .data, which is flash on every board that has any.
     constexpr uint32_t VR_RUN_NONE = 0u;
-
-    // The memory type a pending VR_FRAMECAP range carries while its holder takes it back: no
-    // map's, so a map of the same run refuses it -KOS_EBUSY rather than resuming it.
-    constexpr uint8_t VR_UNWIND_MEMTYPE = 0xFEu;
 
     struct VirtualRange
     {
@@ -102,7 +101,7 @@ namespace kickos
         uint8_t flags = 0; // VR_*
         VirtualState state = VirtualState::Free;
         // A VR_WINDOW range's holder, as a thread slot index plus one (a pending VR_FRAMECAP
-        // range's too: the thread whose map it is), and the domain whose
+        // range's too: the thread that maps it, or unmaps it), and the domain whose
         // reservation a memory window maps, as a domain slot index plus one, which the
         // mapping holds a reference on. Zero for none, as `run` is. A reservation keeps in
         // `lends` the handoffs and memory windows of other spaces mapping its frames.
@@ -229,6 +228,8 @@ namespace kickos
         // The entry starting at `base` maps its first `mapped` pages and no more, keeping its
         // extent: a granted one becomes pending with its type.
         bool recede(uintptr_t base, uint32_t mapped);
+        // As recede, `holder`, a thread slot index plus one, taking the rest back (VR_UNWIND).
+        bool unwind(uintptr_t base, uint32_t mapped, uint16_t holder);
         // Cut the entry starting at `base` to its first `pages` pages, at least one.
         bool shrink(uintptr_t base, uint32_t pages);
 

@@ -73,7 +73,7 @@ namespace kickos::apps
             return rc;
         }
         int const started = create_when_startable(program, params, until, note, 0u, out);
-        (void)kos_notify_unbind(note);
+        (void)kos_notify_unbind();
         (void)kos_handle_close(note);
         return started;
     }
@@ -153,7 +153,7 @@ namespace kickos::apps
             return rc;
         }
         int const dead = slay_until_dead(task, until, note, 0u);
-        (void)kos_notify_unbind(note);
+        (void)kos_notify_unbind();
         (void)kos_handle_close(note);
         return dead;
     }

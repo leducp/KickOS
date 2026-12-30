@@ -79,18 +79,18 @@ the small `CapType` enum:
 // NOTHING moved, which the caller reports as -KOS_EOVERFLOW.
 [[nodiscard]] bool obj_ref_inc(CapType type, int obj, uint8_t rights);
 
-// Reference down. Called from handle_close and from cap_teardown.
-void obj_ref_drop(CapEntry const& e, bool teardown);
+// Reference down. Called for a close and for the sweep of a task that ends.
+void obj_ref_drop(CapEntry const& e);
 
-// The type-specific close/exit protocol, run BEFORE the ref drop at both call
-// sites. It never refuses: the handle goes once the protocol has run.
-void obj_close_protocol(Thread* closer, CapEntry const& e, bool teardown);
+// The type-specific release protocol, run BEFORE the ref drop. It never refuses.
+// `owed` notes the switch it makes due.
+void obj_release_protocol(Task const* closer, CapEntry& e, ReleaseOwed* owed);
 ```
 
 Each is a switch whose arms are the object types, with a debug-trapping `default`:
 
 ```
-void obj_ref_drop(CapEntry const& e, bool teardown)
+void obj_ref_drop(CapEntry const& e)
 {
     Kernel& k = kernel();
     switch (static_cast<CapType>(e.type))
@@ -98,8 +98,7 @@ void obj_ref_drop(CapEntry const& e, bool teardown)
     case CapType::CAP_ENDPOINT:
     {
         int const idx = obj_ref_last(k.endpoints, k.endpoint_refs, e.obj);   // -1 unless the last ref
-        if (idx < 0 or leaks(not k.endpoints.at(idx)->send_waiters.empty(),
-                             &k.endpoint_refs[idx], teardown))
+        if (idx < 0)
         {
             return;
         }
@@ -125,77 +124,65 @@ forever.
 
 ## The close protocol runs before the ref drop
 
-`obj_close_protocol` is the extension point most easily overlooked, and its *ordering*
-is a contract. At both call sites the protocol runs first, and only then does the
-reference drop:
+`obj_release_protocol` is the extension point most easily overlooked, and its *ordering*
+is a contract. A close by any thread of the task, and the sweep of the table when the task
+ends, release an entry the same way:
 
 ```
-handle_close(c, cap):
-    e = lookup(c, cap)
-    obj_close_protocol(c, *e, /*teardown=*/false)
-    detach the cap entry          // bump cap-gen, empty the slot
-    obj_ref_drop(detached, false)
-
-cap_teardown(c):                  // called from exit_current, closes every held cap
-    for each entry e:
-        obj_close_protocol(c, e, /*teardown=*/true)
-        detach
-        obj_ref_drop(detached, true)
+entry_release(task, index, entry):
+    detached = copy of *entry
+    empty the slot                // bump cap-gen: the handle is stale from here on
+    obj_release_protocol(task, detached, &owed)
+    obj_ref_drop(detached)
+    settle(owed)                  // the switch, if one is due, comes last
 ```
 
-The `teardown` flag distinguishes a *voluntary* close (a running thread closing one of
-its handles) from *exit teardown* (a dying thread's handles being reclaimed). Two
-behaviors depend on it:
+- **The slot goes first.** The table is shared by the threads of the task, and the last step
+  may let one of them run. It must find the slot free and the handle dead.
+- **The protocol comes before the reference drop**, because it needs the object.
+- **The switch comes last.** The protocol may wake a thread, or take back the priority a
+  server was lent through what the task closes. It only notes that a switch is due. A caller
+  that is ended at that point then leaves nothing half done.
 
-- A live closer may have been lent priority through what it closes, for instance as the
-  server of an endpoint. So after the protocol it recomputes its own priority, and gives up
-  the processor if a higher thread is now ready. A dying closer skips that: it will never
-  run again.
-- The refcount drop below may meet a thread still parked on the object only at teardown,
-  and there it leaks the object rather than strand that thread.
-
-The protocol never refuses a close: once it has run, the handle goes, on a voluntary close
-and at teardown alike. Same hook, both cases, one place.
+The protocol never refuses a close: once it has run, the handle is gone.
 
 A frame run's arm is simply `return`, with no protocol. That empty arm is the proof the
 hook costs nothing where it is not needed: a type that has no close-time work pays one
 `return`.
 
-## The refcount discipline: leak, never strand
+## The refcount discipline: wake, never strand
 
 The reference count is a **global** property of the object slot ([Chapter 8.1](handles-and-the-resolve-chokepoint.md):
 possession is per-task, liveness is global). Its discipline:
 
 - **create** sets refs to 1 and installs a full-rights capability into the creator's
   table
-- **delegate** increments (a child gains a named reference)
+- **delegate** increments (a new task gains a named reference)
 - **close / teardown** decrements
 - the object is freed when refs reaches **0** -- the last holder's close
 
 The one dangerous case is freeing an object while a thread is still *parked* on it (on
 its wait queue). Freeing the slot out from under a blocked thread would leave that
-thread linked to reclaimed memory -- a strand. The rule is **leak, don't strand**:
+thread linked to reclaimed memory -- a strand.
+
+It is tempting to argue that this cannot happen, because a parked thread holds a capability
+to what it waits on. That is not true: another thread of its task can close that capability
+while it waits. So the rule is **wake, then free**: the close protocol of a type whose
+objects have waiters ends the waits that nothing can serve any more, each with an error, and
+the reference drop then finds the queues empty.
 
 ```
-X_ref_drop(obj, teardown):
-    decrement X_refs[obj]      (floored at 0)
+X_ref_drop(obj):
+    decrement X_refs[obj]
     if X_refs[obj] == 0:
-        if any thread is still parked on this object:
-            KICKOS_ASSERT(teardown)   // must be unreachable on the close path
-            X_refs[obj] = 1           // floor the count: LEAK rather than strand
-            return
+        KICKOS_ASSERT(no thread is parked on this object)   // the protocol woke them
         free the pool slot
 ```
 
-The assertion encodes a real theorem, not a hope. On the **voluntary-close** path the
-strand branch is *unreachable*: a parked thread is `BLOCKED` and cannot be running a
-syscall, so it cannot be the one calling close -- and its own capability to the object
-keeps the refcount at least 1. So refs can only reach 0 when no thread is parked. The
-branch exists only for the **teardown** path (where the argument can, in principle, be
-circumvented by unusual object topologies), and there it chooses a bounded leak of one
-pool slot over a memory-corrupting strand. This unreachability argument transfers to
-*any* object type whose blocked holders cannot run a close -- which is every blocking
-object KickOS has.
+For an endpoint, the last capability that can receive wakes the parked receivers with
+`-KOS_EBADF`, and the last one that can receive or hand that right out wakes the parked
+senders with `-KOS_ECONNREFUSED`. A waiter that has no need of the capability is no part of
+this: a thread waiting on its notification holds a reference of its own, through the bind.
 
 ## The recipe, in full
 
@@ -223,8 +210,8 @@ Two guardrails are worth writing down because they bite silently otherwise:
 
 - **The refcount is `uint8_t`, and the bound is enforced at RUNTIME, not by an assert.**
   The most references an object can accrue is one per possible holder, so the naive bound
-  is the thread pool size times a table width. Do **not** weld that product into a
-  `static_assert`: it is a worst case nothing approaches, it omits the boot TCBs and the
+  is the task pool size times a table width. Do **not** weld that product into a
+  `static_assert`: it is a worst case nothing approaches, it omits the
   kernel's own console reference, and stating it correctly ties two provisioning knobs
   together tighter than the runtime needs. Instead the ONE increment site refuses:
   `obj_ref_inc` returns false at `UINT8_MAX` and the caller reports `-KOS_EOVERFLOW`,

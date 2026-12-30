@@ -1042,7 +1042,7 @@ namespace kickos
                     << "but the client threw its only route away, and nothing gives it back";
             }
 
-            // Keep the exiting thread's capabilities charged to its task until teardown ends.
+            // A task keeps its budget's charges until the teardown of its last thread ends.
             // cap_teardown releases IrqLock between chunks, allowing siblings to allocate.
             namespace dyingwindow
             {
@@ -1065,7 +1065,7 @@ namespace kickos
                         }
                         g_admitted++;
                     }
-                    // An exiting thread's capabilities must not count against another task.
+                    // A task's capabilities must not count against another task.
                     if (g_stranger != nullptr)
                     {
                         uint32_t cap = KCAP_INVALID;

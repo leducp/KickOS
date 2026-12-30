@@ -301,7 +301,7 @@ so two entries may name one pin.
 | `heap` | integer | unless `board` is absent | the image's libc heap, in bytes, which the link carries and no kernel figure sets; `heap: 0` carves none |
 | `init` | mapping | no | the init's own: `priority`, which the init lowers itself to at boot, one above the kernel build's lowest when absent |
 | `budgets` | mapping | no | a figure per budget kind of the kernel build (`KICKOS_BUDGET_*`), the budget of each task that states none of that kind in place of the build's default, raised to what the task holds; `cap_slots` is refused here, a task's capability slots being `caps`. `ram_bytes` on a board that does not translate is RAM set aside for the task, used or not, and 0 where nothing states it: a task that calls `kos_ram_alloc` states the bytes it reserves |
-| `caps` | mapping | no | the capability tables of each task that states none: `width`, the slots each thread's table takes where its spawn asks none, and `slots`, the task's `cap_slots` budget, the sum of the widths of its live threads |
+| `caps` | integer | no | the slots of the capability table of each task that states none of its own, in whole chunks. All threads of a task share its table. Without it: a slot for each object the task's budgets allow and for each capability it is passed |
 | `reserve` | mapping | no | a figure per budget kind, added to the pool that kind sizes beside every task's budget and the init's |
 | `shared` | list | no | shared regions: `name` (a `/shm` path), a nonzero `size` and `cache`, and `partition: true` for a partition region, which lives in the partition's user share and every node naming it maps |
 | `tasks` | list | yes | in declaration order; ready tasks start in that order |
@@ -357,8 +357,8 @@ or `rw`;
 `watches`, task names and paths (*What a task watches*, below); `pins`, chip-file pins it holds beside those of the board devices over its
 raw devices, one task to a pin, the diagnostic LED's among them; `authority`, the kernel authorities it holds; `accepts`, the grant-level
 limitations it runs with; `budgets`, its own figure per budget kind, refused below what the
-composition shows it holding; `caps`, its own `width` and `slots`, the slots refused below its
-threads at that width; `restart: { max: N }`; and `start`, `init` (the default: the init starts
+composition shows it holding; `caps`, the slots of its capability table, refused below what it is
+passed; `restart: { max: N }`; and `start`, `init` (the default: the init starts
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
 only what that creator passes, its argv included, so it takes no `args`, `uses`, `maps`, `devices`,
 `lines`, `watches` or `restart` and is never `ends`. It may `serves`: the create takes the
@@ -384,8 +384,8 @@ carries it.
 `bus_master`, which a spawn's window over a bus master takes beside `memory`, and `bootloader`,
 which a shutdown into the chip's bootloader takes beside `system`, and `realtime`, which
 `kos_realtime_set` takes. It
-is empty unless declared, since authority is never a default; the init passes it as the spawn's
-authority word, which can only narrow what the init itself holds, so admission refuses a task
+is empty unless declared, since authority is never a default; the create seats it as the
+task's authority word, which can only narrow what the init itself holds, so admission refuses a task
 declaring more than the init has. The boot init holds every authority, so against it a name has
 only to be one the tool knows; a nested init holds what its creator gave it, and what it may grant
 is checked against that. A nested init is the task that declares `tasks`, and the
@@ -638,14 +638,14 @@ header    magic u32, version u16, flags u16 (ends: never / on a task),
 
 task      name u32, program u32 (its program, a string the init finds it by),
           entry (a pointer to its program's `main(argc, argv)`), stack u32,
-          core_mask u32, authority u32 (the word the spawn seats),
+          core_mask u32, authority u32 (the word the create seats),
           args u32 (its args, in bytes from the header, or 0 for its name alone),
           flags u16 (console: the task that takes the console; on_request),
           first_grant u16, grant_count u16, cap_grant_count u16,
           first_use u16, use_count u16      -> ref[]: the tasks whose endpoints it uses
           first_watch u16, watch_count u16  -> ref[]: the tasks it watches, a path's being its server
           first_pin u16, pin_count u16      -> pin[]: the pins the init gives it
-          priority u8, ceiling u8 (the grant's priority ceiling), cap_width u8, restart_max u8
+          priority u8, ceiling u8 (the grant's priority ceiling), cap_slots u8, restart_max u8
 
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port; watcher: a signal on the `/init/events` of task `target`, which watches the endpoint

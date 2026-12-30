@@ -55,11 +55,11 @@ namespace kickos
             TEST_F(SysWitness, a_caller_short_of_the_whole_authority_word_is_refused_untouched)
             {
                 uint8_t volatile word = SEEN;
-                cap_seat_authority(caller_, CAP_AUTH_ALL & ~AUTH_BOOTLOADER);
+                testfix::seat_authority(caller_, CAP_AUTH_ALL & ~AUTH_BOOTLOADER);
                 EXPECT_EQ(write_word(&word), -KOS_EPERM);
                 EXPECT_EQ(word, SEEN) << "a refusal touches nothing";
 
-                cap_seat_authority(caller_, AUTH_MEMORY | AUTH_SYSTEM | AUTH_TASKS);
+                testfix::seat_authority(caller_, AUTH_MEMORY | AUTH_SYSTEM | AUTH_TASKS);
                 EXPECT_EQ(write_word(&word), -KOS_EPERM) << "the default composition's main";
                 EXPECT_EQ(word, SEEN);
             }
@@ -68,7 +68,7 @@ namespace kickos
             {
                 uint8_t volatile word = SEEN;
                 // AUTH_PINS is the init's alone, so a composed task's whole word is short of it.
-                cap_seat_authority(caller_, CAP_AUTH_ALL & ~AUTH_PINS);
+                testfix::seat_authority(caller_, CAP_AUTH_ALL & ~AUTH_PINS);
                 EXPECT_EQ(static_cast<int64_t>(syscall_dispatch(KOS_SYS_WITNESS_UACCESS, 99,
                                                                 reinterpret_cast<uintptr_t>(&word),
                                                                 0, 0, 0)),
@@ -80,7 +80,7 @@ namespace kickos
             TEST_F(SysWitness, a_kernel_built_without_the_witness_answers_an_unknown_number)
             {
                 uint8_t volatile word = SEEN;
-                cap_seat_authority(caller_, CAP_AUTH_ALL);
+                testfix::seat_authority(caller_, CAP_AUTH_ALL);
                 EXPECT_EQ(write_word(&word), -KOS_EINVAL);
                 EXPECT_EQ(word, SEEN);
             }

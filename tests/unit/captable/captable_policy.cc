@@ -152,7 +152,7 @@ namespace
         return index;
     }
 
-    // Zero a reserved run and thread its free list: cap_slab_attach, which take() does not do.
+    // Zero a reserved run and thread its free list: cap_table_attach, which take() does not do.
     uint16_t clear(CapRun const& run)
     {
         for (uint32_t i = 0; i < RUN_SLOTS; i++)

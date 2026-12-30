@@ -21,7 +21,6 @@ extern "C" int32_t arch_syscall_reg(uint32_t* io);
 
 namespace
 {
-    using kos::child_cap;
 
     constexpr uint32_t SEED = 0x5EED0000u;
     // NZCV, QC and the cumulative exception flags: what FPDSCR does not reseed on first use.
@@ -52,7 +51,7 @@ namespace
     {
         uint32_t buf[1] = {};
         struct kos_reply_recv_opts opts = {};
-        opts.ep = child_cap(0);
+        opts.ep = g_ep;
         opts.until = KOS_NEVER;
         int const n = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
         peek();
@@ -146,15 +145,14 @@ bool fp_fresh_starts_clean()
         kos::print("  FP FAIL: no endpoint for the fastpath reader\n");
         return false;
     }
-    kos_cap_grant const caps[] = {{ep, KOS_CAP_WAIT}};
+    g_ep = ep;
     kos::thread::Handle const srv =
-        kos::thread::create(server, nullptr, "fpsrv", PRIO_READER, {.caps = caps, .cap_count = 1});
+        kos::thread::create(server, nullptr, "fpsrv", PRIO_READER);
     if (not srv.valid())
     {
         kos::print("  FP FAIL: the fastpath reader could not be created\n");
         return false;
     }
-    g_ep = ep;
     g_io[0] = KOS_SYS_CALL_REG;
     g_io[1] = static_cast<uint32_t>(g_ep);
     g_io[2] = static_cast<uint32_t>(kos_call_lens_pack(4, 0));

@@ -30,8 +30,8 @@ but the thread count:
 - `KICKOS_KERNEL_STACKS=1`: the thread slot count blocks, so 5 x 896 = 4,480 bytes of kernel
   `.bss` below the arena. Raising the thread count shrinks the arena while growing the demand
   on it, which is why this board is at 4 and not 8.
-- an 8-slot root table and `KICKOS_MAX_SPAWN_GRANTS=7`, so root's table and every child's
-  are one 8-slot chunk: 896 bytes of `.bss`.
+- an 8-slot root table, and a 16-slot one for each task that states no `caps`: 128 and 256 bytes
+  of `.bss`.
 
 At 128 KiB of flash the self-test runs split into several images, as on `microbit`, whose six
 images measure 90-114 KiB of flash each (measured 2026-11-27, `docs/reference/porting.md`'s

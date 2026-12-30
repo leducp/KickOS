@@ -243,10 +243,13 @@ endif()
 # the arms it cannot hold, or refuses the build of an emulator's image and says how much it needs.
 set(_selftest_ram_bytes "")
 set(_selftest_life_ram 1024)
+# Two arena granules for authority_cap's peer: the block it owns, and the one it is refused.
+set(_selftest_auth_ram 512)
 if(KICKOS_ARCH STREQUAL "sim")
   # A region is a host page.
   set(_selftest_ram_bytes 0x80000)
   set(_selftest_life_ram 8192)
+  set(_selftest_auth_ram 8192)
 elseif(KICKOS_CHIP STREQUAL "nrf51")
   # Its arena holds little past the default stacks each image's THREADS budgets size: one figure for
   # each image, the bytes its own arms ask.
@@ -469,7 +472,7 @@ string(REGEX MATCHALL "[a-z0-9_]+ workers=[0-9]+" _selftest_workers_rows "${_sel
 # <source>, with the first <count> of peer0 to peer3 declared after its tasks, in <dir>, into <out>:
 # main's THREADS budget <main_threads>, peer<i>'s the i-th of the list <peer_threads>. On a board that
 # does not translate main's `ram_bytes` is _img_ram_bytes, which holds every block its arms
-# reserve, and peer0's _img_life_ram, which ram_comes_back fills. <served> is 1
+# reserve, and peer0's _img_life_ram, which ram_comes_back fills and authority_cap uses. <served> is 1
 # where the instance of stserve is declared beside them. The arms start the peers, never the init:
 # each runs the role its argv names. peer3 is on core 0 alone, a task narrower than the machine.
 # An absolute <source> is one this file rendered into its binary directory.
@@ -484,7 +487,7 @@ function(_selftest_part_composition source case count served main_threads peer_t
     _selftest_main_block("${CMAKE_CURRENT_SOURCE_DIR}/${case}" _case_main)
     set(_lines "")
     foreach(_key budgets caps)
-      if(NOT _case_main MATCHES "\n    ${_key}: {[^}\n]*}")
+      if(NOT _case_main MATCHES "\n    ${_key}: [^\n]*")
         message(FATAL_ERROR "selftest: ${case} states no one-line `${_key}` for main")
       endif()
       string(APPEND _lines "${CMAKE_MATCH_0}")
@@ -553,25 +556,27 @@ function(_selftest_main_block composition out)
   set(${out} "${_main}" PARENT_SCOPE)
 endfunction()
 
-# <composition>'s figures of main's ENDPOINTS, NOTIFICATIONS and IRQ_BINDINGS budgets and of its
-# capability table width, in that order, read off main's one-line `budgets` and `caps`.
+# <composition>'s figures of main's ENDPOINTS, NOTIFICATIONS and IRQ_BINDINGS budgets and the slots
+# of its capability table, in that order, read off main's one-line `budgets` and `caps`.
 function(_selftest_main_budgets composition out)
   _selftest_main_block("${composition}" _main)
   set(_figures "")
-  foreach(_row budgets:endpoints budgets:notifications budgets:irq_bindings caps:width)
-    string(REPLACE ":" ";" _row "${_row}")
-    list(GET _row 0 _key)
-    list(GET _row 1 _kind)
-    if(NOT _main MATCHES "\n    ${_key}: {([^}\n]*)}")
-      message(FATAL_ERROR "selftest: ${composition} states no one-line `${_key}` for main")
-    endif()
-    set(_stated "${CMAKE_MATCH_1}")
+  if(NOT _main MATCHES "\n    budgets: {([^}\n]*)}")
+    message(FATAL_ERROR "selftest: ${composition} states no one-line `budgets` for main")
+  endif()
+  set(_stated "${CMAKE_MATCH_1}")
+  foreach(_kind endpoints notifications irq_bindings)
     if(NOT _stated MATCHES "[{ ,]${_kind}: *([0-9]+)")
-      message(FATAL_ERROR "selftest: ${composition} states no ${_kind} in main's `${_key}`, "
+      message(FATAL_ERROR "selftest: ${composition} states no ${_kind} in main's `budgets`, "
         "which the selftest gate expects the arms' skips from")
     endif()
     list(APPEND _figures ${CMAKE_MATCH_1})
   endforeach()
+  if(NOT _main MATCHES "\n    caps: ([0-9]+)")
+    message(FATAL_ERROR "selftest: ${composition} states no `caps` for main, which the selftest "
+      "gate expects the arms' skips from")
+  endif()
+  list(APPEND _figures ${CMAKE_MATCH_1})
   set(${out} "${_figures}" PARENT_SCOPE)
 endfunction()
 
@@ -653,6 +658,8 @@ foreach(_img IN LISTS _selftest_images)
     endif()
     if("ram_comes_back" IN_LIST _selftest_arm_names_r${_region})
       set(_img_life_ram ${_selftest_life_ram})
+    elseif("authority_cap" IN_LIST _selftest_arm_names_r${_region} AND NOT _img_life_ram)
+      set(_img_life_ram ${_selftest_auth_ram})
     endif()
   endforeach()
   # The peers its arms hold at once, the workers main spawns and those each peer spawns beside its
@@ -758,7 +765,7 @@ foreach(_img IN LISTS _selftest_images)
   list(GET _img_budgets 0 _img_endpoints)
   list(GET _img_budgets 1 _img_notifications)
   list(GET _img_budgets 2 _img_irq_bindings)
-  list(GET _img_budgets 3 _img_cap_width)
+  list(GET _img_budgets 3 _img_caps)
   if(_img_endpoints LESS _selftest_endpoint_peak)
     message(FATAL_ERROR
       "selftest: main holds up to ${_selftest_main_endpoints} endpoint(s) and task_exit_member_exit "
@@ -767,7 +774,7 @@ foreach(_img IN LISTS _selftest_images)
   set_target_properties(${_img} PROPERTIES KICKOS_SELFTEST_ENDPOINTS ${_img_endpoints}
                         KICKOS_SELFTEST_NOTIFICATIONS ${_img_notifications}
                         KICKOS_SELFTEST_IRQ_BINDINGS ${_img_irq_bindings}
-                        KICKOS_SELFTEST_CAP_WIDTH ${_img_cap_width})
+                        KICKOS_SELFTEST_CAPS ${_img_caps})
   if(_selftest_fit)
     target_link_libraries(${_img_compile} PRIVATE KickOS::kickos ${_img_system})
     set_target_properties(${_img} PROPERTIES KICKOS_SELFTEST_CORE ${_img_compile})

@@ -7,6 +7,7 @@
 #ifndef KICKOS_TESTS_UNIT_KFIXTURE_KSEAM_TEST_H
 #define KICKOS_TESTS_UNIT_KFIXTURE_KSEAM_TEST_H
 
+#include <array>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -35,6 +36,28 @@ namespace kickos
                 cap_console_taken(held);
                 cap_console_serve(held);
             }
+        }
+
+        template <class Pool>
+        int live_slots(Pool const& pool)
+        {
+            int n = 0;
+            for (int i = 0; i < pool.count(); i++)
+            {
+                if (pool.live_index(pool.handle_for(i)) >= 0)
+                {
+                    n++;
+                }
+            }
+            return n;
+        }
+
+        // The live slots of the notification, endpoint and IRQ binding pools. Unlike a budget, they
+        // count an object that no capability names any more.
+        inline std::array<int, 3> live_objects()
+        {
+            Kernel& k = kernel();
+            return {live_slots(k.notifies), live_slots(k.endpoints), live_slots(k.irq_bindings)};
         }
 
         // A gate derives its own named subclass, because TEST_F takes the fixture CLASS name as

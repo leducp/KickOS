@@ -553,38 +553,28 @@ marks go from 128 (started) to 136: started and `ENDED` (8, `KOS_TASK_ENDED` in
 ("The rule"), [Reference: invariants, `fault-exit-status-reaches-the-creator`](../reference/invariants.md)
 
 ### Stop 7: exit, part two: release every capability
-**Where:** `kernel/syscall/cap.cc`, `cap_teardown`, `teardown_entry`, `obj_close_protocol`, `obj_ref_drop`;
+**Where:** `kernel/syscall/cap.cc`, `cap_teardown`, `entry_release`, `obj_release_protocol`, `obj_ref_drop`;
 `kernel/sched/sched.cc`, `exit_current`; `kernel/sync/sync.cc`, `mutex_owner_exit`
 
-With the lock released, `exit_current` calls `cap_teardown`. It closes every capability the
-thread holds, through the same per-type protocol and reference drop as `handle_close`
-([Spawn and capabilities, Stop 13](08-spawn-and-caps.md)), with one difference: `teardown = true`.
+With the lock released, `exit_current` calls `cap_teardown`. First, no endpoint names the dying
+thread as its server any more. Then, if this was the **last** thread of its task, it closes every
+capability the task holds. The end of any other thread closes none: its siblings still use them.
+`faulter` is the only thread of its task, so its end closes all. Each entry goes through
+`entry_release`, as in a close by hand ([Spawn and capabilities, Stop 13](08-spawn-and-caps.md)).
 
-```
-        void teardown_entry(Thread* c, uint32_t i, Held held)
-        {
-            CapEntry& e = *cap_slot(c->caps, i);
-            obj_close_protocol(c, e, /*teardown=*/true, held);
-            CapEntry const detached = e;
-            cap_slot_vacate(c, i, &e);
-            obj_ref_drop(detached, /*teardown=*/true, held);
-        }
-```
+What the release protocol does, type by type:
 
-What the close protocol does, type by type:
-
-- **An endpoint.** As on a close: if this was the last capability that could receive or hand
-  out a receiver, every sender parked on it is answered `-KOS_ECONNREFUSED` at once.
+- **An endpoint.** As on a close: if this was the last capability that could receive, every thread
+  parked receiving there gets `-KOS_EBADF`, and if none can receive or hand out a receiver either,
+  every sender parked on it is answered `-KOS_ECONNREFUSED` at once.
 - **An IRQ capability.** These are released first, all in one locked pass, so a supervisor
   woken by this death can claim the line again at once.
 
 The rest is swept `KCAP_TEARDOWN_CHUNK` (4) slots at a time, with the lock dropped between
 chunks: a big table must not keep interrupts masked for long. After the table come the callers the
 thread had taken a call from and not answered, as many to a chunk: each is woken with `-KOS_EPIPE`
-(`reply_orphan_one`, [Call and reply](05-call-and-reply.md)). And `obj_ref_drop` with
-`teardown = true` follows one more rule: if this was the last reference but a waiter is still
-parked on the object, the object is **leaked** (kept with one reference) rather than freed
-under the waiter.
+(`reply_orphan_one`, [Call and reply](05-call-and-reply.md)). That part is the thread's own, so it
+runs at the end of every thread.
 
 A mutex is not in this list, because it is no capability: it is a word in user memory. The
 kernel knows of a held mutex only while a thread waits for it, as a record on the holder's held
@@ -596,15 +586,15 @@ Nobody is left waiting on a dead owner. A mutex the dying thread held with nobod
 its id in the word, and the next thread to take it finds that id dead and is told the same way.
 [4. A mutex](04-mutex.md) walks the waiter side.
 
-**Try it:** `faulter` holds no capability at all, and no mutex record.
+**Try it:** `faulter`'s task holds no capability at all, and the thread no mutex record.
 
 ```
 (gdb) break kickos::cap_teardown
 (gdb) continue
-(gdb) p c->cap_width
-$1 = 16
-(gdb) p *c->caps[0]@2
-$2 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}, {obj = 1048579, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
+(gdb) p emptied->caps.width
+$1 = 24
+(gdb) p *emptied->caps.chunks[0]@2
+$2 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}, {obj = 1572867, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
 (gdb) p c->held_list
 $3 = (kickos::WordRecord *) 0x0 <g_isr_vector>
 (gdb) p $k->word_active
@@ -621,7 +611,7 @@ a fault, but the teardown is the same code, and there the held list has a record
 `-KOS_EOWNERDEAD` by the hand-over above. [4. A mutex, Stop 14](04-mutex.md) stops in it.
 
 **Why, and the contract:** [Book: Adding a kernel object type](../book/adding-a-kernel-object-type-the-additive-recipe.md)
-(the close protocol and the teardown flag), [Book: Priority inheritance](../book/priority-inheritance-lending-urgency.md)
+(the release protocol), [Book: Priority inheritance](../book/priority-inheritance-lending-urgency.md)
 (owner-died), [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
 ("Lifecycle")
 
@@ -632,7 +622,7 @@ a fault, but the teardown is the same code, and there the held list has a record
 
 The last block of `exit_current`, under the lock again:
 
-- The capability run goes back with its task's budget, and the thread is retired
+- The thread leaves its task's list and is retired
   (`ThreadPool::retire`). Its memory comes back later: the slot is reclaimed by the next
   `ThreadPool::alloc`, which only then pushes a kernel-owned stack back on the free list
   ([Spawn and capabilities, Stop 7](08-spawn-and-caps.md)), because only then is the thread
@@ -914,8 +904,8 @@ and the thread's own state whether the fault is the thread's; the frame decides 
 the record can name the PC. If the fault is the thread's, the handler records the facts and
 builds a frame on the thread's kernel block so that the exception return resumes the dying
 thread, privileged, in the one exit path. That path ends the task, hands every mutex it holds
-that a thread waits on to that waiter, closes every capability (answering parked callers and
-senders), wakes joiners, marks the task dead, and raises the watch. The creator learns the
+that a thread waits on to that waiter, closes every capability of the task (answering parked callers
+and senders), wakes joiners, marks the task dead, and raises the watch. The creator learns the
 exit status from the task; the init, if it watches, restarts or ends. The system keeps running.
 If any test fails, the same handler panics instead.
 

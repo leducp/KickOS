@@ -89,7 +89,7 @@ halfway through. A resolved pointer remains valid until the span ends.
 The price is that unrelated kernel transactions also take turns. A finer-lock
 kernel could let them run together, but each transaction then needs a complete
 lock order and object-lifetime rule. For CALL, an endpoint lock alone is not
-enough: the operation also touches two threads, a receiver's cap table,
+enough: the operation also touches two threads, the cap tables of their tasks,
 deadline state, priority donation and scheduler placement. Timeout and close
 reach those objects from different directions. A lock scheme that covers only
 the common fast arm leaves the other arms racing with it.

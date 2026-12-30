@@ -233,8 +233,16 @@ namespace kickos
         // WAIT_JOIN is parked on no list at all; the tag is the only edge back.
         void park_join(Thread* w, Thread* target);
         Endpoint* endpoint();
-        // Allocate a real capability table; fail if the slab cannot supply it.
+        // `t`'s task: one of its own, outside the pool and holding nothing, where no case joined it
+        // to one. join_task moves what a case seated on it to the task joined.
+        Task* task_of(Thread* t);
+        // Attach a real capability table to `t`'s task, unless it has one as wide; fail if the slab
+        // cannot supply it.
         void attach_caps(Thread* t, uint32_t width);
+        // Seat the authority word of `t`'s task.
+        void seat_authority(Thread* t, uint32_t auth);
+        // The teardown of `t`, dying, as the last thread of its task.
+        void sweep(Thread* t);
         // Use a creator tag outside ThreadPool so test-thread exit cannot orphan tasks.
         constexpr uint16_t FIXTURE_TASK_TAG = KICKOS_SEAM_THREAD_SLOTS + 1;
         static_assert(FIXTURE_TASK_TAG < 0xFFu,

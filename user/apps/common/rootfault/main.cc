@@ -26,10 +26,9 @@
 
 namespace
 {
-    // The child reports down main's endpoint, its only delegated capability, then parks on
-    // g_hold, which nobody posts, so its domain is still referenced when main makes the write
-    // below. A word the child shares with main would be its own copy on a translating board.
-    constexpr kos_cap_t CH_DONE = KOS_SPAWN_DELEGATED_CAP0;
+    // The child reports down main's endpoint, then parks on g_hold, which nobody posts, so its
+    // window is still held when main makes the write below.
+    kos_cap_t g_done = KOS_CAP_NONE;
     kos_sem_t g_hold = KOS_SEM_INIT(0);
 
     // armv6m reports the faulting instruction and no address, so its judge holds the fault's PC
@@ -44,7 +43,7 @@ namespace
     void report_done()
     {
         uint8_t const mark = 1;
-        (void)kos_send(CH_DONE, &mark, sizeof(mark), KOS_NEVER);
+        (void)kos_send(g_done, &mark, sizeof(mark), KOS_NEVER);
     }
 
     void confined_child(void*)
@@ -78,8 +77,7 @@ int main(int, char**)
     // A refusal here means main's AUTH_MEMORY seat is missing, a different bug, so it
     // is reported distinctly.
     void* rA = kos_ram_alloc(4096);
-    kos_cap_t done = KOS_CAP_NONE;
-    int const done_rc = kos_endpoint_create(&done);
+    int const done_rc = kos_endpoint_create(&g_done);
     if (rA == nullptr or done_rc != 0)
     {
         kos::print("[rootfault] ERROR: ram_alloc / endpoint_create refused (authority seat?)\n");
@@ -88,9 +86,6 @@ int main(int, char**)
 
     // Hand A to an UNPRIVILEGED child thread as its own window: A becomes a live foreign
     // thread's region, not a stray arena page. Main has not touched A at this point.
-    kos_cap_grant caps[] = {
-        { done, KOS_CAP_SIGNAL },
-    };
     // The child outranks main on main's own core, so the yield below runs it until it blocks
     // in its send before main receives.
     uint32_t core_mask = 0;
@@ -108,7 +103,7 @@ int main(int, char**)
     win.kind = KOS_WINDOW_MEMORY;
     auto const child = kos::thread::create(confined_child, nullptr, "confined", 10,
                                            {.core_mask = core_mask, .windows = &win,
-                                            .window_count = 1, .caps = caps, .cap_count = 1});
+                                            .window_count = 1});
     if (not child.valid())
     {
         kos::print("[rootfault] ERROR: child spawn refused\n");
@@ -118,7 +113,7 @@ int main(int, char**)
     // The child wrote A: the control half passed.
     uint8_t mark = 0;
     struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, done, KOS_RECV_NO_INFO, KOS_NEVER);
+    kos_reply_recv_opts_init(&opts, g_done, KOS_RECV_NO_INFO, KOS_NEVER);
     (void)kos_reply_recv(KOS_REPLY_NONE, &mark, kos_call_lens_pack(0, sizeof(mark)), &opts);
 
     // %p, not %x: the sim is a 64-bit host, and a truncated pointer would not match the

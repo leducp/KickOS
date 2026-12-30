@@ -383,7 +383,7 @@ TEST_F(SchedWake, the_exit_sweep_wakes_every_joiner_before_its_single_switch)
 }
 
 // This arm drives the real cap_teardown: it puts a live CAP_WAIT entry through
-// obj_close_protocol's endpoint branch, so the wake comes from inside the sweep, from the one
+// obj_release_protocol's endpoint branch, so the wake comes from inside the sweep, from the one
 // site whose woken peer is not priority-bounded. A plain sender boosts nothing, where the
 // reply EPIPE leaves the dying thread boosted at or above the peer it wakes.
 //
@@ -405,7 +405,7 @@ TEST_F(SchedWake, a_plain_sender_epiped_by_the_sweep_preempts_it_mid_sweep)
     // endpoint arm fires the EPIPE drain when recv_holders reaches 0, and only a WAIT-bearing
     // cap counts toward it.
     ep->recv_holders = 1;
-    cap_install_at(c, KICKOS_CAP_FIRST_DYNAMIC, ep_handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
+    cap_install_at(&c->task->caps, KICKOS_CAP_FIRST_DYNAMIC, ep_handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
     park_plain_sender(sender, ep);
     g_switches = 0;
     trace_reset();
@@ -466,7 +466,7 @@ TEST_F(SchedWake, a_preempted_sweep_resumes_and_finishes_the_next_chunk)
     int const ep_handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
     endpoint_server_set(ep, c);
     ep->recv_holders = 1;
-    cap_install_at(c, KICKOS_CAP_FIRST_DYNAMIC, ep_handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
+    cap_install_at(&c->task->caps, KICKOS_CAP_FIRST_DYNAMIC, ep_handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
     park_plain_sender(sender, ep);
 
     // A second endpoint cap in the last slot, past the boundary: only a resumed sweep reaches it.
@@ -474,7 +474,7 @@ TEST_F(SchedWake, a_preempted_sweep_resumes_and_finishes_the_next_chunk)
     int const last_handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(last));
     endpoint_server_set(last, c);
     last->recv_holders = 1;
-    cap_install_at(c, static_cast<int>(width) - 1, last_handle, CapType::CAP_ENDPOINT, CAP_WAIT,
+    cap_install_at(&c->task->caps, static_cast<int>(width) - 1, last_handle, CapType::CAP_ENDPOINT, CAP_WAIT,
                    KCAP_BADGE_NONE);
     park_plain_sender(last_sender, last);
     g_switches = 0;
@@ -504,7 +504,7 @@ TEST_F(SchedWake, a_sender_is_not_epiped_while_another_receiver_holds_the_endpoi
     endpoint_server_set(ep, c);
     ep->recv_holders = 2; // a live peer still holds a WAIT cap on this endpoint
     kernel().endpoints.refs()[kernel().endpoints.index_of(ep)] = 2;
-    cap_install_at(c, KICKOS_CAP_FIRST_DYNAMIC, ep_handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
+    cap_install_at(&c->task->caps, KICKOS_CAP_FIRST_DYNAMIC, ep_handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
     park_plain_sender(sender, ep);
     g_switches = 0;
     trace_reset();
@@ -526,10 +526,12 @@ TEST_F(SchedWake, a_send_only_cap_does_not_drain_the_endpoint)
 
     Endpoint* ep = endpoint();
     int const ep_handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
+    // A receiver of another task holds the endpoint beside `c`.
     ep->recv_holders = 1;
+    kernel().endpoints.refs()[kernel().endpoints.index_of(ep)] = 2;
     // CAP_SIGNAL, not CAP_WAIT: closing a send-only cap is not a receiver leaving, so it
-    // must not touch recv_holders and must not EPIPE anybody.
-    cap_install_at(c, KICKOS_CAP_FIRST_DYNAMIC, ep_handle, CapType::CAP_ENDPOINT, CAP_SIGNAL, KCAP_BADGE_NONE);
+    // must not touch recv_holders and must not refuse anybody.
+    cap_install_at(&c->task->caps, KICKOS_CAP_FIRST_DYNAMIC, ep_handle, CapType::CAP_ENDPOINT, CAP_SIGNAL, KCAP_BADGE_NONE);
     park_plain_sender(sender, ep);
     g_switches = 0;
     trace_reset();

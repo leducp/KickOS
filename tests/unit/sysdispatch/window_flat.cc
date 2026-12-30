@@ -63,7 +63,7 @@ namespace kickos
                     Thread* const c = seat_pool(1, PRIO);
                     join_task(c, task(0));
                     attach_caps(c, KICKOS_SEAM_CAP_WIDTH);
-                    cap_seat_authority(c, KOS_AUTH_MEMORY);
+                    testfix::seat_authority(c, KOS_AUTH_MEMORY);
                     kernel().current(kickos_kernel_core()) = c;
                     hold_block(c);
                 }
@@ -110,6 +110,19 @@ namespace kickos
                 EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, 0), 0);
                 EXPECT_EQ(g_periph.base, STUB_WIDE_DEVICE_BASE);
                 EXPECT_EQ(call(KOS_SYS_WINDOW_GET, 2, got), -KOS_EBADF);
+            }
+
+            TEST_F(WindowFlat, a_thread_create_answers_its_priority_before_its_windows)
+            {
+                static kos_window const unreadable[1] = {};
+                g_block.p.entry = entry;
+                g_block.p.prio = 0;
+                g_block.p.windows = unreadable;
+                g_block.p.window_count = 1;
+                uintptr_t const out = reinterpret_cast<uintptr_t>(&g_block.out);
+                EXPECT_EQ(thread_create_call(&g_block.p, out), -KOS_EINVAL);
+                g_block.p.prio = PRIO;
+                EXPECT_EQ(thread_create_call(&g_block.p, out), -KOS_EFAULT);
             }
 
             TEST_F(WindowFlat, a_chip_with_no_device_that_masters_the_bus_has_no_dma_memory)

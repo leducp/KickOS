@@ -264,20 +264,14 @@ namespace kickos
         }
     }
 
-    int notify_unbind(Thread* c, uint32_t cap_handle)
+    int notify_unbind(Thread* c)
     {
         IrqLock lock;
-        int err = 0;
-        Notification* const n = notify_of_cap(c, cap_handle, CAP_WAIT, &err);
-        if (n == nullptr)
-        {
-            return -err;
-        }
-        if (n->bound != c)
+        if (c->notify_bound == KOS_NOTIFY_UNBOUND)
         {
             return -KOS_EPERM;
         }
-        unbind_locked(c, n, static_cast<int>(cap_lookup(c, cap_handle)->obj));
+        notify_unbind_self(c, lock);
         return 0;
     }
 
@@ -509,8 +503,8 @@ namespace kickos
             n->accept = 0;
             if (c->wait_result != 0)
             {
-                // Left as the rearm above set it: the exiting thread's cap drop detaches
-                // and masks the line.
+                // Left as the rearm above set it: the line is masked at its next interrupt, which
+                // finds nobody waiting.
                 return static_cast<int>(c->wait_result);
             }
             return notify_wait_bits(take_pending(n, mask));

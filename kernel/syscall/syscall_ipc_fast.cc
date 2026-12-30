@@ -94,7 +94,7 @@ namespace kickos
         {
             return nullptr; // info-less receiver cannot host a call
         }
-        // A live parked receiver holds WAIT, so the endpoint can be served.
+        // A receiver stays parked only while a WAIT cap is left, so the endpoint can be served.
         KICKOS_DEBUG_ASSERT(endpoint_servable(e));
         if (c->prio > w->prio)
         {

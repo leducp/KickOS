@@ -419,10 +419,9 @@ int kos_notify_bind(kos_cap_t notify_cap)
         arch_syscall(KOS_SYS_NOTIFY_BIND, static_cast<uintptr_t>(notify_cap), 0, 0, 0, 0));
 }
 
-int kos_notify_unbind(kos_cap_t notify_cap)
+int kos_notify_unbind(void)
 {
-    return static_cast<int>(
-        arch_syscall(KOS_SYS_NOTIFY_UNBIND, static_cast<uintptr_t>(notify_cap), 0, 0, 0, 0));
+    return static_cast<int>(arch_syscall(KOS_SYS_NOTIFY_UNBIND, 0, 0, 0, 0, 0));
 }
 
 int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)

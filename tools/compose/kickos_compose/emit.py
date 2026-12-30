@@ -80,8 +80,8 @@ class TaskEntry:
         self.pin_count = 0
         # Each charged kind's budget, by kind, in the kernel build's kind order.
         self.budgets = {}
-        # The capability-table width its threads take where their spawn asks none.
-        self.cap_width = None
+        # The slots of its capability table.
+        self.cap_slots = None
 
 
 class GrantEntry:
@@ -279,7 +279,7 @@ def build(admitted):
         entry.restart_max = task.restart_max
         entry.on_request = task.on_request
         entry.budgets = dict(task.budgets)
-        entry.cap_width = task.cap_width
+        entry.cap_slots = task.budgets.get("cap_slots")
         if task.core is not None:
             entry.core_mask = 1 << task.core
         entry.first_pin = len(table.pins)
@@ -606,8 +606,8 @@ def render(table, source, composition=None, output="table.c"):
             out.append("            .first_grant = %d," % task.first_grant)
             out.append("            .grant_count = %d," % task.grant_count)
             out.append("            .cap_grant_count = %d," % task.cap_grant_count)
-            if task.cap_width is not None:
-                out.append("            .cap_width = %d," % task.cap_width)
+            if task.cap_slots is not None:
+                out.append("            .cap_slots = %d," % task.cap_slots)
             out.append("            .first_use = %d," % task.first_use)
             out.append("            .use_count = %d," % task.use_count)
             out.append("            .first_watch = %d," % task.first_watch)
@@ -757,8 +757,6 @@ def render_decls(table, declared):
         out.append("            .ceiling = %d," % task.ceiling)
         if served:
             out.append("            .ready = %d," % (served[0].cap_slot + 1))
-        if task.cap_width is not None:
-            out.append("            .cap_width = %d," % task.cap_width)
         if task.budgets:
             out.append("            .budgets = {")
             for kind, figure in task.budgets.items():
@@ -998,9 +996,9 @@ def heap_asserts(admitted, name, hosted):
 def pool_sizes(admitted):
     """The sizes the system's pools TU takes, in KICKOS_SYSTEM_POOLS order
     (kernel/include/kickos/pool_storage.h): every pool the budgets size, the capability slab's
-    included, then a directory row's chunks and the init's table width."""
+    included, then a directory row's chunks."""
     sizing = admitted.sizing
-    return sizing.pool_sizes() + [sizing.cap_dir, sizing.init.get("cap_slots", 0)]
+    return sizing.pool_sizes() + [sizing.cap_dir]
 
 
 def dma_rows(admitted):

@@ -84,7 +84,7 @@ namespace kickos
                 (void)seat_pool(SLOT_HOLDER, PRIO_HOLDER);
                 Thread* const waiter = seat_pool(SLOT_WAITER, PRIO_WAITER);
                 g_peer = seat_pool(SLOT_PEER, PRIO_PEER);
-                g_peer->authority = AUTH_REALTIME;
+                testfix::seat_authority(g_peer, AUTH_REALTIME);
                 seat_running_on(g_peer, PEER);
                 {
                     IrqLock lock;

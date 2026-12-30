@@ -109,17 +109,13 @@ namespace kickos
                     EXPECT_EQ(cap_obj(*entry), -1);
                 }
 
-                // A thread main spawns with the kept capability delegated to it is refused.
+                // A task main creates with the kept capability delegated to it is refused.
                 void delegation_refused(uint32_t cap)
                 {
-                    uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
-                    *host<kos_cap_grant>(uva(MAIN_PARAMS, CAPS_AT)) = {cap, KOS_CAP_TRANSFER};
-                    params(p)->caps = reinterpret_cast<kos_cap_grant const*>(uva(MAIN_PARAMS, CAPS_AT));
-                    params(p)->cap_count = 1;
-                    kos_thread_t t = KOS_THREAD_NONE;
-                    EXPECT_EQ(spawn(main_, p, MAIN_OUT, &t), -KOS_EBADF)
+                    kos_task_t t = KOS_TASK_NONE;
+                    EXPECT_EQ(create_granted(main_, {cap, KOS_CAP_TRANSFER}, &t), -KOS_EBADF)
                         << "the kept capability was delegated";
-                    EXPECT_EQ(t, KOS_THREAD_NONE);
+                    EXPECT_EQ(t, KOS_TASK_NONE);
                 }
 
                 // Closing the kept capability empties its entry and leaves the new occupant's
@@ -306,12 +302,9 @@ namespace kickos
                 EXPECT_EQ(cap_obj(*e), handle);
                 EXPECT_EQ(notify_cap_bit(*e), 2u);
             }
-            uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
-            *host<kos_cap_grant>(uva(MAIN_PARAMS, CAPS_AT)) = {cap, KOS_CAP_TRANSFER};
-            params(p)->caps = reinterpret_cast<kos_cap_grant const*>(uva(MAIN_PARAMS, CAPS_AT));
-            params(p)->cap_count = 1;
-            kos_thread_t t = KOS_THREAD_NONE;
-            EXPECT_EQ(spawn(main_, p, MAIN_OUT, &t), -KOS_EACCES) << "a watch was delegated";
+            kos_task_t t = KOS_TASK_NONE;
+            EXPECT_EQ(create_granted(main_, {cap, KOS_CAP_TRANSFER}, &t), -KOS_EACCES)
+                << "a watch was delegated";
             EXPECT_EQ(close(main_, cap), 0);
             EXPECT_LT(k.notifies.live_index(handle), 0) << "the watch's close left its reference";
             EXPECT_TRUE(testfix::no_watch_listed()) << "the closed watch is still listed";

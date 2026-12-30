@@ -40,10 +40,10 @@ kickos_add_unit_test(NAME captable_stale SOURCES stale_kinds.cc
   LIBRARIES kickos_kseam_sysdispatch)
 kickos_sysdispatch_link(captable_stale g_sys_image 0)
 
-# A task's runs at mixed widths over a slab of exactly the init's width and the task's CAP_SLOTS:
-# the charge and the return at the end of the sweep, over the real exit path.
+# Tables over a slab of exactly two: the charge, and the return at the end of the last thread's
+# teardown, over the real exit path.
 kickos_add_kseam(kickos_kseam_captable
-  POSTURE KICKOS_SEAM_ROOT_WIDTH=8 KICKOS_SEAM_BUDGET_CAP_SLOTS=32 KICKOS_SEAM_CAP_SLOTS=40
+  POSTURE KICKOS_SEAM_ROOT_WIDTH=32 KICKOS_SEAM_BUDGET_CAP_SLOTS=32 KICKOS_SEAM_CAP_SLOTS=64
           KICKOS_SEAM_CAP_DIR=4)
 kickos_add_unit_test(NAME captable_run_return SOURCES run_return.cc
   LIBRARIES kickos_kseam_captable)

@@ -549,7 +549,7 @@ namespace selftest
         TAP_CHECK(id != 0);
         g_wfo = {static_cast<kos_mutex_t*>(blk), id, -1, WORD_UNSET, 0, -1, 1u};
         w = kos::thread::create(wfo_taker, nullptr, "wfoT", TAP_PRIO_PARKS,
-                                {.core_mask = word_pin(), .authority = KOS_AUTH_MEMORY});
+                                {.core_mask = word_pin()});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         (void)kos_notify(park);
@@ -792,7 +792,7 @@ namespace selftest
     // The word through its holder's window, which its task's space maps.
     void wtw_waiter(void* base) // caps: E(SIGNAL)@0
     {
-        word_take_at(child_cap(0), reinterpret_cast<uintptr_t>(base), after_us(WTW_WAIT_US), 0);
+        word_take_at(handed(0), reinterpret_cast<uintptr_t>(base), after_us(WTW_WAIT_US), 0);
     }
     // The victim's holder, its task's entry, with its waiter beside it.
     int wtw_holder() // caps: E(SIGNAL)@0
@@ -806,10 +806,8 @@ namespace selftest
             rep.rc = kos_mutex_lock(word_at(at.base), KOS_POLL);
         }
         // Parks on the held word once this thread waits on main's receive.
-        kos_cap_grant const caps[1] = {{child_cap(0), KOS_CAP_SIGNAL}};
         kos::thread::Handle const w =
-            word_spawn(wtw_waiter, reinterpret_cast<void*>(at.base), "wtwW", TAP_PRIO_PARKS,
-                       {.caps = caps, .cap_count = 1});
+            word_spawn(wtw_waiter, reinterpret_cast<void*>(at.base), "wtwW", TAP_PRIO_PARKS);
         if (not w.valid())
         {
             rep.rc = w.error();

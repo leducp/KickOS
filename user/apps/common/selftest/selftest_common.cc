@@ -14,6 +14,7 @@
 namespace selftest
 {
     kos_sem_t g_done = KOS_SEM_INIT(0);
+    kos_cap_t g_handed[3] = {child_cap(0), child_cap(1), child_cap(2)};
     kos_sem_t g_lock = KOS_SEM_INIT(1);
     kos_self_t const* g_self = nullptr;
     kos_thread_t g_main = KOS_THREAD_NONE;
@@ -480,7 +481,7 @@ namespace selftest
             Held const& h = held_[i];
             if (h.kind == Kind::BOUND and *h.cap != KOS_CAP_NONE)
             {
-                (void)kos_notify_unbind(*h.cap);
+                (void)kos_notify_unbind();
             }
         }
         kos_monotonic_t const deadline = after_us(bound_us_);

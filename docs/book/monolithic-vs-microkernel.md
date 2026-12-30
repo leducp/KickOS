@@ -240,14 +240,13 @@ concepts:
 - An **endpoint** is a kernel object that carries messages between threads: a
   server thread waits on it to receive, and clients send to it. A service is
   reached through its endpoint.
-- A **capability**, in KickOS, is a record the kernel keeps that says a thread may
+- A **capability**, in KickOS, is a record the kernel keeps that says a task may
   use one kernel object, such as an endpoint: which object, and which rights over
-  it (send only, for example). Each thread has a small table of them, kept in
-  kernel memory where the thread cannot write.
+  it (send only, for example). Each task has a small table of them, shared by its
+  threads and kept in kernel memory where they cannot write.
 - A **handle** is the number a thread passes to the kernel to name an entry in its
-  own table. The number grants nothing by itself: the kernel looks it up in the
-  caller's table, so a guessed number reaches nothing the caller did not already
-  hold.
+  task's table. The number grants nothing by itself: the kernel looks it up in that
+  table, so a guessed number reaches nothing the task did not already hold.
 
 Memory belongs to the task, and all its threads share it. Capabilities belong to
 each thread, one by one.
@@ -348,7 +347,7 @@ is the capability](the-fast-path-is-the-capability-gpio-direct-mmio.md)*).
 KickOS follows seL4's design principles:
 
 - a kernel small by design
-- authority by capability, through a per-thread table of typed handles that carry
+- authority by capability, through a per-task table of typed handles that carry
   rights ([Chapter 8.1](handles-and-the-resolve-chokepoint.md))
 - drivers, and any file system or network stack, as unprivileged servers reached by
   IPC

@@ -637,19 +637,19 @@ two data regions, bit 28: execute-never.
 ### Stop 10: root receives its capability table and its authority
 
 **Where:** `kernel/init/kmain.cc`, `kmain`; `kernel/syscall/cap.cc`, `cap_slab_init`,
-`cap_slab_attach`, `cap_seat_authority`
+`cap_table_attach`, `cap_seat_authority`
 
-A user thread can name a kernel object only through a **capability**: an entry in the thread's own
-capability table that names the object and the rights the thread has over it. User code holds a
-**handle**, the number that picks the entry. Root gets a table with room for
-the init's width in entries (8 here, `cap_root_width`, which the composition sets) out of a shared
-slab (`cap_slab_attach`).
+A user thread can name a kernel object only through a **capability**: an entry in its task's
+capability table that names the object and the rights the task has over it. User code holds a
+**handle**, the number that picks the entry. Root's task gets a table with room for
+as many entries as the init needs (8 here, a budget the composition sets) out of a shared
+slab (`task_caps_attach`).
 
 One thing is seated before root runs: **the authority word** (`cap_seat_authority`), a set of
 bits for acts that name no object: shutting down the system, creating tasks, reserving memory.
-Root gets all of them (`CAP_AUTH_ALL`). The init will hand each task only the bits its
-composition lists. The comment in `kmain` gives the order: after `thread_create`, which zeroes
-the TCB, and before `sched::start`, so the word is in place before root's first instruction.
+Root's task gets all of them (`CAP_AUTH_ALL`). The init will hand each task only the bits its
+composition lists. The comment in `kmain` gives the order: after `thread_create`, which gives root its
+task, and before `sched::start`, so the word is in place before root's first instruction.
 
 The C library's locks are not seated anywhere, and the kernel holds nothing for them. Each is a
 `struct __lock`, a mutex word and a depth, in the static data of the image that owns the heap,
@@ -660,13 +660,13 @@ and the kernel hears of one only when a thread has to wait for it (Stop 15 meets
 ```
 (gdb) break kickos::cap_seat_authority
 (gdb) continue
-Breakpoint 1, kickos::cap_seat_authority (t=t@entry=0x20002370 <kickos::(anonymous namespace)::system_pools+6192>,
-    auth=auth@entry=1023) at .../kernel/syscall/cap.cc:1305
+Breakpoint 1, kickos::cap_seat_authority (t=t@entry=0x20003010 <...>,
+    auth=auth@entry=1023) at .../kernel/syscall/cap.cc
 (gdb) set $t = t
-(gdb) p/x $t->authority
+(gdb) p/x $t->authority.v_._M_i
 $1 = 0x0
 (gdb) finish
-(gdb) p/x $t->authority
+(gdb) p/x $t->authority.v_._M_i
 $2 = 0x3ff
 ```
 
@@ -1104,7 +1104,7 @@ the dispatcher called `task_create_call`, which called the thread-creation code.
 unlike Stop 14, can read kernel memory, because the core is now running privileged inside a
 syscall.
 
-The authority of the thread is the three bits the composition lists (`0x51`), narrower than
+The authority of the task is the three bits the composition lists (`0x51`), narrower than
 root's `0x3ff`. The stack is one power-of-two block from the arena on this board.
 
 **Why, and the contract:** [Reference: `app-entry-via-init-seam`](../reference/invariants.md#app-entry--init-seam),

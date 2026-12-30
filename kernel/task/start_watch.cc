@@ -20,14 +20,14 @@ namespace kickos
 {
     namespace
     {
-        // A link names an entry by its thread's pool slot plus one in the high byte and its index
+        // A link names an entry by its task's pool slot plus one in the high byte and its index
         // in the low one. LINK_NONE ends a list and marks an empty head; a high byte of 0xFF is
         // never seated.
         using Link = uint16_t;
         constexpr Link LINK_NONE = 0;
         constexpr uint32_t LINK_INDEX_MASK = 0xFFu;
-        static_assert(KICKOS_THREAD_SLOT_CEILING < 0xFF and KCAP_WIDTH_CEILING <= 0xFF,
-                      "a link packs a thread slot plus one and a capability index in a byte each");
+        static_assert(KICKOS_TASK_SLOT_CEILING < 0xFF and KCAP_WIDTH_CEILING <= 0xFF,
+                      "a link packs a task slot plus one and a capability index in a byte each");
         static_assert(sizeof(CapEntry::obj_gen) == 2 * sizeof(Link),
                       "an entry's obj_gen holds its two links");
 
@@ -41,12 +41,11 @@ namespace kickos
             return static_cast<int>(link >> 8) - 1;
         }
 
-        // An entry's address holds from its install to its close: a run is detached only once
-        // its thread's sweep has emptied it. `link` names one.
+        // An entry's address holds from its install to its close: a table is detached only once
+        // its task's sweep has emptied it. `link` names one.
         CapEntry* entry_of(Link link)
         {
-            Thread const& th = kernel().threads.slots()[slot_of(link)];
-            return cap_slot(th.caps, link & LINK_INDEX_MASK);
+            return cap_slot(kernel().tasks()[slot_of(link)].caps.chunks, link & LINK_INDEX_MASK);
         }
 
         Link next_of(CapEntry const& e)
@@ -136,7 +135,7 @@ namespace kickos
             seat(e, LINK_NONE, LINK_NONE);
         }
 
-        // Thread slot `slot`'s watch on `decl`, armed or raised, or LINK_NONE.
+        // Task slot `slot`'s watch on `decl`, armed or raised, or LINK_NONE.
         Link own_link(size_t decl, int slot)
         {
             for (Link x = head_of(decl); x != LINK_NONE; x = next_of(*entry_of(x)))
@@ -171,8 +170,8 @@ namespace kickos
     int start_watch_arm(Thread* c, size_t decl, int notify_obj, uint32_t bit, uint32_t* out_cap,
                         Held held)
     {
-        int const slot = kernel().threads.index_of(c);
-        KICKOS_ASSERT(slot >= 0);
+        // The tables are those of the pool's tasks.
+        int const slot = static_cast<int>(c->task - kernel().tasks().begin());
         Link self = own_link(decl, slot);
         bool same = false;
         if (self != LINK_NONE)
@@ -209,7 +208,7 @@ namespace kickos
                 return rc;
             }
             uint32_t const index = *out_cap & KCAP_INDEX_MASK;
-            e = cap_slot(c->caps, index);
+            e = cap_slot(c->task->caps.chunks, index);
             cap_badge_seat(e, bit + 1u);
             e->watch_decl = static_cast<uint8_t>(decl);
             self = link_of(slot, index);

@@ -181,7 +181,7 @@ namespace kickos
                     }
                     join_task(c, task_);
                     attach_caps(c, KICKOS_SEAM_CAP_WIDTH);
-                    cap_seat_authority(c, authority);
+                    testfix::seat_authority(c, authority);
                     EXPECT_TRUE(c->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                            ARCH_MPU_R | ARCH_MPU_W));
                     return c;
@@ -229,7 +229,7 @@ namespace kickos
                     // A closed slot's index names it no more.
                     uint32_t const at = KICKOS_CAP_FIRST_DYNAMIC + 4u + endpoints_;
                     endpoints_++;
-                    ASSERT_NE(cap_install_at(c, at, handle, CapType::CAP_ENDPOINT, rights, KCAP_BADGE_NONE),
+                    ASSERT_NE(cap_install_at(&c->task->caps, at, handle, CapType::CAP_ENDPOINT, rights, KCAP_BADGE_NONE),
                               nullptr);
                     ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, handle, rights));
                     g_block.caps[0] = {at, rights};

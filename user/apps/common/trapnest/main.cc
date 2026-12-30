@@ -81,8 +81,9 @@ namespace
     uintptr_t g_tn_stack_lo = 0;
     volatile uint32_t g_tn_stop = 0;
 
-    constexpr kos_cap_t TN_CAP = KOS_SPAWN_DELEGATED_CAP0;      // the line: raise and ack
-    constexpr kos_cap_t TN_NOTE = KOS_SPAWN_DELEGATED_CAP0 + 1; // the object it raises, bit 0
+    // Written before the worker exists.
+    kos_cap_t g_tn_line = KOS_CAP_NONE; // the line: raise and ack
+    kos_cap_t g_tn_note = KOS_CAP_NONE; // the object it raises, bit 0
 
     void band_poison(volatile uint32_t* band)
     {
@@ -170,21 +171,21 @@ namespace
                   static_cast<unsigned>(TN_PARK_ROOM));
         kos::print(msg);
         // Bind delivery to this worker before waiting.
-        if (kos_notify_bind(TN_NOTE) != 0)
+        if (kos_notify_bind(g_tn_note) != 0)
         {
             kos::print("[trapnest] ERROR: notify_bind refused the delegated object\n");
             return;
         }
         for (uint32_t i = 0; i < TN_RAISES; i++)
         {
-            if (call_from(low, KOS_SYS_IRQ_RAISE, static_cast<uint32_t>(TN_CAP), 0, 0) != 0u)
+            if (call_from(low, KOS_SYS_IRQ_RAISE, static_cast<uint32_t>(g_tn_line), 0, 0) != 0u)
             {
                 kos::print("[trapnest] ERROR: the raise was refused\n");
                 return;
             }
             // Consume and rearm after each raise; the ISR leaves the line masked.
             (void)kos_notify_wait(1u, KOS_NEVER, nullptr);
-            kos_irq_ack(TN_CAP);
+            kos_irq_ack(g_tn_line);
         }
         // The DEEPEST syscall an unprivileged thread can reach, and the chain rv_trap_stack.h
         // measures the syscall requirement against. Depth decides how far under the frame the
@@ -251,8 +252,8 @@ int main(int, char**)
         return 1;
     }
     kos_irq_ack(line); // a claim leaves the line masked, and the worker raises it
-    kos_cap_grant const wcaps[] = {{line, KOS_CAP_WAIT | KOS_CAP_SIGNAL}, {note, KOS_CAP_WAIT}};
-    uint8_t const nwcaps = static_cast<uint8_t>(sizeof(wcaps) / sizeof(wcaps[0]));
+    g_tn_line = line;
+    g_tn_note = note;
 
     kos::thread::Handle const tk = kos::thread::create(ticker, nullptr, "tntick", 20);
     if (not tk.valid())
@@ -262,8 +263,7 @@ int main(int, char**)
     }
     kos::thread::Handle const w =
         kos::thread::create(worker, nullptr, "tnwork", 10,
-                            {.stack = reinterpret_cast<void*>(lo), .stack_size = TN_STACK_SIZE,
-                             .caps = wcaps, .cap_count = nwcaps});
+                            {.stack = reinterpret_cast<void*>(lo), .stack_size = TN_STACK_SIZE});
     if (not w.valid())
     {
         kos::print("[trapnest] ERROR: worker spawn refused\n");

@@ -111,8 +111,8 @@ namespace kickos
     int notify_bind(Thread* c, uint32_t cap_handle);
 
     // Release `c`'s binding and drop the reference it took. Unconsumed bits stay pending for
-    // the next server. 0, -KOS_EPERM (`c` is not the bound thread), or -KOS_EBADF.
-    int notify_unbind(Thread* c, uint32_t cap_handle);
+    // the next server. 0, or -KOS_EPERM (`c` is bound to nothing).
+    int notify_unbind(Thread* c);
 
     // Wait for any bit of `mask` on the notification `c` is bound to, until the monotonic
     // `deadline`. On entry

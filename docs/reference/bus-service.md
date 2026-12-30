@@ -251,8 +251,8 @@ The badge (`<kickos/sys/rights.h>`) holds, from bit 0:
   `rights: [transfer]` is refused every op, and `write` and `read` for I2C, by the segments of a transfer.
 
 The init mints each client's copies with `kos_endpoint_badge` from the endpoints it keeps `HANDOUT` on,
-delegates them `SIGNAL` only, and closes its own once the spawn holds them. A client cannot pass its copy on,
-spawn-time delegation refusing a source without `CAP_TRANSFER`, and a copy cannot mint another badge.
+delegates them `SIGNAL` only, and closes its own once the task holds them. A client cannot pass its copy on,
+a task's create refusing a source without `CAP_TRANSFER`, and a copy cannot mint another badge.
 
 A chip select or an address outside the caller's badge, or a missing right, is `status = -KOS_EACCES`, whatever the op.
 

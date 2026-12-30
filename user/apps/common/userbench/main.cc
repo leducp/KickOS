@@ -260,8 +260,6 @@ namespace
     // main raises a line whose notification wakes a waiter above it on its own core: the span
     // is from main's stamp before the raise to the waiter's stamp at its wake.
     constexpr int E2E_LINE = KICKOS_IRQ_FREE_BASE + 0;
-    // waiter: the object the line signals, WAIT only
-    constexpr int CH_E2E_NOTE = KOS_SPAWN_DELEGATED_CAP0;
     // Main attaches the line with an unbadged copy, so it raises bit 0.
     constexpr uint32_t E2E_LINE_BIT = 1u << 0;
     constexpr uint8_t E2E_WAITER_PRIO = 15;
@@ -280,9 +278,10 @@ namespace
     Atomic<uint32_t, Order::RELAXED> g_e2e_done{0};
     Atomic<int32_t, Order::RELAXED> g_e2e_rc{0};
 
-    void e2e_waiter(void*)
+    // Its argument is the notification the line signals.
+    void e2e_waiter(void* arg)
     {
-        g_e2e_rc = kos_notify_bind(CH_E2E_NOTE);
+        g_e2e_rc = kos_notify_bind(static_cast<kos_cap_t>(reinterpret_cast<uintptr_t>(arg)));
         kos_sem_post(&g_e2e_ready);
         if (g_e2e_rc != 0)
         {
@@ -353,9 +352,9 @@ namespace
         {
             // The claim leaves the line masked; the waiter's waits rearm it after.
             (void)kos_irq_ack(irq);
-            kos_cap_grant caps[] = {{note, KOS_CAP_WAIT}};
-            w = kos::thread::create(e2e_waiter, nullptr, "e2ewait", E2E_WAITER_PRIO,
-                                    {.core_mask = E2E_CORES, .caps = caps, .cap_count = 1});
+            w = kos::thread::create(e2e_waiter,
+                                    reinterpret_cast<void*>(static_cast<uintptr_t>(note)),
+                                    "e2ewait", E2E_WAITER_PRIO, {.core_mask = E2E_CORES});
             if (not w.valid())
             {
                 rc = -KOS_ENOMEM;
@@ -442,12 +441,10 @@ namespace
             kos::print("  call/reply: SKIP (no endpoint)\n");
             return;
         }
-        kos_cap_grant scaps[] = {{ep, KOS_CAP_WAIT}};   // E(WAIT)@0
-        kos_cap_grant ccaps[] = {{ep, KOS_CAP_SIGNAL}}; // E(SIGNAL)@0
-        auto sv = kos::thread::create(callreply_server, nullptr, "cr_srv", server_prio,
-                                      {.caps = scaps, .cap_count = 1});
+        g_cr_ep = ep;
+        auto sv = kos::thread::create(callreply_server, nullptr, "cr_srv", server_prio);
         auto cl = kos::thread::create(callreply_caller, reinterpret_cast<void*>(params), "cr_cl",
-                                      caller_prio, {.caps = ccaps, .cap_count = 1});
+                                      caller_prio);
         if (not sv.valid() or not cl.valid())
         {
             // A lone peer holds its slot for the whole run unless drained HERE: the server

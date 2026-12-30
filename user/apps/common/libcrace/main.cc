@@ -672,17 +672,14 @@ int main(int, char**)
     // Above the racers while the ballast holds the heap: a racer that cannot allocate polls, and a
     // poller above main keeps main from ever releasing it.
     (void)kos_thread_set_priority(WORKER_PRIO + 1);
-    kos_cap_t meet_main = KOS_CAP_NONE;
-    kos_cap_t meet_peer = KOS_CAP_NONE;
     int started = 0;
-    if (kos_notify_create(&meet_main) != 0 or kos_notify_create(&meet_peer) != 0)
+    if (kos_notify_create(&g_meet_own) != 0 or kos_notify_create(&g_meet_other) != 0)
     {
         kos::print("libcrace: no notification for the two tasks' racers to meet on\n");
         return 1;
     }
-    constexpr uint8_t PASS_ON = KOS_CAP_TRANSFER;
-    kos_cap_grant const peer_meet[2] = {{meet_peer, KOS_CAP_WAIT | PASS_ON},
-                                        {meet_main, KOS_CAP_SIGNAL | PASS_ON}};
+    kos_cap_grant const peer_meet[2] = {{g_meet_other, KOS_CAP_WAIT},
+                                        {g_meet_own, KOS_CAP_SIGNAL}};
     PeerRun racers;
     if (racers.start("racers", peer_meet, 2))
     {
@@ -690,12 +687,12 @@ int main(int, char**)
     }
     else
     {
-        (void)kos_notify(meet_main);
+        (void)kos_notify(g_meet_own);
     }
     uint32_t main_started = 0;
     for (int w = 0; w < MAIN_WORKERS; w++)
     {
-        if (spawn_racer(worker, w, meet_main, meet_peer).valid())
+        if (spawn_racer(worker, w).valid())
         {
             main_started++;
         }
@@ -721,8 +718,8 @@ int main(int, char**)
             started = 0;
         }
     }
-    (void)kos_handle_close(meet_main);
-    (void)kos_handle_close(meet_peer);
+    (void)kos_handle_close(g_meet_own);
+    (void)kos_handle_close(g_meet_other);
     if (started != WORKERS)
     {
         kos::print("libcrace: spawn refused\n");

@@ -943,7 +943,7 @@ namespace selftest
     {
         char buf[16];
         struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, child_cap(0), 0, KOS_NEVER);
+        kos_reply_recv_opts_init(&opts, handed(0), 0, KOS_NEVER);
         int32_t const got =
             kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
         if (got < 0 or opts.info.reply_to == KOS_REPLY_NONE)
@@ -954,7 +954,7 @@ namespace selftest
         // Reply only once the caller is parked for it and the spinner holds the caller's core.
         kos_sem_wait(&g_xc_gate, KOS_NEVER);
         kos_reply_t const reply = opts.info.reply_to;
-        kos_reply_recv_opts_init(&opts, child_cap(0), 0, KOS_NEVER);
+        kos_reply_recv_opts_init(&opts, handed(0), 0, KOS_NEVER);
         memcpy(buf, "pong!", 5);
         g_xc_serve_rc = kos_reply_recv(reply, buf, kos_call_lens_pack(5, sizeof(buf)), &opts);
     }
@@ -962,7 +962,7 @@ namespace selftest
     {
         char buf[16];
         memcpy(buf, "ping", 4);
-        g_xc_call_rc = kos_call(child_cap(0), buf, 4, sizeof(buf), KOS_NEVER);
+        g_xc_call_rc = kos_call(handed(0), buf, 4, sizeof(buf), KOS_NEVER);
     }
     // The spinner yields its core only to a preemption and the reply follows its post, so the
     // core it posts from is held when the reply lands. A spin count cannot witness that: a
@@ -993,14 +993,14 @@ namespace selftest
                  and hold.thread(&sp));
         TAP_CHECK(kos_endpoint_create(&g_xc_ep) == 0);
         TAP_CHECK(kos_sem_init(&g_xc_gate, 0) == 0);
-        kos_cap_grant vcaps[] = {{g_xc_ep, KOS_CAP_WAIT}};
-        kos_cap_grant ccaps[] = {{g_xc_ep, KOS_CAP_SIGNAL}};
+        hand(g_xc_ep);
         sv = kos::thread::create(xc_server, nullptr, "xcS", XC_SERVER_PRIO,
-                                 {.core_mask = 1u << PL_HOME, .caps = vcaps, .cap_count = 1});
+                                 {.core_mask = 1u << PL_HOME});
         TAP_CHECK(sv.valid());
         // The spinner shares the caller's core below it, so it runs only once the caller parks.
+        hand(g_xc_ep);
         cl = kos::thread::create(xc_caller, nullptr, "xcC", XC_CALLER_PRIO,
-                                 {.core_mask = 1u << away, .caps = ccaps, .cap_count = 1});
+                                 {.core_mask = 1u << away});
         TAP_CHECK(cl.valid());
         sp = kos::thread::create(xc_spinner, nullptr, "xcP", XC_SPIN_PRIO,
                                  {.core_mask = 1u << away});
@@ -1018,6 +1018,149 @@ namespace selftest
         TAP_CHECK(spin_core == away);
         TAP_CHECK(cjoined == 0);
         TAP_CHECK(g_xc_call_rc.load() == 5);
+    }
+
+    // --- A handle closed under a sibling using it --------------------------------------------
+    // One worker creates an endpoint, publishes its handle and closes it, over and over. One pinned
+    // to another core sends on each handle, then waits to receive on it without a limit. An even
+    // round closes while the user is on its way, so the close meets the send, the receive or its
+    // park. An odd round closes once the user is parked, which a witness below it on its core
+    // reports: only the close ends that wait.
+    constexpr uint32_t CR_ROUNDS = 4000;
+    constexpr uint8_t CR_PRIO = 10;
+    constexpr uint8_t CR_WITNESS_PRIO = 5;
+    // A round is named by its handle alone, no two of which are equal: a round number beside it
+    // could be read of another round.
+    Atomic<kos_cap_t, Order::ACQUIRE | Order::RELEASE> g_cr_ep{KOS_CAP_NONE};
+    // What the user is about to receive on, and what it parked on last.
+    Atomic<kos_cap_t, Order::ACQUIRE | Order::RELEASE> g_cr_at{KOS_CAP_NONE};
+    Atomic<kos_cap_t, Order::ACQUIRE | Order::RELEASE> g_cr_parked{KOS_CAP_NONE};
+    Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> g_cr_over{0};
+    Atomic<uint32_t, Order::RELAXED> g_cr_done[2];  // the closer's rounds, the user's
+    Atomic<uint32_t, Order::RELAXED> g_cr_live{0};  // sends that found the endpoint
+    Atomic<uint32_t, Order::RELAXED> g_cr_woken{0}; // receives a close ended while they were parked
+    Atomic<int32_t, Order::RELAXED> g_cr_wrong{0};
+    void cr_closer(void*)
+    {
+        for (uint32_t round = 1; round <= CR_ROUNDS and g_cr_wrong == 0; round++)
+        {
+            kos_cap_t ep = KOS_CAP_NONE;
+            int const rc = kos_endpoint_create(&ep);
+            if (rc != 0)
+            {
+                g_cr_wrong = rc;
+                break;
+            }
+            g_cr_ep = ep;
+            if ((round & 1u) != 0u)
+            {
+                // Bounded: main, below this thread, could not end the wait of a user that is
+                // still parked on an earlier round, or that never started.
+                kos_monotonic_t const until = after_us(STALL_TOLERANT_US);
+                while (g_cr_parked != ep and g_cr_wrong == 0)
+                {
+                    if (kos_monotonic_now().ns >= until.ns)
+                    {
+                        g_cr_wrong = -KOS_ETIMEDOUT;
+                    }
+                }
+            }
+            else
+            {
+                for (uint32_t i = 0; i < (round & 0xFEu); i++)
+                {
+                    (void)g_cr_at.load();
+                }
+            }
+            int const closed = kos_handle_close(ep);
+            if (closed != 0)
+            {
+                g_cr_wrong = closed;
+            }
+            g_cr_done[0] = round;
+        }
+        g_cr_over = 1;
+    }
+    void cr_user(void*)
+    {
+        kos_cap_t ep = KOS_CAP_NONE;
+        while (true)
+        {
+            while (g_cr_ep == ep)
+            {
+                if (g_cr_over != 0)
+                {
+                    return;
+                }
+            }
+            ep = g_cr_ep;
+            uint32_t word = 0;
+            int32_t const sent = kos_send(ep, &word, sizeof(word), KOS_POLL);
+            if (sent == -KOS_EAGAIN)
+            {
+                g_cr_live = g_cr_live + 1u;
+            }
+            else if (sent != -KOS_EBADF)
+            {
+                g_cr_wrong = sent;
+            }
+            struct kos_reply_recv_opts o;
+            kos_reply_recv_opts_init(&o, ep, 0, KOS_NEVER);
+            g_cr_at = ep;
+            int32_t const got =
+                kos_reply_recv(KOS_REPLY_NONE, &word, kos_call_lens_pack(0, sizeof(word)), &o);
+            if (got != -KOS_EBADF)
+            {
+                g_cr_wrong = got;
+            }
+            if (g_cr_parked == ep)
+            {
+                g_cr_woken = g_cr_woken + 1u;
+            }
+            g_cr_done[1] = g_cr_done[1] + 1u;
+        }
+    }
+    // Runs only while the user is parked, and the user parks only in its receive.
+    void cr_witness(void*)
+    {
+        while (g_cr_over == 0)
+        {
+            g_cr_parked = g_cr_at.load();
+        }
+    }
+    void t_close_races_use()
+    {
+        uint32_t const away = nonisolated_peer_core();
+        TAP_SKIP_UNLESS(away != 0, "a second core this arm may use beside the boot core");
+        TAP_ASK(.workers = 3, .endpoints = 1);
+        g_cr_ep = KOS_CAP_NONE;
+        g_cr_at = KOS_CAP_NONE;
+        g_cr_parked = KOS_CAP_NONE;
+        g_cr_over = 0;
+        g_cr_done[0] = 0;
+        g_cr_done[1] = 0;
+        g_cr_live = 0;
+        g_cr_woken = 0;
+        g_cr_wrong = 0;
+        kos::thread::Handle closer;
+        kos::thread::Handle user;
+        kos::thread::Handle witness;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&closer) and hold.thread(&user) and hold.thread(&witness));
+        user = kos::thread::create(cr_user, nullptr, "crU", CR_PRIO, {.core_mask = 1u << away});
+        witness = kos::thread::create(cr_witness, nullptr, "crW", CR_WITNESS_PRIO,
+                                      {.core_mask = 1u << away});
+        closer = kos::thread::create(cr_closer, nullptr, "crC", CR_PRIO,
+                                     {.core_mask = 1u << PL_HOME});
+        TAP_CHECK(closer.valid() and user.valid() and witness.valid());
+        bool const moved = hold.joined_rounds(g_cr_done, 2);
+        tap::diag("%u closes: %u sends found the endpoint, %u parked receives ended, wrong %ld",
+                  static_cast<unsigned>(g_cr_done[0]), static_cast<unsigned>(g_cr_live),
+                  static_cast<unsigned>(g_cr_woken), static_cast<long>(g_cr_wrong));
+        TAP_CHECK(moved);
+        TAP_CHECK(g_cr_wrong == 0);
+        TAP_CHECK(g_cr_done[0] == CR_ROUNDS);
+        TAP_CHECK(g_cr_live >= CR_ROUNDS / 2u and g_cr_woken >= CR_ROUNDS / 2u);
     }
 
     // --- Units counted across cores --------------------------------------------------------
@@ -1390,7 +1533,7 @@ namespace selftest
     kos::thread::Handle xirq_spawn(void (*entry)(void*), void* arg, char const* name, uint32_t core)
     {
         return kos::thread::create(entry, arg, name, XIRQ_PRIO,
-                                   {.core_mask = 1u << core, .authority = KOS_AUTH_IRQ});
+                                   {.core_mask = 1u << core});
     }
 
     Atomic<int32_t, Order::RELAXED> g_xr_rc{XIRQ_UNSET};
@@ -1400,7 +1543,7 @@ namespace selftest
     void xirq_raiser(void*) // caps: irq(SIGNAL)@0
     {
         g_xr_core = pl_core();
-        g_xr_rc = kos_irq_raise(KOS_SPAWN_DELEGATED_CAP0);
+        g_xr_rc = kos_irq_raise(handed(0));
     }
 
     // A thread pinned to `core` that raises `irq` through a SIGNAL copy of it and nothing more.
@@ -1408,9 +1551,9 @@ namespace selftest
     {
         g_xr_rc = XIRQ_UNSET;
         g_xr_core = 0xffu;
-        kos_cap_grant const caps[] = {{irq, KOS_CAP_SIGNAL}};
+        hand(irq);
         auto r = kos::thread::create(xirq_raiser, nullptr, "xirqR", XIRQ_PRIO,
-                                     {.core_mask = 1u << core, .caps = caps, .cap_count = 1});
+                                     {.core_mask = 1u << core});
         if (not r.valid())
         {
             g_xr_unmade = 1;
@@ -1775,8 +1918,7 @@ namespace selftest
         if (pre == 0)
         {
             busy = kos::thread::create(ir_busy, nullptr, "irB", IR_BUSY_PRIO,
-                                       {.core_mask = 1u << XIRQ_OTHER_CORE,
-                                        .authority = KOS_AUTH_IRQ});
+                                       {.core_mask = 1u << XIRQ_OTHER_CORE});
             pre = busy.error();
         }
         if (pre == 0)
@@ -1815,7 +1957,7 @@ namespace selftest
         {
             (void)slay_dead(t, after_us(STALL_TOLERANT_US), n);
         }
-        (void)kos_notify_unbind(n);
+        (void)kos_notify_unbind();
         (void)kos_handle_close(n);
         (void)kos_handle_close(release);
     }
@@ -1838,7 +1980,7 @@ namespace selftest
         ArmHold hold(IR_JOIN_US);
         TAP_HOLD(hold.thread(&w));
         w = kos::thread::create(ir_creator, nullptr, "irC", IR_CREATOR_PRIO,
-                                {.core_mask = 1u << XIRQ_CLAIM_CORE, .authority = PEER_CREATOR});
+                                {.core_mask = 1u << XIRQ_CLAIM_CORE});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         tap::diag("%u raises taken on core %u across %d holder restarts on core %u",

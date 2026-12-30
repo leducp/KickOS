@@ -672,7 +672,7 @@ namespace kickos
             ASSERT_NO_FATAL_FAILURE(take_and_keep(ep, &kept));
 
             r->dying = true;
-            cap_teardown(r);
+            testfix::sweep(r);
 
             ASSERT_EQ(answer_ring().head.v[0].load(), answers + 2u);
             EXPECT_TRUE(answered_empty_at(answers));
@@ -754,7 +754,7 @@ namespace kickos
                 EXPECT_NE(e, nullptr);
                 int const obj = e->obj;
                 EXPECT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, obj, CAP_WAIT));
-                CapEntry const* const ne = cap_install_at(r, KICKOS_CAP_FIRST_DYNAMIC, obj,
+                CapEntry const* const ne = cap_install_at(&r->task->caps, KICKOS_CAP_FIRST_DYNAMIC, obj,
                                                           CapType::CAP_ENDPOINT, CAP_WAIT,
                                                           KCAP_BADGE_NONE);
                 return (static_cast<uint32_t>(ne->gen) << KCAP_INDEX_BITS)
@@ -2322,7 +2322,7 @@ namespace kickos
                 CapEntry const* const e = cap_lookup(g_caller, g_handout);
                 ASSERT_NE(e, nullptr);
                 ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, e->obj, CAP_SIGNAL));
-                CapEntry const* const ne = cap_install_at(g_caller, KICKOS_CAP_FIRST_DYNAMIC + 4,
+                CapEntry const* const ne = cap_install_at(&g_caller->task->caps, KICKOS_CAP_FIRST_DYNAMIC + 4,
                                                           e->obj, CapType::CAP_ENDPOINT,
                                                           CAP_SIGNAL, KCAP_BADGE_NONE);
                 ASSERT_NE(ne, nullptr);

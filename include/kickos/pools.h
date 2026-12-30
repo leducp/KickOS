@@ -85,8 +85,6 @@ namespace kickos
         uint16_t* thread_gen_hi;
         ThreadLinks* thread_links;
         WordRecord* word_records;
-        // thread_slots rows of cap_dir_length entries.
-        CapEntry** cap_dirs;
 #if KICKOS_HAVE_ASPACE
         // Null where no system call syncs a frame outside the kernel lock.
         PresyncRecord* presync;
@@ -130,7 +128,8 @@ namespace kickos
         // The capability slab, in chunks of KCAP_CHUNK_SLOTS entries.
         CapEntry* cap_chunks;
         uint32_t cap_chunk_count;
-        uint32_t cap_root_width;
+        // task_count rows of cap_dir_length entries.
+        CapEntry** cap_dirs;
         uint32_t cap_dir_length;
 
         // The init's budgets, by enum kos_budget_kind: root's task's (<kickos/budget.h>).

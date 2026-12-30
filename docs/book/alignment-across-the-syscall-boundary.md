@@ -38,7 +38,7 @@ optimisation; it removes a whole failure mode from the ABI, and the next section
 failure mode costs when it is left in.
 
 What moves with the store is one question: what if it faults after the kernel has acted? A capability
-nobody was told of still sits in the caller's table and is swept when its thread ends. The library
+nobody was told of still sits in the table of the caller's task and is swept when that task ends. The library
 also writes "no capability" to the word before the trap, so a bad pointer faults before there is
 anything to lose.
 

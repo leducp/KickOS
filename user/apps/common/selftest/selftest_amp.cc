@@ -510,8 +510,7 @@ namespace selftest
         kos::thread::Handle h;
         ArmHold hold;
         TAP_HOLD(hold.task(&t) and hold.thread(&h));
-        h = kos::thread::create(amp_crossing_holder, nullptr, "agH", 10,
-                                {.authority = KOS_AUTH_MEMORY});
+        h = kos::thread::create(amp_crossing_holder, nullptr, "agH", 10);
         TAP_CHECK(h.valid());
         TAP_CHECK(kos_sem_wait(&g_ag_filled, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(g_ag.granted == 0);
@@ -620,8 +619,7 @@ namespace selftest
         // the grant keeps.
         amp_share_grants(nullptr);
 #else
-        grants = kos::thread::create(amp_share_grants, nullptr, "aswG", 10,
-                                     {.authority = KOS_AUTH_MEMORY});
+        grants = kos::thread::create(amp_share_grants, nullptr, "aswG", 10);
         TAP_CHECK(grants.valid());
         TAP_CHECK(hold.joined());
 #endif
@@ -810,8 +808,6 @@ namespace selftest
 #if KICKOS_HAVE_ASPACE
     // --- A far reply into a page unmapped under its parked caller ---------------------------
     // The unmap below lands between the request's copy and the reply's, the echo holding it.
-    constexpr kos_cap_t CH_ARU_FRAME = KOS_SPAWN_DELEGATED_CAP0;
-    constexpr kos_cap_t CH_ARU_SPACE = KOS_SPAWN_DELEGATED_CAP0 + 1;
     uintptr_t g_aru_va = 0;
     uintptr_t g_aru_hold = 0;
     Atomic<uint32_t, Order::RELAXED> g_aru_seq{0};
@@ -820,7 +816,7 @@ namespace selftest
     // Below main's priority, so it runs once main's call has parked.
     void amp_ru_unmapper(void*) // caps: frame@0, space@1
     {
-        g_aru_unmap = kos_frame_unmap(CH_ARU_FRAME, CH_ARU_SPACE, g_aru_va);
+        g_aru_unmap = kos_frame_unmap(handed(0), handed(1), g_aru_va);
         reinterpret_cast<Atomic<uint32_t, Order::RELEASE>*>(g_aru_hold)->store(g_aru_seq.load());
     }
 
@@ -860,10 +856,9 @@ namespace selftest
         {
             req[i] = static_cast<unsigned char>(0x20u + i);
         }
-        kos_cap_grant caps[] = {{frame, KOS_CAP_TRANSFER}, {space, KOS_CAP_TRANSFER}};
+        hand(frame, space);
         w = kos::thread::create(amp_ru_unmapper, nullptr, "ampru",
-                                static_cast<uint8_t>(g_self->priority - 1u),
-                                {.caps = caps, .cap_count = 2, .authority = KOS_AUTH_MEMORY});
+                                static_cast<uint8_t>(g_self->priority - 1u));
         TAP_CHECK(w.valid());
         int64_t const fault0 = amp_count(AMP_SELF_ROW, KOS_AMP_COUNT_DELIVER_FAULT);
         int32_t const got =

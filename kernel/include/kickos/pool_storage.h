@@ -100,7 +100,6 @@ namespace kickos
 #endif
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, cap_chunks);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, cap_chunk_count);
-        KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, cap_root_width);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, cap_dir_length);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, init_budgets);
         KICKOS_POOL_LAYOUT_FIELD(h, SlotArrays, gen);
@@ -185,8 +184,7 @@ namespace kickos
     }
 
     template <int Threads, int Tasks, int Domains, int Endpoints, int Notifies, int IrqBindings,
-              int FrameRuns, int RamOwners, uint32_t CapSlots, uint32_t DirLength,
-              uint32_t RootWidth, int Decls>
+              int FrameRuns, int RamOwners, uint32_t CapSlots, uint32_t DirLength, int Decls>
     struct PoolStorage
     {
         static constexpr uint32_t DIR_LENGTH = DirLength;
@@ -222,15 +220,9 @@ namespace kickos
                           and KICKOS_IRQ_BINDING_CEILING < 255,
                       "a binding pool index biased by one must fit the uint8_t chain link, with "
                       "zero left over for the sentinel");
-        static_assert(RootWidth > KICKOS_CAP_FIRST_DYNAMIC and RootWidth <= KCAP_WIDTH_MAX
-                          and RootWidth == kcap_width_for(RootWidth),
-                      "the init's table holds a dynamic slot, is whole chunks and stays within "
-                      "the width ceiling");
-        static_assert(DirLength >= kcap_chunks_for(RootWidth)
-                          and DirLength * KCAP_CHUNK_SLOTS <= KCAP_WIDTH_MAX,
-                      "a directory row seats the init's table and no table past the ceiling");
-        static_assert(CapSlots % KCAP_CHUNK_SLOTS == 0 and CapSlots >= RootWidth,
-                      "the slab is whole chunks and backs at least the init's table");
+        static_assert(DirLength * KCAP_CHUNK_SLOTS <= KCAP_WIDTH_MAX,
+                      "a directory row seats no table past the ceiling");
+        static_assert(CapSlots % KCAP_CHUNK_SLOTS == 0, "the slab is whole chunks");
         static_assert(CAP_CHUNKS * KCAP_CHUNK_SLOTS <= UINT32_MAX / sizeof(CapEntry),
                       "the slab's bytes overflow");
 #if KICKOS_HAVE_ASPACE
@@ -275,7 +267,7 @@ namespace kickos
 #if not KICKOS_HAVE_ASPACE
         RamBlock ram_owners[RamOwners];
 #endif
-        CapEntry* cap_dirs[Threads * DIR_LENGTH] = {};
+        CapEntry* cap_dirs[Tasks * DIR_LENGTH] = {};
 #if KICKOS_KERNEL_CORES > 1
         uint16_t sched_rings[KICKOS_KERNEL_CORES * KICKOS_KERNEL_CORES * RING_DEPTH] = {};
 #endif
@@ -284,6 +276,14 @@ namespace kickos
         ThreadLinks thread_links[Threads] = {};
         TaskLinks task_links[Tasks] = {};
         uint16_t start_watches[pool_rows(Decls)] = {};
+
+        // Whether a table of `width` slots holds a dynamic one, is whole chunks and fits a row and
+        // the slab.
+        static constexpr bool table_fits(uint32_t width)
+        {
+            return width > KICKOS_CAP_FIRST_DYNAMIC and width == kcap_width_for(width)
+                   and kcap_chunks_for(width) <= DirLength and width <= CapSlots;
+        }
 
         // What one machine keeps once, however many kernel instances it hosts: the arch's
         // residency rows, a row per domain slot.
@@ -347,7 +347,6 @@ namespace kickos
 #endif
             d.cap_chunks = first->cap_chunks;
             d.cap_chunk_count = CAP_CHUNKS;
-            d.cap_root_width = RootWidth;
             d.cap_dir_length = DIR_LENGTH;
             return d;
         }
@@ -367,27 +366,29 @@ namespace kickos
 #define KICKOS_POOLS_STR(x) KICKOS_POOLS_STR_(x)
 
 // The pools of one system, each count a figure the composer emitted: the object pools, the
-// capability slab's slots, a directory row's chunks, the init's table width and the declarations,
-// then the init's budgets in enum kos_budget_kind order. In one TU of the system's kernel
+// capability slab's slots, a directory row's chunks and the declarations, then the init's budgets
+// in enum kos_budget_kind order. In one TU of the system's kernel
 // archive: the storage, the one descriptor the kernel reads, the layout witness, and the
 // absolute symbol kickos_pool_stacks, the default stacks the chip script's arena assert prices
 // (<boot_arena.ld.h>): every slot's but root's, whose stack is the boot replay's.
 #define KICKOS_SYSTEM_POOLS(threads, tasks, domains, endpoints, notifies, irq_bindings,      \
-                            frame_runs, ram_owners, cap_slots, cap_dir, root_width, decls,    \
-                            ...)                                                              \
+                            frame_runs, ram_owners, cap_slots, cap_dir, decls, ...)           \
     namespace kickos                                                                          \
     {                                                                                         \
         namespace                                                                             \
         {                                                                                     \
             using SystemPools = PoolStorage<threads, tasks, domains, endpoints, notifies,      \
                                             irq_bindings, frame_runs, ram_owners, cap_slots,   \
-                                            cap_dir, root_width, decls>;                       \
+                                            cap_dir, decls>;                                   \
             constinit SystemPools system_pools[KICKOS_MAX_INSTANCES];                         \
             KICKOS_POOLS_SHARED_DEFINE(SystemPools)                                           \
             constexpr uint32_t system_init_budgets[] = {__VA_ARGS__};                         \
             static_assert(sizeof(system_init_budgets) / sizeof(system_init_budgets[0])        \
                               == KOS_BUDGET_KIND_COUNT,                                       \
                           "the init's budgets name one figure per budget kind");              \
+            static_assert(SystemPools::table_fits(system_init_budgets[KOS_BUDGET_CAP_SLOTS]), \
+                          "the init's capability table holds a dynamic slot, is whole chunks "\
+                          "and fits a directory row and the slab");                           \
         }                                                                                     \
         constinit KernelPools const kickos_kernel_pools =                                     \
             SystemPools::descriptor(system_pools, KICKOS_POOLS_SHARED, system_init_budgets);  \

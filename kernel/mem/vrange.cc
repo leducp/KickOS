@@ -197,6 +197,18 @@ namespace kickos
         return true;
     }
 
+    bool VirtualRanges::unwind(uintptr_t base, uint32_t mapped, uint16_t holder)
+    {
+        if (not recede(base, mapped))
+        {
+            return false;
+        }
+        VirtualRange& e = ranges_[index_at(base)];
+        e.flags = static_cast<uint8_t>(e.flags | VR_UNWIND);
+        e.holder = holder;
+        return true;
+    }
+
     bool VirtualRanges::shrink(uintptr_t base, uint32_t pages)
     {
         size_t const i = index_at(base);

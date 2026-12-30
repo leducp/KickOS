@@ -97,7 +97,7 @@ namespace kickos
                 EXPECT_NE(e, nullptr);
                 int const obj = e->obj;
                 EXPECT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, obj, CAP_WAIT));
-                CapEntry const* const ne = cap_install_at(r, KICKOS_CAP_FIRST_DYNAMIC, obj,
+                CapEntry const* const ne = cap_install_at(&r->task->caps, KICKOS_CAP_FIRST_DYNAMIC, obj,
                                                           CapType::CAP_ENDPOINT, CAP_WAIT,
                                                           KCAP_BADGE_NONE);
                 return (static_cast<uint32_t>(ne->gen) << KCAP_INDEX_BITS)
@@ -258,13 +258,13 @@ namespace kickos
             ASSERT_GE(idx, 0);
             uint8_t const held = kernel().endpoints.refs()[idx];
             kernel().endpoints.refs()[idx] = UINT8_MAX;
-            uint16_t const free_head = t->cap_free_head;
+            uint16_t const free_head = t->task->caps.free_head;
 
             uint32_t out = 0x1234u;
             EXPECT_EQ(endpoint_badge(t, full, BADGE, &out), -KOS_EOVERFLOW);
             EXPECT_EQ(out, KCAP_INVALID);
             EXPECT_EQ(kernel().endpoints.refs()[idx], UINT8_MAX);
-            EXPECT_EQ(t->cap_free_head, free_head) << "a refused mint seated a capability";
+            EXPECT_EQ(t->task->caps.free_head, free_head) << "a refused mint seated a capability";
             kernel().endpoints.refs()[idx] = held;
         }
 

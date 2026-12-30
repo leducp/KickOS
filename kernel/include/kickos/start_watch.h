@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The INSTANCE watch (kos_watch, <kickos/sys.h>): "this declared instance can start again". It
-// is a CAP_WATCH entry of the arming thread's own table, holding a counted reference on the
-// notification it raises, and a thread holds at most one per declaration. From its arming to its
+// is a CAP_WATCH entry of the arming task's table, holding a counted reference on the
+// notification it raises, and a task holds at most one per declaration. From its arming to its
 // close it is on its declaration's list (Kernel::start_watches), doubly linked through the
 // entries' obj_gen words; a raise leaves it there, raised, for its holder's close or re-arm.
 
@@ -22,9 +22,9 @@ namespace kickos
     struct Thread;   // kickos/thread.h
 
     // Arms a watch raising bit `bit` of notification `notify_obj` once declaration `decl` is
-    // clear (task_decl_clear), in `c`'s table: 0 and the capability handle in *out_cap, or
+    // clear (task_decl_clear), in the table of `c`'s task: 0 and the capability handle in *out_cap, or
     // -KOS_EOVERFLOW (the object's reference count, which a re-arm onto the object its watch holds
-    // already does not take) or -KOS_EMFILE (the table). Where `c` holds a watch on `decl`
+    // already does not take) or -KOS_EMFILE (the table). Where that task holds a watch on `decl`
     // already, armed or raised, it is re-armed in place under a new handle, the old one stale, and
     // a refusal leaves it as it was. O(the watches on `decl`). Caller holds IrqLock.
     int start_watch_arm(Thread* c, size_t decl, int notify_obj, uint32_t bit, uint32_t* out_cap,

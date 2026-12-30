@@ -9,10 +9,10 @@ endif()
 
 # EXACTLY the arms main.cc registers. The four PAGES arms are a translating board's, and skip by
 # name elsewhere.
-set(_arms 23)
+set(_arms 20)
 set(_skip "")
 if(NOT KICKOS_HAVE_ASPACE)
-  set(_arms 19)
+  set(_arms 16)
   set(_skip
     "+skip - a run past the task's PAGES budget is refused: this board does not translate"
     "+skip - a run mapped and closed still charges its minter: this board does not translate"
@@ -20,7 +20,7 @@ if(NOT KICKOS_HAVE_ASPACE)
     "+skip - of two reservations racing a presync, one fits the PAGES budget: this board does not translate")
 endif()
 # A spawn past a budget is the budget's -KOS_EAGAIN (11), never an exhausted pool's -KOS_ENOMEM.
-set(_absent "the hog's refused spawn rc=-12" "the sweeper's refused spawn rc=-12")
+set(_absent "the hog's refused spawn rc=-12")
 
 if(KICKOS_ARCH STREQUAL "sim")
   add_test(NAME budgetwit

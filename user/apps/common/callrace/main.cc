@@ -23,7 +23,6 @@ namespace
 {
     using kickos::Atomic;
     using kickos::Order;
-    using kos::child_cap;
 
     constexpr uint32_t BADGE_CALLER = 0xCA11u;
     constexpr uint32_t BADGE_WAKER = 0x0BADu;
@@ -55,11 +54,17 @@ namespace
     Atomic<uint32_t, Order::RELAXED> g_wrong_badges{0};
     Atomic<uint32_t, Order::RELAXED> g_bad_replies{0};
 
-    void server(void*) // caps: E(WAIT)@0
+    // Written before any thread that reads them exists.
+    kos_cap_t g_ep = KOS_CAP_NONE;
+    kos_cap_t g_for_caller = KOS_CAP_NONE; // badged BADGE_CALLER
+    kos_cap_t g_for_waker = KOS_CAP_NONE;  // badged BADGE_WAKER, never sent through
+    kos_cap_t g_note = KOS_CAP_NONE;
+
+    void server(void*)
     {
         uint32_t buf[2] = {};
         struct kos_reply_recv_opts opts = {};
-        opts.ep = child_cap(0);
+        opts.ep = g_ep;
         opts.until = KOS_NEVER;
         kos_reply_t reply_to = KOS_REPLY_NONE;
         while (true)
@@ -85,10 +90,9 @@ namespace
         }
     }
 
-    void waker(void*) // caps: E(SIGNAL, BADGE_WAKER)@0, never used; line(WAIT)@1, note@2
+    void waker(void*)
     {
-        auto note = kos::Notification::adopt(child_cap(2));
-        note.bind();
+        kos_notify_bind(g_note);
         g_callrace_armed = 1;
         while (g_stop == 0)
         {
@@ -97,13 +101,13 @@ namespace
         }
     }
 
-    void caller(void*) // caps: E(SIGNAL, BADGE_CALLER)@0
+    void caller(void*)
     {
         uint32_t seq = 0;
         while (g_stop == 0)
         {
             uint32_t buf[2] = {seq, ~seq};
-            int32_t const rc = kos_call(child_cap(0), buf, sizeof(buf), sizeof(buf), KOS_NEVER);
+            int32_t const rc = kos_call(g_for_caller, buf, sizeof(buf), sizeof(buf), KOS_NEVER);
             if (rc != static_cast<int32_t>(sizeof(buf)) or buf[0] != seq + 1u or buf[1] != ~seq)
             {
                 g_bad_replies = g_bad_replies + 1;
@@ -120,28 +124,18 @@ namespace
         }
     }
 
-    bool spawn(kos_cap_t ep, kos_cap_t line, kos_cap_t note, kos::thread::Handle* out)
+    bool spawn(kos_cap_t ep, kos_cap_t note, kos::thread::Handle* out)
     {
-        kos_cap_t for_caller = KOS_CAP_NONE;
-        kos_cap_t for_waker = KOS_CAP_NONE;
-        if (kos_endpoint_badge(ep, BADGE_CALLER, &for_caller) != 0
-            or kos_endpoint_badge(ep, BADGE_WAKER, &for_waker) != 0)
+        if (kos_endpoint_badge(ep, BADGE_CALLER, &g_for_caller) != 0
+            or kos_endpoint_badge(ep, BADGE_WAKER, &g_for_waker) != 0)
         {
             return false;
         }
-        kos_cap_grant const scaps[] = {{ep, KOS_CAP_WAIT}};
-        kos_cap_grant const wcaps[] = {{for_waker, KOS_CAP_SIGNAL},
-                                       {line, KOS_CAP_WAIT},
-                                       {note, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER}};
-        kos_cap_grant const ccaps[] = {{for_caller, KOS_CAP_SIGNAL}};
-        out[0] = kos::thread::create(server, nullptr, "cr_srv", PRIO_SERVER,
-                                     {.caps = scaps, .cap_count = 1});
-        out[1] = kos::thread::create(waker, nullptr, "cr_wake", PRIO_WAKER,
-                                     {.caps = wcaps, .cap_count = 3});
-        out[2] = kos::thread::create(caller, nullptr, "cr_call", PRIO_CALLER,
-                                     {.caps = ccaps, .cap_count = 1});
-        (void)kos_handle_close(for_caller);
-        (void)kos_handle_close(for_waker);
+        g_ep = ep;
+        g_note = note;
+        out[0] = kos::thread::create(server, nullptr, "cr_srv", PRIO_SERVER);
+        out[1] = kos::thread::create(waker, nullptr, "cr_wake", PRIO_WAKER);
+        out[2] = kos::thread::create(caller, nullptr, "cr_call", PRIO_CALLER);
         return out[0].valid() and out[1].valid() and out[2].valid();
     }
 
@@ -175,7 +169,7 @@ int main(int, char**)
         return 1;
     }
     kos::thread::Handle t[3];
-    if (not spawn(ep, line, note, t))
+    if (not spawn(ep, note, t))
     {
         kos::print("[callrace] ERROR: the threads could not be created\n");
         return 1;

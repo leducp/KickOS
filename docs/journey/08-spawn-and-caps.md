@@ -3,8 +3,8 @@
 # 8. Spawn and capabilities: making threads and tasks, granting and resolving
 
 By the end of this chapter you will have seen what a capability is in the code, a 16-byte
-entry in a per-thread table, and where every entry in a running system came from. You will
-follow the kernel as it gives the first thread its table and its authority, watch the init
+entry in a per-task table, and where every entry in a running system came from. You will
+follow the kernel as it gives the first task its table and its authority, watch the init
 hand a narrower authority down to the application, and then follow the application as it
 creates an object, starts a task from a declaration with one capability granted, and narrows
 and closes its own copies. Along the way you will see every admission check a spawn passes,
@@ -78,9 +78,9 @@ Two decoding tables help with the output. `CapEntry::type` prints as a number:
 `system/include/kickos/sys/cap_rights.h`
 
 A **capability** is the right to use one kernel object in some ways. In KickOS it is a slot
-in a table that belongs to one thread. User code never holds a pointer to a kernel object.
-It holds a **handle**, a 32-bit number that names a slot in its own table. The slot says
-which object, what kind of object, and what this thread may do with it.
+in a table that belongs to one task, and that every thread of the task uses. User code never holds
+a pointer to a kernel object. It holds a **handle**, a 32-bit number that names a slot in its task's
+table. The slot says which object, what kind of object, and what this task may do with it.
 
 ```
     struct alignas(8) CapEntry
@@ -124,12 +124,12 @@ driver can write `KOS_SPAWN_DELEGATED_CAP0` (the number 1) and mean "my slot 1".
 One slot is reserved in every table (`system/include/kickos/sys/cap_index.h`): slot 0,
 `KOS_CAP_STDOUT`, the standard output. It stays empty: the kernel answers that index itself, with
 one entry it keeps for every thread (Stop 12). Every other slot,
-from `KOS_CAP_FIRST_DYNAMIC` (1) up, is the thread's own. A mutex is not in the table at all:
+from `KOS_CAP_FIRST_DYNAMIC` (1) up, is the task's own. A mutex is not in the table at all:
 it is a word in the memory of the threads that share it, the C library's locks included
 ([Mutex](04-mutex.md)).
 
-There is one more kind of power a thread can hold, and it is not in the table: the
-**authority word**, `Thread::authority`. It is a bit set of what the thread may ask the
+There is one more kind of power a task can hold, and it is not in the table: the
+**authority word**, `Task::authority`. It is a bit set of what its threads may ask the
 kernel to do that names no object: allocate memory (`KOS_AUTH_MEMORY`), create a task
 (`KOS_AUTH_TASKS`), create a console driver (`KOS_AUTH_CONSOLE`), shut down
 (`KOS_AUTH_SYSTEM`), and six more. `cap_check_authority` tests it.
@@ -157,7 +157,7 @@ type = struct kickos::CapEntry {
 [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
 
 ### Stop 2: the table is a run of chunks from one slab
-**Where:** `kernel/syscall/cap.cc`, `cap_slab_init`, `cap_slab_attach`, `cap_directory`;
+**Where:** `kernel/syscall/cap.cc`, `cap_slab_init`, `cap_table_attach`, `cap_directory`;
 `kernel/include/kickos/cap.h`, `CapChunkList`, `cap_slot`, `cap_run_free_build`
 
 Every capability entry in the system lives in one array, the **slab**. The composition sizes
@@ -166,26 +166,25 @@ it, and `kickos_kernel_pools` names it (`cap_chunks`, `cap_chunk_count`). At boo
 threads a free list through the free chunks themselves (`CapChunkList`): the first word of a
 free chunk points to the next one.
 
-A thread's table is a **run**: a few chunks taken from that list, every one or none
-(`CapChunkList::take`). `Thread::caps` points to the thread slot's **directory** row
+A task's table, `Task::caps`, is a **run**: a few chunks taken from that list, every one or none
+(`CapChunkList::take`). Its `chunks` points to the task slot's **directory** row
 (`cap_directory`), an array of chunk pointers, and `cap_slot` turns an index into an entry with
-a shift and a mask. `cap_slab_attach` reserves a run, zeroes it (a zeroed entry is an empty
+a shift and a mask. `cap_table_attach` reserves a run, zeroes it (a zeroed entry is an empty
 slot with generation 0) and calls `cap_run_free_build`, which links every dynamic slot, from
 index 1 up to the table's width, into a circular free list. The rest of the last chunk stays
 out of the list.
 
 That free list costs no memory of its own. A dead entry has no object to name, so its `obj`
 word holds the list links: the next free index in the low half, the previous one in the high
-half, both biased by one so that 0 can mean "none". `Thread::cap_free_head` is the head,
+half, both biased by one so that 0 can mean "none". `free_head` is the head,
 biased the same way.
 
-Two widths matter. Root, the first thread, gets the init's width (`cap_root_width`, 8 here,
-one chunk). Every other thread gets its task's declared width (16 here, two chunks) unless its
-spawn asks for another (`spawn_cap_width`). Each task's `CAP_SLOTS` budget is charged the whole
-chunks a spawn takes (`kcap_width_for`), and a spawn over that budget answers `-KOS_EAGAIN`.
+The table is as wide as the task's `CAP_SLOTS` budget, in whole chunks. The composition states it
+(`caps: N`), or the composer computes it from the task's other budgets. Root's task, the init,
+gets what the init needs: 8 here, one chunk. The two tasks of `initdemo` get 24, three chunks.
 
-The table never grows after the spawn. `cap_install` takes the head of the free list or
-refuses with `-KOS_EMFILE`. And only the thread itself fills it: a client's call takes no slot of
+The table never grows after the task's create. `cap_install` takes the head of the free list or
+refuses with `-KOS_EMFILE`. And only the task's own threads fill it: a client's call takes no slot of
 its server's table ([Call and reply](05-call-and-reply.md)).
 
 **Try it:** stop where the scheduler starts, before any thread has run, and look at root:
@@ -196,15 +195,15 @@ its server's table ([Call and reply](05-call-and-reply.md)).
 (gdb) set $k = &kickos::detail::g_instance.per_instance[0]
 (gdb) set $P = &kickos::kickos_kernel_pools
 (gdb) set $r = &$P->threads[0]
-(gdb) p $r->caps[0]
-$1 = (kickos::CapEntry *) 0x20002290 <kickos::(anonymous namespace)::system_pools+6048>
-(gdb) p $r->caps[1]
+(gdb) p $r->task->caps.chunks[0]
+$1 = (kickos::CapEntry *) 0x20002230 <kickos::(anonymous namespace)::system_pools+6048>
+(gdb) p $r->task->caps.chunks[1]
 $2 = (kickos::CapEntry *) 0x0 <g_isr_vector>
-(gdb) p $r->cap_width
-$3 = 8
-(gdb) p $r->cap_free_head
+(gdb) p $r->task->caps.width
+$3 = 8 '\b'
+(gdb) p $r->task->caps.free_head
 $4 = 2
-(gdb) p $r->caps[0][1]
+(gdb) p $r->task->caps.chunks[0][1]
 $5 = {obj = 524291, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
 ```
 
@@ -214,7 +213,7 @@ first free slot. Slot 1's `obj` is 524291, which is `0x00080003`: the previous f
 
 **Why, and the contract:** [Book: Naming a kernel object](../book/handles-and-the-resolve-chokepoint.md),
 [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
-(the per-thread table, the chunk sizing, and the `KickOS: cap table =` configure line)
+(the per-task table, the chunk sizing, and the `KickOS: cap table =` configure line)
 
 ### Stop 3: what root holds when it starts
 **Where:** `kernel/init/kmain.cc`, `kmain` (root's creation); `kernel/syscall/cap.cc`,
@@ -222,15 +221,17 @@ first free slot. Slot 1's `obj` is 524291, which is `0x00080003`: the previous f
 
 Root is the first thread. [Power-on](01-power-on.md) followed `kmain` building it; here we
 look only at what it is given. Root is unprivileged from its first instruction, like every
-thread but idle. Its power is entirely in its table and its authority word:
+thread but idle. Its power is entirely in its task's table and authority word:
 
 ```
-        // Ordering matters twice: after thread_create, which zeroes the TCB and would wipe the
-        // word; before sched::start(), so it is in place before root's first instruction.
+        // After thread_create, which may resolve root's task, and before root's first instruction.
         {
             IrqLock lock;
-            cap_seat_authority(root_tcb, CAP_AUTH_ALL);
-            task_run_join(root_tcb->task, root_slot);
+            if (not task_caps_attach(root_tcb->task))
+            {
+                kpanic(diag::kBootRootRun);
+            }
+            cap_seat_authority(root_tcb->task, CAP_AUTH_ALL);
         }
 ```
 
@@ -250,11 +251,11 @@ Each task the init starts runs its own image's constructors at its entry
 ```
 (gdb) p $r->name
 $6 = "root", '\000' <repeats 11 times>
-(gdb) p/x $r->authority
+(gdb) p/x $r->task->authority.v_._M_i
 $7 = 0x3ff
 (gdb) p $r->privileged
 $8 = false
-(gdb) p *$r->caps[0]@2
+(gdb) p *$r->task->caps.chunks[0]@2
 $9 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0},
       {obj = 524291, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
 ```
@@ -342,15 +343,15 @@ init does not need the capability any more.
 `continue`: the init closes handle 2, its badged copy.
 
 ```
-(gdb) p c->caps[0][1]
+(gdb) p c->task->caps.chunks[0][1]
 $2 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watch_decl = 0 '\000', gen = 0, badge = 0}
-(gdb) p c->caps[0][2]
+(gdb) p c->task->caps.chunks[0][2]
 $3 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watch_decl = 0 '\000', gen = 0, badge = 1}
 (gdb) p/x $P->tasks[3]
-$4 = {domain = 0x20003244, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002ad8}, refcount = 0x1, creator_tag = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x80, watch_bit = 0xc0, sweeping = 0x0, image = 0x1, watch_notify = 0x1, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20010424}
+$4 = {domain = 0x20002fb4, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x2000286c}, refcount = 0x1, creator_tag = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x81, watch_bit = 0xc0, sweeping = 0x0, image = 0x1, parent = 0x2, watch_notify = 0x1, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20010424, caps = {chunks = 0x200036d8, free_head = 0x2, width = 0x18, irq_live = 0x0}, authority = {...}}
 (gdb) p $P->threads[1].name
 $5 = "main", '\000' <repeats 11 times>
-(gdb) p/x $P->threads[1].authority
+(gdb) p/x $P->tasks[3].authority.v_._M_i
 $6 = 0x71
 ```
 
@@ -359,7 +360,7 @@ is the badged copy of the notification: its badge is stored as bit + 1, so `badg
 bit 0. A declared task's record is fixed by its declaration, counted from the end of the task
 array (`decl_slot` in `kernel/task/task.cc`), so `main`, the first declaration, is in
 `tasks[3]`. That task has one member (`main`), was created by the thread whose kill tag is 1
-(root, slot 0), has its ceiling, is marked started (`0x80`), and carries the watch:
+(root, slot 0), has its ceiling, is marked started (`0x80`), has its table of 24 slots, and carries the watch:
 `watch_bit` holds bit 0 with the events it asks for above it. `exit_status` starts at 130
 (`KOS_EXIT_CANCELLED`): a task whose members are all cancelled ends with that status. Root
 holds `0x3ff`; `main` holds `0x71`, the four bits its composition lists: memory (1), system
@@ -397,16 +398,17 @@ holds `0x3ff`; `main` holds `0x71`, the four bits its composition lists: memory 
 that already holds its budget of endpoints is refused with `-KOS_EAGAIN`, so one task cannot
 empty a pool that others need; a full pool is `-KOS_ENOMEM`. The one reference is the creator's: an
 object lives exactly as long as some capability names it. Then `cap_install` puts a capability
-with every right into the caller's table:
+with every right into the table of the caller's task:
 
 ```
-        uint32_t const index = cap_run_peek_free(c->cap_free_head);
+        CapTable* const t = &c->task->caps;
+        uint32_t const index = cap_run_peek_free(t->free_head);
         if (index == KCAP_NO_SLOT)
         {
             return -KOS_EMFILE;
         }
         CapEntry const* const e =
-            cap_install_at(c, static_cast<int>(index), obj_handle, type, rights,
+            cap_install_at(t, static_cast<int>(index), obj_handle, type, rights,
                            KCAP_BADGE_NONE);
         *out_cap = (static_cast<uint32_t>(e->gen) << KCAP_INDEX_BITS) | index;
         return 0;
@@ -422,27 +424,27 @@ own, beside the one that holds the status, because a handle may use all 32 bits.
 ```
 (gdb) break kickos::endpoint_create
 (gdb) continue
-(gdb) p $k->currents.cells[0]->cap_width
-$1 = 16
+(gdb) p $k->currents.cells[0]->task->caps.width
+$1 = 24 '\030'
 (gdb) break kickos::cap_install
 (gdb) continue
 (gdb) p c->name
 $2 = "main", '\000' <repeats 11 times>
-(gdb) p c->cap_free_head
+(gdb) p c->task->caps.free_head
 $3 = 2
 (gdb) finish
 Value returned is $4 = 0
 (gdb) p/x *out_cap
 $5 = 0x1
-(gdb) p $k->currents.cells[0]->caps[0][1]
+(gdb) p $k->currents.cells[0]->task->caps.chunks[0][1]
 $6 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 15 '\017', watch_decl = 0 '\000', gen = 0, badge = 0}
-(gdb) p $k->currents.cells[0]->cap_free_head
+(gdb) p $k->currents.cells[0]->task->caps.free_head
 $7 = 3
 (gdb) p/d $P->endpoints.arrays.refs[0]
 $8 = 1
 ```
 
-`main`'s table is 16 wide. It gets handle 1: slot 1, generation 0. The entry names endpoint 0
+`main`'s table is 24 wide. It gets handle 1: slot 1, generation 0. The entry names endpoint 0
 (pool index 0, generation 0) with all four rights (15). The free head went from 2 to 3. The
 head is the slot number plus one, so it named slot 1 before the call and names slot 2 after it.
 
@@ -500,8 +502,9 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
    (`domain_default_user`); on a board with page tables it would get an address space of its
    own ([The MMU](10-the-mmu.md)). Back in `task_build`, `task_sched_inherit` copies the
    creator's scheduling grant and the declaration narrows it to its own ceiling and cores.
-6. **Spawn the entry thread** with `spawn_locked` (Stops 8 to 10), at the declared priority and
-   authority, with the grants staged above.
+6. **Spawn the entry thread** with `spawn_locked` (Stops 8 to 10), at the declared priority. This
+   also fills the task's capability table with the grants staged above. The declaration's authority
+   goes into the task's record.
 7. **Write the task's handle** (`task_handle`) to the caller, and for a declaration that serves the
    console end the hand-over its creator began (Stop 12), then start the entry thread.
 
@@ -599,7 +602,7 @@ kernel picks theirs. Before each of these, `stack_pop` finds the free list empty
 
 ### Stop 8: the spawn checks everything before it claims anything
 **Where:** `kernel/syscall/syscall_thread.cc`, `spawn_locked`, `spawn_admit`, `spawn_stack_admit`,
-`spawn_windows_admit`, `spawn_authority_admit`, `spawn_masked`, `spawn_params_in`
+`spawn_windows_admit`, `task_caps_give`, `spawn_masked`, `spawn_params_in`
 
 Every thread is made by `spawn_locked`. A task create calls it for the entry thread, with the
 grants it already staged. `kos_thread_create` reaches it through `thread_create_call` and
@@ -611,11 +614,10 @@ leaves nothing behind.
 
 1. **`spawn_admit`.** The priority is in range (priority 0 is idle's alone). The stack, if
    given, is large enough, aligned, and (with the MPU enforcing) a block the caller may grant
-   (`spawn_stack_admit`). The device windows are admissible (`spawn_windows_admit`). Every
-   authority bit asked for is one the caller holds (`spawn_authority_admit`): authority only
-   narrows on the way down.
-2. **The grant list.** Copied in one pass (`grants_in`), then checked entry by entry
-   (`grants_admit`):
+   (`spawn_stack_admit`). The device windows are admissible (`spawn_windows_admit`).
+2. **The grant list, for a task's entry thread alone.** A thread added to a running task is given no
+   capability: it shares the task's table. A create copied the list in one pass (`grants_in`); here
+   it is checked entry by entry (`grants_admit`):
 
 ```
             for (int i = 0; i < n; i++)
@@ -627,7 +629,7 @@ leaves nothing behind.
                     return -KOS_EBADF;
                 }
                 // Narrow-only, with one exception: an endpoint cap carrying the handout right
-                // may seat CAP_WAIT in the child without holding it.
+                // may seat CAP_WAIT in the new task without holding it.
                 uint8_t grantable = e->rights;
                 // ...
                 if ((e->rights & CAP_TRANSFER) == 0
@@ -637,25 +639,25 @@ leaves nothing behind.
                 }
 ```
 
-   The source must be a live capability of the spawner, it must carry `TRANSFER`, and the
-   child's rights are a subset of the parent's. The one exception is `HANDOUT`: a holder of an
+   The source must be a live capability of the creator, it must carry `TRANSFER`, and the
+   new task's rights are a subset of the creator's. The one exception is `HANDOUT`: a holder of an
    endpoint with `HANDOUT` may give `WAIT` (the right to receive) without holding it. That is
    how the init, which narrowed `WAIT` away in Stop 4, still starts a server on its endpoint.
-   Each grant lands at child slot `KOS_SPAWN_DELEGATED_CAP0 + i` unless the caller names a
+   Each grant lands at the new task's slot `KOS_SPAWN_DELEGATED_CAP0 + i` unless the caller names a
    slot, and two grants may not land on the same slot (`-KOS_EINVAL`).
 
 3. **The task.** `kos_thread_create` adds the child to the caller's own task; a create adds the
    entry thread to the task it just built. An ended task takes no member (`-KOS_EBUSY`), and
    the priority must not exceed the task's ceiling (`-KOS_EPERM`).
 
-Only then does it claim: the task's `CAP_SLOTS` budget for the child's width, a thread slot
+Only then does it claim: a thread slot
 (`ThreadPool::alloc`, charged to the task), a stack (Stop 7), the argument block at the top of
-the stack for a create's entry thread, the MPU region set (`thread_regions_stage`), a
-capability run of the child's width (`cap_slab_attach`), a check of the grants against the
-destination task's object budgets (`task_object_admit_grants`), and last, one reference per
-granted object (`obj_ref_inc`). Each failure undoes what was claimed before it
-(`spawn_unwind`). The reference bump is last because it is the one step whose undo would
-otherwise have to reach into the finished child.
+the stack for a create's entry thread, the MPU region set (`thread_regions_stage`), and last, for an entry
+thread, the task's table (`task_caps_give`): the grants are checked against the
+task's object budgets (`task_object_admit_grants`), the table is taken from the slab
+(`task_caps_attach`), and each granted object gets one more reference (`obj_ref_inc`) and its slot
+(`cap_install_at`). Each failure undoes what was claimed before it
+(`spawn_unwind`).
 
 **Try it:** stop on the TCB build for `sink`, then return into `spawn_locked` to see what was
 staged:
@@ -663,8 +665,8 @@ staged:
 ```
 (gdb) break kickos::thread_create if $_streq(attr.name, "sink")
 (gdb) continue
-(gdb) p attr.cap_width
-$1 = 16
+(gdb) p attr.task->caps
+$1 = {chunks = 0x200036cc <...>, free_head = 3, width = 24 '\030', irq_live = 0 '\000'}
 (gdb) p attr.task->refcount
 $2 = 0 '\000'
 (gdb) p stack_base
@@ -674,8 +676,7 @@ $4 = 8192
 (gdb) p arg
 $5 = (void *) 0x20027fe0
 (gdb) finish
-kickos::spawn_locked (...) at .../kernel/syscall/syscall_thread.cc:1273
-1273	        task_run_join(tk, i);
+kickos::spawn_locked (...) at .../kernel/syscall/syscall_thread.cc:1148
 (gdb) p $k->dest_stage[0]
 $6 = 1
 (gdb) p/x $k->grant_stage[0].rights_mask
@@ -684,9 +685,10 @@ $7 = 0x1
 $8 = 3
 ```
 
-The child's table is 16 wide. The task has no member yet. The stack is the block the kernel
+The task's table is 24 wide, and its first free slot is 2 (3, biased by one): slot 1 is taken
+already. The task has no member yet. The stack is the block the kernel
 picked in Stop 7, and the argument is the `kos_task_args` block at its top. The single grant
-goes to child slot 1 with the rights `0x1`, `WAIT`. It names endpoint 0, which now
+is in slot 1 with the rights `0x1`, `WAIT`. It names endpoint 0, which now
 has three references: `main`'s, the published console's and the one taken for `sink`.
 
 **Why, and the contract:** [Book: The syscall path](../book/the-syscall-path-trap-dispatch-return.md)
@@ -699,8 +701,7 @@ has three references: `main`'s, the published console's and the one taken for `s
 `arch/arm/common/arch_arm_common.cc`, `arch_context_init`
 
 `thread_create` fills the thread control block (TCB) from the staged `ThreadAttr`. It zeroes
-the TCB first, then seats the capability run and its free head (after the zeroing, or they
-would be wiped), copies the name, sets the priority and policy, and takes a reference on the
+the TCB first, copies the name, sets the priority and policy, and takes a reference on the
 task (`task_ref`): a thread holds its task for its whole life, and `task_ref` takes the
 domain reference when the group goes from empty to one member.
 
@@ -752,38 +753,18 @@ how those are committed at the context switch.
 **Why, and the contract:** [Book: Context switching and the silicon contract](../book/context-switching-and-the-silicon-contract.md),
 [Reference: invariants, "Context switch & FP save/restore"](../reference/invariants.md#context-switch--fp-saverestore)
 
-### Stop 10: seat the slots, then make it runnable
+### Stop 10: the authority, then make it runnable
 **Where:** `kernel/syscall/syscall_thread.cc`, the end of `spawn_locked`, `task_create_locked`,
-`task_create_call`; `kernel/syscall/cap.cc`, `cap_seat_authority`,
-`cap_install_at`; `kernel/sched/sched.cc`, `sched::add`
+`task_create_call`; `kernel/syscall/cap.cc`, `cap_seat_authority`; `kernel/sched/sched.cc`,
+`sched::add`
 
-After `thread_create` nothing may fail. The order is:
+After `thread_create` nothing may fail. For a task, `task_create_locked` then writes the authority
+of the declaration into the task's record (`cap_seat_authority`), before the entry thread can run. It
+was checked with the declaration (Stop 6). Slot 0 of the table stays empty, whatever is published
+(Stop 12). Each grant has the badge it had in the creator's table.
 
-```
-        thread_create(&k.threads.slots()[i], p->entry, arg, stack, stack_size, attr);
-        // Nothing below here may fail: the validation above guarantees each install succeeds,
-        // and the reference loop already holds a reference for every cap seated here.
-        Thread* const made = &k.threads.slots()[i];
-        task_run_join(tk, i);
-        cap_seat_authority(made, p->authority);
-        for (int ci = 0; ci < ncaps; ci++)
-        {
-            // ...
-            CapEntry const& e = grant_source(spawner, ci);
-            cap_install_at(made, static_cast<int>(k.dest_stage[ci]), cap_obj(e),
-                           static_cast<CapType>(e.type), k.grant_stage[ci].rights_mask,
-                           cap_badge(e));
-        }
-        // ...
-        if (into == nullptr)
-        {
-            sched::add(made, lock);
-        }
-```
-
-Slot 0 stays empty, whatever is published (Stop 12). The authority word is seated from the
-(already checked) request; for an entry thread that is the declaration's authority. Each grant
-goes to its slot, with the badge it had in the parent.
+A thread that joins a running task gets no authority of its own and no slot: it has what its task
+has.
 
 `sched::add` marks the child READY and links it into a ready queue. A thread of the caller's
 own task is added here. A create's entry thread is added by the create once nothing can fail
@@ -842,15 +823,16 @@ then runs at once: it narrows its grant and parks in its first receive. Only aft
 `kos_grant_endpoint("/svc/console")`, which answers handle 1, and its loop calls `kos_reply_recv` on it to
 wait for a message. The kernel turns that handle into an endpoint through `cap_resolve_e`, the one function every syscall that
 names an object goes through. [The first syscall, Stop 8](02-first-syscall.md) walks it line by
-line. In short: `cap_lookup` checks that the index is inside this thread's table, that the slot
+line. In short: `cap_lookup` checks that the index is inside the table of the thread's task, that the slot
 is not empty, and that the generation matches; `cap_resolve_e` then checks the type, then the
 rights (`(rights & need) == need`), then that the object is the one the slot was given, then
 asks the object pool, which checks the object's own generation. The caller holds `IrqLock` from
 the resolve through the use, so no close can free the object in between.
 
-The point to notice here is whose table is searched: `c`, the calling thread's own. The same
+The point to notice here is whose table is searched: that of the calling thread's task. The same
 number 1 names `main`'s endpoint capability in `main`'s table and `sink`'s own copy in
-`sink`'s table. Possession is per thread.
+`sink`'s table. Possession is per task. `worker`, a second thread of `main`'s task, would find
+`main`'s capability at number 1.
 
 **Try it:**
 
@@ -861,11 +843,11 @@ number 1 names `main`'s endpoint capability in `main`'s table and `sink`'s own c
 $1 = kickos::CapType::CAP_ENDPOINT
 (gdb) p need
 $2 = 1 '\001'
-(gdb) p c->caps[0][1]
+(gdb) p c->task->caps.chunks[0][1]
 $3 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 1 '\001', watch_decl = 0 '\000', gen = 0, badge = 0}
-(gdb) p/x c->authority
+(gdb) p/x c->task->authority.v_._M_i
 $4 = 0x0
-(gdb) p c->caps[0][0]
+(gdb) p c->task->caps.chunks[0][0]
 $5 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
 (gdb) bt 4
 #0  kickos::cap_resolve_e (c=c@entry=0x20002b00 <...>, cap_handle=cap_handle@entry=1, want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=1 '\001', ...)
@@ -932,7 +914,7 @@ Value returned is $3 = 0
 $4 = 3
 (gdb) p 'kickos::(anonymous namespace)::g_cap_all'.per_instance[0].stdout_entry
 $5 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 2 '\002', watch_decl = 0 '\000', gen = 0, badge = 16777216}
-(gdb) p $k->currents.cells[0]->caps[0][0]
+(gdb) p $k->currents.cells[0]->task->caps.chunks[0][0]
 $6 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
 ```
 
@@ -956,7 +938,7 @@ $7 = "worker\000\000\000\000\000\000\000\000\000"
 ("Low-barrier is a hard constraint")
 
 ### Stop 13: closing a capability
-**Where:** `kernel/syscall/cap.cc`, `handle_close`, `obj_close_protocol`, `endpoint_rights_dropped`,
+**Where:** `kernel/syscall/cap.cc`, `handle_close`, `entry_release`, `obj_release_protocol`, `endpoint_rights_dropped`,
 `cap_slot_vacate`, `obj_ref_drop`
 
 The init no longer needs the badged copy of Stop 4 once the watch is armed. `kos_handle_close(copy)`
@@ -972,31 +954,31 @@ reaches `handle_close`:
         {
             return -KOS_EPERM; // the kernel's seat
         }
-        obj_close_protocol(c, *e, /*teardown=*/false, held);
-        CapEntry const detached = *e;
-        // Vacated BEFORE the ref drops, so no stale handle resolves during the drop, and
-        // after the copy above, whose obj the vacate overwrites.
-        cap_slot_vacate(c, cap_handle & KCAP_INDEX_MASK, e);
-        obj_ref_drop(detached, /*teardown=*/false, held);
+        entry_release(c->task, cap_handle & KCAP_INDEX_MASK, e, held);
         return 0;
 ```
+
+`entry_release` copies the entry, then does steps 2 to 4 on the copy. If one of them made a switch
+due, it takes it as its very last act.
 
 Four steps:
 
 1. **Look up**, with the same `cap_lookup` as a resolve. A reserved slot cannot be closed.
-2. **The type's close protocol** (`obj_close_protocol`). Most types have nothing to do, a
-   notification among them, and none refuses the close. An endpoint counts its receivers and its
-   `HANDOUT` holders, so `endpoint_rights_dropped` takes this capability's rights off those
-   counts. If that leaves no receiver and no `HANDOUT` holder, nobody can serve the endpoint
-   any more, and every parked sender is answered `-KOS_ECONNREFUSED` at once (`refuse_senders`)
-   rather than left waiting, unless the endpoint is the console a live task serves.
-3. **Vacate the slot** (`cap_slot_vacate`): generation + 1, type empty, rights 0, and the slot
+2. **Vacate the slot** (`cap_slot_vacate`): generation + 1, type empty, rights 0, and the slot
    goes to the **tail** of the free list. The tail, not the head, so a slot is reused as late
    as possible and its generation turns over slowly.
+3. **The type's release protocol** (`obj_release_protocol`). Most types have nothing to do, a
+   notification among them, and none refuses the close. An endpoint counts its receivers and its
+   `HANDOUT` holders, so `endpoint_rights_dropped` takes this capability's rights off those
+   counts. If that leaves nobody who can receive, every thread parked receiving there gets
+   `-KOS_EBADF`: another thread of this task may have been waiting through this very capability. If
+   it leaves no receiver and no `HANDOUT` holder, nobody can serve the endpoint
+   any more, and every parked sender is answered `-KOS_ECONNREFUSED` at once (`senders_refuse`)
+   rather than left waiting, unless the endpoint is the console a live task serves.
 4. **Drop the reference** (`obj_ref_drop`): `refs - 1`, and the object is freed when it
    reaches 0. Destroy-on-last-close. Here slot 1 and the watch still hold references.
 
-From the moment of step 3, handle 2 in the init is stale. If the init used it again,
+From the moment of step 2, handle 2 in the init is stale. If the init used it again,
 `cap_lookup` would find generation 1 where the handle says 0, and answer `-KOS_EBADF`. When
 slot 2 is reused, its new handle is `0x00010002`, not 2.
 
@@ -1007,15 +989,15 @@ slot 2 is reused, its new handle is `0x00010002`, not 2.
 (gdb) continue
 (gdb) p cap_handle
 $1 = 2
-(gdb) p c->caps[0][2]
+(gdb) p c->task->caps.chunks[0][2]
 $2 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watch_decl = 0 '\000', gen = 0, badge = 1}
-(gdb) p c->cap_free_head
+(gdb) p c->task->caps.free_head
 $3 = 4
 (gdb) finish
 Value returned is $4 = 0
-(gdb) p $k->currents.cells[0]->caps[0][2]
+(gdb) p $k->currents.cells[0]->task->caps.chunks[0][2]
 $5 = {obj = 524292, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 1}
-(gdb) p $k->currents.cells[0]->cap_free_head
+(gdb) p $k->currents.cells[0]->task->caps.free_head
 $6 = 4
 ```
 
@@ -1027,29 +1009,30 @@ went to the tail.
 **Why, and the contract:** [Book: Naming a kernel object, "Lifecycle"](../book/handles-and-the-resolve-chokepoint.md#lifecycle-refcount-and-destroy-on-last-close),
 [Book: A stale handle must not be usable](../book/stale-handles-generation-width-and-allocation-policy.md),
 [Book: Adding a kernel object type](../book/adding-a-kernel-object-type-the-additive-recipe.md)
-(the close protocol before the reference drop)
+(the release protocol before the reference drop)
 
 ### Stop 14: the other ways a capability changes hands
 **Where:** `kernel/syscall/cap.cc`, `cap_narrow`, `cap_teardown`;
 `kernel/notify/notify.cc`, `notify_badge`
 
-The spawn's grant list, and the create's, are the paths by which a thread copies a capability
-it holds into another thread's table. The other ways a table changes are narrower:
+A task create's grant list is the path by which a task copies a capability
+it holds into another task's table. The other ways a table changes are narrower:
 
 - **Narrowing in place.** `kos_cap_narrow(cap, mask)` (`cap_narrow`) keeps `rights & mask`.
   It never widens. Dropping `WAIT` or `HANDOUT` from an endpoint capability moves the
   endpoint's counts exactly as a close of those rights would. With the pseudo-handle
-  `KOS_CAP_AUTHORITY` it narrows the authority word instead. The init narrows its server
+  `KOS_CAP_AUTHORITY` it narrows the authority word of the task instead. The init narrows its server
   endpoints this way (Stop 4), and `main` its
   endpoint, to `SIGNAL | TRANSFER | HANDOUT`, so `sink` is the only receiver.
-- **A badged copy in your own table.** `kos_notify_badge` mints a second capability to the
+- **A badged copy in your own task's table.** `kos_notify_badge` mints a second capability to the
   same notification with a badge, so the bit a holder raises says who raised it. The init uses
   one per task it starts. `kos_endpoint_badge` does the same for an endpoint.
-- **Everything at once on exit.** `cap_teardown` closes every slot of a dying thread through
-  the same protocol and reference drop as `handle_close`. [Fault and kill](09-fault-and-kill.md)
+- **Everything at once when the task ends.** The last thread of a task closes every slot of its
+  table, through the same steps as `handle_close` (`cap_teardown`). The end of another thread closes
+  none. [Fault and kill](09-fault-and-kill.md)
   follows it.
 
-There is no system call that moves a capability between two running threads, and no message
+There is no system call that moves a capability between two running tasks, and no message
 carries one.
 
 **Try it:** `main`'s narrow, the second `cap_narrow` of the run:
@@ -1059,7 +1042,7 @@ carries one.
 (gdb) continue
 (gdb) p/x mask
 $1 = 0xe
-(gdb) p c->caps[0][1]
+(gdb) p c->task->caps.chunks[0][1]
 $2 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 15 '\017', watch_decl = 0 '\000', gen = 0, badge = 0}
 (gdb) p $P->endpoints.slots[0].recv_holders
 $3 = 2 '\002'
@@ -1067,7 +1050,7 @@ $3 = 2 '\002'
 $4 = 1 '\001'
 (gdb) finish
 Value returned is $5 = 0
-(gdb) p $k->currents.cells[0]->caps[0][1]
+(gdb) p $k->currents.cells[0]->task->caps.chunks[0][1]
 $6 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 14 '\016', watch_decl = 0 '\000', gen = 0, badge = 0}
 (gdb) p $P->endpoints.slots[0].recv_holders
 $7 = 1 '\001'
@@ -1086,13 +1069,12 @@ root's table in Stop 4, `badge = 1`.
 ## What you have seen
 
 Root starts with every authority bit and no capability. The init creates objects, narrows its
-own copies, starts a task per composition entry, and each task's first thread gets only the
+own copies, starts a task per composition entry, and each task gets only the
 authority its declaration names. From there, an application does the same on a smaller scale:
 it creates an object (one reference, one full capability), starts a declared task (a group
-named by a handle and owned by its creator), and spawns threads whose grants are checked
-against the spawner's own table and can only narrow. The kernel checks everything before it
-claims anything, claims in an order that can be undone, and seats the child's slots only when
-nothing can fail any more. Closing reverses one capability: protocol, then a new generation,
+named by a handle and owned by its creator), whose grants are checked
+against its own table and can only narrow, and spawns threads, which share all their task holds. The
+kernel checks everything before it claims anything, and claims in an order that can be undone. Closing reverses one capability: a new generation, then the protocol,
 then the reference.
 
 ## Where to next

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Capability-table manager (see cap.h): the per-thread naming and rights layer over the
+// Capability-table manager (see cap.h): the per-task naming and rights layer over the
 // global object pools, plus the object-side refcounts that own destroy-on-last-close.
 
 #include <kickos/ampwindow.h>
@@ -74,7 +74,7 @@ namespace kickos
             return CAP_KINDS[static_cast<uint32_t>(type)].budget;
         }
 
-        // The kinds whose budget is a count of the objects a task's members hold.
+        // The kinds whose budget is a count of the objects a task holds.
         constexpr bool held_budget(BudgetKind kind)
         {
             return kind == BudgetKind::ENDPOINTS or kind == BudgetKind::NOTIFICATIONS
@@ -146,21 +146,6 @@ namespace kickos
             return g_cap_all.get();
         }
 
-        // `teardown` is the noreturn exit path, which must never strand a parked waiter: a last
-        // reference dropped there with a waiter still linked LEAKS the object instead, refs
-        // floored at 1. Unreachable via close, since a parked waiter is BLOCKED and pins its
-        // own cap, or is a writer moved off the console before its reference goes.
-        bool leaks(bool parked, uint8_t* refs, bool teardown)
-        {
-            if (not parked)
-            {
-                return false;
-            }
-            KICKOS_ASSERT(teardown);
-            *refs = 1;
-            return true;
-        }
-
 #if KICKOS_HAVE_ASPACE
         // FRAME_RUNS or PAGES of the runs `t`'s record pays for: every run any incarnation of
         // it minted, until the run's last holder let it go. O(the record's runs).
@@ -221,7 +206,7 @@ namespace kickos
         // Drop one reference to an object and free it at the last. A new type reaching the
         // default without its own arm traps in debug and leaks in release; a silent skip would
         // lose the reference with no diagnostic.
-        void obj_ref_drop(CapEntry const& e, bool teardown, Held held)
+        void obj_ref_drop(CapEntry const& e, Held held)
         {
             Kernel& k = kernel();
             int const obj_handle = cap_obj(e);
@@ -229,21 +214,18 @@ namespace kickos
             {
             case CapType::CAP_ENDPOINT:
             {
-                // The last WAIT or HANDOUT holder leaving has already emptied send_waiters, and a
-                // receiver parks only with a WAIT cap of its own.
+                // The last WAIT holder leaving has emptied recv_waiters and ended the server, and
+                // the last of either right send_waiters; a stdout writer is moved off the console
+                // before its reference goes.
                 int const idx = obj_ref_last(k.endpoints, k.endpoints.refs(), obj_handle);
                 if (idx < 0)
                 {
                     return;
                 }
                 Endpoint const* const ep = k.endpoints.slot(idx);
-                if (leaks(not ep->send_waiters.empty() or not ep->recv_waiters.empty(),
-                          &k.endpoints.refs()[idx], teardown))
-                {
-                    return;
-                }
-                // A live server pins a WAIT-bearing cap. A slot freed with the field set would
-                // leave a chain entry pointing into a reused endpoint.
+                KICKOS_ASSERT(ep->send_waiters.empty() and ep->recv_waiters.empty());
+                // A slot freed with the field set would leave a chain entry pointing into a
+                // reused endpoint.
                 KICKOS_ASSERT(ep->server == nullptr);
                 k.endpoints.free(obj_handle);
                 return;
@@ -278,26 +260,31 @@ namespace kickos
             }
         }
 
-        // `s` leaves `ep`'s queue and wakes with `answer`, the highest one woken in `*top` for the
-        // caller to reschedule for.
-        void sender_answer(Endpoint* ep, Thread* s, intptr_t answer, Thread** top, Held held)
+        // `t` leaves `queue`, one of an endpoint's two, and wakes with `answer`, the highest one
+        // woken in `*top` for the caller to reschedule for.
+        void waiter_answer(List& queue, Thread* t, intptr_t answer, Thread** top, Held held)
         {
-            ep->send_waiters.unlink(&s->link);
-            s->clear_wait_edge();
+            queue.unlink(&t->link);
+            t->clear_wait_edge();
             // A SEND_WAIT caller returns via kos_call's call_state clear.
-            s->wait_result = answer;
-            if (sched::wake_no_resched(s, held))
+            t->wait_result = answer;
+            if (sched::wake_no_resched(t, held))
             {
-                sched::keep_top(s, top, held);
+                sched::keep_top(t, top, held);
+            }
+        }
+
+        void waiters_refuse(List& queue, intptr_t answer, Thread** top, Held held)
+        {
+            while (not queue.empty())
+            {
+                waiter_answer(queue, thread_of(queue.head), answer, top, held);
             }
         }
 
         void senders_refuse(Endpoint* ep, Thread** top, Held held)
         {
-            while (not ep->send_waiters.empty())
-            {
-                sender_answer(ep, thread_of(ep->send_waiters.head), -KOS_ECONNREFUSED, top, held);
-            }
+            waiters_refuse(ep->send_waiters, -KOS_ECONNREFUSED, top, held);
         }
 
         void refuse_senders(Endpoint* ep, Held held)
@@ -371,7 +358,7 @@ namespace kickos
                 {
                     answer = -KOS_ECONNREFUSED;
                 }
-                sender_answer(from, s, answer, top, held);
+                waiter_answer(from->send_waiters, s, answer, top, held);
             }
             if (from->server != nullptr)
             {
@@ -379,12 +366,52 @@ namespace kickos
             }
         }
 
-        // `dropped` leaves a cap naming endpoint `obj`, by a close, a teardown or a narrow. The
-        // drop that leaves no WAIT and no HANDOUT holder makes the endpoint dead for good, and
-        // every parked sender is refused -KOS_ECONNREFUSED, the published console while its task
-        // lives excepted.
-        void endpoint_rights_dropped(Thread* closer, int obj, uint8_t dropped, bool teardown,
-                                     Held held)
+        // What a release leaves the scheduler, paid as its last act: on an inline swap the rest of
+        // a span waits for the thread's next turn, and a sibling runs in between.
+        struct ReleaseOwed
+        {
+            Thread* top = nullptr; // the highest thread readied
+            bool lowered = false;  // the calling thread lost a priority it was lent
+        };
+
+        void release_settle(ReleaseOwed const& owed, Held held)
+        {
+            if (owed.top != nullptr)
+            {
+                sched::resched_after_wake(owed.top, held);
+                return;
+            }
+            if (owed.lowered)
+            {
+                sched::reschedule(nullptr, held);
+            }
+        }
+
+        // `ep`'s server serves it no more, and gives back what its callers lent it: a dying one
+        // has only the rest of its teardown left, and keeps it.
+        void server_ends(Endpoint* ep, ReleaseOwed* owed, Held held)
+        {
+            Thread* const server = ep->server;
+            endpoint_server_clear(ep);
+            if (server->dying)
+            {
+                return;
+            }
+            uint8_t const lent = server->prio;
+            pi_settle(server, held);
+            if (server == sched::current() and server->prio != lent)
+            {
+                owed->lowered = true;
+            }
+        }
+
+        // `dropped` leaves a cap naming endpoint `obj` in the table of `closer`, by a close, a
+        // sweep or a narrow. The drop that leaves no WAIT holder ends every wait to receive there
+        // with -KOS_EBADF. The one that leaves no WAIT and no HANDOUT holder makes the endpoint
+        // dead for good, and every parked sender is refused -KOS_ECONNREFUSED, the published
+        // console while its task lives excepted.
+        void endpoint_rights_dropped(Task const* closer, int obj, uint8_t dropped,
+                                     ReleaseOwed* owed, Held held)
         {
             Endpoint* ep = kernel().endpoints.resolve(obj);
             if (ep == nullptr)
@@ -398,27 +425,19 @@ namespace kickos
             }
             if ((dropped & CAP_WAIT) != 0)
             {
-                // This closer was the conventional server: drop the dangling pointer (else a
-                // later D2 boost writes a reused TCB) and kill any lingering D2 donation. A dying
-                // closer is never rescheduled, so it skips its own recompute.
-                if (ep->server == closer)
-                {
-                    endpoint_server_clear(ep);
-                    // A live closer self-lowers: give up the CPU if a higher thread is now the
-                    // top runnable.
-                    if (not teardown)
-                    {
-                        uint8_t const np = thread_effective_prio(closer);
-                        if (np != closer->prio)
-                        {
-                            sched::set_prio(closer, np, held);
-                            sched::reschedule(nullptr, held);
-                        }
-                    }
-                }
                 if (ep->recv_holders != 0)
                 {
                     ep->recv_holders--;
+                }
+                // A server of another task keeps serving on the cap that task holds.
+                if (ep->server != nullptr
+                    and (ep->recv_holders == 0 or ep->server->task == closer))
+                {
+                    server_ends(ep, owed, held);
+                }
+                if (ep->recv_holders == 0)
+                {
+                    waiters_refuse(ep->recv_waiters, -KOS_EBADF, &owed->top, held);
                 }
             }
             if (not servable or endpoint_servable(ep))
@@ -428,18 +447,18 @@ namespace kickos
 #if KICKOS_AMP_NODE
             endpoint_far_held_refuse(ep, held);
 #endif
-            refuse_senders(ep, held);
+            senders_refuse(ep, &owed->top, held);
         }
 
-        // Per-type close/exit protocol, run BEFORE detach + drop at both call sites. No kind
-        // refuses a close.
-        void obj_close_protocol(Thread* closer, CapEntry& e, bool teardown, Held held)
+        // Per-type release protocol of `e`, a copy of an entry the table of `closer` no longer
+        // holds, its reference still counted. No kind refuses a close.
+        void obj_release_protocol(Task const* closer, CapEntry& e, ReleaseOwed* owed, Held held)
         {
             switch (static_cast<CapType>(e.type))
             {
             case CapType::CAP_ENDPOINT:
             {
-                endpoint_rights_dropped(closer, cap_obj(e), e.rights, teardown, held);
+                endpoint_rights_dropped(closer, cap_obj(e), e.rights, owed, held);
                 return;
             }
 #if KICKOS_HAVE_ASPACE
@@ -453,7 +472,7 @@ namespace kickos
             {
                 // NOTHING. A waiter parks on the NOTIFICATION and not on the line, so closing
                 // a capability naming this line neither reaches that waiter nor needs to know
-                // whether a WAIT-bearing alias survives in this table. The binding leaves its
+                // whether a WAIT-bearing alias survives in the table. The binding leaves its
                 // object's signaller chain at irq_ref_drop, once its own last reference goes.
                 return;
             }
@@ -766,7 +785,7 @@ namespace kickos
         constexpr CapType HELD_TYPE[HELD_POOLS] = {CapType::CAP_ENDPOINT, CapType::CAP_IRQ,
                                                    CapType::CAP_NOTIFY};
 
-        // One task's holdings: how many distinct slots of each held pool its members hold, and
+        // One task's holdings: how many distinct slots of each held pool it holds, and
         // its budget of each, which is the whole of its ceiling.
         struct TaskObjectHolds
         {
@@ -896,11 +915,11 @@ namespace kickos
             }
         }
 
-        // Count the task's objects from its members' capabilities and bindings, each pool slot
+        // Count the task's objects from its table and its members' bindings, each pool slot
         // once however many references keep it alive: thread and IRQ bindings retain
         // notifications after their capabilities close. Marks with `epoch`, and counts each kind
-        // up to the budgets holds_begin seated in `out`. O(the capability slots of t's members,
-        // plus their bindings).
+        // up to the budgets holds_begin seated in `out`. O(t's capability slots, plus its
+        // members).
         void task_object_holds(Task const* t, uint16_t epoch, TaskObjectHolds* out)
         {
             if (t == nullptr)
@@ -915,13 +934,11 @@ namespace kickos
                     (void)stage_object(CapType::CAP_NOTIFY, notify_bound_handle(th->notify_bound),
                                        epoch, out);
                 }
-                uint32_t const end = thread_cap_capacity(th);
-                for (uint32_t e = 0; e < end; e++)
-                {
-                    CapEntry const* const entry = cap_slot(th->caps, e);
-                    (void)stage_object(static_cast<CapType>(entry->type), cap_obj(*entry), epoch,
-                                       out);
-                }
+            }
+            for (uint32_t e = 0; e < t->caps.width; e++)
+            {
+                CapEntry const* const entry = cap_slot(t->caps.chunks, e);
+                (void)stage_object(static_cast<CapType>(entry->type), cap_obj(*entry), epoch, out);
             }
 #if KICKOS_KERNEL_CORES > 1
             // Each binding retiring at its record's charge, and the notification it still
@@ -964,7 +981,7 @@ namespace kickos
         return static_cast<uint32_t>(holds.count[held_of_kind(kind)]);
     }
 
-    // O(the capability slots of t's members, plus their bindings, plus n).
+    // O(t's capability slots, plus its members, plus n).
     bool task_object_admit_grants(Task const* t, Thread* spawner, kos_cap_grant const* grants, int n)
     {
         if (t == nullptr or n <= 0)
@@ -987,7 +1004,7 @@ namespace kickos
         return true;
     }
 
-    // O(the capability slots of every task's members, plus their bindings).
+    // O(the capability slots of every task, plus its members).
     bool task_object_admit_binding_notify(int binding_slot, int notify_handle)
     {
         Kernel& k = kernel();
@@ -998,9 +1015,9 @@ namespace kickos
         }
         for (Task const& t : k.tasks())
         {
-            if (task_members(&t) == nullptr)
+            if (t.caps.width == 0)
             {
-                continue;
+                continue; // it holds no capability to the binding
             }
             TaskObjectHolds holds;
             holds_begin(&t, &holds);
@@ -1022,10 +1039,10 @@ namespace kickos
     {
         // The standard output of every task but the one serving the console, whose member would
         // send to itself. noinline: inlined, it makes every other lookup save more registers.
-        __attribute__((noinline)) CapEntry* stdout_entry_of(Thread const* c)
+        __attribute__((noinline)) CapEntry* stdout_entry_of(Task const* t)
         {
             CapEntry* const e = &cap_state().stdout_entry;
-            if (e->type == static_cast<uint8_t>(CapType::CAP_EMPTY) or task_serves_console(c->task))
+            if (e->type == static_cast<uint8_t>(CapType::CAP_EMPTY) or task_serves_console(t))
             {
                 return nullptr;
             }
@@ -1042,18 +1059,19 @@ namespace kickos
         }
         if (cap_handle == KOS_CAP_STDOUT)
         {
-            return stdout_entry_of(c);
+            return stdout_entry_of(c->task);
         }
+        CapTable const& table = c->task->caps;
         uint32_t const idx = cap_handle & KCAP_INDEX_MASK;
         // Bounded by THIS task's run, not by the codec's index field: an encodable index past
         // the run must fail to resolve, never read a neighbouring run off the end of this
         // one. This is also the test that refuses KOS_CAP_AUTHORITY and KCAP_INVALID, whose
         // index field is the one value the capacity rule keeps out of every run.
-        if (idx >= thread_cap_capacity(c))
+        if (idx >= table.width)
         {
-            return nullptr; // capacity 0 (no run) is caught here too: nothing is in range
+            return nullptr; // width 0 (no run) is caught here too: nothing is in range
         }
-        CapEntry& e = *cap_slot(c->caps, idx);
+        CapEntry& e = *cap_slot(table.chunks, idx);
         if (e.type == static_cast<uint8_t>(CapType::CAP_EMPTY))
         {
             return nullptr;
@@ -1166,12 +1184,7 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
         else if (want == CapType::CAP_FRAME)
         {
-            // A run still being minted names no frame yet.
-            FrameRun* const f = kernel().frame_runs.resolve_at(e->obj, e->obj_gen);
-            if (f != nullptr and f->pages != 0)
-            {
-                p = f;
-            }
+            p = kernel().frame_runs.resolve_at(e->obj, e->obj_gen);
         }
         else if (want == CapType::CAP_ASPACE)
         {
@@ -1191,14 +1204,14 @@ namespace kickos
 
     bool cap_check_authority(Thread* c, uint32_t need)
     {
-        if (c == nullptr)
+        if (c == nullptr or c->task == nullptr)
         {
             return false; // no caller context: refuse rather than assume the kernel
         }
-        return (c->authority & need) == need;
+        return (c->task->authority & need) == need;
     }
 
-    void cap_seat_authority(Thread* t, uint32_t auth)
+    void cap_seat_authority(Task* t, uint32_t auth)
     {
         // Mask to AUTH_* bits, so a caller cannot seat a bit no gate reads.
         t->authority = auth & CAP_AUTH_ALL;
@@ -1208,11 +1221,12 @@ namespace kickos
     {
         if (cap_handle == KOS_CAP_AUTHORITY)
         {
-            if (c->authority == 0)
+            uint32_t const held_bits = c->task->authority;
+            if (held_bits == 0)
             {
                 return -KOS_EBADF; // nothing to give up
             }
-            c->authority = c->authority & mask;
+            c->task->authority = held_bits & mask;
             return 0;
         }
         CapEntry* const e = cap_lookup(c, cap_handle);
@@ -1231,7 +1245,9 @@ namespace kickos
         // given up here leaves them as a close of a cap carrying it would.
         if (static_cast<CapType>(e->type) == CapType::CAP_ENDPOINT and dropped != 0)
         {
-            endpoint_rights_dropped(c, cap_obj(*e), dropped, /*teardown=*/false, held);
+            ReleaseOwed owed;
+            endpoint_rights_dropped(c->task, cap_obj(*e), dropped, &owed, held);
+            release_settle(owed, held);
         }
         return 0;
     }
@@ -1258,11 +1274,6 @@ namespace kickos
         return kickos_kernel_pools.cap_dir_length;
     }
 
-    uint32_t cap_root_width()
-    {
-        return kickos_kernel_pools.cap_root_width;
-    }
-
     void cap_slab_init()
     {
         CapEntry* const chunks = pool_local(kickos_kernel_pools.cap_chunks);
@@ -1275,13 +1286,13 @@ namespace kickos
         }
     }
 
-    bool cap_slab_attach(CapEntry** dir, uint32_t width, uint16_t* free_head, uint8_t* out_width)
+    bool cap_table_attach(CapTable* t, CapEntry** dir, uint32_t width)
     {
-        *free_head = KCAP_FREE_NONE;
-        *out_width = 0;
+        *t = CapTable{};
         uint32_t const length = cap_dir_length();
         uint32_t const chunks = kcap_chunks_for(width);
-        KICKOS_ASSERT(width >= KICKOS_CAP_FIRST_DYNAMIC and chunks <= length);
+        KICKOS_ASSERT(width >= KICKOS_CAP_FIRST_DYNAMIC and width <= KCAP_WIDTH_CEILING
+                      and chunks <= length);
         if (not cap_state().free_chunks.take(dir, chunks, length))
         {
             return false;
@@ -1292,47 +1303,43 @@ namespace kickos
         {
             kmemset(dir[i], 0, KCAP_CHUNK_SLOTS * sizeof(CapEntry));
         }
+        t->chunks = dir;
         // The list stops at the width, so the chunk-rounded tail stays out of it: an index the
         // tail could hand out is one cap_install would refuse.
-        uint32_t const capacity = width;
-        *free_head = cap_run_free_build(dir, capacity);
-        *out_width = static_cast<uint8_t>(capacity);
+        t->free_head = cap_run_free_build(dir, width);
+        t->width = static_cast<uint8_t>(width);
         return true;
     }
 
-    void cap_slab_detach(CapEntry** dir, uint16_t* free_head, uint8_t* out_width)
+    void cap_table_detach(CapTable* t)
     {
-        // A TCB no create has seated names no directory, and holds no run.
-        if (dir != nullptr)
+        if (t->chunks != nullptr)
         {
-            cap_state().free_chunks.give(dir, cap_dir_length());
+            cap_state().free_chunks.give(t->chunks, cap_dir_length());
         }
-        // The list lived in the chunks just given back, so a surviving head would name a slot
-        // in a chunk the next attach can hand to another task.
-        *free_head = KCAP_FREE_NONE;
-        *out_width = 0;
+        *t = CapTable{};
     }
 
     [[gnu::hot]]
-    bool cap_slot_vacant(Thread const* c, int index)
+    bool cap_slot_vacant(CapTable const& t, int index)
     {
-        if (index < KOS_CAP_FIRST_DYNAMIC or index >= static_cast<int>(thread_cap_capacity(c)))
+        if (index < KOS_CAP_FIRST_DYNAMIC or index >= static_cast<int>(t.width))
         {
             return false;
         }
-        return cap_slot(c->caps, static_cast<uint32_t>(index))->type
+        return cap_slot(t.chunks, static_cast<uint32_t>(index))->type
                == static_cast<uint8_t>(CapType::CAP_EMPTY);
     }
 
     [[gnu::hot]]
-    CapEntry* cap_install_at(Thread* c, int index, int obj_handle, CapType type, uint8_t rights,
+    CapEntry* cap_install_at(CapTable* t, int index, int obj_handle, CapType type, uint8_t rights,
                              uint32_t badge)
     {
         // A live entry is not in the free list, so overwriting one would strand its reference
         // AND unlink a slot the list never held.
-        KICKOS_ASSERT(cap_slot_vacant(c, index));
-        CapEntry& e = *cap_slot(c->caps, static_cast<uint32_t>(index));
-        cap_run_free_unlink(c->caps, static_cast<uint32_t>(index), &c->cap_free_head);
+        KICKOS_ASSERT(cap_slot_vacant(*t, index));
+        CapEntry& e = *cap_slot(t->chunks, static_cast<uint32_t>(index));
+        cap_run_free_unlink(t->chunks, static_cast<uint32_t>(index), &t->free_head);
         e.obj = obj_handle;
         e.obj_gen = cap_obj_generation(type, obj_handle);
         e.type = static_cast<uint8_t>(type);
@@ -1342,7 +1349,7 @@ namespace kickos
         cap_badge_seat(&e, badge);
         if (type == CapType::CAP_IRQ)
         {
-            c->cap_irq_live++;
+            t->irq_live++;
         }
         return &e;
     }
@@ -1350,13 +1357,14 @@ namespace kickos
     int cap_install(Thread* c, int obj_handle, CapType type, uint8_t rights, uint32_t* out_cap)
     {
         *out_cap = KCAP_INVALID;
-        uint32_t const index = cap_run_peek_free(c->cap_free_head);
+        CapTable* const t = &c->task->caps;
+        uint32_t const index = cap_run_peek_free(t->free_head);
         if (index == KCAP_NO_SLOT)
         {
             return -KOS_EMFILE;
         }
         CapEntry const* const e =
-            cap_install_at(c, static_cast<int>(index), obj_handle, type, rights,
+            cap_install_at(t, static_cast<int>(index), obj_handle, type, rights,
                            KCAP_BADGE_NONE);
         *out_cap = (static_cast<uint32_t>(e->gen) << KCAP_INDEX_BITS) | index;
         return 0;
@@ -1376,22 +1384,38 @@ namespace kickos
             obj_ref_undo(type, obj_handle, rights);
             return rc;
         }
-        cap_badge_seat(cap_slot(c->caps, *out_cap & KCAP_INDEX_MASK), badge);
+        cap_badge_seat(cap_slot(c->task->caps.chunks, *out_cap & KCAP_INDEX_MASK), badge);
         return 0;
     }
 
     [[gnu::hot]]
-    void cap_slot_vacate(Thread* c, uint32_t index, CapEntry* e)
+    void cap_slot_vacate(CapTable* t, uint32_t index, CapEntry* e)
     {
         if (e->type == static_cast<uint8_t>(CapType::CAP_IRQ))
         {
-            KICKOS_DEBUG_ASSERT(c->cap_irq_live > 0);
-            c->cap_irq_live--;
+            KICKOS_DEBUG_ASSERT(t->irq_live > 0);
+            t->irq_live--;
         }
         e->gen++;
         e->type = static_cast<uint8_t>(CapType::CAP_EMPTY);
         e->rights = 0;
-        cap_run_free_release(c->caps, index, e, &c->cap_free_head);
+        cap_run_free_release(t->chunks, index, e, &t->free_head);
+    }
+
+    namespace
+    {
+        // Release ONE live entry of `t`'s table. Emptied first, the handle stale from there on, and
+        // the switch last: a sibling that runs meanwhile finds the slot free, and a caller slain
+        // there leaves nothing undone.
+        void entry_release(Task* t, uint32_t index, CapEntry* e, Held held)
+        {
+            CapEntry detached = *e;
+            cap_slot_vacate(&t->caps, index, e);
+            ReleaseOwed owed;
+            obj_release_protocol(t, detached, &owed, held);
+            obj_ref_drop(detached, held);
+            release_settle(owed, held);
+        }
     }
 
     int handle_close(Thread* c, uint32_t cap_handle, Held held)
@@ -1405,12 +1429,7 @@ namespace kickos
         {
             return -KOS_EPERM; // the kernel's seat
         }
-        obj_close_protocol(c, *e, /*teardown=*/false, held);
-        CapEntry const detached = *e;
-        // Vacated BEFORE the ref drops, so no stale handle resolves during the drop, and
-        // after the copy above, whose obj the vacate overwrites.
-        cap_slot_vacate(c, cap_handle & KCAP_INDEX_MASK, e);
-        obj_ref_drop(detached, /*teardown=*/false, held);
+        entry_release(c->task, cap_handle & KCAP_INDEX_MASK, e, held);
         return 0;
     }
 
@@ -1421,16 +1440,21 @@ namespace kickos
 
     namespace
     {
-        // Release ONE live entry of a dying thread's table: protocol, stale the handle, empty
-        // the slot, then drop the object reference. Both teardown passes go through it, so
-        // neither can drift from the other. `c` is dying.
-        void teardown_entry(Thread* c, uint32_t i, Held held)
+        // Dying `c` leaves up to a chunk of the endpoints it serves: false where it serves none any
+        // more. The callers still queued there wait for the next thread to receive. Caller holds
+        // IrqLock.
+        bool served_leave_chunk(Thread* c)
         {
-            CapEntry& e = *cap_slot(c->caps, i);
-            obj_close_protocol(c, e, /*teardown=*/true, held);
-            CapEntry const detached = e;
-            cap_slot_vacate(c, i, &e);
-            obj_ref_drop(detached, /*teardown=*/true, held);
+            for (int n = 0; n < KCAP_TEARDOWN_CHUNK; n++)
+            {
+                Endpoint* const ep = kernel().endpoints.at(ep_served_index(c->served_head));
+                if (ep == nullptr)
+                {
+                    return false;
+                }
+                endpoint_server_clear(ep);
+            }
+            return true;
         }
 
         // Answers one of the callers dying server `c` still owes a reply: -KOS_EPIPE, or to one in
@@ -1494,23 +1518,22 @@ namespace kickos
     }
 #endif
 
-    void cap_teardown(Thread* c, [[maybe_unused]] Task const* payer)
+    void cap_teardown(Thread* c, Task* emptied)
     {
         KICKOS_ASSERT(c->dying);
 #if KICKOS_KERNEL_CORES > 1 && KICKOS_DEBUG
         KICKOS_DEBUG_ASSERT(klock_depth() == 0);
 #endif
-#if KICKOS_KERNEL_CORES > 1
-        if (payer == nullptr)
+        uint32_t cap_end = 0;
+        if (emptied != nullptr)
         {
-            payer = c->task;
+            cap_end = emptied->caps.width;
         }
-#endif
-        uint32_t const cap_end = thread_cap_capacity(c);
+        bool serving = false;
         {
             IrqLock lock;
 #if KICKOS_KERNEL_CORES > 1
-            SweepPayer const paying(payer);
+            SweepPayer const paying(emptied);
 #endif
             cap_state().teardown_depth++;
 #if KICKOS_AMP_NODE
@@ -1525,14 +1548,15 @@ namespace kickos
 #endif
             // Release IRQ lines before the first teardown gap so supervisors can
             // claim them after an EPIPE wake. Keep this pass under one lock; both
-            // console reclaim paths rely on it. cap_irq_live skips scanning non-IRQ tables.
-            if (c->cap_irq_live != 0)
+            // console reclaim paths rely on it. irq_live skips scanning non-IRQ tables.
+            if (cap_end != 0 and emptied->caps.irq_live != 0)
             {
                 for (uint32_t k = 0; k < cap_end; k++)
                 {
-                    if (cap_slot(c->caps, k)->type == static_cast<uint8_t>(CapType::CAP_IRQ))
+                    CapEntry* const e = cap_slot(emptied->caps.chunks, k);
+                    if (e->type == static_cast<uint8_t>(CapType::CAP_IRQ))
                     {
-                        teardown_entry(c, k, lock);
+                        entry_release(emptied, k, e, lock);
                     }
                 }
             }
@@ -1541,25 +1565,33 @@ namespace kickos
             // site that forgot to count leaves a line held past the first gap.
             for (uint32_t k = 0; k < cap_end; k++)
             {
-                KICKOS_DEBUG_ASSERT(cap_slot(c->caps, k)->type
+                KICKOS_DEBUG_ASSERT(cap_slot(emptied->caps.chunks, k)->type
                                     != static_cast<uint8_t>(CapType::CAP_IRQ));
             }
 #endif
+            serving = served_leave_chunk(c);
+        }
+        // Ahead of the table, so no release there meets an endpoint that names `c`.
+        while (serving)
+        {
+            IrqLock lock;
+            serving = served_leave_chunk(c);
         }
         uint32_t i = 0;
         while (i < cap_end)
         {
             IrqLock lock; // released at the bottom of every chunk: that is the point
 #if KICKOS_KERNEL_CORES > 1
-            SweepPayer const paying(payer);
+            SweepPayer const paying(emptied);
 #endif
             for (int n = 0; n < KCAP_TEARDOWN_CHUNK and i < cap_end; n++, i++)
             {
-                if (cap_slot(c->caps, i)->type == static_cast<uint8_t>(CapType::CAP_EMPTY))
+                CapEntry* const e = cap_slot(emptied->caps.chunks, i);
+                if (e->type == static_cast<uint8_t>(CapType::CAP_EMPTY))
                 {
                     continue;
                 }
-                teardown_entry(c, i, lock);
+                entry_release(emptied, i, e, lock);
             }
         }
         while (true)
@@ -1574,17 +1606,18 @@ namespace kickos
             {
                 continue;
             }
-            // Verify complete teardown: no capabilities, IRQ count, donors, or
-            // served endpoints remain. Full-table checks are debug-only; the others
-            // are constant-time or bounded by a capability chunk.
-#if KICKOS_DEBUG
-            for (uint32_t k = 0; k < cap_end; k++)
+            if (cap_end != 0)
             {
-                KICKOS_DEBUG_ASSERT(cap_slot(c->caps, k)->type
-                                    == static_cast<uint8_t>(CapType::CAP_EMPTY));
-            }
+#if KICKOS_DEBUG
+                for (uint32_t k = 0; k < cap_end; k++)
+                {
+                    KICKOS_DEBUG_ASSERT(cap_slot(emptied->caps.chunks, k)->type
+                                        == static_cast<uint8_t>(CapType::CAP_EMPTY));
+                }
 #endif
-            KICKOS_ASSERT(c->cap_irq_live == 0);
+                KICKOS_ASSERT(emptied->caps.irq_live == 0);
+                cap_table_detach(&emptied->caps);
+            }
             KICKOS_ASSERT(c->reply_waiters.empty());
             KICKOS_ASSERT(c->served_head == EP_SERVED_NONE);
             cap_state().teardown_depth--;
@@ -1738,7 +1771,7 @@ namespace kickos
                 senders_refuse(to, &top, held);
             }
         }
-        obj_ref_drop(left, /*teardown=*/false, held);
+        obj_ref_drop(left, held);
         return top;
     }
 
@@ -1755,7 +1788,7 @@ namespace kickos
         }
         if (not entry_empty(prior))
         {
-            obj_ref_drop(prior, /*teardown=*/false, held);
+            obj_ref_drop(prior, held);
         }
     }
 

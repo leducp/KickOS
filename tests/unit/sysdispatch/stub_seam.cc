@@ -120,6 +120,7 @@ namespace kickos
         uintptr_t g_second_arg = 0;
         uint64_t g_clock_now = 0;
         bool g_device_reserved = false;
+        bool g_device_masters_bus = false;
         PeriphSeen g_periph = {};
         uint32_t g_pinmux_sets = 0;
         int g_handover_refused = 0;
@@ -214,6 +215,12 @@ extern "C"
 
     struct arch_reserved_span arch_bus_master_apertures(void)
     {
+        static arch_reserved_block const master[] = {
+            {kickos::testfix::STUB_DEVICE_BASE, kickos::testfix::STUB_DEVICE_SIZE}};
+        if (kickos::testfix::g_device_masters_bus)
+        {
+            return master;
+        }
         return {};
     }
 

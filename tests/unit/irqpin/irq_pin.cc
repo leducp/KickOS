@@ -159,7 +159,7 @@ TEST_F(IrqPin, a_claim_needs_the_pin_or_a_free_one_and_the_authority_to_give_it)
     Thread* const t = holder(0, CORE_A);
     uint32_t cap = 0;
     EXPECT_EQ(claim(t, PIN, &cap), -KOS_EACCES) << "a pin nobody holds is not the caller's";
-    t->authority = AUTH_IRQ | AUTH_PINS;
+    testfix::seat_authority(t, AUTH_IRQ | AUTH_PINS);
     EXPECT_EQ(claim(t, PIN, &cap), 0) << "the init claims a line ahead of the task it gives the pin to";
 
     Thread* const o = holder(1, CORE_A);
@@ -171,7 +171,7 @@ TEST_F(IrqPin, a_claim_needs_the_pin_or_a_free_one_and_the_authority_to_give_it)
 TEST_F(IrqPin, a_claim_refuses_a_line_that_is_no_pins)
 {
     Thread* const t = holder(0, CORE_A);
-    t->authority = AUTH_IRQ | AUTH_PINS;
+    testfix::seat_authority(t, AUTH_IRQ | AUTH_PINS);
     uint32_t cap = 0;
     EXPECT_EQ(claim(t, KICKOS_CHIP_PIN_COUNT, &cap), -KOS_EINVAL);
     EXPECT_EQ(claim(t, ABSENT, &cap), -KOS_EINVAL) << "as kos_pin_trigger_set answers for it";
@@ -424,7 +424,7 @@ TEST_F(IrqPin, a_pin_whose_holder_died_or_lent_it_on_raises_nothing_whoever_has_
         pinmodel::reset();
         Watch w{};
         w.t = holder(0, CORE_A);
-        w.t->authority = AUTH_IRQ | AUTH_PINS;
+        testfix::seat_authority(w.t, AUTH_IRQ | AUTH_PINS);
         ASSERT_EQ(notify_create(w.t, &w.note), 0);
         ASSERT_EQ(claim(w.t, PIN, &w.line), 0);
         ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
@@ -529,7 +529,7 @@ TEST_F(IrqPin, a_release_a_rebind_or_a_new_trigger_under_the_first_level_raises_
 TEST_F(IrqPin, a_line_claimed_for_another_task_serves_the_task_that_gets_the_pin)
 {
     Thread* const init = holder(0, CORE_A);
-    init->authority = AUTH_IRQ | AUTH_PINS;
+    testfix::seat_authority(init, AUTH_IRQ | AUTH_PINS);
     Thread* const driver = holder(1, CORE_A);
     uint32_t line = 0;
     ASSERT_EQ(claim(init, PIN, &line), 0);

@@ -163,8 +163,7 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 - [ ] **M11.9.1:**
       - Only the thread that received a call may answer it. A reply by another thread of its task is this step's.
       - The death of one thread still answers its open call and leaves the endpoints it serves.
-      - The invariants on device windows, on capabilities per thread and on the authority word change, with
-        the pages that explain them.
+      - The invariants on device windows change, with the pages that explain them.
       - A switch inside one task could load the stack region alone. It needs a change in each MPU backend.
       - Every thread of a task then reaches its device's DMA memory on an MPU board too (`docs/reference/dma.md`).
 - [ ] **M11.9.2:**
@@ -184,10 +183,13 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       `aspace_image_seed` and `data_map` map a whole image in one step on every create. A task that
       faults and is restarted again and again charges both to every other task of its core. Use the
       32-page passes there too.
-- [ ] **An exiting thread that holds an IRQ line scans its whole capability table under one lock**
-      (`cap_teardown`, `kernel/syscall/cap.cc`), so the masked time grows with the table's width and
-      not with what the thread holds. Every other pass is chunked. Both console reclaim paths rely
-      on this pass being whole.
+- [ ] **The end of a task releases all its IRQ lines under one lock** (`cap_teardown`,
+      `kernel/syscall/cap.cc`): the masked time grows with the width of the task's table and with the
+      lines it holds, at most its `IRQ_BINDINGS` budget. Every other pass is chunked. Both console
+      reclaim paths rely on this pass being whole.
+- [ ] **A task with two capabilities to receive on one endpoint loses lent priority at the first close.**
+      Closing one ends the serving thread's link to the endpoint (`endpoint_rights_dropped`), so it
+      runs without what its callers lent it until its next receive.
 - [ ] **A spawn masks interrupts for its largest writes.** `spawn_masked` clears a recycled default
       stack (`KICKOS_USER_STACK_SIZE` bytes, or every frame of the run on a translating build) and
       copies the thread-local block under one lock. Measure the window on a board with a large

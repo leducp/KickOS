@@ -158,9 +158,10 @@ namespace kickos
     bool aspace_frames_type_ok(arch_phys_addr_t pa, size_t pages, uint8_t memtype,
                                VirtualRange const* self);
 
-    // Whether `space`, whose list is `ranges`, maps the frame holding `pa` through a granted
-    // range with write. Stacks and the image are not asked: a stack's frames are mapped in its
-    // own space alone, and every space holds its own copy of the image data.
+    // Whether `space`, whose list is `ranges`, maps the frame holding `pa` through a range
+    // granted with write, the pages an unmap has yet to reach included. Stacks and the image are
+    // not asked: a stack's frames are mapped in its own space alone, and every space holds its own
+    // copy of the image data.
     bool aspace_maps_writable(struct arch_aspace* space, VirtualRanges const* ranges,
                               arch_phys_addr_t pa);
 
@@ -219,7 +220,7 @@ namespace kickos
     void presync_release(bool succeeded);
     // The calling thread is leaving inside a call: drop its record and free its stage.
     void presync_exit();
-    // One locked pass taking back the frame map the calling thread holds in flight, ending the
+    // One locked pass taking back the frame mapping the calling thread holds in flight, ending the
     // waits on the words it unmapped: false once none is left.
     bool presync_map_unwind_pass(Held held);
     // The completed frame map the calling thread still holds in flight becomes one its
@@ -325,12 +326,12 @@ namespace kickos
     // where *at is 0, recorded as borrowed: at most ASPACE_MAP_PASS_PAGES more of its pages. On
     // 0 with `done`, *at is where it was mapped. The capability retains frame ownership. Until a
     // pass maps its last page the mapping is pending, as a self-grant's range is: a map of the
-    // same run at the same address and type resumes it, and with another type is refused
-    // -KOS_EBUSY. A mapping it starts is `holder`'s (a thread slot index plus one), and a
-    // refused first pass leaves nothing; a later one leaves it pending for its holder to take
-    // back (aspace_cap_map_unwind). Where `resuming`, a pass of a map whose earlier passes
-    // mapped something (MapPass::mapped), the same mapping found complete is done. Return
-    // -KOS_ENOMEM for unavailable space, -KOS_EINVAL for an invalid range, -KOS_EBUSY where
+    // same run at the same address and type resumes it, and with another type, or once its pages
+    // are being taken back, is refused -KOS_EBUSY. A mapping it starts is `holder`'s (a thread slot
+    // index plus one), and a refused first pass leaves nothing; a later one leaves it pending for
+    // its holder to take back (aspace_cap_map_unwind). Where `resuming`, a pass of a map whose
+    // earlier passes mapped something (MapPass::mapped), the same mapping found complete is done.
+    // Return -KOS_ENOMEM for unavailable space, -KOS_EINVAL for an invalid range, -KOS_EBUSY where
     // another mapping of the run carries another memory type, or -KOS_EAGAIN where `payer`, the
     // space's, cannot take the tables.
     int aspace_cap_map(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
@@ -338,19 +339,18 @@ namespace kickos
                        uint32_t rights, enum arch_map_memtype type, MapPass* pass,
                        uint16_t holder = 0, bool resuming = false);
 
-    // One locked pass taking back the pending map `holder` started at `va`: at most
-    // ASPACE_MAP_PASS_PAGES of its mapped prefix unmapped from the top, and at the last the
-    // range released with its reference. `done` once nothing of it is left, at once where no
-    // such map is there.
+    // One locked pass taking back the mapping at `va`, a map `holder` left unfinished or one it
+    // unmaps (aspace_cap_unmap): at most ASPACE_MAP_PASS_PAGES of the pages still mapped, from the
+    // top, and at the last the range released with its reference. `done` once nothing of it is
+    // left, at once where `holder` has no such mapping there.
     void aspace_cap_map_unwind(struct arch_aspace* space, VirtualRanges* ranges, uintptr_t va,
                                uint16_t holder, MapPass* pass);
 
-    // One locked pass of a capability mapping's unmap: at most ASPACE_MAP_PASS_PAGES of its top
-    // pages, the mapping left that much shorter; the last pass releases its reference. Return
-    // -KOS_EPERM unless both the mapping kind and run_obj match (VR_BORROWED alone is
-    // insufficient), or -KOS_EBUSY while its map is pending.
-    int aspace_cap_unmap(struct arch_aspace* space, VirtualRanges* ranges, uintptr_t va,
-                         int run_obj, MapPass* pass);
+    // The capability mapping at `va` becomes `holder`'s to take back (aspace_cap_map_unwind), and
+    // covers no access from here on. Return -KOS_EPERM unless both the mapping kind and run_obj
+    // match (VR_BORROWED alone is insufficient), or -KOS_EBUSY while a map or an unmap of it is
+    // pending.
+    int aspace_cap_unmap(VirtualRanges* ranges, uintptr_t va, int run_obj, uint16_t holder);
 
     // Map a spawn window's `bytes` at `pa` where the backend's window area has room, recorded as
     // a VR_WINDOW range held by `holder` (a thread slot index plus one) at `place` in its spawn

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A task's capability runs over a slab that is exactly the sum of what the budgets back: the init's
-// width and the task's CAP_SLOTS. A run is charged from its attach to the end of its thread's
-// sweep, and goes back to the slab there, not when the slot is next claimed, so a task within its
-// budget always finds every chunk it may take, whatever widths its threads asked.
+// A task's capability table over a slab that is exactly the init's and the task's: as wide as its
+// CAP_SLOTS budget, taken whole at the attach, kept while a thread of the task is left, and given
+// back whole at the end of the last one's teardown, so the next incarnation finds every chunk.
 
 #include "../common/seam_pools.h"
 
@@ -30,11 +29,6 @@ namespace kickos
             };
 
             constexpr uint32_t SLOTS = KICKOS_SEAM_BUDGET_CAP_SLOTS;
-            static_assert(SLOTS == 32 and KICKOS_SEAM_ROOT_WIDTH == 8,
-                          "the arms count chunks against this posture's budget by hand");
-            static_assert(KICKOS_SEAM_CAP_SLOTS == KICKOS_SEAM_ROOT_WIDTH + SLOTS,
-                          "the slab is the init's width and the task's budget, nothing more");
-
             constexpr int SLOT_BYSTANDER = 0;
             constexpr uint8_t PRIO_LOW = 4;
             constexpr uint8_t PRIO_MID = 5;
@@ -45,20 +39,16 @@ namespace kickos
                 return task_usage(t, BudgetKind::CAP_SLOTS);
             }
 
-            bool admits(Task const* t, uint32_t width)
+            bool attach(Task* t)
             {
                 IrqLock lock;
-                return task_admit(t, BudgetKind::CAP_SLOTS, kcap_width_for(width));
+                return task_caps_attach(t);
             }
 
-            // A member of `group` in pool slot `slot` holding a run of `width`, admitted as a
-            // spawn admits it. The fixture fails the arm where the slab cannot seat it.
-            Thread* member(Task* group, int slot, uint32_t width)
+            Thread* member(Task* group, int slot)
             {
-                EXPECT_TRUE(admits(group, width)) << "slot " << slot << " width " << width;
                 Thread* const t = seat_pool(slot, PRIO_MID);
                 join_task(t, group);
-                attach_caps(t, width);
                 return t;
             }
 
@@ -69,52 +59,47 @@ namespace kickos
             }
         }
 
-        TEST_F(RunReturn, the_slab_is_the_sum_of_the_budgets_it_backs)
+        TEST_F(RunReturn, a_table_is_as_wide_as_its_task_s_budget)
         {
-            EXPECT_EQ(kickos_kernel_pools.cap_chunk_count * KCAP_CHUNK_SLOTS,
-                      uint32_t{KICKOS_SEAM_CAP_SLOTS});
-            EXPECT_EQ(kickos_kernel_pools.cap_root_width, uint32_t{KICKOS_SEAM_ROOT_WIDTH});
+            Task* const group = task(0);
+            EXPECT_EQ(usage(group), 0u);
+            ASSERT_TRUE(attach(group));
+            EXPECT_EQ(group->caps.width, SLOTS);
+            EXPECT_EQ(usage(group), SLOTS);
+            EXPECT_EQ(kickos_kernel_pools.cap_chunk_count * KCAP_CHUNK_SLOTS, 2u * SLOTS)
+                << "fixture: the slab is the init's table and this one";
+            Task* const init = task(1);
+            ASSERT_TRUE(attach(init));
+            Task* const over = task(2);
+            EXPECT_FALSE(attach(over)) << "a slab with no chunk left seated a table";
+            EXPECT_EQ(over->caps.width, 0u);
+            EXPECT_EQ(over->caps.chunks, nullptr);
         }
 
-        TEST_F(RunReturn, a_run_is_charged_in_whole_chunks_from_its_attach)
+        TEST_F(RunReturn, a_table_outlives_each_thread_but_the_last)
         {
             (void)seat_pool(SLOT_BYSTANDER, PRIO_LOW);
+            Task* const other = task(1);
+            ASSERT_TRUE(attach(other));
             Task* const group = task(0);
-            (void)member(group, 1, 3);
-            EXPECT_EQ(usage(group), 8u) << "a 3-slot table takes a whole chunk";
-            (void)member(group, 2, 9);
-            EXPECT_EQ(usage(group), 24u);
-            EXPECT_TRUE(admits(group, 8));
-            EXPECT_FALSE(admits(group, 9)) << "one past what remains of the budget";
-        }
-
-        // Widths that shrink, grow and come back: each exit gives its chunks back before the
-        // next spawn, so the replacement may be wider than any one worker that left. The keeper
-        // stays, as a task's entry does while its workers come and go.
-        TEST_F(RunReturn, a_run_returns_at_the_end_of_its_sweep_not_at_reclaim)
-        {
-            (void)seat_pool(SLOT_BYSTANDER, PRIO_LOW);
-            Task* const group = task(0);
-            (void)member(group, 1, 8);
-            Thread* const a = member(group, 2, 16);
-            Thread* const b = member(group, 3, 8);
-            ASSERT_EQ(usage(group), SLOTS);
-            EXPECT_FALSE(admits(group, 1)) << "the budget is spent";
+            ASSERT_TRUE(attach(group));
+            Thread* const a = member(group, 1);
+            Thread* const b = member(group, 2);
+            uint32_t note = KCAP_INVALID;
+            ASSERT_EQ(notify_create(a, &note), 0);
 
             exits(a);
-            EXPECT_EQ(usage(group), 16u) << "the exited worker's run left the charge with its sweep";
-            Thread* const c = member(group, 4, 3);
-            Thread* const d = member(group, 5, 8);
-            ASSERT_EQ(usage(group), SLOTS);
+            EXPECT_EQ(usage(group), SLOTS);
+            {
+                IrqLock lock;
+                EXPECT_NE(cap_lookup(b, note), nullptr) << "the ended thread's handle went with it";
+            }
 
             exits(b);
-            exits(c);
-            exits(d);
-            EXPECT_EQ(usage(group), 8u);
-            // Wider than any worker that left, with none of their slots claimed again: every
-            // chunk is back on the slab's list.
-            (void)member(group, 6, SLOTS - 8u);
-            EXPECT_EQ(usage(group), SLOTS);
+            EXPECT_EQ(usage(group), 0u) << "the last exit kept the table";
+            // Nothing else was free: the next incarnation's table is the chunks that came back.
+            Task* const next = task(2);
+            EXPECT_TRUE(attach(next));
         }
     }
 }

@@ -18,7 +18,7 @@
 #include <kickos/sys/budget.h>
 
 #define KOS_IMAGE_MAGIC 0x474d494bu // "KIMG" little-endian
-#define KOS_IMAGE_VERSION 7u
+#define KOS_IMAGE_VERSION 8u
 
 // The section the header object places it in, KEEP'd first in the image by the final script.
 #define KOS_IMAGE_HEADER_SECTION ".kickos_image_header"
@@ -85,11 +85,10 @@ struct kos_task_decl
     // The delegated capability, by its position in the create's list plus one, whose endpoint
     // a member's first receive on makes the task ready; 0 for none.
     uint16_t ready;
-    // The capability-table width of a thread of the task that asks none, its entry thread's
-    // included: a whole number of chunks.
-    uint16_t cap_width;
+    uint16_t rsv0;
     // The most of each kind the task may hold, by enum kos_budget_kind: the authority every
-    // allocation of the task is admitted against.
+    // allocation of the task is admitted against. KOS_BUDGET_CAP_SLOTS is the width of its
+    // capability table, whole chunks taken when it is created.
     uint32_t budgets[KOS_BUDGET_KIND_COUNT];
 };
 

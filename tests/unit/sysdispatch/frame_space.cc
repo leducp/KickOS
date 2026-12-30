@@ -52,22 +52,6 @@ namespace kickos
                     ASSERT_NE(acap_, KCAP_INVALID);
                 }
 
-                // A thread of main's task spawned with `cap` delegated to it.
-                Thread* delegate_by_spawn(uint32_t cap)
-                {
-                    uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
-                    *host<kos_cap_grant>(uva(MAIN_PARAMS, CAPS_AT)) = {cap, KOS_CAP_TRANSFER};
-                    params(p)->caps =
-                        reinterpret_cast<kos_cap_grant const*>(uva(MAIN_PARAMS, CAPS_AT));
-                    params(p)->cap_count = 1;
-                    kos_thread_t t = KOS_THREAD_NONE;
-                    if (spawn(main_, p, MAIN_OUT, &t) != 0)
-                    {
-                        return nullptr;
-                    }
-                    return kernel().threads.resolve(t);
-                }
-
                 void end()
                 {
                     IrqLock lock;
@@ -96,17 +80,19 @@ namespace kickos
             TEST_F(SpaceRetire, a_space_capability_holds_no_reference)
             {
                 uint16_t const held = d_->refcount;
-                ASSERT_NE(delegate_by_spawn(acap_), nullptr);
+                kos_task_t holder = KOS_TASK_NONE;
+                ASSERT_EQ(create_granted(main_, {acap_, KOS_CAP_TRANSFER}, &holder), 0);
+                size_t const others = spaces_ + 1u; // the holder's own
                 EXPECT_EQ(d_->refcount, held) << "the delegated copy took a hold on its space";
 
                 ASSERT_EQ(call_as(main_, KOS_SYS_TASK_SLAY, handle_), 0u);
                 exit_as(member_);
                 EXPECT_EQ(d_->space, nullptr) << "a space capability kept a dead task's space";
-                EXPECT_EQ(domain_spaces_held(), spaces_);
+                EXPECT_EQ(domain_spaces_held(), others);
                 uint16_t const dead = d_->refcount;
                 EXPECT_EQ(close(main_, acap_), 0);
                 EXPECT_EQ(d_->refcount, dead) << "closing a stale capability dropped a hold";
-                EXPECT_EQ(domain_spaces_held(), spaces_);
+                EXPECT_EQ(domain_spaces_held(), others);
             }
 
             TEST_F(SpaceRetire, a_task_life_moves_its_space_s_generation_once)
@@ -185,6 +171,12 @@ namespace kickos
                         }
                     }
                     return n;
+                }
+
+                uint32_t usage(BudgetKind kind)
+                {
+                    IrqLock lock;
+                    return task_usage(task_, kind);
                 }
 
                 static bool admits(Task const* t)
@@ -318,7 +310,7 @@ namespace kickos
                         }
                         case Short::AUTHORITY:
                         {
-                            cap_seat_authority(main_, 0);
+                            testfix::seat_authority(main_, 0);
                             break;
                         }
                         case Short::RUN_SLOT:
@@ -391,27 +383,18 @@ namespace kickos
                                          return std::string(p.param.name);
                                      });
 
-            TEST_F(FrameMint, an_unfilled_run_does_not_resolve)
-            {
-                uint32_t cap = KCAP_INVALID;
-                {
-                    IrqLock lock;
-                    int const obj = frame_run_create_empty(nullptr);
-                    ASSERT_NE(obj, FRAME_RUN_NONE);
-                    ASSERT_EQ(cap_install(main_, obj, CapType::CAP_FRAME, CAP_TRANSFER, &cap), 0);
-                }
-                int err = 0;
-                EXPECT_EQ(run_of(main_, cap, &err), nullptr) << "a run naming no frame resolved";
-                EXPECT_EQ(err, KOS_EBADF);
-                EXPECT_EQ(close(main_, cap), 0);
-            }
-
             TEST_F(FrameMint, a_minter_slain_while_its_run_clears_leaves_nothing)
             {
                 int const runs = live_runs();
                 size_t const used = host_pool_used();
+                constexpr BudgetKind KINDS[] = {BudgetKind::FRAME_RUNS, BudgetKind::PAGES,
+                                                BudgetKind::CAP_SLOTS};
+                uint32_t held[3];
+                for (int i = 0; i < 3; i++)
+                {
+                    held[i] = usage(KINDS[i]);
+                }
                 uintptr_t const p = spawn_params(EDIT_PARAMS, 0, 0, 0);
-                params(p)->authority = KOS_AUTH_MEMORY | KOS_AUTH_TASKS;
                 kos_thread_t child = KOS_THREAD_NONE;
                 ASSERT_EQ(spawn(main_, p, EDIT_OUT, &child), 0);
                 g_slay_victim = kernel().threads.resolve(child);
@@ -428,11 +411,57 @@ namespace kickos
                 on_window(nullptr);
                 running() = g_slay_victim;
                 ASSERT_EQ(live_runs(), runs + 1) << "fixture: slain before its run was seated";
+                // A sibling would reach a capability on it, and its minter's end would close none.
+                for (uint32_t i = 0; i < task_->caps.width; i++)
+                {
+                    EXPECT_NE(cap_slot(task_->caps.chunks, i)->type,
+                              static_cast<uint8_t>(CapType::CAP_FRAME))
+                        << "a run still clearing has a capability";
+                }
                 run_exit(KOS_EXIT_CANCELLED);
                 running() = main_;
                 EXPECT_EQ(live_runs(), runs) << "a slain mint left its run";
                 EXPECT_EQ(host_pool_used(), used) << "a slain mint kept frames";
                 EXPECT_TRUE(admits(task_));
+                for (int i = 0; i < 3; i++)
+                {
+                    EXPECT_EQ(usage(KINDS[i]), held[i]) << "budget " << static_cast<int>(KINDS[i]);
+                }
+            }
+
+            TEST_F(FrameMint, the_last_thread_out_gives_every_budget_back)
+            {
+                std::array<int, 3> const live = live_objects();
+                int const runs = live_runs();
+                uintptr_t const p = spawn_params(EDIT_PARAMS, 0, 0, 0);
+                kos_thread_t child = KOS_THREAD_NONE;
+                ASSERT_EQ(spawn(main_, p, EDIT_OUT, &child), 0);
+                uint32_t cap = KCAP_INVALID;
+                ASSERT_EQ(create(3 * G, &cap), 0);
+                uint32_t acap = KCAP_INVALID;
+                ASSERT_EQ(space_self(&acap), 0);
+                ASSERT_EQ(call_as(main_, KOS_SYS_FRAME_MAP, cap, acap, va_word(RUN_VA), 0), 0u);
+                ASSERT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_CREATE)), 0);
+                testfix::seat_authority(main_, AUTH_MEMORY | AUTH_IRQ);
+                ASSERT_EQ(err(call_as(main_, KOS_SYS_IRQ_CLAIM, 5u, KOS_IRQ_EDGE)), 0);
+                constexpr BudgetKind KINDS[] = {BudgetKind::THREADS, BudgetKind::NOTIFICATIONS,
+                                                BudgetKind::IRQ_BINDINGS, BudgetKind::FRAME_RUNS,
+                                                BudgetKind::CAP_SLOTS};
+                for (BudgetKind const kind : KINDS)
+                {
+                    EXPECT_GT(usage(kind), 0u) << "fixture: budget " << static_cast<int>(kind);
+                }
+                exit_as(kernel().threads.resolve(child));
+                EXPECT_GT(usage(BudgetKind::FRAME_RUNS), 0u) << "a worker's end took its task's";
+                (void)member(2, MAIN_PRIO, task(1)); // the system goes on without this task
+                running() = main_;
+                run_exit(0);
+                for (BudgetKind const kind : KINDS)
+                {
+                    EXPECT_EQ(usage(kind), 0u) << "budget " << static_cast<int>(kind);
+                }
+                EXPECT_EQ(live_objects(), live) << "an object outlived its last capability";
+                EXPECT_EQ(live_runs(), runs);
             }
 
             TEST_F(FrameRunHold, a_map_at_address_0_answers_the_run_s_own_address)
@@ -529,7 +558,7 @@ namespace kickos
                 uint32_t acap = KCAP_INVALID;
                 ASSERT_EQ(create(G, &fcap), 0);
                 ASSERT_EQ(space_self(&acap), 0);
-                cap_seat_authority(main_, 0);
+                testfix::seat_authority(main_, 0);
                 EXPECT_EQ(err(call_as(main_, KOS_SYS_FRAME_MAP, fcap, acap, 0, 0)), -KOS_EPERM)
                     << "the address word was judged ahead of the authority";
             }
@@ -556,10 +585,9 @@ namespace kickos
                 Domain* const d = thread_domain(main_);
                 {
                     IrqLock lock;
+                    ASSERT_EQ(aspace_cap_unmap(domain_ranges_mut(d), RUN_VA, obj, 1u), 0);
                     MapPass pass;
-                    EXPECT_EQ(aspace_cap_unmap(domain_space(d), domain_ranges_mut(d), RUN_VA, obj,
-                                               &pass),
-                              0);
+                    aspace_cap_map_unwind(domain_space(d), domain_ranges_mut(d), RUN_VA, 1u, &pass);
                     EXPECT_TRUE(pass.done);
                 }
                 EXPECT_EQ(arch_aspace_frame_at(domain_space(d), RUN_VA), 0u)
@@ -1004,7 +1032,7 @@ namespace kickos
 
             TEST_F(MemCount, without_auth_memory_is_eperm)
             {
-                cap_seat_authority(main_, 0);
+                testfix::seat_authority(main_, 0);
                 uint32_t out = 0;
                 EXPECT_EQ(count(KOS_MEM_FRAMES_FREE, &out), -KOS_EPERM);
                 EXPECT_EQ(out, KCAP_INVALID) << "a refused read answered a count";

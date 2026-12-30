@@ -50,10 +50,10 @@ Around the threads sit three more pieces:
   thread may run.
 
 **What KickOS keeps.** The TCB is `Thread` in `kernel/include/kickos/thread.h`. It
-holds the saved context, the stack bounds, the priority, the scheduling policy, the
-protection regions, and the thread's own capability table. A **task** (`Task`,
+holds the saved context, the stack bounds, the priority, the scheduling policy, and the
+protection regions. A **task** (`Task`,
 `kernel/include/kickos/task.h`) is KickOS's process: a group of threads that share one
-memory domain and live and die together. [Chapter 7](memory-protection.md) covers the domain; this part only
+memory domain and one capability table, and live and die together. [Chapter 7](memory-protection.md) covers the domain; this part only
 needs the thread.
 
 A thread moves through a small set of states (`ThreadState`):

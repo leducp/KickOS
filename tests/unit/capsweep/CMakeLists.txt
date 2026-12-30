@@ -7,6 +7,10 @@
 kickos_add_unit_test(NAME cap_sweep SOURCES nested_teardown.cc
   LIBRARIES kickos_kseam)
 
+# What siblings see of the one table their task has, and what each thread's end does to it.
+kickos_add_unit_test(NAME task_table SOURCES task_table.cc
+  LIBRARIES kickos_kseam)
+
 # The drains that refuse many parked senders in one masked span, counted in queue searches.
 # Needs kickos_kseam_ipc_smp (tests/unit/fusedwake).
 kickos_add_unit_test(NAME refuse_drain SOURCES refuse_drain.cc

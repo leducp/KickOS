@@ -271,7 +271,7 @@ enum kos_syscall_nr
     KOS_SYS_IRQ_DISCARD = 44,    // (irq_cap) -> status
     KOS_SYS_CALL = 46,           // (ep_cap, buf, kos_call_lens_pack(send_len, recv_cap), deadline lo,
                                  //   deadline hi) -> reply bytes or status
-    KOS_SYS_NOTIFY_UNBIND = 47,  // (notify_cap) -> status
+    KOS_SYS_NOTIFY_UNBIND = 47,  // () -> status
     KOS_SYS_THREAD_JOIN = 48,    // (kos_thread_t, deadline lo, deadline hi) -> VALUE the exit status
     KOS_SYS_SEND = 50,           // (cap, buf, len, deadline lo, deadline hi) -> bytes or status
     KOS_SYS_THREAD_CANCEL = 53,  // (kos_thread_t, enum kos_cancel) -> status
@@ -625,16 +625,16 @@ enum kos_policy
     KOS_POLICY_RR = 1
 };
 
-// One entry of a spawn delegation list: hand the child a narrowed copy of the parent cap
-// `source_cap`. A fresh child table has cap-gen 0, so the child's handle value EQUALS its
-// index and is known a priori with no handoff.
+// One entry of a task create's delegation list: give the new task a narrowed copy of the
+// creator's cap `source_cap`. A fresh table has cap-gen 0, so the new task's handle value EQUALS
+// its index and is known a priori with no handoff.
 //
 // Table index of the FIRST delegated cap (i == 0) under DEFAULT placement: delegated cap
 // i lands at KOS_SPAWN_DELEGATED_CAP0 + i.
 #define KOS_SPAWN_DELEGATED_CAP0 KOS_CAP_FIRST_DYNAMIC
 struct kos_cap_grant
 {
-    kos_cap_t source_cap; // a cap handle in the SPAWNING thread's table
+    kos_cap_t source_cap; // a cap handle of the creator's task
     uint8_t rights_mask;  // subset of the source cap's rights (kos_cap_rights bits)
 };
 
@@ -704,10 +704,6 @@ struct kos_thread_params
     char const* name;
     uint8_t prio;
     uint8_t policy;      // enum kos_policy; any other value: -KOS_EINVAL
-    uint8_t cap_count;   // number of entries in caps[]; under default placement they land
-                         // at child indices 1..cap_count.
-                         // Above KICKOS_MAX_SPAWN_GRANTS: -KOS_EINVAL. That bound is the
-                         // spawn stager's, NOT the child table's ceiling.
     uint8_t flags;       // enum kos_thread_flags; a bit none names: -KOS_EINVAL
     // RR slice, in time the thread runs: one preempted comes back to the rest of it. 0 => none.
     // Below 0 or above UINT32_MAX nanoseconds: -KOS_EINVAL.
@@ -718,11 +714,6 @@ struct kos_thread_params
     // way its MPU cannot decide as the kernel does: any overlap on ARMv8-M.
     struct kos_window const* windows;
     uint16_t window_count;
-    // The thread's capability-table width; 0 => its task's declared width. Its task's CAP_SLOTS
-    // budget is charged it rounded up to whole chunks. Below KOS_CAP_FIRST_DYNAMIC + cap_count:
-    // -KOS_EINVAL. Past what that budget has left: -KOS_EAGAIN. Wider than any table the system
-    // seats: -KOS_EINVAL.
-    uint16_t cap_width;
     void* stack_base;    // caller-owned thread stack; 0 => kernel default (KICKOS_USER_STACK_SIZE).
                          // Must be a block the CALLER'S TASK reserved with kos_ram_alloc, a
                          // sibling task's included. Under translation it must ALSO be
@@ -733,50 +724,30 @@ struct kos_thread_params
                          // -KOS_EINVAL unless a multiple of 16 and at least KICKOS_MIN_STACK_SIZE
                          // plus the carve: the thread's libc state (KICKOS_REENT_CARVE) and the
                          // image's thread_local block rounded to 16.
-    struct kos_cap_grant const* caps; // optional caps to delegate to the child (0 => none)
-    // Optional uint16_t-aligned destination indices, parallel to caps.
-    // Null or zero entries use default placement (grant i -> KOS_SPAWN_DELEGATED_CAP0 + i).
-    // The reserved indices below KOS_CAP_FIRST_DYNAMIC are refused.
-    // Reject duplicate destinations or indices outside the child table with EINVAL
-    // before creating the thread.
-    uint16_t const* cap_dest;
     // Allowed child cores. Zero selects task defaults, excluding isolated cores.
     // Explicit masks intersect the machine and task grant; isolated cores require
     // an explicit bit. No machine core returns EINVAL; no granted core returns EPERM.
     // Ignored by single-core kernels.
     uint32_t core_mask;
-    // Authority bits (kos_cap_authority KOS_AUTH_*) to seat as the child's authority word;
-    // 0 => none. Only a thread that already holds each bit may pass it: narrows, never
-    // widens, like a cap_grant mask. A bit no authority names: -KOS_EINVAL.
-    uint32_t authority;
 };
 
 // sizeof is NOT assertable here: the pointers make it width-dependent. What is
 // width-independent is the PACKING, and that is the part a new field would move silently:
-// prio, policy, cap_count and flags fill the word behind `name`,
-// cap_width the padding behind window_count, and core_mask and authority are the two 32-bit
-// words the tail carries with no padding between.
+// prio, policy and flags share the word behind `name`, and core_mask is the 32-bit word behind
+// stack_size.
 // The spawn stager copies the whole struct onto the syscall stack, so a field that grows it is
 // bytes of every trap red zone.
 KOS_STATIC_ASSERT(sizeof(((struct kos_thread_params*)0)->core_mask) == 4,
                   "the core mask is a 32-bit word at every ABI that carries one");
-KOS_STATIC_ASSERT(sizeof(((struct kos_thread_params*)0)->authority) == 4,
-                  "the authority word is 32 bits at every ABI");
-KOS_STATIC_ASSERT(offsetof(struct kos_thread_params, authority)
-                      == offsetof(struct kos_thread_params, core_mask) + 4,
-                  "authority must sit immediately behind core_mask (ABI)");
-KOS_STATIC_ASSERT(offsetof(struct kos_thread_params, cap_width)
-                      == offsetof(struct kos_thread_params, window_count) + 2,
-                  "cap_width must sit in the padding behind window_count (ABI)");
-KOS_STATIC_ASSERT(offsetof(struct kos_thread_params, cap_count)
-                      == offsetof(struct kos_thread_params, policy) + 1,
-                  "cap_count must sit immediately behind policy (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_thread_params, core_mask)
+                      == offsetof(struct kos_thread_params, stack_size) + 4,
+                  "core_mask must sit immediately behind stack_size (ABI)");
 KOS_STATIC_ASSERT(offsetof(struct kos_thread_params, flags)
-                      == offsetof(struct kos_thread_params, cap_count) + 1,
-                  "flags must sit immediately behind cap_count (ABI)");
+                      == offsetof(struct kos_thread_params, policy) + 1,
+                  "flags must sit immediately behind policy (ABI)");
 KOS_STATIC_ASSERT(offsetof(struct kos_thread_params, policy)
                       == offsetof(struct kos_thread_params, prio) + 1,
-                  "prio, policy, cap_count and flags must share one word (ABI)");
+                  "prio, policy and flags must share one word (ABI)");
 
 // kos_task_create's parameters, all read at the call. The library reads `argv` and `instance`, which
 // the kernel ignores.
@@ -793,7 +764,9 @@ struct kos_task_params
     // The declared instance to start, or NULL for the lowest-numbered one the caller may start
     // that is not live.
     char const* instance;
-    // Delegated into the entry thread's table and placed as kos_thread_params' are.
+    // Delegated into the task's table, which every thread of it reaches: caps[i] at index
+    // KOS_SPAWN_DELEGATED_CAP0 + i, or at cap_dest[i] where that is not 0. Two on one index, one
+    // past the table, or more than KICKOS_MAX_SPAWN_GRANTS: -KOS_EINVAL.
     struct kos_cap_grant const* caps;
     uint16_t const* cap_dest;
     // KOS_WINDOW_* windows of the entry thread, admitted as kos_thread_params' are.

@@ -4,7 +4,7 @@ Copyright (c) 2026 Philippe Leduc
 -->
 # Naming a kernel object: the handle and the resolve chokepoint
 
-> This chapter teaches the per-thread capability handle mechanism -- the *concept* and
+> This chapter teaches the per-task capability handle mechanism -- the *concept* and
 > KickOS's design reasoning. For the exact, current object model, link to the code-synced
 > Reference: `../reference/architecture.md` ("Object model, capabilities & IPC") and the
 > code it describes -- `kernel/include/kickos/cap.h`, `kernel/syscall/cap.cc`,
@@ -31,29 +31,27 @@ caller's *memory* while leaving the *object namespace* open would be half a boun
 
 ## What a handle is
 
-The answer is a **capability handle**: a per-thread, typed, rights-bearing, refcounted
+The answer is a **capability handle**: a per-task, typed, rights-bearing, refcounted
 reference to a kernel object.
 
-- **Per-thread.** The number `3` is not a global object id; it is an index into *this
-  thread's* table. One thread's `3` and another's `3` are unrelated. A thread can only name
+- **Per-task.** The number `3` is not a global object id; it is an index into *this
+  task's* table. One task's `3` and another's `3` are unrelated. A task can only name
   objects its own table holds an entry for -- it cannot forge a name for an object it was
-  never given. Read *thread* strictly here, because KickOS also has a `Task`, a group of
-  threads sharing one memory domain, and the two scopes deliberately do not coincide: two
-  threads in one task share every byte of their granted memory and still hold entirely
-  separate capability tables. Memory is the thing a group is formed to share; the right to
-  name a kernel object is not, and it is handed to a thread at spawn.
+  never given. Inside one task, the number means the same thing in every thread: threads
+  that share memory share the table too, as the threads of a POSIX process share its file
+  descriptors. A thread that must hold less than its siblings belongs in another task.
 - **Typed.** An entry records what kind of object it names (IPC endpoint, interrupt
   binding, notification). A handle to a notification cannot be used where an
   endpoint is expected.
 - **Rights-bearing.** An entry carries a small set of rights bits (WAIT, SIGNAL,
   TRANSFER). Holding a handle is not blanket authority over the object; it is exactly the
   operations the rights permit.
-- **Refcounted.** Many threads may hold handles to one shared object; the object's lifetime
+- **Refcounted.** Many tasks may hold handles to one shared object; the object's lifetime
   is governed by how many handles name it, not by any single holder (see *Lifecycle*).
 
-The shape is Zircon's `zx_handle_t` more than seL4's CNodes -- a small flat array embedded
-in the TCB, no capability-graph boot manifest. That the array lives in the *thread* control
-block is not an implementation detail to skim past; it is the scope, spelled in the layout.
+The shape is Zircon's `zx_handle_t` more than seL4's CNodes -- a small table named
+by the task's record, no capability-graph boot manifest. That the table hangs from the *task*
+record is not an implementation detail to skim past; it is the scope, spelled in the layout.
 The entry a table holds carries the four properties above:
 
 ```
@@ -80,7 +78,7 @@ only 16 bits. The entry is sixteen bytes.
 ### The handle a thread holds, and how it gets there
 
 The handle itself is an **unsigned 32-bit** word (`kos_cap_t`), and every bit of it is
-spent: the low `KCAP_INDEX_BITS` are the index into the thread's table, the high
+spent: the low `KCAP_INDEX_BITS` are the index into the task's table, the high
 `KCAP_GEN_BITS` are the generation, and the split is fixed fleet-wide rather than derived
 from a board's table size, so the same logical capability prints the same value on every
 target.
@@ -166,9 +164,9 @@ Two properties make this a *chokepoint* and not merely a check:
 
 ## WRAP the global pools, do not replace them
 
-The per-thread table does **not** point straight at an `Endpoint*` or own the object. It
+The per-task table does **not** point straight at an `Endpoint*` or own the object. It
 wraps: a cap entry stores a *global object handle*, and resolve is therefore **two-level**.
-Level one validates the cap entry in this thread's table -- index within the thread's own run,
+Level one validates the cap entry in this task's table -- index within the table,
 entry non-empty, cap generation matching, type as expected, rights sufficient (`cap_lookup`,
 then the type and rights tests in `cap_resolve_e`). Level two hands the entry's stored
 global handle to the object pool, which re-validates it in its own terms -- index in range,
@@ -177,7 +175,7 @@ level can refuse, and a refusal at either one produces the same untouched object
 negated error.
 
 Two levels, and not one, because they answer two different questions: level one asks *may
-this thread name this?*, level two asks *is the thing still there?* A recycled table slot can
+this task name this?*, level two asks *is the thing still there?* A recycled table slot can
 hold an entry naming a perfectly healthy object -- level one catches that and level two
 would wave it through. The converse, a live capability naming a destroyed object, is what
 level two is for, and it is unreachable for a reason that lives nowhere near
@@ -188,17 +186,17 @@ not of the resolve, and level two is what stops the resolve from depending on it
 The invariant that forces this is worth stating plainly, because conflating its two halves
 is the design error:
 
-> **Object liveness is a GLOBAL property. Capability possession is a PER-THREAD property.**
+> **Object liveness is a GLOBAL property. Capability possession is a PER-TASK property.**
 
-An endpoint shared by three threads has *one* liveness fact and *one* refcount. Each thread
+An endpoint shared by three tasks has *one* liveness fact and *one* refcount. Each task
 has its *own* named, rights-scoped reference to it. If the cap pointed straight at the object
-(REPLACE), the object's liveness would have to live inside a per-thread table -- but no single
-per-thread table owns a shared object, so you would either lose the generation guard or
+(REPLACE), the object's liveness would have to live inside a per-task table -- but no single
+per-task table owns a shared object, so you would either lose the generation guard or
 duplicate liveness N ways. WRAP keeps the single global liveness authority (`SlotPool`,
 untouched) and gets its ABA generation guard for free. Two independent guards fall out, and
 each catches a different mistake:
 
-- **cap-gen** (per-thread, in the table slot): catches use-after-**close**. The thread closed
+- **cap-gen** (per-task, in the table slot): catches use-after-**close**. The task closed
   cap 3, the slot was reused for a different object, and the old handle value must not
   resolve.
 - **object-gen** (global, in the `SlotPool`): catches use-after-**destroy**. The existing
@@ -227,20 +225,19 @@ The cautionary example is worth spelling out. Suppose a worker calls a blocking 
 ignores the return value, and proceeds:
 
 ```
-kos_call(h, buf, len, sizeof(buf), KOS_NEVER);   // -KOS_EBADF: h did not resolve in THIS thread
+kos_call(h, buf, len, sizeof(buf), KOS_NEVER);   // -KOS_EBADF: h did not resolve in THIS task
 // ... worker runs on, believing it blocked for a reply, but it never did
 ```
 
 If `h` failed to resolve, the call did nothing and the worker runs **unblocked** -- a
 silent race, entirely inside the app's own logic. The kernel is not confused for a moment;
-the *app* is. The way this bug arrives in practice is an app sharing a handle *value*
-through a file-scope global -- a child reading the integer main happened to get -- which in
-the child's own table names an empty slot. Note that grouping the two threads into one task
-does not rescue it: they share the global, they share the memory the global sits in, and
-they still do not share the table the value indexes. What removes the temptation is
-deterministic placement: a fresh table carries generation 0 in every slot, so `handle ==
-index` there, and delegated caps land at indices the child knows a priori -- no discovery,
-no shared global. The point for this chapter: the hazard is an *app-correctness* hazard, and
+the *app* is. The way this bug arrives in practice is an app that
+closes a handle in one thread while another thread still keeps its *value*, or that sends the
+value to another task, where it names an empty slot. Between two threads of one task a
+shared value is fine: they share the table it indexes. Between two tasks it means nothing,
+and deterministic placement does the work: a fresh table carries generation 0 in every slot,
+so `handle == index` there, and delegated caps land at indices the new task knows a priori --
+no discovery, no exchange. The point for this chapter: the hazard is an *app-correctness* hazard, and
 it is addressed at the app/ABI layer. Kernel integrity was never in question either way.
 
 ## Separate the boundary from the detector
@@ -280,18 +277,18 @@ code silently reads the new file. Every mainstream OS ships this, every day, and
 considered fine -- because an fd is a *per-process* name, so a stale fd can only confuse a
 buggy process about its *own* files. It cannot forge authority or reach another process.
 
-KickOS's per-thread cap table is the same containment plus a generation guard the fd lacks,
-scoped one level finer than the process, so it is **strictly stronger than a file
-descriptor.** A wrapped stale cap handle indexes the *same thread's* table and can, at
-worst, resolve to a different object *that thread legitimately holds right now*. It cannot
-forge authority, cannot cross to another thread, cannot escalate. So "proper" here means
+KickOS's per-task cap table is the same containment plus a generation guard the fd lacks,
+so it is **strictly stronger than a file descriptor.** A wrapped stale cap handle indexes
+the *same task's* table and can, at worst, resolve to a different object *that task
+legitimately holds right now*. It cannot forge authority, cannot cross to another task,
+cannot escalate. So "proper" here means
 precisely two things, and generation width is
 relevant to only the first:
 
 1. **A wrap is improbable per erroneous use** -- a stale handle escapes only if the slot's
    counter has come all the way round to the value that handle carries, so a g-bit
    generation misses with probability `2^-g`.
-2. **Breaches nothing if it does** -- guaranteed by the per-thread scope and rights boundary,
+2. **Breaches nothing if it does** -- guaranteed by the per-task scope and rights boundary,
    independent of any counter.
 
 Note what bar (1) is *not*. It is not "cannot wrap within the device's service life". That
@@ -336,28 +333,28 @@ userspace-facing lifecycle call *means*, and the two readings are not compatible
   holds a name for it finds that name pointing at nothing, so destroy is only safe while the
   object is quiescent, and "quiescent" is a property no single holder can check.
 - **Close** -- "drop **my** name for it." The caller speaks only for itself: decrement the
-  refcount, empty this thread's entry, and free the object only at the **last** close, when
-  the count reaches zero. Closing while another thread still holds a cap relinquishes your
-  own name and nothing more.
+  refcount, empty this task's entry, and free the object only at the **last** close, when
+  the count reaches zero. Closing while another task still holds a cap relinquishes your
+  own name and nothing more. Your own name is your task's: its other threads lose it too.
 
-Close is the one that composes, and it is what a per-thread table implies: if possession is
-per-thread, then relinquishing possession must be per-thread too. Destroy would let any holder
+Close is the one that composes, and it is what a per-task table implies: if possession is
+per-task, then relinquishing possession must be per-task too. Destroy would let any holder
 invalidate every other holder's name -- ambient authority reintroduced through the lifecycle
 door, after the handle table was introduced to remove it. So `kos_handle_close` is the single
 lifecycle op for every cap type, which works because a cap knows its own type; this is
 Zircon's `zx_handle_close` semantics.
 
 See `../reference/architecture.md` ("Object model, capabilities & IPC") and
-`kernel/syscall/cap.cc` for the refcount, the leak-don't-strand rule for parked waiters, and
-the exit-teardown path.
+`kernel/syscall/cap.cc` for the refcount, what a close does to the threads parked on the
+object, and the teardown of a task that ends.
 
 ## Low barrier: no capability manifest (the anti-CapDL discipline)
 
 A word on usability, because it is a hard constraint (see the Book's README and [Chapter 1](overview-and-principles.md)).
 seL4-style systems make you author a capability graph up front (CapDL). KickOS deliberately
-does not. At spawn, the runtime wires a **sane default cap set** into the child's table in
+does not. When a task is created, the runtime wires a **sane default cap set** into its table in
 kernel code; a plain app writes **no** capability manifest and needs none. Explicit
-delegation is available (a parent hands a child specific caps, with rights narrowed, never
+delegation is available (a creator hands a new task specific caps, with rights narrowed, never
 widened), deterministic, and never required. The usability benchmark stays *write a `main`,
 that's it.*
 
@@ -366,7 +363,7 @@ that's it.*
 There is one context in which the whole discipline above is unavailable, and it is
 instructive precisely because it is. An interrupt handler has nowhere to return an error to,
 and -- more decisively -- it cannot resolve a *capability* at all. A capability handle is an
-index into the current thread's table, and in interrupt context the current thread is
+index into the current task's table, and in interrupt context the current task is
 merely whichever one the interrupt happened to land on. Resolving a stored cap handle there
 would read a stranger's table.
 

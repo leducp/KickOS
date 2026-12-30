@@ -423,7 +423,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 13\n", "  table: 9\n")]
+        edits = [("  table: 14\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])
@@ -671,7 +671,7 @@ class Emitted(unittest.TestCase):
              ("irq_bindings", "IRQ_BINDINGS"), ("frame_runs", "FRAME_RUNS"), ("ram_owners", "RAM_BLOCKS"),
              ("cap_slab", "CAP_SLOTS"))
     POOLS = ("threads", "tasks", "domains", "endpoints", "notifies", "irq_bindings", "frame_runs", "ram_owners",
-             "cap_slab", "cap_dir", "width")
+             "cap_slab", "cap_dir")
     KINDS = ("THREADS", "RAM_BYTES", "RAM_BLOCKS", "PAGES", "ENDPOINTS", "NOTIFICATIONS", "IRQ_BINDINGS",
              "FRAME_RUNS", "CAP_SLOTS")
 
@@ -685,10 +685,8 @@ class Emitted(unittest.TestCase):
         init = re.search(r'set\(KICKOS_COMPOSE_INIT_BUDGETS "([0-9;]*)"\)', fragment).group(1).split(";")
         whole = source.split("#if KOS_TABLE_ALL\n")[1].split("#elif")[0]
         decls = []
-        for width, block in re.findall(r"\.cap_width = (\d+),\s*\.budgets = \{(.*?)\}", whole, re.S):
-            decl = {kind: int(figure) for kind, figure in re.findall(r"\[KOS_BUDGET_(\w+)\] = (\d+)u", block)}
-            decl["WIDTH"] = int(width)
-            decls.append(decl)
+        for block in re.findall(r"\.budgets = \{(.*?)\}", whole, re.S):
+            decls.append({kind: int(figure) for kind, figure in re.findall(r"\[KOS_BUDGET_(\w+)\] = (\d+)u", block)})
         return (dict(zip(self.POOLS, (int(n) for n in pools))), decls,
                 dict(zip(self.KINDS, (int(n) for n in init))), table)
 
@@ -711,15 +709,11 @@ class Emitted(unittest.TestCase):
             self.assertEqual(pools["domains"], 3 + 3 * len(decls))
         else:
             self.assertEqual(pools["domains"], 2 + max(1, blocks))
-        # The init's table is its CAP_SLOTS budget, and a directory row seats the widest table any
-        # thread may ask: a declaration's whole budget, or the init's.
-        self.assertEqual(pools["width"], init["CAP_SLOTS"])
+        # A directory row seats the widest table, a declaration's or the init's.
         widest = max([init["CAP_SLOTS"]] + [decl["CAP_SLOTS"] for decl in decls])
         self.assertEqual(pools["cap_dir"], min(widest, 248) // 8)
         for decl in decls:
-            self.assertEqual(decl["WIDTH"] % 8, 0)
             self.assertEqual(decl["CAP_SLOTS"] % 8, 0)
-            self.assertGreaterEqual(decl["CAP_SLOTS"], decl["WIDTH"] * decl["THREADS"])
         return pools, decls, init
 
     def test_every_pool_is_the_sum_of_its_budgets(self):
@@ -761,17 +755,26 @@ class Emitted(unittest.TestCase):
         # The sensor serves one endpoint and uses the bus's.
         self.assertIn(2, [decl["ENDPOINTS"] for decl in decls])
 
-    def test_a_declaration_s_tables_are_whole_chunks_and_its_slots_default_to_its_threads(self):
-        edits = [("heap: 16384\n", "heap: 16384\ncaps: { width: 12 }\n"),
-                 ("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { threads: 6 }\n"
-                  "    caps: { width: 9, slots: 100 }\n")]
+    def test_a_task_s_table_is_as_stated_in_whole_chunks(self):
+        edits = [("heap: 16384\n", "heap: 16384\ncaps: 12\n"),
+                 ("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { threads: 6 }\n    caps: 100\n")]
         pools, decls, init = self.check_sums("xmc4800-relax.yaml", edits)
-        self.assertIn((16, 104), [(decl["WIDTH"], decl["CAP_SLOTS"]) for decl in decls])
-        # Every other task takes the composition's width, and a table of it per thread of its budget.
-        others = [(decl["WIDTH"], decl["CAP_SLOTS"]) for decl in decls if decl["CAP_SLOTS"] != 104]
-        self.assertEqual(sorted(set(width for width, slots in others)), [16])
-        self.assertTrue(all(slots == 16 * decl["THREADS"] for (width, slots), decl
-                            in zip(others, [decl for decl in decls if decl["CAP_SLOTS"] != 104])))
+        # The sensor's own, and the composition's for every other task, however many threads each has.
+        self.assertEqual(sorted(decl["CAP_SLOTS"] for decl in decls), [16, 16, 16, 16, 104])
+
+    def test_a_task_s_table_defaults_to_a_slot_per_object_and_per_capability_it_is_passed(self):
+        edits = [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n"
+                  "    budgets: { endpoints: %d, notifications: 9, irq_bindings: 5 }\n")]
+        # The reserved index, the objects, and the three it is passed: its endpoint, its notification
+        # and its line.
+        for endpoints, slots in ((6, 24), (7, 32)):
+            stated = [(old, new % endpoints) for old, new in edits]
+            pools, decls, init = self.check_sums("xmc4800-relax.yaml", stated)
+            mine = [decl["CAP_SLOTS"] for decl in decls if decl["ENDPOINTS"] == endpoints]
+            self.assertEqual(mine, [slots])
+        # Never past the widest table.
+        pools, decls, init = self.check_sums("xmc4800-relax.yaml", [(edits[0][0], edits[0][1] % 250)])
+        self.assertIn(248, [decl["CAP_SLOTS"] for decl in decls])
 
     def test_the_init_s_table_is_what_it_holds_in_whole_chunks(self):
         run = self.cost("qemu-x86_64.yaml")

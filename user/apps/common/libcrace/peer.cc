@@ -84,7 +84,7 @@ namespace
 #endif
 
     // Having spawned fewer than TASK_RACERS, releases the ones it has, and main's racers, which
-    // wait on MEET_OTHER.
+    // wait on g_meet_other.
     void release_racers(uint32_t spawned)
     {
         if (spawned < TASK_RACERS)
@@ -93,7 +93,7 @@ namespace
             {
                 kos_sem_post(&g_gates->begun);
             }
-            (void)kos_notify(MEET_OTHER);
+            (void)kos_notify(g_meet_other);
         }
     }
 
@@ -103,7 +103,7 @@ namespace
         uint32_t started = 0;
         for (int w = WORKERS / 2; w < WORKERS; w++)
         {
-            if (spawn_racer(worker, w, MEET_OWN, MEET_OTHER).valid())
+            if (spawn_racer(worker, w).valid())
             {
                 started++;
             }

@@ -65,14 +65,14 @@ namespace kickos
 
                 int32_t terminal(uint32_t authority, uint32_t outcome)
                 {
-                    cap_seat_authority(caller_, authority);
+                    testfix::seat_authority(caller_, authority);
                     return static_cast<int32_t>(
                         syscall_dispatch(KOS_SYS_TERMINAL_OUTCOME, outcome, 0, 0, 0, 0));
                 }
 
                 int32_t shutdown(uint32_t authority, uintptr_t outcome, uintptr_t status = STATUS)
                 {
-                    cap_seat_authority(caller_, authority);
+                    testfix::seat_authority(caller_, authority);
                     return static_cast<int32_t>(
                         syscall_dispatch(KOS_SYS_SHUTDOWN, status, outcome, 0, 0, 0));
                 }
@@ -80,7 +80,7 @@ namespace kickos
                 void panic(Thread* t, uint32_t authority)
                 {
                     kernel().current(kickos_kernel_core()) = t;
-                    cap_seat_authority(t, authority);
+                    testfix::seat_authority(t, authority);
                     (void)syscall_dispatch(KOS_SYS_PANIC, 0, 0, 0, 0, 0);
                 }
 
@@ -156,15 +156,14 @@ namespace kickos
                     ::testing::ExitedWithCode(1), "kickos_terminate\\(7\\) ended the arm");
             }
 
-            // `worker` joins root's task, beside root.
+            // `worker` joins root's task, beside root, whose authority it shares.
             void seat_roots_worker(Thread* worker, uint32_t root_authority)
             {
                 Thread* const root = seat_pool(ThreadPool::ROOT_INDEX, 10);
-                cap_seat_authority(root, root_authority);
+                testfix::seat_authority(root, root_authority);
                 Task* const tk = task(0);
-                join_task(root, tk);
                 join_task(worker, tk);
-                cap_seat_authority(worker, 0u);
+                join_task(root, tk);
             }
 
             TEST_F(SysShutdown, a_task_exit_of_roots_task_ends_the_system_with_its_status)

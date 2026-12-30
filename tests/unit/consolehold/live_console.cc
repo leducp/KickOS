@@ -448,7 +448,9 @@ namespace
                                   &g_wait_cap),
                       0);
         }
+        // The published entry's reference and the writer's two.
         g_live.ep->recv_holders = 1;
+        kernel().endpoints.refs()[kernel().endpoints.index_of(g_live.ep)] = 3;
         memset(g_own_buf, 0, sizeof(g_own_buf));
         g_queued = nullptr;
         g_other = nullptr;

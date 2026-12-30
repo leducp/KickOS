@@ -90,14 +90,18 @@ namespace kickos
         // one, or 0: its slot may be freed and seated again across a window.
         uint32_t building = 0;
         kos_task_params task_params = {};
+        // The frame run a create is still clearing the frames of, as its handle plus one, or 0: no
+        // capability names it yet, so its creator's death ends it.
+        uint32_t minting = 0;
         // Set when the first span is noted, cleared by a completed call of another thread
         // that mapped a noted frame: only a live record excuses the locked pass.
         bool live = false;
         // The locked pass met a span it owed a sync and this record did not cover, or an image
         // to copy with no full stage for it.
         bool refused = false;
-        // Where a frame map this thread holds is in flight: taken back at a refusal, a lost
-        // capability or the thread's death.
+        // The space and address of the frame map or unmap this thread has under way, null for none.
+        // An unmap always runs to its end. A map is undone when it is refused, when its capability
+        // is closed or when the thread dies. Neither asks for a capability to take pages back.
         Domain* map_into = nullptr;
         uintptr_t map_at = 0;
         // Table frames taken up front for the passes of the call under way, chained through

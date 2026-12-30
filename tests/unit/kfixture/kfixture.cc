@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <map>
+#include <memory>
 #include <new> // Thread holds a kickos::Atomic, so a reset is a re-construction
 #include <vector>
 
@@ -438,8 +439,21 @@ namespace kickos
             g_decl_start = entry;
         }
 
+        namespace
+        {
+            // The tasks of threads no case joined to one, outside the pool, and the directory row
+            // of each.
+            struct LoneTask
+            {
+                Task task;
+                std::vector<CapEntry*> row;
+            };
+            std::map<Thread*, std::unique_ptr<LoneTask>> g_lone;
+        }
+
         void reset()
         {
+            g_lone.clear();
             g_decls = nullptr;
             g_decl_count = 0;
             g_decl_start = 0;
@@ -654,8 +668,6 @@ namespace kickos
             w->id = static_cast<uint16_t>(10 + slot);
             w->lock_id = k.threads.lock_id_for(slot);
             w->call_id = call_id | static_cast<uint32_t>(slot + 1);
-            // A slot's directory row, as thread_create seats it.
-            w->caps = cap_directory(slot);
 #if KICKOS_KERNEL_CORES > 1
             // Supply the placement mask normally set by thread_create; zero is unschedulable.
             w->affinity = KICKOS_CORE_SET_ALL;
@@ -694,31 +706,65 @@ namespace kickos
             return ep;
         }
 
+        namespace
+        {
+            CapEntry** row_of(Task* t)
+            {
+                int const slot = static_cast<int>(slot_index_of<Task>(kernel().tasks().base,
+                                                                      kernel().tasks().size(), t));
+                if (slot >= 0)
+                {
+                    return cap_directory(slot);
+                }
+                for (auto& [th, lone] : g_lone)
+                {
+                    if (&lone->task == t)
+                    {
+                        lone->row.assign(cap_dir_length(), nullptr);
+                        return lone->row.data();
+                    }
+                }
+                printf("FIXTURE FAIL: a table for a task of neither pool\n");
+                exit(1);
+            }
+        }
+
+        Task* task_of(Thread* t)
+        {
+            if (t->task == nullptr)
+            {
+                std::unique_ptr<LoneTask>& lone = g_lone[t];
+                lone = std::make_unique<LoneTask>();
+                lone->task.refcount = 1;
+                IrqLock lock;
+                task_member_join(&lone->task, t, kernel().threads.index_of(t));
+            }
+            return t->task;
+        }
+
         void attach_caps(Thread* t, uint32_t width)
         {
-            // A pool slot's directory is its row; a fixture TCB outside the pool gets one of its
-            // own, as long as a row.
-            int const slot = kernel().threads.index_of(t);
-            if (slot >= 0)
+            Task* const tk = task_of(t);
+            if (tk->caps.width >= width)
             {
-                t->caps = cap_directory(slot);
+                return; // a sibling's case attached it
             }
-            else
-            {
-                static std::map<Thread*, std::vector<CapEntry*>> outside;
-                std::vector<CapEntry*>& dir = outside[t];
-                dir.assign(cap_dir_length(), nullptr);
-                t->caps = dir.data();
-            }
-            if (not cap_slab_attach(t->caps, width, &t->cap_free_head, &t->cap_width))
+            IrqLock lock;
+            if (not cap_table_attach(&tk->caps, row_of(tk), width))
             {
                 printf("FIXTURE FAIL: cap slab refused %u slots\n", width);
                 exit(1);
             }
-            // Charged to its task as a spawn charges it, whichever of the two the case seats
-            // first.
-            IrqLock lock;
-            task_run_join(t->task, slot);
+        }
+
+        void seat_authority(Thread* t, uint32_t auth)
+        {
+            cap_seat_authority(task_of(t), auth);
+        }
+
+        void sweep(Thread* t)
+        {
+            cap_teardown(t, t->task);
         }
 
         // Match wq_block: set BLOCKED before on_remove, then unlink the ready node
@@ -840,14 +886,46 @@ namespace kickos
         {
             IrqLock lock;
             int const slot = kernel().threads.index_of(t);
-            task_run_leave(t->task, slot);
-            task_member_leave(t, slot);
+            Task* const before = t->task;
+            task_member_leave(before, t, slot);
             task_member_join(tk, t, slot);
             task_ref(tk);
-            if (t->cap_width != 0)
+            // What a case seated on the thread alone goes to its task with it.
+            auto const lone = g_lone.find(t);
+            if (lone == g_lone.end() or before != &lone->second->task)
             {
-                task_run_join(tk, slot);
+                return;
             }
+            if (before->authority != 0u)
+            {
+                cap_seat_authority(tk, before->authority);
+            }
+            if (before->caps.width == 0)
+            {
+                return;
+            }
+            if (tk->caps.width != 0)
+            {
+                // The task has its table, which a case seated through another of its threads.
+                for (uint32_t i = 0; i < before->caps.width; i++)
+                {
+                    if (cap_slot(before->caps.chunks, i)->type != static_cast<uint8_t>(CapType::CAP_EMPTY))
+                    {
+                        printf("FIXTURE FAIL: capabilities in a second table for one task\n");
+                        exit(1);
+                    }
+                }
+                cap_table_detach(&before->caps);
+                return;
+            }
+            CapEntry** const row = row_of(tk);
+            for (uint32_t i = 0; i < cap_dir_length(); i++)
+            {
+                row[i] = before->caps.chunks[i];
+            }
+            tk->caps = before->caps;
+            tk->caps.chunks = row;
+            before->caps = CapTable{};
         }
 
         void park_sleeper(Thread* w, uint64_t deadline_ns)

@@ -47,7 +47,7 @@ namespace kickos
                 attach_caps(p.publisher, PUBLISH_INDEX + 1);
                 p.ep = endpoint();
                 p.handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(p.ep));
-                p.e = cap_install_at(p.publisher, PUBLISH_INDEX, p.handle, CapType::CAP_ENDPOINT,
+                p.e = cap_install_at(&p.publisher->task->caps, PUBLISH_INDEX, p.handle, CapType::CAP_ENDPOINT,
                                      rights, KCAP_BADGE_NONE);
                 EXPECT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, p.handle, rights))
                     << "fixture: the cap took its references";

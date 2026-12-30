@@ -237,9 +237,9 @@ namespace kickos
             Thread* member(int slot, uint8_t prio, Task* tk)
             {
                 Thread* const t = seat_pool(slot, prio);
-                attach_caps(t, CAPS);
                 join_task(t, tk);
-                cap_seat_authority(t, AUTH_MEMORY | AUTH_TASKS);
+                attach_caps(t, CAPS);
+                testfix::seat_authority(t, AUTH_MEMORY | AUTH_TASKS);
                 return t;
             }
 
@@ -455,6 +455,17 @@ namespace kickos
             {
                 task_params(page, base, bytes, flags, w);
                 return create_staged(t, page, out_page, task_out);
+            }
+
+            // A task `t` creates holding what `grant` gives it, its parameters on MAIN_PARAMS.
+            int32_t create_granted(Thread* t, kos_cap_grant grant, kos_task_t* task_out,
+                                   size_t out_page = MAIN_OUT)
+            {
+                kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
+                *host<kos_cap_grant>(uva(MAIN_PARAMS, CAPS_AT)) = grant;
+                p->caps = reinterpret_cast<kos_cap_grant const*>(uva(MAIN_PARAMS, CAPS_AT));
+                p->cap_count = 1;
+                return create_staged(t, MAIN_PARAMS, out_page, task_out);
             }
 
             kos_task_t new_task(Thread* t, uintptr_t base, size_t bytes, uintptr_t flags,

@@ -14,6 +14,7 @@
 #include <kickos/irq.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
+#include <kickos/kruntime.h> // kmemset
 #include <kickos/notify.h>
 #include <kickos/ramown.h>
 #include <kickos/sched.h>
@@ -140,7 +141,7 @@ namespace kickos
         void task_fill(Task* t, Domain* d, size_t image)
         {
             uint16_t const gen = t->gen;
-            *t = Task{};
+            kmemset(static_cast<void*>(t), 0, sizeof(*t));
             t->gen = gen;
             t->domain = d;
             t->image = static_cast<uint8_t>(image);
@@ -488,7 +489,7 @@ namespace kickos
         TaskLinks* const l = task_links();
         for (int i = 0; i < k.tasks().size(); i++)
         {
-            k.tasks()[i] = Task{};
+            kmemset(static_cast<void*>(&k.tasks()[i]), 0, sizeof(Task));
             l[i] = TaskLinks{};
         }
         k.task_holds = 0;
@@ -853,19 +854,16 @@ namespace kickos
         return true;
     }
 
-    Task* task_run_owner(Thread const* th)
+    Task* task_left_by(Thread const* th)
     {
-        ListNode const* const first = task_run_first(th);
-        TaskLinks const* const l = task_links();
-        Kernel& k = kernel();
-        for (int i = 0; i < k.tasks().size(); i++)
+        // The generation is not asked: the slot may have been freed since, and is seated again
+        // only once this teardown is over.
+        uint32_t const index = handle_index(th->ipc.left_task) - 1u;
+        if (index >= static_cast<uint32_t>(kernel().tasks().size()))
         {
-            if (l[i].cap_runs.head == first)
-            {
-                return &k.tasks()[i];
-            }
+            return nullptr;
         }
-        return nullptr;
+        return &kernel().tasks()[static_cast<int>(index)];
     }
 
     namespace
@@ -1310,6 +1308,12 @@ namespace kickos
         return a->task == b->task;
     }
 
+    bool task_caps_attach(Task* t)
+    {
+        return cap_table_attach(&t->caps, cap_directory(slot_of(t)),
+                                task_budget(t, BudgetKind::CAP_SLOTS));
+    }
+
     TaskThreads task_member_count(Task const* t)
     {
         if (t == nullptr)
@@ -1338,60 +1342,14 @@ namespace kickos
         t->members.push(&th->member);
     }
 
-    void task_member_leave(Thread* th, int slot)
+    void task_member_leave(Task* t, Thread* th, int slot)
     {
-        Task* const t = th->task;
         th->task = nullptr;
         if (t == nullptr or slot < 0 or not t->members.holds(&th->member))
         {
             return;
         }
         t->members.unlink(&th->member);
-    }
-
-    void task_run_join(Task* t, int slot)
-    {
-        int const i = slot_of(t);
-        if (i < 0 or slot < 0)
-        {
-            return;
-        }
-        task_links()[i].cap_runs.push(&kernel().threads.slots()[slot].reclaim);
-    }
-
-    void task_run_leave(Task* t, int slot)
-    {
-        int const i = slot_of(t);
-        if (i < 0 or slot < 0)
-        {
-            return;
-        }
-        HeadList& runs = task_links()[i].cap_runs;
-        ListNode* const n = &kernel().threads.slots()[slot].reclaim;
-        if (runs.holds(n))
-        {
-            runs.unlink(n);
-        }
-    }
-
-    ListNode* task_runs(Task const* t)
-    {
-        int const i = slot_of(t);
-        if (i < 0)
-        {
-            return nullptr;
-        }
-        return task_links()[i].cap_runs.head;
-    }
-
-    ListNode const* task_run_first(Thread const* th)
-    {
-        ListNode const* first = &th->reclaim;
-        while (first->prev != nullptr)
-        {
-            first = first->prev;
-        }
-        return first;
     }
 
     Thread* task_built(int handle)
@@ -1606,20 +1564,6 @@ namespace kickos
         return kickos_kernel_pools.init_budgets[k];
     }
 
-    uint32_t task_cap_width(Task const* t)
-    {
-        int const decl = task_decl_of(t);
-        if (decl >= 0)
-        {
-            kos_task_decl const* const d = image_decl(static_cast<size_t>(decl));
-            if (d != nullptr)
-            {
-                return d->cap_width;
-            }
-        }
-        return cap_root_width();
-    }
-
     uint32_t task_usage(Task const* t, BudgetKind kind)
     {
         if (t == nullptr)
@@ -1634,7 +1578,7 @@ namespace kickos
         {
             // Every slot the task occupies from the claim until it is reclaimable: a spawn
             // claims and joins under one lock hold, and a released member counts in `sweeping`
-            // until its capability sweep is done and its slot retired.
+            // until its teardown is done and its slot retired.
             return static_cast<uint32_t>(t->refcount) + t->sweeping;
         }
         case BudgetKind::RAM_BYTES:
@@ -1667,18 +1611,7 @@ namespace kickos
         }
         case BudgetKind::CAP_SLOTS:
         {
-            // Every run on the record's list, from its attach to the end of its thread's sweep.
-            int const i = slot_of(t);
-            if (i < 0)
-            {
-                return 0;
-            }
-            uint32_t used = 0;
-            for (ListNode* n = task_links()[i].cap_runs.head; n != nullptr; n = n->next)
-            {
-                used = used + kcap_width_for(KICKOS_CONTAINER_OF(n, Thread, reclaim)->cap_width);
-            }
-            return used;
+            return kcap_width_for(t->caps.width);
         }
         case BudgetKind::COUNT:
         {
@@ -1738,7 +1671,7 @@ namespace kickos
         }
         if (t->creator_tag != ThreadPool::KILL_TAG_NONE)
         {
-            // Emptied, not dead: the creator can still spawn into it. Its domain reference
+            // Emptied, not freed: the creator's hold keeps the record. Its domain reference
             // is the creator's now, so the members' is the one released here.
             domain_release(t->domain);
             return true;

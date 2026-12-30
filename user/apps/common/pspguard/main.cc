@@ -653,9 +653,9 @@ namespace
 
     volatile uint32_t g_woke = 0;
 
-    void waker(void*)
+    void waker(void* arg)
     {
-        kos_cap_t const note = kos::child_cap(0);
+        kos_cap_t const note = static_cast<kos_cap_t>(reinterpret_cast<uintptr_t>(arg));
         if (kos_notify_bind(note) != 0)
         {
             kos::print("[pspguard] ERROR: the waker cannot bind the notification\n");
@@ -718,9 +718,8 @@ int main(int, char**)
         kos::print("[pspguard] ERROR: the line cannot signal the notification\n");
         return 1;
     }
-    kos_cap_grant const grant = {note.handle(), KOS_CAP_WAIT};
-    kos::thread::Handle const wk =
-        kos::thread::create(waker, nullptr, "waker", 20, {.caps = &grant, .cap_count = 1});
+    kos::thread::Handle const wk = kos::thread::create(
+        waker, reinterpret_cast<void*>(static_cast<uintptr_t>(note.handle())), "waker", 20);
     if (not wk.valid())
     {
         kos::print("[pspguard] ERROR: waker spawn refused\n");
