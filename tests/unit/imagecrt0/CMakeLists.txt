@@ -9,3 +9,5 @@ kickos_add_unit_test(NAME image_crt0
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_SOURCE_DIR}/lib/include" "${PROJECT_BINARY_DIR}/generated/include"
   KERNEL)
+set_source_files_properties("${PROJECT_SOURCE_DIR}/user/src/image_start.cc"
+  PROPERTIES INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/tests/unit/libclock/newlib")

@@ -6,42 +6,19 @@
 #ifndef KICKOS_USER_APPS_COMMON_TESTCON_TESTCON_H
 #define KICKOS_USER_APPS_COMMON_TESTCON_TESTCON_H
 
+#include <kickos/arch/host.h>
 #include <kickos/sys.h>
 #include <kickos/sys/uart.h>
 
 #include <stddef.h>
 #include <stdint.h>
 
-// The host's, declared rather than included.
-extern "C" long write(int, void const*, unsigned long);
-extern "C" int* __errno_location(void);
-
 namespace testcon
 {
-    constexpr int HOST_EINTR = 4;
-
-    // fd 1 is a pipe under a harness, and a scheduling signal (no SA_RESTART) can interrupt the write.
-    inline void wire(char const* bytes, size_t n)
-    {
-        size_t done = 0u;
-        while (done < n)
-        {
-            long const put = write(1, bytes + done, n - done);
-            if (put > 0)
-            {
-                done += static_cast<size_t>(put);
-            }
-            else if (put == 0 or *__errno_location() != HOST_EINTR)
-            {
-                return;
-            }
-        }
-    }
-
     template <size_t N>
     void say(char const (&line)[N])
     {
-        wire(line, N - 1u);
+        kickos_host_write(line, N - 1u);
     }
 
     // Writes what plain sends bring until `lines` lines went, and answers every call with success. Returns 0,
@@ -65,7 +42,7 @@ namespace testcon
                 (void)kos_reply(opts.info.reply_to, &taken, sizeof(taken));
                 continue;
             }
-            wire(msg, static_cast<size_t>(n));
+            kickos_host_write(msg, static_cast<size_t>(n));
             for (int32_t i = 0; i < n; i++)
             {
                 if (msg[i] == '\n')

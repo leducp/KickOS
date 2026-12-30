@@ -1,15 +1,9 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The C library's lock riding `libcrace`, on every emulated board.
+# The C library's lock riding `libcrace`, on every emulated board and the sim.
 
 if(NOT TARGET libcrace)
-  return()
-endif()
-if(KICKOS_ARCH STREQUAL "sim")
-  string(CONCAT _libcrace_why "the sim runs an instance's threads on one host thread, which "
-    "the host libc's stdio lock cannot separate")
-  kickos_inapplicable(libcrace "${_libcrace_why}")
   return()
 endif()
 # The dead malloc holder arms tear the heap they run in, so they run only where that heap is one
@@ -30,7 +24,7 @@ set(_libcrace_qemu_args)
 if(_libcrace_qemu)
   set(_libcrace_qemu_args QEMU_ARGS ${_libcrace_qemu})
 endif()
-kickos_add_qemu_test(TARGET libcrace
+kickos_add_boot_test(TARGET libcrace
   SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_libcrace.sh"
   ARGS ${_libcrace_dead} ${_libcrace_qemu_args})
 # The same run with an interrupt deliverable between any two instructions: free-running TCG

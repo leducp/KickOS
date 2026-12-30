@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The payload of sim_multi_instance, which runs fifty kernels in one process: file-scope state
-// here would be one copy shared by every instance.
+// The payload of sim_boards, which runs fifty boards of it at once.
 //
 // A worker exits while main is alive, then main exits with a child parked, which ends the system
 // with EXIT_CODE.

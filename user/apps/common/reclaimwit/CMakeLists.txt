@@ -27,9 +27,8 @@ foreach(_mode 0 1)
     target_compile_definitions(${_target} PRIVATE KICKOS_RW_RTT=1)
   endif()
 endforeach()
-# The init's own fault, where a thread's fault does not end the system at once. The sim's host runs
-# the constructors before the kernel.
-if(KICKOS_FAULT_OUTCOME STREQUAL "thread-kill" AND NOT KICKOS_ARCH STREQUAL "sim")
+# The init's own fault, where a thread's fault does not end the system at once.
+if(KICKOS_FAULT_OUTCOME STREQUAL "thread-kill")
   add_executable(reclaimwit_init init_main.cc init_fault.cc)
   kickos_app_system(reclaimwit_init COMPOSITION init.yaml)
   kickos_emit_image(reclaimwit_init)

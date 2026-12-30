@@ -12,10 +12,6 @@
 #include <kickos/config/pool_abi.h> // KICKOS_THREAD_SLOT_CEILING (generated)
 #include <kickos/slotpool.h>
 
-#if KICKOS_ARCH_SIM
-#include <kickos/instance_local.h>
-#endif
-
 namespace kickos
 {
     constexpr int lock_id_width(uint32_t n)
@@ -55,11 +51,6 @@ namespace kickos
         return handle_pack(static_cast<uint16_t>(id >> LOCK_ID_SLOT_BITS),
                            (id & LOCK_ID_SLOT_MASK) - 1u);
     }
-
-#if KICKOS_ARCH_SIM
-    // The running thread's id, rewritten at every switch.
-    extern InstanceLocal<uint32_t> sim_self_seat;
-#endif
 }
 
 #endif

@@ -211,12 +211,8 @@ namespace
     void uncontended_print(uint32_t reps)
     {
         line("mutex: lock+unlock", "pair", reps, g_row_ns[ROW_MUTEX]);
-#if KICKOS_ARCH_SIM
-        kos::print("  libc-lock: SKIP (the sim's C library is the host's)\n");
-#else
         line("libc-lock: malloc+free", "pair", reps, g_row_ns[ROW_MALLOC]);
         line("libc-lock: getenv", "call", reps, g_row_ns[ROW_GETENV]);
-#endif
         line("syscall: thread_self", "call", reps, g_row_ns[ROW_SELF]);
         line("syscall: cpu_clock_hz", "call", reps, g_row_ns[ROW_BARE]);
         line("syscall: clock_now", "call", reps, g_row_ns[ROW_CLOCK]);

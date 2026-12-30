@@ -1100,6 +1100,17 @@ void kickos_fault_report_begin(void);
 // perform this check in addition to architecture-specific guards.
 bool kickos_fault_frame_trusted(void const* frame, size_t bytes);
 
+// An address in the caller's own frame. The stack pointer's builtin is GCC 14's, and the compiler of
+// the PC the sim runs on may be older.
+#ifdef __has_builtin
+#if __has_builtin(__builtin_stack_address)
+#define KICKOS_STACK_HERE() __builtin_stack_address()
+#endif
+#endif
+#ifndef KICKOS_STACK_HERE
+#define KICKOS_STACK_HERE() __builtin_frame_address(0)
+#endif
+
 #if KICKOS_KERNEL_STACKS
 // Check that the frame lies in the running thread's kernel stack block.
 // Return false for no current thread, idle, or ctx.kernel_sp == 0. Available

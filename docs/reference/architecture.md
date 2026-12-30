@@ -256,22 +256,21 @@ becoming a silent no-op.
    among many.
 3. **Tickless by default.** No mandatory periodic interrupt; a single "next-event" timer is
    armed for the earliest deadline. Pure-FIFO idle arms nothing.
-4. **Identical userspace across arches (on target).** On an MCU, a userspace app links the
-   **toolchain's** libc + libstdc++ (see the layered libc model in the toolchain-libc
-   lesson below). The **sim is deliberately exempt**: it is a hosted ELF, so its arch backend and
-   any full-C++ app ride **host libc/libstdc++** -- forcing "KickOS libc only" there buys nothing
-   and would block the sim's whole purpose (running real userspace, e.g. a KickCAT slave). The
-   uniformity that matters is the **arch-neutral syscall/porting seam**, not one libc binary.
+4. **Identical userspace across arches.** A userspace app links the **KickOS toolchain's** newlib
+   and libstdc++ on every target (see the layered libc model in the toolchain-libc lesson below).
+   The sim is no exception: its programs are built by the toolchain's `x86_64-elf` GCC and call
+   nothing of the PC's libraries. Its kernel and `arch/sim` alone are the PC's compiler's, over the
+   PC's C library.
 5. **Static allocation first, heap optional.** Kernel objects support link-time-static
    placement so a system can run with the heap disabled.
 6. **Dual API in userspace.** A plain C syscall layer with ergonomic C++ RAII wrappers on top.
 7. **Instance-scoped state, no hard singletons.** Kernel + sim state hangs off an instance
-   handle, so multiple `kernel+userspace` instances can run in one host process (the KickCAT
-   sim end-goal). Kernel **objects** (TCBs, endpoints) live in generational pools inside the instance, and the **runtime core**
+   handle, so the nodes of an AMP image that share one copy of it each have a kernel of their own
+   (`KICKOS_MULTI_INSTANCE`). Kernel **objects** (TCBs, endpoints) live in generational pools inside the instance, and the **runtime core**
    (scheduler/time/syscall pools/sim arch) is aggregated into a `Kernel`/`Instance` struct reached
-   via a compile-time-selectable `kernel()` accessor (a static singleton on MCU / for size;
-   thread-local per instance for the multi-slave sim). The multi-instance sim
-   (`KICKOS_MULTI_INSTANCE`) delivers each instance's timer to its own host thread.
+   via a compile-time-selectable `kernel()` accessor (a static singleton for size; keyed on the
+   core where nodes share an image). Several simulated boards are several processes, each with one
+   kernel (`arch/sim/start.cc`).
 8. **Dependency inversion -- the app consumes the kernel.** The application owns the top-level
    build; KickOS is a prebuilt package (libraries + headers + startup + board linker script +
    flags) consumed as a plain `add_executable` linked against the exported `KickOS::kernel` and
@@ -339,8 +338,8 @@ newlib and libstdc++ together for each family -- `arm-none-eabi`, `aarch64-none-
 `riscv64-none-elf`, `x86_64-elf`, `rx-elf` and `xtensa-esp32-elf` -- so an app links
 libstdc++/libsupc++ over their
 native **newlib** on every arch, no per-toolchain libc special-casing; our `newlib_stubs.cc`
-fits directly. **Design rule: keep KickOS's own libc newlib-*family*-compatible** so the *sim*
-can ride host `libstdc++` and so freestanding/newlib interop stays clean. What remains on target
+fits directly. **Design rule: keep KickOS's own libc newlib-*family*-compatible** so
+freestanding/newlib interop stays clean. What remains on target
 is only the well-trodden **syscall-stub** porting layer -- uniformly the newlib bottom edge
 (`_sbrk`, `_write/_read/_close/_fstat/_isatty/_exit/_fcntl`, `_impure_ptr`/reent, newlib's
 retargetable locks, C++ guard/lock hooks) routed to KickOS syscalls. (Honest caveat: that stub tax is real
@@ -848,13 +847,21 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
   (`grant-refuses-kernel-reserved-blocks`) mechanically refuses an inadmissible region for
   **every** granter, privileged ones included. What the sim still cannot
   reproduce is the user<->kernel boundary itself -- a Linux process has no CPU privilege level --
-  so a reserved arena page stands in for it, and that one boundary is hardware-only. Nor can it
-  separate an instance's threads inside the C library: it runs them on one host thread, and the
-  host libc's stdio and malloc locks key on that thread, so the libc locks have no sim counterpart
-  and the `libcrace` witness is declared inapplicable there. Each image is still a link of its own
-  (`tools/image-link.py --host`): a relocatable link of its inputs, every symbol made local but its
-  header and its `main`, renamed `<name>_main`, then one host link with the kernel, so no two
-  images share a static. The host C and C++ runtime stays one per process.
+  so a reserved arena page stands in for it, and that one boundary is hardware-only.
+- **Two worlds in one process (sim)**: a program is built by the KickOS toolchain and the simulator
+  by the PC's compiler, each over a C library of its own. They meet in three places.
+  - *The link* (`tools/image-link.py --host`). Each image is a relocatable link of its own inputs
+    and the toolchain's libraries, every symbol made local but its header and its `main`, renamed
+    `<name>_main`. A name it leaves undefined fails the link, so nothing of an image binds to the
+    PC's libraries. The final link, by the PC's compiler, joins the images to the kernel.
+  - *The thread pointer.* x86-64 keeps it in the FS base, and both C libraries need it. A program
+    runs under its thread's and the simulator under the PC's. It changes at every passage, as a
+    kernel changes stacks on a trap: a call a program makes, a thread's start, and the first line
+    of every signal handler (`HostSide`, `arch/sim/sim.cc`).
+  - *The stack.* A program's calls and the signals that interrupt it run on its thread's kernel
+    stack block, 64 KiB (`arch/sim/entry.S`), so its own stack holds what a board's would.
+  A program reaches the PC through the calls of `<kickos/arch/host.h>` alone: the clock, and the
+  wire of a simulated UART.
 
 ---
 
@@ -1207,11 +1214,10 @@ stays arch-seam-only, and its host gate needs no task pool to compile. See
 `arena-block-owner-is-the-reserving-task`.
 
 **Domains vs kernel instances (complementary, not competing).** The KickCAT whole-bus sim runs
-many slaves, and **each slave is its own MCU -> its own KickOS kernel instance**; several
-instances co-reside in one host process (`instance-scoped-state-no-arch-crossing` in
-`invariants.md`). **Memory domains isolate threads/apps *within* one
+many slaves, and **each slave is its own MCU -> its own KickOS kernel**, a board of the run in a
+process of its own (`KICKOS_SIM_INSTANCES`, `boards.md`, "The host simulator"). **Memory domains isolate threads/apps *within* one
 kernel (one MCU).** The two compose: N simulated MCUs (kernel instances), each internally
-partitioned into domains. A slave is an *instance*, not a domain.
+partitioned into domains. A slave is a *board*, not a domain.
 
 Status: **per-domain isolation is enforced everywhere it can be.** In the sim the user-RAM
 arena is `mprotect`ed to the running thread's granted region set, and a cross-domain write faults
@@ -1375,32 +1381,29 @@ feeds the slave app.
   `libstdc++`/`libsupc++` over the **toolchain's own libc** -- the KickOS toolchain's newlib on every arch -- so the C++
   runtime rides its native libc, no cross-libc header/ABI collision (see the NuttX lesson above).
 - **libc**: one freestanding KickOS libc for the kernel + freestanding userspace, identical on sim
-  and target. Its ABI is kept **newlib-family-compatible** so the *sim* rides host `libstdc++` and
-  newlib interop stays clean. The bottom edge is a syscall-stub porting layer
+  and target. Its ABI is kept **newlib-family-compatible** so newlib interop stays clean. The bottom edge is a syscall-stub porting layer
   (`_sbrk`, `_write/_read/_close/_fstat/_isatty/_exit/_kill/_getpid`, `_fcntl`, whose
   `F_SETFL`/`F_GETFL` carry one `O_NONBLOCK` for fds 0 to 2, which share one task-wide
   description (`console.md`, "Non-blocking stdout"), `_impure_ptr`/reent,
   newlib's retargetable locks, and C++ guard/lock hooks) routed to KickOS
-  syscalls: the same seam under both the sim's host `libstdc++` and a target full-C++ app's
-  pinned newlib -- one newlib seam fleet-wide.
-- **Per-thread reentrant state**: on every board but the sim, whose libc is the host's, gives every
-  pool thread its own `struct _reent` at the base of its own stack block, below its TLS block, so
+  syscalls: one newlib seam fleet-wide.
+- **Per-thread reentrant state**: on every board, every
+  pool thread has its own `struct _reent` at the base of its own stack block, below its TLS block, so
   it can overlap no `thread_local`. It is primed by `thread_create`, beside the cell, from the
   image's copy of libc's process-wide state, as the image's `.data` holds it before any start;
   idle runs on image 0's live process-wide state. The carve ends in a cell of
   `KICKOS_REENT_CELL_WORDS` words that ends at the thread pointer: the user runtime's own words
   (thread keys and their generations, the onces it runs, the C++ exception state, the
   `thread_local` destructor list), then the state's address, then the thread's lock id, all
-  written once by `thread_create` (`kernel/include/kickos/reent.h`). Under `KICKOS_REENT_PER_THREAD` (armv8a, rv64imac, lx6 and
-  x86_64, whose KickOS-toolchain newlib is dynamic-reent) libc calls `__getreent()`, which reads
+  written once by `thread_create` (`kernel/include/kickos/reent.h`). Under `KICKOS_REENT_PER_THREAD` (armv8a, rv64imac, lx6, x86_64
+  and the sim, whose KickOS-toolchain newlib is dynamic-reent) libc calls `__getreent()`, which reads
   that cell, and no switch writes anything. Elsewhere libc reads one word, `&_impure_ptr`, and
   `kickos_switch_landed` (`kernel/time/time.cc`) rewrites it at every switch, under the incoming
   thread's regions, which is correct only while one core runs its readers. `errno` is that
   struct's first member, so this, and not a `thread_local`, is what makes `errno` follow the
   thread.
   `kos_thread_self` derives the caller's handle from the cell's lock id with one load and no
-  kernel entry (read through `_impure_ptr` where libc reads that word), and from an
-  instance-local word on the sim. The kernel never reads it back: every kernel path takes the
+  kernel entry (read through `_impure_ptr` where libc reads that word). The kernel never reads it back: every kernel path takes the
   caller from the scheduler, so a thread that overwrites its copy misleads only itself.
   newlib's `_REENT_INIT_PTR` (its `sys/reent.h`) aims every copy's `_stdin`/`_stdout`/`_stderr`
   at the one global `__sf[3]`, so
@@ -1480,8 +1483,9 @@ feeds the slave app.
   add_executable(my_slave main.cc)
   target_link_libraries(my_slave PRIVATE KickOS::kernel KickOS::system_default)
   ```
-  The exported `KickOS::kernel` INTERFACE target carries the component link group + flags (sim:
-  host libc threads) with no init in its archive group, and is full C++ on every board. On the
+  The exported `KickOS::kernel` INTERFACE target carries the component link group + flags
+  with no init in its archive group, and is full C++ on every board. A project configures with the
+  toolchain file the package ships, the sim's `toolchain-sim.cmake` as any board's. On the
   sim the package makes the image link the default linker launcher, so a plain executable
   linking `KickOS::kernel` is an image too, and any other link runs unchanged.
   `KickOS::kernel` links beside exactly
@@ -1562,10 +1566,7 @@ feeds the slave app.
   backend translates, each start of a task first copies its image's data from the first values the
   image keeps and zeroes its `.bss` (`kickos_image_crt0`), so its constructors run again. The sim
   does the same: its link puts each image's data, `.bss` and constructors between bounds of its own,
-  and the kernel keeps each image's first values at boot. What belongs to the host process is in no
-  image, so no start resets it: the host's libraries with their heap and streams, and `thread_local`
-  data. Under `KICKOS_MULTI_INSTANCE` the sim's kernels share one copy of each image, which the
-  process constructs once and no start resets. The app's
+  and the kernel keeps each image's first values at boot. The app's
   header points at the image's declarations, one per task of the composition in its table order,
   which the composer emits beside the table: name, priority, ceiling, cores, stack, authority,
   and the device windows, port windows and lines; the declarations of every image are numbered in
@@ -2074,6 +2075,6 @@ timer/condvar, and the ESC's read/write pair. An emulated ESC is pure software, 
 slave needs no hardware bridge; the out-of-scope integration is a KickOS backend for KickCAT's
 OS-abstraction layer.
 
-Hosting shapes: preferred = multiple `kernel+userspace` instances in one process; fallback =
-multiprocess with IPC. This is why `instance-scoped-state-no-arch-crossing` and pluggable external
-event sources are honored from day one.
+Hosting shape: one process per slave, each a simulated board (`KICKOS_SIM_INSTANCES`), and the bus
+between them through shared memory (`../design-m5-kickcat-reality-check.md`, section 5; planned for
+M12, not built).

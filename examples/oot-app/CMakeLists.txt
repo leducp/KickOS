@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Configure against an installed package. For a board, add the toolchain file it ships:
+# Configure against an installed package, with the toolchain file it ships (toolchain-sim.cmake for
+# the sim):
 #   cmake -S . -B build -DCMAKE_PREFIX_PATH=<prefix> \
 #     -DCMAKE_TOOLCHAIN_FILE=<prefix>/lib/cmake/KickOS/toolchain-<target>.cmake
 

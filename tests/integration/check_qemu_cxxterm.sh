@@ -18,6 +18,7 @@
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
 : "${QEMU_TIMEOUT:=15}"
+: "${SIM_TIMEOUT:=15}"
 
 if judging_capture; then
     shift 3
@@ -25,7 +26,6 @@ if judging_capture; then
 else
     elf="${1:?usage: check_qemu_cxxterm.sh <cxxterm.elf> [--worker|--orphan]}"
     shift
-    need_qemu_machine
     run_image "$elf"
 fi
 worker=0

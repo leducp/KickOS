@@ -16,26 +16,27 @@
 kickos_add_unit_test(NAME ktime_rearm TEST_PREFIX exit.
   SOURCES ktime_rearm.cc "${PROJECT_SOURCE_DIR}/kernel/time/time.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS})
 # Again for an arch whose switcher exception lands a booked switch later.
 kickos_add_unit_test(NAME ktime_rearm_late TEST_PREFIX late.
   SOURCES ktime_rearm.cc "${PROJECT_SOURCE_DIR}/kernel/time/time.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS}
   POSTURE KICKOS_ARCH_SWITCH_LANDS_LATER=1)
 # Again for the periodic tick, whose key must be as stable as a deadline's.
 kickos_add_unit_test(NAME ktime_rearm_tick
   SOURCES ktime_rearm.cc "${PROJECT_SOURCE_DIR}/kernel/time/time.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS}
   POSTURE KICKOS_SCHED_PERIODIC_TICK=1)
 
 # The wall clock one partition keeps across its nodes, over the REAL kernel/time/realtime.cc: two
 # nodes as two instances of one program, and a node's set stopped inside its writes.
 kickos_add_unit_test(NAME wall_shared
   SOURCES wall_shared.cc "${PROJECT_SOURCE_DIR}/kernel/time/realtime.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/tests/unit/common"
   POSTURE KICKOS_AMP_CLOCK_SHARED=1 KICKOS_AMP_NODES=2 KICKOS_MULTI_INSTANCE=1
-          KICKOS_MAX_INSTANCES=2)
+          KICKOS_MAX_INSTANCES=2 KICKOS_AMP_NODE=1 KICKOS_AMP_OWN_IMAGE=0 KICKOS_NUM_CORES=2)
 
 # Per-core delta lists at two kernel cores: which core arms for, expires and re-arms after a
 # deadline when its park, its removal and a set of the wall clock land on different cores.

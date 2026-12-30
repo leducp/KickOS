@@ -11,7 +11,7 @@
 kickos_add_unit_test(NAME frame_alloc
   SOURCES frame_alloc.cc "${PROJECT_SOURCE_DIR}/kernel/mem/frame.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS})
 
 # The kernel's own pool over that allocator, at the translating posture.
 kickos_add_unit_test(NAME frame_pool

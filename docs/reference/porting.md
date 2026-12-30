@@ -424,10 +424,8 @@ the division:
   refuses the NMI (2), the double fault (8), the machine check (18) and the virtualisation and
   security exceptions (28 to 30) as it refuses every vector from 32 up, so each reaches the panic
   report whatever level it lands on.
-- The sim carries an extra term (an x86_64 host) because its seam rewrites the host
-  `ucontext` register file directly. On a host layout it does not know
-  `arch_fault_is_user_thread` declines, and the gates would then assert an outcome the
-  runtime cannot produce.
+- The sim's seam rewrites the host `ucontext` register file directly, on the x86-64 host its
+  toolchain file requires.
 
 ### Thread pointer and kernel stacks (what a new arch owes)
 
@@ -437,18 +435,18 @@ question each symbol answers and who answers it.
 
 - **`ARCH_HAS_TLS`** -- the arch can hand a thread its own thread pointer from
   UNPRIVILEGED code, with no syscall and no kernel read: a register the kernel writes at
-  restore, or a leaf the kernel provides. `arch/Kconfig` names which arch answers how, and
-  names the one that CANNOT -- `ARCH_SIM` does not select it, its threads being `ucontext`
-  coroutines in one host thread sharing one `%fs`. So the arch with the largest test suite
-  cannot witness `KICKOS_TLS` at all, and a new arch must state which of the two shapes it
-  has before writing any of it.
+  restore, or a leaf the kernel provides. `arch/Kconfig` names which arch answers how, and a
+  new arch must state which of the two shapes it has before writing any of it. Where the ABI puts
+  the thread_locals below the thread pointer, as x86-64's does, the arch's `context.h` states
+  `KICKOS_ARCH_TLS_ABOVE`, the bytes above them that its `arch_context_tls` fills
+  (`kernel/thread/tls.cc`).
 - **`ARCH_TLS_FROM_SP`** -- the thread pointer is SP masked down to `KICKOS_TLS_STRIDE`, which
   binds every stack block to one power-of-two stride. Only an arch with NO register that
   differs per thread for unprivileged code selects it: armv6m and armv7m, because the M profile
   has none and `__aeabi_read_tp` must derive it from SP, and rxv3, because RX has none either
   and its emutls anchor runs unprivileged with SP as the only per-thread value. An arch with a
   thread-pointer register seats it from the context at every switch-in and selects nothing
-  here: armv8a (`TPIDR_EL0`), lx6 (`THREADPTR`) and rv32imac (`tp`). Such an arch carves idle
+  here: armv8a (`TPIDR_EL0`), lx6 (`THREADPTR`), rv32imac (`tp`) and the sim (the FS base). Such an arch carves idle
   too, so it owes `<kickos/arch/idle_floor.h>`: `KICKOS_ARCH_IDLE_FLOOR`, what an interrupt
   needs on idle's own stack, which the link checks above idle's thread-local block.
 - **`ARCH_HAS_KERNEL_STACKS`** -- the arch's trap entry can transfer to a per-thread kernel
@@ -495,16 +493,17 @@ C++ exception state and the `thread_local` destructor list), then the state's ad
 thread's lock id. The kernel writes the cell when it creates the thread, the runtime's words zero
 (`reent_cell_seat`), and copies the image's pristine state into the carve under the map that
 admitted the stack (`reent_prime`, `kernel/thread/reent.cc`). Every arch puts its thread pointer
-there: armv8a, lx6 and rv32imac seat it from the context, rv64imac seats `tp` and x86_64 the FS
-base, and on armv6m, armv7m and rxv3, whose thread pointer is SP masked to the stride,
+there: armv8a, lx6 and rv32imac seat it from the context, rv64imac seats `tp`, and x86_64 and the sim
+the FS base, and on armv6m, armv7m and rxv3, whose thread pointer is SP masked to the stride,
 `__aeabi_read_tp` and the emutls leaf add `KICKOS_REENT_CARVE` to the masked base. So no state
 overlaps a `thread_local`, whatever the arch's TLS variant. Idle's stack carries no state: idle
 runs on image 0's.
 
 Every cross image links the KickOS toolchain's own newlib, and `cmake/cross_newlib.cmake` refuses one
 that is not dynamic-reent: each of its members reaches the state through `__getreent()`, which
-`user/src/newlib_reent.cc` defines. With `KICKOS_REENT_PER_THREAD` (lx6, armv8a, rv64imac and
-x86_64) it reads the cell below the thread pointer, x86_64 at `%fs:-16`. Elsewhere (the Cortex-M,
+`user/src/newlib_reent.cc` defines. With `KICKOS_REENT_PER_THREAD` (lx6, armv8a, rv64imac,
+x86_64 and the sim) it reads the cell below the thread pointer, x86_64 at `%fs:-16`, and the sim below
+the image's thread_locals, which lie between the two. Elsewhere (the Cortex-M,
 RV32 and RX builds) it reads `_impure_ptr`, one word per image, which the image header names
 (`reent_seat`). The kernel writes the incoming thread's state into that word on every switch, where
 the switch lands, after the incoming thread's regions are committed (`reent_seat`, called from
@@ -2063,8 +2062,7 @@ Two backends exist in-tree. `xmc4800` is the real one. The **sim** is the second
 purpose is a CI gate (`arch/sim/sim.cc`: `SIM_PVREG_BASE`, `SIM_PVREG_WINDOW`,
 `SIM_PRIV_WRITE_REGS`). It models a write-PV-only block over real host pages: a **64 KiB**
 window (`0x10000`) at the address the chip file states. The grants and the kernel name it by that
-address. The host maps the block wherever it has room, once for each instance of a multi-instance
-build, and `kos_window_get` tells the holder where, as on a board that translates. The allowlist has NO
+address. The host maps the block wherever it has room, and `kos_window_get` tells the holder where, as on a board that translates. The allowlist has NO
 base column -- there is only ever one block -- and one of its two entries sits deliberately BEYOND the
 grantable window, reproducing the containment hazard on the host. 64 KiB is the window because every host page size in
 practice (4, 16 and 64 KiB) divides it, so "`mprotect` describes this exactly" holds by
@@ -2303,8 +2301,8 @@ own exit, `arch_switch` from thread context completing synchronously.
 - At `KICKOS_KERNEL_STACKS` 1 the trampoline moves onto `ctx.kernel_sp` before calling
   anything and dispatches below a continuation header at the block's top (on ARM the two
   argument words, the caller-return and the resume user sp, and on armv7m a limit word and an
-  alignment word). At 0 (the sim, the no-MPU armv7m boards) dispatch stays on the caller's own
-  stack. On ARM the SVC handler redirects to `svc_trampoline` in both arms.
+  alignment word). At 0 (the no-MPU armv7m boards) dispatch stays on the caller's own
+  stack. On the sim the entry is a call, which moves onto the block (`arch/sim/entry.S`). On ARM the SVC handler redirects to `svc_trampoline` in both arms.
 - x86_64 makes `KICKOS_KERNEL_STACKS` mandatory: `SYSCALL` loads no stack pointer. The entry's
   first three instructions (`swapgs`, a store of rsp and a load of the kernel stack, both
   through the gs base) dereference no caller-chosen address, run with interrupts off
@@ -2810,7 +2808,7 @@ is needed. **Feasibility: confirmed.**
   (`kernel/thread/thread.cc`, `kstack_block` over `kickos_kernel_pools.kstacks`) -- and the trampoline calls
   `syscall_dispatch` there, below a continuation header laid at the block's top; the
   dispatch itself spends no byte of the thread's own stack
-  (`arch/arm/armv7m/switch.S`, `SVC_Handler` and `svc_trampoline`). At 0 -- the sim, and the
+  (`arch/arm/armv7m/switch.S`, `SVC_Handler` and `svc_trampoline`). At 0 -- the
   no-MPU armv7m boards that keep a red zone instead -- dispatch stays on the
   caller's own thread stack and user stacks must be sized for kernel call
   depth. That was the M0 model on every backend; the separate per-thread kernel

@@ -501,22 +501,15 @@ menu "Kernel provisioning"
 
 config KICKOS_MULTI_INSTANCE
 	bool "Several independent kernels in one address space"
-	depends on ARCH_SIM || KICKOS_MULTICORE_AMP
+	depends on KICKOS_MULTICORE_AMP
 	default n
 	help
-	  Host one kernel per emulated MCU in a single process, which is how a fleet of
-	  KickCAT slaves gets driven against an emulator and how the driver APIs get
-	  exercised at scale.
+	  One kernel per core of an AMP image that every node shares. The index is the CORE
+	  IDENTITY, so every core reaches its own kernel with no adoption call at all, which is
+	  why an AMP image needs a core count above one to have an identity to key on.
 
-	  THE SELECTOR IS WHAT THE TWO POSTURES DIFFER IN, not the mechanism. Under the sim
-	  the index is a host-thread word, N instances being able to share one thread. Under
-	  AMP it is the CORE IDENTITY, so every core reaches its own kernel with no adoption
-	  call at all, which is why an AMP image needs a core count above one to have an
-	  identity to key on.
-
-	  Under the sim the kernels share ONE COPY OF EACH IMAGE'S DATA: a static of a program is
-	  the same word in every instance, the process runs its constructors once, and a task
-	  that restarts keeps what its last start left there.
+	  Several simulated boards are not this: the sim runs each in a process of its own
+	  (KICKOS_SIM_INSTANCES in the environment), whatever this says.
 
 	  Off, kickos_instance_index() folds to the literal 0, so the image carries one
 	  literal for it and no load, multiply, branch or symbol.
@@ -525,17 +518,14 @@ config KICKOS_MAX_INSTANCES
 	int "Independent kernels the image provisions" if KICKOS_MULTI_INSTANCE
 	range 1 256
 	default KICKOS_NUM_CORES if KICKOS_MULTICORE_AMP && KICKOS_MULTI_INSTANCE
-	default 64 if KICKOS_MULTI_INSTANCE
 	default 1
 	help
 	  Every instance-scoped object is this many copies, so raising it costs .bss
-	  linearly across the whole tree, not just struct Kernel. It is a provisioning
-	  bound like the pool sizes, not a preference.
+	  linearly across the whole tree, not just struct Kernel.
 
-	  Under the AMP keying it is a BOUND ON THE INDEX rather than a provisioning
-	  preference: the index is a core identity, so a count below the core count would
-	  send a core past the end of every instance-scoped array. instance_local.h holds
-	  that as a static assert.
+	  It is a BOUND ON THE INDEX, not a preference: the index is a core identity, so a
+	  count below the core count would send a core past the end of every instance-scoped
+	  array. instance_local.h holds that as a static assert.
 
 config KICKOS_ASPACE_RANGES
 	int "Virtual ranges one address space can name"
@@ -771,8 +761,8 @@ config KICKOS_KERNEL_STACKS
 	  buys robustness and not isolation, there being no privilege boundary for a
 	  trusted stack to protect, so the red zone serves instead at a fraction of the RAM.
 
-	  ON SIX ARCHES 0 IS NOT A LEGAL RESOLUTION AT ALL. armv6m, armv8a, rxv3, rv32imac,
-	  rv64imac and x86_64 select ARCH_KERNEL_STACKS_MANDATORY: their entry compiles the
+	  ON SEVEN ARCHES 0 IS NOT A LEGAL RESOLUTION AT ALL. armv6m, armv8a, rxv3, rv32imac,
+	  rv64imac, x86_64 and the sim select ARCH_KERNEL_STACKS_MANDATORY: their entry compiles the
 	  transfer with no red-zone path beside it, and their backends static_assert this
 	  knob non-zero. The
 	  `default 1 if ARCH_KERNEL_STACKS_MANDATORY` is placed FIRST for that reason, so no
@@ -798,6 +788,8 @@ config KICKOS_KERNEL_STACK_SIZE
 	default 4096 if ARCH_ARMV8A
 	# Above what x86_64_trap_stack.h's kernel-block classes ask of it.
 	default 4096 if ARCH_X86_64
+	# The PC's C library and its signal frames run on it.
+	default 65536 if ARCH_SIM
 	default 1056 if ARCH_RXV3
 	default 1472 if ARCH_ARMV7M && TELEMETRY_RTT
 	default 1008 if ARCH_ARMV7M
@@ -894,9 +886,8 @@ config KICKOS_PANIC_STACK_SIZE
 	  drain arch_shutdown runs sits below kfault_terminate, which is inside the reporter.
 
 	  ZERO MEANS NO SEPARATE STACK and the reporter runs where it was called from. ARCH_SIM
-	  alone takes it: a host thread stack is megabytes, no red-zone class measures one, and
-	  a hand-switched stack under the host's own signal and coroutine machinery would buy
-	  nothing. On any other arch a zero here puts the console tail back on every measured
+	  alone takes it: the kernel block a reporter runs on there is 64 KiB, and no red-zone
+	  class measures it. On any other arch a zero here puts the console tail back on every measured
 	  chain, and check_trap_redzone.sh is what refuses that.
 
 config KICKOS_TLS
@@ -911,8 +902,8 @@ config KICKOS_TLS
 	  With no thread_local declared the carve is zero bytes and this costs nothing.
 
 	  errno IS NOT A thread_local. It lives in newlib's reentrant state, the per-thread
-	  struct _reent every non-sim board carries. On armv8a, and where lx6 runs one
-	  kernel on more than one core, each thread finds that state through the first
+	  struct _reent every board carries. On armv8a, on the sim, and where lx6 runs
+	  one kernel on more than one core, each thread finds that state through the first
 	  word of the control block this knob carves, so there it cannot be turned off
 	  and the configure refuses KICKOS_TLS=n by name.
 
@@ -925,7 +916,7 @@ config KICKOS_TLS
 	  hardware.
 
 	  THE MECHANISM IS NOT ONE REGISTER ON EVERY ISA. RISC-V and Xtensa have a thread
-	  pointer (tp, THREADPTR) the kernel writes at restore. Every ARM part in this fleet
+	  pointer (tp, THREADPTR) the kernel writes at restore, and the sim has the FS base. Every ARM part in this fleet
 	  is M-profile and has none, so the compiler emits a call to __aeabi_read_tp, which
 	  libc and libgcc both leave undefined and the kernel must answer. RX has neither
 	  and falls back to emutls. ARCH_HAS_TLS in arch/Kconfig says which arch answers

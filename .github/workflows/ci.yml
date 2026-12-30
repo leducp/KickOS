@@ -143,10 +143,11 @@ jobs:
           family: riscv64-none-elf
           build: "true"
 
-  # Build or restore x86_64-elf, the family the q35 board builds with.
+  # Build or restore x86_64-elf, the family the q35 board and the sim's programs build with. The
+  # sim is configured by the source checks too, so any change outside the docs needs it.
   toolchain-x86_64-elf:
     needs: changes
-    if: needs.changes.outputs.x86 == 'true'
+    if: needs.changes.outputs.tree == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 360
     steps:
@@ -195,7 +196,7 @@ jobs:
 
   # Run source-only checks once. Other jobs exclude the tree label.
   code-quality:
-    needs: changes
+    needs: [changes, toolchain-x86_64-elf]
     if: needs.changes.outputs.tree == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -207,6 +208,9 @@ jobs:
       - uses: ./.github/actions/build-tools
         with:
           packages: cmake ninja-build g++ zsh
+      - uses: ./.github/actions/kickos-toolchain
+        with:
+          family: x86_64-elf
       - run: cmake --preset sim
       - name: Run the source checks
         run: |
@@ -215,7 +219,7 @@ jobs:
 
   # Run the host suite, excluding the source-only checks above.
   sim:
-    needs: changes
+    needs: [changes, toolchain-x86_64-elf]
     if: needs.changes.outputs.host == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
@@ -227,47 +231,51 @@ jobs:
       - uses: ./.github/actions/build-tools
         with:
           packages: cmake ninja-build g++
+      - uses: ./.github/actions/kickos-toolchain
+        with:
+          family: x86_64-elf
       # Require GTest before configuration so unit tests cannot be silently disabled.
       - uses: ./.github/actions/gtest
       - run: cmake --preset sim -DCMAKE_PREFIX_PATH="$KICKOS_GTEST_PREFIX" -DKICKOS_BUILD_UNIT_TESTS=ON
       - run: cmake --build --preset sim
       - name: Run the host suite
         run: |
-          tests/ci/ctest_named.sh '^sim_drvready$|AmpShare\.|AmpShareWindow\.|aspace_AmpShareType\.|cached_AmpShareType\.|region_AmpShareType\.|C6Apm\.|Rp2350Gate\.|OwnerInstances\.|AliasSync\.' \
+          tests/ci/ctest_named.sh 'AmpShare\.|AmpShareWindow\.|aspace_AmpShareType\.|cached_AmpShareType\.|region_AmpShareType\.|C6Apm\.|Rp2350Gate\.|OwnerInstances\.|AliasSync\.|^sim_preempt$|^sim_tlsprobe$|^sim_cxxtest$|^sim_libcrace$|^sim_boards$|^oot_export$|^sim_drvready$' \
             --preset sim -LE tree
       # Build every unit test at the telemetry posture, so each one links there, and run only
-      # the two additional telemetry checks and the console reclaim with RTT beside the chip
+      # the additional telemetry checks and the console reclaim with RTT beside the chip
       # console. The main sim build runs the unit tests.
       - name: the ch1 trace decoder tests and the console reclaim beside RTT (sim-telem)
         run: |
           cmake --preset sim-telem -DCMAKE_PREFIX_PATH="$KICKOS_GTEST_PREFIX" -DKICKOS_BUILD_UNIT_TESTS=ON
           cmake --build --preset sim-telem
-          tests/ci/ctest_named.sh --only 'telemetry_ring_wrap|telemetry_structural|^sim_reclaimwit_park$|^sim_reclaimwit_drain$' \
+          tests/ci/ctest_named.sh --only 'telemetry_ring_wrap|telemetry_structural|telemetry_structural_boards|^sim_reclaimwit_park$|^sim_reclaimwit_drain$' \
             --preset sim-telem
 
-  # Run sim with UBSan and stop on the first error.
+  # Run sim with UBSan and stop on the first error: the kernel's names its file and line, a
+  # program's its address.
   # ASan needs fiber-switch annotations for the sim's ucontext stacks.
-  # Set flags in the environment so oot_export's child CMake also links UBSan.
   sim-ubsan:
-    needs: changes
+    needs: [changes, toolchain-x86_64-elf]
     if: needs.changes.outputs.host == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
       KICKOS_VERSION: ${{ needs.changes.outputs.version }}
-      CFLAGS: "-fsanitize=undefined -fno-sanitize-recover=all"
-      CXXFLAGS: "-fsanitize=undefined -fno-sanitize-recover=all"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
           packages: cmake ninja-build g++
-      # Conan builds GTest without this job's sanitizer flags.
+      - uses: ./.github/actions/kickos-toolchain
+        with:
+          family: x86_64-elf
+      # Conan builds GTest without the sanitizer.
       - uses: ./.github/actions/gtest
-      - run: cmake --preset sim -B build/sim-ubsan -DCMAKE_PREFIX_PATH="$KICKOS_GTEST_PREFIX" -DKICKOS_BUILD_UNIT_TESTS=ON
+      - run: cmake --preset sim -B build/sim-ubsan -DKICKOS_UBSAN=ON -DCMAKE_PREFIX_PATH="$KICKOS_GTEST_PREFIX" -DKICKOS_BUILD_UNIT_TESTS=ON
       - run: cmake --build build/sim-ubsan
-      - run: tests/ci/ctest_named.sh '' --test-dir build/sim-ubsan -LE tree
+      - run: tests/ci/ctest_named.sh '^sim_ubsanwit$' --test-dir build/sim-ubsan -LE tree
 
   # Build and boot the Cortex-M boards QEMU runs: the four MPS2 machines, enforcing and flat,
   # the AN386 on the periodic scheduler tick, and the micro:bit, one job each.

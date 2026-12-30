@@ -12,4 +12,4 @@
 kickos_add_unit_test(NAME vrange_list
   SOURCES vrange_list.cc "${PROJECT_SOURCE_DIR}/kernel/mem/vrange.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS})

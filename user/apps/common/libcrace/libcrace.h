@@ -19,13 +19,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_NEWLIB_VERSION)
 // newlib ships this header with no C++ linkage of its own.
 extern "C"
 {
 #include <envlock.h>
 }
-#endif
 
 namespace libcrace
 {
@@ -168,9 +166,7 @@ namespace libcrace
     // Never unlocks: a kill must find it at the re-wait, holding the malloc lock.
     inline void dead_malloc_holder(void*)
     {
-#if defined(_NEWLIB_VERSION)
         __malloc_lock(_REENT);
-#endif
         Gates* const g = gates();
         kos_sem_post(&g->held);
         while (true)
@@ -180,7 +176,6 @@ namespace libcrace
     }
 #endif
 
-#if defined(_NEWLIB_VERSION)
     inline uint32_t g_release_go = 0;
 
     // Takes the malloc lock with no entry, then spins with none, so a kill finds it running.
@@ -204,7 +199,6 @@ namespace libcrace
         __atomic_store_n(&g_release_go, 1u, __ATOMIC_RELEASE);
     }
 
-#endif
 
     // Pins the caller to the core it runs on. A one-core kernel has nothing to pin; any other refusal
     // refuses the arm, which would otherwise kill a victim that had not parked yet.

@@ -13,6 +13,12 @@
 #include <kickos/sched.h>
 #include <kickos/ustack.h>
 
+// The bytes an arch whose ABI puts the thread_locals below the thread pointer keeps above them, for
+// its arch_context_tls to fill.
+#ifndef KICKOS_ARCH_TLS_ABOVE
+#define KICKOS_ARCH_TLS_ABOVE 0
+#endif
+
 namespace kickos
 {
 
@@ -48,9 +54,10 @@ size_t tls_block_size(size_t image)
     kos_image_header const& h = tls_of(image);
     if (h.tls_total == 0)
     {
-        return 0;
+        return KICKOS_ARCH_TLS_ABOVE;
     }
-    size_t const block = KICKOS_ARCH_TLS_TCB + static_cast<size_t>(h.tls_total);
+    size_t const block
+        = KICKOS_ARCH_TLS_TCB + static_cast<size_t>(h.tls_total) + KICKOS_ARCH_TLS_ABOVE;
     return (block + (KICKOS_STACK_ALIGN - 1u)) & ~static_cast<size_t>(KICKOS_STACK_ALIGN - 1u);
 }
 

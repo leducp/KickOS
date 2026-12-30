@@ -19,6 +19,20 @@ extern "C"
 {
     void (*__kickos_app_init_array_start[1])() = {nullptr};
     void (*__kickos_app_init_array_end[1])() = {nullptr};
+    unsigned char __eh_frame_start[4] = {};
+
+    struct __lock
+    {
+        uint32_t word;
+        uint32_t depth;
+    };
+    struct __lock __lock___sfp_recursive_mutex = {};
+    void __retarget_lock_acquire_recursive(struct __lock*)
+    {
+    }
+    void __retarget_lock_release_recursive(struct __lock*)
+    {
+    }
 }
 
 namespace

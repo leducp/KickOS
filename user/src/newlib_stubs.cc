@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Newlib-compatible userspace porting layer: routes the newlib syscall interface, and
-// so the toolchain's libstdc++/libsupc++, onto KickOS syscalls. NOT compiled for the
-// sim, where host glibc already provides these symbols.
+// so the toolchain's libstdc++/libsupc++, onto KickOS syscalls.
 
 #include <kickos/arch/arch.h>
 #include <kickos/sys.h>

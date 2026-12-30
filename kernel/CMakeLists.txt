@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
+if(KICKOS_ARCH STREQUAL "sim")
+  kickos_host_directory()
+endif()
+
 set(KICKOS_KERNEL_SOURCES
   sched/sched.cc
   sched/policy_fifo_rr.cc

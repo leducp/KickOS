@@ -32,18 +32,12 @@
 
 #if defined(KICKOS_IMAGE_TASK) or KICKOS_IMAGE_INIT
 
-/* On the sim the host's loader places an image, so its link states the image's data and its
- * constructors alone. Several kernels of one process share one copy of each image, which no start
- * of a task may reset under the others. */
+/* On the sim the host's loader places an image, so its link states the image's data, its
+ * constructors and its thread_locals alone. */
 #if KICKOS_ARCH_SIM
 #define KOS_IMAGE_BOUND(name) 0
 #else
 #define KOS_IMAGE_BOUND(name) ((uintptr_t)name)
-#endif
-#if KICKOS_ARCH_SIM and KICKOS_MULTI_INSTANCE
-#define KOS_IMAGE_DATA_BOUND(name) 0
-#else
-#define KOS_IMAGE_DATA_BOUND(name) ((uintptr_t)name)
 #endif
 extern char __kickos_image_code_start[];
 extern char __kickos_image_code_end[];
@@ -104,17 +98,17 @@ struct kos_image_header const kickos_image_header = {
     .code_end = KOS_IMAGE_BOUND(__kickos_image_code_end),
     .window_start = KOS_IMAGE_BOUND(__kickos_image_window_start),
     .window_size = KOS_IMAGE_BOUND(__kickos_image_window_size),
-    .data_load = KOS_IMAGE_DATA_BOUND(__kickos_image_data_load),
-    .data_start = KOS_IMAGE_DATA_BOUND(__kickos_image_data_start),
-    .data_end = KOS_IMAGE_DATA_BOUND(__kickos_image_data_end),
-    .bss_end = KOS_IMAGE_DATA_BOUND(__kickos_image_bss_end),
+    .data_load = (uintptr_t)__kickos_image_data_load,
+    .data_start = (uintptr_t)__kickos_image_data_start,
+    .data_end = (uintptr_t)__kickos_image_data_end,
+    .bss_end = (uintptr_t)__kickos_image_bss_end,
     .heap_start = KOS_IMAGE_BOUND(__kickos_image_heap_start),
     .heap_end = KOS_IMAGE_BOUND(__kickos_image_heap_end),
-    .tls_template = KOS_IMAGE_BOUND(__kickos_image_tls_template),
-    .tls_offset = KOS_IMAGE_BOUND(__kickos_image_tls_offset),
-    .tls_init = KOS_IMAGE_BOUND(__kickos_image_tls_init),
-    .tls_total = KOS_IMAGE_BOUND(__kickos_image_tls_total),
-    .tls_align = KOS_IMAGE_BOUND(__kickos_image_tls_align),
+    .tls_template = (uintptr_t)__kickos_image_tls_template,
+    .tls_offset = (uintptr_t)__kickos_image_tls_offset,
+    .tls_init = (uintptr_t)__kickos_image_tls_init,
+    .tls_total = (uintptr_t)__kickos_image_tls_total,
+    .tls_align = (uintptr_t)__kickos_image_tls_align,
     .ctor_start = (uintptr_t)__kickos_image_ctor_start,
     .ctor_end = (uintptr_t)__kickos_image_ctor_end,
     .eh_frame = KOS_IMAGE_BOUND(__kickos_image_eh_frame),

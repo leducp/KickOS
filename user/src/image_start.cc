@@ -13,17 +13,15 @@
 #include <stdint.h>
 #include <string.h>
 
-#if not KICKOS_ARCH_SIM
 #include <sys/lock.h>
-#endif
 #if KICKOS_LIBC_REENT and not KICKOS_REENT_PER_THREAD
 #include <sys/reent.h>
 #endif
 
 // DWARF unwind tables, which an -nostartfiles link leaves unregistered: EHABI and SJLJ unwinders
-// register none, the sim's host crt registers its own, and a PE32+ image cannot hold the weak
+// register none, and a PE32+ image cannot hold the weak
 // reference (system/cxx/exception_report.cc registers there).
-#if KICKOS_LINKER_WEAK_UNDEF and not KICKOS_ARCH_SIM and not defined(__ARM_EABI__) \
+#if KICKOS_LINKER_WEAK_UNDEF and not defined(__ARM_EABI__) \
     and not defined(__USING_SJLJ_EXCEPTIONS__)
 #define KICKOS_IMAGE_REGISTERS_FRAMES 1
 #else
@@ -41,10 +39,8 @@ extern "C"
     extern void (*__kickos_app_init_array_start[])();
     extern void (*__kickos_app_init_array_end[])();
 
-#if not KICKOS_ARCH_SIM
     // The image's libc lock, the space's where a backend translates (user/src/newlib_lock.cc).
     extern struct __lock __lock___sfp_recursive_mutex;
-#endif
 
 #if KICKOS_IMAGE_REGISTERS_FRAMES
     extern unsigned char __eh_frame_start[];
@@ -117,17 +113,11 @@ extern "C" void kickos_image_crt0(void)
 // forever. A starter that dies inside leaves the lock to a dead owner, whose next taker traps.
 extern "C" void kickos_image_start_once(void)
 {
-#if KICKOS_ARCH_SIM and KICKOS_MULTI_INSTANCE
-    // The kernels of the process share one copy of the image, which its main constructed.
-    return;
-#endif
     if (__atomic_load_n(&s_start, __ATOMIC_ACQUIRE) == START_DONE)
     {
         return;
     }
-#if not KICKOS_ARCH_SIM
     __retarget_lock_acquire_recursive(&__lock___sfp_recursive_mutex);
-#endif
     if (__atomic_load_n(&s_start, __ATOMIC_RELAXED) == START_PRISTINE)
     {
 #if KICKOS_HAVE_ASPACE and KICKOS_CLOCK_USER and defined(__x86_64__)
@@ -136,7 +126,5 @@ extern "C" void kickos_image_start_once(void)
         image_start();
         __atomic_store_n(&s_start, START_DONE, __ATOMIC_RELEASE);
     }
-#if not KICKOS_ARCH_SIM
     __retarget_lock_release_recursive(&__lock___sfp_recursive_mutex);
-#endif
 }

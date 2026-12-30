@@ -25,6 +25,10 @@ else()
 endif()
 if(TARGET reclaimwit_init)
   kickos_app_judge(reclaimwit_init tests/integration/check_reclaimwit.sh ARGS init)
-  kickos_add_qemu_test(NAME ${_tag}_reclaimwit_init TARGET reclaimwit_init
-    SCRIPT "${_reclaimwit_script}" ARGS init)
+  if(KICKOS_ARCH STREQUAL "sim")
+    kickos_add_boot_test(TARGET reclaimwit_init SCRIPT "${_reclaimwit_script}" ARGS init)
+  else()
+    kickos_add_qemu_test(NAME ${_tag}_reclaimwit_init TARGET reclaimwit_init
+      SCRIPT "${_reclaimwit_script}" ARGS init)
+  endif()
 endif()

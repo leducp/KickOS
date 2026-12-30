@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The instance-scoped kernel runtime core. Several kernel instances may co-reside in one
-// host process, one per simulated MCU, so nothing here may become a file-static. App-owned
+// The instance-scoped kernel runtime core. Several kernel instances may co-reside in one image,
+// one per node of an AMP image its nodes share, so nothing here may become a file-static. App-owned
 // objects (TCBs) stay caller-owned; this holds only the runtime's own bookkeeping.
 // The sim arch backend keeps its own parallel SimInstance and never crosses the arch seam.
 //

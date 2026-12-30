@@ -91,25 +91,9 @@ namespace kickos
             return rc;
         }
 #else
-#if KICKOS_ARCH_SIM
-        // The host's own heap and the host blocks standing in for small stacks lie outside the
-        // arena and outside the image, where every thread writes.
-        bool word_on_host(uintptr_t va)
-        {
-            uintptr_t const arena = arch_ram_base();
-            return va < arena or va - arena >= arch_ram_size();
-        }
-#endif
-
 #if KICKOS_MEMORY_ENFORCED
         bool word_writable(Thread const* t, uintptr_t va)
         {
-#if KICKOS_ARCH_SIM
-            if (word_on_host(va))
-            {
-                return true;
-            }
-#endif
             return thread_writable_ok(t, va, sizeof(uint32_t));
         }
 #endif
@@ -123,11 +107,7 @@ namespace kickos
             {
                 return -KOS_EINVAL;
             }
-            bool writable = reach.writable;
-#if KICKOS_ARCH_SIM
-            writable = writable or word_on_host(va);
-#endif
-            if (not writable)
+            if (not reach.writable)
             {
                 return -KOS_EFAULT;
             }

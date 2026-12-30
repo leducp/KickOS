@@ -18,10 +18,8 @@ kickos_add_unit_test(NAME slotpool_policy
 # is also the harm: an out-of-range index here is a kernel-side out-of-bounds read whatever the
 # pointer that comes back. Optional, on kstring_words' precedent: a host toolchain without it
 # still runs every pointer check.
-include(CheckCXXSourceCompiles)
-set(CMAKE_REQUIRED_FLAGS "-fsanitize=bounds -fno-sanitize-recover=bounds")
-check_cxx_source_compiles("int main(){return 0;}" KICKOS_HAVE_UBSAN_BOUNDS)
-unset(CMAKE_REQUIRED_FLAGS)
+kickos_host_links(KICKOS_HAVE_UBSAN_BOUNDS
+  "-fsanitize=bounds -fno-sanitize-recover=bounds")
 if(KICKOS_HAVE_UBSAN_BOUNDS)
   target_compile_options(slotpool_policy PRIVATE -fsanitize=bounds -fno-sanitize-recover=bounds)
   target_link_options(slotpool_policy PRIVATE -fsanitize=bounds -fno-sanitize-recover=bounds)

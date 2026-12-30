@@ -59,3 +59,10 @@ kickos_add_unit_test(NAME tls_carve_images
   SOURCES tlscarve_shim.cc tlscarve_images.cc
   LIBRARIES kickos_kseam
   DEFINITIONS TLSCARVE_IMAGES=1 TLSCARVE_FROM_SP=0)
+
+# The x86-64 layout, thread_locals below the thread pointer and words of the arch's at it.
+kickos_add_unit_test(NAME tls_carve_above
+  SOURCES tlscarve_shim.cc tlscarve_above.cc
+  LIBRARIES kickos_kseam
+  DEFINITIONS TLSCARVE_IMAGES=1 TLSCARVE_FROM_SP=0 TLSCARVE_TCB=0u TLSCARVE_ABOVE=32u
+              TLSCARVE_REENT_CARVE=96u)

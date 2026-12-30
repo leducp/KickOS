@@ -7,7 +7,7 @@
 kickos_add_unit_test(NAME presync
   SOURCES presync.cc
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS})
 
 # The locked pass of a frame capability's map over the REAL kernel/mem/aspace.cc, at the
 # translating posture whose kernel view is cacheable. Linked with --gc-sections: only the map's

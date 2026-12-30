@@ -10,7 +10,7 @@
 #   check_qemu_cxxtest.sh <cxxtest.elf>
 #   KOS_CAPTURE=<log> check_qemu_cxxtest.sh <board-build> <kickos-source> <cmake>
 #
-# getentropy has a source only on an x86_64 processor model offering RDSEED; no capture is of one.
+# getentropy has a source only on an x86_64 processor offering RDSEED; no capture is of one.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
@@ -24,7 +24,10 @@ else
     case ",${KICKOS_X86_64_CPU:-}," in
         *,+rdseed,*) entropy=rdseed ;;
     esac
-    need_qemu_machine
+    # The sim runs on the PC's own processor.
+    if [ -z "${QEMU_MACHINE:-}" ] && grep -qw rdseed /proc/cpuinfo; then
+        entropy=rdseed
+    fi
     run_image "$elf"
 fi
 

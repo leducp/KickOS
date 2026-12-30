@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// newlib's fcntl for the console's fds. NOT compiled for the sim, where host glibc provides it.
+// newlib's fcntl for the console's fds.
 
 #include <kickos/sys/emit.h>
 

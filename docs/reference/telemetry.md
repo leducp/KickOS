@@ -187,8 +187,8 @@ failure mode:
 
 **Thread identity.** Every TCB carries a `uint16_t id`
 (`kernel/include/kickos/thread.h`), assigned in `thread_create` from a
-**per-`Kernel`** monotonic counter (per-Kernel so the multi-instance sim's traces
-stay independent). `kmain` creates **idle first** => idle is **tid 0**, asserted
+**per-`Kernel`** monotonic counter (per-Kernel so the traces of
+an AMP image's nodes stay independent). `kmain` creates **idle first** => idle is **tid 0**, asserted
 in `kmain`; **`0xFFFF` = "no thread"** sentinel (e.g. the boot switch's `from`).
 The counter skips `0`/`0xFFFF` on wrap. `thread_create` also stamps the id into
 the saved arch context (`arch_trace_stamp_id`) so the switch path can emit it
@@ -294,12 +294,12 @@ dropped whole and counted (rule (c)); the emitter never waits for the host.
 
 Telemetry counters (`trace_seq`, `trace_records_attempted`, `trace_dropped`,
 `trace_probe_overhead`) live in **`Kernel`** (`kernel/include/kickos/instance.h`)
--- the multi-instance sim must not share them. The switch tids ride in the arch
+-- the kernels of an AMP image must not share them. The switch tids ride in the arch
 contexts (`arch_trace_stamp_id`), and the sim's consume-once hand-off is
 per-`SimInstance`. There is **no on-target CPU% accumulator** (host-derived).
 `arch_trace_now` is a true global (one clock per core). The RTT block is a
-process-global `_SEGGER_RTT`, so **telemetry on the sim is single-instance-only**
-(stated constraint; per-instance sinks are later). Root's TCB is an ordinary
+process-global `_SEGGER_RTT`, and each of several simulated boards is a process, so each has a
+block and a trace file of its own. Root's TCB is an ordinary
 thread-pool slot inside `g_instance` and idle's is `Kernel::idle_tcb`, so
 "each Kernel's idle = tid 0" holds per instance.
 
@@ -378,7 +378,8 @@ live stream via `--follow` (stdin/fifo, e.g. `JLinkRTTLogger -RTTChannel 1`;
    case (periodic sleepers whose deadlines coalesce -> one timer ISR wakes
    several threads -> reschedules collapse to a single physical switch) so the
    coalescing path is exercised. The sim flushes the ch1 ring to
-   `$KICKOS_TRACE_FILE` at `arch_shutdown`.
+   `$KICKOS_TRACE_FILE` at `arch_shutdown`, and each of several boards of one run to
+   `$KICKOS_TRACE_FILE.<board>`.
 4. **QEMU structural run (armv7m tail-asm coverage)** (`check_qemu.py`, ctest
    `telemetry_qemu_structural`, `qemu-telem` preset; SKIP exit 77 without QEMU)
    -- the same `tele_pingpong` + structural checks booted on the `qemu` board
@@ -428,7 +429,7 @@ uncorrected the baseline-vs-MPU comparison survives (absolute baselines use
   archive the per-board baselines -- XMC4800 (cycle-accurate, the M2 gate) +
   the coarse operational boards.
 - **2b (open):** per-event-class enable flags; SystemView-compatible emission;
-  the flight-recorder-on-fault marker (section 12); per-instance sim sinks.
+  the flight-recorder-on-fault marker (section 12).
 
 ## 11. Resolved decisions
 

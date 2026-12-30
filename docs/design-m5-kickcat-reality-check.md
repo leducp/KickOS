@@ -72,12 +72,13 @@ so nothing is known to miss a deadline; what is at risk is throughput. Measure f
 - several transactions in one request;
 - move the LAN9252 register layer behind the endpoint, as a driver of its own.
 
-## 5. Many slaves in one process
+## 5. Many slaves in one run
 
-The sim runs several kernels in one host process (`KICKOS_MULTI_INSTANCE`), and the KickCAT slave keeps
-its state in members, so many can run against KickCAT's network emulator. Its log lines carry no instance
-name. The console's ownership state is one for the whole process (`kernel/init/console.cc`), so no instance may
-hand its console to a driver.
+`KICKOS_SIM_INSTANCES` runs each simulated board in a process of its own, so a slave's state, its console
+and its driver are its own, and each output line names its board. The bus between them is planned for M12
+and not built: KickCAT's network simulator holds the network, and the state of each emulated ESC is a block of
+shared memory, which the simulator reads and writes on the network's side and the board on its own. One
+lock guards each block, and a board killed while it holds one must not stop the network.
 
 ## 6. A slave that returns to INIT
 

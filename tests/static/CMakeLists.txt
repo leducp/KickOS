@@ -84,11 +84,11 @@ if(NOT KICKOS_GOLDEN_COMPOSITION STREQUAL "")
   kickos_host_gate(platform_golden platform_golden_table TIMEOUT 300)
 endif()
 
-# The walker runs, so the compiler must be the host's, which only the sim builds with.
+# The walker runs, so the compiler must be the host's, which only the sim has.
 if(KICKOS_ARCH STREQUAL "sim")
   _add_test(NAME platform_tables
             COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_platform.sh" "${PROJECT_BINARY_DIR}" tables
-                    "${CMAKE_C_COMPILER}" "${PROJECT_BINARY_DIR}/generated/include"
+                    "${KICKOS_HOST_C_COMPILER}" "${PROJECT_BINARY_DIR}/generated/include"
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
   kickos_tree_gate(platform_tables TIMEOUT 300)
 endif()
@@ -192,7 +192,7 @@ foreach(_mode descriptions compositions arms coverage)
 endforeach()
 if(KICKOS_ARCH STREQUAL "sim")
   _add_test(NAME usb_identity_controls
-            COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_usb_identity.sh" "${CMAKE_CXX_COMPILER}"
+            COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_usb_identity.sh" "${KICKOS_HOST_CXX_COMPILER}"
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
   kickos_tree_gate(usb_identity_controls)
 endif()

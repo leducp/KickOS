@@ -784,10 +784,6 @@ Owed to a real part:
       -fsanitize-trap=integer-divide-by-zero` (2 bytes of text in all on qemu-riscv). An app's choice stays
       its own. `faultsurvive_div0` and `faultsurvive_ldiv0` change
       (`tests/integration/gates/faultsurvive.cmake`).
-- [ ] **The sim runs on the KickOS toolchain, not glibc.** The sim exists to run a user's payload as on a
-      board. On glibc its pthread calls block the one host thread, its time calls miss a wall clock set
-      through KickOS, and `abort` ends the host process. Move its user side to newlib and the KickOS
-      threads model; the sim kernel still needs the host's `CLOCK_MONOTONIC`.
 - [ ] **Out-of-tree boards are not supported.** `KICKOS_BOARDS_DIR` (`cmake/kickos.cmake`) is the
       repository's own `boards/`, with no override, so a user must edit KickOS to add a board. Make it
       a list a consumer extends.
@@ -847,10 +843,6 @@ Owed to a real part:
       the RX72M console must write itself, no read-back wait on the RX CMTW start bit, the MPU before
       the cache on the RT1062, the TOR entry in place of an all-ones NAPOT on the ESP32-C6, and the
       GPIO-matrix half of that chip's pin mux refusals. Each wants a test where a host can hold it.
-- [ ] **On the sim a raw mutex call on an unmapped word kills the host process** (`word_on_host` in
-      `kernel/syscall/word.cc`). Every other pointer syscall there refuses host memory.
-- [ ] **On the multi-instance sim a static mutex word contended across instances** resolves another
-      kernel's thread id. Low.
 - [ ] **`sem_units_across_cores` can time nothing:** its clock starts after the workers exist, so the
       printed figure may be 0 ms. The counts it checks hold.
 - [ ] **`confused_deputy`'s partial says the arena is too small** for the grandchild's stack where the

@@ -3,13 +3,12 @@
 //
 // Where libc finds the running thread's struct _reent, the reader of the running thread's lock
 // id, and the exit-time release of the scratch libc allocates into a thread's state. The user
-// side of kernel/include/kickos/reent.h; compiled on every board but the sim, whose libc is the
-// host's.
+// side of kernel/include/kickos/reent.h.
 //
 // Each thread's state is the base of its own stack block, and the cell that ends the carve
 // names it. Newlib reaches the state through __getreent() on every target: the running thread's
-// cell on lx6, armv8a, rv64imac and x86_64, and the _impure_ptr the kernel seats at each switch
-// on the single-core Cortex-M, RV32 and RX targets. Every cross target links the KickOS
+// cell on lx6, armv8a, rv64imac, x86_64 and the sim, and the _impure_ptr the kernel seats at each switch
+// on the single-core Cortex-M, RV32 and RX targets. Every target links the KickOS
 // toolchain's own newlib; errno is a member of that state.
 
 #include <kickos/config/system.h> // KICKOS_STACK_ALIGN
@@ -19,7 +18,7 @@
 #include <malloc.h>
 #include <sys/reent.h>
 
-#if KICKOS_REENT_PER_THREAD and not defined(__x86_64__)
+#if KICKOS_REENT_PER_THREAD and (KICKOS_ARCH_SIM or not defined(__x86_64__))
 // This image's offset in the link's one thread-local segment: the thread pointer sits that far
 // below the cell (<kickos/sys/image.h>).
 extern "C" char const __kickos_image_tls_offset[];
@@ -44,7 +43,7 @@ namespace
                   "KICKOS_REENT_CARVE in the root CMakeLists.txt is not this newlib's struct "
                   "_reent plus the cell, rounded to the stack alignment");
 
-#if not defined(__x86_64__)
+#if KICKOS_ARCH_SIM or not defined(__x86_64__)
     ReentCell const* running_cell()
     {
 #if KICKOS_REENT_PER_THREAD
@@ -74,8 +73,9 @@ asm(".globl " KOS_REENT_SYM(__kickos_reent_width) "\n\t"
     :
     : "i"(sizeof(struct _reent)), "i"(KICKOS_REENT_CARVE));
 
-// %fs:0 holds no self pointer, so x86_64 reads the cell at its negative offsets from the FS base.
-#if defined(__x86_64__)
+// %fs:0 holds no self pointer on the x86_64 board, which reads the cell at its negative offsets from
+// the FS base.
+#if defined(__x86_64__) and not KICKOS_ARCH_SIM
 extern "C" struct _reent* __getreent(void)
 {
     struct _reent* state;

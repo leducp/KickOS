@@ -6,8 +6,8 @@
 #
 #   python3 image-link.py [--embed] <objcopy> <nm> <names file> <kernel objects file>
 #                         [<kernel entry>...] --link <command...>
-#   python3 image-link.py --host [--partial] <objcopy> <nm> <names file> [<kernel entry>...]
-#                         --link <command...>
+#   python3 image-link.py --host --host-cc=<compiler> [--host-flag=<flag>...] <objcopy> <nm>
+#                         <names file> [<kernel entry>...] --link <command...>
 #   python3 image-link.py --program [--host] <names file> --link <command...>
 #
 # The link command is CMake's own, whole. Every input outside the kernel's link group is an image's:
@@ -40,14 +40,15 @@
 # The partial links' script is image_partial.lds, beside <names file>. Kept in <out>.kimg, the
 # one folder of every per-image file: kickos_image<n>.o, and its map image<n>.map.
 #
-# --host links a sim app into a host executable, its images split as above. The partial link
-# takes no host library: the final link takes each once for the process. An image keeps no COMDAT
-# group, so nothing it defines merges with another input's. Its `main` becomes <name>_main, <name>
-# the output's file stem, past image 1 <name>_main<n>, and its header __kickos_image<n>_header,
-# the two names it keeps global;
-# a generated table names each header, and a generated script, added to the host linker's own,
-# places each image's data, bss and constructors between its bounds. --partial writes one image's
-# object as the command's output and links nothing else.
+# --host links a sim app into a Linux executable, its images split as above. Each image's partial
+# link is the command's own, by the KickOS toolchain's compiler and with its libraries, and leaves
+# no reference undefined but the names above and a weak one, which stays without an answer: nothing
+# of an image binds to the PC's libraries. The final link is <compiler>'s, the PC's, with each
+# <flag>. An image's `main` becomes <name>_main, <name> the output's file stem, past image 1
+# <name>_main<n>, and its header __kickos_image<n>_header, the two names it keeps global; a generated
+# table names each header, and a generated script, added to the PC's linker's own, places each
+# image's data, bss and constructors between its bounds, and its heap. An image's thread_locals are
+# its own span below its threads' thread pointer, as if it were linked alone (place_tls).
 #
 # With --embed, every image of the partition above is a program: its own full link, with the
 # script the command names as -Wl,--kickos-image-program=<script>, writes <out>.kimg/image<n>.elf
@@ -74,7 +75,7 @@
 # .kimg0d the data, .kimg0b the bss and heap; the later images' objects are in .kimgs. An alias
 # then names the kernel's view as an offset from __kickos_image0_load_start, which is the anchor.
 #
-# Every final link but --partial and --program ends with the check of each program's header and
+# Every final link but --program ends with the check of each program's header and
 # declarations over what it wrote (image_check.py, beside this file): a rule broken names the
 # program, and leaves no output.
 #
@@ -112,6 +113,12 @@ TASK_OBJECT = '__kickos_image_task_object'
 RESTARTS_OBJECT = '__kickos_image_task_restarts'
 HEADER = 'kickos_image_header'
 HEADER_SECTION = '.kickos_image_header'
+TLS_TEMPLATE = '.data.rel.ro.kickos_tls'
+TLS_TOP = '__kickos_tls_top'
+# The first device address of platform/sim/chip.yaml.
+HOST_DEVICES = 0x40000000
+EH_TABLE = '.data.rel.ro.kickos_eh_frame'
+TLS_ALIGN = 16
 REENT_CARVE = '__kickos_reent_carve'
 TEMPLATE = '--kickos-image-template='
 TASK_PROGRAM = '--kickos-image-task-program='
@@ -270,8 +277,6 @@ def program_main(argv, cmd):
     if os.path.basename(cmd[0]) == X86_LINK:
         script = ['-Wl,-T,' + partial_script]
     relocatable = ['-Wl,-r', '-Wl,-d', '-Wl,--no-gc-sections'] + script
-    if host:
-        relocatable = ['-r']
     run(driver + both + image_only + relocatable + inputs + ['-o', out],
         'the relocatable link of program ' + os.path.basename(out))
 
@@ -576,40 +581,168 @@ def symbols(nm, path, flags):
     return rows
 
 
-def host_split(image_inputs):
-    """(image inputs, host libraries): a host library is one per process, the final link's."""
-    image, libs = [], []
-    for t in image_inputs:
-        if t.startswith('-l') or re.search(r'\.so(\.[0-9]+)*$', t):
-            libs.append(t)
-        else:
-            image.append(t)
-    return image, libs
+# x86-64 psABI relocations: what the linker does for one executable's thread_locals, place_tls does
+# for one image's.
+R_NONE, R_DTPOFF64, R_TPOFF64, R_TLSGD, R_TLSLD, R_DTPOFF32, R_GOTTPOFF, R_TPOFF32 = (
+    0, 17, 18, 19, 20, 21, 22, 23)
+R_GOTPC32_TLSDESC, R_TLSDESC_CALL = 34, 35
+SHT_SYMTAB, SHT_RELA = 2, 4
+STT_TLS = 6
 
 
-def host_image(cc, objcopy, nm, flags, inputs, names_file, name, index, raw, obj, image_map,
-               entry=None):
-    """Links one sim image to <obj>: its own inputs, every symbol local but its two names, its
-    main renamed `entry` or after the image."""
+def place_tls(path, name):
+    """(initialised bytes, span) of the thread_locals of the image at `path`, whose accesses this
+    resolves, in place: each at its distance below the thread pointer, which is the end of the
+    image's span, on 16 bytes. The final link's one thread-local segment would put the span of every
+    image between them. The initialised ones become plain data, the template a thread's are copied
+    from. A debugger's references are left to the final link, against the end of the span that link
+    reserves (host_table)."""
+    with open(path, 'rb') as fh:
+        elf = bytearray(fh.read())
+    shoff, = struct.unpack_from('<Q', elf, 0x28)
+    shentsize, shnum, shstrndx = struct.unpack_from('<HHH', elf, 0x3a)
+    heads = [struct.unpack_from('<IIQQQQIIQQ', elf, shoff + i * shentsize) for i in range(shnum)]
+
+    def string(table, at):
+        start = heads[table][4] + at
+        return elf[start:elf.index(b'\0', start)].decode()
+    names = [string(shstrndx, h[0]) for h in heads]
+    at = {}
+    init = span = 0
+    for i, h in enumerate(heads):
+        if not h[2] & SHF_TLS:
+            continue
+        if names[i] not in ('.tdata', '.tbss'):
+            fail(name + ': a thread-local section ' + names[i] + ', which the image link does not place')
+        if h[8] > TLS_ALIGN:
+            fail(name + ': a thread_local aligned to %d bytes. A thread\'s block is on %d, as on a '
+                 'board' % (h[8], TLS_ALIGN))
+        at[i] = (span + h[8] - 1) // max(h[8], 1) * max(h[8], 1)
+        span = at[i] + h[5]
+        if names[i] == '.tdata':
+            init = span
+    top = (span + TLS_ALIGN - 1) // TLS_ALIGN * TLS_ALIGN
+    symtab = [h for h in heads if h[1] == SHT_SYMTAB][0]
+    syms = list(struct.iter_unpack('<IBBHQQ', elf[symtab[4]:symtab[4] + symtab[5]]))
+    end = None
+    for i, (n, info, _, _, _, _) in enumerate(syms):
+        if n and string(symtab[6], n) == TLS_TOP:
+            end = i
+            struct.pack_into('<B', elf, symtab[4] + i * 24 + 4, info & 0xf0 | STT_TLS)
+    for h in heads:
+        if h[1] != SHT_RELA:
+            continue
+        section = heads[h[7]]
+        for rela in range(h[4], h[4] + h[5], 24):
+            offset, info, addend = struct.unpack_from('<QQq', elf, rela)
+            kind = info & 0xffffffff
+            if kind in (R_TLSGD, R_TLSLD, R_GOTTPOFF, R_GOTPC32_TLSDESC, R_TLSDESC_CALL) \
+                    or kind == R_DTPOFF32 and section[2] & SHF_ALLOC:
+                fail(name + ': `' + string(symtab[6], syms[info >> 32][0]) + '` is a thread_local the '
+                     'code reaches through a table a program of the sim does not have: compiled with '
+                     '-fPIC (set no POSITION_INDEPENDENT_CODE), declared weak, or given a tls_model '
+                     'other than "local-exec"')
+            if kind not in (R_TPOFF32, R_TPOFF64, R_DTPOFF32, R_DTPOFF64):
+                continue
+            sym = syms[info >> 32]
+            if sym[3] not in at:
+                # What the image leaves undefined is refused by its name (host_image).
+                continue
+            below = at[sym[3]] + sym[4] + addend - top
+            if kind in (R_DTPOFF32, R_DTPOFF64):
+                struct.pack_into('<Qq', elf, rela + 8, end << 32 | kind, below)
+                continue
+            form = '<i'
+            if kind == R_TPOFF64:
+                form = '<q'
+            struct.pack_into(form, elf, section[4] + offset, below)
+            struct.pack_into('<Qq', elf, rela + 8, R_NONE, 0)
+    for i in at:
+        struct.pack_into('<Q', elf, shoff + i * shentsize + 8, heads[i][2] & ~SHF_TLS)
+        for k, sym in enumerate(syms):
+            if sym[3] == i and sym[1] & 0xf == STT_TLS:
+                struct.pack_into('<B', elf, symtab[4] + k * 24 + 4, sym[1] & 0xf0 | 1)
+    with open(path, 'wb') as fh:
+        fh.write(elf)
+    return init, span
+
+
+def refuse_destructors(path, name):
+    """Refuses an image that asks for code at its end or ahead of its constructors, as a board's
+    script does (KICKOS_FINI_EMPTY_ASSERT, arch/common/sections.ld.h)."""
+    for label, (_, size) in image_check.Elf(path).sections.items():
+        if size and label.startswith('.fini_array'):
+            fail(name + ': KickOS: .fini_array is non-empty: a global with a non-trivial destructor? '
+                 'Static destructors are not supported; nothing would ever run it')
+        if size and label.startswith('.preinit_array'):
+            fail(name + ': KickOS: .preinit_array is non-empty. It is not supported; nothing would '
+                 'ever run it')
+
+
+def own_unwind_table(path):
+    """Gives the image at `path` an unwind table of its own beside .eh_frame, over the same bytes and
+    relocations, and __eh_frame_start its start. The PC's linker folds every .eh_frame of the process
+    into one, which a debugger reads, and the image's own unwinder reads the image's alone."""
+    with open(path, 'rb') as fh:
+        elf = bytearray(fh.read())
+    shoff, = struct.unpack_from('<Q', elf, 0x28)
+    shentsize, shnum, shstrndx = struct.unpack_from('<HHH', elf, 0x3a)
+    heads = [list(struct.unpack_from('<IIQQQQIIQQ', elf, shoff + i * shentsize))
+             for i in range(shnum)]
+    names = bytearray(elf[heads[shstrndx][4]:heads[shstrndx][4] + heads[shstrndx][5]])
+    of = {bytes(names[h[0]:names.index(b'\0', h[0])]): i for i, h in enumerate(heads)}
+    own = [list(heads[of[b'.eh_frame']])]
+    if b'.rela.eh_frame' in of:
+        own.append(list(heads[of[b'.rela.eh_frame']]))
+        own[1][7] = shnum
+    for head, label in zip(own, (EH_TABLE, '.rela' + EH_TABLE)):
+        head[0] = len(names)
+        names += label.encode() + b'\0'
+    symtab = [h for h in heads if h[1] == SHT_SYMTAB][0]
+    strings = heads[symtab[6]][4]
+    for at in range(symtab[4], symtab[4] + symtab[5], 24):
+        name = strings + struct.unpack_from('<I', elf, at)[0]
+        if elf[name:elf.index(b'\0', name)] == b'__eh_frame_start':
+            struct.pack_into('<H', elf, at + 6, shnum)
+    heads[shstrndx][4:6] = [len(elf), len(names)]
+    elf += names
+    elf += bytes(-len(elf) % 8)
+    struct.pack_into('<Q', elf, 0x28, len(elf))
+    struct.pack_into('<H', elf, 0x3c, shnum + len(own))
+    for head in heads + own:
+        elf += struct.pack('<IIQQQQIIQQ', *head)
+    with open(path, 'wb') as fh:
+        fh.write(elf)
+
+
+def host_image(cc, objcopy, nm, flags, inputs, names_file, name, index, raw, obj, image_map, entry):
+    """Links one sim image to <obj>: its own inputs and the toolchain's libraries, every symbol local
+    but its two names, its main renamed `entry`. (its renames, the initialised bytes and the span of
+    its thread_locals)."""
     for stale in (raw, obj):
         if os.path.exists(stale):
             os.remove(stale)
-    image_map_flag = []
-    if image_map:
-        image_map_flag = ['-Wl,-Map=' + image_map]
-    run([cc] + flags + ['-r'] + image_map_flag + inputs + ['-o', raw],
-        'the partial link of image ' + name)
+    script = os.path.join(os.path.dirname(os.path.abspath(names_file)), 'image_host_partial.lds')
+    # An image keeps no COMDAT group, whose signature another image may bring too: the final link
+    # would keep one, leaving the other's references in a discarded section.
+    run([cc] + flags + ['-Wl,--force-group-allocation', '-Wl,-r', '-Wl,-d', '-Wl,--no-gc-sections',
+                        '-Wl,-u,' + TLS_TOP, '-Wl,-Map=' + image_map, '-T', script]
+        + inputs + ['-o', raw], 'the partial link of image ' + name)
+    refuse_destructors(raw, 'image %d of %s' % (index, name))
+    tls = place_tls(raw, 'image %d of %s' % (index, name))
+    own_unwind_table(raw)
     header = '__kickos_image' + str(index) + '_header'
-    if entry is None:
-        entry = name + '_main'
-        if index > 1:
-            entry = name + '_main' + str(index)
     renames = {HEADER: header, 'main': entry}
     with open(names_file) as fh:
         for line in fh:
             line = line.split('#', 1)[0].split()
             if len(line) == 2:
                 renames[line[0]] = '__kickos_image' + str(index) + '_' + line[1]
+    # The PC's libraries define some of what an image may leave out: a name none defines keeps an
+    # undefined weak reference without an answer.
+    for kind, sym in symbols(nm, raw, ['-u']):
+        if kind in 'wv':
+            renames[sym] = '__kickos_absent_' + sym
     names = raw + '.names'
     with open(names, 'w') as fh:
         for generic, own_name in sorted(renames.items()):
@@ -620,37 +753,43 @@ def host_image(cc, objcopy, nm, flags, inputs, names_file, name, index, raw, obj
         if kind == 'u':
             weaken.append('--weaken-symbol=' + sym)
     weak = raw + '.weak.o'
-    # GNU ld drops a COMDAT group whose signature another input already brought, local or not,
-    # which would leave the image's references in a discarded section.
-    run([objcopy] + weaken + ['--redefine-syms=' + names, '--remove-section=.group', raw, weak],
+    run([objcopy] + weaken + ['--redefine-syms=' + names, '--remove-section=.tbss',
+                              '--rename-section=.tdata=' + TLS_TEMPLATE, raw, weak],
         'objcopy over image ' + name)
     run([objcopy, '--keep-global-symbol=' + header, '--keep-global-symbol=' + entry, weak, obj],
         'objcopy over image ' + name)
-    return renames
+    return renames, tls
 
 
-def host_table(cc, kimg, count):
-    """The image table the kernel reads."""
+def host_table(cc, kimg, spans):
+    """The image table the kernel reads, and the thread-local segment a debugger measures an image's
+    thread_locals in: as large as the largest image's span, so that each lies where that image's
+    threads have it."""
     src = os.path.join(kimg, 'image_table.s')
     out = os.path.join(kimg, 'image_table.o')
     lines = ['.pushsection .data.rel.ro.kickos_image_table,"aw"', '.balign 8',
              '.globl __kickos_image_table', '__kickos_image_table:']
-    for i in range(count):
+    for i in range(len(spans)):
         lines.append('.quad __kickos_image' + str(i) + '_header')
-    lines += ['.globl __kickos_image_table_end', '__kickos_image_table_end:', '.popsection',
-              '.section .note.GNU-stack,"",@progbits']
+    lines += ['.globl __kickos_image_table_end', '__kickos_image_table_end:', '.popsection']
+    if max(spans):
+        lines += ['.section .tbss,"awT",@nobits', '.balign %d' % TLS_ALIGN,
+                  '.zero %d' % ((max(spans) + TLS_ALIGN - 1) // TLS_ALIGN * TLS_ALIGN),
+                  '.globl ' + TLS_TOP, '.type %s, @tls_object' % TLS_TOP, TLS_TOP + ':']
+    lines.append('.section .note.GNU-stack,"",@progbits')
     with open(src, 'w') as fh:
         fh.write('\n'.join(lines) + '\n')
     run([cc, '-c', '-x', 'assembler', src, '-o', out], 'the image table')
     return out
 
 
-def host_script(kimg, objs):
-    """What the final link adds to the host linker's own script: each image's data then its bss,
-    and its constructors, between bounds of its own, and room for its data's first values, which
-    the kernel fills at boot. What the loader makes read-only stays where the host's script puts
-    it, and so do the kernel's own data and constructors, which are in no image's object."""
-    windows, templates = [], []
+def host_script(kimg, objs, tls):
+    """What the final link adds to the PC's linker's own script: each image's data then its bss,
+    and its constructors, between bounds of its own, its heap, its thread_locals' numbers, and room
+    for its data's first values, which the kernel fills at boot. What the loader makes read-only
+    stays where the PC's script puts it, and so do the kernel's own data and constructors, which are
+    in no image's object."""
+    windows, apart, numbers = [], [], ['__kickos_image_data_in_place = 1;']
     for n, obj in enumerate(objs):
         own = '__kickos_image%d_' % n
         inside = '*' + os.path.basename(obj)
@@ -670,39 +809,50 @@ def host_script(kimg, objs):
                     '  .kickos_image%d_window :' % n, '  {', '    %sdata_start = .;' % own]
         windows += data + ['    %sdata_end = .;' % own] + bss
         windows += ['    %s(COMMON)' % inside, '    %sbss_end = .;' % own, '  }']
-        templates += ['    %sdata_load = .;' % own,
-                      '    . += %sdata_end - %sdata_start;' % (own, own)]
+        heap = 'KICKOS_USER_HEAP_SIZE'
+        if n == 0:
+            heap = '0'
+        apart += ['    %sdata_load = .;' % own,
+                  '    . += %sdata_end - %sdata_start;' % (own, own),
+                  '    . = ALIGN(16); %snewlib_heap_start = .;' % own,
+                  '    . += %s;' % heap, '    %snewlib_heap_end = .;' % own]
+        init, span = tls[n]
+        top = (span + TLS_ALIGN - 1) // TLS_ALIGN * TLS_ALIGN
+        numbers += ['%stls_init = 0x%x;' % (own, init), '%stls_total = 0x%x;' % (own, span),
+                    '%stls_align = 0x%x;' % (own, TLS_ALIGN),
+                    '%stls_offset = 0x%x;' % (own, -top & (2 ** 64 - 1))]
     path = os.path.join(kimg, 'kickos_images.ld')
     with open(path, 'w') as fh:
-        fh.write('\n'.join(['/* Written by tools/image-link.py. */',
-                            '__kickos_image_data_in_place = 1;', 'SECTIONS', '{'] + windows
+        fh.write('\n'.join(['/* Written by tools/image-link.py. */'] + numbers
+                           + ['SECTIONS', '{'] + windows
                            + ['}', 'INSERT AFTER .data;', 'SECTIONS', '{',
-                              '  .kickos_image_templates (NOLOAD) :', '  {'] + templates
-                           + ['  }', '}', 'INSERT AFTER .bss;']) + '\n')
+                              '  .kickos_image_apart (NOLOAD) :', '  {'] + apart
+                           + ['  }', '}', 'INSERT AFTER .bss;',
+                              'ASSERT(_end <= 0x%x, "KickOS: the image reaches the addresses of the '
+                              'simulated devices: its heaps and its data together are over 1 GiB")'
+                              % HOST_DEVICES]) + '\n')
     return path
 
 
 def host_main(own, cmd, programs):
-    partial = '--partial' in own
-    own = [a for a in own if a != '--partial']
-    if len(own) < 3:
-        fail('usage: image-link.py --host [--partial] <objcopy> <nm> <names> [<kernel entry>...] '
-             '--link <link...>')
+    host_cc = None
+    host_flags = []
+    while own and own[0].startswith('--host-'):
+        word = own.pop(0)
+        if word.startswith('--host-cc='):
+            host_cc = word[len('--host-cc='):]
+        elif word.startswith('--host-flag='):
+            host_flags.append(word[len('--host-flag='):])
+    if len(own) < 3 or not host_cc:
+        fail('usage: image-link.py --host --host-cc=<compiler> [--host-flag=<flag>...] <objcopy> '
+             '<nm> <names> [<kernel entry>...] --link <link...>')
     objcopy, nm, names_file = own[:3]
     entries = set(own[3:])
-    cc, both, image_only, final_only, image_inputs, kernel_inputs, out = classify(cmd)
-    image, libs = host_split(image_inputs)
+    cc, both, image_only, final_only, image, kernel_inputs, out = classify(cmd)
     name = os.path.splitext(os.path.basename(out))[0]
-    if partial:
-        host_image(cc, objcopy, nm, both + image_only, image, names_file, name, 0, out + '.raw.o',
-                   out, None)
-        return
     parts, _ = partition(nm, image)
     flags = {}
     tasks = program_parts(nm, parts, image, programs, flags)
-    for n in flags:
-        parts[n], more = host_split(parts[n])
-        libs += [lib for lib in more if lib not in libs]
     kimg = out + '.kimg'
     os.makedirs(kimg, exist_ok=True)
     sweep_image_maps(kimg)
@@ -713,27 +863,39 @@ def host_main(own, cmd, programs):
     for path in [t for t in kernel_inputs if os.path.isfile(t)]:
         kernel_defined |= {n for _, n in symbols(nm, path, ['-g', '--defined-only'])}
     objs = []
+    tls = []
     for n, inputs in enumerate(parts):
         obj = os.path.abspath(os.path.join(kimg, 'kickos_image%d.o' % n))
         # A program's main is its task's, <task>_main.
-        entry = None
+        entry = name + '_main'
+        if n > 1:
+            entry += str(n)
         if n in tasks:
             entry = tasks[n] + '_main'
         own_both, own_only = flags.get(n, (both, image_only))
-        renames = host_image(cc, objcopy, nm, own_both + own_only, inputs, names_file, name, n,
-                             os.path.join(kimg, 'image%d.raw.o' % n), obj,
-                             image_file(out, n, 'map'), entry)
-        allowed = set(renames.values()) | entries
-        undefined = {s for _, s in symbols(nm, obj, ['-u'])}
-        bound = sorted((undefined & kernel_defined) - allowed)
-        if bound:
-            fail('image %d names what only the kernel defines: ' % n + ' '.join(bound))
+        renames, span = host_image(cc, objcopy, nm, own_both + own_only, inputs, names_file, name, n,
+                                   os.path.join(kimg, 'image%d.raw.o' % n), obj,
+                                   image_file(out, n, 'map'), entry)
+        allowed = set(renames.values()) | entries | {TLS_TOP, '_GLOBAL_OFFSET_TABLE_'}
+        undefined = {s for _, s in symbols(nm, obj, ['-u'])} - allowed
+        if undefined & kernel_defined:
+            fail('image %d names what only the kernel defines: ' % n
+                 + ' '.join(sorted(undefined & kernel_defined)))
+        if undefined:
+            fail('image %d of %s: undefined reference to %s. A program of the sim links the KickOS '
+                 'toolchain\'s libraries, as on a board, and none of this PC\'s'
+                 % (n, name, ', '.join('`' + s + '\'' for s in sorted(undefined))))
         objs.append(obj)
+        tls.append(span)
 
-    table = host_table(cc, kimg, len(objs))
-    layout = ['-Wl,-T,' + host_script(kimg, objs)]
-    run([cc] + both + final_only + layout + objs + [table, '-o', out] + kernel_inputs + libs,
-        'the final link')
+    table = host_table(host_cc, kimg, [span for _, span in tls])
+    layout = ['-Wl,-T,' + host_script(kimg, objs, tls)]
+    # The command's own flags are the other compiler's.
+    # In English, whatever the user's language: tools read the map it writes.
+    os.environ['LC_ALL'] = 'C'
+    # At fixed addresses, so that the ones a fault report prints are the image's own.
+    run([host_cc, '-no-pie'] + host_flags + final_only + layout + objs + ['-o', out] + kernel_inputs
+        + [table, '-pthread', '-lrt'], 'the final link')
     check_programs(nm, out, tasks=tasks)
 
 
@@ -1218,7 +1380,7 @@ def main(argv):
     if own[:1] == ['--host']:
         if not cmd:
             fail(usage)
-        if '--partial' not in own and not any(
+        if not any(
                 t.startswith('-Wl,') and BEGIN in wl_words(t) for t in cmd):
             os.execvp(cmd[0], cmd)
         host_main(own[1:], cmd, programs)

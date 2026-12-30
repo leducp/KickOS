@@ -18,7 +18,6 @@ namespace
 
     constexpr int REFUSED = 1;
 
-#if defined(_NEWLIB_VERSION)
     // A holder of the malloc lock is killed while it runs, a taker parks behind it, and the
     // holder releases. 0 when the taker took the lock and the task lived.
     int running_killed_holder_releases()
@@ -47,7 +46,6 @@ namespace
         }
         return REFUSED;
     }
-#endif
 
 #if KICKOS_FAULT_ISOLATION and KICKOS_HAVE_ASPACE
     // A holder of the malloc lock is killed, with a taker parked behind it or, `waiting` false,
@@ -131,12 +129,10 @@ int main(int argc, char** argv)
     }
     gates_seat();
     char const* const role = argv[1];
-#if defined(_NEWLIB_VERSION)
     if (strcmp(role, "release") == 0)
     {
         return running_killed_holder_releases();
     }
-#endif
 #if KICKOS_FAULT_ISOLATION and KICKOS_HAVE_ASPACE
     if (strcmp(role, "dead_waiting") == 0)
     {

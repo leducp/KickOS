@@ -17,11 +17,8 @@ target_link_options(gthr_timed PRIVATE -Wl,--wrap=clock_gettime)
 
 # An overflow in the deadline's arithmetic is undefined, and only UBSan's check fails on it.
 # Optional, as tests/unit/kstring's alignment check.
-include(CheckCXXSourceCompiles)
-set(CMAKE_REQUIRED_FLAGS
+kickos_host_links(KICKOS_HAVE_UBSAN_SIGNED_OVERFLOW
   "-fsanitize=signed-integer-overflow -fno-sanitize-recover=signed-integer-overflow")
-check_cxx_source_compiles("int main(){return 0;}" KICKOS_HAVE_UBSAN_SIGNED_OVERFLOW)
-unset(CMAKE_REQUIRED_FLAGS)
 if(KICKOS_HAVE_UBSAN_SIGNED_OVERFLOW)
   target_compile_options(gthr_timed PRIVATE
     -fsanitize=signed-integer-overflow -fno-sanitize-recover=signed-integer-overflow)

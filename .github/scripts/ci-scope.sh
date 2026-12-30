@@ -94,6 +94,7 @@ else
             full) full=true ;;
             toolchain)
                 tree=true
+                host=true
                 families=" $FAMILIES " ;;
             sim)
                 tree=true

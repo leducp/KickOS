@@ -113,16 +113,16 @@ cat >"$MI_DRIVER" <<EOF
 list(APPEND CMAKE_MODULE_PATH "$SRC/cmake")
 include(amp_share)
 kickos_multi_instance_heap_check(MULTI "\${MI_MULTI}" TRANSLATES "\${MI_TRANSLATES}"
-                                 ARCH "\${MI_ARCH}" ORIGIN "the fixture")
+                                 ORIGIN "the fixture")
 message(STATUS "SHARE-ACCEPTED")
 EOF
 
-# <multi> <translates> <arch>
+# <multi> <translates>
 mi_rc_of() {
-    "$CMAKE" "-DMI_MULTI=$1" "-DMI_TRANSLATES=$2" "-DMI_ARCH=$3" -P "$MI_DRIVER" >"$TMP/out" 2>&1
+    "$CMAKE" "-DMI_MULTI=$1" "-DMI_TRANSLATES=$2" -P "$MI_DRIVER" >"$TMP/out" 2>&1
 }
 
-if mi_rc_of ON 0 armv8m; then
+if mi_rc_of ON 0; then
     fail "several instances over one region image were ACCEPTED. $(cat "$TMP/out")"
 fi
 tr -s ' \n' '  ' <"$TMP/out" >"$TMP/flat"
@@ -130,7 +130,7 @@ grep -q 'no lock would serialise them' "$TMP/flat" && grep -q 'the fixture' "$TM
     || fail "the multi-instance refusal did not say why or name the configuration. Got:
     $(cat "$TMP/out")"
 echo "amp_share: REFUSED several instances over one region image"
-for _mi in "OFF 0 armv8m" "ON 1 armv8a" "ON 0 sim"; do
+for _mi in "OFF 0" "ON 1"; do
     # shellcheck disable=SC2086
     mi_rc_of $_mi || fail "multi-instance control ($_mi) was REFUSED. $(cat "$TMP/out")"
     grep -q 'SHARE-ACCEPTED' "$TMP/out" \

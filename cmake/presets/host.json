@@ -6,7 +6,7 @@
       "name": "sim",
       "displayName": "Host x86-64 sim",
       "inherits": "kickos-base",
-      "toolchainFile": "${sourceDir}/cmake/toolchain-host.cmake",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-sim.cmake",
       "cacheVariables": { "KICKOS_BOARD": "sim" }
     },
     {

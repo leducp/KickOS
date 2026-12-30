@@ -205,7 +205,10 @@ foreach(_gate IN ITEMS sys_ram_clear sys_ram_life spawn_unwind sys_shutdown sys_
   target_link_options(${_gate} PRIVATE -Wl,--gc-sections)
 endforeach()
 
-# kernel/init/terminal.cc alone, as two kernels of one process have it.
+# kernel/init/terminal.cc alone, as two kernels of one image have it, each the owner of its reset.
 kickos_add_unit_test(NAME terminal_two_kernels
   SOURCES two_kernels.cc "${_k}/init/terminal.cc"
-  POSTURE KICKOS_MULTI_INSTANCE=1 KICKOS_MAX_INSTANCES=2)
+  INCLUDES "${PROJECT_SOURCE_DIR}/tests/unit/common"
+  POSTURE KICKOS_MULTI_INSTANCE=1 KICKOS_MAX_INSTANCES=2 KICKOS_AMP_NODES=2
+          KICKOS_AMP_RESET_OWNER=amp::self\(\)
+          KICKOS_AMP_NODE=1 KICKOS_AMP_OWN_IMAGE=0 KICKOS_NUM_CORES=2)

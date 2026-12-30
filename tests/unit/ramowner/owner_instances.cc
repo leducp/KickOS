@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The arena-ownership table is instance-scoped: under the multi-instance sim, an instance whose
-// table is full leaves the next instance's records untouched, over the REAL kernel/mem/ramown.cc
-// that owner_instances_shim.cc compiles at the posture owner_instances.h sets.
+// The arena-ownership table is instance-scoped: where the kernels of an AMP image share it, an
+// instance whose table is full leaves the next instance's records untouched, over the REAL
+// kernel/mem/ramown.cc that owner_instances_shim.cc compiles at the posture owner_instances.h sets.
 
 #include "owner_instances.h"
 
@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include "kernel_nodes.h"
 #include "region_seam.h"
 
 #include <stddef.h>

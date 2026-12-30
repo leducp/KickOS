@@ -6,8 +6,7 @@
 // space has its own. A static lock is a named object; a FILE holds its own, unheld from the
 // FILE's making and never initialised by libc. newlib takes malloc's lock inside the others and
 // never the reverse, and a thread taking any other lock while it holds malloc's traps. A holder
-// that died holding a lock left what it guards torn, so the lock's next taker traps. NOT compiled
-// for the sim, where host glibc locks its own stdio and malloc.
+// that died holding a lock left what it guards torn, so the lock's next taker traps.
 
 #include <kickos/sys.h>
 #include <kickos/sys/trap.h>

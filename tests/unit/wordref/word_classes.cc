@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Which thread may name a user word and which could hold it, on a board that does not
-// translate: the key is the address, a thread names what its region set or the static-data
-// fallback lets it write, and the sim adds the host's own memory outside its arena. Built once
-// per posture; an arm that only one posture answers sits under its #if.
+// translate: the key is the address, and a thread names what its region set or the static-data
+// fallback lets it write. Built once per posture; an arm that only one posture answers sits under its #if.
 
 #include <kickos/ampshare.h>
 #include <kickos/arch/arch.h>
@@ -279,12 +278,7 @@ namespace kickos
                 {
                     return -KOS_EINVAL;
                 }
-                bool writable = false;
-#if KICKOS_ARCH_SIM
-                uintptr_t const arena = arch_ram_base();
-                writable = va < arena or va - arena >= arch_ram_size();
-#endif
-                if (not writable and not thread_writable_ok(t, va, sizeof(uint32_t)))
+                if (not thread_writable_ok(t, va, sizeof(uint32_t)))
                 {
                     return -KOS_EFAULT;
                 }
@@ -383,8 +377,8 @@ namespace kickos
                 EXPECT_GT(refused[2], asked / 50u) << "fixture: too few words named";
             }
 
-            // The app's statics: a region on a region board, the fallback on a flat one, host
-            // memory on the sim.
+            // The app's statics: a region on a region board, the fallback on a flat one, the image
+            // on the sim.
             TEST_F(WordClasses, a_static_word_is_named_by_whatever_reaches_the_statics)
             {
                 uintptr_t const va = reinterpret_cast<uintptr_t>(g_statics) + AT;
@@ -401,25 +395,18 @@ namespace kickos
             }
 
 #if KICKOS_ARCH_SIM
-            // The host's heap, and the host block standing in for a stack under 64 KiB, are
-            // neither the image nor the arena, and every thread of the sim writes them.
-            TEST_F(WordClasses, the_sim_names_host_memory_and_keeps_the_arena_s_rule_inside_it)
+            // The PC's own heap is neither the image nor the arena, and no program of the sim has
+            // a word there.
+            TEST_F(WordClasses, the_sim_refuses_host_memory_and_keeps_the_arena_s_rule)
             {
                 uint32_t* const heap = static_cast<uint32_t*>(malloc(64));
-                uint32_t* const stack = static_cast<uint32_t*>(malloc(4096));
                 ASSERT_NE(heap, nullptr);
-                ASSERT_NE(stack, nullptr);
                 WordRef w;
-                EXPECT_EQ(ref(caller_, reinterpret_cast<uintptr_t>(heap + 1), &w), 0)
+                EXPECT_EQ(ref(caller_, reinterpret_cast<uintptr_t>(heap + 1), &w), -KOS_EFAULT)
                     << "a host-heap word";
-                EXPECT_TRUE(holds(stranger_, w));
-                EXPECT_EQ(ref(caller_, reinterpret_cast<uintptr_t>(stack + 512), &w), 0)
-                    << "a host-block stack word";
-                EXPECT_TRUE(holds(stranger_, w));
                 grant(peer_, block(1), RW);
                 EXPECT_EQ(ref(caller_, block(1) + AT, &w), -KOS_EFAULT)
                     << "another domain's arena word";
-                free(stack);
                 free(heap);
             }
 #endif

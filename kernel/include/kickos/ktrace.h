@@ -6,7 +6,7 @@
 // under a single IrqLock: split them and a preempting context issues an out-of-order
 // seq/stamp that silently corrupts the host's loss and latency accounting.
 //
-// The counters are instance-scoped (Kernel), so the multi-instance sim never shares them.
+// The counters are instance-scoped (Kernel), so the kernels of an AMP image never share them.
 
 #ifndef KICKOS_KTRACE_H
 #define KICKOS_KTRACE_H
