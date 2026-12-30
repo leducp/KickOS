@@ -96,10 +96,18 @@ namespace
     constexpr uint32_t UART_POLL_BOUND = KICKOS_RV64_UART_POLL_BOUND;
 
 #if CV1800B_CONSOLE
-    int ns16550_tx_slot_free(void) { return (r32(UART_LSR) & ns::LSR_THRE) != 0; }
+    int ns16550_tx_slot_free(void) { return (r32(UART0_BASE + ns::REG_USR) & ns::USR_TFNF) != 0; }
     void ns16550_tx_push(uint8_t b) { r32(UART0_BASE + ns::REG_THR) = b; }
-    void ns16550_tx_irq_enable(void) {}
-    void ns16550_tx_irq_disable(void) {}
+    // Raised while the FIFO is empty.
+    void ns16550_tx_irq_enable(void) { r32(UART0_BASE + ns::REG_IER) = ns::IER_ETBEI; }
+    // IER does not gate the busy interrupt, which a task's LCR write raises on this line (regs/ns16550.h). The
+    // drain ends here with the ring empty, so the read of USR that clears it is here too.
+    void ns16550_tx_irq_disable(void)
+    {
+        r32(UART0_BASE + ns::REG_IER) = 0;
+        uint32_t const seen = r32(UART0_BASE + ns::REG_USR);
+        (void)seen;
+    }
 
     constexpr uintptr_t CONSOLE_WIN_BASE = UART0_PA;
     constexpr size_t CONSOLE_WIN_SIZE = KICKOS_LAYOUT_UART0_SIZE;
@@ -358,10 +366,11 @@ bool arch_console_write_sync(char const* buf, size_t n)
 
 console_tx_backend const* arch_console_tx_backend(int* irq_line)
 {
-    *irq_line = -1; // no TX line is routed through the PLIC; the producer drains
 #if CV1800B_CONSOLE
+    *irq_line = KICKOS_BOARD_CONSOLE_LINE_IRQ;
     return &ns16550_console_backend;
 #else
+    *irq_line = -1;
     return nullptr;
 #endif
 }
@@ -635,6 +644,8 @@ void Reset_Handler(void)
     }
 #if CV1800B_CONSOLE
     arch_console_flush_sync();
+    r32(UART0_BASE + ns::REG_IER) = 0;
+    r32(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE;
     capture_divisor();
 #endif
     // Ahead of arch_init, for node 0 to clear before node 1 runs. Node 1's call is a no-op.
