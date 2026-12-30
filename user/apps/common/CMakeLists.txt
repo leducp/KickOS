@@ -77,6 +77,8 @@ kickos_shape_app(spisvc core)
 # Clients that share the device of an SPI service, which a fault ends alone.
 if(KICKOS_FAULT_OUTCOME STREQUAL "thread-kill")
   kickos_shape_app(spihold core)
+  # And two clients of an I2C service, each with a device of its own.
+  kickos_shape_app(i2cshare core)
 endif()
 # A task's pins, on the emulated board whose chip file lists some.
 if(KICKOS_BOARD STREQUAL "qemu-arm64" AND NOT KICKOS_AMP_NODE)

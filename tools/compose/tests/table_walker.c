@@ -195,7 +195,20 @@ int main(int argc, char** argv)
         printf(" path=%s", text_at(strings, h->strings_size, g->path));
         print_index("target", g->target);
         print_index("window", g->window);
-        printf(" base=0x%" PRIX64 " size=0x%" PRIX32, g->base, g->size);
+        if (g->kind == KOS_GRANT_ENDPOINT_SERVE and g->size != 0)
+        {
+            uint16_t const* addresses = (uint16_t const*)((uintptr_t)h + (uintptr_t)g->base);
+            char const* before = " addresses=";
+            for (uint32_t k = 0; k < g->size; ++k)
+            {
+                printf("%s0x%X", before, (unsigned)addresses[k]);
+                before = ",";
+            }
+        }
+        else
+        {
+            printf(" base=0x%" PRIX64 " size=0x%" PRIX32, g->base, g->size);
+        }
         print_index("line_index", g->line_index);
         print_index("line", g->line);
         printf(" badge=0x%" PRIX32 "\n", g->badge);

@@ -61,8 +61,8 @@ def held_by(task):
     held = Held()
     held.lines = len(task.lines)
     if task.serves is not None:
-        held.endpoints = 1 + int(task.serves_bus)
-    held.endpoints = held.endpoints + len(task.uses) + len(task.bus_uses)
+        held.endpoints = 1 + int(task.serves_hold)
+    held.endpoints = held.endpoints + len(task.uses) + len(task.hold_uses)
     if task.watches:
         held.notifications = 1
     held.copies = len(task.watchers)
@@ -85,7 +85,7 @@ def kept_by_init(tasks, manifest):
             continue
         kept.watches = kept.watches + 1
         if task.serves is not None and not task.serves[0].startswith("/amp/"):
-            kept.endpoints = kept.endpoints + 1 + int(task.serves_bus)
+            kept.endpoints = kept.endpoints + 1 + int(task.serves_hold)
     return kept
 
 
@@ -97,7 +97,7 @@ def start_of(task):
     held = Held()
     held.lines = len(task.lines)
     held.copies = (1 + len(task.watchers) + len([badge for badge in task.use_badges.values() if badge])
-                   + len(task.bus_uses))
+                   + len(task.hold_uses))
     # Its lines come first, and the copy a watched one is bound through is closed before the next.
     watched = {id(line) for lines in task.watched_lines.values() for line in lines}
     bound = [k + 1 for k, line in enumerate(task.lines) if id(line) in watched]

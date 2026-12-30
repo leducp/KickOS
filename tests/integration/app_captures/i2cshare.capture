@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A real capture on the rx72m.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   rx72m
+   arch    rxv3
+   cpu     rxv3
+   mpu     enforce
+   sched   tickless
+   build   2026-12-30 09:40:41 +0100
+   app     i2cshare Dec 30 2026 09:40:42 +0100
+   commit  9fd231a76
+   heap    none
+   kstack  1056 B x 4 = 4224 B
+
+[i2cshare] ok - connect (0)
+[i2cshare] ok - main's device opens (400000)
+[i2cshare] ok - peer's does not (-13)
+[i2cshare] ok - peer's opens for peer (100000)
+[i2cshare] ok - main's does not (-13)
+[i2cshare] ok - a byte written and read back (90)
+[i2cshare] ok - counted whole (4)
+[i2cshare] ok - a device that holds the clock (-110)
+[i2cshare] ok - is given up at the deadline (30)
+[i2cshare] ok - the bus is free again (17)
+[i2cshare] ok - one request alone was told it was held (1)
+[i2cshare] ok - peer goes on with its own device (25)
+
+=== THREAD FAULT === thread 'bus' killed, system continues
+  PC=0xffc132cf cause=0x50
+[i2cshare] ok - the service dies in a transfer (-32)
+init: `bus` is dead and released
+[i2cshare] ok - the next one, with no new device open (119)
+[i2cshare] ok - peer goes on with its own device (26)
+
+=== THREAD FAULT === thread 'bus' killed, system continues
+  PC=0xffc132cf cause=0x50
+[i2cshare] ok - the service dies in a transfer (-32)
+init: `bus` is dead and released
+[i2cshare] ok - the next one, with no new device open (119)
+[i2cshare] ok - peer goes on with its own device (26)
+
+=== THREAD FAULT === thread 'bus' killed, system continues
+  PC=0xffc132cf cause=0x50
+[i2cshare] ok - the service dies in a transfer (-32)
+init: `bus` is dead and released
+[i2cshare] ok - the next one, with no new device open (119)
+[i2cshare] ok - peer goes on with its own device (26)
+[i2cshare] ok - no byte of peer's was wrong (0)
+[i2cshare] ok - and none of its transfers failed (0)
+
+=== THREAD FAULT === thread 'bus' killed, system continues
+  PC=0xffc132cf cause=0x50
+[i2cshare] ok - the service dies in a transfer (-32)
+init: `bus` is dead and released
+[i2cshare] ok - a dead service (-111)
+[i2cshare] PASS (25 arms)

@@ -8,6 +8,7 @@
 
 #include <kickos/sys/errno.h>
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <gtest/gtest.h>
@@ -50,8 +51,7 @@ namespace
         // One register-address byte written, then two bytes read.
         Request()
         {
-            bus.regs = 0x40000000u;
-            bus.ep = KOS_CAP_NONE;
+            bus.calls = reinterpret_cast<struct kos_i2c_calls const*>(&bus); // open, and never called
             device.bus = &bus;
             seg[0].len = 1u;
             seg[1].len = 2u;
@@ -65,30 +65,14 @@ namespace
     };
 }
 
-TEST(I2cClass, bus_open_refuses_a_malformed_config)
-{
-    struct kos_i2c_bus_config cfg = {};
-    EXPECT_EQ(kos_i2c_bus_cfg_check("/dev/i2c0", &cfg), 0);
-    EXPECT_EQ(kos_i2c_bus_cfg_check(nullptr, &cfg), -KOS_EINVAL);
-    EXPECT_EQ(kos_i2c_bus_cfg_check("/dev/i2c0", nullptr), -KOS_EINVAL);
-    cfg.notify_bit = 31u;
-    EXPECT_EQ(kos_i2c_bus_cfg_check("/dev/i2c0", &cfg), 0);
-    cfg.notify_bit = 32u;
-    EXPECT_EQ(kos_i2c_bus_cfg_check("/dev/i2c0", &cfg), -KOS_EINVAL);
-}
-
 TEST(I2cClass, device_open_refuses_a_malformed_config)
 {
     struct kos_i2c_device_config const cfg = well_formed();
     EXPECT_EQ(kos_i2c_device_cfg_check(&cfg, PLAIN), 0);
     EXPECT_EQ(kos_i2c_device_cfg_check(nullptr, PLAIN), -KOS_EINVAL);
 
-    struct kos_i2c_device_config slot = cfg;
-    slot.slot = KOS_BUS_DEV_MAX;
-    EXPECT_EQ(kos_i2c_device_cfg_check(&slot, PLAIN), -KOS_EINVAL);
-
     struct kos_i2c_device_config rsv = cfg;
-    rsv.rsv[3] = 1u;
+    rsv.rsv = 1u;
     EXPECT_EQ(kos_i2c_device_cfg_check(&rsv, PLAIN), -KOS_EINVAL);
 
     struct kos_i2c_device_config mode = cfg;
@@ -136,7 +120,7 @@ TEST(I2cClass, device_open_answers_malformed_before_unsupported)
     struct kos_i2c_device_config cfg = well_formed();
     cfg.mode = KOS_BUS_ADDR_10BIT;
     EXPECT_EQ(kos_i2c_device_cfg_check(&cfg, PLAIN), -KOS_ENOTSUP);
-    cfg.rsv[0] = 1u;
+    cfg.rsv = 1u;
     EXPECT_EQ(kos_i2c_device_cfg_check(&cfg, PLAIN), -KOS_EINVAL);
 }
 
@@ -152,6 +136,13 @@ TEST(I2cClass, transfer_passes_a_well_formed_request_and_zeroes_the_count)
     probe.seg[0].len = 0u;
     probe.seg[0].flags = KOS_BUS_SEG_STOP;
     EXPECT_EQ(probe.check(SOON), 0) << "the address-only probe";
+}
+
+TEST(I2cClass, the_longest_transfer_fits_one_message_with_its_deadline_and_every_segment)
+{
+    size_t const framing = sizeof(struct kos_bus_req) + sizeof(struct kos_bus_deadline)
+                           + KOS_I2C_SEG_MAX * sizeof(struct kos_bus_seg);
+    EXPECT_EQ(framing + KOS_I2C_XFER_MAX, static_cast<size_t>(KOS_EP_MSG_MAX));
 }
 
 TEST(I2cClass, transfer_refuses_a_malformed_segment_list)
@@ -217,10 +208,8 @@ TEST(I2cClass, transfer_refuses_a_malformed_request)
     EXPECT_EQ(no_bus.check(SOON), -KOS_EBADF);
 
     Request closed;
-    closed.bus.regs = 0u;
-    EXPECT_EQ(closed.check(SOON), -KOS_EBADF);
     closed.bus = {};
-    EXPECT_EQ(closed.check(SOON), -KOS_EBADF) << "a zeroed bus";
+    EXPECT_EQ(closed.check(SOON), -KOS_EBADF);
     closed.nseg = 0u;
     EXPECT_EQ(closed.check(SOON), -KOS_EBADF) << "a closed handle outranks the segments";
     EXPECT_EQ(closed.xferred, 0u);
@@ -232,7 +221,7 @@ TEST(I2cClass, transfer_answers_a_passed_deadline_last)
     EXPECT_EQ(r.check(NOW), -KOS_ETIMEDOUT);
     EXPECT_EQ(r.check(KOS_POLL), -KOS_ETIMEDOUT);
 
-    r.bus.regs = 0u;
+    r.bus.calls = nullptr;
     EXPECT_EQ(r.check(NOW), -KOS_EBADF) << "a closed bus outranks the deadline";
 }
 

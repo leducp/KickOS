@@ -14,6 +14,10 @@
 
 #include <gtest/gtest.h>
 
+#include <stdint.h>
+
+#include <vector>
+
 namespace
 {
     constexpr kos_cap_t CAP0 = KOS_SPAWN_DELEGATED_CAP0;
@@ -47,6 +51,22 @@ namespace
         EXPECT_EQ(seam::grant_endpoint(seam::task("spi0"), "/dev/spi0"), CAP0 + 2u) << "past its notification and its line";
         EXPECT_EQ(seam::grant_hold(seam::task("spi0"), "/dev/spi0"), CAP0 + 3u);
         EXPECT_EQ(seam::grant_hold(seam::task("app"), "/svc/sensor"), KOS_CAP_NONE) << "a server that is no bus";
+    }
+
+    TEST_F(Lookup, the_server_of_an_i2c_bus_finds_the_different_addresses_its_uses_name)
+    {
+        uint32_t count = 77u;
+        uint16_t const* const addresses = seam::grant_addresses(seam::task("sensor"), "/svc/sensor", &count);
+        ASSERT_EQ(count, 3u);
+        EXPECT_EQ(std::vector<uint16_t>(addresses, addresses + count), (std::vector<uint16_t>{0x68u, 0x268u, 0x1Eu}));
+        for (char const* client : {"app", "health"})
+        {
+            count = 77u;
+            EXPECT_EQ(seam::grant_addresses(seam::task(client), "/svc/sensor", &count), nullptr) << client;
+            EXPECT_EQ(count, 0u);
+        }
+        EXPECT_EQ(seam::grant_addresses(seam::task("spi0"), "/dev/spi0", &count), nullptr) << "an SPI bus";
+        EXPECT_EQ(seam::grant_addresses(nullptr, "/svc/sensor", &count), nullptr);
     }
 
     TEST_F(Lookup, a_driver_s_events_line_and_endpoint_are_found_in_the_order_it_is_given_them)

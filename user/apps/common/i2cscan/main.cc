@@ -4,8 +4,9 @@
 // Probes every 7-bit address that UM10204 Rev.7 sec.3.1.12 leaves unreserved and prints each
 // device that answers. An empty bus is a pass.
 //
-// The composition grants the interrupt lines as roles irq0, irq1 and so on, in the chip's order.
+// It drives the bus itself: a scan reaches addresses that no composition names to a service.
 
+#include <kickos/apps/i2c_own_bus.h>
 #include <kickos/driver/i2c.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
@@ -27,61 +28,14 @@ namespace
     {
         kos::print(m);
     }
-
-    // Watches each granted line onto bit 0 of one notification. Returns the count or a -kos_errno.
-    int lines_of(struct kos_i2c_bus_config* cfg)
-    {
-        int count = 0;
-        for (unsigned i = 0u; i < KOS_I2C_LINES_MAX; i++)
-        {
-            cfg->irq[i] = KOS_CAP_NONE;
-        }
-        cfg->notify = KOS_CAP_NONE;
-        cfg->notify_bit = 0u;
-        for (unsigned i = 0u; i < KOS_I2C_LINES_MAX; i++)
-        {
-            char role[8];
-            ksnprintf(role, sizeof(role), "irq%u", i);
-            kos_line_t const line = kos_grant_irq(role);
-            if (line.cap == KOS_CAP_NONE)
-            {
-                break;
-            }
-            if (count == 0)
-            {
-                int const made = kos_notify_create(&cfg->notify);
-                if (made != 0)
-                {
-                    return made;
-                }
-            }
-            int const watched = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line.cap, cfg->notify, nullptr);
-            if (watched != 0)
-            {
-                return watched;
-            }
-            cfg->irq[i] = line.cap;
-            count++;
-        }
-        return count;
-    }
 }
 
 int main(int, char**)
 {
     char m[96];
-    struct kos_i2c_bus_config cfg;
-    int const lines = lines_of(&cfg);
-    if (lines < 0)
-    {
-        ksnprintf(m, sizeof(m), "[i2cscan] ERROR: the bus's lines rc %d\n", lines);
-        say(m);
-        exit(1);
-    }
-
     struct kos_i2c_bus bus;
-    int32_t const opened = kos_i2c_bus_open(&bus, BUS, &cfg);
-    ksnprintf(m, sizeof(m), "[i2cscan] %s with %d lines: open rc %d\n", BUS, lines, static_cast<int>(opened));
+    int32_t const opened = kickos::apps::i2c_own_bus(&bus, BUS);
+    ksnprintf(m, sizeof(m), "[i2cscan] %s: open rc %d\n", BUS, static_cast<int>(opened));
     say(m);
     if (opened != 0)
     {

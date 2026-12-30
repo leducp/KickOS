@@ -766,22 +766,9 @@ namespace kickos::test::riic
         return read;
     }
 
-    // sec.43.16.2: the IR flag is cleared with ICE 0 and the enables read back 0.
-    void Model::discard(unsigned line)
+    void Model::latch(unsigned line)
     {
-        discards++;
-        if (channel_enabled())
-        {
-            violation("an IR flag cleared with ICE 1");
-        }
-        if (reg_[rr::ICIER] != 0u)
-        {
-            violation("an IR flag cleared with an interrupt request enabled");
-        }
-        if (line < LINES)
-        {
-            latched_[line] = false;
-        }
+        latched_[line] = true;
     }
 
     void Model::bus_freed()

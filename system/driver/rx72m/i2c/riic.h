@@ -17,16 +17,6 @@ namespace kickos::i2c::riic
 {
     inline constexpr uint32_t ENGINE = KOS_I2C_ENGINE_ADDR_10BIT;
 
-    // kos_i2c_bus_config.irq, in the order the chip lists a channel's lines (Table 43.6).
-    enum line : unsigned
-    {
-        LINE_RXI = 0u,
-        LINE_TXI = 1u,
-        LINE_TEI = 2u,
-        LINE_EEI = 3u,
-        LINE_COUNT = 4u
-    };
-
     // The fastest rate this engine programs: Fast-mode Plus on RIIC0, the one channel with
     // ICFER.FMPE and the pins that sink its current (sec.43.2.6 Note 1; Table 65.5, P12 and
     // P13), and Fast-mode on the others.

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A service endpoint badge, from bit 0: the chip selects a client of a bus may name, bit d for the d-th of
-// the board's row, the last of these bits for no chip select at all; the client's number on that bus, so
-// that no two clients hold one badge; then one right per bit.
+// A service endpoint badge, from bit 0: what a client of a bus may name, in KOS_BADGE_SELECT_BITS; the client's
+// number on that bus, so that no two clients hold one badge; then one right per bit. On an SPI bus it names chip
+// selects, bit d for the d-th of the board's row and the last bit for no chip select at all, and on an I2C bus
+// addresses, bit d for the d-th of kos_grant_addresses.
 //
 // THE ONE LIST: tools/manifest/genmanifest.py parses it as text, so keep each X(NAME, name, bit) on its
 // own line and each KOS_BADGE_*_BITS a plain `<n>u`.

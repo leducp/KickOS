@@ -26,8 +26,7 @@ namespace
         EXPECT_FALSE(kos_badge_grants(1u | KOS_RIGHT_READ, needed)) << "a read-only client wrote a register";
         EXPECT_TRUE(kos_badge_grants(1u | KOS_RIGHT_READ, kickos::bus::request_rights(req, read_only, 1u)));
         req.op = KOS_BUS_OP_CONFIG;
-        uint32_t const config = kickos::bus::request_rights(req, nullptr, 0u);
-        EXPECT_FALSE(kos_badge_grants(1u | KOS_RIGHT_READ | KOS_RIGHT_WRITE, config))
-            << "a client without `config` set a profile";
+        EXPECT_EQ(kickos::bus::request_rights(req, nullptr, 0u), static_cast<uint32_t>(KOS_RIGHT_NONE))
+            << "asking for a rate changes nothing";
     }
 }

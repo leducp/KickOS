@@ -56,11 +56,11 @@ only. `/dev/<name>` is the class access: a board file's entry where the task run
 its own grant, and the same path under `serves` where a driver task holds the device for others.
 The I2C, SPI and UART classes are each opened by that name: `kos_i2c_bus_open`, `kos_spi_bus_open`
 and `kos_uart_open` take the board entry's path, for a device the task drives itself.
-`kos_spi_bus_connect` and `kos_uart_connect` take the path another task serves one under, which may be any
+`kos_i2c_bus_connect`, `kos_spi_bus_connect` and `kos_uart_connect` take the path another task serves one under, which may be any
 path. The program says which it means, and one image may use both. Only the task's entry thread opens or
 connects by name. For a device the task drives
-itself, another thread passes the place of a window it was spawned with to the `_open_window` form;
-a served device has no such form. An endpoint's
+itself, another thread passes the place of a window it was spawned with to the `_open_window` form of
+SPI and UART; I2C and a served device have no such form. An endpoint's
 path is the composition's free choice, each segment of the form `[A-Za-z0-9_][A-Za-z0-9_.-]*`:
 nothing ties it to a board entry, a class or a raw device. Admission refuses the wiring errors, a
 use of a path no task serves and one path served twice, and keeps three prefixes for their
@@ -348,7 +348,9 @@ endpoint path of the composition's choice or a crossing `/amp/<port>` the partit
 or crossings, a use of a bus written `{ path: <path>, chip_selects: [<name>...] }` with the
 chip selects it reaches, each named as the board file names it, or `none` for a device nothing selects, which makes
 the path a bus (`reference/bus-service.md`, *What a client may name*): its server, whatever program it is, holds the
-GPIO port of each chip select of the board's SPI device in its `devices`; and a use that holds rights over the service written
+GPIO port of each chip select of the board's SPI device in its `devices`; a use of an I2C bus written
+`{ path: <path>, addresses: [<address>...] }` with the addresses it reaches, 16 different ones at most between the
+uses of a path, and `read`, `write` or both under `rights`; and a use that holds rights over the service written
 `{ path: <path>, rights: [<right>...] }` (*What a client may do*, below), both minted into its badge; `maps`, shared region paths each `ro`
 or `rw`;
 `watches`, task names and paths (*What a task watches*, below); `pins`, chip-file pins it holds beside those of the board devices over its

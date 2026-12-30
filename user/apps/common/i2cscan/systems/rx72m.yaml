@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# RIIC1 is the device of the board's i2c0.
+# RIIC1 is the device of the board's i2c0. Its four lines raise one bit.
 
 version: 1
 stdout: kernel
@@ -13,4 +13,4 @@ tasks:
     priority: 10
     ceiling: 10
     devices: [/raw/riic1]
-    lines: { irq0: /raw/riic1/rxi, irq1: /raw/riic1/txi, irq2: /raw/riic1/tei, irq3: /raw/riic1/eei }
+    watches: [/dev/i2c0]

@@ -657,6 +657,10 @@ kos_cap_t kos_grant_endpoint(char const* name); // served or used
 // The second endpoint of a bus that is served or used, on which a transaction runs (<kickos/sys/bus.h>).
 // KOS_CAP_NONE for a path whose uses name no `chip_selects`.
 kos_cap_t kos_grant_hold(char const* name);
+// The I2C addresses that the uses of `name`, a path the caller serves, name between them, *count of them: a
+// client's badge has bit d for the d-th (<kickos/sys/rights.h>). One up to 0x7F is a 7-bit address and one past it
+// a 10-bit address. NULL and 0 where no use names any.
+uint16_t const* kos_grant_addresses(char const* name, uint32_t* count);
 kos_cap_t kos_grant_notify(char const* name);
 // The i-th task that watches the endpoint the caller serves, for kos_notify: it raises that task's
 // bit of /init/events. KOS_CAP_NONE past the last. *badge, where `badge` is not NULL, takes the badge that

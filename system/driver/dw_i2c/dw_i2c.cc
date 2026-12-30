@@ -86,7 +86,7 @@ namespace
     struct Run
     {
         uintptr_t win;
-        uint32_t note;
+        uint32_t events;
         kos_monotonic_t until;
         int64_t period_ns;
         struct kos_bus_seg const* seg;
@@ -262,7 +262,7 @@ namespace
                 continue;
             }
             wr(run.win, reg::REG_INTR_MASK, want | reg::INTR_TX_ABRT);
-            int const waited = kos_notify_wait(run.note, until, nullptr);
+            int const waited = kos_notify_wait(run.events, until, nullptr);
             wr(run.win, reg::REG_INTR_MASK, 0u);
             if (waited == -KOS_ETIMEDOUT)
             {
@@ -572,7 +572,7 @@ namespace
 int32_t bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* device,
                         struct kos_i2c_bus_config const* cfg)
 {
-    if (cfg->notify == KOS_CAP_NONE or cfg->irq[0] == KOS_CAP_NONE)
+    if (cfg->events == 0u)
     {
         return -KOS_EINVAL;
     }
@@ -586,10 +586,6 @@ int32_t bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* devi
     if (win == 0u)
     {
         return -KOS_EBADF;
-    }
-    if (kos_notify_bind(cfg->notify) != 0)
-    {
-        return -KOS_EINVAL;
     }
     // Whatever ran before may have left it in the middle of a transfer.
     int32_t const started = reset(win, window);
@@ -606,7 +602,7 @@ int32_t bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* devi
 
     b->regs = win;
     b->window = static_cast<uint16_t>(window);
-    b->notify_bit = cfg->notify_bit;
+    b->events = cfg->events;
     b->board = row;
     return 0;
 }
@@ -631,7 +627,6 @@ int32_t device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b,
     }
     d->bus = b;
     d->addr = cfg->addr;
-    d->slot = cfg->slot;
     d->mode = cfg->mode;
     return static_cast<int32_t>(d->hz);
 }
@@ -644,7 +639,7 @@ int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_
     unsigned char dropped = 0u;
     Run run = {};
     run.win = win;
-    run.note = 1u << d->bus->notify_bit;
+    run.events = d->bus->events;
     run.until = until;
     run.period_ns = timing::period_max_ns(d->hz);
     run.seg = seg;

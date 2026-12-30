@@ -3,7 +3,8 @@
 //
 // The layout of the table a composition is emitted as (docs/design-m10-composition.md, "The
 // emitted table"): a header, then task[], grant[], ref[], region[] and pin[] in that
-// order with no gap between them, then the string pool, then each task's `args`. A string is an offset into the pool, an
+// order with no gap between them, then the string pool, then each task's `args`, then the I2C addresses of each
+// served bus. A string is an offset into the pool, an
 // index or a count is 16 bits, KOS_TABLE_NONE standing for none, and a pin is its kos_pin_t in 16
 // bits.
 
@@ -144,8 +145,10 @@ struct kos_table_grant
     uint32_t path;
     uint16_t target; // the served endpoint's task, or the region
     uint16_t window; // a window-kind grant's place in its holder's spawn list, or KOS_TABLE_NONE
-    uint64_t base; // a window's PHYSICAL base, or a port range's first port
-    uint32_t size; // bytes, or ports
+    // A window's PHYSICAL base, or a port range's first port. For the endpoint of an I2C bus, its uint16_t
+    // addresses, in bytes from the header, bit d of a client's badge standing for the d-th.
+    uint64_t base;
+    uint32_t size; // bytes, ports, or addresses
     uint16_t line_index;
     uint16_t line;
     // What the init mints its copy with: the badge of an endpoint use or a hold use, or KOS_BADGE_NONE. For a watcher, and

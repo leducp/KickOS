@@ -49,7 +49,6 @@ namespace kickos::test::riic
         bool enabled = false;
         uint32_t accesses = 0u;
         uint32_t parks = 0u;
-        uint32_t discards = 0u;
         // What the manual forbids and the driver did.
         std::vector<std::string> violations;
         // The driver thread loses the CPU for `preempt_ns` right after it hands the controller
@@ -76,7 +75,8 @@ namespace kickos::test::riic
         void write(uintptr_t reg, uint8_t value);
         int notify_wait(uint32_t mask, int64_t until);
         int64_t clock();
-        void discard(unsigned line);
+        // The ICU holds a request of `line` from before (sec.43.16.2).
+        void latch(unsigned line);
         // The pin function controller put SCL or SDA on the channel, or took it off.
         void route(bool sda, bool on);
         // The bus comes free of another master.

@@ -61,7 +61,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
       consoleown consolering consoletxsmp ctxredirect cv1800beth cv1800bi2c cv1800bspi cv1800busb dcacheplan
       deathspace doorbell drvbringup espuartroute f411pinmux fastrefuse faultline flashmmu frame fusedwake gthrtimed gpio grantaperture grantlookup
       grantnocache
-      heapbreak i2cclass imagecrt0 imx8mppinmux imx8mpwdog imxrtgate initwalk irqquiesce isrresume kstring
+      heapbreak i2cclass i2cprogram imagecrt0 imx8mppinmux imx8mpwdog imxrtgate initwalk irqquiesce isrresume kstring
       k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv padword pinirq placeadmit presync ramalign ramowner regionsync
       reschedowed rp2350gate rp2xxxbringup rv64plic simfsbase slotpool
       spiprogram
