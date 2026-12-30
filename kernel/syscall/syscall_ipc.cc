@@ -1661,6 +1661,7 @@ namespace kickos
                 amp::inbound_withdraw(h.record);
             }
         }
+        notify_nodes_stopped(owed, held);
     }
 
     void endpoint_far_stopped_say(void)

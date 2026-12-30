@@ -377,11 +377,13 @@ enum kos_watch_kind
 {
     KOS_WATCH_TASK = 1,    // source: a kos_task_t you created; events: KOS_TASK_READY, DEAD, ENDED
     KOS_WATCH_IRQ = 2,     // source: a line capability with KOS_CAP_WAIT; events: KOS_IRQ_FIRED
-    KOS_WATCH_INSTANCE = 3 // source: a declaration's number (kos_instance_find); events:
-                           // KOS_INSTANCE_STARTABLE
+    KOS_WATCH_INSTANCE = 3, // source: a declaration's number (kos_instance_find); events:
+                            // KOS_INSTANCE_STARTABLE
+    KOS_WATCH_NODE = 4      // source: another AMP node's index; events: KOS_NODE_STOPPED
 };
 #define KOS_IRQ_FIRED 1u
 #define KOS_INSTANCE_STARTABLE 1u
+#define KOS_NODE_STOPPED 1u
 
 // What a pin raises its interrupt line on. The two edges are bits, and both of them is a trigger.
 enum kos_pin_trigger

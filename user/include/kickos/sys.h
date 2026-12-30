@@ -556,7 +556,9 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //                   raw call, `events` 0 for INSTANCE, a TASK disarm naming a notification.
 //   -KOS_EBADF      a stale task, or a capability naming nothing of the kind.
 //   -KOS_EPERM      TASK: a task the caller did not create. INSTANCE: no KOS_AUTH_TASKS.
-//   -KOS_ENOENT     INSTANCE: no declaration of that number.
+//   -KOS_ENOENT     INSTANCE: no declaration of that number. NODE: no such node in the partition,
+//                   as on a build that is no AMP node.
+//   -KOS_EINVAL     NODE: this node itself.
 //   -KOS_EPERM      INSTANCE: a create of it would be refused the caller, or a declaration that
 //                   starts once has started.
 //   -KOS_EINVAL     TASK: READY of a task whose declaration names no ready endpoint.
@@ -599,6 +601,11 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     -KOS_EALREADY the next create reads the state, and a -KOS_EAGAIN it answers then is a
 //     budget's. A create that follows the event may still answer -KOS_EBUSY where another starter
 //     took the instance first.
+//   KOS_WATCH_NODE: `source` is the index of another AMP node of the partition, the event
+//     KOS_NODE_STOPPED. Raised ONCE, when that node's kernel has stopped for good, with the end of the
+//     calls parked on it (-KOS_EPIPE), or at once where it stopped before the arming. A node that hangs
+//     says nothing. No authority is asked. The watch is part of the notification and ends with it. A
+//     capability arms and, with events 0, disarms its own bit alone. `out_watch` may be NULL.
 //   A thread parked in kos_notify_wait, or in kos_reply_recv with the notification open, on a bit
 //   a TASK watch asking for KOS_TASK_DEAD or an INSTANCE watch raises lends its priority to the
 //   threads of that task, or of that instance's last incarnation and of the tasks it created,

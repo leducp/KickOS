@@ -163,7 +163,7 @@ namespace kickos
         TEST_F(SysWatch, a_spec_naming_no_kind_or_more_than_its_kind_defines_is_invalid)
         {
             EXPECT_EQ(watch(spec(0, KOS_TASK_ENDED), handle(), note_), -KOS_EINVAL) << "kind 0";
-            EXPECT_EQ(watch(spec(4, 1u), handle(), note_), -KOS_EINVAL) << "an unknown kind";
+            EXPECT_EQ(watch(spec(5, 1u), handle(), note_), -KOS_EINVAL) << "an unknown kind";
             EXPECT_EQ(watch(spec(0xFFu, 1u), handle(), note_), -KOS_EINVAL) << "the top kind";
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, KOS_TASK_LIVE), handle(), note_), -KOS_EINVAL)
                 << "LIVE is a state, not an event";
@@ -181,6 +181,13 @@ namespace kickos
             clear();
             end_task();
             EXPECT_EQ(pending(), 0u) << "a refused spec armed something";
+        }
+
+        TEST_F(SysWatch, a_build_of_no_partition_has_no_node_to_watch)
+        {
+            EXPECT_EQ(watch(spec(KOS_WATCH_NODE, 2u), 1u, note_), -KOS_EINVAL);
+            EXPECT_EQ(watch(spec(KOS_WATCH_NODE, KOS_NODE_STOPPED), 0u, note_), -KOS_ENOENT);
+            EXPECT_EQ(watch(spec(KOS_WATCH_NODE, KOS_NODE_STOPPED), 1u, note_), -KOS_ENOENT);
         }
 
         TEST_F(SysWatch, a_task_watch_refuses_spec_then_source_then_authority_then_notification)

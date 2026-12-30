@@ -94,6 +94,12 @@ namespace kickos
         n->accept = 0;
         n->signallers = NOTIFY_SIGNALLER_NONE;
         n->lend_mark = 0;
+#if KICKOS_AMP_NODE
+        for (uint32_t& bits : n->node_bits)
+        {
+            bits = 0;
+        }
+#endif
         k.notifies.refs()[i] = 1; // the creator's cap is the first reference
         int const obj = k.notifies.handle_for(i);
         uint32_t cap = KCAP_INVALID;
@@ -194,6 +200,34 @@ namespace kickos
         }
         return nullptr;
     }
+
+#if KICKOS_AMP_NODE
+    void notify_nodes_stopped(uint32_t nodes, Held)
+    {
+        Kernel& k = kernel();
+        for (int i = 0; i < k.notifies.count(); i++)
+        {
+            // A freed slot keeps its last occupant's watches.
+            if (k.notifies.refs()[i] == 0)
+            {
+                continue;
+            }
+            Notification* const n = k.notifies.slot(i);
+            uint32_t mask = 0;
+            for (uint32_t node = 0; node < KICKOS_AMP_NODES; node++)
+            {
+                if ((nodes & (1u << node)) != 0u)
+                {
+                    mask = mask | n->node_bits[node];
+                }
+            }
+            if (mask != 0u)
+            {
+                (void)notify_raise(n, mask);
+            }
+        }
+    }
+#endif
 
     int notify_signal(Thread* c, uint32_t cap_handle)
     {
