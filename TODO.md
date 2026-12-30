@@ -150,10 +150,8 @@ another test red, or the entry says what is lost.
       hash bits (`GAUR`, `GALR`), and buffers up to 2032 bytes. The DesignWare MAC: 64 hash bits and three addresses more,
       and frames to 2000 bytes, or to 9018 over several buffers.
 
-- [ ] **The sim sometimes stalls in the CI.** `sim_published_console` normally takes about one second. It passed its limit of
-      60 s in several CI runs, with nothing printed. On a PC with a real-time Linux, many simulators at once stall too: each
-      waits in `mprotect` for a lock of the host's memory allocator. A normal Linux showed none in 960 runs. The test now
-      prints what its process does after 20 s and 40 s. To do: read that in the next CI run that stalls.
+- [ ] **Many simulators at once stall on a PC with a real-time Linux.** Each waits in `mprotect` for a lock of the host's memory
+      allocator. Fewer calls at each switch would help every run: only what changes between two threads.
 
 ### Creating a task
 

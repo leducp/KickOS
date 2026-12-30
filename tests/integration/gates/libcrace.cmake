@@ -27,6 +27,20 @@ endif()
 kickos_add_boot_test(TARGET libcrace
   SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_libcrace.sh"
   ARGS ${_libcrace_dead} ${_libcrace_qemu_args})
+# The same on a host whose memory calls outlast a slice: the switch may not be paid by it, or no thread ever runs.
+if(KICKOS_ARCH STREQUAL "sim")
+  set(_slow_mprotect "${CMAKE_BINARY_DIR}/slow_mprotect.so")
+  # A command of its own: the project's compiler builds no shared library.
+  add_custom_command(OUTPUT "${_slow_mprotect}"
+    COMMAND "${KICKOS_HOST_CXX_COMPILER}" -O2 -Wall -Wextra -Werror -shared -fPIC -o "${_slow_mprotect}"
+            "${PROJECT_SOURCE_DIR}/tests/integration/slow_mprotect.cc"
+    DEPENDS "${PROJECT_SOURCE_DIR}/tests/integration/slow_mprotect.cc" VERBATIM)
+  add_custom_target(slow_mprotect ALL DEPENDS "${_slow_mprotect}")
+  add_test(NAME sim_libcrace_slow_host
+    COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_libcrace.sh" "$<TARGET_FILE:libcrace>" ${_libcrace_dead})
+  kickos_boot_timeout(sim_libcrace_slow_host "${PROJECT_SOURCE_DIR}/tests/integration/check_libcrace.sh")
+  set_property(TEST sim_libcrace_slow_host APPEND PROPERTY ENVIRONMENT "KOS_SILENCE_S=60" "LD_PRELOAD=${_slow_mprotect}")
+endif()
 # The same run with an interrupt deliverable between any two instructions: free-running TCG
 # delivers one only between translation blocks, which hides a window inside a block.
 if(NOT TARGET libcrace_any_insn)

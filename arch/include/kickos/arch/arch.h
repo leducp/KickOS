@@ -53,8 +53,8 @@
 // Per-arch `struct arch_context`, opaque to the kernel and sized by the arch.
 #include <kickos/arch/context.h>
 
-// 1 where arch_switch only books the switch, for an exception of the arch's own that installs
-// the incoming context later and then calls kickos_switch_landed. Its context.h defines it.
+// 1 where the incoming context is installed after arch_switch or the kernel's part of an interrupt, by code of
+// the arch's own that then calls kickos_switch_landed. Its context.h defines it, and the kernel's build the simulator's.
 #ifndef KICKOS_ARCH_SWITCH_LANDS_LATER
 #define KICKOS_ARCH_SWITCH_LANDS_LATER 0
 #endif
