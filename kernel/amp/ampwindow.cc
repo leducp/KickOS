@@ -440,7 +440,12 @@ namespace kickos
 
         Ring& ring_for(Class cls, uint32_t to, uint32_t from)
         {
-            return g_window.inbox[static_cast<unsigned>(cls)][to][from];
+            uint32_t sender = from;
+            if (from > to)
+            {
+                sender = from - 1u;
+            }
+            return g_window.inbox[static_cast<unsigned>(cls)][to][sender];
         }
 
         void port_bind(uint32_t port, uint16_t endpoint)
@@ -521,8 +526,6 @@ namespace kickos
 
         namespace
         {
-            // The ring is a parameter so the selftest forge can run this arithmetic over a ring
-            // no node produces into and no service drains, rather than over a live peer's.
             Sent send_on(Ring& r, uint32_t me, uint32_t to, uint32_t port, ReplyTag const& tag,
                          uint32_t badge, void const* payload, uint32_t len)
             {
@@ -1147,7 +1150,7 @@ namespace kickos
         uint32_t inbound_seat(uint32_t from, uint32_t slot, ReplyTag const& tag, uint32_t badge)
         {
             uint32_t const me = self();
-            if (from >= NODE_MAX)
+            if (not is_peer(from))
             {
                 return FAR_RECORD_NONE;
             }
@@ -1348,6 +1351,10 @@ namespace kickos
             }
             uint32_t const me = index / (NODE_MAX * RING_SLOTS);
             uint32_t const from = (index / RING_SLOTS) % NODE_MAX;
+            if (from == me)
+            {
+                return nullptr;
+            }
             return ring_for(cls, me, from).slot[index % RING_SLOTS].payload;
         }
 
@@ -1391,7 +1398,7 @@ namespace kickos
             uint32_t const me = at / (NODE_MAX * RING_SLOTS);
             uint32_t const from = (at / RING_SLOTS) % NODE_MAX;
             // A hold the ring's generation has moved past names a later wrap's reply.
-            if (token_gen(hold) != g_reply_gen[me][from])
+            if (from == me or token_gen(hold) != g_reply_gen[me][from])
             {
                 return;
             }
@@ -1414,10 +1421,15 @@ namespace kickos
             {
                 for (uint32_t from = 0; from < NODE_MAX; from++)
                 {
+                    if (from == me)
+                    {
+                        continue;
+                    }
+                    Ring const& r = ring_for(static_cast<Class>(cls), me, from);
                     for (uint32_t lane = 0; lane < LANE_MAX; lane++)
                     {
                         Inbox& ib = inbox_of(static_cast<Class>(cls), me, from, lane);
-                        ib.taken = g_window.inbox[cls][me][from].tail.v[lane].load();
+                        ib.taken = r.tail.v[lane].load();
                         ib.released = 0u;
                     }
                 }

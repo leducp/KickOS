@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The doorbell's rendezvous cells: what a backend takes from here rather than deciding for
-// itself, which is how wide they are, which row this image writes, and where they are placed.
+// The doorbell's rendezvous cells, and which core of the machine this image raises from.
 //
 // The acknowledgement travels in MEMORY: no interrupt controller here reports to a sender that
 // a target has serviced a raise, so the protocol over these owns one set of them and spins on
@@ -23,15 +22,16 @@
 
 #include <stdint.h>
 
-// Which row this image writes, and it is NOT arch_cpu_id(): an own-image node drives one core,
-// so that call folds to a constant zero and both nodes would write row zero.
+// The calling core's machine index, and it is NOT arch_cpu_id(): an own-image node drives one
+// core, so that call folds to a constant zero on every node.
 #if KICKOS_AMP_OWN_IMAGE
 #define arch_doorbell_core() ((uint32_t)KICKOS_AMP_SELF_CORE)
 #else
 #define arch_doorbell_core() arch_cpu_id()
 #endif
 
-#if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
+// Only cores of one image rendezvous: an own-image AMP node holds no cell.
+#if KICKOS_NUM_CORES > 1
 
 namespace kickos::doorbell
 {

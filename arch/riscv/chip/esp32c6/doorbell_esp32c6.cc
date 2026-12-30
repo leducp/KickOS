@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The PMU carries only a wake; the request and answer travel in shared HP-SRAM cells, since
-// LP SRAM cannot hold their atomics.
+// The PMU carries only a wake: what a node sends is in the window, in HP SRAM.
 
 #include <kickos/arch/arch.h>
 #include <kickos/chip_limits.h>
@@ -25,45 +24,23 @@ namespace
     constexpr uint32_t LP_TO_HP = 1u << 30;
     constexpr uint32_t HP_TO_LP = 1u << 31;
 
-    struct Part
+    // Device I/O: the clear must land before the window is read, or a raise between the two is
+    // lost.
+    void doorbell_clear(void)
     {
-        // Device I/O: the clear must land before the cells are read, or a raise between the two
-        // is lost.
-        static void clear(void)
-        {
 #if KICKOS_AMP_NODE_ID == 0
-            r32(pmu::HP_INT_CLR) = 1u << 29;
+        r32(pmu::HP_INT_CLR) = 1u << 29;
 #else
-            r32(pmu::LP_INT_CLR) = 1u << 31;
+        r32(pmu::LP_INT_CLR) = 1u << 31;
 #endif
-            __asm volatile("fence iorw, iorw" ::: "memory");
-        }
-        static void raise_self(void)
-        {
-            kickos_doorbell_raise(1u << arch_doorbell_core());
-        }
-        static bool inject_owed(void)
-        {
-            return false;
-        }
-    };
-}
-
-// No barrier: no translation to invalidate.
-kickos::doorbell::Fenced kickos::doorbell::service_fence(Observed)
-{
-    return Fenced();
+        __asm volatile("fence iorw, iorw" ::: "memory");
+    }
 }
 
 extern "C"
 {
 // Set by HP before wake, then read by LP. Both images give it the same address.
 KICKOS_AMP_SHARED("chip") kickos::Atomic<uint32_t, kickos::Order::RELAXED> kickos_c6_amp_rtc_hz = 0u;
-
-void kickos_doorbell_poll(void)
-{
-    kickos::doorbell::poll<Part>();
-}
 
 void kickos_doorbell_raise(uint32_t cores)
 {
@@ -91,7 +68,7 @@ void kickos_c6_amp_doorbell_service(void)
 #if KICKOS_RV32_LP
     if ((r32(pmu::LP_INT_ST) & (1u << 31)) != 0u)
     {
-        Part::clear();
+        doorbell_clear();
         kickos_doorbell_service();
     }
     if ((r32(0x600B0C3Cu) & (1u << 31)) != 0u)
@@ -100,7 +77,7 @@ void kickos_c6_amp_doorbell_service(void)
         kickos_isr_timer();
     }
 #else
-    Part::clear();
+    doorbell_clear();
     kickos_doorbell_service();
 #endif
 }

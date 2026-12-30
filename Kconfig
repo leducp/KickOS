@@ -226,13 +226,13 @@ config KICKOS_AMP_CLOCK_SHARED
 config KICKOS_AMP_NODES
 	int "Nodes the AMP partition holds"
 	depends on !KICKOS_AMP_POSTURE_NONE
-	range 1 32
+	range 2 32
 	default KICKOS_NUM_CORES
 	help
 	  How many nodes the WHOLE PARTITION holds, which is a property of the part and
 	  not of how many cores this image drives: an own-image node drives one core and
-	  still names every peer it can reach. The window is this many inboxes squared,
-	  and the doorbell's core mask is 32 bits, which is the range's ceiling.
+	  still names every peer it can reach. The window grows as this count times its
+	  peers, and the doorbell's core mask is 32 bits, which is the range's ceiling.
 
 config KICKOS_AMP_NODE_ID
 	int "This image's own node index"
@@ -289,8 +289,8 @@ config KICKOS_AMP_SHARED_SIZE
 	depends on KICKOS_AMP_POSTURE_OWN_IMAGE
 	default 0x0
 	help
-	  Sits above every node's slice and holds the window, the doorbell's rendezvous
-	  cells and the per-node counts. Sized so a part whose protection unit can
+	  Sits above every node's slice and holds the window and the per-node counts.
+	  Sized so a part whose protection unit can
 	  describe the partition has one region to name.
 
 config KICKOS_AMP_USER_SHARE_SIZE
@@ -342,8 +342,8 @@ config KICKOS_AMP_PARTITION_CORES
 	range 1 32
 	default KICKOS_AMP_NODES
 	help
-	  Not KICKOS_NUM_CORES, which is one for every own-image node: this is how many
-	  cores the doorbell's cells are indexed by, and the machine's own core count.
+	  Not KICKOS_NUM_CORES, which is one for every own-image node: this is the
+	  machine's own core count, which a node's core index must stay below.
 
 config KICKOS_AMP_NODE_CORES
 	string "Machine core carrying each node, comma-separated, one per node"
@@ -389,7 +389,7 @@ config KICKOS_DOORBELL_CORES
 	default KICKOS_AMP_PARTITION_CORES if KICKOS_AMP_POSTURE_OWN_IMAGE
 	default KICKOS_NUM_CORES
 	help
-	  The width of the doorbell's rendezvous matrix. It is the MACHINE's core count,
+	  How many cores a doorbell can name. It is the MACHINE's core count,
 	  which is what one image drives everywhere except under the own-image posture,
 	  where the image drives one core and the doorbell still reaches the others.
 

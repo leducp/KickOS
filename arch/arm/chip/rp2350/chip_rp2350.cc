@@ -186,7 +186,7 @@ void arch_init(void)
     kickos_arm_pmsav8_init();
 #endif
     kickos_armv7m_init();
-#if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
+#if KICKOS_AMP_NODE
     // SIO_IRQ_BELL is CORE-LOCAL (3.1.6), so every node opens its own. Through arch_irq_unmask
     // for the priority: the NVIC IPR resets to 0, and a doorbell above the BASEPRI band would run
     // its service inside a section holding IrqLock.

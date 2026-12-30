@@ -18,7 +18,7 @@ set(KICKOS_ARCH_SOURCES
   arm/armv7m/arch_trace_now_default.cc
   arm/armv7m/switch.S)
 
-if(KICKOS_NUM_CORES GREATER 1 OR KICKOS_AMP_NODE)
+if(KICKOS_AMP_NODE)
   list(APPEND KICKOS_ARCH_SOURCES common/doorbell_protocol.cc)
 endif()
 

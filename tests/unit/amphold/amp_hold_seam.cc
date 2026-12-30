@@ -41,10 +41,6 @@ extern "C"
         kickos::amphold::g_raise_mask |= cores;
     }
 
-    void arch_ipi_wait(uint32_t)
-    {
-    }
-
     // One thread of execution: the pairing this orders has no second side here.
     void arch_ipi_fence(void)
     {

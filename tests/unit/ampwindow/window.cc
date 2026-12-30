@@ -16,6 +16,8 @@
 
 #include <gtest/gtest.h>
 
+#include <set>
+
 namespace
 {
     namespace amp = kickos::amp;
@@ -319,6 +321,29 @@ namespace
     {
         EXPECT_EQ(fix::g_init_unmasked, 0u);
         EXPECT_EQ(fix::g_mask_depth, 0u) << "a bracket left open";
+    }
+
+    TEST_F(AmpWindow, the_window_holds_one_ring_per_pair_of_peers_and_none_to_oneself)
+    {
+        std::set<amp::Ring const*> rings;
+        for (unsigned cls = 0; cls < static_cast<unsigned>(amp::Class::CLASS_MAX); cls++)
+        {
+            for (uint32_t to = 0; to < amp::NODE_MAX; to++)
+            {
+                for (uint32_t from = 0; from < amp::NODE_MAX; from++)
+                {
+                    if (from != to)
+                    {
+                        rings.insert(&amp::ring_for(static_cast<amp::Class>(cls), to, from));
+                    }
+                }
+            }
+        }
+        // Every pair has a ring of its own, and those rings are the whole window.
+        EXPECT_EQ(2u * amp::NODE_MAX * (amp::NODE_MAX - 1u), rings.size());
+        EXPECT_EQ(sizeof(amp::Window), rings.size() * sizeof(amp::Ring));
+        EXPECT_EQ(sizeof(amp::Window),
+                  static_cast<size_t>(*rings.rbegin() + 1 - *rings.begin()) * sizeof(amp::Ring));
     }
 
     TEST_F(AmpWindow, a_call_crosses_and_leaves_the_ring_empty)
@@ -701,11 +726,20 @@ namespace
         uint8_t const payload[2] = {0x41u, 0x42u};
         EXPECT_EQ(amp::Sent::NODE, send_as(NODE_A, NODE_A, PORT_A, payload, 2u));
         EXPECT_EQ(was_refused + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_SEND_REFUSED]);
-        // NOTHING PUBLISHED AND NO DOORBELL. node_service skips its own self-ring, so four
-        // accepted self-sends would fill it and no verdict would ever say so.
-        EXPECT_EQ(0u, amp::ring_for(amp::Class::CALL, NODE_A, NODE_A).head.v[0].load());
+        // NOTHING PUBLISHED AND NO DOORBELL: a node has no ring to itself, so a self-send let
+        // through would land in the ring of another pair.
+        for (uint32_t to = 0; to < amp::NODE_MAX; to++)
+        {
+            for (uint32_t from = 0; from < amp::NODE_MAX; from++)
+            {
+                if (from != to)
+                {
+                    EXPECT_EQ(0u, amp::ring_for(amp::Class::CALL, to, from).head.v[0].load());
+                }
+            }
+        }
         EXPECT_EQ(0u, fix::g_sends);
-        // The take side answers for the same ring: EMPTY, not a read of a ring nothing drains.
+        // The take side answers EMPTY for the same reason.
         Taken t;
         EXPECT_EQ(amp::Verdict::EMPTY, take_as(NODE_A, NODE_A, t.buf, &t.len, &t.port));
         EXPECT_TRUE(t.untouched());

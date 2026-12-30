@@ -22,8 +22,8 @@ function(kickos_amp_share_check)
     message(FATAL_ERROR
       "KICKOS_AMP_USER_SHARE_SIZE is ${_share} bytes and the region every node writes, "
       "KICKOS_AMP_SHARED_SIZE, is ${_window}. The tasks' share is carved from that region's "
-      "top, above the window, the doorbell's cells and the per-node counts the kernel places "
-      "at its base, so a share as wide as the region, or past it, leaves the kernel nothing. "
+      "top, above the window and the per-node counts the kernel places at its base, "
+      "so a share as wide as the region, or past it, leaves the kernel nothing. "
       "Lower it, or raise KICKOS_AMP_SHARED_SIZE, in ${AS_ORIGIN}, and in every node's.")
   endif()
   if(AS_UNCACHED AND NOT AS_TRANSLATES)

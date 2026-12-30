@@ -137,8 +137,8 @@ namespace
     uintptr_t g_rd_base[KICKOS_NUM_CORES] = {};
 
     // Each core's affinity, packed Aff3:Aff2:Aff1:Aff0 one byte per level (GICR_TYPER's
-    // Affinity_Value form), published by the core it names. Placed with the doorbell's cells:
-    // a copy per image would leave every peer's row unseated.
+    // Affinity_Value form), published by the core it names. In the shared
+    // region: a copy per image would leave every peer's row unseated.
     KICKOS_AMP_SHARED("affinity")
     kickos::Atomic<uint32_t, kickos::Order::ACQUIRE | kickos::Order::RELEASE>
         g_affinity[KICKOS_DOORBELL_CORES] = {};

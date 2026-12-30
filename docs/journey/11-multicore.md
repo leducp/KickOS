@@ -993,7 +993,8 @@ carries on with its own boot (here creating its first threads).
 ### Stop 16: the shared window and its rings
 **Where:** `kernel/include/kickos/ampwindow.h`, `Window`, `Ring`, `Slot`, `Class`, `Lane`, `lane_of`; `kernel/amp/ampwindow.cc`, `g_window`, `send`, `send_on`, `ring_peer`, `take_call`, `take_reply`; `kernel/amp/ampmap.cc`, `ring`
 
-The window is one array of rings: `inbox[class][to][from]`. For every ordered pair of nodes there
+The window is one array of rings: `inbox[class][to][peer]`. A node has no ring to itself, so `peer` counts
+the other nodes only: of three nodes, node 0 finds node 1 at `peer` 0 and node 2 at `peer` 1. For every ordered pair of nodes there
 are two rings, one for **calls** and one for **replies**, because their slots are freed at
 different times (a call slot is held until the reply is sent; a reply slot is freed once the
 caller has copied it out). Each ring has `RING_SLOTS` fixed-size slots of up to `KOS_EP_MSG_MAX`
@@ -1049,9 +1050,8 @@ The receiver checks the head it reads; the sender checks the tail it reads:
 
 The head is published with a release store after the slot is complete, and `ring_peer` raises the
 peer's doorbell, at once or at the end of a batch of publications: `amp::ring` maps the node to
-its core and calls `arch_ipi_send`, the same doorbell as SMP. This validation defends a node against a *malformed* peer. It is not a security
-boundary: every node maps the same writable kernel RAM, so a hostile peer kernel could rewrite
-anything.
+its core and calls `arch_ipi_send`, which here is the raise alone. This validation defends a node against a *malformed* peer. It is not a security
+boundary: every node can write the whole window, so a hostile peer kernel could rewrite any ring.
 
 **Try it:** with both images loaded as in Stop 14, `break kickos::amp::send`, `continue`. Node 0's
 `ampping` makes its first call:
@@ -1140,8 +1140,8 @@ wakes the highest waiter, which publishes again. A `KOS_POLL` call that finds th
 `-KOS_EAGAIN`, and a deadline that has already passed answers `-KOS_ETIMEDOUT`. A plain far send
 takes the same path, with no reply tag.
 
-On node 1 the doorbell enters `kickos_doorbell_service` (inlined into the GIC dispatch on this
-build), which, after any rendezvous answers, calls `kickos_amp_node_service` -> `node_service`. That body drains the **reply rings first**
+On node 1 the doorbell enters `kickos_doorbell_service`, which on a node with its own image only
+calls `kickos_amp_node_service` -> `node_service`. That body drains the **reply rings first**
 (a reply wakes a parked caller and must not wait behind a burst of calls), then the call rings,
 each bounded per sender so a peer cannot keep the core in the masked handler. A call is handed to
 `endpoint_far_call_deliver`, which wakes a receiver parked in `kos_reply_recv` on the bound

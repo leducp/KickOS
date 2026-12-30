@@ -225,12 +225,11 @@ def amp_cores(kconf, nodes):
             return None, what + ": entry '" + core + "' is not a core index."
         if int(core) >= span:
             return None, (what + ": node " + str(node) + " is on core " + core + " and the "
-                          "partition spans " + str(span) + " core(s). The doorbell's cells "
-                          "are indexed by core, so this node would answer out of the matrix.")
+                          "partition spans " + str(span) + " core(s). Raise "
+                          "KICKOS_AMP_PARTITION_CORES, or give this node a core below it.")
         if int(core) in seen:
             return None, (what + ": two nodes are on core " + str(int(core)) + ". Each node's "
-                          "image drives its own core, and the doorbell's rendezvous row is "
-                          "written by that core alone.")
+                          "image drives its own core, and one doorbell wakes one core.")
         seen.append(int(core))
     if seen[0] != 0:
         return None, (what + ": node 0 is on core " + cores[0] + ". Node 0 is the partition "

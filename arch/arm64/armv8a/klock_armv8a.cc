@@ -6,7 +6,8 @@
 // secondary park. The protocol over them is in arch/common/doorbell_protocol.cc.
 //
 // Neither GIC version reports that a target has serviced a software-generated interrupt, so
-// the controller carries the wake and the answer travels in the shared cells.
+// the controller carries the wake and the answer travels in the shared cells. An own-image AMP
+// node raises and waits for no answer.
 //
 // The lock is a ticket pair: a draw takes g_next_ticket with LDXR/STXR, and the holder alone
 // advances g_now_serving with a plain load and an STLR.
@@ -24,8 +25,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The doorbell half is built whenever something rings it: peers above one core, or an AMP
-// node's peer nodes. The lock and the park are for the cores of one kernel.
+// The raise is built whenever something rings: peers above one core, or an AMP node's peer
+// nodes. The rendezvous and the park are for several cores of one image, the lock for the cores
+// of one kernel.
 #if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
 
 extern "C"
@@ -72,6 +74,7 @@ namespace
     }
 #endif
 
+#if KICKOS_NUM_CORES > 1
     struct Part
     {
         static void clear(void)
@@ -102,8 +105,10 @@ namespace
             kickos_armv8a_gic_percore_init();
         }
     };
+#endif
 }
 
+#if KICKOS_NUM_CORES > 1
 // A context synchronization event on this PE: until a PE takes one, instructions it already
 // fetched may be re-executed with no bound (DDI 0487 M.b B2.7.4.2), and no operation makes one
 // PE synchronize another. Spelled explicitly because the poll runs the service from inside a
@@ -113,14 +118,17 @@ kickos::doorbell::Fenced kickos::doorbell::service_fence(Observed)
     __asm volatile("isb" ::: "memory");
     return Fenced();
 }
+#endif
 
 extern "C"
 {
 
+#if KICKOS_NUM_CORES > 1
 void kickos_doorbell_poll(void)
 {
     kickos::doorbell::poll<Part>();
 }
+#endif
 
 void kickos_doorbell_raise(uint32_t cores)
 {
