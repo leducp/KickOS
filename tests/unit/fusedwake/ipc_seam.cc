@@ -71,6 +71,10 @@ namespace kickos
 
     bool ep_copy(UserOwner, uintptr_t dst, UserOwner, uintptr_t src, size_t n)
     {
+        if (testfix::g_ipc_seam_refuse_write != 0 and dst == testfix::g_ipc_seam_refuse_write)
+        {
+            return false;
+        }
         if (testfix::g_ipc_seam_refuse_write_from_copy != 0)
         {
             testfix::g_ipc_seam_refuse_write = testfix::g_ipc_seam_refuse_write_from_copy;

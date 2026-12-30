@@ -19,7 +19,7 @@ shared:
 tasks:
   - name: echo
     program: main
-    budgets: { threads: 1 }
+    budgets: { threads: 2 }
     authority: [system]
     priority: 5
     ceiling: 5

@@ -35,6 +35,9 @@
 #define AMP_BUSY_MARK 0xD2u
 // Never answered: the peer ends its node by an ordered shutdown.
 #define AMP_STOP_MARK 0xD3u
+// Received by the peer's main and answered by a second thread of its task, which writes this mark
+// in the third byte too. The first byte is 0 where that thread did not start or was refused.
+#define AMP_POOL_MARK 0xD5u
 #define AMP_HOLD_NS (2000ull * 1000ull * 1000ull)
 
 // The mortal peer: it echoes calls with their third byte replaced by its instance's life, the

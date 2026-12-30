@@ -371,8 +371,8 @@ namespace kickos
         // block/unblock sites.
         WordRecord* held_list = nullptr;
 
-        // Callers parked in CALL_REPLY_WAIT for a reply from THIS thread, linked through the caller's
-        // own `link`: as many as the server keeps unanswered. The donor enumeration for
+        // Callers parked in CALL_REPLY_WAIT whose call THIS thread received, linked through the caller's
+        // own `link`: as many as its task keeps unanswered. The donor enumeration for
         // thread_effective_prio, and what cap_teardown answers -KOS_EPIPE.
         HeadList reply_waiters;
 

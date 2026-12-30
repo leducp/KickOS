@@ -161,7 +161,6 @@ another test red, or the entry says what is lost.
 What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 
 - [ ] **M11.9.1:**
-      - Only the thread that received a call may answer it. A reply by another thread of its task is this step's.
       - The death of one thread still answers its open call and leaves the endpoints it serves.
       - The invariants on device windows change, with the pages that explain them.
       - A switch inside one task could load the stack region alone. It needs a change in each MPU backend.

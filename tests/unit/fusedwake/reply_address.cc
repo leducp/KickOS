@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A reply address reaches the caller that waits in the very call it names, for the thread that
-// answers, and no one else, over the real IPC code.
+// A reply address reaches the caller that waits in the very call it names, for a thread of the task
+// that answers, and no one else, over the real IPC code.
 
 #include <string.h>
 
@@ -18,6 +18,7 @@
 #include <kickos/sys/abi.h>
 #include <kickos/sys/errno.h>
 
+#include "ipc_seam.h"
 #include "kseam_test.h"
 #include "syscall_internal.h"
 
@@ -30,6 +31,9 @@ namespace
     constexpr uint32_t ON_PEER = 2u; // an answered caller never takes the server's core
     constexpr uint8_t PRIO_SERVER = 5;
     constexpr int CALLERS = 4;
+
+    constexpr uint8_t PRIO_WORKER = 6;
+    constexpr int WORKER_SLOT = 1 + CALLERS;
 
     uint8_t g_buf[CALLERS][4];
 
@@ -82,6 +86,22 @@ namespace
             EXPECT_EQ(t->wait_server(), server_) << "fixture: the call was not taken";
             t->wait_result = WAIT_RESULT_POISON;
             return opts.info.reply_to;
+        }
+
+        // A second thread of the server's task.
+        Thread* seat_worker()
+        {
+            Thread* const t = seat_pool(WORKER_SLOT, PRIO_WORKER);
+            t->affinity = ON_ME;
+            join_task(t, server_->task);
+            return t;
+        }
+
+        // `t` runs on this core from here, and the thread it displaces is left ready.
+        void run(Thread* t)
+        {
+            seat_running_on(t, 0);
+            ASSERT_EQ(sched::current(), t);
         }
 
         int answer(kos_reply_t reply_to, uint8_t with)
@@ -192,4 +212,172 @@ TEST_F(ReplyAddress, a_made_up_number_names_no_caller)
     EXPECT_EQ(answer(server_->call_id, 0xBAu), -KOS_ESRCH) << "the server's own";
     expect_waiting(caller, server_);
     EXPECT_EQ(answer(live, 0x60u), 0);
+}
+
+// Each answer of a sibling ends one caller's loan to the thread that received the call, and the
+// sibling's own priority never moves.
+TEST_F(ReplyAddress, a_sibling_answers_and_the_receiver_gives_the_loan_back)
+{
+    Thread* const low = seat_caller(0, 9);
+    Thread* const high = seat_caller(1, 12);
+    kos_reply_t const from_low = take_call(low, 0);
+    kos_reply_t const from_high = take_call(high, 1);
+    Thread* const worker = seat_worker();
+    ASSERT_EQ(server_->prio, 12);
+    run(worker);
+
+    EXPECT_EQ(answer(from_high, 0xB1u), 0);
+    EXPECT_EQ(g_buf[1][0], 0xB1u);
+    EXPECT_EQ(high->wait_result, 1);
+    EXPECT_NE(high->state, ThreadState::BLOCKED);
+    EXPECT_EQ(server_->prio, 9) << "the other caller still lends";
+    EXPECT_TRUE(linked_on(server_, 0)) << "the receiver is not queued at its new priority";
+    EXPECT_EQ(worker->prio, PRIO_WORKER);
+    EXPECT_EQ(answer(from_high, 0xBAu), -KOS_ESRCH) << "one call was answered twice";
+
+    EXPECT_EQ(answer(from_low, 0xB0u), 0);
+    EXPECT_EQ(server_->prio, PRIO_SERVER);
+    EXPECT_EQ(worker->prio, PRIO_WORKER);
+    run(server_);
+    EXPECT_EQ(answer(from_low, 0xBAu), -KOS_ESRCH) << "the receiver answers after its sibling";
+    EXPECT_EQ(g_buf[0][0], 0xB0u);
+}
+
+// The receiver runs on the other core at its caller's priority, above a thread ready there: the
+// answer makes that core take the ready one.
+TEST_F(ReplyAddress, a_sibling_s_answer_reaches_a_receiver_running_on_another_core)
+{
+    constexpr uint8_t PRIO_READY = 8;
+    seat_idle_on(1, 1);
+    Thread* const caller = seat_caller(0, 12);
+    kos_reply_t const address = take_call(caller, 0);
+    caller->affinity = ON_ME;
+    Thread* const worker = seat_worker();
+    run(worker);
+    server_->affinity = ON_PEER;
+    seat_running_on(server_, 1);
+    Thread* const ready = seat_caller(1, PRIO_READY);
+    pass_as(1);
+    drain(1);
+    ASSERT_EQ(kernel().current(core_at(1)), server_) << "fixture: the loan holds the thread off";
+
+    EXPECT_EQ(answer(address, 0x60u), 0);
+    EXPECT_EQ(server_->prio, PRIO_SERVER);
+    EXPECT_NE(owed_at(1), 0) << "the receiver's core is not told";
+    dispatch_as(1);
+    EXPECT_EQ(kernel().current(core_at(1)), ready);
+    EXPECT_TRUE(linked_on(server_, 1));
+}
+
+// The receiver waits for a mutex its sibling holds, so the caller's loan reached the sibling too.
+TEST_F(ReplyAddress, a_sibling_s_answer_ends_the_loan_along_a_mutex_chain)
+{
+    Thread* const caller = seat_caller(0, 12);
+    kos_reply_t const address = take_call(caller, 0);
+    Thread* const worker = seat_worker();
+    run(worker);
+    uint32_t word = 0;
+    {
+        IrqLock lock;
+        WordRecord* const held = own_mutex(worker, &word);
+        park_mutex_waiter(server_, held);
+        pi_raise(worker, server_->prio, lock);
+    }
+    ASSERT_EQ(worker->prio, 12);
+
+    EXPECT_EQ(answer(address, 0x60u), 0);
+    EXPECT_EQ(server_->prio, PRIO_SERVER);
+    EXPECT_EQ(worker->prio, PRIO_WORKER) << "the holder keeps a loan whose call is answered";
+}
+
+// A thread that answers a sibling's call and then receives becomes the endpoint's server, and is
+// lent by the call it takes there alone.
+TEST_F(ReplyAddress, a_sibling_answers_then_receives_the_next_call)
+{
+    Thread* const first = seat_caller(0, 12);
+    Thread* const next = seat_caller(1, 9);
+    kos_reply_t const address = take_call(first, 0);
+    Thread* const worker = seat_worker();
+    run(worker);
+    {
+        IrqLock lock;
+        memset(g_buf[1], 0x11, sizeof(g_buf[1]));
+        park_plain_sender(next, ep_);
+        next->call_id += REPLY_CALL_STEP;
+        next->ipc.buf = reinterpret_cast<uintptr_t>(g_buf[1]);
+        next->ipc.len = sizeof(g_buf[1]);
+        next->call_rx_cap = sizeof(g_buf[1]);
+        next->call_state = CALL_SEND_WAIT;
+    }
+    uint8_t msg[4] = {0x60u};
+    kos_reply_recv_opts opts{};
+    kos_reply_recv_opts_init(&opts, cap_, 0u, KOS_NEVER);
+    EXPECT_EQ(endpoint_reply_recv(address, reinterpret_cast<uintptr_t>(msg),
+                                  kos_call_lens_pack(1u, sizeof(msg)),
+                                  reinterpret_cast<uintptr_t>(&opts)),
+              static_cast<int32_t>(sizeof(msg)));
+    EXPECT_EQ(first->wait_result, 1);
+    EXPECT_EQ(g_buf[0][0], 0x60u);
+    EXPECT_EQ(msg[0], 0x11u);
+    EXPECT_EQ(next->wait_server(), worker);
+    EXPECT_EQ(ep_->server, worker);
+    EXPECT_EQ(worker->prio, 9);
+    EXPECT_EQ(server_->prio, PRIO_SERVER);
+    run(server_);
+    EXPECT_EQ(answer(opts.info.reply_to, 0x61u), 0) << "the first receiver answers the worker's";
+    EXPECT_EQ(worker->prio, PRIO_WORKER);
+}
+
+TEST_F(ReplyAddress, a_thread_of_another_task_answers_nobody)
+{
+    Thread* const caller = seat_caller(0, 9);
+    kos_reply_t const address = take_call(caller, 0);
+    Thread* const stranger = seat_pool(WORKER_SLOT, PRIO_WORKER);
+    stranger->affinity = ON_ME;
+    ASSERT_NE(stranger->task, server_->task);
+    run(stranger);
+    EXPECT_EQ(answer(address, 0xBAu), -KOS_ESRCH);
+    expect_waiting(caller, server_);
+    EXPECT_EQ(server_->prio, 9);
+    EXPECT_EQ(g_buf[0][0], 0u);
+    run(server_);
+    EXPECT_EQ(answer(address, 0x60u), 0);
+}
+
+// A caller that gave up, and one whose buffer cannot be written, answered by a sibling.
+TEST_F(ReplyAddress, a_sibling_reaches_no_caller_that_left_and_tells_one_of_a_fault)
+{
+    Thread* const gone = seat_caller(0, 12);
+    Thread* const bad = seat_caller(1, 9);
+    kos_reply_t const from_gone = take_call(gone, 0);
+    kos_reply_t const from_bad = take_call(bad, 1);
+    Thread* const worker = seat_worker();
+    run(worker);
+    time_out(gone);
+    EXPECT_EQ(answer(from_gone, 0xBAu), -KOS_ESRCH);
+    EXPECT_EQ(gone->wait_result, -KOS_ETIMEDOUT);
+    EXPECT_EQ(server_->prio, 9);
+
+    g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(g_buf[1]);
+    EXPECT_EQ(answer(from_bad, 0xBAu), -KOS_EFAULT);
+    g_ipc_seam_refuse_write = 0;
+    EXPECT_EQ(bad->wait_result, -KOS_EFAULT);
+    EXPECT_EQ(server_->prio, PRIO_SERVER) << "a faulted answer left the loan";
+    EXPECT_EQ(answer(from_bad, 0xBAu), -KOS_ESRCH);
+}
+
+// The end of the receiver answers its caller, and the address a sibling kept reaches nobody.
+TEST_F(ReplyAddress, the_receiver_s_end_answers_its_caller_whoever_kept_the_address)
+{
+    Thread* const caller = seat_caller(0, 9);
+    kos_reply_t const address = take_call(caller, 0);
+    Thread* const worker = seat_worker();
+    server_->dying = true;
+    cap_teardown(server_, nullptr);
+    EXPECT_EQ(caller->wait_result, -KOS_EPIPE);
+    EXPECT_EQ(caller->call_state, CALL_NONE);
+    run(worker);
+    EXPECT_EQ(answer(address, 0xBAu), -KOS_ESRCH);
+    EXPECT_EQ(caller->wait_result, -KOS_EPIPE);
+    EXPECT_EQ(g_buf[0][0], 0u);
 }

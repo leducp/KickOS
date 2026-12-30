@@ -638,9 +638,9 @@ namespace kickos
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 2u);
         }
 
-        // A far caller waits on the thread that took its call: another one's number, or one that
-        // names no record, reaches it no more than a local caller.
-        TEST_F(AmpHold, a_far_call_is_answered_by_the_thread_that_took_it_alone)
+        // A far caller waits on the task whose thread took its call: a thread of another task, or a
+        // number that names no record, reaches it no more than a local caller.
+        TEST_F(AmpHold, a_far_call_is_answered_by_any_thread_of_the_task_that_took_it)
         {
             uint32_t ep = KCAP_INVALID;
             Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
@@ -654,16 +654,46 @@ namespace kickos
             }
             ASSERT_EQ(sched::current(), other);
             EXPECT_EQ(answer_one(kept), -KOS_ESRCH) << "a stranger answered the call";
+            EXPECT_EQ(answer_ring().head.v[0].load(), answers);
+            join_task(other, r->task);
+            EXPECT_EQ(answer_one(kept | 0xFF00u), -KOS_ESRCH) << "no record has that index";
+            EXPECT_EQ(answer_one(kept + (1ull << 32)), -KOS_ESRCH);
+            EXPECT_EQ(answer_ring().head.v[0].load(), answers);
+            EXPECT_EQ(answer_one(kept), 0) << "a sibling of the receiver is refused";
+            EXPECT_EQ(answer_ring().head.v[0].load(), answers + 1u);
             {
                 IrqLock lock;
                 sched::set_prio(other, PRIO_BELOW, lock);
                 sched::reschedule(nullptr, lock);
             }
             ASSERT_EQ(sched::current(), r);
-            EXPECT_EQ(answer_one(kept | 0xFF00u), -KOS_ESRCH) << "no record has that index";
-            EXPECT_EQ(answer_one(kept + (1ull << 32)), -KOS_ESRCH);
-            EXPECT_EQ(answer_ring().head.v[0].load(), answers);
-            EXPECT_EQ(answer_one(kept), 0);
+            EXPECT_EQ(answer_one(kept), -KOS_ESRCH) << "one call was answered twice";
+            EXPECT_EQ(answer_ring().head.v[0].load(), answers + 1u);
+        }
+
+        // The end of the thread that took a far call answers it, whoever kept its address.
+        TEST_F(AmpHold, a_far_call_s_receiver_ends_and_a_sibling_answers_nobody)
+        {
+            uint32_t ep = KCAP_INVALID;
+            Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
+            uint32_t const answers = answer_ring().head.v[0].load();
+            kos_reply_t kept = KOS_REPLY_NONE;
+            ASSERT_NO_FATAL_FAILURE(take_and_keep(ep, &kept));
+            Thread* const other = seat_pool(2, PRIO_ABOVE);
+            join_task(other, r->task);
+
+            r->dying = true;
+            cap_teardown(r, nullptr);
+
+            ASSERT_EQ(answer_ring().head.v[0].load(), answers + 1u);
+            EXPECT_TRUE(answered_empty_at(answers));
+            {
+                IrqLock lock;
+                sched::reschedule(nullptr, lock);
+            }
+            ASSERT_EQ(sched::current(), other);
+            EXPECT_EQ(answer_one(kept), -KOS_ESRCH);
+            EXPECT_EQ(answer_ring().head.v[0].load(), answers + 1u);
         }
 
         // A server that ends answers every far call it kept, empty, and gives their slots back.

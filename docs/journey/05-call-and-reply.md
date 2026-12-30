@@ -442,6 +442,7 @@ server's buffer is readable, and calls `endpoint_reply_locked` under one `IrqLoc
         {
             return -KOS_ESRCH;
         }
+        Thread* const server = caller->wait_server();
         reply_donor_unpark(caller);
 ```
 
@@ -449,14 +450,20 @@ server's buffer is readable, and calls `endpoint_reply_locked` under one `IrqLoc
 questions decide:
 
 ```cpp
-            if (t->call_id != reply_to or t->wait_server() != c)
+            if (t->call_id != reply_to)
+            {
+                return nullptr;
+            }
+            Thread const* const server = t->wait_server();
+            if (server != c and (server == nullptr or server->task != c->task))
             {
                 return nullptr;
             }
 ```
 
 Is that thread still in this very call? If the client had timed out and made a new call since, its
-number moved on, and the old one names nobody. And does it wait for a reply from *this* server? That
+number moved on, and the old one names nobody. And does it wait for a reply from a thread of *this* task?
+Any thread of the task may answer, not only the one that received. That
 is what makes the number safe to hand to user code: a server that makes one up can only hit a caller
 of its own. A second `kos_reply` to the same address fails the second question, the caller no
 longer waiting.
@@ -470,7 +477,14 @@ The rest copies and wakes:
         // ...
         caller->call_state = CALL_NONE;
         // ...
-        sched::set_prio(c, thread_effective_prio(c), dw->held());
+        if (server == c)
+        {
+            sched::set_prio(c, thread_effective_prio(c), dw->held());
+        }
+        else
+        {
+            pi_settle(server, dw->held());
+        }
         // ...
         dw->wake(caller);
 ```
@@ -479,7 +493,8 @@ The reply lands in the client's `ipc.buf`, which Stop 6 pointed at the client's 
 The server's priority is not "restored to base". It is **recomputed** by
 `thread_effective_prio` from every live reason to be boosted: its base priority, the mutexes
 it holds, the callers it has not answered yet, and the callers queued on
-endpoints it serves. Here none is left, so the answer is 1. `DeferredWake::wake` readies the
+endpoints it serves. Here none is left, so the answer is 1. The caller lends to the thread that received
+its call, so where another thread answers, `pi_settle` recomputes the receiver instead. `DeferredWake::wake` readies the
 client with `sched::wake_no_resched` and keeps it for later (`offer`), so the reschedule
 runs once, from that object's destructor in `reply_alone`, the body of `endpoint_reply`, and
 the client (priority 2) takes the CPU back at once. That deferral is what lets

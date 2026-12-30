@@ -51,7 +51,7 @@ here="$(dirname "$0")"
 . "$here/../lib/gate.sh"
 : "${QEMU_TIMEOUT:=120}"
 
-ARMS="amp_far_call amp_far_call_held amp_far_send_held amp_share_crossing amp_far_reply_unmapped amp_far_wall amp_far_share amp_far_server_gone amp_node_gone"
+ARMS="amp_far_call amp_far_call_held amp_far_call_pool amp_far_send_held amp_share_crossing amp_far_reply_unmapped amp_far_wall amp_far_share amp_far_server_gone amp_node_gone"
 
 # `ok N - <arm>` with no SKIP directive: a skipped arm reports `ok` too, so the directive is
 # what has to be excluded.

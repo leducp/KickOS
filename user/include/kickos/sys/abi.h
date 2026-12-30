@@ -475,7 +475,8 @@ enum kos_mem_flags
 #define KOS_BADGE_NONE 0u
 
 // A reply address: which call kos_reply answers. An opaque number, no capability: nothing holds a
-// place for it and nothing is to be closed. No two calls ever have the same one.
+// place for it and nothing is to be closed. No two calls ever have the same one. It is good in any
+// thread of the task that received the call, and in no other task.
 typedef uint64_t kos_reply_t;
 
 // "No call". A zeroed kos_recv_info names none.
