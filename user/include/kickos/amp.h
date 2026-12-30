@@ -49,9 +49,13 @@
 #define KOS_AMP_SHARE_SIZE ((size_t)KICKOS_AMP_USER_SHARE_SIZE)
 
 // The share's one memory type, which every mapping of it carries: a window or a self-grant
-// asking the other is refused with -KOS_EBUSY. The flags below are what each must pass.
-#define KOS_AMP_SHARE_UNCACHED KICKOS_AMP_USER_SHARE_UNCACHED
-#if KICKOS_AMP_USER_SHARE_UNCACHED
+// asking the other is refused with -KOS_EBUSY. The flags below are what each must pass. The build
+// derives it from the chip file: uncached where the nodes' cores are not coherent.
+//
+// Between nodes, use loads, stores and fences alone. A read-modify-write on the share, a C11
+// atomic_fetch_add or a compare and exchange, is not atomic against another node.
+#define KOS_AMP_SHARE_UNCACHED KICKOS_AMP_WINDOW_UNCACHED
+#if KICKOS_AMP_WINDOW_UNCACHED
 #define KOS_AMP_SHARE_MEM_FLAGS KOS_MEM_NOCACHE
 #define KOS_AMP_SHARE_WINDOW_FLAGS KOS_WINDOW_UNCACHED
 #else

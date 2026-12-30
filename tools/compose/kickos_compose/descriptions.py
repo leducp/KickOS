@@ -466,6 +466,8 @@ class Chip:
         self.links = {}
         # {cluster or PART: whether its cores share one kernel's memory coherently}
         self.smp = {}
+        # {cluster or PART: the most cores its `count` gives}
+        self.core_max = {}
         # {cluster or PART: its `release`}, for each armv8a view of several cores.
         self.release = {}
         # The PartitionGate, or None.
@@ -1124,6 +1126,7 @@ def check_cores(f, top, root, chip):
         most = None
         if "count" in values:
             most = check_count_range(f, values["count"], "`cores` count")
+            chip.core_max[PART] = most
         if "smp" in values:
             chip.smp[PART] = f.boolean(values["smp"], "`cores` smp") is True
         release = check_release(f, values, "`cores`", chip.arch, most)
@@ -1174,6 +1177,7 @@ def check_cores(f, top, root, chip):
         most = None
         if "count" in values:
             most = check_count_range(f, values["count"], "%s count" % what)
+            chip.core_max[cluster] = most
         if "smp" in values:
             smp = f.boolean(values["smp"], "%s smp" % what)
             if cluster is not None:
@@ -1236,6 +1240,17 @@ def cluster_views(chip, cluster):
     if chip.clusters:
         return tuple(chip.clusters)
     return (PART,)
+
+
+def coherent(chip, views):
+    """Whether cores of `views` see one memory coherently: no data cache over it, or one cluster the chip
+    states `smp`."""
+    if not chip.data_cache:
+        return True
+    seen = set(views)
+    if len(seen) != 1:
+        return False
+    return chip.smp.get(seen.pop(), False)
 
 
 def unit_views(chip, cluster):

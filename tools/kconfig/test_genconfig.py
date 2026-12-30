@@ -474,7 +474,6 @@ class Genconfig(unittest.TestCase):
         for line in ('set(KICKOS_AMP_PORTS "0:2,1:3,1:4,1:7" CACHE STRING "" FORCE)',
                      'set(KICKOS_CONSOLE "chip" CACHE STRING "" FORCE)',
                      'set(KICKOS_TELEMETRY "off" CACHE STRING "" FORCE)',
-                     'set(KICKOS_AMP_USER_SHARE_UNCACHED ON CACHE BOOL "" FORCE)',
                      'set(KICKOS_MULTI_INSTANCE OFF CACHE BOOL "" FORCE)'):
             self.assertIn(line, seed)
         # Each node names these itself, as build-partition.sh does.

@@ -17,13 +17,16 @@
 #define KICKOS_ARCH_ARM64_COMMON_BOOT_TABLES_INC
 
 #ifndef MAP_BASE
+#if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_WINDOW_UNCACHED
+#error "the AMP window must be uncached and this chip's startup.S maps all of its DRAM cached: give it the MAP_*, OWN_L2_* and SHARED_L2_* bounds of the partition"
+#endif
 #define MAP_BASE        __kickos_dram_base
 #define MAP_L2_BLOCKS   RAM_L2_BLOCKS
 #define OWN_L2_LO       0
 #define OWN_L2_HI       RAM_L2_BLOCKS
 #define SHARED_L2_LO    0
 #define SHARED_L2_HI    0
-#define SHARE_NC_L2_LO  0
+#define SHARED_L2_ATTR  ATTR_NORMAL
 #endif
 
 /* The one block the kernel is fetched from, read-only and executable at EL1. */
@@ -36,11 +39,10 @@
     .if     _blk == CODE_L2_BLOCK
     .quad   MAP_BASE + (_blk * L2_BLOCK_SIZE) + BLOCK + AF + ATTR_NORMAL + SH_INNER + \
             AP_RO_EL1 + UXN
-    .elseif _blk >= SHARE_NC_L2_LO && _blk < SHARED_L2_HI
-    .quad   MAP_BASE + (_blk * L2_BLOCK_SIZE) + BLOCK + AF + ATTR_NOCACHE + \
+    .elseif _blk >= SHARED_L2_LO && _blk < SHARED_L2_HI
+    .quad   MAP_BASE + (_blk * L2_BLOCK_SIZE) + BLOCK + AF + SHARED_L2_ATTR + \
             AP_RW_EL1 + UXN + PXN
-    .elseif (_blk >= OWN_L2_LO && _blk < OWN_L2_HI) || \
-            (_blk >= SHARED_L2_LO && _blk < SHARED_L2_HI)
+    .elseif _blk >= OWN_L2_LO && _blk < OWN_L2_HI
     .quad   MAP_BASE + (_blk * L2_BLOCK_SIZE) + BLOCK + AF + ATTR_NORMAL + SH_INNER + \
             AP_RW_EL1 + UXN + PXN
     .else

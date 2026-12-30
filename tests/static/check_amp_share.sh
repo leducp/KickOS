@@ -3,10 +3,10 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # Gate on the configure-time refusals of an AMP partition (cmake/amp_share.cmake): a partition no
-# memory of the chip holds, and over its user share a
-# share past the region every node writes, an uncached share where the kernel's view has no type
-# of its own, and a share no one region describes, and of several instances sharing one image's
-# heap with no address space between them, each refusal PAIRED WITH A CONTROL.
+# memory of the chip holds, a window that must be uncached where the build cannot map it so, over its
+# user share a share past the region every node writes and one no one region describes, and several
+# instances sharing one image's heap with no address space between them, each refusal PAIRED WITH A
+# CONTROL. The window's derived type is held here too, over the cores that decide it.
 #
 # The module is driven in SCRIPT MODE against the SAME functions the build calls.
 #
@@ -35,6 +35,9 @@ grep -q 'kickos_amp_share_granule_check' "$SRC/cmake/amp_partition.cmake" \
     || fail "cmake/amp_partition.cmake does not call kickos_amp_share_granule_check, so the
     granule refusal this gate exercises is wired to nothing"
 
+grep -q 'kickos_amp_window_type(KICKOS_AMP_WINDOW_UNCACHED' "$SRC/cmake/amp_partition.cmake" \
+    || fail "cmake/amp_partition.cmake does not derive KICKOS_AMP_WINDOW_UNCACHED by
+    kickos_amp_window_type, so the type this gate holds is wired to nothing"
 grep -q 'kickos_amp_partition_fit_check' "$SRC/cmake/amp_partition.cmake" \
     || fail "cmake/amp_partition.cmake does not call kickos_amp_partition_fit_check, so the fit
     refusal this gate exercises is wired to nothing"
@@ -45,17 +48,16 @@ DRIVER="$TMP/drive.cmake"
 cat >"$DRIVER" <<EOF
 list(APPEND CMAKE_MODULE_PATH "$SRC/cmake")
 include(amp_share)
-kickos_amp_share_check(SHARE "\${AS_SHARE}" WINDOW "\${AS_WINDOW}" UNCACHED "\${AS_UNCACHED}"
-                       TRANSLATES "\${AS_TRANSLATES}" ORIGIN "the fixture")
+kickos_amp_share_check(SHARE "\${AS_SHARE}" WINDOW "\${AS_WINDOW}" ORIGIN "the fixture")
 kickos_amp_share_granule_check(SHARE "\${AS_SHARE}" BASE "\${AS_BASE}" MIN_REGION "\${AS_MIN}"
                                POW2 "\${AS_POW2}" ORIGIN "the fixture")
 message(STATUS "SHARE-ACCEPTED")
 EOF
 
-# <share> <window> <uncached> <translates> <base> <min_region> <pow2>
+# <share> <window> <base> <min_region> <pow2>
 rc_of() {
-    "$CMAKE" "-DAS_SHARE=$1" "-DAS_WINDOW=$2" "-DAS_UNCACHED=$3" "-DAS_TRANSLATES=$4" \
-        "-DAS_BASE=$5" "-DAS_MIN=$6" "-DAS_POW2=$7" -P "$DRIVER" >"$TMP/out" 2>&1
+    "$CMAKE" "-DAS_SHARE=$1" "-DAS_WINDOW=$2" "-DAS_BASE=$3" "-DAS_MIN=$4" "-DAS_POW2=$5" \
+        -P "$DRIVER" >"$TMP/out" 2>&1
 }
 
 # <label> <phrase the refusal must name> <rc_of arguments...>
@@ -91,27 +93,65 @@ expect_accept() {
 }
 
 NOTHING='leaves the kernel nothing'
-expect_refusal "one byte past the window" "$NOTHING" 0x200001 0x200000 OFF ON 0x48000000 0 0
-expect_refusal "the whole window" "$NOTHING" 0x200000 0x200000 OFF ON 0x48000000 0 0
+expect_refusal "one byte past the window" "$NOTHING" 0x200001 0x200000 0x48000000 0 0
+expect_refusal "the whole window" "$NOTHING" 0x200000 0x200000 0x48000000 0 0
 # The control: one byte inside, which is the one clause that differs.
-expect_accept "one byte short" 0x1FFFFF 0x200000 OFF ON 0x48000001 0 0
-expect_accept "the top half" 0x100000 0x200000 OFF ON 0x48100000 0 0
+expect_accept "one byte short" 0x1FFFFF 0x200000 0x48000001 0 0
+expect_accept "the top half" 0x100000 0x200000 0x48100000 0 0
 # No share, the default, at any window.
-expect_accept "no share" 0x0 0x8000 OFF OFF 0x2007C000 32 0
-
-# The kernel's own view takes the share's type only where it translates.
-expect_refusal "uncached on a region unit" 'does not translate' 0x4000 0x8000 ON OFF 0x2007C000 32 0
-expect_accept "uncached, translating" 0x200000 0x400000 ON ON 0x48200000 0 0
-expect_accept "cached on a region unit" 0x4000 0x8000 OFF OFF 0x2007C000 32 0
+expect_accept "no share" 0x0 0x8000 0x2007C000 32 0
 
 # One region of the unit: a granule multiple on a base+limit unit, a power of two on its own
 # alignment on a pow2 one.
 REGION='no one region'
-expect_refusal "a part granule" "$REGION" 0x4010 0x8000 OFF OFF 0x2007BFF0 32 0
-expect_accept "whole granules" 0x4020 0x8000 OFF OFF 0x2007BFE0 32 0
-expect_refusal "pow2 unit, not a power" "$REGION" 0x3000 0x8000 OFF OFF 0x4087D000 8 1
-expect_refusal "pow2 unit, misaligned" "$REGION" 0x4000 0x8000 OFF OFF 0x4087A000 8 1
-expect_accept "pow2 unit, aligned power" 0x4000 0x8000 OFF OFF 0x4087C000 8 1
+expect_refusal "a part granule" "$REGION" 0x4010 0x8000 0x2007BFF0 32 0
+expect_accept "whole granules" 0x4020 0x8000 0x2007BFE0 32 0
+expect_refusal "pow2 unit, not a power" "$REGION" 0x3000 0x8000 0x4087D000 8 1
+expect_refusal "pow2 unit, misaligned" "$REGION" 0x4000 0x8000 0x4087A000 8 1
+expect_accept "pow2 unit, aligned power" 0x4000 0x8000 0x4087C000 8 1
+
+WT_DRIVER="$TMP/drive_wt.cmake"
+cat >"$WT_DRIVER" <<EOF
+list(APPEND CMAKE_MODULE_PATH "$SRC/cmake")
+include(amp_share)
+string(REPLACE "," ";" _cores "\${AW_CORES}")
+kickos_amp_window_type(_uncached CORES \${_cores} COHERENT "\${AW_COHERENT}" FORCED "\${AW_FORCED}"
+                       OWN_IMAGE "\${AW_OWN}" TRANSLATES "\${AW_TRANSLATES}" MEMORY_TYPE "\${AW_TYPED}"
+                       CHIP "thechip" ORIGIN "the fixture")
+message(STATUS "WINDOW-UNCACHED-\${_uncached}")
+EOF
+
+# <cached|uncached|refusal phrase> <label> <cores> <coherent> <forced> <own image> <translates> <memory type>
+window_type() {
+    if "$CMAKE" "-DAW_CORES=$3" "-DAW_COHERENT=$4" "-DAW_FORCED=$5" "-DAW_OWN=$6" "-DAW_TRANSLATES=$7" \
+           "-DAW_TYPED=$8" -P "$WT_DRIVER" >"$TMP/out" 2>&1; then
+        case "$1" in
+            cached) _want=0 ;;
+            uncached) _want=1 ;;
+            *) fail "$2: ACCEPTED, and must be refused. $(cat "$TMP/out")" ;;
+        esac
+        grep -q "WINDOW-UNCACHED-$_want\$" "$TMP/out" \
+            || fail "$2: the window is not $1. Got: $(cat "$TMP/out")"
+        echo "amp_share: $1 for $2"
+        return 0
+    fi
+    tr -s ' \n' '  ' <"$TMP/out" >"$TMP/flat"
+    grep -q "$1" "$TMP/flat" && grep -q 'the fixture' "$TMP/flat" && grep -q 'must be uncached' "$TMP/flat" \
+        || fail "$2: refused, but not as expected. Got: $(cat "$TMP/out")"
+    echo "amp_share: REFUSED $2"
+}
+window_type cached "coherent cores" 0,1 4 OFF 1 1 ON
+window_type cached "the last coherent core" 0,3 4 OFF 1 1 ON
+window_type uncached "one core past the coherent ones" 0,4 4 OFF 1 1 ON
+window_type uncached "that core as node 0" 4,0 4 OFF 1 1 ON
+window_type uncached "two cores that are not coherent" 0,1 1 OFF 1 1 ON
+window_type cached "no data cache, no unit, no type" 0,1 ALL OFF 1 0 OFF
+window_type uncached "coherent cores, asked by the test option" 0,1 4 ON 1 1 ON
+window_type 'cannot map it so' "not coherent, on a kernel that does not translate" 0,1 1 OFF 1 0 ON
+window_type 'cannot map it so' "not coherent, no type in a page entry" 0,1 1 OFF 1 1 OFF
+window_type 'cannot map it so' "asked by the test option, no type in a page entry" 0,1 ALL ON 1 1 OFF
+window_type "that image's own cached memory" "not coherent, under one image" 0,1 1 OFF 0 1 ON
+window_type cached "coherent, under one image" 0,3 4 OFF 0 1 ON
 
 FIT_DRIVER="$TMP/drive_fit.cmake"
 cat >"$FIT_DRIVER" <<EOF

@@ -50,7 +50,7 @@ namespace
 {
     constexpr size_t G = 4096u;
 
-#if KICKOS_HAVE_ASPACE and KICKOS_AMP_USER_SHARE_UNCACHED
+#if KICKOS_HAVE_ASPACE and KICKOS_AMP_WINDOW_UNCACHED
     constexpr uint8_t SHARE_TYPE = ARCH_MAP_NOCACHE;
     constexpr uint8_t OTHER_TYPE = ARCH_MAP_NORMAL;
     static_assert(kickos::AMP_SHARE_UNCACHED, "this posture's share is uncached");

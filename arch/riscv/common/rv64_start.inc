@@ -198,11 +198,6 @@
 .if KICKOS_AMP_PARTITION_BASE < KICKOS_RV64_KERNEL_WINDOW_BASE || KICKOS_AMP_PARTITION_END > KICKOS_RV64_KERNEL_WINDOW_BASE + GIGAPAGE
 .error "the AMP partition crosses a 1 GiB boundary: the kernel window is one level-1 table"
 .endif
-#if KICKOS_AMP_USER_SHARE_UNCACHED
-.if (KICKOS_AMP_USER_SHARE_SIZE % MEGAPAGE) != 0 || KICKOS_AMP_USER_SHARE_SIZE == 0
-.error "an uncached KICKOS_AMP_USER_SHARE_SIZE is not a whole number of 2 MiB leaves: the kernel objects below it would take its memory type. Make the share a multiple of 2 MiB"
-.endif
-#endif
 #else
 .if (KICKOS_RV64_DRAM_BASE & (GIGAPAGE - 1)) != 0
 .error "KICKOS_RV64_DRAM_BASE is not 1 GiB aligned: no level-2 leaf can name it as an output"
@@ -1159,15 +1154,15 @@ kickos_rv64_high_l2:
 #if KICKOS_AMP_OWN_IMAGE
 #define SHARED_LO   KICKOS_AMP_SHARED_BASE
 #define SHARED_HI   KICKOS_AMP_PARTITION_END
-#if KICKOS_AMP_USER_SHARE_UNCACHED
-#define SHARE_NC_LO KICKOS_AMP_USER_SHARE_BASE
+#if KICKOS_AMP_WINDOW_UNCACHED
+#define SHARED_TYPE KICKOS_RV64_PTE_NOCACHE
 #else
-#define SHARE_NC_LO SHARED_HI
+#define SHARED_TYPE KICKOS_RV64_PTE_NORMAL
 #endif
 #else
 #define SHARED_LO   0
 #define SHARED_HI   0
-#define SHARE_NC_LO 0
+#define SHARED_TYPE KICKOS_RV64_PTE_NORMAL
 #endif
     .balign 4096
     .global kickos_rv64_kernel_l1
@@ -1178,10 +1173,8 @@ kickos_rv64_kernel_l1:
     BOOT_LEAF _kpa, PTE_R + PTE_X, KICKOS_RV64_PTE_NORMAL
     .elseif _kpa >= KICKOS_RV64_DRAM_BASE && _kpa < KICKOS_RV64_KERNEL_RAM_END
     BOOT_LEAF _kpa, PTE_R + PTE_W, KICKOS_RV64_PTE_NORMAL
-    .elseif _kpa >= SHARE_NC_LO && _kpa < SHARED_HI
-    BOOT_LEAF _kpa, PTE_R + PTE_W, KICKOS_RV64_PTE_NOCACHE
     .elseif _kpa >= SHARED_LO && _kpa < SHARED_HI
-    BOOT_LEAF _kpa, PTE_R + PTE_W, KICKOS_RV64_PTE_NORMAL
+    BOOT_LEAF _kpa, PTE_R + PTE_W, SHARED_TYPE
     .else
     .quad   0
     .endif

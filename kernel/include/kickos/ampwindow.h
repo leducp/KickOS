@@ -9,8 +9,11 @@
 // as a length before it is bounded. BOTH SIDES VALIDATE: the consumer reads a head the
 // producer owns, and the producer reads a tail the consumer owns.
 //
-// Every node must see the window's bytes with no cache maintenance: coherent memory, or
-// uncached. Nothing here cleans or invalidates a line.
+// Every node must see the window's bytes with no cache maintenance: nothing here cleans or
+// invalidates a line. The build maps the whole region cached where the chip file states the nodes'
+// cores coherent, else normal non-cacheable on every node (kickos_amp_window_type,
+// cmake/amp_share.cmake). So no exclusive access and no read-modify-write either: each word has one
+// writer, and kickos::Atomic offers a load and a store alone.
 //
 // NOT AN ISOLATION BOUNDARY BETWEEN KERNELS. What a node can reach of a peer's own RAM is the
 // port's: some leave the peer's slice unmapped, rv64 also shuts it out in the PMP, others do

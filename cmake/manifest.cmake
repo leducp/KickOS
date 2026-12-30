@@ -54,7 +54,8 @@ function(kickos_export_manifest export_dir)
     endforeach()
     _kickos_json_array(_jports ${_pairs})
     # Each node's slice size in node order, empty where the nodes share one image.
-    set(_amp "{\"node\": ${KICKOS_AMP_SELF_NODE}, \"ports\": ${_jports}, \"slices\": [${KICKOS_AMP_SLICE_LIST}]}")
+    string(CONCAT _amp "{\"node\": ${KICKOS_AMP_SELF_NODE}, \"ports\": ${_jports}, \"slices\": [${KICKOS_AMP_SLICE_LIST}], "
+           "\"window_uncached\": ${KICKOS_AMP_WINDOW_UNCACHED}}")
   endif()
 
   set(_exported "${export_dir}/platform/${KICKOS_CHIP}/chip.yaml"

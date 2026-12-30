@@ -16,6 +16,8 @@
 #ifndef KICKOS_ARCH_AMP_SHARED_H
 #define KICKOS_ARCH_AMP_SHARED_H
 
+#include <stddef.h>
+
 #include <kickos/arch/arch.h>
 
 #if defined(KICKOS_AMP_OWN_IMAGE) && KICKOS_AMP_OWN_IMAGE
@@ -35,6 +37,11 @@ static inline void arch_amp_shared_zero(void)
     {
         return;
     }
+#if KICKOS_AMP_WINDOW_UNCACHED
+    // Before the clear: a dirty line a loader left would be written back over the zeroes.
+    arch_dcache_invalidate(__kickos_amp_shared_start,
+                           static_cast<size_t>(__kickos_amp_shared_end - __kickos_amp_shared_start));
+#endif
     for (unsigned char* p = __kickos_amp_shared_start; p < __kickos_amp_shared_end; p++)
     {
         *p = 0;

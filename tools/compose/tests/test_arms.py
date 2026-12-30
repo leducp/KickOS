@@ -917,7 +917,7 @@ target:
     nodes: 2
     ports: [[0, 2], [1, 3]]
     share: 0x4000
-    share_cache: uncached
+    window_cache: uncached
 protection:
   enforced: true
   window_rule: pow2
@@ -962,11 +962,11 @@ descriptions:
        % (SELECT_BITS, CLIENT_BITS, "\n".join("    %s: %d" % (name, bit) for name, bit in RIGHT_BITS.items())))
 
 MANIFEST_DEFAULT = ("descriptions:\n", "default:\n  composition: boards/xmc4800-relax/composition.yaml\ndescriptions:\n")
-MANIFEST_AMP = "  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n    share: 0x4000\n    share_cache: uncached\n"
+MANIFEST_AMP = "  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n    share: 0x4000\n    window_cache: uncached\n"
 
 XMC_TARGET = ("  board: xmc4800-relax\n  chip: xmc4800\n  arch: armv7m\n  cores: 2\n  kernel_cores: 1\n"
               "  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n"
-              "    share: 0x4000\n    share_cache: uncached\n")
+              "    share: 0x4000\n    window_cache: uncached\n")
 XMC_PROTECTION = ("protection:\n  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n  thread_windows: 4\n")
 XMC_POOLS = ("  KICKOS_MAX_SPAWN_GRANTS: 6\nbudgets:\n"
              "  threads: { default: 8, pool: threads }\n  ram_bytes: { default: 0, pool: none }\n"
@@ -977,7 +977,7 @@ XMC_POOLS = ("  KICKOS_MAX_SPAWN_GRANTS: 6\nbudgets:\n"
 XMC_THREADS = "  min_stack: 960\n  user_stack: 4096\n  idle_stack: 512\n  root_stack: 4096\n  stack_align: 16\n"
 XMC_DESCRIPTIONS = "  chip: platform/xmc4800/chip.yaml\n  board: platform/xmc4800/xmc4800-relax.yaml\n"
 # A node of a two-node partition that names no crossing and states a user share.
-SHARE_AMP = "  amp:\n    node: 0\n    nodes: 2\n    ports: []\n    share: 0x4000\n    share_cache: cached\n"
+SHARE_AMP = "  amp:\n    node: 0\n    nodes: 2\n    ports: []\n    share: 0x4000\n    window_cache: cached\n"
 XMC_SHARE = [("  kernel_cores: 1\n", "  kernel_cores: 1\n" + SHARE_AMP)]
 ARM64_SHARE = [("  kernel_cores: 4\n", "  kernel_cores: 1\n" + SHARE_AMP)]
 ARM64_UNPINNED = [("    core: 1\n", ""), ("    core: 2\n", "")]
@@ -1429,12 +1429,12 @@ MANIFEST_ARMS = [
     (None, [("descriptions:\n  chip: platform/xmc4800/chip.yaml\n  board: platform/xmc4800/xmc4800-relax.yaml\n",
              "")], False),
     (None, [("  kernel_cores: 1\n", "  kernel_cores: 2\n"), (MANIFEST_AMP, "")], False),
-    ("form.type", [("    share_cache: uncached\n", "    share_cache: uncached\n    slices: [0x20000000, 0x40000]\n")],
+    ("form.type", [("    window_cache: uncached\n", "    window_cache: uncached\n    slices: [0x20000000, 0x40000]\n")],
      False),
     ("form.missing", [("    share: 0x4000\n", "")], True),
     ("form.range", [("    share: 0x4000\n", "    share: 0x100000000\n")], False),
-    ("form.missing", [("    share_cache: uncached\n", "")], True),
-    ("form.enum", [("    share_cache: uncached\n", "    share_cache: writeback\n")], False),
+    ("form.missing", [("    window_cache: uncached\n", "")], True),
+    ("form.enum", [("    window_cache: uncached\n", "    window_cache: writeback\n")], False),
     (None, [("window_rule: pow2", "window_rule: granule")], False),
     ("form.missing", [("init:\n  status_record_size: 8\n  private_record_size: 64\n  free_regions: 5\n", "")],
      True),
@@ -2213,7 +2213,7 @@ def amp_of(text, kernel_cores, ports, share, cache, slices, window):
     """`text`, a manifest, as node 0's build of a partition of two writes it."""
     return mutate(text, [("  kernel_cores: %d\n" % kernel_cores,
                           "  kernel_cores: 1\n  amp:\n    node: 0\n    nodes: 2\n"
-                          "    ports: %s\n    share: %s\n    share_cache: %s\n    slices: %s\n    window: %s\n"
+                          "    ports: %s\n    share: %s\n    window_cache: %s\n    slices: %s\n    window: %s\n"
                           % (ports, share, cache, slices, window))])[0]
 
 
@@ -2229,8 +2229,9 @@ RP_AMP = amp_of(RP_MANIFEST, 1, "[[0, 2], [1, 3]]", "0x4000", "cached",
 ARM64_AMP_ONE_CORE = mutate(ARM64_AMP, [("  cores: 4\n", "  cores: 1\n")])[0]
 IMX_AMP = amp_of(manifest_of("imx8mp-evk", "imx8mp", "armv8a", XMC_PROTECTION.replace("enforced: true", "enforced: false"),
                              1, ARM64_POOLS, (2816, 12288, 4096, 20480)),
-                 1, "[[0, 2], [1, 3]]", "0x10000", "cached",
+                 1, "[[0, 2], [1, 3]]", "0x10000", "uncached",
                  "[[0x40000000, 0x4000000], [0x44000000, 0x4000000]]", "[0x48000000, 0x20000]")
+IMX_CACHED_AMP = mutate(IMX_AMP, [("    window_cache: uncached\n", "    window_cache: cached\n")])[0]
 RP_CONSOLES = mutate(RP_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart1, none]\n")])[0]
 RP_OWN_CONSOLE = [("stdout: kernel", "stdout: /svc/console"),
                   ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n    stack: 4096\n    ceiling: 12\n    devices: [/raw/uart1]\n"
@@ -2244,7 +2245,6 @@ heap: 0
 %sshared:
   - name: /shm/book
     size: 64
-    cache: %s
     partition: true
 tasks:
   - name: main
@@ -2264,7 +2264,6 @@ heap: 0
 %sshared:
   - name: /shm/book
     size: 64
-    cache: %s
     partition: true
 tasks:
   - name: serve
@@ -2277,9 +2276,9 @@ tasks:
 """
 
 C6_ACCEPTS = "accepts: [no_protection, no_privilege_split]\n"
-ARM64_PAIR = (PING % ("qemu-arm64", "", "uncached", 8192), PONG % ("qemu-arm64", "", "uncached", 8192))
-C6_PAIR = (PING % ("esp32c6-wroom", C6_ACCEPTS, "cached", 1024), PONG % ("esp32c6-wroom", C6_ACCEPTS, "cached", 1024))
-RP_PAIR = (PING % ("pizero2350", "", "cached", 1024), PONG % ("pizero2350", "", "cached", 1024))
+ARM64_PAIR = (PING % ("qemu-arm64", "", 8192), PONG % ("qemu-arm64", "", 8192))
+C6_PAIR = (PING % ("esp32c6-wroom", C6_ACCEPTS, 1024), PONG % ("esp32c6-wroom", C6_ACCEPTS, 1024))
+RP_PAIR = (PING % ("pizero2350", "", 1024), PONG % ("pizero2350", "", 1024))
 # Every watcher holds the init's status block read-only.
 RP_WATCHER = """version: 1
 board: pizero2350
@@ -2300,12 +2299,12 @@ tasks:
     ceiling: 9
     watches: [witness]
 """
-IMX_PAIR = (PING % ("imx8mp-evk", "cluster: a53\naccepts: [no_protection]\n", "cached", 8192),
-            PONG % ("imx8mp-evk", "cluster: m7\naccepts: [no_protection]\n", "cached", 8192))
-IMX_ACCEPT = ("accepts: [no_protection]", "accepts: [no_protection, cached_incoherent]")
+IMX_PAIR = (PING % ("imx8mp-evk", "cluster: a53\naccepts: [no_protection]\n", 8192),
+            PONG % ("imx8mp-evk", "cluster: m7\naccepts: [no_protection]\n", 8192))
+# All a composition can accept.
+IMX_ACCEPT = [("accepts: [no_protection]", "accepts: [no_protection, cached_incoherent]")]
 # Two qemu-arm64 nodes on one coherent cluster over a cached share, node 0 holding a bus master.
-ARM64_CACHED_AMP = mutate(ARM64_AMP, [("    share_cache: uncached\n", "    share_cache: cached\n")])[0]
-ARM64_CACHED_PAIR = (PING % ("qemu-arm64", "", "cached", 8192), PONG % ("qemu-arm64", "", "cached", 8192))
+ARM64_CACHED_AMP = mutate(ARM64_AMP, [("    window_cache: uncached\n", "    window_cache: cached\n")])[0]
 ARM64_MASTER = [("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    devices: [/raw/dma]\n"
                  "    accepts: [bus_master]\n")]
 ARM64_DMA_CHIP = [("virt_arm64/chip.yaml", ARM64_DMA)]
@@ -2327,13 +2326,17 @@ RP_UART_REPEAT = [("    window: [0x40070000, 0x4000]\n    gate_register: 0xA0\n"
                    "    window: [0x40070000, 0x4000]\n    count: 2\n    stride: 0x4000\n    gate_register: 0xA0\n"),
                   ('    lines: { irq: { number: 33, trigger: level, ref: "Table 95 System-level interrupts, p.82" } }\n', "")]
 # A node composition with neither crossing nor partition region.
-LONE = [("shared:\n  - name: /shm/book\n    size: 64\n    cache: cached\n    partition: true\n", ""),
+LONE = [("shared:\n  - name: /shm/book\n    size: 64\n    partition: true\n", ""),
         ("    uses: [/amp/3]\n", ""), ("    maps: { /shm/book: rw }\n", "")]
 # The arm64 node 0 holding its crossing and no partition region, and the build of a shared image,
 # whose peers run no kernel.
-ARM64_CROSSING_ONLY = [("shared:\n  - name: /shm/book\n    size: 64\n    cache: uncached\n    partition: true\n", ""),
+ARM64_CROSSING_ONLY = [("shared:\n  - name: /shm/book\n    size: 64\n    partition: true\n", ""),
                        ("    maps: { /shm/book: rw }\n", "")]
-LOCAL = ("    partition: true\n", "")
+def with_cache(cache):
+    return ("    partition: true\n", "    cache: %s\n    partition: true\n" % cache)
+
+
+LOCAL = ("    partition: true\n", "    cache: cached\n")
 ARM64_AMP3 = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 3\n"),
                                 ("[[0x40000000, 0x4000000], [0x44000000, 0x4000000]]",
                                  "[[0x40000000, 0x4000000], [0x44000000, 0x4000000], [0x48000000, 0x4000000]]"),
@@ -2350,7 +2353,7 @@ STDOUT_LOOP = {0: [("stdout: kernel", "stdout: /amp/3")] + FAR_STDOUT[0], 1: FAR
 # Node 2's standard output through node 1's `serve`, node 1's through node 0's port 2.
 STDOUT_CHAIN = {0: FAR_STDOUT[0], 1: FAR_STDOUT[1], 2: [("stdout: kernel", "stdout: /amp/3")]}
 ARM64_CHAIN = mutate(ARM64_AMP3, [("    nodes: 3\n", "    nodes: 3\n    consoles: [/raw/uart0, none, none]\n")])[0]
-ARM64_SHARED = mutate(ARM64_AMP, [("    share_cache: uncached\n", "    share_cache: uncached\n    image: shared\n")])[0]
+ARM64_SHARED = mutate(ARM64_AMP, [("    window_cache: uncached\n", "    window_cache: uncached\n    image: shared\n")])[0]
 ARM64_AMP_OWNER1 = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 2\n    reset_owner: 1\n")])[0]
 BOOTLOADER = ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    authority: [system, bootloader]\n")
 
@@ -3005,9 +3008,9 @@ SCENARIOS = [
                         1: [("    serves: /amp/3\n", "    serves: /amp/3\n    lines: { irq: /raw/gpio/global }\n")]},
                        [], ARM64_AMP)),
     ("partition.line", partitioned("imx", IMX_PAIR,
-                                   {0: [IMX_ACCEPT, ("    uses: [/amp/3]\n",
+                                   {0: [("    uses: [/amp/3]\n",
                                                      "    uses: [/amp/3]\n    lines: { irq: /raw/sai5/shared }\n")],
-                                    1: [IMX_ACCEPT, ("    serves: /amp/3\n",
+                                    1: [("    serves: /amp/3\n",
                                                      "    serves: /amp/3\n    lines: { irq: /raw/sai6/shared }\n")]},
                                    [(1, "    lines: ", "partition.line")], IMX_AMP)),
     ("partition.port", partitioned("arm64", ARM64_PAIR, {0: [("uses: [/amp/3]", "uses: [/amp/9]")]},
@@ -3105,24 +3108,29 @@ SCENARIOS = [
                                       (1, "  - name: /shm/book", "partition.region")], ARM64_AMP)),
     (None, partitioned("arm64", ARM64_PAIR, {0: [("size: 64", "size: 0x200000")], 1: [("size: 64", "size: 0x200000")]},
                        [], ARM64_AMP)),
-    ("partition.region", partitioned("arm64", ARM64_PAIR, {0: [("cache: uncached", "cache: cached")]},
-                                     [(0, "    cache: ", "partition.region")], ARM64_AMP)),
-    ("partition.cached-incoherent", partitioned("imx", IMX_PAIR, {},
-                                                [(0, "    cache: ", "partition.cached-incoherent"),
-                                                 (1, "    cache: ", "partition.cached-incoherent")], IMX_AMP)),
-    # The board states `psci_el1: none`, and node 1 is the M7, which PSCI does not start.
-    (None, partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT], 1: [IMX_ACCEPT]}, [], IMX_AMP)),
-    ("partition.cached-incoherent", partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT]},
-                                                [(1, "    cache: ", "partition.cached-incoherent")], IMX_AMP)),
-    (None, partitioned("arm64", ARM64_CACHED_PAIR, {}, [], ARM64_CACHED_AMP)),
-    ("partition.cached-incoherent", partitioned("arm64", ARM64_CACHED_PAIR, {},
-                                                [(0, "    cache: ", "partition.cached-incoherent"),
-                                                 (1, "    cache: ", "partition.cached-incoherent")], ARM64_CACHED_AMP,
-                                                [("virt_arm64/chip.yaml", [("smp: true", "smp: false")])])),
-    (None, partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT], 1: [ARM64_ACCEPT]}, [],
+    # A partition region has the window's type and states none, the right one included.
+    ("form.inapplicable", partitioned("arm64", ARM64_PAIR, {0: [with_cache("uncached")], 1: [with_cache("cached")]},
+                                      [(0, "    cache: ", "form.inapplicable"),
+                                       (1, "    cache: ", "form.inapplicable")], ARM64_AMP)),
+    # The A53 and the M7 see one memory through caches that are not coherent, so their window is uncached,
+    # and nothing in a composition accepts a cached one. The board states `psci_el1: none`, and node 1 is
+    # the M7, which PSCI does not start.
+    (None, partitioned("imx", IMX_PAIR, {}, [], IMX_AMP)),
+    ("partition.window-cached", partitioned("imx", IMX_PAIR, {0: IMX_ACCEPT, 1: IMX_ACCEPT},
+                                            [(None, None, "partition.window-cached")], IMX_CACHED_AMP)),
+    (None, partitioned("arm64", ARM64_PAIR, {}, [], ARM64_CACHED_AMP)),
+    ("partition.window-cached", partitioned("arm64", ARM64_PAIR, {}, [(None, None, "partition.window-cached")],
+                                            ARM64_CACHED_AMP,
+                                            [("virt_arm64/chip.yaml", [("smp: true", "smp: false")])])),
+    # With no partition region: the kernels' own objects are in the window.
+    ("partition.window-cached", partitioned("arm64", ARM64_PAIR, {0: ARM64_CROSSING_ONLY, 1: ARM64_CROSSING_ONLY},
+                                            [(None, None, "partition.window-cached")],
+                                            ARM64_CACHED_AMP,
+                                            [("virt_arm64/chip.yaml", [("smp: true", "smp: false")])])),
+    (None, partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT], 1: [ARM64_ACCEPT]}, [],
                        ARM64_CACHED_AMP, ARM64_DMA_CHIP)),
-    ("partition.cached-incoherent", partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
-                                                [(1, "    cache: ", "partition.cached-incoherent")], ARM64_CACHED_AMP,
+    ("partition.cached-incoherent", partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
+                                                [(1, "  - name: /shm/book", "partition.cached-incoherent")], ARM64_CACHED_AMP,
                                                 ARM64_DMA_CHIP, names="`/raw/dma` on node 0")),
     # The chip starts its A53 cores itself, so two A53 nodes and two A53 cores stand on `none`.
     (None, partitioned("imx", IMX_PAIR, {1: [("cluster: m7", "cluster: a53")]}, [], IMX_AMP)),
@@ -3140,7 +3148,7 @@ SCENARIOS = [
                                   [(0, "boot: ", "manifest.psci")], ARM64_AMP_ONE_CORE)),
     ("manifest.psci", partitioned("arm64", ARM64_PAIR, {1: [("version: 1\n", "version: 1\nboot: { psci_el1: smc }\n")]},
                                   [(0, "board: ", "manifest.psci")], ARM64_AMP)),
-    ("form.inapplicable", partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT], 1: [IMX_ACCEPT, ("version: 1\n", "version: 1\nboot: { psci_el1: smc }\n")]},
+    ("form.inapplicable", partitioned("imx", IMX_PAIR, {1: [("version: 1\n", "version: 1\nboot: { psci_el1: smc }\n")]},
                                       [(1, "boot: ", "form.inapplicable")], IMX_AMP)),
     (None, partitioned("c6", C6_PAIR, {}, [], C6_AMP)),
     (None, partitioned("c6", C6_PAIR,

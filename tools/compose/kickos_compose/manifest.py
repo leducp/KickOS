@@ -73,8 +73,8 @@ class Manifest:
         self.amp_window = None
         # Bytes of the partition's user share, the top of the region every node writes.
         self.amp_share = 0
-        # Its one memory type, in a region's `cache` vocabulary.
-        self.amp_share_cache = "cached"
+        # The memory type of the whole window, in a region's `cache` vocabulary.
+        self.amp_window_cache = "cached"
         # Whether each node runs an image of its own, or every node this one: under a shared
         # image the peers run a service body and no kernel, so this node's composition is the
         # partition's only one.
@@ -245,17 +245,17 @@ def check_target(f, node, manifest):
 
 def check_amp(f, node, manifest):
     values = f.fields(node, "`target` amp",
-                      ("node", "nodes", "ports", "share", "share_cache", "slices", "window", "image",
+                      ("node", "nodes", "ports", "share", "window_cache", "slices", "window", "image",
                        "reset_owner", "consoles"),
-                      ("node", "nodes", "ports", "share", "share_cache"))
+                      ("node", "nodes", "ports", "share", "window_cache"))
     if values is None:
         return
     if "image" in values:
         manifest.amp_image = f.enum(values["image"], "`target` amp image", ("own", "shared")) or "own"
     if "share" in values:
         manifest.amp_share = f.integer(values["share"], "`target` amp share", 32) or 0
-    if "share_cache" in values:
-        manifest.amp_share_cache = f.enum(values["share_cache"], "`target` amp share_cache",
+    if "window_cache" in values:
+        manifest.amp_window_cache = f.enum(values["window_cache"], "`target` amp window_cache",
                                           ("cached", "uncached")) or "cached"
     if "slices" in values:
         items = f.sequence(values["slices"], "`target` amp slices")

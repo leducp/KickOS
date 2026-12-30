@@ -42,6 +42,6 @@ add_custom_command(OUTPUT "${_ampcon_artefact}"
           "${_ampcon_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"
           "$<TARGET_FILE:ampcon_n0>" ${_ampcon_peers}
   DEPENDS ampcon_n0
-  COMMENT "assembling the ampcon partition")
+  COMMENT "assembling the ampcon partition" VERBATIM)
 add_custom_target(amp_partition_ampcon DEPENDS "${_ampcon_artefact}")
 set_target_properties(ampcon_n0 PROPERTIES KICKOS_AMP_ARTEFACT "${_ampcon_artefact}")

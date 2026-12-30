@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Validation for an own-image AMP partition against the chip: its extent, and
-# KICKOS_AMP_USER_SHARE_SIZE and KICKOS_AMP_USER_SHARE_UNCACHED, the tasks' share carved from the top
-# of the region every node writes.
+# Validation for an AMP partition against the chip: its extent, the memory type of the window its
+# nodes share, and KICKOS_AMP_USER_SHARE_SIZE, the tasks' share carved from the window's top.
 #
 # tests/static/check_amp_share.sh drives these functions in script mode, over synthetic values,
 # so each refusal stays a function and not an inline block.
@@ -39,8 +38,51 @@ function(kickos_amp_partition_fit_check)
     "KICKOS_AMP_SHARED_SIZE, or move KICKOS_AMP_PARTITION_BASE, in ${AF_ORIGIN}.")
 endfunction()
 
+# kickos_amp_window_type(<out> ...): 1 where the window is mapped uncached, 0 where it is cached.
+# CORES is the partition's node-to-core map and COHERENT the chip file's count of the cores, from the
+# first, that see one memory coherently, or ALL (KICKOS_CHIP_COHERENT_CORES). FORCED asks for uncached
+# where the cores do not need it. Refused where a window that must be uncached cannot be mapped so.
+function(kickos_amp_window_type out)
+  set(_one COHERENT FORCED OWN_IMAGE TRANSLATES MEMORY_TYPE CHIP ORIGIN)
+  cmake_parse_arguments(AW "" "${_one}" "CORES" ${ARGN})
+  if(NOT AW_COHERENT MATCHES "^(ALL|[1-9][0-9]*)$" OR NOT AW_CORES)
+    message(FATAL_ERROR "kickos_amp_window_type needs COHERENT, ALL or a count, and CORES")
+  endif()
+  set(_why "")
+  if(AW_FORCED)
+    set(_why "KICKOS_TEST_AMP_WINDOW_UNCACHED asks for it")
+  endif()
+  if(NOT AW_COHERENT STREQUAL "ALL")
+    foreach(_core IN LISTS AW_CORES)
+      if(_core GREATER_EQUAL AW_COHERENT)
+        string(CONCAT _why "chip '${AW_CHIP}' does not state that core ${_core} sees memory as the "
+               "partition's other cores do (its chip file's `cores` smp)")
+        break()
+      endif()
+    endforeach()
+  endif()
+  if(_why STREQUAL "")
+    set(${out} 0 PARENT_SCOPE)
+    return()
+  endif()
+  if(NOT AW_OWN_IMAGE)
+    message(FATAL_ERROR
+      "KickOS: the window the AMP nodes share must be uncached: ${_why}. Nodes that run one image keep "
+      "it in that image's own cached memory. Give each node an image of its own, or drive fewer cores, "
+      "in ${AW_ORIGIN}.")
+  endif()
+  if(NOT AW_TRANSLATES OR NOT AW_MEMORY_TYPE)
+    message(FATAL_ERROR
+      "KickOS: the window the AMP nodes share must be uncached: ${_why}. This build cannot map it so: "
+      "that takes a kernel that translates and page entries that carry a memory type (the chip file's "
+      "`memory_type`). A node would read what its own cache kept. Change the partition's cores in "
+      "${AW_ORIGIN}.")
+  endif()
+  set(${out} 1 PARENT_SCOPE)
+endfunction()
+
 function(kickos_amp_share_check)
-  set(_one SHARE WINDOW UNCACHED TRANSLATES ORIGIN)
+  set(_one SHARE WINDOW ORIGIN)
   cmake_parse_arguments(AS "" "${_one}" "" ${ARGN})
   if(NOT DEFINED AS_WINDOW OR AS_WINDOW STREQUAL "")
     message(FATAL_ERROR "kickos_amp_share_check needs WINDOW")
@@ -57,13 +99,6 @@ function(kickos_amp_share_check)
       "top, above the window and the per-node counts the kernel places at its base, "
       "so a share as wide as the region, or past it, leaves the kernel nothing. "
       "Lower it, or raise KICKOS_AMP_SHARED_SIZE, in ${AS_ORIGIN}, and in every node's.")
-  endif()
-  if(AS_UNCACHED AND NOT AS_TRANSLATES)
-    message(FATAL_ERROR
-      "KICKOS_AMP_USER_SHARE_UNCACHED is set on a build that does not translate. The share's "
-      "one memory type holds the kernel's own view of it too, and only a translating kernel "
-      "maps that view with a type of its own: here the kernel reaches the share through its "
-      "default memory map. Clear it in ${AS_ORIGIN}, and in every node's.")
   endif()
 endfunction()
 

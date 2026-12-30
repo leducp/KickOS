@@ -7,6 +7,8 @@
 # merges the rest into that blob and the span's sections into one more load segment at the span;
 # two merges of the same nodes are the same bytes; and a split by a name two sections carry or
 # objcopy reads as a pattern, or a load in a node's flash window outside its span, is refused.
+# tools/amp/build-partition.sh over the same nodes and a stub cmake that hands it a built peer: one
+# of the same Kconfig fingerprint and window type merges, and one that differs in either is refused.
 #
 #   check_merge_partition.sh <cc> <objcopy> <ld> <readelf> <objdump>
 
@@ -21,6 +23,8 @@ READELF="$4"
 OBJDUMP="$5"
 MERGE="$(cd "$(dirname "$0")/../.." && pwd)/tools/amp/merge-partition.sh"
 [ -f "$MERGE" ] || fail "no $MERGE"
+BUILD="$(dirname "$MERGE")/build-partition.sh"
+[ -f "$BUILD" ] || fail "no $BUILD"
 
 scratch_dir
 
@@ -124,6 +128,62 @@ $SPAN
   .flash2 : { *(.flash2) }"
 refused stray 'loads 0x0000000000900000 in its flash window outside any load-apart span'
 
+# <name> <base> <fingerprint> <window line>: a node as an own-image build links one.
+amp_node() {
+    node "$1" "$2" "  kickos_amp_config_fp_hi = 0x1234;
+  kickos_amp_config_fp_lo = $3;
+  $4
+  . = 0x700000;
+  .amp_shared (NOLOAD) : { __kickos_amp_shared_start = .; . += 64; __kickos_amp_shared_end = .; }"
+}
+mkdir -p "$TMP/n0/generated"
+echo 'KICKOS_BOARD:STRING=fixture' > "$TMP/n0/CMakeCache.txt"
+: > "$TMP/n0/generated/amp-peer-seed.cmake"
+# Its --build puts the peer named by STUB_PEER where a build puts the target.
+cat > "$TMP/cmake" <<'EOF'
+#!/bin/sh
+[ "$1" = --build ] || exit 0
+mkdir -p "$2"
+cp "$STUB_PEER" "$2/$4"
+chmod +x "$2/$4"
+EOF
+chmod +x "$TMP/cmake"
+# <node 0> <peer>: the partition's build, into $TMP/build.out.
+build() {
+    rm -rf "$TMP/n0/peers"
+    STUB_PEER="$TMP/$2" sh "$BUILD" "$TMP/cmake" gen src "$TMP/n0/peers" "$OBJCOPY" "$LD" "$READELF" \
+        "$OBJDUMP" toolchain type "$TMP/built.elf" board variant "$TMP/$1" app > "$TMP/build.out" 2>&1
+}
+# <node 0> <peer> <text>...: refused, naming each text.
+unbuilt() {
+    if build "$1" "$2"; then
+        fail "$1 and $2 merge"
+    fi
+    _ub="$1 and $2"
+    shift 2
+    for _text in "$@"; do
+        grep -qF -- "$_text" "$TMP/build.out" \
+            || fail "$_ub are refused without naming [$_text]: $(cat "$TMP/build.out")"
+    done
+}
+CACHED='kickos_amp_window_uncached = 0;'
+UNCACHED='kickos_amp_window_uncached = 1;'
+amp_node amp0 0x100000 0x5678 "$CACHED"
+amp_node amp0u 0x100000 0x5678 "$UNCACHED"
+amp_node amp0none 0x100000 0x5678 ''
+amp_node amp1 0x200000 0x5678 "$CACHED"
+amp_node amp1u 0x200000 0x5678 "$UNCACHED"
+amp_node amp1none 0x200000 0x5678 ''
+amp_node amp1fp 0x200000 0x5679 "$CACHED"
+build amp0 amp1 || fail "two nodes that agree are refused: $(cat "$TMP/build.out")"
+build amp0u amp1u || fail "two nodes with an uncached window are refused: $(cat "$TMP/build.out")"
+unbuilt amp0 amp1u 'different memory types' 'node 0: cached' 'node 1: uncached'
+unbuilt amp0u amp1 'different memory types' 'node 0: uncached' 'node 1: cached'
+unbuilt amp0 amp1none 'different memory types' 'node 1: not stated'
+unbuilt amp0none amp1none 'does not say how it maps the window'
+unbuilt amp0 amp1fp 'a DIFFERENT Kconfig state' '5678' '5679'
+
 echo "PASS: a node naming no span merges whole, one naming a span merges it apart, two merges are"
 echo "  the same bytes, and a split name two sections carry or objcopy reads as a pattern, and a load"
-echo "  in a node's flash window outside its span, are refused"
+echo "  in a node's flash window outside its span, are refused; two nodes of another Kconfig fingerprint"
+echo "  or another window type do not make a partition"

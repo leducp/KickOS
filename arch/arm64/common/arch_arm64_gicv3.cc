@@ -455,7 +455,12 @@ void kickos_armv8a_gic_doorbell_send(uint32_t cores)
         return;
     }
     // The architecture orders an SGI against nothing.
+#if KICKOS_AMP_WINDOW_UNCACHED
+    // SY as in arch_ipi_fence.
+    __asm volatile("dsb sy" ::: "memory");
+#else
     __asm volatile("dsb ish" ::: "memory");
+#endif
 
     while (pending != 0)
     {

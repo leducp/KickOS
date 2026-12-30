@@ -8,7 +8,7 @@ import os
 import re
 
 from .descriptions import (
-    APERTURE_UNITS, POW2_UNITS, check_board, check_chip, device_layout, device_symbols, line_macro, line_symbols, memory_layout,
+    APERTURE_UNITS, POW2_UNITS, check_board, check_chip, cluster_views, coherent, device_layout, device_symbols, line_macro, line_symbols, memory_layout,
     memory_symbol, reaches, setting_text, unit_views, PHY_MODES, PHY_PARTS, PIN_TRIGGERS,
 )
 from .subset import Report, index_below, read_utf8
@@ -181,6 +181,22 @@ def region_rule(view):
     return rules.pop()
 
 
+def coherent_cores(view):
+    """How many cores, from the first of this build's cluster, see one memory coherently, or None for every
+    core of the chip. A core past them is another cluster's."""
+    if not view.chip.data_cache:
+        return None
+    views = cluster_views(view.chip, view.cluster)
+    if not coherent(view.chip, views):
+        return 1
+    return view.chip.core_max.get(views[0]) or 1
+
+
+def memory_type(view):
+    """Whether a mapping of this build's unit carries a memory type."""
+    return any(unit.memory_type for unit in view.units())
+
+
 def silent_gate(view):
     """Whether a core of this build sits behind a bus gate that refuses without a fault."""
     return any(unit.silent_gate for unit in view.units())
@@ -204,7 +220,7 @@ def limit_values(view):
     if chip.timebase_hz is not None:
         values.append(("KICKOS_CHIP_TIMEBASE_HZ", chip.timebase_hz, chip.refs.get("timebase_hz")))
     values.append(("KICKOS_CHIP_DCACHE", int(chip.data_cache), None))
-    values.append(("KICKOS_CHIP_MEMORY_TYPE", int(any(unit.memory_type for unit in view.units())), None))
+    values.append(("KICKOS_CHIP_MEMORY_TYPE", int(memory_type(view)), None))
     values.append(("KICKOS_CHIP_SILENT_BUS_GATE", int(silent_gate(view)), None))
     values.append(("KICKOS_CHIP_BUS_MASTERS", int(bus_masters(view)), None))
     values.append(("KICKOS_CHIP_GPIO", int(chip.gpio is not None), None))
@@ -937,6 +953,14 @@ def emit_cmake(view):
     if view.chip.stack_limit:
         stack_limit = "ON"
     facts.append("set(KICKOS_CHIP_STACK_LIMIT %s)\n" % stack_limit)
+    cores = coherent_cores(view)
+    if cores is None:
+        cores = "ALL"
+    facts.append("set(KICKOS_CHIP_COHERENT_CORES %s)\n" % cores)
+    typed = "OFF"
+    if memory_type(view):
+        typed = "ON"
+    facts.append("set(KICKOS_CHIP_MEMORY_TYPE %s)\n" % typed)
     silent = "OFF"
     if silent_gate(view):
         silent = "ON"

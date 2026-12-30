@@ -105,7 +105,7 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
             "${_amp_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"
             "$<TARGET_FILE:ampping_n0>" ${_amp_peer_apps}
     DEPENDS ampping_n0
-    COMMENT "assembling the AMP partition into one artefact")
+    COMMENT "assembling the AMP partition into one artefact" VERBATIM)
   add_custom_target(amp_partition DEPENDS "${_amp_artefact}")
   set_target_properties(ampping_n0 PROPERTIES KICKOS_AMP_ARTEFACT "${_amp_artefact}")
   # The judge of the partition's silicon capture, which no emulator runs on these boards.
@@ -196,7 +196,7 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
               "${_amp_st_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"
               "$<TARGET_FILE:${_amp_st_node0}>" ${_amp_peer_echoes}
       DEPENDS ${_amp_st_node0}
-      COMMENT "assembling the AMP partition with ${_amp_st_node0} as node 0")
+      COMMENT "assembling the AMP partition with ${_amp_st_node0} as node 0" VERBATIM)
     add_custom_target(amp_partition_selftest DEPENDS "${_amp_st_artefact}")
     set(_amp_st_base "${PROJECT_BINARY_DIR}/kickos-partition-selftest")
     add_custom_command(OUTPUT "${_amp_st_base}"
@@ -225,7 +225,7 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
                 "${_amp_st1_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"
                 "$<TARGET_FILE:ampecho>" ${_amp_st_node0}
         DEPENDS ampecho "${_amp_st_artefact}"
-        COMMENT "assembling the AMP partition with ${_amp_st_node0} as node 1")
+        COMMENT "assembling the AMP partition with ${_amp_st_node0} as node 1" VERBATIM)
       add_custom_target(amp_partition_selftest_n1 DEPENDS "${_amp_st1_artefact}")
       set_target_properties(ampping_n0 PROPERTIES
         KICKOS_AMP_ARTEFACT_SELFTEST_N1 "${_amp_st1_artefact}")

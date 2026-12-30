@@ -12,7 +12,6 @@ heap: 0
 shared:
   - name: /shm/share
     size: 0x100000
-    cache: cached
     partition: true
 
 tasks:

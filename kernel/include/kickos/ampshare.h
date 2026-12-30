@@ -31,8 +31,8 @@ namespace kickos
     constexpr uintptr_t AMP_SHARE_BASE = KICKOS_AMP_USER_SHARE_ADDR;
     constexpr size_t AMP_SHARE_SIZE = KICKOS_AMP_USER_SHARE_SIZE;
 
-    // The share's one memory type, carried by every mapping of it, the kernel's own included.
-    constexpr bool AMP_SHARE_UNCACHED = KICKOS_AMP_USER_SHARE_UNCACHED != 0;
+    // The window's one memory type, carried by every mapping of the share, the kernel's own included.
+    constexpr bool AMP_SHARE_UNCACHED = KICKOS_AMP_WINDOW_UNCACHED != 0;
 
     constexpr bool amp_share_meets(uint64_t lo, uint64_t hi)
     {

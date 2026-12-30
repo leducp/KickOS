@@ -33,9 +33,9 @@ TOOL = os.path.join(HERE, "..")
 # (golden, its name, edits, its manifest or None for the golden's).
 PARTITION_REGION = ("    cache: cached # shared by tasks of this image only, on coherent memory\n",
                     "    cache: cached # shared by tasks of this image only, on coherent memory\n"
-                    "  - name: /shm/book\n    size: 64\n    cache: uncached\n    partition: true\n")
+                    "  - name: /shm/book\n    size: 64\n    partition: true\n")
 # The node 1 composition each partitioned variant is emitted with.
-PARTNERS = {"qemu-arm64-node.yaml": PONG % ("qemu-arm64", "", "uncached", 8192)}
+PARTNERS = {"qemu-arm64-node.yaml": PONG % ("qemu-arm64", "", 8192)}
 VARIANTS = [
     ("qemu-x86_64.yaml", "qemu-x86_64-programs.yaml",
      [("program: main", "program: app-prog"), ("program: health", "program: main")], None),

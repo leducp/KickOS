@@ -57,6 +57,17 @@ kickos_add_unit_test(NAME amp_share_word
 target_compile_options(amp_share_word PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(amp_share_word PRIVATE -Wl,--gc-sections)
 
+# Node 0's clear of an uncached window against the lines a loader left dirty in the cache, over the
+# REAL arch_amp_shared_zero and kernel/amp/ampshare.cc.
+kickos_add_unit_test(NAME amp_share_clear
+  SOURCES share_clear.cc "${PROJECT_SOURCE_DIR}/kernel/amp/ampshare.cc"
+  POSTURE KICKOS_HAVE_ASPACE=1 KICKOS_ARCH_IRQ_WINDOW=1
+          ${_translating_share}
+          KICKOS_AMP_WINDOW_UNCACHED=1)
+target_compile_options(amp_share_clear PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(amp_share_clear PRIVATE -Wl,--gc-sections
+  "LINKER:--defsym=__kickos_amp_shared_end=__kickos_amp_shared_start+0x1000")
+
 # The share's one memory type in each backend's real type rule. The rule's TU is linked with
 # --gc-sections: only the rule's own callees need a seam.
 kickos_add_unit_test(NAME amp_share_type_aspace TEST_PREFIX aspace_
@@ -66,7 +77,7 @@ kickos_add_unit_test(NAME amp_share_type_aspace TEST_PREFIX aspace_
           "${PROJECT_SOURCE_DIR}/kernel/init/instance.cc"
   POSTURE KICKOS_HAVE_ASPACE=1 KICKOS_ARCH_IRQ_WINDOW=1
           ${_translating_share}
-          KICKOS_AMP_USER_SHARE_UNCACHED=1)
+          KICKOS_AMP_WINDOW_UNCACHED=1)
 kickos_add_unit_test(NAME amp_share_type_aspace_cached TEST_PREFIX cached_
   SOURCES share_type.cc
           "${PROJECT_SOURCE_DIR}/kernel/mem/aspace.cc"

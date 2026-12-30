@@ -12,8 +12,8 @@ manual: "i.MX 8M Plus Applications Processor Reference Manual, IMX8MPRM Rev. 3 (
 
 # One file, two clusters, each its own architecture, protection unit, interrupt controller
 # and kernel image, conversing over an AMP window. A composition is per cluster and names
-# which one it composes. The clusters' caches are not coherent with each other, so memory
-# both reach is shared uncached or with cache maintenance by its users.
+# which one it composes. The clusters' caches are not coherent with each other, so the
+# window both write is uncached.
 family: none
 exits_on_fault: true
 cores:

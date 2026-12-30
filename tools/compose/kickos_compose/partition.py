@@ -11,7 +11,7 @@ import copy
 from .composition import (
     Cache, admit_composition, amp_port, gate_unit, psci_released, read_composition, region_size,
 )
-from .descriptions import cluster_views
+from .descriptions import cluster_views, coherent
 from .manifest import read_manifest
 from .subset import File, Report, line_of
 from .supply import FarStdout
@@ -91,6 +91,7 @@ def admit_partition(paths, manifest_path):
     check_unserved(files, admitted, manifest)
     check_stdout(files, admitted, manifest)
     place_regions(files, admitted, manifest)
+    check_window_type(report, manifest_path, admitted, manifest)
     check_cached(files, admitted)
     partition.rows = partition_gate(files, admitted, manifest)
     if report.refusals:
@@ -407,24 +408,21 @@ def place_regions(files, admitted, manifest):
                                 "and ends past it" % (path, offset, manifest.amp_share, size, offset, align))
 
 
-def coherent(chips_views):
-    """Whether nodes on these (chip, views) see one memory coherently: no data cache over it, or one
-    cluster the chip states `smp`."""
-    chip = chips_views[0][0]
-    if not chip.data_cache:
-        return True
-    seen = set()
-    for _, node_views in chips_views:
-        seen.update(node_views)
-    if len(seen) != 1:
-        return False
-    return chip.smp.get(seen.pop(), False)
+def check_window_type(report, manifest_path, admitted, manifest):
+    """partition.window-cached: a window the kernel build maps cached, over nodes whose cores do not see one
+    memory coherently. Nothing in a composition can accept it: the kernels' own objects are in it."""
+    views = [view for made in admitted for view in cluster_views(made.chip, made.cluster)]
+    if manifest.amp_window_cache != "cached" or coherent(admitted[0].chip, views):
+        return
+    report.refuse(manifest_path, 1, "partition.window-cached",
+                  "the kernel build maps the partition's window cached, and chip `%s` does not state that the cores of "
+                  "its %d nodes see one memory coherently, so a node would read what its own cache kept"
+                  % (admitted[0].chip.name, len(admitted)))
 
 
 def check_cached(files, admitted):
-    """partition.cached-incoherent: a `cached` partition region nodes that are not coherent map, or
-    one over a data cache while a task of any node holds a bus master, unless every node mapping it
-    accepts `cached_incoherent`."""
+    """partition.cached-incoherent: a `cached` partition region over a data cache while a task of any
+    node holds a bus master, unless every node mapping it accepts `cached_incoherent`."""
     master = None
     for k, made in enumerate(admitted):
         for grant in mem_grants(made):
@@ -440,14 +438,10 @@ def check_cached(files, admitted):
                 regions.setdefault(path, []).append(k)
     for path, nodes in regions.items():
         listed = ", ".join(str(n) for n in nodes)
-        if len(nodes) > 1 and not coherent([(admitted[k].chip, cluster_views(admitted[k].chip, admitted[k].cluster))
-                                            for k in nodes]):
-            reason = "nodes %s map it from caches the chip file does not declare coherent" % listed
-        elif master is not None and admitted[nodes[0]].chip.data_cache:
-            reason = ("%s holds `%s` on node %d, a bus master that reaches memory past the data cache of node(s) %s "
-                      "mapping it" % (master[1].task.label(), master[1].path, master[0], listed))
-        else:
+        if master is None or not admitted[nodes[0]].chip.data_cache:
             continue
+        reason = ("%s holds `%s` on node %d, a bus master that reaches memory past the data cache of node(s) %s "
+                  "mapping it" % (master[1].task.label(), master[1].path, master[0], listed))
         for k in nodes:
             made = admitted[k]
             if "cached_incoherent" in [name for name, node in made.accepts]:

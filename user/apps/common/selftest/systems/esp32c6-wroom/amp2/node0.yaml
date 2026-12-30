@@ -13,7 +13,6 @@ dynamic_devices: [/raw/uart1]
 shared:
   - name: /shm/share
     size: 0x4000
-    cache: cached
     partition: true
 
 tasks:
