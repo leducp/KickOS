@@ -337,8 +337,10 @@ endforeach()
 # The same cases over the DesignWare MAC's engine and a model of its block, with the facts of each chip that has it.
 foreach(_facts IN ITEMS xmc4800 cv1800b)
   set(_regs "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800")
+  set(_phy_inside 0)
   if(_facts STREQUAL "cv1800b")
     set(_regs "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b")
+    set(_phy_inside 1)
   endif()
   kickos_add_unit_test(NAME drv_eth_dw_mac_${_facts}
     SOURCES eth_dw_mac.cc
@@ -350,5 +352,5 @@ foreach(_facts IN ITEMS xmc4800 cv1800b)
              "${PROJECT_SOURCE_DIR}/lib/include" "${PROJECT_BINARY_DIR}/generated/include")
   target_include_directories(drv_eth_dw_mac_${_facts} BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
   target_compile_definitions(drv_eth_dw_mac_${_facts} PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip
-    KICKOS_TEST_DW_MAC_CHIP=${_facts})
+    KICKOS_TEST_DW_MAC_CHIP=${_facts} KICKOS_TEST_PHY_INSIDE=${_phy_inside})
 endforeach()

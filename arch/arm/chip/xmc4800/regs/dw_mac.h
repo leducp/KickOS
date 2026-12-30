@@ -20,6 +20,10 @@ namespace kickos::dw_mac
     constexpr bool ENHANCED_DESCRIPTORS = true;
     // BUS_MODE as the port runs: fixed bursts of 32 at most (p.15-300).
     constexpr uint32_t BUS_MODE_RUN = 1u << 16 | 32u << 8;
+    // The PHY is a part of the board, and its standard registers power it: page 0 is none.
+    constexpr uint16_t PHY_POWER_PAGE = 0u;
+    constexpr uint32_t PHY_POWER = 0u;
+    constexpr uint16_t PHY_POWER_ON = 0u;
 }
 
 #endif

@@ -356,7 +356,7 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     and does not read VBUS, so an unplug is a suspend to it. It moves 2.2 MiB/s each way at once at high speed, 560 KiB/s at
     full speed. `usb0` is marked `bus_master`, though the program never starts the core's DMA: its registers can.
   - The Ethernet MAC and its PHY are inside the chip, and the board has no connector for them: `/dev/eth0` moves frames through
-    its own loopback alone. The PHY runs only as the boot loader started it (`ethernet.md`).
+    its own loopback alone. The boot loader does not have to start the PHY (`ethernet.md`).
   - A pin that is an output raises no interrupt, so `gpiowatch` moves its two pins, GP14 and GP15, by their pulls:
     nothing may be wired to them.
 - **`qemu-riscv64` AND `qemu-riscv64-sv48` ARE EMULATED ONLY, and nothing on this bench can change

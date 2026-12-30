@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The clock and the reset of the CV1800B's Ethernet MAC (arch/riscv/chip/cv1800b/eth_gate.h) over a
-# fake CLKGEN and RSTGEN, which the MMIO accessors of ../drvbringup/seam reach.
+# The clock and the resets of the CV1800B's Ethernet MAC and PHY (arch/riscv/chip/cv1800b/eth_gate.h) over a
+# fake CLKGEN and RSTGEN and a fake PHY, which the MMIO accessors of ../drvbringup/seam reach.
 include("${PROJECT_SOURCE_DIR}/tests/unit/common/chip_headers.cmake")
 kickos_chip_headers(cv1800b milkv-duo rv64imac _duo_include _duo_generated)
 kickos_add_unit_test(NAME cv1800b_eth_gate

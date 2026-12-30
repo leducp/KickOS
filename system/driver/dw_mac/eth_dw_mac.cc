@@ -310,8 +310,42 @@ namespace
         return 0;
     }
 
+    // Has a PHY inside the chip make its clock. -KOS_ENXIO for one that takes no access yet: the page that does not read
+    // back tells, and nothing is written to the wrong one.
+    int32_t phy_power(struct kos_eth const* e)
+    {
+        constexpr uint32_t PAGE = 31u;
+        if (reg::PHY_POWER_PAGE == 0u)
+        {
+            return 0;
+        }
+        int32_t rc = mdio_write(e, e->phy, PAGE, reg::PHY_POWER_PAGE);
+        if (rc == 0)
+        {
+            rc = mdio_read(e, e->phy, PAGE);
+        }
+        if (rc >= 0 and rc != reg::PHY_POWER_PAGE)
+        {
+            return -KOS_ENXIO;
+        }
+        if (rc >= 0)
+        {
+            rc = mdio_write(e, e->phy, reg::PHY_POWER, reg::PHY_POWER_ON);
+        }
+        if (rc == 0)
+        {
+            rc = mdio_write(e, e->phy, PAGE, 0u);
+        }
+        return rc;
+    }
+
     int32_t phy_start(struct kos_eth const* e)
     {
+        int32_t const rc = phy_power(e);
+        if (rc < 0)
+        {
+            return rc;
+        }
         return phy::start({e, mdio_read, mdio_write}, e->phy, false, e->loopback == KOS_ETH_LOOP_PHY);
     }
 
