@@ -36,6 +36,11 @@ classify() { # <path>
             echo docs; return ;;
         .github/workflows/toolchain-release.yml|tests/static/check_ascii.sh|tests/static/check_dash_punct.sh|tests/static/check_doc_names.sh|tests/static/check_spdx.sh)
             echo tree; return ;;
+        # The one an emulator job judges (check_amp_peer_arms.sh --controls).
+        tests/integration/app_captures/amp-partition-selftest-c6.capture)
+            echo full; return ;;
+        tests/integration/app_captures/*)
+            echo tree; return ;;
         conan/toolchain/*|conan/toolchains/*|.github/actions/kickos-toolchain/*|tools/kickos-toolchain.sh|tools/kickos-toolchain-release.sh|tools/check-x86_64-*.sh)
             echo toolchain; return ;;
         arch/*/*)
