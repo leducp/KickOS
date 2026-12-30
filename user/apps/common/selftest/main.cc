@@ -3222,6 +3222,167 @@ namespace
 #endif
     }
 
+    // --- When a stack is the caller's again ------------------------------------------------
+    // At once where a join has answered or a create has refused: the stack is filled then, and what others do meanwhile
+    // changes no byte of it. Each round builds its thread where the last one stood.
+    enum CstkEnd
+    {
+        CSTK_RETURNS,
+        CSTK_KILLED,
+        CSTK_SLAIN,
+        CSTK_REFUSED,
+        CSTK_ENDS
+    };
+    enum CstkFault
+    {
+        CSTK_FINE,
+        CSTK_NO_GRANT,
+        CSTK_NOT_BUILT,
+        CSTK_NOT_ENDED,
+        CSTK_WRITTEN,
+        CSTK_NOT_RUN
+    };
+    struct CstkFree
+    {
+        unsigned char* stack;
+        uint32_t core_mask;
+        uint32_t rounds;
+        uint32_t end;
+        CstkFault fault;
+        int rc;
+    };
+    CstkFree g_cstk_free = {};
+    kos_sem_t g_cstk_park = KOS_SEM_INIT(0);
+    void cstk_free_worker(void* parks)
+    {
+        kos_sem_post(&g_done);
+        if (parks != nullptr)
+        {
+            kos_sem_wait(&g_cstk_park, KOS_NEVER);
+        }
+    }
+
+    // Outranks its threads, so on its own core its join answers as early as one can.
+    CstkFault cstk_free_round(CstkFree& job)
+    {
+        uint32_t const end = job.end;
+        void* parks = nullptr;
+        if (end == CSTK_KILLED or end == CSTK_SLAIN)
+        {
+            parks = &job;
+        }
+        if (end == CSTK_REFUSED)
+        {
+#if KICKOS_MEMORY_ENFORCED
+            kos_thread_params p{};
+            p.entry = cstk_free_worker;
+            p.name = "cstkF";
+            p.prio = TAP_PRIO_PARKS - 1u;
+            p.stack_base = job.stack;
+            p.stack_size = CSTK_STK;
+            p.core_mask = job.core_mask;
+            // Past the library, which writes the handle first. A backend that translates finds out with the thread built.
+            job.rc = static_cast<int>(arch_syscall(KOS_SYS_THREAD_CREATE, reinterpret_cast<uintptr_t>(&p),
+                                                   sizeof(kos_thread_t), 0, 0, 0));
+            if (job.rc != -KOS_EFAULT)
+            {
+                return CSTK_NOT_BUILT;
+            }
+#endif
+        }
+        else
+        {
+            kos::thread::Handle t = kos::thread::create(cstk_free_worker, parks, "cstkF", TAP_PRIO_PARKS - 1u,
+                                                        {.stack = job.stack, .stack_size = CSTK_STK,
+                                                         .core_mask = job.core_mask});
+            job.rc = t.error();
+            if (not t.valid())
+            {
+                return CSTK_NOT_BUILT;
+            }
+            job.rc = kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US));
+            if (job.rc != 0)
+            {
+                return CSTK_NOT_RUN;
+            }
+            if (end == CSTK_KILLED)
+            {
+                (void)t.cancel(KOS_CANCEL_KILL);
+            }
+            if (end == CSTK_SLAIN)
+            {
+                (void)t.cancel(KOS_CANCEL_SLAY);
+            }
+            job.rc = t.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
+            if (job.rc != 0)
+            {
+                return CSTK_NOT_ENDED;
+            }
+        }
+        memset(job.stack, 0xA5, CSTK_STK);
+        kos_sleep_for(kos_ns(1000000));
+        for (uint32_t i = 0; i < CSTK_STK; i++)
+        {
+            if (job.stack[i] != 0xA5u)
+            {
+                job.rc = static_cast<int>(i);
+                return CSTK_WRITTEN;
+            }
+        }
+        return CSTK_FINE;
+    }
+
+    void cstk_free_owner(void*)
+    {
+        CstkFree& job = g_cstk_free;
+#if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
+        // This thread's own, and gone with it.
+        job.rc = st_self_grant(job.stack, CSTK_STK, 0);
+        if (job.rc != 0)
+        {
+            job.fault = CSTK_NO_GRANT;
+            return;
+        }
+#endif
+        for (uint32_t round = 0; round < job.rounds; round++)
+        {
+            for (job.end = CSTK_RETURNS; job.end < CSTK_ENDS; job.end++)
+            {
+                job.fault = cstk_free_round(job);
+                if (job.fault != CSTK_FINE)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    void t_caller_stack_free()
+    {
+        TAP_ASK(.workers = 2);
+        void* const raw = st_ram<CSTK_RAM, 0>();
+        TAP_CHECK(raw != nullptr);
+#if KICKOS_HAVE_ASPACE
+        TAP_CHECK(st_self_grant(raw, CSTK_RESERVE, 0) == 0);
+#endif
+        kos::thread::Handle owner;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&owner));
+        TAP_CHECK(kos_sem_init(&g_cstk_park, 0) == 0);
+        for (uint32_t core = 0; core < KICKOS_KERNEL_CORES; core++)
+        {
+            // The owner stays on core 0: its threads end beside it, then on each other core.
+            g_cstk_free = {static_cast<unsigned char*>(cstk_stack(raw)), 1u << core, 4u, 0u, CSTK_NOT_RUN, 0};
+            owner = kos::thread::create(cstk_free_owner, nullptr, "cstkO", TAP_PRIO_PARKS,
+                                        {.core_mask = 1u, .authority = KOS_AUTH_MEMORY});
+            TAP_CHECK(owner.valid());
+            TAP_CHECK(thread_end(&owner) == 0);
+            tap::diag("core %u: end %u, fault %u, rc %d", static_cast<unsigned>(core),
+                      static_cast<unsigned>(g_cstk_free.end), static_cast<unsigned>(g_cstk_free.fault), g_cstk_free.rc);
+            TAP_CHECK(g_cstk_free.fault == CSTK_FINE);
+        }
+    }
+
     // --- libc state at the base of the thread's own stack --------------------------------
     // The worker sets its errno and points its own stdout at stderr's stream, parks while main
     // sets a different errno, then reads both back; main's stdout must not have moved. A state
@@ -11727,6 +11888,7 @@ int main(int, char**)
 #endif
     TAP_ADD("domain_share", t_domain_share, DOM_RAM);
     TAP_ADD("caller_stack", t_caller_stack, CSTK_RAM);
+    TAP_ADD("caller_stack_free", t_caller_stack_free, CSTK_RAM);
     TAP_ADD("reent_stack", t_reent_stack, CSTK_RAM);
 #if not KICKOS_HAVE_ASPACE
     TAP_ADD("caller_stack_overlap", t_caller_stack_overlap, CSTK_RAM);
