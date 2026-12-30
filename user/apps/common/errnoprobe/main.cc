@@ -357,7 +357,7 @@ namespace
         // donation, so a caller that outranked the server would silently take the generic
         // path and this arm would witness the wrong one.
         kos::thread::Handle const sv =
-            kos::thread::create_caps(fast_server, nullptr, "fpS", 12, scaps, 1);
+            kos::thread::create(fast_server, nullptr, "fpS", 12, {.caps = scaps, .cap_count = 1});
         if (not sv.valid())
         {
             fault("[errnoprobe] C SERVER SPAWN FAILED\n");
@@ -368,7 +368,7 @@ namespace
         g_fast_ready.wait();
 
         kos::thread::Handle const cl =
-            kos::thread::create_caps(fast_client, nullptr, "fpC", 10, ccaps, 1);
+            kos::thread::create(fast_client, nullptr, "fpC", 10, {.caps = ccaps, .cap_count = 1});
         if (not cl.valid())
         {
             fault("[errnoprobe] C CLIENT SPAWN FAILED\n");

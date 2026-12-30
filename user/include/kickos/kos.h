@@ -686,39 +686,59 @@ namespace kos::thread
         int err_ = -KOS_EBADF;
     };
 
+    // What a thread may name beside its entry, argument, name and priority. Set each by its name,
+    // in this order. Names in braces need C++20, or GCC or Clang without -pedantic-errors; an Options
+    // variable works in C++17. The values and their refusals are those of kos_thread_params. The
+    // lists are read during the call only.
+    struct Options
+    {
+        uint8_t policy = KOS_POLICY_FIFO;
+        uint8_t flags = 0; // enum kos_thread_flags
+        std::chrono::nanoseconds quantum{0}; // 0 never slices, under KOS_POLICY_RR too
+        // A block of kos_ram_alloc, kept until the thread is gone. With none the kernel gives
+        // KICKOS_USER_STACK_SIZE, and stack_size is ignored.
+        void* stack = nullptr;
+        uint32_t stack_size = 0;
+        uint32_t core_mask = 0; // 0 is the task's default set
+
+        // Rights of this thread alone. A device or ports window needs KOS_AUTH_MEMORY in the
+        // creator, and a bus master's KOS_AUTH_BUS_MASTER too. caps[i] lands at
+        // KOS_SPAWN_DELEGATED_CAP0 + i, or where cap_dest[i] says when it is not 0.
+        kos_window const* windows = nullptr;
+        uint16_t window_count = 0;
+        kos_cap_grant const* caps = nullptr;
+        uint8_t cap_count = 0;
+        uint16_t const* cap_dest = nullptr;
+        uint32_t authority = 0;
+    };
+
     // Create an unprivileged thread. One that outranks the caller runs before this returns; one
     // that does not runs once the caller blocks or yields, or at once on another core running
     // below it.
-    // stack/stack_size optionally supplies a caller-owned stack, otherwise
-    // KICKOS_USER_STACK_SIZE is used.
-    // windows/window_count is this thread's window list (kos_window); a device window
-    // requires AUTH_MEMORY.
     // The thread joins the caller's task: a fault terminates the whole task.
-    inline Handle create(void (*entry)(void*), void* arg, char const* name,
-                        uint8_t prio, uint8_t policy = KOS_POLICY_FIFO,
-                        std::chrono::nanoseconds quantum = std::chrono::nanoseconds{0},
-                        void* stack = nullptr, uint32_t stack_size = 0,
-                        kos_window const* windows = nullptr, uint16_t window_count = 0,
-                        kos_cap_grant const* caps = nullptr, uint8_t cap_count = 0,
-                        uint32_t authority = 0, uint16_t const* cap_dest = nullptr,
-                        uint32_t core_mask = 0)
+    //
+    //   kos::thread::create(entry, arg, "worker", 10);
+    //   kos::thread::create(entry, arg, "worker", 10, {.core_mask = 1u << 1});
+    inline Handle create(void (*entry)(void*), void* arg, char const* name, uint8_t prio,
+                         Options const& options = {})
     {
         kos_thread_params p{};
         p.entry = entry;
         p.arg = arg;
         p.name = name;
         p.prio = prio;
-        p.policy = policy;
-        p.quantum = to_kos(quantum);
-        p.windows = windows;
-        p.window_count = window_count;
-        p.stack_base = stack;
-        p.stack_size = stack_size;
-        p.caps = caps;
-        p.cap_count = cap_count;
-        p.authority = authority;
-        p.cap_dest = cap_dest;
-        p.core_mask = core_mask;
+        p.policy = options.policy;
+        p.flags = options.flags;
+        p.quantum = to_kos(options.quantum);
+        p.stack_base = options.stack;
+        p.stack_size = options.stack_size;
+        p.core_mask = options.core_mask;
+        p.windows = options.windows;
+        p.window_count = options.window_count;
+        p.caps = options.caps;
+        p.cap_count = options.cap_count;
+        p.cap_dest = options.cap_dest;
+        p.authority = options.authority;
         kos_thread_t h = KOS_THREAD_NONE;
         int const rc = kos_thread_create(&p, &h);
         return Handle(h, rc);
@@ -750,20 +770,6 @@ namespace kos::thread
     inline int affinity(kos_thread_t thread)
     {
         return kos_thread_affinity(thread, KOS_AFFINITY_QUERY);
-    }
-
-    // Delegate a fixed cap list to the child (default: cap i -> child index KOS_SPAWN_DELEGATED_CAP0 + i, and a
-    // grant may name its own index instead).
-    inline Handle create_caps(void (*entry)(void*), void* arg, char const* name, uint8_t prio,
-                             kos_cap_grant const* caps, uint8_t cap_count,
-                             uint8_t policy = KOS_POLICY_FIFO,
-                             std::chrono::nanoseconds quantum = std::chrono::nanoseconds{0},
-                             uint32_t authority = 0, uint16_t const* cap_dest = nullptr,
-                             void* stack = nullptr,
-                             uint32_t stack_size = 0, uint32_t core_mask = 0)
-    {
-        return create(entry, arg, name, prio, policy, quantum, stack,
-                     stack_size, nullptr, 0, caps, cap_count, authority, cap_dest, core_mask);
     }
 }
 

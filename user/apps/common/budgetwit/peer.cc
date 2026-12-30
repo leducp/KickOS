@@ -35,12 +35,7 @@ namespace
     // A parked thread of this task, or the spawn's refusal.
     int spawn_parked(uint8_t prio)
     {
-        kos_thread_params p{};
-        p.entry = parked;
-        p.name = "parked";
-        p.prio = prio;
-        kos_thread_t t = KOS_THREAD_NONE;
-        return kos_thread_create(&p, &t);
+        return kos::thread::create(parked, nullptr, "parked", prio).error();
     }
 
     // Spawns parked threads until refused, then fills its endpoints until refused, closes one and

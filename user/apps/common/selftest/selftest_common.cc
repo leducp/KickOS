@@ -184,8 +184,7 @@ namespace selftest
             int got = 0;
             for (int i = 0; i < n; i++)
             {
-                probes[i] =
-                    kos::thread::create_caps(pool_gated_worker, nullptr, "probe", 10, nullptr, 0);
+                probes[i] = kos::thread::create(pool_gated_worker, nullptr, "probe", 10);
                 if (not probes[i].valid())
                 {
                     rc = probes[i].error();
@@ -556,8 +555,7 @@ namespace selftest
             int n = 0;
             while (n < st_seat_workers and n < KICKOS_SELFTEST_SEAT_WORKERS)
             {
-                seated[n] = kos::thread::create_caps(pool_gated_worker, nullptr, "seat", 10,
-                                                     nullptr, 0);
+                seated[n] = kos::thread::create(pool_gated_worker, nullptr, "seat", 10);
                 if (not seated[n].valid())
                 {
                     break;

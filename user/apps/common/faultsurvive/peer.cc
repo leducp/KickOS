@@ -275,26 +275,16 @@ namespace
         verdict("preempt", (psw_now() & FS_PSW_PM) == 0);
     }
 
-    bool spawn(void (*entry)(void*), char const* name, uint8_t prio, void* stack,
-               kos_cap_grant const* caps, uint8_t cap_count, kos_thread_t* out)
+    bool spawn(void (*entry)(void*), char const* name, uint8_t prio,
+               kos::thread::Options const& options, kos_thread_t* out)
     {
-        kos_thread_params p = {};
-        p.entry = entry;
-        p.name = name;
-        p.prio = prio;
-        p.policy = KOS_POLICY_FIFO;
-        p.caps = caps;
-        p.cap_count = cap_count;
-        if (stack != nullptr)
-        {
-            p.stack_base = stack;
-            p.stack_size = FS_FORGE_STACK;
-        }
-        int const rc = kos_thread_create(&p, out);
-        if (rc != 0)
+        kos::thread::Handle const w = kos::thread::create(entry, nullptr, name, prio, options);
+        *out = w.id();
+        if (not w.valid())
         {
             char line[80];
-            ksnprintf(line, sizeof(line), "[fs] ERROR: the %s thread was refused (%d)\n", name, rc);
+            ksnprintf(line, sizeof(line), "[fs] ERROR: the %s thread was refused (%d)\n", name,
+                      w.error());
             kos::print(line);
             return false;
         }
@@ -328,8 +318,9 @@ namespace
         kos_cap_grant const client_caps[] = {{ep, KOS_CAP_SIGNAL}};
         kos_thread_t server = 0;
         kos_thread_t client = 0;
-        if (not spawn(head_server, "fs_server", 9, nullptr, server_caps, 1, &server)
-            or not spawn(head_client, "fs_client", 8, nullptr, client_caps, 1, &client))
+        if (not spawn(head_server, "fs_server", 9, {.caps = server_caps, .cap_count = 1}, &server)
+            or not spawn(head_client, "fs_client", 8, {.caps = client_caps, .cap_count = 1},
+                         &client))
         {
             return;
         }
@@ -339,7 +330,9 @@ namespace
         // Created below this thread's priority, so it has not run when the forge reads its stack.
         void* stack = shared_stack();
         kos_thread_t child = 0;
-        if (stack == nullptr or not spawn(first_child, "fs_first", 5, stack, nullptr, 0, &child))
+        if (stack == nullptr
+            or not spawn(first_child, "fs_first", 5,
+                         {.stack = stack, .stack_size = FS_FORGE_STACK}, &child))
         {
             return;
         }
@@ -348,7 +341,9 @@ namespace
 
         // Spinning in user mode when this thread's wake preempts it, so its context is saved.
         stack = shared_stack();
-        if (stack == nullptr or not spawn(preempt_child, "fs_preempt", 5, stack, nullptr, 0, &child))
+        if (stack == nullptr
+            or not spawn(preempt_child, "fs_preempt", 5,
+                         {.stack = stack, .stack_size = FS_FORGE_STACK}, &child))
         {
             return;
         }
@@ -441,14 +436,10 @@ namespace
         }
         uintptr_t const lo = reinterpret_cast<uintptr_t>(block);
         uintptr_t const entry = reinterpret_cast<uintptr_t>(&fs_forge_child);
-        kos_thread_params p = {};
-        p.entry = fs_forge_child;
-        p.name = "forged";
-        p.prio = FS_FORGE_CHILD_PRIO;
-        p.stack_base = block;
-        p.stack_size = FS_STACK_SIZE;
-        kos_thread_t child = KOS_THREAD_NONE;
-        int const rc = kos_thread_create(&p, &child);
+        kos::thread::Handle const child =
+            kos::thread::create(fs_forge_child, nullptr, "forged", FS_FORGE_CHILD_PRIO,
+                                {.stack = block, .stack_size = FS_STACK_SIZE});
+        int const rc = child.error();
         // Nothing that can block runs before the plant: the child would run first.
         unsigned planted = 0;
         if (rc == 0)
@@ -473,7 +464,7 @@ namespace
         {
             kos::print("[fs] [forge] no first frame on the child's user stack\n");
         }
-        (void)kos_thread_join(child, nullptr, KOS_NEVER);
+        (void)child.join();
     }
 #endif
 
@@ -502,13 +493,9 @@ namespace
     // that preempts the spinner.
     void wildspin()
     {
-        kos_thread_params p = {};
-        p.entry = wild_spin;
-        p.name = "fs_wild";
-        p.prio = FS_WILD_PRIO;
-        p.policy = KOS_POLICY_FIFO;
-        kos_thread_t spinner = KOS_THREAD_NONE;
-        int rc = kos_thread_create(&p, &spinner);
+        kos::thread::Handle const spinner =
+            kos::thread::create(wild_spin, nullptr, "fs_wild", FS_WILD_PRIO);
+        int rc = spinner.error();
         char line[64];
         if (rc != 0)
         {
@@ -519,7 +506,7 @@ namespace
         rc = -KOS_ETIMEDOUT;
         for (uint64_t i = 0; i < FS_WILD_WAKES and rc == -KOS_ETIMEDOUT; i++)
         {
-            rc = kos_thread_join(spinner, nullptr, kos_after(kos_monotonic_now(), kos_ms(1)));
+            rc = kos_thread_join(spinner.id(), nullptr, kos_after(kos_monotonic_now(), kos_ms(1)));
         }
         ksnprintf(line, sizeof(line), "[fs] ERROR: the faulter runs on, its join says %d\n", rc);
         kos::print(line);

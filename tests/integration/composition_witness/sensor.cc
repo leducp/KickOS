@@ -10,6 +10,7 @@
 // It prints with puts: the golden composition gives it a one-page stack.
 
 #include <kickos/board_config.h> // KICKOS_KERNEL_CORES
+#include <kickos/kos.h>
 #include <kickos/sys.h>
 
 #include "sample.h"
@@ -32,14 +33,10 @@ namespace
     // is the narrowing the init applied, anything else is not.
     void ask(uint8_t prio, uint32_t cores, char const* refused, char const* admitted)
     {
-        struct kos_thread_params p = {};
-        p.entry = probe_entry;
-        p.name = "probe";
-        p.prio = prio;
-        p.policy = KOS_POLICY_FIFO;
-        p.core_mask = cores;
-        kos_thread_t thread = KOS_THREAD_NONE;
-        int const rc = kos_thread_create(&p, &thread);
+        // Built from the installed package, whose interface is C++17.
+        kos::thread::Options options;
+        options.core_mask = cores;
+        int const rc = kos::thread::create(probe_entry, nullptr, "probe", prio, options).error();
         if (rc == -KOS_EPERM)
         {
             puts(refused);

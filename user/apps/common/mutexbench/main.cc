@@ -390,12 +390,8 @@ namespace
     {
         handoff_begin(ho);
         uint64_t const t0 = kos_monotonic_now().ns;
-        auto w = kos::thread::create(entry, ho, "mx_w", WAITER_PRIO, KOS_POLICY_FIFO,
-                                     std::chrono::nanoseconds{0}, nullptr, 0, nullptr, 0, nullptr,
-                                     0, 0, nullptr, WAITER_CORES);
-        auto h = kos::thread::create_caps(holder, ho, "mx_h", HOLDER_PRIO, nullptr, 0,
-                                          KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0, nullptr,
-                                          nullptr, 0, HOLDER_CORES);
+        auto w = kos::thread::create(entry, ho, "mx_w", WAITER_PRIO, {.core_mask = WAITER_CORES});
+        auto h = kos::thread::create(holder, ho, "mx_h", HOLDER_PRIO, {.core_mask = HOLDER_CORES});
         if (not w.valid() or not h.valid())
         {
             (void)w.cancel(KOS_CANCEL_KILL);
@@ -428,9 +424,7 @@ namespace
         params.window_count = 1;
         kos_task_t peer = KOS_TASK_NONE;
         int const created = kickos::apps::create_peer("mutexbench_peer", params, &peer);
-        auto h = kos::thread::create_caps(holder, ho, "mx_h", HOLDER_PRIO, nullptr, 0,
-                                          KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0, nullptr,
-                                          nullptr, 0, HOLDER_CORES);
+        auto h = kos::thread::create(holder, ho, "mx_h", HOLDER_PRIO, {.core_mask = HOLDER_CORES});
         if (created != 0 or not h.valid())
         {
             (void)h.cancel(KOS_CANCEL_KILL);
@@ -679,12 +673,8 @@ namespace
         ho->taken = 0;
         ho->rounds = g_ho.rounds;
         uint64_t const t0 = kos_monotonic_now().ns;
-        auto w = kos::thread::create_caps(ponger, ho, "mx_sw", WAITER_PRIO, nullptr, 0,
-                                          KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0, nullptr,
-                                          nullptr, 0, WAITER_CORES);
-        auto h = kos::thread::create_caps(pinger, ho, "mx_sh", HOLDER_PRIO, nullptr, 0,
-                                          KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0, nullptr,
-                                          nullptr, 0, HOLDER_CORES);
+        auto w = kos::thread::create(ponger, ho, "mx_sw", WAITER_PRIO, {.core_mask = WAITER_CORES});
+        auto h = kos::thread::create(pinger, ho, "mx_sh", HOLDER_PRIO, {.core_mask = HOLDER_CORES});
         if (not w.valid() or not h.valid())
         {
             (void)w.cancel(KOS_CANCEL_KILL);
@@ -771,9 +761,7 @@ namespace
 
     kos::thread::Handle crowd_spawn(void (*entry)(void*), char const* name, uint8_t prio)
     {
-        return kos::thread::create_caps(entry, nullptr, name, prio, nullptr, 0, KOS_POLICY_FIFO,
-                                        std::chrono::nanoseconds{0}, 0, nullptr, nullptr, 0,
-                                        HOLDER_CORES);
+        return kos::thread::create(entry, nullptr, name, prio, {.core_mask = HOLDER_CORES});
     }
 
     kos::thread::Handle g_crowd_t[CROWD + 1];

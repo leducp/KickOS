@@ -115,18 +115,15 @@ int main(int, char**)
     uint32_t const core_victim = (static_cast<uint32_t>(here) + 2u) % KICKOS_KERNEL_CORES;
     victim_mask = 1u << core_victim;
 #endif
-    auto const v =
-        kos::thread::create_caps(victim, nullptr, "victim", 10, nullptr, 0, KOS_POLICY_FIFO,
-                                 std::chrono::nanoseconds{0}, 0, nullptr, nullptr, 0, victim_mask);
+    auto const v = kos::thread::create(victim, nullptr, "victim", 10, {.core_mask = victim_mask});
     if (not v.valid() or kos_sem_wait(&g_ready, KOS_NEVER) != 0)
     {
         kos_print("[deadstack] ERROR: the victim never published its page\n");
         return 1;
     }
 #if KICKOS_KERNEL_CORES > 1
-    auto const r = kos::thread::create(reader, nullptr, "reader", PRIO_SPINNER, KOS_POLICY_FIFO,
-                                       std::chrono::nanoseconds{0}, nullptr, 0, nullptr, 0, nullptr,
-                                       0, 0, nullptr, 1u << core_reader);
+    auto const r = kos::thread::create(reader, nullptr, "reader", PRIO_SPINNER,
+                                       {.core_mask = 1u << core_reader});
     if (not r.valid())
     {
         kos_print("[deadstack] ERROR: reader spawn refused\n");

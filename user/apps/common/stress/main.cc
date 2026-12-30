@@ -225,10 +225,10 @@ int run_stress_round(int pairs, int sleepers, int live)
             policy = KOS_POLICY_RR;
             quantum = std::chrono::microseconds{300};
         }
-        auto a = kos::thread::create(ping, reinterpret_cast<void*>(uintptr_t(i)), "ping",
-                                     prio, policy, quantum);
-        auto b = kos::thread::create(pong, reinterpret_cast<void*>(uintptr_t(i)), "pong",
-                                     prio, policy, quantum);
+        auto a = kos::thread::create(ping, reinterpret_cast<void*>(uintptr_t(i)), "ping", prio,
+                                     {.policy = policy, .quantum = quantum});
+        auto b = kos::thread::create(pong, reinterpret_cast<void*>(uintptr_t(i)), "pong", prio,
+                                     {.policy = policy, .quantum = quantum});
         if (not a.valid() or not b.valid())
         {
             ok = false;

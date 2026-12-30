@@ -148,7 +148,7 @@ bool fp_fresh_starts_clean()
     }
     kos_cap_grant const caps[] = {{ep, KOS_CAP_WAIT}};
     kos::thread::Handle const srv =
-        kos::thread::create_caps(server, nullptr, "fpsrv", PRIO_READER, caps, 1);
+        kos::thread::create(server, nullptr, "fpsrv", PRIO_READER, {.caps = caps, .cap_count = 1});
     if (not srv.valid())
     {
         kos::print("  FP FAIL: the fastpath reader could not be created\n");

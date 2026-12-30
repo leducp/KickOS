@@ -273,8 +273,7 @@ int main(int, char**)
     // (KICKOS_PRIO_MIN) below the beat and storms: the storm can never starve the heartbeat by
     // hogging the CPU, so a wedged console isolates the foreign-SR0 storm as the cause. The beat
     // is spawned at the entry's own priority, so it first runs once the entry drops.
-    auto const p = kos::thread::create(heartbeat, nullptr, "inprstorm-beat", 2, KOS_POLICY_FIFO,
-                                       std::chrono::nanoseconds{0});
+    auto const p = kos::thread::create(heartbeat, nullptr, "inprstorm-beat", 2);
     if (not p.valid())
     {
         char e[64];

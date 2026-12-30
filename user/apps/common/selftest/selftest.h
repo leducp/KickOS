@@ -314,13 +314,10 @@ namespace selftest
     // priority alone. One kernel core carries no placement.
 #if KICKOS_KERNEL_CORES > 1
     inline kos::thread::Handle irq_spawn(void (*entry)(void*), void* arg, char const* name,
-                                         uint8_t prio, kos_cap_grant const* caps, uint8_t count,
-                                         uint8_t policy = KOS_POLICY_FIFO,
-                                         std::chrono::nanoseconds quantum = 0ns,
-                                         uint32_t authority = 0, uint16_t const* cap_dest = nullptr)
+                                         uint8_t prio, kos::thread::Options options = {})
     {
-        return kos::thread::create_caps(entry, arg, name, prio, caps, count, policy, quantum,
-                                        authority, cap_dest, nullptr, 0, TAP_PIN_CORE);
+        options.core_mask = TAP_PIN_CORE;
+        return kos::thread::create(entry, arg, name, prio, options);
     }
 
     template <void (*Arm)()>
@@ -339,7 +336,7 @@ namespace selftest
 #define TAP_ADD_IRQ(name, fn, ...) TAP_ADD(name, main_pinned<fn> __VA_OPT__(, ) __VA_ARGS__)
 #define TAP_ADD_PINNED(name, fn, ...) TAP_ADD(name, main_pinned<fn> __VA_OPT__(, ) __VA_ARGS__)
 #else
-#define irq_spawn kos::thread::create_caps
+#define irq_spawn kos::thread::create
 #define TAP_ADD_IRQ(name, ...) TAP_ADD(name, __VA_ARGS__)
 #define TAP_ADD_PINNED(name, ...) TAP_ADD(name, __VA_ARGS__)
 #endif

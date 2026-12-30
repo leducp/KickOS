@@ -151,8 +151,11 @@ namespace
         for (unsigned i = 0; i < THREADS; i++)
         {
             g_result[i] = {};
-            threads[i] = kos::thread::create(entry, reinterpret_cast<void*>(static_cast<uintptr_t>(i)),
-                                             "racer", 1, KOS_POLICY_RR, QUANTUM, stacks[i], STACK);
+            threads[i] = kos::thread::create(entry,
+                                             reinterpret_cast<void*>(static_cast<uintptr_t>(i)),
+                                             "racer", 1,
+                                             {.policy = KOS_POLICY_RR, .quantum = QUANTUM,
+                                              .stack = stacks[i], .stack_size = STACK});
             if (not threads[i].valid())
             {
                 printf("[preempt] %s: thread %u refused (%d)\n", name, i, threads[i].error());

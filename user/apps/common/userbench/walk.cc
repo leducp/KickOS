@@ -51,9 +51,7 @@ namespace
 
     kos::thread::Handle od_spawn(void (*entry)(void*), void* arg, char const* name)
     {
-        return kos::thread::create(entry, arg, name, OD_PRIO, KOS_POLICY_FIFO,
-                                   std::chrono::nanoseconds{0}, nullptr, 0, nullptr, 0, nullptr, 0,
-                                   0, nullptr, g_od_core_mask);
+        return kos::thread::create(entry, arg, name, OD_PRIO, {.core_mask = g_od_core_mask});
     }
 
     // The yield runs every seated walker to its park.

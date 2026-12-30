@@ -86,8 +86,10 @@ int main(int, char**)
     {
         ready = kos::thread::create(sleeper, nullptr, "sleeper", 5).valid() and ready;
     }
-    ready = kos::thread::create_caps(server, nullptr, "server", 7, receives, 1).valid() and ready;
-    ready = kos::thread::create_caps(caller, nullptr, "caller", 7, calls, 1).valid() and ready;
+    ready = kos::thread::create(server, nullptr, "server", 7,
+                                {.caps = receives, .cap_count = 1}).valid() and ready;
+    ready = kos::thread::create(caller, nullptr, "caller", 7,
+                                {.caps = calls, .cap_count = 1}).valid() and ready;
     if (not ready)
     {
         kos::print("tele_pingpong: a worker was refused\n");

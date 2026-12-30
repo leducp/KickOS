@@ -975,16 +975,13 @@ void cxxtest_threads(void (*report)(char const*, bool))
         }
 #endif
         {
-            kos_thread_params p = {};
-            p.entry = inherit_entry;
-            p.flags = KOS_THREAD_INHERIT_PRIO;
-            kos_thread_t h = KOS_THREAD_NONE;
-            int const rc = kos_thread_create(&p, &h);
-            if (rc == 0)
+            auto const w = kos::thread::create(inherit_entry, nullptr, nullptr, 0,
+                                               {.flags = KOS_THREAD_INHERIT_PRIO});
+            if (w.valid())
             {
-                (void)kos_thread_join(h, nullptr, KOS_NEVER);
+                (void)w.join();
             }
-            report("a thread inheriting its priority ignores the one it names", rc == 0);
+            report("a thread inheriting its priority ignores the one it names", w.valid());
         }
         {
             std::thread a(holder_a);

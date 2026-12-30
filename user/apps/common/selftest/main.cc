@@ -430,10 +430,8 @@ namespace
         kos::thread::Handle b;
         ArmHold hold;
         TAP_HOLD(hold.thread(&a) and hold.thread(&b));
-        a = kos::thread::create_caps(fifo_worker, reinterpret_cast<void*>('A'), "fifoA", 10,
-                                     nullptr, 0);
-        b = kos::thread::create_caps(fifo_worker, reinterpret_cast<void*>('B'), "fifoB", 10,
-                                     nullptr, 0);
+        a = kos::thread::create(fifo_worker, reinterpret_cast<void*>('A'), "fifoA", 10);
+        b = kos::thread::create(fifo_worker, reinterpret_cast<void*>('B'), "fifoB", 10);
         TAP_CHECK(a.valid() and b.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(log_eq("AB"));
@@ -464,9 +462,9 @@ namespace
         TAP_HOLD(hold.thread(&hi) and hold.thread(&lo));
         TAP_CHECK(kos_sem_init(&g_go, 0) == 0);
         // Each create readies a thread above main, which runs before the create returns.
-        hi = kos::thread::create_caps(preempt_high, nullptr, "high", 20, nullptr, 0);
+        hi = kos::thread::create(preempt_high, nullptr, "high", 20);
         log_put('r');
-        lo = kos::thread::create_caps(preempt_low, nullptr, "low", 8, nullptr, 0);
+        lo = kos::thread::create(preempt_low, nullptr, "low", 8);
         TAP_CHECK(hi.valid() and lo.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(log_eq("hrlHL"));
@@ -503,7 +501,7 @@ namespace
         TAP_CHECK(kos_sem_init(&g_tp_go, 0) == 0);
         uintptr_t const before = read_tp();
         // Above main on main's core: it plants and parks before the create returns.
-        w = irq_spawn(tp_scribbler, nullptr, "tpW", 20, nullptr, 0);
+        w = irq_spawn(tp_scribbler, nullptr, "tpW", 20);
         uintptr_t const after = read_tp();
         TAP_CHECK(w.valid());
         TAP_CHECK(g_tp_planted != 0u);
@@ -566,7 +564,7 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
         // Above main: it plants and exits before the create returns.
-        w = irq_spawn(utrap_planter, nullptr, "utrapW", 20, nullptr, 0);
+        w = irq_spawn(utrap_planter, nullptr, "utrapW", 20);
         uint32_t const marked = utrap_marked();
         TAP_CHECK(w.valid());
         TAP_CHECK(g_utrap_planted != 0u);
@@ -608,7 +606,7 @@ namespace
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create_caps(clkset_unpriv_worker, nullptr, "clkset", 10, nullptr, 0);
+        w = kos::thread::create(clkset_unpriv_worker, nullptr, "clkset", 10);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(kos_cpu_clock_set(KOS_PSTATE_LOW) == 0u);
@@ -683,8 +681,8 @@ namespace
         kos_irq_ack(irq);
         kos_cap_grant wcaps[] = {{irq, KOS_CAP_WAIT}, {note, CH_FULL}};
         kos_cap_grant icaps[] = {{irq, KOS_CAP_SIGNAL}};
-        w = irq_spawn(irq_waiter, nullptr, "irqW", 15, wcaps, 2);
-        inj = kos::thread::create_caps(irq_raiser, nullptr, "irqI", 8, icaps, 1);
+        w = irq_spawn(irq_waiter, nullptr, "irqW", 15, {.caps = wcaps, .cap_count = 2});
+        inj = kos::thread::create(irq_raiser, nullptr, "irqI", 8, {.caps = icaps, .cap_count = 1});
         TAP_CHECK(w.valid() and inj.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_irq_raised == 0);
@@ -779,10 +777,12 @@ namespace
         TAP_HOLD(hold.thread(&a) and hold.thread(&b));
         TAP_CHECK(kos_sem_init(&g_gate, 0) == 0);
         // Must stay UNPRIVILEGED: that is what exercises the region reload per slice.
-        a = kos::thread::create_caps(rr_burner, nullptr, "rrA", 10,
-                                     nullptr, 0, KOS_POLICY_RR, std::chrono::nanoseconds{quantum});
-        b = kos::thread::create_caps(rr_spinner, nullptr, "rrB", 10,
-                                     nullptr, 0, KOS_POLICY_RR, std::chrono::nanoseconds{quantum});
+        a = kos::thread::create(rr_burner, nullptr, "rrA", 10,
+                                {.policy = KOS_POLICY_RR,
+                                 .quantum = std::chrono::nanoseconds{quantum}});
+        b = kos::thread::create(rr_spinner, nullptr, "rrB", 10,
+                                {.policy = KOS_POLICY_RR,
+                                 .quantum = std::chrono::nanoseconds{quantum}});
         TAP_CHECK(a.valid() and b.valid());
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
@@ -865,14 +865,14 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.thread(&a) and hold.thread(&b));
         TAP_CHECK(kos_sem_init(&g_gate, 0) == 0);
-        a = kos::thread::create_caps(ucas_adder, reinterpret_cast<void*>(uintptr_t{0}), "ucasA",
-                                     10, nullptr, 0, KOS_POLICY_RR,
-                                     std::chrono::nanoseconds{quantum}, 0, nullptr, nullptr, 0,
-                                     TAP_PIN_CORE);
-        b = kos::thread::create_caps(ucas_adder, reinterpret_cast<void*>(uintptr_t{1}), "ucasB",
-                                     10, nullptr, 0, KOS_POLICY_RR,
-                                     std::chrono::nanoseconds{quantum}, 0, nullptr, nullptr, 0,
-                                     TAP_PIN_CORE);
+        a = kos::thread::create(ucas_adder, reinterpret_cast<void*>(uintptr_t{0}), "ucasA", 10,
+                                {.policy = KOS_POLICY_RR,
+                                 .quantum = std::chrono::nanoseconds{quantum},
+                                 .core_mask = TAP_PIN_CORE});
+        b = kos::thread::create(ucas_adder, reinterpret_cast<void*>(uintptr_t{1}), "ucasB", 10,
+                                {.policy = KOS_POLICY_RR,
+                                 .quantum = std::chrono::nanoseconds{quantum},
+                                 .core_mask = TAP_PIN_CORE});
         TAP_CHECK(a.valid() and b.valid());
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
@@ -954,12 +954,14 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.thread(&a) and hold.thread(&b));
         TAP_CHECK(kos_sem_init(&g_gate, 0) == 0);
-        a = kos::thread::create_caps(sc1_compare, nullptr, "sc1W", 10, nullptr, 0,
-                                     KOS_POLICY_RR, std::chrono::nanoseconds{quantum}, 0, nullptr,
-                                     nullptr, 0, TAP_PIN_CORE);
-        b = kos::thread::create_caps(sc1_compare, &g_sc1_z, "sc1Z", 10, nullptr, 0,
-                                     KOS_POLICY_RR, std::chrono::nanoseconds{quantum}, 0, nullptr,
-                                     nullptr, 0, TAP_PIN_CORE);
+        a = kos::thread::create(sc1_compare, nullptr, "sc1W", 10,
+                                {.policy = KOS_POLICY_RR,
+                                 .quantum = std::chrono::nanoseconds{quantum},
+                                 .core_mask = TAP_PIN_CORE});
+        b = kos::thread::create(sc1_compare, &g_sc1_z, "sc1Z", 10,
+                                {.policy = KOS_POLICY_RR,
+                                 .quantum = std::chrono::nanoseconds{quantum},
+                                 .core_mask = TAP_PIN_CORE});
         TAP_CHECK(a.valid() and b.valid());
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
@@ -1094,10 +1096,8 @@ namespace
         kos::thread::Handle s;
         ArmHold hold;
         TAP_HOLD(hold.thread(&l) and hold.thread(&s));
-        l = kos::thread::create_caps(sleeper, reinterpret_cast<void*>(uintptr_t{40}), "sleepL", 10,
-                                     nullptr, 0);
-        s = kos::thread::create_caps(sleeper, reinterpret_cast<void*>(uintptr_t{10}), "sleepS", 10,
-                                     nullptr, 0);
+        l = kos::thread::create(sleeper, reinterpret_cast<void*>(uintptr_t{40}), "sleepL", 10);
+        s = kos::thread::create(sleeper, reinterpret_cast<void*>(uintptr_t{10}), "sleepS", 10);
         uint32_t const spawned = stamp_now();
         TAP_CHECK(l.valid() and s.valid());
         TAP_CHECK(hold.joined());
@@ -1143,10 +1143,8 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.thread(&a) and hold.thread(&b));
         TAP_CHECK(kos_sem_init(&g_multi, 0) == 0);
-        a = irq_spawn(multi_worker, reinterpret_cast<void*>('A'), "multiA", TAP_PRIO_PARKS,
-                      nullptr, 0);
-        b = irq_spawn(multi_worker, reinterpret_cast<void*>('B'), "multiB", TAP_PRIO_PARKS,
-                      nullptr, 0);
+        a = irq_spawn(multi_worker, reinterpret_cast<void*>('A'), "multiA", TAP_PRIO_PARKS);
+        b = irq_spawn(multi_worker, reinterpret_cast<void*>('B'), "multiB", TAP_PRIO_PARKS);
         TAP_CHECK(a.valid() and b.valid());
         kos_yield();
         kos_sem_post(&g_multi);
@@ -1270,8 +1268,8 @@ namespace
         note = notify_for_line(irq);
         TAP_CHECK(note != KOS_CAP_NONE);
         kos_cap_grant const raise[] = {{irq, KOS_CAP_SIGNAL}};
-        devw = irq_spawn(irq_device, g_mmio, "irqdev", 15, raise, 1, KOS_POLICY_FIFO, 0ns,
-                         KOS_AUTH_MEMORY);
+        devw = irq_spawn(irq_device, g_mmio, "irqdev", 15,
+                         {.caps = raise, .cap_count = 1, .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(devw.valid());
         TAP_CHECK(kos_sem_wait(&g_irqdev_inited, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(g_irqdev_granted == 0);
@@ -1287,8 +1285,9 @@ namespace
 #else
         uint32_t const drv_core = 0;
 #endif
-        drv = kos::thread::create(irq_driver, g_mmio, "irqdrv", 15, KOS_POLICY_FIFO, 0ns, nullptr,
-                                  0, &mmio_window, 1, caps, 2, 0, nullptr, drv_core);
+        drv = kos::thread::create(irq_driver, g_mmio, "irqdrv", 15,
+                                  {.core_mask = drv_core, .windows = &mmio_window,
+                                   .window_count = 1, .caps = caps, .cap_count = 2});
         TAP_CHECK(drv.valid());
         // The driver is the notification's sole holder, so its exit frees it.
         TAP_CHECK(hold.close(&note) == 0);
@@ -1334,7 +1333,8 @@ namespace
         TAP_CHECK(note != KOS_CAP_NONE);
         kos_irq_ack(irq); // arm the freshly-claimed (masked) line
         kos_cap_grant caps[] = {{irq, KOS_CAP_WAIT}, {note, CH_FULL}};
-        drv = irq_spawn(mask_driver, nullptr, "maskdrv", IRQ_DRV_PRIO, caps, 2);
+        drv = irq_spawn(mask_driver, nullptr, "maskdrv", IRQ_DRV_PRIO,
+                        {.caps = caps, .cap_count = 2});
         TAP_CHECK(drv.valid());
         TAP_CHECK(hold.close(&note) == 0);
         // Driver is bound to the object, about to wait
@@ -1442,7 +1442,8 @@ namespace
         TAP_CHECK(note != KOS_CAP_NONE);
         kos_irq_ack(irq); // arm the freshly-claimed (masked) line
         kos_cap_grant caps[] = {{irq, KOS_CAP_WAIT}, {note, CH_FULL}};
-        drv = irq_spawn(discard_driver, nullptr, "discirq", IRQ_DRV_PRIO, caps, 2);
+        drv = irq_spawn(discard_driver, nullptr, "discirq", IRQ_DRV_PRIO,
+                        {.caps = caps, .cap_count = 2});
         TAP_CHECK(drv.valid());
         TAP_CHECK(hold.close(&note) == 0);
         TAP_CHECK(kos_sem_wait(&g_irq_ready, after_us(STALL_TOLERANT_US)) == 0);
@@ -1518,8 +1519,8 @@ namespace
         kos_irq_ack(irq); // arm the freshly-claimed (masked) line before raising it
         kos_cap_grant caps[] = {{note, CH_FULL}};
         uint16_t const dest[] = {CH_NOTE};
-        drv = irq_spawn(autorearm_driver, nullptr, "autoirq", 15, caps, 1,
-                        KOS_POLICY_FIFO, 0ns, /*authority=*/0, dest);
+        drv = irq_spawn(autorearm_driver, nullptr, "autoirq", 15,
+                        {.caps = caps, .cap_count = 1, .cap_dest = dest});
         TAP_CHECK(drv.valid());
         TAP_CHECK(hold.close(&note) == 0);
         // main keeps the line until the arm is over: it raises it, and the driver holds no
@@ -1574,7 +1575,8 @@ namespace
         TAP_CHECK(note != KOS_CAP_NONE);
         kos_irq_ack(irq); // arm: every raise below must target an ARMED line
         kos_cap_grant caps[] = {{irq, KOS_CAP_WAIT}, {note, CH_FULL}};
-        drv = irq_spawn(phantom_driver, nullptr, "phantirq", IRQ_DRV_PRIO, caps, 2);
+        drv = irq_spawn(phantom_driver, nullptr, "phantirq", IRQ_DRV_PRIO,
+                        {.caps = caps, .cap_count = 2});
         TAP_CHECK(drv.valid());
         TAP_CHECK(hold.close(&note) == 0);
         TAP_CHECK(kos_sem_wait(&g_irq_ready, after_us(STALL_TOLERANT_US)) == 0);
@@ -1627,7 +1629,7 @@ namespace
         TAP_CHECK(s->word == 1u);
         TAP_CHECK(kos_sem_wait(s, KOS_POLL) == 0);
         TAP_CHECK(kos_sem_wait(s, KOS_POLL) == -KOS_EAGAIN);
-        p = irq_spawn(sem_timed_poster, nullptr, "stpost", TAP_PRIO_AFTER, nullptr, 0);
+        p = irq_spawn(sem_timed_poster, nullptr, "stpost", TAP_PRIO_AFTER);
         TAP_CHECK(p.valid());
         TAP_CHECK(kos_sem_wait(s, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(hold.joined());
@@ -1676,9 +1678,9 @@ namespace
         TAP_HOLD(hold.thread(&a) and hold.thread(&b) and hold.thread(&c));
         kos_mutex_t* const m = mtx_fresh(&g_mb_m);
         g_mtx_shared = 0;
-        a = kos::thread::create_caps(mtx_basic_worker, m, "mbA", 10, nullptr, 0);
-        b = kos::thread::create_caps(mtx_basic_worker, m, "mbB", 10, nullptr, 0);
-        c = kos::thread::create_caps(mtx_basic_worker, m, "mbC", 10, nullptr, 0);
+        a = kos::thread::create(mtx_basic_worker, m, "mbA", 10);
+        b = kos::thread::create(mtx_basic_worker, m, "mbB", 10);
+        c = kos::thread::create(mtx_basic_worker, m, "mbC", 10);
         TAP_CHECK(a.valid() and b.valid() and c.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_mtx_shared == 3 * MTX_ITERS);
@@ -1788,10 +1790,10 @@ namespace
         kos_mutex_t* const m = mtx_fresh(&g_pi_m);
         TAP_CHECK(kos_sem_init(&g_gate, 0) == 0);
         TAP_CHECK(kos_sem_init(&g_pi_go, 0) == 0);
-        lo = kos::thread::create_caps(pi_low, m, "piLo", 8, nullptr, 0);
-        hi = kos::thread::create_caps(pi_high, m, "piHi", 20, nullptr, 0);
-        md = kos::thread::create_caps(pi_med, nullptr, "piMd", 12, nullptr, 0);
-        pe = kos::thread::create_caps(pi_peer, nullptr, "piPe", 8, nullptr, 0);
+        lo = kos::thread::create(pi_low, m, "piLo", 8);
+        hi = kos::thread::create(pi_high, m, "piHi", 20);
+        md = kos::thread::create(pi_med, nullptr, "piMd", 12);
+        pe = kos::thread::create(pi_peer, nullptr, "piPe", 8);
         TAP_CHECK(lo.valid() and hi.valid() and md.valid() and pe.valid());
         stage_release();
         TAP_CHECK(hold.joined());
@@ -1875,10 +1877,10 @@ namespace
         TAP_CHECK(kos_sem_init(&g_gate, 0) == 0);
         TAP_CHECK(kos_sem_init(&g_ch_up, 0) == 0);
         TAP_CHECK(kos_sem_init(&g_ch_on, 0) == 0);
-        c = kos::thread::create_caps(ch_c, nullptr, "chC", 5, nullptr, 0);
-        b = kos::thread::create_caps(ch_b, nullptr, "chB", 10, nullptr, 0);
-        a = kos::thread::create_caps(ch_a, nullptr, "chA", 20, nullptr, 0);
-        d = kos::thread::create_caps(ch_d, nullptr, "chD", 15, nullptr, 0);
+        c = kos::thread::create(ch_c, nullptr, "chC", 5);
+        b = kos::thread::create(ch_b, nullptr, "chB", 10);
+        a = kos::thread::create(ch_a, nullptr, "chA", 20);
+        d = kos::thread::create(ch_d, nullptr, "chD", 15);
         TAP_CHECK(c.valid() and b.valid() and a.valid() and d.valid());
         stage_release();
         TAP_CHECK(hold.joined());
@@ -1926,8 +1928,8 @@ namespace
         TAP_HOLD(hold.thread(&ow) and hold.thread(&wt));
         kos_mutex_t* const m = mtx_fresh(&g_od_m);
         TAP_CHECK(kos_sem_init(&g_od_holds, 0) == 0);
-        wt = irq_spawn(od_waiter, m, "odWt", 12, nullptr, 0);
-        ow = irq_spawn(od_owner, m, "odOwn", 8, nullptr, 0);
+        wt = irq_spawn(od_waiter, m, "odWt", 12);
+        ow = irq_spawn(od_owner, m, "odOwn", 8);
         TAP_CHECK(ow.valid() and wt.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK((g_od_at_death & KOS_WORD_WAITERS) != 0); // the waiter was parked on it
@@ -2004,8 +2006,8 @@ namespace
         (void)mtx_fresh(&g_cyc_m2);
         TAP_CHECK(kos_sem_init(&g_cyc_have1, 0) == 0 and kos_sem_init(&g_cyc_have2, 0) == 0);
         TAP_CHECK(kos_sem_init(&g_cyc_go_a, 0) == 0 and kos_sem_init(&g_cyc_go_b, 0) == 0);
-        a = kos::thread::create_caps(cyc_a, nullptr, "cycA", 10, nullptr, 0);
-        b = kos::thread::create_caps(cyc_b, nullptr, "cycB", 10, nullptr, 0);
+        a = kos::thread::create(cyc_a, nullptr, "cycA", 10);
+        b = kos::thread::create(cyc_b, nullptr, "cycB", 10);
         TAP_CHECK(a.valid() and b.valid());
         TAP_CHECK(kos_sem_wait(&g_cyc_have1, after_us(STALL_TOLERANT_US)) == 0); // A owns M1
         TAP_CHECK(kos_mutex_lock(m1, KOS_POLL) == -KOS_EBUSY);
@@ -2077,14 +2079,14 @@ namespace
             {
                 ArmHold quick(AH_PARK_US);
                 TAP_HOLD(quick.thread(&parked));
-                parked = kos::thread::create_caps(ah_parked, nullptr, "ahP", 10, nullptr, 0);
+                parked = kos::thread::create(ah_parked, nullptr, "ahP", 10);
                 TAP_CHECK(parked.valid());
             }
             TAP_CHECK(parked.join_for(std::chrono::microseconds{0}) != -KOS_ETIMEDOUT);
-            locker = kos::thread::create_caps(ah_locker, m, "ahK", 10, nullptr, 0);
+            locker = kos::thread::create(ah_locker, m, "ahK", 10);
             TAP_CHECK(locker.valid());
             // Below main, so it has run only if the hold joined it.
-            last = irq_spawn(ah_last, nullptr, "ahL", TAP_PRIO_AFTER, nullptr, 0);
+            last = irq_spawn(ah_last, nullptr, "ahL", TAP_PRIO_AFTER);
             TAP_CHECK(last.valid());
         }
         TAP_CHECK(ep == KOS_CAP_NONE and note == KOS_CAP_NONE);
@@ -2157,9 +2159,9 @@ namespace
         (void)mtx_fresh(&g_mh_m2);
         TAP_CHECK(kos_sem_init(&g_mh_go_d, 0) == 0);
         TAP_CHECK(kos_sem_init(&g_mh_go_h, 0) == 0);
-        h = irq_spawn(mh_h, nullptr, "mhH", 20, nullptr, 0);
-        d = irq_spawn(mh_d, nullptr, "mhD", 12, nullptr, 0);
-        b = irq_spawn(mh_b, nullptr, "mhB", 6, nullptr, 0);
+        h = irq_spawn(mh_h, nullptr, "mhH", 20);
+        d = irq_spawn(mh_d, nullptr, "mhD", 12);
+        b = irq_spawn(mh_b, nullptr, "mhB", 6);
         TAP_CHECK(b.valid() and h.valid() and d.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(log_eq("bdhxHD"));
@@ -2188,7 +2190,7 @@ namespace
         TAP_CHECK(kos_mutex_lock(m, KOS_NEVER) == 0);
         g_nonowner_rc = -99;
         g_nonowner_entry_rc = -99;
-        w = kos::thread::create_caps(nonowner_unlock, m, "nonown", 10, nullptr, 0);
+        w = kos::thread::create(nonowner_unlock, m, "nonown", 10);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_nonowner_rc == -KOS_EPERM);
@@ -2215,7 +2217,7 @@ namespace
         kos_mutex_t* const m = mtx_fresh(&g_ods_m);
         ArmHold hold;
         TAP_HOLD(hold.owned(m) and hold.thread(&ow));
-        ow = kos::thread::create_caps(od_solo_owner, m, "odSolo", 8, nullptr, 0);
+        ow = kos::thread::create(od_solo_owner, m, "odSolo", 8);
         TAP_CHECK(ow.valid());
         TAP_CHECK(hold.joined()); // the owner acquired, then exited owning
         // A lock left on the dead owner would block forever; this one acquires, told of the
@@ -2270,9 +2272,9 @@ namespace
         TAP_HOLD(hold.thread(&sp) and hold.thread(&pp) and hold.thread(&qq));
         TAP_CHECK(kos_sem_init(&g_gate, 0) == 0);
         TAP_CHECK(kos_sem_init(&g_sp_go, 0) == 0);
-        sp = kos::thread::create_caps(sp_self, nullptr, "spSelf", SP_LOW, nullptr, 0);
-        pp = kos::thread::create_caps(sp_peer, nullptr, "spPeer", SP_PEER, nullptr, 0);
-        qq = kos::thread::create_caps(sp_equal, nullptr, "spEq", SP_LOW, nullptr, 0);
+        sp = kos::thread::create(sp_self, nullptr, "spSelf", SP_LOW);
+        pp = kos::thread::create(sp_peer, nullptr, "spPeer", SP_PEER);
+        qq = kos::thread::create(sp_equal, nullptr, "spEq", SP_LOW);
         TAP_CHECK(sp.valid() and pp.valid() and qq.valid());
         stage_release();
         TAP_CHECK(hold.joined());
@@ -2342,10 +2344,10 @@ namespace
         TAP_CHECK(kos_sem_init(&g_pb_go, 0) == 0);
         void* const med_tag = reinterpret_cast<void*>(static_cast<uintptr_t>('m'));
         void* const k_tag = reinterpret_cast<void*>(static_cast<uintptr_t>('k'));
-        lo = kos::thread::create_caps(pb_low, m, "pbLo", PB_LOW, nullptr, 0);
-        hi = kos::thread::create_caps(pb_high, m, "pbHi", PB_HIGH, nullptr, 0);
-        md = kos::thread::create_caps(pb_waiter, med_tag, "pbMd", PB_MED, nullptr, 0);
-        kw = kos::thread::create_caps(pb_waiter, k_tag, "pbK", PB_K, nullptr, 0);
+        lo = kos::thread::create(pb_low, m, "pbLo", PB_LOW);
+        hi = kos::thread::create(pb_high, m, "pbHi", PB_HIGH);
+        md = kos::thread::create(pb_waiter, med_tag, "pbMd", PB_MED);
+        kw = kos::thread::create(pb_waiter, k_tag, "pbK", PB_K);
         TAP_CHECK(lo.valid() and hi.valid() and md.valid() and kw.valid());
         stage_release();
         TAP_CHECK(hold.joined());
@@ -2382,15 +2384,15 @@ namespace
         // Two grants naming one slot: the second install would overwrite the first and
         // leak its reference, so the list is refused whole.
         uint16_t const collide[] = {KOS_SPAWN_DELEGATED_CAP0, KOS_SPAWN_DELEGATED_CAP0};
-        TAP_CHECK(kos::thread::create_caps(capdest_never_runs, nullptr, "cd1", 10, caps, 2,
-                                           KOS_POLICY_FIFO, 0ns, 0, collide)
+        TAP_CHECK(kos::thread::create(capdest_never_runs, nullptr, "cd1", 10,
+                                      {.caps = caps, .cap_count = 2, .cap_dest = collide})
                       .error() == -KOS_EINVAL);
 
         // A destination past the child's table. No table reaches KCAP_RESERVED_INDEX, so index
         // 65535 is out of range on every board.
         uint16_t const far_off[] = {KOS_SPAWN_DELEGATED_CAP0, 65535};
-        TAP_CHECK(kos::thread::create_caps(capdest_never_runs, nullptr, "cd2", 10, caps, 2,
-                                           KOS_POLICY_FIFO, 0ns, 0, far_off)
+        TAP_CHECK(kos::thread::create(capdest_never_runs, nullptr, "cd2", 10,
+                                      {.caps = caps, .cap_count = 2, .cap_dest = far_off})
                       .error() == -KOS_EINVAL);
 
         // A table wider than any the system seats is malformed, and never -KOS_EAGAIN.
@@ -2405,15 +2407,15 @@ namespace
         // A collision with a DEFAULTED entry counts too: entry 0 defaults to child_cap(0) and
         // entry 1 names it explicitly.
         uint16_t const vs_default[] = {0, KOS_SPAWN_DELEGATED_CAP0};
-        TAP_CHECK(kos::thread::create_caps(capdest_never_runs, nullptr, "cd3", 10, caps, 2,
-                                           KOS_POLICY_FIFO, 0ns, 0, vs_default)
+        TAP_CHECK(kos::thread::create(capdest_never_runs, nullptr, "cd3", 10,
+                                      {.caps = caps, .cap_count = 2, .cap_dest = vs_default})
                       .error() == -KOS_EINVAL);
 
         // The POSITIVE half: the notification at child_cap(2) with nothing at child_cap(0) or
         // child_cap(1).
         uint16_t const at3[] = {CAPDEST_AT};
-        w = kos::thread::create_caps(capdest_probe, nullptr, "cdp", 15, caps, 1, KOS_POLICY_FIFO,
-                                     0ns, 0, at3);
+        w = kos::thread::create(capdest_probe, nullptr, "cdp", 15,
+                                {.caps = caps, .cap_count = 1, .cap_dest = at3});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         uint32_t bits = 0;
@@ -2517,7 +2519,7 @@ namespace
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.cap(&owned) and hold.thread(&w));
-        w = kos::thread::create_caps(claimgate_worker, nullptr, "claimgate", 15, nullptr, 0);
+        w = kos::thread::create(claimgate_worker, nullptr, "claimgate", 15);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         // EPERM, not EBUSY: the line is free, so only the authority gate can refuse it.
@@ -2556,8 +2558,8 @@ namespace
         // line@2, @0 and @1 deliberately EMPTY.
         kos_cap_grant caps[] = {{first, KOS_CAP_WAIT}};
         uint16_t const dest[] = {RECLAIM_AT};
-        w = irq_spawn(reclaim_worker, nullptr, "reclaim", 15, caps, 1,
-                      KOS_POLICY_FIFO, 0ns, /*authority=*/0, dest);
+        w = irq_spawn(reclaim_worker, nullptr, "reclaim", 15,
+                      {.caps = caps, .cap_count = 1, .cap_dest = dest});
         TAP_CHECK(w.valid());
         // main drops its copy BEFORE the worker dies, so the worker's exit is what takes the
         // refcount to zero. Closing after would not prove that DEATH releases the line. The
@@ -2623,14 +2625,14 @@ namespace
         TAP_CHECK(kos_sem_init(&g_irq_ready, 0) == 0);
         TAP_CHECK(kos_sem_init(&g_ho_release, 0) == 0);
         kos_cap_grant caps[] = {{note, CH_FULL}};
-        first = irq_spawn(ho_leaver, nullptr, "hoL", 15, caps, 1);
+        first = irq_spawn(ho_leaver, nullptr, "hoL", 15, {.caps = caps, .cap_count = 1});
         TAP_CHECK(first.valid());
         // first server is bound
         TAP_CHECK(kos_sem_wait(&g_irq_ready, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(kos_irq_raise(line) == 0);
         kos_sem_post(&g_ho_release); // exit with the event pending
         TAP_CHECK(thread_end(&first) == 0);
-        second = irq_spawn(ho_successor, nullptr, "hoS", 15, caps, 1);
+        second = irq_spawn(ho_successor, nullptr, "hoS", 15, {.caps = caps, .cap_count = 1});
         TAP_CHECK(second.valid());
         // Successor finished its first wait
         TAP_CHECK(kos_sem_wait(&g_irq_ready, after_us(STALL_TOLERANT_US)) == 0);
@@ -2681,7 +2683,8 @@ namespace
         note = notify_for_line(irq);
         TAP_CHECK(note != KOS_CAP_NONE);
         kos_cap_grant caps[] = {{irq, KOS_CAP_WAIT}, {note, CH_FULL}};
-        drv = irq_spawn(stale_driver, nullptr, "staleirq", IRQ_DRV_PRIO, caps, 2);
+        drv = irq_spawn(stale_driver, nullptr, "staleirq", IRQ_DRV_PRIO,
+                        {.caps = caps, .cap_count = 2});
         TAP_CHECK(drv.valid());
         TAP_CHECK(hold.close(&note) == 0);
         // Driver is bound, about to take its first wait
@@ -2867,8 +2870,9 @@ namespace
         if (drc == want)
         {
             kos_window const w = {reinterpret_cast<uintptr_t>(stk), size, KOS_WINDOW_MEMORY, 0};
-            tw = kos::thread::create(caller_stack_worker, nullptr, "cstkW", 10, KOS_POLICY_FIFO,
-                                     0ns, stk, size, &w, 1, caps, 1);
+            tw = kos::thread::create(caller_stack_worker, nullptr, "cstkW", 10,
+                                     {.stack = stk, .stack_size = size, .windows = &w,
+                                      .window_count = 1, .caps = caps, .cap_count = 1});
             wrc = cstk_ran(tw);
         }
         // A self-grant over the running thread's own stack and past it: an overlap only where a
@@ -2880,8 +2884,8 @@ namespace
         if (drc == want and wrc == want)
         {
             tg = kos::thread::create(caller_stack_grant_worker, nullptr, "cstkG", 10,
-                                     KOS_POLICY_FIFO, 0ns, stk, size, nullptr, 0, caps, 1,
-                                     KOS_AUTH_MEMORY);
+                                     {.stack = stk, .stack_size = size, .caps = caps,
+                                      .cap_count = 1, .authority = KOS_AUTH_MEMORY});
             grc = cstk_ran(tg);
         }
         TAP_CHECK(hold.close(&g_cstk_ep) == 0);
@@ -3117,8 +3121,7 @@ namespace
         victim.p.instance = "peer0";
         TAP_CHECK(victim.caps(caps, 1).stack(cstk_stack(raw), CSTK_STK).start(&task) == 0);
         helper = kos::thread::create(pf_scribbler, nullptr, "pfS", TAP_PRIO_PARKS,
-                                     KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, nullptr, 0,
-                                     KOS_AUTH_MEMORY);
+                                     {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(helper.valid());
         TAP_CHECK(hold.joined());
         tap::diag("scribbler: %d", g_pf_job.rc);
@@ -3167,8 +3170,9 @@ namespace
     {
         TAP_ASK(.workers = 1, .endpoints = 1);
         // Reject a non-null, tiny + misaligned caller stack: -KOS_EINVAL, not run or corrupt.
-        TAP_CHECK(kos::thread::create(caller_stack_worker, nullptr, "badstk", 10, KOS_POLICY_FIFO,
-                                      0ns, reinterpret_cast<void*>(0x1), 8).error()
+        TAP_CHECK(kos::thread::create(caller_stack_worker, nullptr, "badstk", 10,
+                                      {.stack = reinterpret_cast<void*>(0x1),
+                                       .stack_size = 8}).error()
                   == -KOS_EINVAL);
         // Accept a properly-sized, aligned caller-owned stack.
         constexpr uint32_t STK = CSTK_STK;
@@ -3184,9 +3188,9 @@ namespace
         void* const stk = cstk_stack(raw);
         // One KICKOS_STACK_ALIGN unit below the least floor a spawn charges, with an aligned
         // base, so only the size check can reject it.
-        TAP_CHECK(kos::thread::create(caller_stack_worker, nullptr, "undf", 10, KOS_POLICY_FIFO,
-                                      0ns, stk, KICKOS_MIN_STACK_SIZE + CSTK_CARVE_LEAST - 16u,
-                                      nullptr, 0, nullptr, 0).error()
+        constexpr uint32_t UNDER = KICKOS_MIN_STACK_SIZE + CSTK_CARVE_LEAST - 16u;
+        TAP_CHECK(kos::thread::create(caller_stack_worker, nullptr, "undf", 10,
+                                      {.stack = stk, .stack_size = UNDER}).error()
                   == -KOS_EINVAL);
         kos::thread::Handle t;
         kos::thread::Handle to;
@@ -3194,8 +3198,8 @@ namespace
         TAP_HOLD(hold.cap(&g_cstk_ep) and hold.thread(&t) and hold.thread(&to));
         TAP_CHECK(kos_endpoint_create(&g_cstk_ep) == 0);
         kos_cap_grant caps[] = {{g_cstk_ep, KOS_CAP_SIGNAL}};
-        t = kos::thread::create(caller_stack_worker, nullptr, "cstk", 10, KOS_POLICY_FIFO, 0ns, stk,
-                                STK, nullptr, 0, caps, 1);
+        t = kos::thread::create(caller_stack_worker, nullptr, "cstk", 10,
+                                {.stack = stk, .stack_size = STK, .caps = caps, .cap_count = 1});
         int const ran = cstk_ran(t);
         TAP_CHECK(hold.close(&g_cstk_ep) == 0);
         TAP_CHECK(ran == 0);
@@ -3204,8 +3208,8 @@ namespace
         // set a different one: a thread whose libc state was never seated shares this one's.
         TAP_CHECK(kos_sem_init(&g_cstk_release, 0) == 0);
         g_cstk_odd_errno = 0;
-        to = kos::thread::create(caller_stack_errno_worker, nullptr, "cstkO", 10, KOS_POLICY_FIFO,
-                                 0ns, cstk_odd(raw), CSTK_ODD, nullptr, 0, nullptr, 0);
+        to = kos::thread::create(caller_stack_errno_worker, nullptr, "cstkO", 10,
+                                 {.stack = cstk_odd(raw), .stack_size = CSTK_ODD});
         TAP_CHECK(to.valid());
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         char* end = nullptr;
@@ -3263,8 +3267,8 @@ namespace
         TAP_CHECK(main_stdout != stderr);
         // What a worker on main's state would start with.
         errno = EDOM;
-        t = kos::thread::create(reent_stack_worker, nullptr, "rstk", 10, KOS_POLICY_FIFO, 0ns, stk,
-                                CSTK_STK, nullptr, 0, nullptr, 0);
+        t = kos::thread::create(reent_stack_worker, nullptr, "rstk", 10,
+                                {.stack = stk, .stack_size = CSTK_STK});
         TAP_CHECK(t.valid());
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         bool const main_kept = stdout == main_stdout;
@@ -3297,9 +3301,9 @@ namespace
 #endif
     void t_caller_stack_arena()
     {
-        TAP_CHECK(kos::thread::create(caller_stack_worker, nullptr, "cstkO", 10, KOS_POLICY_FIFO,
-                                      0ns, g_cstk_outside,
-                                      static_cast<uint32_t>(sizeof(g_cstk_outside))).error()
+        TAP_CHECK(kos::thread::create(caller_stack_worker, nullptr, "cstkO", 10,
+                                      {.stack = g_cstk_outside,
+                                       .stack_size = sizeof(g_cstk_outside)}).error()
                   == -KOS_EPERM);
     }
 #endif
@@ -3338,12 +3342,10 @@ namespace
         TAP_HOLD(hold.thread(&w) and hold.thread(&r));
         g_dreadback = -1;
         // One worker at a time: a spawn or an exit during a measured grant is credited to it.
-        w = kos::thread::create_caps(dom_writer, nullptr, "domW", 10, nullptr, 0, KOS_POLICY_FIFO,
-                                     0ns, KOS_AUTH_MEMORY);
+        w = kos::thread::create(dom_writer, nullptr, "domW", 10, {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
-        r = kos::thread::create_caps(dom_reader, nullptr, "domR", 10, nullptr, 0, KOS_POLICY_FIFO,
-                                     0ns, KOS_AUTH_MEMORY);
+        r = kos::thread::create(dom_reader, nullptr, "domR", 10, {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(r.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_dreadback == DOM_SENTINEL);
@@ -3389,8 +3391,8 @@ namespace
         {
             (void)slay_dead(t, after_us(STALL_TOLERANT_US));
         }
-        rep[XG_STACK] = kos::thread::create(xg_noop, nullptr, "xgstk", 10, KOS_POLICY_FIFO, 0ns,
-                                            arg, XG_STK).error();
+        rep[XG_STACK] = kos::thread::create(xg_noop, nullptr, "xgstk", 10,
+                                            {.stack = arg, .stack_size = XG_STK}).error();
         (void)kos_send(child_cap(0), rep, sizeof(rep), KOS_NEVER);
     }
 #endif
@@ -3423,8 +3425,7 @@ namespace
         // A worker's transient stack can share the block's leaf table, which its grant keeps.
         TAP_CHECK(st_self_grant(theirs, XG_STK, 0) == 0);
 #endif
-        h = kos::thread::create_caps(xg_holder, theirs, "xgH", 10, nullptr, 0, KOS_POLICY_FIFO,
-                                     0ns, KOS_AUTH_MEMORY);
+        h = kos::thread::create(xg_holder, theirs, "xgH", 10, {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(h.valid());
         TAP_CHECK(kos_sem_wait(&g_xg_held, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(g_xg_granted == 0);
@@ -3547,8 +3548,8 @@ namespace
         *seen = {-1, -1};
         kos_window const w = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, flags};
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}};
-        *c = kos::thread::create(wro_child, blk, "wro", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0, &w, 1,
-                                 caps, 1);
+        *c = kos::thread::create(wro_child, blk, "wro", 10,
+                                 {.windows = &w, .window_count = 1, .caps = caps, .cap_count = 1});
         int rc = c->error();
         if (rc == 0)
         {
@@ -3604,8 +3605,8 @@ namespace
         kos_window const twice[] = {
             {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, 0},
             {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, KOS_WINDOW_RO}};
-        TAP_CHECK(kos::thread::create(wro_hold_child, nullptr, "wrod", 10, KOS_POLICY_FIFO, 0ns,
-                                      nullptr, 0, twice, 2).error()
+        TAP_CHECK(kos::thread::create(wro_hold_child, nullptr, "wrod", 10,
+                                      {.windows = twice, .window_count = 2}).error()
                   == -KOS_EINVAL);
         // Held as the task's block and through no window, the block is no window:
         // kos_window_get answers the create's list alone.
@@ -3639,8 +3640,8 @@ namespace
         TAP_CHECK(kos_sem_init(&g_wro_hold, 0) == 0);
         kos_window const nc = {reinterpret_cast<uintptr_t>(other), size, KOS_WINDOW_MEMORY,
                                KOS_WINDOW_UNCACHED};
-        holder = kos::thread::create(wro_hold_child, nullptr, "wroh", 10, KOS_POLICY_FIFO, 0ns,
-                                     nullptr, 0, &nc, 1);
+        holder = kos::thread::create(wro_hold_child, nullptr, "wroh", 10,
+                                     {.windows = &nc, .window_count = 1});
         if (holder.error() == -KOS_ENOTSUP)
         {
             tap::partial("type agreement not run (no uncached memory on this board)");
@@ -3649,8 +3650,8 @@ namespace
         TAP_CHECK(holder.valid());
         kos_window const cached = {reinterpret_cast<uintptr_t>(other), size, KOS_WINDOW_MEMORY,
                                    0};
-        TAP_CHECK(kos::thread::create(wro_hold_child, nullptr, "wroc", 10, KOS_POLICY_FIFO, 0ns,
-                                      nullptr, 0, &cached, 1).error()
+        TAP_CHECK(kos::thread::create(wro_hold_child, nullptr, "wroc", 10,
+                                      {.windows = &cached, .window_count = 1}).error()
                   == -KOS_EBUSY);
         TAP_CHECK(st_self_grant(other, g, 0) == -KOS_EBUSY);
         // Nor may a new task take the block as its cacheable block.
@@ -3807,8 +3808,8 @@ namespace
     void rs_noop(void*) {}
     void rs_spawner(void*)
     {
-        g_rs_rc[4] = kos::thread::create(rs_noop, nullptr, "rsn", 10, KOS_POLICY_FIFO, 0ns,
-                                         g_rs_stack, RS_STACK)
+        g_rs_rc[4] = kos::thread::create(rs_noop, nullptr, "rsn", 10,
+                                         {.stack = g_rs_stack, .stack_size = RS_STACK})
                          .error();
     }
     // Holder above main above fresh: fresh first switches in from the holder.
@@ -3856,10 +3857,12 @@ namespace
         kos_cap_grant const signal[] = {{ep, KOS_CAP_SIGNAL}};
         // The receiver parks before the sender, which runs below main, sends.
         void* const at = static_cast<unsigned char*>(blk) + sizeof(uint32_t);
-        first = kos::thread::create(rs_receiver, at, "rsr", TAP_PRIO_PARKS, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, &rw, 1, wait, 1, 0, nullptr, TAP_PIN_CORE);
-        second = kos::thread::create(rs_sender, nullptr, "rss", TAP_PRIO_AFTER, KOS_POLICY_FIFO,
-                                     0ns, nullptr, 0, &ro, 1, signal, 1, 0, nullptr, TAP_PIN_CORE);
+        first = kos::thread::create(rs_receiver, at, "rsr", TAP_PRIO_PARKS,
+                                    {.core_mask = TAP_PIN_CORE, .windows = &rw, .window_count = 1,
+                                     .caps = wait, .cap_count = 1});
+        second = kos::thread::create(rs_sender, nullptr, "rss", TAP_PRIO_AFTER,
+                                     {.core_mask = TAP_PIN_CORE, .windows = &ro, .window_count = 1,
+                                      .caps = signal, .cap_count = 1});
         TAP_CHECK(first.valid() and second.valid());
         TAP_CHECK(hold.joined());
         first = kos::thread::Handle();
@@ -3885,21 +3888,21 @@ namespace
         g_rs_info[1] = {opts, box, 7};
         g_rs_info[2] = {nullptr, box, 11};
         first = kos::thread::create(rs_info_receiver, &g_rs_info[0], "rsi", TAP_PRIO_PARKS,
-                                    KOS_POLICY_FIFO, 0ns, nullptr, 0, rw_info, 2, wait, 1, 0,
-                                    nullptr, TAP_PIN_CORE);
+                                    {.core_mask = TAP_PIN_CORE, .windows = rw_info,
+                                     .window_count = 2, .caps = wait, .cap_count = 1});
         second = kos::thread::create(rs_info_sender, nullptr, "rsj", TAP_PRIO_AFTER,
-                                     KOS_POLICY_FIFO, 0ns, nullptr, 0, &ro, 1, signal, 1, 0,
-                                     nullptr, TAP_PIN_CORE);
+                                     {.core_mask = TAP_PIN_CORE, .windows = &ro, .window_count = 1,
+                                      .caps = signal, .cap_count = 1});
         TAP_CHECK(first.valid() and second.valid());
         TAP_CHECK(hold.joined());
         first = kos::thread::Handle();
         second = kos::thread::Handle();
         first = kos::thread::create(rs_info_receiver, &g_rs_info[1], "rsi", TAP_PRIO_PARKS,
-                                    KOS_POLICY_FIFO, 0ns, nullptr, 0, rw_info, 2, wait, 1, 0,
-                                    nullptr, TAP_PIN_CORE);
-        second = kos::thread::create(rs_info_caller, box, "rsl", TAP_PRIO_AFTER, KOS_POLICY_FIFO,
-                                     0ns, nullptr, 0, ro_info, 2, signal, 1, 0, nullptr,
-                                     TAP_PIN_CORE);
+                                    {.core_mask = TAP_PIN_CORE, .windows = rw_info,
+                                     .window_count = 2, .caps = wait, .cap_count = 1});
+        second = kos::thread::create(rs_info_caller, box, "rsl", TAP_PRIO_AFTER,
+                                     {.core_mask = TAP_PIN_CORE, .windows = ro_info,
+                                      .window_count = 2, .caps = signal, .cap_count = 1});
         TAP_CHECK(first.valid() and second.valid());
         TAP_CHECK(hold.joined());
         first = kos::thread::Handle();
@@ -3919,11 +3922,11 @@ namespace
         TAP_CHECK(g_rs_seen[7] == RS_WORD);
 #if KICKOS_ARCH_HAS_IPC_FASTPATH
         first = kos::thread::create(rs_info_receiver, &g_rs_info[2], "rsi", TAP_PRIO_PARKS,
-                                    KOS_POLICY_FIFO, 0ns, nullptr, 0, rw_info, 2, wait, 1, 0,
-                                    nullptr, TAP_PIN_CORE);
+                                    {.core_mask = TAP_PIN_CORE, .windows = rw_info,
+                                     .window_count = 2, .caps = wait, .cap_count = 1});
         second = kos::thread::create(rs_control_caller, nullptr, "rsl", TAP_PRIO_AFTER,
-                                     KOS_POLICY_FIFO, 0ns, nullptr, 0, ro_info, 2, signal, 1, 0,
-                                     nullptr, TAP_PIN_CORE);
+                                     {.core_mask = TAP_PIN_CORE, .windows = ro_info,
+                                      .window_count = 2, .caps = signal, .cap_count = 1});
         TAP_CHECK(first.valid() and second.valid());
         TAP_CHECK(hold.joined());
         first = kos::thread::Handle();
@@ -3940,19 +3943,19 @@ namespace
         kos_window const ro_stack = {reinterpret_cast<uintptr_t>(g_rs_stack), RS_STACK,
                                      KOS_WINDOW_MEMORY, KOS_WINDOW_RO};
         // The server parks, then the caller on the stack the server holds read-only calls it.
-        first = kos::thread::create(rs_server, nullptr, "rsv", TAP_PRIO_PARKS, KOS_POLICY_FIFO,
-                                    0ns, nullptr, 0, &ro_stack, 1, wait, 1, 0, nullptr,
-                                    TAP_PIN_CORE);
-        second = kos::thread::create(rs_caller, nullptr, "rsc", TAP_PRIO_PARKS, KOS_POLICY_FIFO,
-                                     0ns, g_rs_stack, RS_STACK, nullptr, 0, signal, 1, 0, nullptr,
-                                     TAP_PIN_CORE);
+        first = kos::thread::create(rs_server, nullptr, "rsv", TAP_PRIO_PARKS,
+                                    {.core_mask = TAP_PIN_CORE, .windows = &ro_stack,
+                                     .window_count = 1, .caps = wait, .cap_count = 1});
+        second = kos::thread::create(rs_caller, nullptr, "rsc", TAP_PRIO_PARKS,
+                                     {.stack = g_rs_stack, .stack_size = RS_STACK,
+                                      .core_mask = TAP_PIN_CORE, .caps = signal, .cap_count = 1});
         TAP_CHECK(first.valid() and second.valid());
         TAP_CHECK(hold.joined());
         first = kos::thread::Handle();
         second = kos::thread::Handle();
-        first = kos::thread::create(rs_spawner, nullptr, "rsk", TAP_PRIO_PARKS, KOS_POLICY_FIFO,
-                                    0ns, nullptr, 0, &ro_stack, 1, nullptr, 0, 0, nullptr,
-                                    TAP_PIN_CORE);
+        first = kos::thread::create(rs_spawner, nullptr, "rsk", TAP_PRIO_PARKS,
+                                    {.core_mask = TAP_PIN_CORE, .windows = &ro_stack,
+                                     .window_count = 1});
         TAP_CHECK(first.valid());
         TAP_CHECK(hold.joined());
         first = kos::thread::Handle();
@@ -3962,12 +3965,12 @@ namespace
         TAP_CHECK(g_rs_rc[4] == -KOS_EFAULT);
         g_rs_fresh_ran = 0;
         TAP_CHECK(kos_thread_set_priority(RS_MAIN_PRIO) == 0);
-        second = kos::thread::create(rs_fresh, nullptr, "rsf", RS_FRESH_PRIO, KOS_POLICY_FIFO,
-                                     0ns, g_rs_stack, RS_STACK, nullptr, 0, nullptr, 0, 0, nullptr,
-                                     TAP_PIN_CORE);
-        first = kos::thread::create(rs_holder, nullptr, "rsh", TAP_PRIO_PARKS, KOS_POLICY_FIFO,
-                                    0ns, nullptr, 0, &ro_stack, 1, wait, 1, 0, nullptr,
-                                    TAP_PIN_CORE);
+        second = kos::thread::create(rs_fresh, nullptr, "rsf", RS_FRESH_PRIO,
+                                     {.stack = g_rs_stack, .stack_size = RS_STACK,
+                                      .core_mask = TAP_PIN_CORE});
+        first = kos::thread::create(rs_holder, nullptr, "rsh", TAP_PRIO_PARKS,
+                                    {.core_mask = TAP_PIN_CORE, .windows = &ro_stack,
+                                     .window_count = 1, .caps = wait, .cap_count = 1});
         uint32_t word = RS_WORD;
         int32_t const held_call = kos_call(ep, &word, sizeof(word), sizeof(word),
                                            after_us(STALL_TOLERANT_US));
@@ -4000,8 +4003,8 @@ namespace
     {
         // Unprivileged caller: the privilege gate must refuse the MMIO grant.
         g_mmio_unpriv_rc = kos::thread::create(mmio_noop, nullptr, "mmiochild", 10,
-                                               KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                               DeviceWindow(0x1000u, 4096).list(), 1)
+                                               {.windows = DeviceWindow(0x1000u, 4096).list(),
+                                                .window_count = 1})
                                .error();
     }
     void t_mmio_grant()
@@ -4009,24 +4012,27 @@ namespace
         TAP_ASK(.workers = 1);
         // Non-encodable window (size 1, unaligned base): rejected -KOS_EINVAL, not rounded.
         // Geometry is checked ahead of the privilege gate, so the code holds in any posture.
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "mmiobad", 10, KOS_POLICY_FIFO, 0ns,
-                                      nullptr, 0, DeviceWindow(0x1001u, 1).list(), 1).error() == -KOS_EINVAL);
+        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "mmiobad", 10,
+                                      {.windows = DeviceWindow(0x1001u, 1).list(),
+                                       .window_count = 1}).error() == -KOS_EINVAL);
         // A non-null base with size 0 is rejected at the boundary (before domain_for).
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "mmio0", 10, KOS_POLICY_FIFO, 0ns,
-                                      nullptr, 0, DeviceWindow(0x2000u, 0).list(), 1).error() == -KOS_EINVAL);
+        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "mmio0", 10,
+                                      {.windows = DeviceWindow(0x2000u, 0).list(),
+                                       .window_count = 1}).error() == -KOS_EINVAL);
         // A window whose base+size wraps the address space is rejected -KOS_EINVAL (32-bit
         // MCU; on the 64-bit sim the fail-closed encoder rejects it first, either way EINVAL).
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "mmioW2", 10, KOS_POLICY_FIFO, 0ns,
-                                      nullptr, 0, DeviceWindow(0xFFFFFFF0u, 0x20).list(), 1).error() == -KOS_EINVAL);
+        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "mmioW2", 10,
+                                      {.windows = DeviceWindow(0xFFFFFFF0u, 0x20).list(),
+                                       .window_count = 1}).error() == -KOS_EINVAL);
         // The list's own refusals, ahead of any entry's geometry: a count past the bound, a
         // count with no list, the ports kind no board grants yet, an unknown kind, and a flag
         // on a device window.
         kos_window const over[1] = {};
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winover", 10, KOS_POLICY_FIFO, 0ns,
-                                      nullptr, 0, over, UINT16_MAX).error()
+        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winover", 10,
+                                      {.windows = over, .window_count = UINT16_MAX}).error()
                   == -KOS_EINVAL);
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winnull", 10, KOS_POLICY_FIFO, 0ns,
-                                      nullptr, 0, nullptr, 1).error()
+        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winnull", 10,
+                                      {.window_count = 1}).error()
                   == -KOS_EINVAL);
         kos_window const odd[] = {{0x1000u, 8u, KOS_WINDOW_PORTS, 0},
                                   {0x1000u, 0x1000u, 3u, 0},
@@ -4041,15 +4047,15 @@ namespace
 #endif
         for (int i = 0; i < 3; i++)
         {
-            TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winodd", 10, KOS_POLICY_FIFO, 0ns,
-                                          nullptr, 0, &odd[i], 1).error()
+            TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winodd", 10,
+                                          {.windows = &odd[i], .window_count = 1}).error()
                       == odd_rc[i]);
         }
 #if KICKOS_HAVE_ASPACE
         // A memory window must name one of the spawner's own reservations, whole.
         kos_window const mem = {0x1000u, 0x1000u, KOS_WINDOW_MEMORY, 0};
-        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winmem", 10, KOS_POLICY_FIFO, 0ns,
-                                      nullptr, 0, &mem, 1).error()
+        TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winmem", 10,
+                                      {.windows = &mem, .window_count = 1}).error()
                   == -KOS_EPERM);
 #endif
         g_mmio_unpriv_rc = -2;
@@ -4121,8 +4127,9 @@ namespace
     {
         // Unprivileged caller; stack_base far above any SRAM arena and naturally aligned
         // (clears the size/align/natural checks) so ONLY the arena bound can reject it.
-        g_stkarena_rc = kos::thread::create(stkarena_noop, nullptr, "stkbad", 10, KOS_POLICY_FIFO,
-                                            0ns, reinterpret_cast<void*>(0xE0000000u), 2048)
+        g_stkarena_rc = kos::thread::create(stkarena_noop, nullptr, "stkbad", 10,
+                                            {.stack = reinterpret_cast<void*>(0xE0000000u),
+                                             .stack_size = 2048})
                             .error();
     }
     void t_stackbase_arena()
@@ -4166,8 +4173,9 @@ namespace
         {
             rsize = 2u * rsize;
         }
-        auto const rc = kos::thread::create(grant_noop, nullptr, "rsvd", 10, KOS_POLICY_FIFO, 0ns,
-                                            nullptr, 0, DeviceWindow(rbase, rsize).list(), 1);
+        auto const rc = kos::thread::create(grant_noop, nullptr, "rsvd", 10,
+                                            {.windows = DeviceWindow(rbase, rsize).list(),
+                                             .window_count = 1});
         TAP_CHECK(rbase % rsize == 0 and rsize <= KICKOS_SELFTEST_RESERVED_SIZE);
         TAP_CHECK(rc.error() == -KOS_EPERM);
 #else
@@ -4183,8 +4191,9 @@ namespace
         static_assert(sizeof(code_map) / sizeof(code_map[0]) == sizeof(answers) / sizeof(answers[0]));
         for (size_t i = 0; i < sizeof(code_map) / sizeof(code_map[0]); i++)
         {
-            stray = kos::thread::create(grant_noop, nullptr, "rsvd", 10, KOS_POLICY_FIFO, 0ns,
-                                        nullptr, 0, DeviceWindow(code_map[i], 0x1000).list(), 1);
+            stray = kos::thread::create(grant_noop, nullptr, "rsvd", 10,
+                                        {.windows = DeviceWindow(code_map[i], 0x1000).list(),
+                                         .window_count = 1});
             if (stray.error() != answers[i])
             {
                 tap::fail("window 0x%lx answered %d, not %d", static_cast<unsigned long>(code_map[i]),
@@ -4245,8 +4254,8 @@ namespace
             // Both windows at once, by a child that exits at once: admitted only where each is
             // admissible and nothing holds either.
             kos_window const pair[] = {DeviceWindow(b, WIN).w, DeviceWindow(b + WIN, WIN).w};
-            stray = kos::thread::create(grant_noop, nullptr, "devfree", 10, KOS_POLICY_FIFO, 0ns,
-                                        nullptr, 0, pair, 2);
+            stray = kos::thread::create(grant_noop, nullptr, "devfree", 10,
+                                        {.windows = pair, .window_count = 2});
             last = stray.error();
             if (last == -KOS_EBUSY or last == -KOS_ENOMEM)
             {
@@ -4263,8 +4272,9 @@ namespace
             any_admissible = true;
             TAP_CHECK(thread_end(&stray) == 0);
             // An exited thread holds no window, so a refusal here is a window never given back.
-            holder = kos::thread::create(devexcl_hold, nullptr, "devheld", 10, KOS_POLICY_FIFO, 0ns,
-                                         nullptr, 0, DeviceWindow(b, WIN).list(), 1);
+            holder = kos::thread::create(devexcl_hold, nullptr, "devheld", 10,
+                                         {.windows = DeviceWindow(b, WIN).list(),
+                                          .window_count = 1});
             if (not holder.valid())
             {
                 tap::fail("the window a joined child held was refused rc %d", holder.error());
@@ -4280,8 +4290,9 @@ namespace
             // The sim admits exactly one DEV window shape (64 KiB), never a WIN-sized one.
             // Assert that premise instead of skipping: the sim gate reads a skip as an arm
             // that stopped running (FAIL_REGULAR_EXPRESSION "# skipped: [1-9]").
-            stray = kos::thread::create(devexcl_hold, nullptr, "devnone", 10, KOS_POLICY_FIFO, 0ns,
-                                        nullptr, 0, DeviceWindow(0x40000000u, WIN).list(), 1);
+            stray = kos::thread::create(devexcl_hold, nullptr, "devnone", 10,
+                                        {.windows = DeviceWindow(0x40000000u, WIN).list(),
+                                         .window_count = 1});
             TAP_CHECK(not stray.valid());
             tap::partial("board mints no DEV window; exclusivity runs on enforcing boards "
                          "(e.g. the qemu base variant)");
@@ -4309,28 +4320,31 @@ namespace
         //    check within the list can refuse it.
         kos_window const twice[] = {DeviceWindow(win + WIN, WIN).w,
                                     DeviceWindow(win + WIN, WIN).w};
-        stray = kos::thread::create(devexcl_hold, nullptr, "devtwice", 10, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, twice, 2);
+        stray = kos::thread::create(devexcl_hold, nullptr, "devtwice", 10,
+                                    {.windows = twice, .window_count = 2});
         TAP_CHECK(stray.error() == -KOS_EBUSY);
         // 1. Exact duplicate of the live holder's window: refused, and specifically
         //    EBUSY, not EPERM (the window is admissible) and not ENOMEM (the pool has
         //    room; the refusal lands before a slot is claimed).
-        stray = kos::thread::create(devexcl_hold, nullptr, "devdup", 10, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, DeviceWindow(win, WIN).list(), 1);
+        stray = kos::thread::create(devexcl_hold, nullptr, "devdup", 10,
+                                    {.windows = DeviceWindow(win, WIN).list(), .window_count = 1});
         TAP_CHECK(stray.error() == -KOS_EBUSY);
         // 2. Partial overlap: the upper half of the held window. Its own base/size are
         //    independently admissible, so only the overlap scan can refuse it.
-        stray = kos::thread::create(devexcl_hold, nullptr, "devpart", 10, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, DeviceWindow(win + WIN / 2u, WIN / 2u).list(), 1);
+        stray = kos::thread::create(devexcl_hold, nullptr, "devpart", 10,
+                                    {.windows = DeviceWindow(win + WIN / 2u, WIN / 2u).list(),
+                                     .window_count = 1});
         TAP_CHECK(stray.error() == -KOS_EBUSY);
         // A run that ends off every unit's granule, over the same window: its shape is refused.
-        stray = kos::thread::create(devexcl_hold, nullptr, "devodd", 10, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, DeviceWindow(win, WIN - 8u).list(), 1);
+        stray = kos::thread::create(devexcl_hold, nullptr, "devodd", 10,
+                                    {.windows = DeviceWindow(win, WIN - 8u).list(),
+                                     .window_count = 1});
         TAP_CHECK(stray.error() == -KOS_EINVAL);
         // 3. Adjacent but disjoint (base == held last + 1): admitted. This is the mk64f PIT
         //    CH2 shape: a grant flush against a block, which must not be read as overlapping.
-        adj = kos::thread::create(devexcl_hold, nullptr, "devadj", 10, KOS_POLICY_FIFO, 0ns,
-                                  nullptr, 0, DeviceWindow(win + WIN, WIN).list(), 1);
+        adj = kos::thread::create(devexcl_hold, nullptr, "devadj", 10,
+                                  {.windows = DeviceWindow(win + WIN, WIN).list(),
+                                   .window_count = 1});
         TAP_CHECK(adj.valid());
         // The post is what frees the windows, and the joins say they are free.
         kos_sem_post(&g_devhold);
@@ -4340,11 +4354,12 @@ namespace
         // and not the address, and it succeeds as one list with its neighbour, whose second
         // entry is then held as the first is.
         kos_window const both[] = {DeviceWindow(win, WIN).w, DeviceWindow(win + WIN, WIN).w};
-        holder = kos::thread::create(devexcl_hold, nullptr, "devagain", 10, KOS_POLICY_FIFO, 0ns,
-                                     nullptr, 0, both, 2);
+        holder = kos::thread::create(devexcl_hold, nullptr, "devagain", 10,
+                                     {.windows = both, .window_count = 2});
         TAP_CHECK(holder.valid());
-        stray = kos::thread::create(devexcl_hold, nullptr, "devsecond", 10, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, DeviceWindow(win + WIN, WIN).list(), 1);
+        stray = kos::thread::create(devexcl_hold, nullptr, "devsecond", 10,
+                                    {.windows = DeviceWindow(win + WIN, WIN).list(),
+                                     .window_count = 1});
         TAP_CHECK(stray.error() == -KOS_EBUSY);
         kos_sem_post(&g_devhold);
         TAP_CHECK(hold.joined());
@@ -4365,10 +4380,9 @@ namespace
     int g_apw_master_rc = -99;
     void apw_master_worker(void*)
     {
-        g_apw_master_rc = kos::thread::create(grant_noop, nullptr, "apwm", 10, KOS_POLICY_FIFO, 0ns,
-                                              nullptr, 0,
-                                              DeviceWindow(KICKOS_SELFTEST_REGION_BUS_MASTER, APW).list(),
-                                              1)
+        DeviceWindow const master(KICKOS_SELFTEST_REGION_BUS_MASTER, APW);
+        g_apw_master_rc = kos::thread::create(grant_noop, nullptr, "apwm", 10,
+                                              {.windows = master.list(), .window_count = 1})
                               .error();
     }
 #endif
@@ -4381,8 +4395,8 @@ namespace
         TAP_HOLD(hold.thread(&stray) and hold.thread(&w));
         uintptr_t const kram =
             reinterpret_cast<uintptr_t>(_sdata) & ~static_cast<uintptr_t>(APW - 1u);
-        stray = kos::thread::create(grant_noop, nullptr, "apwram", 10, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, DeviceWindow(kram, APW).list(), 1);
+        stray = kos::thread::create(grant_noop, nullptr, "apwram", 10,
+                                    {.windows = DeviceWindow(kram, APW).list(), .window_count = 1});
         TAP_CHECK(stray.error() == -KOS_EINVAL);
         if (stray.valid())
         {
@@ -4390,14 +4404,14 @@ namespace
         }
 #if defined(KICKOS_SELFTEST_REGION_BUS_MASTER)
         g_apw_master_rc = -99;
-        w = kos::thread::create_caps(apw_master_worker, nullptr, "apwW", 10, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, KOS_AUTH_MEMORY);
+        w = kos::thread::create(apw_master_worker, nullptr, "apwW", 10,
+                                {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(w.valid());
         TAP_CHECK(thread_end(&w) == 0);
         TAP_CHECK(g_apw_master_rc == -KOS_EPERM);
-        stray = kos::thread::create(grant_noop, nullptr, "apwbm", 10, KOS_POLICY_FIFO, 0ns, nullptr,
-                                    0,
-                                    DeviceWindow(KICKOS_SELFTEST_REGION_BUS_MASTER, APW).list(), 1);
+        DeviceWindow const master(KICKOS_SELFTEST_REGION_BUS_MASTER, APW);
+        stray = kos::thread::create(grant_noop, nullptr, "apwbm", 10,
+                                    {.windows = master.list(), .window_count = 1});
 #if defined(KICKOS_SELFTEST_BUS_MASTER_REFUSED)
         TAP_CHECK(stray.error() == -KOS_EPERM);
 #else
@@ -4437,8 +4451,7 @@ namespace
         {
             g_outbuf = {-99, -99};
             h = kos::thread::create(outbuf_holder, reinterpret_cast<void*>(b), "obuf", 10,
-                                    KOS_POLICY_FIFO, 0ns, nullptr, 0, DeviceWindow(b,
-                                                                                   APW).list(), 1);
+                                    {.windows = DeviceWindow(b, APW).list(), .window_count = 1});
             if (h.valid() or h.error() == -KOS_ENOMEM)
             {
                 break;
@@ -4533,8 +4546,8 @@ namespace
         // cannot read a TCB name back, so acceptance shows as the child running.
         // Each grandchild is joined before the next spawn: it holds a slot and a stack the next spawn
         // may need.
-        auto const good = kos::thread::create_caps(cd_kid, &g_cd_goodname_ran, "cdgood", 9,
-                                                   kidcaps, 1);
+        auto const good = kos::thread::create(cd_kid, &g_cd_goodname_ran, "cdgood", 9,
+                                              {.caps = kidcaps, .cap_count = 1});
         g_cd_goodspawn = good.error();
         if (g_cd_goodspawn == 0)
         {
@@ -4554,9 +4567,9 @@ namespace
             g_cd_bad_rc[i] = KICKOS_KCONSOLE_MEASURED(ANSWER, bad, 8);
             // Bogus NAME pointer: the kernel must bound the walk (no fault), drop the
             // name, and still spawn the child.
-            auto const badname = kos::thread::create_caps(cd_kid, &g_cd_badname_ran[i],
-                                                          static_cast<char const*>(bad), 9,
-                                                          kidcaps, 1);
+            auto const badname = kos::thread::create(cd_kid, &g_cd_badname_ran[i],
+                                                     static_cast<char const*>(bad), 9,
+                                                     {.caps = kidcaps, .cap_count = 1});
             g_cd_badname_spawn[i] = badname.error();
             if (g_cd_badname_spawn[i] == 0)
             {
@@ -4745,7 +4758,7 @@ namespace
         // No task named, so the child is a thread of main's task and the array below is one
         // address in one space.
         kos_cap_grant caps[] = {{ep, KOS_CAP_SIGNAL}};
-        w = kos::thread::create_caps(sb_sender, nullptr, "sbuf", 10, caps, 1);
+        w = kos::thread::create(sb_sender, nullptr, "sbuf", 10, {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         struct kos_reply_recv_opts o;
         kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
@@ -4870,7 +4883,8 @@ namespace
 
         // (A) receiver parks first; sender (main) delivers into the parked buffer.
         g_ep_rn = -99; g_ep_rbadge = 0xdeadu; g_ep_rcall = -1; g_ep_rcap = 64;
-        w = irq_spawn(ep_recv_worker, nullptr, "eprx", TAP_PRIO_PARKS, caps, 1);
+        w = irq_spawn(ep_recv_worker, nullptr, "eprx", TAP_PRIO_PARKS,
+                      {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         kos_yield();
         int32_t sc = kos_send(g_ep, EP_MSG, mlen, after_us(STALL_TOLERANT_US));
@@ -4884,7 +4898,8 @@ namespace
 
         // (B) sender parks first; receiver (main) takes from the parked buffer.
         g_ep_sn = -99;
-        w = irq_spawn(ep_send_worker, nullptr, "eptx", TAP_PRIO_PARKS, caps, 1);
+        w = irq_spawn(ep_send_worker, nullptr, "eptx", TAP_PRIO_PARKS,
+                      {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         kos_yield();
         char rbuf[64];
@@ -4902,7 +4917,8 @@ namespace
 
         // (C) zero-length is a valid signal, not an error.
         g_ep_rn = -99; g_ep_rcap = 64;
-        w = irq_spawn(ep_recv_worker, nullptr, "epz", TAP_PRIO_PARKS, caps, 1);
+        w = irq_spawn(ep_recv_worker, nullptr, "epz", TAP_PRIO_PARKS,
+                      {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         kos_yield();
         TAP_CHECK(kos_send(g_ep, EP_MSG, 0, after_us(STALL_TOLERANT_US)) == 0);
@@ -4912,7 +4928,8 @@ namespace
 
         // (D) truncation: a capacity below the message length.
         g_ep_rn = -99; g_ep_rcap = 4;
-        w = irq_spawn(ep_recv_worker, nullptr, "eptr", TAP_PRIO_PARKS, caps, 1);
+        w = irq_spawn(ep_recv_worker, nullptr, "eptr", TAP_PRIO_PARKS,
+                      {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         kos_yield();
         TAP_CHECK(kos_send(g_ep, EP_MSG, mlen, after_us(STALL_TOLERANT_US)) == 4);
@@ -4968,8 +4985,8 @@ namespace
         // Two narrowed caps to the same endpoint: WAIT-only at child_cap(1), SIGNAL-only at
         // child_cap(2).
         kos_cap_grant caps[] = {{g_ep, EP_WAIT_ONLY}, {g_ep, EP_SIGNAL_ONLY}};
-        w = kos::thread::create_caps(ep_rights_worker, nullptr, "eprt", 12, caps, 2,
-                                     KOS_POLICY_FIFO, 0ns);
+        w = kos::thread::create(ep_rights_worker, nullptr, "eprt", 12,
+                                {.caps = caps, .cap_count = 2});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         int const ep_wait_send_rc = g_ep_wait_send_rc;
@@ -5007,7 +5024,8 @@ namespace
     int32_t ho_seat(kos::thread::Handle* out)
     {
         kos_cap_grant const caps[] = {{g_ep, KOS_CAP_WAIT}};
-        *out = irq_spawn(ho_receiver, nullptr, "hoR", TAP_PRIO_PARKS, caps, 1);
+        *out = irq_spawn(ho_receiver, nullptr, "hoR", TAP_PRIO_PARKS,
+                         {.caps = caps, .cap_count = 1});
         return out->error();
     }
     void t_endpoint_handout()
@@ -5032,7 +5050,7 @@ namespace
         g_ho_rn = -99;
         g_ho_sent = -99;
         kos_cap_grant const scaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        snd = irq_spawn(ho_sender, nullptr, "hoS", TAP_PRIO_PARKS, scaps, 1);
+        snd = irq_spawn(ho_sender, nullptr, "hoS", TAP_PRIO_PARKS, {.caps = scaps, .cap_count = 1});
         TAP_CHECK(snd.valid());
         kos_yield();
         int32_t const parked = g_ho_sent;
@@ -5075,7 +5093,7 @@ namespace
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         g_hp_rc = -99;
         kos_cap_grant caps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        w = irq_spawn(hp_sender, nullptr, "hpS", TAP_PRIO_PARKS, caps, 1);
+        w = irq_spawn(hp_sender, nullptr, "hpS", TAP_PRIO_PARKS, {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         kos_yield();
         TAP_CHECK(kos_cap_narrow(g_ep, EP_HANDOUT_ONLY) == 0);
@@ -5090,7 +5108,7 @@ namespace
         g_hp_rc = -99;
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         caps[0].source_cap = g_ep;
-        w = irq_spawn(hp_sender, nullptr, "hpS2", TAP_PRIO_PARKS, caps, 1);
+        w = irq_spawn(hp_sender, nullptr, "hpS2", TAP_PRIO_PARKS, {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         kos_yield();
         TAP_CHECK(hold.close(&g_ep) == 0);
@@ -5207,11 +5225,11 @@ namespace
         uint32_t const core = za_core_mask();
         kos_cap_grant const rcaps[] = {{g_ep, KOS_CAP_WAIT}};
         kos_cap_grant const wcaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        r = kos::thread::create_caps(za_receiver, nullptr, "zaR", ZA_RECEIVER_PRIO, rcaps, 1,
-                                     KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, core);
+        r = kos::thread::create(za_receiver, nullptr, "zaR", ZA_RECEIVER_PRIO,
+                                {.core_mask = core, .caps = rcaps, .cap_count = 1});
         TAP_CHECK(r.valid());
-        w = kos::thread::create_caps(za_writer, nullptr, "zaW", ZA_WRITER_START_PRIO, wcaps, 1,
-                                     KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, core);
+        w = kos::thread::create(za_writer, nullptr, "zaW", ZA_WRITER_START_PRIO,
+                                {.core_mask = core, .caps = wcaps, .cap_count = 1});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(hold.close(&g_ep) == 0);
@@ -5276,8 +5294,8 @@ namespace
         g_ep_timed_returned = 0;
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant caps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        w = kos::thread::create_caps(ep_timed_worker, nullptr, "eptm", 12, caps, 1,
-                                     KOS_POLICY_FIFO, 0ns);
+        w = kos::thread::create(ep_timed_worker, nullptr, "eptm", 12,
+                                {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         TAP_CHECK(ep_timed_awaited());
         EpTimedSend r;
@@ -5338,7 +5356,7 @@ namespace
 
         g_dhw_got = -99;
         g_dhw_replied = -99;
-        w = irq_spawn(dhw_peer, nullptr, "dhws", TAP_PRIO_AFTER, caps, 1);
+        w = irq_spawn(dhw_peer, nullptr, "dhws", TAP_PRIO_AFTER, {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         TAP_CHECK(kos_send(g_ep, msg, sizeof(msg), dhw_far()) == len);
         TAP_CHECK(thread_end(&w) == 0);
@@ -5346,7 +5364,7 @@ namespace
 
         g_dhw_got = -99;
         g_dhw_replied = -99;
-        w = irq_spawn(dhw_peer, nullptr, "dhwc", TAP_PRIO_AFTER, caps, 1);
+        w = irq_spawn(dhw_peer, nullptr, "dhwc", TAP_PRIO_AFTER, {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         int32_t const got = kos_call_generic(g_ep, msg, sizeof(msg), sizeof(msg), dhw_far());
         TAP_CHECK(got == static_cast<int32_t>(sizeof(DHW_REPLY))
@@ -5395,8 +5413,8 @@ namespace
         g_ep_timed_returned = 0;
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant caps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        w = kos::thread::create_caps(ep_call_pending_worker, nullptr, "cltp", 12, caps, 1,
-                                     KOS_POLICY_FIFO, 0ns);
+        w = kos::thread::create(ep_call_pending_worker, nullptr, "cltp", 12,
+                                {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         char warm[1] = {0};
         struct kos_reply_recv_opts warm_o;
@@ -5453,8 +5471,8 @@ namespace
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         TAP_CHECK(kos_sem_init(&g_cltr_go, 0) == 0);
         kos_cap_grant caps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        w = kos::thread::create_caps(ep_call_reply_worker, nullptr, "cltr", TAP_PRIO_PARKS, caps,
-                                     1, KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, TAP_PIN_CORE);
+        w = kos::thread::create(ep_call_reply_worker, nullptr, "cltr", TAP_PRIO_PARKS,
+                                {.core_mask = TAP_PIN_CORE, .caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         TAP_CHECK(kos_sem_wait(&g_cltr_go, after_us(STALL_TOLERANT_US)) == 0);
         int const caller_first = g_cltr_calling.load();
@@ -5539,8 +5557,8 @@ namespace
         TAP_HOLD(hold.thread(&w) and hold.cap(&g_ep));
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant caps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        w = kos::thread::create_caps(ep_reply_stale_worker, nullptr, "rpst", TAP_PRIO_AFTER, caps,
-                                     1, KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, TAP_PIN_CORE);
+        w = kos::thread::create(ep_reply_stale_worker, nullptr, "rpst", TAP_PRIO_AFTER,
+                                {.core_mask = TAP_PIN_CORE, .caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         char req[8];
         struct kos_reply_recv_opts opts;
@@ -5661,7 +5679,7 @@ namespace
         TAP_HOLD(hold.cap(&g_ep) and hold.thread(&cl));
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant caps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        cl = irq_spawn(sr_caller, nullptr, "srC", TAP_PRIO_AFTER, caps, 1);
+        cl = irq_spawn(sr_caller, nullptr, "srC", TAP_PRIO_AFTER, {.caps = caps, .cap_count = 1});
         TAP_CHECK(cl.valid());
         kos_reply_t const abandoned = sr_take();
         TAP_CHECK(g_sr_caller_saw.load() == 1);
@@ -5693,14 +5711,16 @@ namespace
         TAP_HOLD(hold.cap(&g_ep) and hold.thread(&cl));
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant caps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        cl = irq_spawn(sr_first_occupant, nullptr, "srA", TAP_PRIO_AFTER, caps, 1);
+        cl = irq_spawn(sr_first_occupant, nullptr, "srA", TAP_PRIO_AFTER,
+                       {.caps = caps, .cap_count = 1});
         TAP_CHECK(cl.valid());
         uint32_t const slot = cl.id() & 0xFFFFu;
         kos_reply_t const kept = sr_take();
         TAP_CHECK(g_sr_caller_saw.load() == 1);
         TAP_CHECK(kept != KOS_REPLY_NONE);
         TAP_CHECK(thread_end(&cl) == 0);
-        cl = irq_spawn(sr_second_occupant, nullptr, "srB", TAP_PRIO_AFTER, caps, 1);
+        cl = irq_spawn(sr_second_occupant, nullptr, "srB", TAP_PRIO_AFTER,
+                       {.caps = caps, .cap_count = 1});
         TAP_CHECK(cl.valid());
         TAP_CHECK((cl.id() & 0xFFFFu) == slot); // the slot that exited last is taken first
         kos_reply_t const live = sr_take();
@@ -5744,8 +5764,8 @@ namespace
         for (uintptr_t i = 0; i < KEPT_CALLS; i++)
         {
             TAP_HOLD(hold.thread(&cl[i]));
-            cl[i] = kos::thread::create_caps(kept_caller, reinterpret_cast<void*>(i), "kept", 12,
-                                             caps, 1);
+            cl[i] = kos::thread::create(kept_caller, reinterpret_cast<void*>(i), "kept", 12,
+                                        {.caps = caps, .cap_count = 1});
             TAP_CHECK(cl[i].valid());
         }
         kos_reply_t kept[KEPT_CALLS];
@@ -5785,7 +5805,7 @@ namespace
         TAP_HOLD(hold.cap(&g_ep) and hold.thread(&cl));
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant caps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        cl = kos::thread::create_caps(kept_caller, nullptr, "kept", 12, caps, 1);
+        cl = kos::thread::create(kept_caller, nullptr, "kept", 12, {.caps = caps, .cap_count = 1});
         TAP_CHECK(cl.valid());
         char msg[2] = {};
         struct kos_reply_recv_opts opts;
@@ -5827,13 +5847,14 @@ namespace
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = kos::thread::create_caps(kept_dying_server, nullptr, "kdS", 8, scaps, 1);
+        sv = kos::thread::create(kept_dying_server, nullptr, "kdS", 8,
+                                 {.caps = scaps, .cap_count = 1});
         TAP_CHECK(sv.valid());
         for (uintptr_t i = 0; i < KEPT_AT_DEATH; i++)
         {
             TAP_HOLD(hold.thread(&cl[i]));
-            cl[i] = kos::thread::create_caps(kept_caller, reinterpret_cast<void*>(i), "kept", 12,
-                                             ccaps, 1);
+            cl[i] = kos::thread::create(kept_caller, reinterpret_cast<void*>(i), "kept", 12,
+                                        {.caps = ccaps, .cap_count = 1});
             TAP_CHECK(cl[i].valid());
         }
         TAP_CHECK(hold.joined());
@@ -5992,9 +6013,9 @@ namespace
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = kos::thread::create_caps(ctr_server, nullptr, "ctrS", 8, scaps, 1);
-        cl = kos::thread::create_caps(ctr_caller, nullptr, "ctrC", 20, ccaps, 1);
-        sp = kos::thread::create_caps(ctr_spoiler, nullptr, "ctrM", 12, nullptr, 0);
+        sv = kos::thread::create(ctr_server, nullptr, "ctrS", 8, {.caps = scaps, .cap_count = 1});
+        cl = kos::thread::create(ctr_caller, nullptr, "ctrC", 20, {.caps = ccaps, .cap_count = 1});
+        sp = kos::thread::create(ctr_spoiler, nullptr, "ctrM", 12);
         TAP_CHECK(sv.valid() and cl.valid() and sp.valid());
         char warm[4] = {0};
         TAP_CHECK(kos_send(g_ep, warm, 4, after_us(STALL_TOLERANT_US)) == 4);
@@ -6098,13 +6119,13 @@ namespace
         TAP_CHECK(kos_sem_init(&g_ci_bounced, 0) == 0);
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = kos::thread::create_caps(ci_server, nullptr, "ciS", 8, scaps, 1);
-        cl = kos::thread::create_caps(ci_caller, nullptr, "ciC", 20, ccaps, 1);
-        sp = kos::thread::create_caps(ci_spoiler, nullptr, "ciM", 12, nullptr, 0);
+        sv = kos::thread::create(ci_server, nullptr, "ciS", 8, {.caps = scaps, .cap_count = 1});
+        cl = kos::thread::create(ci_caller, nullptr, "ciC", 20, {.caps = ccaps, .cap_count = 1});
+        sp = kos::thread::create(ci_spoiler, nullptr, "ciM", 12);
         // Above the spoiler: its second send is what wakes the parked server, and that wake
         // must land while the spoiler is still only ready. Below the spoiler, 'm' is logged
         // before the server is woken at all and the revert check below passes either way.
-        fl = kos::thread::create_caps(ci_filler, nullptr, "ciF", 14, ccaps, 1);
+        fl = kos::thread::create(ci_filler, nullptr, "ciF", 14, {.caps = ccaps, .cap_count = 1});
         TAP_CHECK(sv.valid() and cl.valid() and sp.valid() and fl.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(hold.close(&g_ep) == 0);
@@ -6238,10 +6259,11 @@ namespace
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = irq_spawn(frb_server, nullptr, "frbS", TAP_PRIO_PARKS, scaps, 1);
+        sv = irq_spawn(frb_server, nullptr, "frbS", TAP_PRIO_PARKS,
+                       {.caps = scaps, .cap_count = 1});
         TAP_CHECK(sv.valid());
         kos_yield();
-        cl = irq_spawn(frb_caller, nullptr, "frbC", 20, ccaps, 1);
+        cl = irq_spawn(frb_caller, nullptr, "frbC", 20, {.caps = ccaps, .cap_count = 1});
         TAP_CHECK(cl.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(hold.close(&g_ep) == 0);
@@ -6335,10 +6357,10 @@ namespace
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = irq_spawn(f4_service, nullptr, "f4S", TAP_PRIO_PARKS, scaps, 1);
+        sv = irq_spawn(f4_service, nullptr, "f4S", TAP_PRIO_PARKS, {.caps = scaps, .cap_count = 1});
         TAP_CHECK(sv.valid());
         kos_yield();
-        cl = kos::thread::create_caps(f4_client, nullptr, "f4C", 12, ccaps, 1);
+        cl = kos::thread::create(f4_client, nullptr, "f4C", 12, {.caps = ccaps, .cap_count = 1});
         TAP_CHECK(cl.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(hold.close(&g_ep) == 0);
@@ -6459,7 +6481,7 @@ namespace
         TAP_CHECK(note != KOS_CAP_NONE);
         kos_irq_ack(line); // armed, and still nothing raises it
         kos_cap_grant caps[] = {{note, CH_FULL}};
-        w = irq_spawn(irqto_worker, nullptr, "irqT", 10, caps, 1);
+        w = irq_spawn(irqto_worker, nullptr, "irqT", 10, {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_irqto_rc.load() == -KOS_ETIMEDOUT);
@@ -6514,9 +6536,9 @@ namespace
         g_frp_mask = 0;
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}, {note, CH_FULL}};
         kos_cap_grant rcaps[] = {{line, KOS_CAP_SIGNAL}};
-        sv = irq_spawn(frp_server, nullptr, "frpS", 12, scaps, 2);
+        sv = irq_spawn(frp_server, nullptr, "frpS", 12, {.caps = scaps, .cap_count = 2});
         TAP_CHECK(sv.valid());
-        rz = kos::thread::create_caps(frp_raiser, nullptr, "frpR", 8, rcaps, 1);
+        rz = kos::thread::create(frp_raiser, nullptr, "frpR", 8, {.caps = rcaps, .cap_count = 1});
         TAP_CHECK(rz.valid());
         TAP_CHECK(hold.joined());
         uint32_t const mask = g_frp_mask.load();
@@ -6566,7 +6588,7 @@ namespace
         g_frn_bits4 = 0;
         g_frn_mask = 0;
         kos_cap_grant caps[] = {{g_ep, EP_WAIT_ONLY}, {note, CH_FULL}};
-        sv = irq_spawn(frr_notify_server, nullptr, "frrN", 10, caps, 2);
+        sv = irq_spawn(frr_notify_server, nullptr, "frrN", 10, {.caps = caps, .cap_count = 2});
         TAP_CHECK(sv.valid());
         kos_yield();
         for (int round = 0; round < 3; round++)
@@ -6605,10 +6627,11 @@ namespace
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = irq_spawn(frr_server, nullptr, "frrS", TAP_PRIO_PARKS, scaps, 1);
+        sv = irq_spawn(frr_server, nullptr, "frrS", TAP_PRIO_PARKS,
+                       {.caps = scaps, .cap_count = 1});
         TAP_CHECK(sv.valid());
         kos_yield();
-        cl = kos::thread::create_caps(frr_caller, nullptr, "frrC", 12, ccaps, 1);
+        cl = kos::thread::create(frr_caller, nullptr, "frrC", 12, {.caps = ccaps, .cap_count = 1});
         TAP_CHECK(cl.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(hold.close(&g_ep) == 0);
@@ -6689,13 +6712,13 @@ namespace
         }
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = irq_spawn(fp_server, nullptr, "fpS", 11, scaps, 1);
+        sv = irq_spawn(fp_server, nullptr, "fpS", 11, {.caps = scaps, .cap_count = 1});
         if (not sv.valid())
         {
             return sv.error();
         }
         kos_yield();
-        cl = irq_spawn(fp_caller, nullptr, "fpC", caller_prio, ccaps, 1);
+        cl = irq_spawn(fp_caller, nullptr, "fpC", caller_prio, {.caps = ccaps, .cap_count = 1});
         if (not cl.valid())
         {
             return cl.error();
@@ -6770,10 +6793,11 @@ namespace
         memset(g_echo_reqbuf, 0, sizeof(g_echo_reqbuf));
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         scaps[0].source_cap = g_ep;
-        sv = irq_spawn(echo_server, nullptr, "rtS", KICKOS_PRIO_MIN, scaps, 1);
+        sv = irq_spawn(echo_server, nullptr, "rtS", KICKOS_PRIO_MIN,
+                       {.caps = scaps, .cap_count = 1});
         TAP_CHECK(sv.valid());
         // Queued behind the server at its priority, so it runs once the server has parked.
-        wit = irq_spawn(rt_witness, nullptr, "rtW", KICKOS_PRIO_MIN, nullptr, 0);
+        wit = irq_spawn(rt_witness, nullptr, "rtW", KICKOS_PRIO_MIN);
         TAP_CHECK(wit.valid());
         TAP_CHECK(thread_end(&wit) == 0);
         memcpy(buf, "ping", 4);
@@ -6789,7 +6813,8 @@ namespace
         memset(g_echo_reqbuf, 0, sizeof(g_echo_reqbuf));
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         scaps[0].source_cap = g_ep;
-        sv = irq_spawn(echo_server, nullptr, "rtS2", KICKOS_PRIO_MIN, scaps, 1);
+        sv = irq_spawn(echo_server, nullptr, "rtS2", KICKOS_PRIO_MIN,
+                       {.caps = scaps, .cap_count = 1});
         TAP_CHECK(sv.valid());
         memcpy(buf, "ping", 4);
         rc = kos_call(g_ep, buf, 4, sizeof(buf), after_us(STALL_TOLERANT_US));
@@ -6808,13 +6833,13 @@ namespace
     {
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = irq_spawn(server, nullptr, "srv", TAP_PRIO_PARKS, scaps, 1);
+        sv = irq_spawn(server, nullptr, "srv", TAP_PRIO_PARKS, {.caps = scaps, .cap_count = 1});
         if (not sv.valid())
         {
             return false;
         }
         kos_yield();
-        cl = irq_spawn(caller, nullptr, "cli", 12, ccaps, 1);
+        cl = irq_spawn(caller, nullptr, "cli", 12, {.caps = ccaps, .cap_count = 1});
         return cl.valid() and hold.joined();
     }
 
@@ -6901,7 +6926,7 @@ namespace
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         // Caller gets SIGNAL only; MAIN is the sole WAIT holder. No server ever recvs.
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        cl = irq_spawn(pp_caller, nullptr, "ppC", TAP_PRIO_PARKS, ccaps, 1);
+        cl = irq_spawn(pp_caller, nullptr, "ppC", TAP_PRIO_PARKS, {.caps = ccaps, .cap_count = 1});
         TAP_CHECK(cl.valid());
         kos_yield();
         TAP_CHECK(hold.close(&g_ep) == 0);  // last WAIT cap -> recv_holders 0 -> refuse the call
@@ -6965,9 +6990,9 @@ namespace
     {
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = kos::thread::create_caps(don_server, mutex, "dnS", 8, scaps, 1);
-        cl = kos::thread::create_caps(don_caller, nullptr, "dnC", 20, ccaps, 1);
-        sp = kos::thread::create_caps(don_spoiler, nullptr, "dnM", 12, nullptr, 0);
+        sv = kos::thread::create(don_server, mutex, "dnS", 8, {.caps = scaps, .cap_count = 1});
+        cl = kos::thread::create(don_caller, nullptr, "dnC", 20, {.caps = ccaps, .cap_count = 1});
+        sp = kos::thread::create(don_spoiler, nullptr, "dnM", 12);
         if (not sv.valid() or not cl.valid() or not sp.valid())
         {
             return false;
@@ -7048,9 +7073,10 @@ namespace
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
         // The two waiters first: the server must find both parked when it first runs.
-        cl = kos::thread::create_caps(don_caller, nullptr, "dsC", 20, ccaps, 1);
-        sp = kos::thread::create_caps(don_spoiler, nullptr, "dsM", 12, nullptr, 0);
-        sv = kos::thread::create_caps(ds_server, mtx_fresh(&g_don_m), "dsS", 8, scaps, 1);
+        cl = kos::thread::create(don_caller, nullptr, "dsC", 20, {.caps = ccaps, .cap_count = 1});
+        sp = kos::thread::create(don_spoiler, nullptr, "dsM", 12);
+        sv = kos::thread::create(ds_server, mtx_fresh(&g_don_m), "dsS", 8,
+                                 {.caps = scaps, .cap_count = 1});
         TAP_CHECK(sv.valid() and cl.valid() and sp.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(hold.close(&g_ep) == 0);
@@ -7130,9 +7156,10 @@ namespace
         TAP_CHECK(kos_sem_init(&g_don_go, 0) == 0);
         kos_cap_grant scaps[] = {{g_ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{g_ep, EP_SIGNAL_ONLY}};
-        sv = kos::thread::create_caps(dp_server, mtx_fresh(&g_don_m), "dpS", 8, scaps, 1);
-        cl = kos::thread::create_caps(dp_caller, nullptr, "dpC", 20, ccaps, 1);
-        sp = kos::thread::create_caps(don_spoiler, nullptr, "dpM", 12, nullptr, 0);
+        sv = kos::thread::create(dp_server, mtx_fresh(&g_don_m), "dpS", 8,
+                                 {.caps = scaps, .cap_count = 1});
+        cl = kos::thread::create(dp_caller, nullptr, "dpC", 20, {.caps = ccaps, .cap_count = 1});
+        sp = kos::thread::create(don_spoiler, nullptr, "dpM", 12);
         TAP_CHECK(sv.valid() and cl.valid() and sp.valid());
         kos_yield();
         kos_sem_post(&g_don_go);
@@ -7192,8 +7219,8 @@ namespace
             g_ep_badopts_rc[i] = -99;
         }
         kos_cap_grant caps[] = {{g_ep, CH_FULL}};
-        w = kos::thread::create_caps(ep_bound_worker, nullptr, "epbn", 12, caps, 1,
-                                     KOS_POLICY_FIFO, 0ns);
+        w = kos::thread::create(ep_bound_worker, nullptr, "epbn", 12,
+                                {.caps = caps, .cap_count = 1});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(hold.close(&g_ep) == 0);
@@ -7440,7 +7467,7 @@ namespace
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create_caps(width_child, nullptr, "cw", 10, nullptr, 0);
+        w = kos::thread::create(width_child, nullptr, "cw", 10);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(count('E') == 1);
@@ -7486,8 +7513,8 @@ namespace
             kos::thread::Handle w;
             ArmHold hold;
             TAP_HOLD(hold.thread(&w));
-            w = kos::thread::create_caps(outcome_worker, &ask, "rbden", 10, nullptr, 0,
-                                         KOS_POLICY_FIFO, 0ns, ask.authority);
+            w = kos::thread::create(outcome_worker, &ask, "rbden", 10,
+                                    {.authority = ask.authority});
             TAP_CHECK(w.valid());
             TAP_CHECK(hold.joined());
             int32_t unknown_rc = -KOS_EPERM;
@@ -7622,16 +7649,14 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.cap(&note) and hold.thread(&w));
         TAP_CHECK(kos_notify_create(&note) == 0);
-        w = kos::thread::create_caps(auth_noop, nullptr, "authA", 10, nullptr, 0, KOS_POLICY_FIFO,
-                                     0ns, SELFTEST_AUTHORITY);
+        w = kos::thread::create(auth_noop, nullptr, "authA", 10, {.authority = SELFTEST_AUTHORITY});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
-        w = kos::thread::create_caps(auth_noop, nullptr, "authP", 10, nullptr, 0, KOS_POLICY_FIFO,
-                                     0ns, KOS_AUTH_PSTATE);
+        w = kos::thread::create(auth_noop, nullptr, "authP", 10, {.authority = KOS_AUTH_PSTATE});
         TAP_CHECK(w.error() == -KOS_EPERM);
         kos_cap_grant caps[] = {{note, CH_FULL}};
-        w = kos::thread::create_caps(auth_worker, nullptr, "authW", 10, caps, 1, KOS_POLICY_FIFO,
-                                     0ns, /*authority=*/KOS_AUTH_IRQ);
+        w = kos::thread::create(auth_worker, nullptr, "authW", 10,
+                                {.caps = caps, .cap_count = 1, .authority = KOS_AUTH_IRQ});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         int32_t const auth_held = g_auth_held;
@@ -7702,8 +7727,8 @@ namespace
             {
                 auth |= KOS_AUTH_TASKS;
             }
-            w = kos::thread::create_caps(task_auth_worker, reinterpret_cast<void*>(run), "taW",
-                                         10, nullptr, 0, KOS_POLICY_FIFO, 0ns, auth);
+            w = kos::thread::create(task_auth_worker, reinterpret_cast<void*>(run), "taW", 10,
+                                    {.authority = auth});
             TAP_CHECK(w.valid());
             TAP_CHECK(hold.joined());
         }
@@ -7756,8 +7781,8 @@ namespace
         TAP_HOLD(hold.thread(&w));
         kos_window const mem = {reinterpret_cast<uintptr_t>(blk),
                                 static_cast<uint32_t>(arena_granule()), KOS_WINDOW_MEMORY, 0};
-        w = kos::thread::create(periph_enable_worker, nullptr, "peW", 10, KOS_POLICY_FIFO, 0ns,
-                                nullptr, 0, &mem, 1);
+        w = kos::thread::create(periph_enable_worker, nullptr, "peW", 10,
+                                {.windows = &mem, .window_count = 1});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         int32_t const pe_unheld = g_pe_unheld;
@@ -7859,8 +7884,8 @@ namespace
         kos::thread::Handle holder;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w) and hold.thread(&holder));
-        w = kos::thread::create_caps(periph_reg_write_worker, nullptr, "prwW", 10, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, /*authority=*/KOS_AUTH_MEMORY);
+        w = kos::thread::create(periph_reg_write_worker, nullptr, "prwW", 10,
+                                {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         w = kos::thread::Handle();
@@ -7872,18 +7897,17 @@ namespace
 
         // Arms 2 and 4 share one window.
 #if defined(KICKOS_SELFTEST_PERIPH_BASE)
+        DeviceWindow const regs(KICKOS_SELFTEST_PERIPH_BASE, PRW_WIN);
         holder = kos::thread::create(periph_reg_write_held_worker, nullptr, "prwH", 10,
-                                     KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                     DeviceWindow(KICKOS_SELFTEST_PERIPH_BASE, PRW_WIN).list(), 1,
-                                     nullptr, 0, KOS_AUTH_MEMORY);
+                                     {.windows = regs.list(), .window_count = 1,
+                                      .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(holder.valid());
 #else
         for (uintptr_t b = ST_DEV_BASE; b < ST_DEV_BASE + ST_DEV_SPAN; b += 0x1000u)
         {
-            holder = kos::thread::create(periph_reg_write_held_worker, nullptr,
-                                         "prwH", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                         DeviceWindow(b, PRW_WIN).list(), 1, nullptr, 0,
-                                         KOS_AUTH_MEMORY);
+            holder = kos::thread::create(periph_reg_write_held_worker, nullptr, "prwH", 10,
+                                         {.windows = DeviceWindow(b, PRW_WIN).list(),
+                                          .window_count = 1, .authority = KOS_AUTH_MEMORY});
             if (holder.valid() or holder.error() == -KOS_ENOMEM)
             {
                 break;
@@ -8004,8 +8028,9 @@ namespace
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create(pvs_worker, nullptr, "pvsW", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                DeviceWindow(PVS_BASE, PVS_WIN).list(), 1, nullptr, 0, KOS_AUTH_MEMORY);
+        w = kos::thread::create(pvs_worker, nullptr, "pvsW", 10,
+                                {.windows = DeviceWindow(PVS_BASE, PVS_WIN).list(),
+                                 .window_count = 1, .authority = KOS_AUTH_MEMORY});
         if (not w.valid())
         {
             tap::fail("no DEV window at the sim's fake register block (rc %d)", w.error());
@@ -8075,8 +8100,9 @@ namespace
     {
         char b[4] = {};
         g_wl_call = kos_call(child_cap(0), b, sizeof(b), sizeof(b), after_us(STALL_TOLERANT_US));
-        auto const again = kos::thread::create(wl_noop, nullptr, "wlN", 10, KOS_POLICY_FIFO, 0ns,
-                                               nullptr, 0, DeviceWindow(PVS_BASE, PVS_WIN).list(), 1);
+        auto const again = kos::thread::create(wl_noop, nullptr, "wlN", 10,
+                                               {.windows = DeviceWindow(PVS_BASE, PVS_WIN).list(),
+                                                .window_count = 1});
         g_wl_respawn = again.error();
         if (again.valid())
         {
@@ -8098,18 +8124,18 @@ namespace
         TAP_CHECK(kos_sem_init(&g_devhold, 0) == 0);
         g_wl = 0;
         kos_window const dup[] = {DeviceWindow(PVS_BASE, PVS_WIN).w, DeviceWindow(PVS_BASE, PVS_WIN).w};
-        twice = kos::thread::create(wl_holder, nullptr, "wltwice", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0, dup, 2,
-                                    nullptr, 0, KOS_AUTH_MEMORY);
+        twice = kos::thread::create(wl_holder, nullptr, "wltwice", 10,
+                                    {.windows = dup, .window_count = 2,
+                                     .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(twice.error() == -KOS_EBUSY);
         kos_window const both[] = {DeviceWindow(PVS_BASE, PVS_WIN).w,
                                    DeviceWindow(PVS_BASE + PVS_WIN, PVS_WIN).w};
         h = kos::thread::create(wl_holder, nullptr, "wlboth", 10,
-                                KOS_POLICY_FIFO, 0ns, nullptr, 0, both, 2, nullptr, 0,
-                                KOS_AUTH_MEMORY);
+                                {.windows = both, .window_count = 2, .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(h.valid());
-        second = kos::thread::create(wl_holder, nullptr, "wlsecond", 10, KOS_POLICY_FIFO, 0ns,
-                                     nullptr, 0, DeviceWindow(PVS_BASE + PVS_WIN, PVS_WIN).list(), 1,
-                                     nullptr, 0, KOS_AUTH_MEMORY);
+        second = kos::thread::create(wl_holder, nullptr, "wlsecond", 10,
+                                     {.windows = DeviceWindow(PVS_BASE + PVS_WIN, PVS_WIN).list(),
+                                      .window_count = 1, .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(second.error() == -KOS_EBUSY);
         TAP_CHECK(kos_sem_post(&g_devhold) == 0);
         // Its windows are free once it is gone, which the respawn below needs.
@@ -8124,11 +8150,12 @@ namespace
         g_wl_respawn = -99;
         kos_cap_grant scaps[] = {{ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{ep, EP_SIGNAL_ONLY}};
-        sv = kos::thread::create(wl_server, nullptr, "wlS", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                 DeviceWindow(PVS_BASE, PVS_WIN).list(), 1, scaps, 1, KOS_AUTH_MEMORY);
+        sv = kos::thread::create(wl_server, nullptr, "wlS", 10,
+                                 {.windows = DeviceWindow(PVS_BASE, PVS_WIN).list(),
+                                  .window_count = 1, .caps = scaps, .cap_count = 1,
+                                  .authority = KOS_AUTH_MEMORY});
         cl = kos::thread::create(wl_caller, nullptr, "wlC", 12,
-                                 KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, ccaps, 1,
-                                 KOS_AUTH_MEMORY);
+                                 {.caps = ccaps, .cap_count = 1, .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(sv.valid() and cl.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_wl_call == -KOS_EPIPE);
@@ -8195,7 +8222,7 @@ namespace
         kos::thread::Handle s;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w) and hold.thread(&s));
-        w = irq_spawn(join_target, nullptr, "join", TAP_PRIO_AFTER, nullptr, 0);
+        w = irq_spawn(join_target, nullptr, "join", TAP_PRIO_AFTER);
         TAP_CHECK(w.valid());
         // The parked path: the target has not run when the join is entered.
         int parked_status = -99;
@@ -8222,7 +8249,7 @@ namespace
         TAP_CHECK(kos_thread_join(g_main, &refused_status, after_us(JOIN_GENEROUS_US))
                       == -KOS_EDEADLK
                   and refused_status == -99);
-        s = kos::thread::create_caps(join_sibling, nullptr, "jsib", 10, nullptr, 0);
+        s = kos::thread::create(join_sibling, nullptr, "jsib", 10);
         TAP_CHECK(s.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(log_eq("T")); // the task is the gate, not parenthood
@@ -8280,7 +8307,7 @@ namespace
         int reseated = -1;
         for (int i = 0; i < JOIN_RESEAT_TRIES; i++)
         {
-            probes[i] = kos::thread::create_caps(join_holder, nullptr, "jgn2", 10, nullptr, 0);
+            probes[i] = kos::thread::create(join_holder, nullptr, "jgn2", 10);
             TAP_CHECK(probes[i].valid());
             made++;
             if ((probes[i].id() & JOIN_SLOT_MASK) == (stale & JOIN_SLOT_MASK))
@@ -8338,7 +8365,7 @@ namespace
             return;
         }
         kos::thread::Handle const o =
-            irq_spawn(join_occupant, nullptr, "jocc", JOIN_TAKER_PRIO + 1, nullptr, 0);
+            irq_spawn(join_occupant, nullptr, "jocc", JOIN_TAKER_PRIO + 1);
         int status = 0;
         g_join_taken = o.valid()
                        and (o.id() & JOIN_SLOT_MASK) == (g_join_freed & JOIN_SLOT_MASK)
@@ -8354,10 +8381,10 @@ namespace
         kos::thread::Handle taker;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w) and hold.thread(&taker));
-        w = irq_spawn(join_target, nullptr, "join", TAP_PRIO_AFTER, nullptr, 0);
+        w = irq_spawn(join_target, nullptr, "join", TAP_PRIO_AFTER);
         TAP_CHECK(w.valid());
         g_join_freed = w.id();
-        taker = irq_spawn(join_taker, nullptr, "jtkr", JOIN_TAKER_PRIO, nullptr, 0);
+        taker = irq_spawn(join_taker, nullptr, "jtkr", JOIN_TAKER_PRIO);
         TAP_CHECK(taker.valid());
         int status = -99;
         int const rc = w.join_for(std::chrono::microseconds{STALL_TOLERANT_US}, &status);
@@ -8386,7 +8413,7 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
         TAP_CHECK(kos_sem_init(&g_join_gate, 0) == 0);
-        w = irq_spawn(join_slow, nullptr, "jslo", TAP_PRIO_AFTER, nullptr, 0);
+        w = irq_spawn(join_slow, nullptr, "jslo", TAP_PRIO_AFTER);
         TAP_CHECK(w.valid());
         kos_monotonic_t const t0 = kos_monotonic_now();
         int const rc = w.join_for(std::chrono::microseconds{JOIN_TIMEOUT_US});
@@ -8491,8 +8518,7 @@ namespace
         kos_cap_grant const caps[1] = {{ep, CH_FULL}};
         stranger = kos::thread::create(task_stranger,
                                        reinterpret_cast<void*>(static_cast<uintptr_t>(task)),
-                                       "tstr", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0,
-                                       caps, 1);
+                                       "tstr", 10, {.caps = caps, .cap_count = 1});
         TAP_CHECK(stranger.valid());
         unsigned char answer[2] = {0u, 0u};
         struct kos_reply_recv_opts opts;
@@ -8623,9 +8649,8 @@ namespace
         kos::thread::Handle w;
         ArmHold hold((TW_CHAIN + 1u) * STALL_TOLERANT_US);
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create(tw_creator, nullptr, "twC", TW_CREATOR_PRIO, KOS_POLICY_FIFO, 0ns,
-                                nullptr, 0, nullptr, 0, nullptr, 0, PEER_CREATOR, nullptr,
-                                TAP_PIN_CORE);
+        w = kos::thread::create(tw_creator, nullptr, "twC", TW_CREATOR_PRIO,
+                                {.core_mask = TAP_PIN_CORE, .authority = PEER_CREATOR});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TwRun const r = g_tw;
@@ -8721,8 +8746,8 @@ namespace
     int tx_entry_returns() // caps: E(SIGNAL)@0
     {
         peer_seat(10, TAP_PIN_CORE);
-        (void)kos::thread::create(tx_spins, nullptr, "txs", KICKOS_PRIO_MIN, KOS_POLICY_FIFO, 0ns,
-                                  nullptr, 0, nullptr, 0, nullptr, 0, 0, nullptr, TAP_PIN_CORE);
+        (void)kos::thread::create(tx_spins, nullptr, "txs", KICKOS_PRIO_MIN,
+                                  {.core_mask = TAP_PIN_CORE});
         tx_report_spun(child_cap(0));
         return 0;
     }
@@ -8849,8 +8874,7 @@ namespace
     int pd_slow_end()
     {
         (void)kos::thread::create(pd_parks, nullptr, "pdw", KICKOS_PRIO_MIN,
-                                  KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, nullptr, 0, 0,
-                                  nullptr, TAP_PIN_CORE);
+                                  {.core_mask = TAP_PIN_CORE});
         return 0;
     }
     void pd_worker(void*)
@@ -9022,8 +9046,8 @@ namespace
         kos::thread::Handle w;
         ArmHold hold((TD_CHAIN + 1u) * STALL_TOLERANT_US);
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create(td_creator, nullptr, "tdc", 12, KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                nullptr, 0, nullptr, 0, PEER_CREATOR, nullptr, 1u);
+        w = kos::thread::create(td_creator, nullptr, "tdc", 12,
+                                {.core_mask = 1u, .authority = PEER_CREATOR});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TdRun const r = g_td;
@@ -9121,10 +9145,9 @@ namespace
         peer_seat(10, TX_ONE_CORE);
         kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
         (void)kos::thread::create(tx_spins_marked, nullptr, "txs", KICKOS_PRIO_MIN,
-                                  KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, nullptr, 0, 0,
-                                  nullptr, TX_ONE_CORE);
-        (void)kos::thread::create(faults, nullptr, "txf", 9, KOS_POLICY_FIFO, 0ns,
-                                  nullptr, 0, nullptr, 0, caps, 1, 0, nullptr, TX_ONE_CORE);
+                                  {.core_mask = TX_ONE_CORE});
+        (void)kos::thread::create(faults, nullptr, "txf", 9,
+                                  {.core_mask = TX_ONE_CORE, .caps = caps, .cap_count = 1});
         // nothing posts it, and the sibling's fault slays this thread in it
         kos_sem_wait(&g_tx_never, KOS_NEVER);
         char const woke = 'w';
@@ -9170,10 +9193,9 @@ namespace
         (void)kos_send(child_cap(0), &self, sizeof(self), after_us(TX_WAIT_US));
         kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
         (void)kos::thread::create(tx_spins_marked, nullptr, "txs", KICKOS_PRIO_MIN,
-                                  KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, nullptr, 0, 0,
-                                  nullptr, TX_ONE_CORE);
-        (void)kos::thread::create(tx_parked_send, nullptr, "txp", 9, KOS_POLICY_FIFO, 0ns, nullptr,
-                                  0, nullptr, 0, caps, 1, 0, nullptr, TX_ONE_CORE);
+                                  {.core_mask = TX_ONE_CORE});
+        (void)kos::thread::create(tx_parked_send, nullptr, "txp", 9,
+                                  {.core_mask = TX_ONE_CORE, .caps = caps, .cap_count = 1});
         kos_sem_wait(&g_tx_never, KOS_NEVER); // nothing posts it: the kill ends this wait
         *static_cast<volatile uint32_t*>(g_txs.absent) = 1u;
         return TX_ENTRY_EXIT; // unreachable: the store faults
@@ -9440,9 +9462,10 @@ namespace
         g_wg.read = -1;
         g_wg.regrant = -99;
         g_wg.retyped = -99;
-        auto const h = kos::thread::create(entry, nullptr, "wgc", 10, KOS_POLICY_FIFO, 0ns, nullptr,
-                                           0, list, static_cast<uint16_t>(n), nullptr, 0,
-                                           KOS_AUTH_MEMORY);
+        auto const h = kos::thread::create(entry, nullptr, "wgc", 10,
+                                           {.windows = list,
+                                            .window_count = static_cast<uint16_t>(n),
+                                            .authority = KOS_AUTH_MEMORY});
         if (h.valid() and h.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) != 0)
         {
             if (h.cancel(KOS_CANCEL_SLAY) == 0)
@@ -9494,8 +9517,8 @@ namespace
         for (int i = 0; i < 2; i++)
         {
             g_wg_hold[i] = {-99, {}};
-            h[i] = kos::thread::create(wg_holder, &g_wg_hold[i], "wgh", 10, KOS_POLICY_FIFO, 0ns,
-                                       nullptr, 0, &lists[i], 1);
+            h[i] = kos::thread::create(wg_holder, &g_wg_hold[i], "wgh", 10,
+                                       {.windows = &lists[i], .window_count = 1});
         }
         for (int i = 0; i < 2; i++)
         {
@@ -9651,8 +9674,8 @@ namespace
         g_ug_stk_rc = -KOS_EINVAL;
         if (st_self_grant(g_ug_stk, UG_STACK, KOS_MEM_NOCACHE) == 0)
         {
-            auto const child = kos::thread::create(ug_noop, nullptr, "ugs", 10, KOS_POLICY_FIFO,
-                                                   0ns, g_ug_stk, UG_STACK);
+            auto const child = kos::thread::create(ug_noop, nullptr, "ugs", 10,
+                                                   {.stack = g_ug_stk, .stack_size = UG_STACK});
             g_ug_stk_rc = child.error();
             if (child.valid())
             {
@@ -9685,8 +9708,8 @@ namespace
         {
             kos_window const w = {reinterpret_cast<uintptr_t>(win), UG_BLK, KOS_WINDOW_MEMORY,
                                   KOS_WINDOW_UNCACHED};
-            holder = kos::thread::create(ug_noop, nullptr, "ugw", 10, KOS_POLICY_FIFO, 0ns, nullptr,
-                                         0, &w, 1, nullptr, 0);
+            holder = kos::thread::create(ug_noop, nullptr, "ugw", 10,
+                                         {.windows = &w, .window_count = 1});
             int const held = holder.error();
             bool const gone = hold.joined();
             holder = kos::thread::Handle();
@@ -9707,9 +9730,9 @@ namespace
             msg[i] = static_cast<unsigned char>(0x30u + i);
         }
         kos_cap_grant const caps[] = {{ep, KOS_CAP_WAIT}};
-        receiver = kos::thread::create_caps(ug_receiver, nullptr, "ugr", TAP_PRIO_PARKS, caps, 1,
-                                            KOS_POLICY_FIFO, 0ns, KOS_AUTH_MEMORY, nullptr, nullptr,
-                                            0, TAP_PIN_CORE);
+        receiver = kos::thread::create(ug_receiver, nullptr, "ugr", TAP_PRIO_PARKS,
+                                       {.core_mask = TAP_PIN_CORE, .caps = caps, .cap_count = 1,
+                                        .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(receiver.valid());
         kos_yield();
         int32_t sent[2] = {-1, -1};
@@ -9737,13 +9760,12 @@ namespace
         }
         g_ug_stk = st_ram<UG_RAM, 4>();
         worker = kos::thread::create(ug_stack_worker, nullptr, "ugk", TAP_PRIO_PARKS,
-                                     KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, nullptr, 0,
-                                     KOS_AUTH_MEMORY);
+                                     {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(worker.valid());
         TAP_CHECK(hold.joined());
         worker = kos::thread::Handle();
-        child = kos::thread::create(ug_noop, nullptr, "ugs", 10, KOS_POLICY_FIFO, 0ns, g_ug_stk,
-                                    UG_STACK);
+        child = kos::thread::create(ug_noop, nullptr, "ugs", 10,
+                                    {.stack = g_ug_stk, .stack_size = UG_STACK});
         int32_t const again = child.error();
         bool const rejoined = child.valid() and hold.joined();
         child = kos::thread::Handle();
@@ -9755,8 +9777,9 @@ namespace
         // entry's over its task's non-cacheable block.
         kos_window const uw = {reinterpret_cast<uintptr_t>(g_ug_stk), UG_STACK, KOS_WINDOW_MEMORY,
                                KOS_WINDOW_UNCACHED};
-        child = kos::thread::create(ug_noop, nullptr, "ugv", 10, KOS_POLICY_FIFO, 0ns, g_ug_stk,
-                                    UG_STACK, &uw, 1);
+        child = kos::thread::create(ug_noop, nullptr, "ugv", 10,
+                                    {.stack = g_ug_stk, .stack_size = UG_STACK, .windows = &uw,
+                                     .window_count = 1});
         int32_t const over_window = child.error();
         tap::diag("inside its own uncached window: %ld", static_cast<long>(over_window));
         TAP_CHECK(over_window == -KOS_EBUSY);
@@ -9777,8 +9800,8 @@ namespace
     int task_member() // caps: E(SIGNAL)@0
     {
         peer_seat(TAP_PRIO_PARKS, TAP_PIN_CORE);
-        (void)kos::thread::create(tx_spins, nullptr, "tspn", KICKOS_PRIO_MIN, KOS_POLICY_FIFO, 0ns,
-                                  nullptr, 0, nullptr, 0, nullptr, 0, 0, nullptr, TAP_PIN_CORE);
+        (void)kos::thread::create(tx_spins, nullptr, "tspn", KICKOS_PRIO_MIN,
+                                  {.core_mask = TAP_PIN_CORE});
         tx_report_spun(child_cap(0));
         kos_sem_wait(&g_tx_never, KOS_NEVER);
         return 1;
@@ -9901,7 +9924,7 @@ namespace
     // wait it never reached.
     bool stage_a_parked_slay_worker(kos::thread::Handle* out)
     {
-        *out = kos::thread::create_caps(slay_window_worker, &g_done, "slay", 10, nullptr, 0);
+        *out = kos::thread::create(slay_window_worker, &g_done, "slay", 10);
         if (not out->valid())
         {
             return false;
@@ -9976,7 +9999,7 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.thread(&victim));
         g_slay_window = 0;
-        victim = irq_spawn(slay_raise_worker, nullptr, "slrz", TAP_PRIO_AFTER, nullptr, 0);
+        victim = irq_spawn(slay_raise_worker, nullptr, "slrz", TAP_PRIO_AFTER);
         TAP_CHECK(victim.valid());
         TAP_CHECK(kos_thread_cancel(victim.id(), static_cast<enum kos_cancel>(2))
                   == -KOS_EINVAL);
@@ -10017,7 +10040,7 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.thread(&spent) and hold.thread(&killed));
         TAP_CHECK(kos_sem_init(&g_slay_park, 0) == 0);
-        spent = kos::thread::create_caps(self_spent, nullptr, "spent", 10, nullptr, 0);
+        spent = kos::thread::create(self_spent, nullptr, "spent", 10);
         TAP_CHECK(spent.valid());
         TAP_CHECK(thread_end(&spent) == 0);
         // Above one kernel core the kill can land before the park, ending the worker at the
@@ -10029,8 +10052,7 @@ namespace
         for (int attempt = 0; attempt < SLAY_STAGE_TRIES and g_self_wait != -KOS_ECANCELED;
              attempt++)
         {
-            killed = kos::thread::create_caps(self_after_kill_worker, nullptr, "selfk", 10,
-                                              nullptr, 0);
+            killed = kos::thread::create(self_after_kill_worker, nullptr, "selfk", 10);
             TAP_CHECK(killed.valid());
             got = killed.id();
             TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
@@ -10089,8 +10111,7 @@ namespace
                 mask = 1u << core;
             }
             g_clock_held = 0;
-            w = kos::thread::create_caps(clock_bracket, nullptr, "clkbr", 10, nullptr, 0,
-                                         KOS_POLICY_FIFO, 0ns, 0, nullptr, nullptr, 0, mask);
+            w = kos::thread::create(clock_bracket, nullptr, "clkbr", 10, {.core_mask = mask});
             TAP_CHECK(w.valid());
             TAP_CHECK(thread_end(&w) == 0);
             uint32_t const held = g_clock_held;
@@ -10132,8 +10153,7 @@ namespace
         for (int attempt = 0; attempt < SLAY_STAGE_TRIES and g_clock_wait != -KOS_ECANCELED;
              attempt++)
         {
-            killed = kos::thread::create_caps(clock_after_kill_worker, nullptr, "clkk", 10,
-                                              nullptr, 0);
+            killed = kos::thread::create(clock_after_kill_worker, nullptr, "clkk", 10);
             TAP_CHECK(killed.valid());
             TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
             TAP_CHECK(killed.cancel(KOS_CANCEL_KILL) == 0);
@@ -10180,7 +10200,7 @@ namespace
         kos_thread_t const exited = probe.id();
         TAP_CHECK(thread_end(&probe) == 0);
         TAP_CHECK(kos_thread_cancel(exited, KOS_CANCEL_SLAY) == -KOS_EBADF);
-        s = kos::thread::create_caps(slay_gate_probe, nullptr, "slst", 10, nullptr, 0);
+        s = kos::thread::create(slay_gate_probe, nullptr, "slst", 10);
         TAP_CHECK(s.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(log_eq("P")); // parenthood, and there is no capability to delegate it with
@@ -10237,9 +10257,8 @@ namespace
         TAP_HOLD(hold.task(&task) and hold.thread(&s));
         TAP_CHECK(kos_task_slay(KOS_TASK_NONE) == -KOS_EBADF);
         TAP_CHECK(PeerRun("hold").start(&task) == 0);
-        s = kos::thread::create_caps(task_slay_stranger,
-                                     reinterpret_cast<void*>(static_cast<uintptr_t>(task)), "tsst",
-                                     10, nullptr, 0);
+        s = kos::thread::create(task_slay_stranger,
+                                reinterpret_cast<void*>(static_cast<uintptr_t>(task)), "tsst", 10);
         TAP_CHECK(s.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(log_eq("P")); // creatorship
@@ -10492,8 +10511,8 @@ namespace
 #if KICKOS_HAVE_ASPACE
         TAP_CHECK(PeerRun("sgw").caps(caps, 1).start(&t) == 0);
 #else
-        w = kos::thread::create_caps(selfgrant_worker, nullptr, "sgW", 10, caps, 1,
-                                     KOS_POLICY_FIFO, 0ns, /*authority=*/KOS_AUTH_MEMORY);
+        w = kos::thread::create(selfgrant_worker, nullptr, "sgW", 10,
+                                {.caps = caps, .cap_count = 1, .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(w.valid());
 #endif
         SgReport rep = {-1, -1, -1, -1};
@@ -10594,9 +10613,8 @@ namespace
             kos::thread::Handle w;
             ArmHold hold;
             TAP_HOLD(hold.thread(&w));
-            w = kos::thread::create(rm_granule_worker, nullptr, "rmG", 10, KOS_POLICY_FIFO, 0ns,
-                                    nullptr, 0, nullptr, 0, nullptr, 0,
-                                    /*authority=*/KOS_AUTH_MEMORY);
+            w = kos::thread::create(rm_granule_worker, nullptr, "rmG", 10,
+                                    {.authority = KOS_AUTH_MEMORY});
             TAP_CHECK(w.valid());
             TAP_CHECK(hold.joined());
         }
@@ -10608,8 +10626,7 @@ namespace
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create(rm_worker, nullptr, "rmW", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                nullptr, 0, nullptr, 0, /*authority=*/KOS_AUTH_MEMORY);
+        w = kos::thread::create(rm_worker, nullptr, "rmW", 10, {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_rm_ran == 1);
@@ -10658,8 +10675,7 @@ namespace
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create(sgnp_worker, nullptr, "sgNP", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                nullptr, 0, nullptr, 0, /*authority=*/KOS_AUTH_MEMORY);
+        w = kos::thread::create(sgnp_worker, nullptr, "sgNP", 10, {.authority = KOS_AUTH_MEMORY});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
 #endif
@@ -11137,8 +11153,7 @@ namespace
         // A declared authority bit the creator lacks.
         g_pa_helper.store(1);
         kos::thread::Handle h = kos::thread::create(pa_helper, nullptr, "pahelp", 3,
-                                                    KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0,
-                                                    nullptr, 0, KOS_AUTH_TASKS);
+                                                    {.authority = KOS_AUTH_TASKS});
         TAP_CHECK(h.valid());
         TAP_CHECK(kos_thread_join(h.id(), nullptr, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(g_pa_helper.load() == -KOS_EPERM);
@@ -11311,8 +11326,9 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
         g_pvs_at = 0;
-        w = kos::thread::create(pvs_at, nullptr, "pvsA", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                DeviceWindow(PVS_BASE, PVS_WIN).list(), 1, nullptr, 0, KOS_AUTH_MEMORY);
+        w = kos::thread::create(pvs_at, nullptr, "pvsA", 10,
+                                {.windows = DeviceWindow(PVS_BASE, PVS_WIN).list(),
+                                 .window_count = 1, .authority = KOS_AUTH_MEMORY});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         uintptr_t const base = g_pvs_at;

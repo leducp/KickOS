@@ -316,10 +316,6 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       and later callers wait forever; waiters lend it no priority either (`user/src/gthr_once.cc`). An
       owner does not fit the 32-bit `__gthread_once_t`: it needs a change of
       `kickos-gcc-threads.patch`, carried by a toolchain release.
-- [ ] **`kos::thread::create` does not reach every field of `kos_thread_params`:** `flags` is out of reach, and
-      `cap_width` too, which M11.9.1 removes. `create_caps` takes the same defaulted arguments in another
-      order. One way to create replaces both (`user/include/kickos/kos.h`). Decide: the struct itself, or a
-      builder.
 
 ## Boards
 

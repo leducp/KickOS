@@ -29,9 +29,7 @@ int main(int, char**)
         return 1;
     }
     kos::sleep_for(std::chrono::nanoseconds{PARK_NS});
-    auto const a =
-        kos::thread::create_caps(leaver, nullptr, "leaver", 10, nullptr, 0, KOS_POLICY_FIFO,
-                                 std::chrono::nanoseconds{0}, 0, nullptr, nullptr, 0, 1u << 0);
+    auto const a = kos::thread::create(leaver, nullptr, "leaver", 10, {.core_mask = 1u << 0});
     if (not a.valid())
     {
         return 1;
