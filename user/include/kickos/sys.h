@@ -268,8 +268,10 @@ int kos_amp_count(uint32_t node, uint32_t which, uint32_t* out);
 // thread of its own. Returns bytes transferred or -KOS_E*: EINVAL for len > KOS_EP_MSG_MAX, EFAULT
 // for an invalid buffer, EBADF/EACCES for an invalid capability or missing SIGNAL right,
 // ECONNREFUSED for an endpoint dead for good, whatever the deadline, EAGAIN for KOS_POLL wherever
-// the send would wait, which a far send always does, ETIMEDOUT for any other deadline that passed
-// before the send completed, and ECANCELED for a sender cancelled while it waits. A send within a
+// the send would wait, which a far send always does, EPIPE for a far send whose node stopped,
+// whatever the deadline and until the chip resets, or whose ring this node cannot believe (a
+// receiver may have taken it), ETIMEDOUT for any other deadline that passed before the send
+// completed, and ECANCELED for a sender cancelled while it waits. A send within a
 // node that answers either of the last two was not received and no bytes crossed. A far send can
 // answer either after a receiver on the serving node took it: giving up does not undo a take.
 // ECONNREFUSED arrives at once, or on waking when the endpoint a sender is parked on dies for good;
@@ -296,7 +298,8 @@ int32_t kos_send(kos_cap_t ep, void const* buf, size_t len, kos_monotonic_t unti
 // that gives up before a receiver took its request withdraws it, as a local one does.
 // -> reply bytes (>= 0), or a negative -KOS_E*: EINVAL (request > KOS_EP_MSG_MAX), EFAULT (bad
 // buffer), EBADF/EACCES (bad cap / no SIGNAL), ECONNREFUSED (the endpoint is dead for good,
-// whatever the deadline: nothing sent), EPIPE (the server died holding the request), ENOTSUP
+// whatever the deadline: nothing sent), EPIPE (the server died holding the request, or its node
+// stopped, whatever the deadline and until the chip resets), ENOTSUP
 // (server took an info-less recv, so it hosts no calls), EAGAIN (KOS_POLL, which a call always
 // waits under: nothing sent), ETIMEDOUT (any other deadline passed and NO reply was received) or ECANCELED (the caller was
 // cancelled while it waited). A request already taken by a server stays

@@ -15,6 +15,13 @@
 
 #if !KICKOS_C6_LP_NODE
 
+// The HP node can stop the LP CPU: the PMU has its sleep request (apm_record.h).
+#if KICKOS_AMP_OWN_IMAGE
+#define KICKOS_C6_STOPS_LP_NODE 1
+#else
+#define KICKOS_C6_STOPS_LP_NODE 0
+#endif
+
 #if KICKOS_AMP_OWN_IMAGE && !defined(KICKOS_AMP_CONSOLE_UART)
 #error "KICKOS_AMP_CONSOLES must give the ESP32-C6 HP node a UART: it drives its board's console"
 #endif
@@ -364,7 +371,7 @@ namespace
     // Never called on a single-node build.
     void apm_stop_node_1()
     {
-#if KICKOS_AMP_STOPS_NODES
+#if KICKOS_C6_STOPS_LP_NODE
         kickos::esp32c6::apm::lp_cpu_stop();
         kickos_amp_node_stopped(kickos::esp32c6::apm::LP_NODE);
 #endif
@@ -373,7 +380,7 @@ namespace
     // noinline: its line buffer stays off the UART dispatch's frame.
     __attribute__((noinline)) bool apm_service(uint32_t status_0, uint32_t status_1)
     {
-        return kickos::esp32c6::apm::service(status_0, status_1, g_apm_paths, KICKOS_AMP_STOPS_NODES != 0,
+        return kickos::esp32c6::apm::service(status_0, status_1, g_apm_paths, KICKOS_C6_STOPS_LP_NODE != 0,
                                              apm_stop_node_1, [](char const* text, size_t n) {
                                                  return kickos::kconsole_isr_record(text, n) != 0;
                                              });
@@ -529,7 +536,7 @@ void kickos_rv_ext_dispatch_dev(void)
     if ((status_0 & apm::STATUS_0_BITS) != 0u or (status_1 & apm::STATUS_1_BITS) != 0u)
     {
         bool const stopped = apm_service(status_0, status_1);
-#if KICKOS_AMP_STOPS_NODES
+#if KICKOS_C6_STOPS_LP_NODE
         // Here, not through a self-raise of the PMU doorbell, which no capture shows the HP taking.
         if (stopped)
         {
@@ -902,6 +909,8 @@ void Reset_Handler(void)
         *b = 0;
     }
 #if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID == 0
+    // Every reset but a system reset leaves the LP CPU running (TRM 8.1.3), and with it the last boot's node 1.
+    kickos::esp32c6::apm::lp_cpu_stop();
     arch_amp_shared_zero();
 #endif
     wdt_disable_all(); // or the ROM-armed watchdogs reset the part in seconds

@@ -223,7 +223,8 @@ echo "== building the selftest partition artefact =="
 
 scratch_dir
 serial1_capture
-run_image "$ART"
+# The other nodes run on after node 0 ends, and so does the emulator.
+poll_image "$ART" '^# (all tests passed|[0-9]+ test\(s\) failed)' > /dev/null
 judge
 if printf '%s\n' "$(serial1_out)" | grep -qE "$KOS_PANIC_RE"; then
     fail "a peer on serial 1, its own UART, panicked"

@@ -33,7 +33,7 @@ enum kos_errno
     KOS_EBUSY = 16,      // resource held/in-use: a polled lock or join, a claim of an owned line
     KOS_EINVAL = 22,     // malformed argument: bad prio/stack/mask/count/irq line/alignment/size
     KOS_EMFILE = 24,     // capability table full
-    KOS_EPIPE = 32,      // the server died holding the request, or a far node could not take it
+    KOS_EPIPE = 32,      // the server died holding the request, or a far node stopped or could not take it
     KOS_EDEADLK = 35,    // self/recursive lock, a cycle-closing lock, a join of oneself
     KOS_ENOSYS = 38,     // syscall or architecture backend unavailable
     KOS_ENOTIFY = 42,    // IRQ notification without a message; service the notified lines

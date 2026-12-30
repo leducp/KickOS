@@ -61,7 +61,8 @@ serial1_capture
 if [ -n "${KOS_EL2_DROPS:-}" ]; then
     QEMU_EXTRA="${QEMU_EXTRA:-} -d int -D $TMP/int.log"
 fi
-run_image "$ART"
+# The other nodes run on after node 0 ends, and so does the emulator.
+poll_image "$ART" '^ampping: node 0 done'
 OUT1="$(serial1_out)"
 if [ -n "${KOS_EL2_DROPS:-}" ]; then
     drops="$(grep -c '^Exception return from AArch64 EL2 to AArch64 EL1 ' "$TMP/int.log")"

@@ -108,7 +108,7 @@ returned, and what it stores there before the call returns may be overwritten.
 | `-KOS_EBADF` | bad endpoint cap |
 | `-KOS_EACCES` | missing `CAP_SIGNAL` |
 | `-KOS_ECONNREFUSED` | the endpoint is dead for good, whatever the deadline, and nothing was sent: none holds `CAP_WAIT` (`recv_holders == 0`) and none holds `KOS_CAP_HANDOUT` (`handout_holders == 0`), so no receiver can come (`endpoint_servable`). A far call's is the serving node's answer (the far-call section) |
-| `-KOS_EPIPE` | the server died holding the request, mid-transaction; for a far call, also a peer ring whose index this node cannot believe, or a reply slot a resynchronisation took back |
+| `-KOS_EPIPE` | the server died holding the request, mid-transaction; for a far call, also a peer ring whose index this node cannot believe, or a reply slot a resynchronisation took back, or a node that stopped, at once and whatever the deadline (*A node that stops* below) |
 | `-KOS_ENOTSUP` | the receiver took an info-less recv and cannot host a call |
 | `-KOS_EAGAIN` | `KOS_POLL`, under which a call, always waiting for its reply, is refused; nothing was sent |
 | `-KOS_ETIMEDOUT` | any other deadline passed; no reply was received and none can arrive later |
@@ -596,11 +596,9 @@ partition does not name. No syscall is involved and nothing is minted at run tim
 the words its slots carry, belong to that version. They hold no version number, and at run time no node
 checks another's.
 
-**A NODE THAT SERVES MUST NOT RETURN FROM `main`.** Root returning ends the system
-(`<kickos/sys/init.h>`), and the nodes of an AMP partition share one machine, so a serving
-node's main taking the exit halts its callers too. It is the same rule any persisting init
-already lives by and not a new burden the partition invents; what the partition adds is that
-somebody else is affected by breaking it. A node that only CALLS may return as any app does.
+**A node that serves must not return from `main`.** Root returning ends that node's kernel
+(`<kickos/sys/init.h>`). The other nodes run on, and every call to it fails with `-KOS_EPIPE` until
+the chip resets (*A node that stops* below). A node that only calls may return as any app does.
 
 **Which capability a node gets is its own reading of the same entry.** An entry naming this node
 is a LOCAL endpoint carrying `CAP_WAIT | CAP_SIGNAL`, with the port bound to it, so a call
@@ -625,7 +623,7 @@ neither `CAP_WAIT` nor `KOS_CAP_HANDOUT`, and that test taken first would answer
 `-KOS_ECONNREFUSED` to every far send and every far call. **A far send is a rendezvous, as a far
 call is (ruled 2026-11-25)**: a passed deadline answers before anything is published, `KOS_POLL`
 `-KOS_EAGAIN` and any other `-KOS_ETIMEDOUT`, so a far send under `KOS_POLL` is always refused
-`-KOS_EAGAIN`, a cross-node rendezvous being one that cannot complete without waiting; a thread
+`-KOS_EAGAIN` while that node runs, a cross-node rendezvous being one that cannot complete without waiting; a thread
 that must not wait on another node hands the send to a thread of its own. Past that, the
 endpoint's port's lane of the peer ring is read before anything is published: a full one parks
 the caller until a slot of it frees (below). Both then go through one path, `far_rendezvous`:
@@ -907,6 +905,34 @@ takes no further send or call from that node until one of them is answered. So a
 answers every call it takes, one whose caller may have gone included. The serving node does not learn
 that a caller whose call it took gave up: that reply answers 0, and the calling node drops it.
 
+**A node that stops.** A node whose kernel ends says so to every peer: a kernel panic, a fault the
+kernel does not survive, an ordered shutdown, and a reset that did not take. A peer then, in its
+next doorbell service:
+
+- lands every reply the stopped node published before its notice, and gives it to its caller;
+- ends every other call and send parked on that node with `-KOS_EPIPE`, deadline or not: one that waits
+  for an answer, and one that waits for a slot of the ring;
+- refuses every later call and send to it with `-KOS_EPIPE`, `KOS_POLL` included;
+- drops the calls and sends of the stopped node that no receiver has taken, as a local request dies with
+  its sender. One a receiver has taken is that receiver's to answer, and its reply answers 0.
+
+`-KOS_EPIPE` does not say whether the stopped node had taken the request. Nothing else changes for the
+peer, and only a chip reset brings the node back.
+
+The notice is one word, `amp::NODE_STOPPED`, in the head line of the reply ring from the stopped node to
+each peer (`amp::stop_tell`), and then a doorbell. It takes no ring slot, so a full ring does not hold it
+back. It stays there, so a peer that was masked or had not booted finds it at its next service or in
+`amp::window_init`. The stopping node writes it with its interrupts masked for good, takes no lock and
+waits for nothing. The peer reads the word before it drains the replies. A chip that stops another node
+itself, as the ESP32-C6's HP node does, calls `kickos_amp_node_stopped` instead (`arch.h`).
+
+Three limits:
+
+- A node that hangs without a panic says nothing. A deadline on the call, or a watchdog, is the answer.
+- A task that waits on a word of the partition's shared memory is not told. A call to the node tells it.
+- Every node can write the whole window. A kernel gone wild can so write another node's notice, and that
+  node is then refused for good by the peer that reads it. Any value but the notice's own is ignored.
+
 **The serving side (`endpoint_far_call_deliver`, `kernel/syscall/syscall_ipc.cc`).** The doorbell
 service takes one CALL and HOLDS its ring slot: that slot IS this node's record of the far caller
 until the reply is published, which is what bounds outstanding inbound calls from one peer at
@@ -1009,6 +1035,7 @@ A caller is answered exactly once per park:
 | `kos_call` deadline expires in `CALL_SEND_WAIT` | timer unwinds `send_waiters`, reverts D2 | woken, `-KOS_ETIMEDOUT`, never taken |
 | `kos_call` deadline expires in `CALL_REPLY_WAIT` | timer unwinds the donor list, reverts D3 | woken, `-KOS_ETIMEDOUT`; the server still keeps the address |
 | server dies with calls unanswered (fault -> exit) | `cap_teardown` answers each one on `reply_waiters`, and each far record it took | every one woken, `-KOS_EPIPE`; a far one, an empty answer |
+| the far server's node stops | its notice in the window, the doorbell service (`endpoint_far_stopped_abort`) | woken, `-KOS_EPIPE`, unless its reply was already in the ring |
 | server dies while caller still in `CALL_SEND_WAIT`, a `CAP_WAIT` or `KOS_CAP_HANDOUT` holder remaining | nothing: the endpoint can still be served | stays parked under its deadline |
 | the last `CAP_WAIT` and `KOS_CAP_HANDOUT` holder goes while caller still in `CALL_SEND_WAIT` | the drop drains `send_waiters` | woken, `-KOS_ECONNREFUSED` |
 | endpoint destroyed while a reply is outstanding | nothing -- the address names the CALLER, not the endpoint | server can still reply; woken normally |

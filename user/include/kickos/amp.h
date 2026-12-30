@@ -18,10 +18,9 @@
 // A crossing the partition does not name has no capability: kos_amp_port answers KOS_CAP_NONE,
 // which every send, call and receive refuses with -KOS_EBADF.
 //
-// A NODE THAT SERVES MUST NOT RETURN FROM main. Returning ends the system, and the nodes of a
-// partition share one machine, so a serving node's main taking the exit would take its callers'
-// machine with it. <kickos/sys/init.h> states the same rule for any init that has to persist.
-// A node that CALLS may return as any app does.
+// A NODE THAT SERVES MUST NOT RETURN FROM main. Returning ends that node's kernel
+// (<kickos/sys/init.h>). The other nodes run on, and every call to it fails with -KOS_EPIPE until the
+// chip resets. A node that only calls may return as any app does.
 
 #ifndef KICKOS_AMP_H
 #define KICKOS_AMP_H

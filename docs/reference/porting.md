@@ -1304,7 +1304,12 @@ limits:
 - A core that has not yet reached its park is not waited on; it stops when it reaches it.
 - Two cores that panic together do not wait on each other: the second one to claim the halt
   stops where it is.
-- It stops this kernel's cores only. The other nodes of an AMP partition run on.
+- It stops this kernel's cores only. The other nodes of an AMP partition run on, and are told: a panic,
+  a terminal fault and an ordered shutdown all tell them before the core stops, so a port that ends in
+  `kpanic_enter`, `kpanic_enter_unlocked` or `kickos_terminate` owes nothing for it
+  (`ipc-call-reply.md`, *A node that stops*).
+- `arch_shutdown` stops its own node. On an emulator whose exit ends every node, it stops its core alone
+  while `kickos_amp_peer_runs` answers that another node runs, so the last node ends the machine.
 - A port that defines its own `kfault_terminate` for a kernel above one core owes the same call.
   The shutdown dead end (`arch/common/kfault_terminate_shutdown.cc`, for a chip whose fault ends
   the emulator) halts no core: `arch_shutdown` ends the whole machine.

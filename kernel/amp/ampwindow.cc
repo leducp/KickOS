@@ -1041,11 +1041,66 @@ namespace kickos
             }
         }
 
+        namespace
+        {
+            // In a shared image node 0 alone does, and the far waits are its own: no lock keeps another core off them.
+            bool runs_kernel(uint32_t node)
+            {
+                return not KICKOS_AMP_SHARED_IMAGE or node == 0u;
+            }
+
+            void stops_hear(uint32_t me)
+            {
+                if (not runs_kernel(me))
+                {
+                    return;
+                }
+                for (uint32_t from = 0; from < NODE_MAX; from++)
+                {
+                    if (from != me
+                        and ring_for(Class::REPLY, me, from).head.stopped.load() == NODE_STOPPED)
+                    {
+                        kickos_amp_node_stopped(from);
+                    }
+                }
+            }
+        }
+
+        void stop_tell(void)
+        {
+            uint32_t const me = self();
+            for (uint32_t to = 0; to < NODE_MAX; to++)
+            {
+                if (to == me)
+                {
+                    continue;
+                }
+                auto& notice = ring_for(Class::REPLY, to, me).head.stopped;
+                // A ring below that faults comes back here through the panic it makes, which has to print.
+                if (notice.load() == NODE_STOPPED)
+                {
+                    return;
+                }
+                notice.store(NODE_STOPPED);
+            }
+            for (uint32_t to = 0; to < NODE_MAX; to++)
+            {
+                if (to != me)
+                {
+                    ring(to);
+                }
+            }
+        }
+
         void node_service(Held held)
         {
             uint32_t const me = self();
             count_up(me, KOS_AMP_COUNT_SERVICED);
             ring_hold(me);
+
+            // AHEAD OF THE REPLIES: a peer publishes nothing after its notice, so the drain below
+            // finds every answer it gave, and what is still parked after it is owed none.
+            stops_hear(me);
 
             // BOUNDED BOTH WAYS. This body runs with this core's interrupts masked, so a peer
             // refilling its ring as the tail advances would otherwise keep the core in the
@@ -1106,7 +1161,8 @@ namespace kickos
             for (uint32_t from = 0;
                  not g_calls_held.of[me] and from < NODE_MAX and done < SERVICE_PER_CALL; from++)
             {
-                if (from == me)
+                // A stopped node's caller is as dead as it is.
+                if (from == me or endpoint_far_node_stopped(from))
                 {
                     continue;
                 }
@@ -1463,15 +1519,36 @@ extern "C" void kickos_amp_node_service(void)
     // Not inside node_service: the IRQ red zone does not hold both frames. Inert on a node that
     // runs no kernel, whose wait table is zeroed.
     ::kickos::endpoint_far_send_wake(lock);
-#if KICKOS_AMP_STOPS_NODES
-    ::kickos::endpoint_far_stopped_abort(lock);
-#endif
     {
         uint32_t const me = ::kickos::amp::self();
         ::kickos::amp::ring_hold(me);
+        if (::kickos::amp::runs_kernel(me))
+        {
+            ::kickos::endpoint_far_stopped_abort(lock);
+        }
         ::kickos::endpoint_far_held_withdrawn(lock);
         ::kickos::amp::ring_flush(me);
     }
 }
+
+#if KICKOS_AMP_OWN_IMAGE
+extern "C" int kickos_amp_peer_runs(void)
+{
+    using namespace ::kickos::amp;
+    // Between this node's own notice and the load of a peer's: of two nodes that stop at once, one
+    // at least finds the other stopped.
+    arch_ipi_fence();
+    uint32_t const me = self();
+    for (uint32_t node = 0; node < NODE_MAX; node++)
+    {
+        if (node != me and counts(node).of[KOS_AMP_COUNT_SERVICED].load() != 0u
+            and ring_for(Class::REPLY, me, node).head.stopped.load() != NODE_STOPPED)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif
 
 #endif

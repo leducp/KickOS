@@ -396,12 +396,6 @@ namespace kickos
                                  ParkToken const& ask, uint32_t* out_epoch, Held held)
         {
             uint32_t const node = endpoint_far_node(e);
-#if KICKOS_AMP_STOPS_NODES
-            if ((kernel().far_send.stopped & (1u << node)) != 0u)
-            {
-                return -KOS_EPIPE;
-            }
-#endif
             amp::Lane const ln = amp::lane_for(amp::Class::CALL, node, e->far_port);
             // The mint refuses a port the peer carries no lane for.
             KICKOS_ASSERT(ln.slots != 0u);
@@ -727,6 +721,11 @@ namespace kickos
             if (slot_woken and not far)
             {
                 return NO_LONGER_FAR;
+            }
+            // Whatever the deadline, as for a dead endpoint below.
+            if (far and (kernel().far_send.stopped & (1u << endpoint_far_node(e))) != 0u)
+            {
+                return -KOS_EPIPE;
             }
 #endif
             if (not far and not endpoint_servable(e))
@@ -1615,13 +1614,18 @@ namespace kickos
         far_slot_wake(1u, held);
     }
 
-#if KICKOS_AMP_STOPS_NODES
     extern "C" void kickos_amp_node_stopped(uint32_t node)
     {
         IrqLock lock;
         FarSendWaits& w = kernel().far_send;
-        w.stopped = w.stopped | (1u << node);
-        w.stop_owed = w.stop_owed | (1u << node);
+        uint32_t const bit = 1u << node;
+        w.stop_owed = w.stop_owed | (bit & ~w.stopped);
+        w.stopped = w.stopped | bit;
+    }
+
+    bool endpoint_far_node_stopped(uint32_t node)
+    {
+        return (kernel().far_send.stopped & (1u << node)) != 0u;
     }
 
     void endpoint_far_stopped_abort(Held held)
@@ -1642,8 +1646,21 @@ namespace kickos
                 thread_abort_park(t, -KOS_EPIPE, held);
             }
         }
+        // Theirs too: a local request not yet taken dies with its sender.
+        for (FarHeld& h : g_far_held[amp::self()])
+        {
+            if (h.ep1 == 0u)
+            {
+                continue;
+            }
+            amp::Inbound const* const in = amp::inbound_at(h.record);
+            if (in != nullptr and (owed & (1u << in->from)) != 0u)
+            {
+                far_held_clear(h);
+                amp::inbound_withdraw(h.record);
+            }
+        }
     }
-#endif
 
     void endpoint_far_send_seat(Thread* t, uint32_t node, uint32_t lane, uint32_t tail)
     {

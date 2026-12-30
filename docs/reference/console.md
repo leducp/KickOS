@@ -196,7 +196,7 @@ A node's tasks write their own UART, or another node's console as an ordinary cr
   (`ipc-call-reply.md`), so nothing is lost and a writer's `write` returning means the relay holds
   its bytes. A cross-node rendezvous cannot complete without waiting, so a non-blocking writer is
   always answered `EAGAIN`. A send the peer's ring refuses ends the write with `EPIPE`, a ring that
-  moved back under it, or `EINVAL`. The atomic unit stays one chunk: the relay writes a message in
+  moved back under it or an owner whose node stopped, or `EINVAL`. The atomic unit stays one chunk: the relay writes a message in
   one write, so a message longer than `KICKOS_KCONSOLE_CHUNK` can meet another writer's bytes at the
   owner console's chunk boundary.
 - The relay forwards under its own badge, its standard output holding `write` alone, so a

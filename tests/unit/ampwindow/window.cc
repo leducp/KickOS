@@ -2763,6 +2763,140 @@ namespace
         EXPECT_EQ((1u << NODE_B) | (1u << NODE_C), fix::g_sent_mask);
     }
 
+    // --- a node that stops says so ----------------------------------------------------------
+
+    amp::Index& notice_to(uint32_t to, uint32_t from)
+    {
+        return amp::ring_for(amp::Class::REPLY, to, from).head;
+    }
+
+    uint32_t g_told_at_first_raise = 0;
+
+    void note_told_nodes()
+    {
+        if (fix::g_sends != 0u)
+        {
+            return;
+        }
+        for (uint32_t to = 0; to < amp::NODE_MAX; to++)
+        {
+            if (to != NODE_B and notice_to(to, NODE_B).stopped.load() == amp::NODE_STOPPED)
+            {
+                g_told_at_first_raise |= 1u << to;
+            }
+        }
+    }
+
+    // The word before the raise, for every peer; and no ring slot spent, so a ring its reader left
+    // full holds no notice back.
+    TEST_F(AmpWindow, a_stopping_node_tells_every_peer_before_it_rings_the_first)
+    {
+        for (uint32_t i = 0; i < amp::RING_SLOTS; i++)
+        {
+            ASSERT_EQ(amp::Sent::OK,
+                      send_as(NODE_B, NODE_A, amp::PORT_REPLY, &g_told_at_first_raise, 1u));
+        }
+        fix::g_sends = 0;
+        fix::g_sent_mask = 0;
+        g_told_at_first_raise = 0;
+        fix::g_on_raise = note_told_nodes;
+        fix::g_node = NODE_B;
+        amp::stop_tell();
+        fix::g_node = NODE_A;
+        fix::g_on_raise = nullptr;
+
+        uint32_t const peers = (1u << NODE_A) | (1u << NODE_C) | (1u << NODE_D);
+        EXPECT_EQ(peers, g_told_at_first_raise);
+        EXPECT_EQ(peers, fix::g_sent_mask);
+    }
+
+    // A doorbell that faults ends in the panic path again, which tells again.
+    TEST_F(AmpWindow, a_ring_that_panics_does_not_ring_again)
+    {
+        fix::g_on_raise = []() { amp::stop_tell(); };
+        fix::g_node = NODE_B;
+        amp::stop_tell();
+        fix::g_node = NODE_A;
+        fix::g_on_raise = nullptr;
+        EXPECT_EQ(3u, fix::g_sends);
+    }
+
+    // Heard ahead of the drain: heard after it, a reply published between the two is lost.
+    TEST_F(AmpWindow, a_stopped_nodes_notice_is_heard_before_its_last_replies_are_drained)
+    {
+        uint8_t const payload[2] = {0x31u, 0x32u};
+        ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, amp::PORT_REPLY, payload, 2u));
+        ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, amp::PORT_REPLY, payload, 2u));
+        fix::g_node = NODE_B;
+        amp::stop_tell();
+        service_as(NODE_A);
+
+        EXPECT_EQ(1u << NODE_B, fix::g_stopped);
+        EXPECT_EQ(0u, fix::g_replies_at_stop);
+        EXPECT_EQ(2u, fix::g_replies);
+    }
+
+    TEST_F(AmpWindow, two_nodes_that_stop_at_once_are_both_heard_in_one_pass)
+    {
+        for (uint32_t node : {NODE_B, NODE_D})
+        {
+            fix::g_node = node;
+            amp::stop_tell();
+        }
+        service_as(NODE_A);
+        EXPECT_EQ((1u << NODE_B) | (1u << NODE_D), fix::g_stopped);
+    }
+
+    // This image is shared: node 0 runs its one kernel, whose waits another core may not touch.
+    TEST_F(AmpWindow, a_node_that_runs_no_kernel_ends_no_wait)
+    {
+        fix::g_node = NODE_B;
+        amp::stop_tell();
+        service_as(NODE_C);
+        EXPECT_EQ(0u, fix::g_stopped);
+        service_as(NODE_A);
+        EXPECT_EQ(1u << NODE_B, fix::g_stopped);
+    }
+
+    // The raise of a node that stops before this one boots reaches nobody.
+    TEST_F(AmpWindow, a_notice_older_than_this_nodes_boot_is_heard_as_the_window_is_seated)
+    {
+        fix::g_node = NODE_B;
+        amp::stop_tell();
+        fix::g_node = NODE_A;
+        ASSERT_EQ(0u, fix::g_stopped);
+        amp::window_init();
+        EXPECT_EQ(1u << NODE_B, fix::g_stopped);
+    }
+
+    TEST_F(AmpWindow, only_the_notice_word_stops_a_node)
+    {
+        for (uint32_t word : {1u, amp::NODE_STOPPED + 1u, ~0u})
+        {
+            notice_to(NODE_A, NODE_B).stopped.store(word);
+            service_as(NODE_A);
+            EXPECT_EQ(0u, fix::g_stopped) << "word " << word;
+        }
+        // What one node says of itself in its own ring is all it can say.
+        notice_to(NODE_A, NODE_B).stopped.store(amp::NODE_STOPPED);
+        service_as(NODE_A);
+        EXPECT_EQ(1u << NODE_B, fix::g_stopped);
+    }
+
+    TEST_F(AmpWindow, a_stopped_nodes_unread_call_is_left_unread)
+    {
+        uint8_t const payload[1] = {0x41u};
+        ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, PORT_A, payload, 1u));
+        ASSERT_EQ(amp::Sent::OK, send_as(NODE_C, NODE_A, PORT_A, payload, 1u));
+        uint32_t const took = amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK];
+        fix::g_node = NODE_B;
+        amp::stop_tell();
+        service_as(NODE_A);
+        EXPECT_EQ(took + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK]);
+        amp::Ring const& living = amp::ring_for(amp::Class::CALL, NODE_A, NODE_C);
+        EXPECT_EQ(living.head.v[LANE_A].load(), living.tail.v[LANE_A].load());
+    }
+
     // =======================================================================================
 
     struct AmpCount : public AmpWindow

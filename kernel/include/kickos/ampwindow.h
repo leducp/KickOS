@@ -14,8 +14,8 @@
 //
 // NOT AN ISOLATION BOUNDARY BETWEEN KERNELS. What a node can reach of a peer's own RAM is the
 // port's: some leave the peer's slice unmapped, others do not. The window itself is writable by
-// every node, so a compromised peer kernel can rewrite any ring in it. The validation below
-// defends a node against a MALFORMED peer, never a hostile one.
+// every node, so a compromised peer kernel can rewrite any ring in it, a third node's stop notice
+// included. The validation below defends a node against a MALFORMED peer, never a hostile one.
 
 #ifndef KICKOS_AMPWINDOW_H
 #define KICKOS_AMPWINDOW_H
@@ -325,7 +325,14 @@ namespace kickos
         struct alignas(LINE_BYTES) Index
         {
             Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> v[LANE_MAX]; // one per lane
+            // far: NODE_STOPPED once the producer's kernel has stopped for good, on the head of a
+            // reply ring alone. In the head's line because a drain reads that line anyway.
+            Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> stopped;
         };
+        static_assert(sizeof(Index) == LINE_BYTES, "the stop notice must fit the head's own line");
+
+        // Any other word is no notice, so a stray write does not stop a node.
+        constexpr uint32_t NODE_STOPPED = 0x53544F50u;
 
         // ONE ring per ORDERED PAIR of nodes: one inbox shared by every sender would put
         // several producers on one head, and moving that head needs a read-modify-write.
@@ -624,6 +631,11 @@ namespace kickos
         // node's Kernel is provisioned and never initialised, so its thread pool is zeroed and
         // refuses every index at the first clause. Nothing else here touches kernel() state.
         void node_service(Held held);
+
+        // Tell every peer that this node's kernel has stopped for good, and ring it. The last thing
+        // this node publishes, made with its interrupts masked for good: each caller parked on it
+        // ends with -KOS_EPIPE. Takes no lock and waits on nothing.
+        void stop_tell(void);
 
         // Seat THIS NODE'S OWN rows, then read the rings once, its calls left unread until
         // calls_open. Kernel init, before any node can be poked.

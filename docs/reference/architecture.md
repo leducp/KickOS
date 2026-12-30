@@ -1121,10 +1121,10 @@ the ring is armed, after a reclaim or a panic, on a ring with no TX interrupt or
   3.9.2; Reg 12.54-12.55). No register reports that the LP CPU stalled (`PMU_LP_CPU_PWR1`'s sleep
   request is write-trigger and reads 0), so the outcome reads `node 1 stop requested` and the stop
   is not verified by the kernel; the ampping capture witnesses it by node 1's count, which does not
-  move after the line. Every far call or send to node 1 then fails with `-KOS_EPIPE`
-  (`kickos_amp_node_stopped`): one to come at once, one parked once the HP node's node service,
-  which the APM interrupt runs after the stop, has delivered every reply node 1 had already put in
-  its ring. Any record
+  move after the line. Every far call or send to node 1 then fails with `-KOS_EPIPE`, as for a node
+  that says itself that it stopped (`kickos_amp_node_stopped`; `ipc-call-reply.md`, *A node that
+  stops*): one to come at once, one parked once the HP node's node service, which the APM interrupt
+  runs after the stop, has delivered every reply node 1 had already put in its ring. Any record
   of the LP CPU stops node 1, a read refused as much as a write. On a single-node build the record
   is reported only.
 - **Any other master**: reported only.
