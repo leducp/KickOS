@@ -323,7 +323,11 @@ enum kos_syscall_nr
     KOS_SYS_WATCH = 89,          // (spec, source, notify_cap) -> status, or for an INSTANCE
                                  //   VALUE kos_cap_t
     KOS_SYS_PIN_TRIGGER_SET = 90, // (kos_pin_t, enum kos_pin_trigger) -> status
-    KOS_SYS_DMA_GET = 91         // (window place, size, struct kos_dma_block* out) -> status
+    KOS_SYS_DMA_GET = 91,        // (window place, size, struct kos_dma_block* out) -> status
+    KOS_SYS_WITNESS_AMP_GATE = 92 // RESERVED for the partition gate witness
+                                 //   (<kickos/sys/witness.h>): (op, physical address, value) ->
+                                 //   VALUE by the op, or -KOS_EINVAL (an unknown op, or a kernel
+                                 //   not built for it)
 };
 // The raw console write's number, refused in an app as kos_kconsole_write is (<kickos/sys.h>).
 #if defined(KICKOS_APP_IMAGE)

@@ -22,7 +22,17 @@
 
 #define KICKOS_RV64_UART_STRIDE      1
 #define KICKOS_RV64_SSTC             1
+/* Both harts of an AMP pair start together, in node 0's image, which parks the other. */
+#if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID == 0
+#define KICKOS_RV64_CHIP_INIT        1
+#else
 #define KICKOS_RV64_CHIP_INIT        0
+#endif
+#if KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE
+#define KICKOS_RV64_MSIP_DOORBELL    1
+#else
+#define KICKOS_RV64_MSIP_DOORBELL    0
+#endif
 #define KICKOS_RV64_MMIO_GIGAPAGES   1
 #define KICKOS_RV64_PTE_NORMAL       0
 #define KICKOS_RV64_PTE_NOCACHE      0

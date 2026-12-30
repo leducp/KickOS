@@ -18,6 +18,7 @@
 #define KICKOS_RV64_SSTC           0
 
 #define KICKOS_RV64_CHIP_INIT      1
+#define KICKOS_RV64_MSIP_DOORBELL  0
 
 /* The peripherals are below 0x3000_0000, the PLIC and the CLINT above 0x7000_0000. */
 #define KICKOS_RV64_MMIO_GIGAPAGES 2

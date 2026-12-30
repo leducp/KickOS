@@ -253,6 +253,14 @@
   - *applies:* AMP partitions, memory ownership; every own-image AMP build
   - *source:* kernel/amp/ampshare.cc (amp_share_seat); arch/common/amp_partition.ld.h; cmake/amp_share.cmake; tests/static/check_amp_share.sh; tests/unit/ampshare (the `amp_share_*` units)
 
+- **`rv64-amp-node-is-held-to-its-own-memory`** -- In an own-image AMP partition on rv64imac, a node other than node 0 cannot read or write the memory of another node, nor the console of another node. This holds for its tasks, its kernel and its machine-mode code, from before its kernel starts until its core resets.
+  - Such an access faults. A fault of its kernel stops that node alone, and the other nodes are told.
+  - Node 0 is trusted: it starts the other nodes. Its own stray access to another node's memory faults too.
+  - The region every node writes is open to every node, and so is every device that the partition gives to no single node.
+  - A device that writes memory by physical address (a bus master) is not held by this.
+  - *applies:* AMP partitions, memory ownership; rv64imac, every own-image AMP build
+  - *source:* arch/riscv/common/rv64_pmp.h (rows_of); arch/riscv/common/rv64_start.inc (_start); arch/riscv/chip/virt_rv64/amp_virt_rv64.cc; tests/unit/rv64pmp; tests/integration/check_amp_gate.sh
+
 - **`task-data-starts-from-its-image`** -- The static data of every task starts from the original data of its image, never from the data of a running task. A create is not a fork, and a restart is a create. On a translating board, a write in one space never reaches the copy of another space. The image's startup (constructors, unwind tables) runs exactly once per space, before any thread of that space enters its entry. If the thread that runs the startup dies inside it, the task ends. A declaration with neither `restart` nor `start: on_request` starts once, and a later create answers -KOS_EPERM.
   - *applies:* address spaces, task creation, restart, thread creation; every backend
   - *source:* kernel/mem/aspace.cc (aspace_image_seed, data_copy); kernel/task/image.cc; user/src/image_start.cc (kickos_image_crt0, kickos_image_start_once); user/src/root_entry.cc (kickos_task_start); tests/unit/presync; tests/unit/sysdispatch; selftest (process_data_from_image, image_foreign_unmapped); TODO.md "Known limits"

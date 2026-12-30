@@ -893,9 +893,13 @@ def emit_cmake(view):
         translating = "ON"
     links = []
     lengths = {}
+    memories = []
     for entry in view.memory():
         base = view.base(entry)
-        if base is None or entry.link is None:
+        if base is None:
+            continue
+        memories.append("%s=0x%X:0x%X" % (entry.name, base, entry.size))
+        if entry.link is None:
             continue
         region = entry.link[0]
         lengths[region] = entry.size
@@ -906,6 +910,7 @@ def emit_cmake(view):
         privilege = "ON"
     tables = table_rows(view)
     facts = ["set(KICKOS_CHIP_NAMESPACE \"%s\")\n" % namespace(view.chip),
+             "set(KICKOS_CHIP_MEMORIES \"%s\")\n" % ";".join(memories),
              "set(KICKOS_CHIP_PRIVILEGE %s)\n" % privilege]
     # A spawn's device window outside every aperture answers -KOS_EINVAL before any reserved-block
     # test, so only a block inside one is refused -KOS_EPERM for its overlap.

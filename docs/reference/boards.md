@@ -967,7 +967,7 @@ link and the host checks read them, and a run on hardware is always a bench step
 | armv6m | `microbit`, which has no MPU | `picopi`, enforcing and flat |
 | armv8a | `qemu-arm64`; four cores under a GICv2, with one core isolated, under a GICv3, and on Cortex-A710; AMP as one image over four cores, and as partitions of two and three images | `qemu-arm64` at two and twelve cores; `imx8mp-evk` |
 | rv32imac | `qemu-riscv`, enforcing (PMP) and flat | `esp32c6-wroom`, enforcing and flat; both nodes of its `amp2` |
-| rv64imac | `qemu-riscv64` under Sv39, under Sv48, and on four harts | two harts |
+| rv64imac | `qemu-riscv64` under Sv39, under Sv48, and on four harts; AMP as a partition of two images | two harts |
 | x86_64 | `qemu-x86_64` on one core, on two, and with root on core 1 | twelve cores |
 | Xtensa LX6 | -- | `esp32-wroom`, on one core and on two |
 | RXv3 | -- | `rx72m`, enforcing and flat |

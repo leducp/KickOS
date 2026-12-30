@@ -50,6 +50,24 @@ if(_amp_st_artefact AND _amp_emulated)
     WORK 900)
   set_tests_properties(amp_peer_arms PROPERTIES RUN_SERIAL TRUE)
 endif()
+# The suite on node 1. Node 0 serves one port and no more, so the arms that need another of a peer's
+# have nothing to run against there. With no console of its own node 1 prints through node 0, which
+# amp_node_gone stops: that arm's line and the later ones are lost, and the status speaks for them.
+get_target_property(_amp_st1_artefact ampping_n0 KICKOS_AMP_ARTEFACT_SELFTEST_N1)
+if(_amp_st1_artefact AND _amp_emulated)
+  set(_amp_st1_unread amp_far_share,amp_far_server_gone)
+  string(REPLACE "," ";" _amp_uarts "${KICKOS_AMP_CONSOLE_UART_LIST}")
+  list(GET _amp_uarts 1 _amp_uart1)
+  if(_amp_uart1 LESS 0)
+    string(APPEND _amp_st1_unread ",amp_node_gone")
+  endif()
+  kickos_add_qemu_test(NAME amp_peer_arms_n1 TARGET ampping_n0
+    SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_amp_peer_arms.sh"
+    ARGS "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "${_amp_st1_artefact}" 1
+         ${_amp_st1_unread}
+    WORK 900)
+  set_tests_properties(amp_peer_arms_n1 PROPERTIES RUN_SERIAL TRUE)
+endif()
 add_test(NAME amp_peer_arms_controls
   COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_amp_peer_arms.sh" --controls)
 kickos_host_gate(amp_peer_arms_controls TIMEOUT 60)

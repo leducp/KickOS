@@ -5,6 +5,8 @@
 // service's translation fence, and the secondary park. The protocol over them is in
 // arch/common/doorbell_protocol.cc.
 //
+// An own-image AMP node has the raise and the barrier alone.
+//
 // The rendezvous cells are shared memory: a CLINT msip word carries the wake and nothing back.
 // The holder alone advances g_now_serving.
 //
@@ -16,6 +18,28 @@
 #include <kickos/arch/doorbell_protocol.h>
 #include <kickos/arch/klock_owner.h>
 #include <kickos/arch/rv64_doorbell.h>
+
+#if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
+
+extern "C"
+{
+
+void kickos_doorbell_raise(uint32_t cores)
+{
+    kickos_rv64_doorbell_send(cores);
+}
+
+// A FULL barrier: the pairing it serves is a store then a load on both sides, the one direction
+// release and acquire leave free. Over the I/O domain too: the store may be the one that opens this
+// core's doorbell at its controller, ahead of the load that finds what was sent before it.
+void arch_ipi_fence(void)
+{
+    __asm volatile("fence iorw, iorw" ::: "memory");
+}
+
+}
+
+#endif
 
 #if KICKOS_NUM_CORES > 1
 
@@ -122,11 +146,6 @@ void kickos_doorbell_poll(void)
     kickos::doorbell::poll<Part>();
 }
 
-void kickos_doorbell_raise(uint32_t cores)
-{
-    kickos_rv64_doorbell_send(cores);
-}
-
 #if KICKOS_KERNEL_CORES > 1
 void arch_ipi_raise(uint32_t cores)
 {
@@ -138,13 +157,6 @@ void arch_ipi_raise(uint32_t cores)
     }
 }
 #endif
-
-// A FULL barrier: the pairing it serves is a store then a load on both sides, the one direction
-// release and acquire leave free.
-void arch_ipi_fence(void)
-{
-    __asm volatile("fence rw, rw" ::: "memory");
-}
 
 // Makes every peer run its own SFENCE.VMA, there being no broadcast form.
 void kickos_rv64_translation_rendezvous(uint32_t peers)

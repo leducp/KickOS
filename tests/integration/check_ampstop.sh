@@ -5,21 +5,27 @@
 # Boots a partition whose nodes stop one after the other, by a panic or an ordered shutdown, and
 # asserts that each node still running saw it: its parked callers ended with -KOS_EPIPE, its later
 # calls were refused, and it went on. The emulator ends with the last node, so a node that hangs or
-# takes the machine with it fails here too.
+# takes the machine with it fails here too, and it ends with that node's own status, which it gives
+# only once it has seen the others stop.
 #
-# usage: check_ampstop.sh <unused.elf> <cmake> <build-dir> <artefact> <nodes> <last>
+# <mute> lists the nodes with no console, comma-separated: a panic there prints nothing, and the
+# node's tasks write through node 0's relay, so what they say once node 0 stopped reaches nobody. The
+# status alone speaks for such a node then.
+#
+# usage: check_ampstop.sh <unused.elf> <cmake> <build-dir> <artefact> <nodes> <last> [<mute>]
 
 set -u
 here="$(dirname "$0")"
 . "$here/../lib/gate.sh"
 : "${QEMU_TIMEOUT:=60}"
 
-: "${1:?usage: check_ampstop.sh <unused.elf> <cmake> <build> <artefact> <nodes> <last>}"
+: "${1:?usage: check_ampstop.sh <unused.elf> <cmake> <build> <artefact> <nodes> <last> [<mute>]}"
 CMAKE="${2:?}"
 BUILD="${3:?}"
 ART="${4:?}"
 NODES="${5:?}"
 LAST="${6:?}"
+MUTE="${7:-}"
 
 need_qemu_machine
 target="amp_partition_ampstop_$LAST"
@@ -37,9 +43,23 @@ said() { # <what> <extended regex>
     printf '%s\n' "$ALL" | grep -qE "$2" || fail "$1"
 }
 
+is_mute() { # <node>
+    case ",$MUTE," in
+        *",$1,"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Whether <node>'s words reach a console once <victim> has stopped, and every node above it.
+heard() { # <node> <victim>
+    ! is_mute "$1" || [ "$2" -ne 0 ]
+}
+
 panics=0
 if [ "$NODES" -eq 2 ]; then
-    [ "$LAST" -ne 0 ] || panics=1
+    if [ "$LAST" -eq 0 ] && ! is_mute 1; then
+        panics=1
+    fi
 else
     panics=1
 fi
@@ -57,7 +77,7 @@ while [ "$victim" -ge 0 ]; do
             "^ampstop: node $victim answers node $LAST\$"
         node=0
         while [ "$node" -lt "$NODES" ]; do
-            if [ "$node" -lt "$victim" ] || [ "$node" -eq "$LAST" ]; then
+            if { [ "$node" -lt "$victim" ] || [ "$node" -eq "$LAST" ]; } && heard "$node" "$victim"; then
                 said "node $node did not outlive node $victim" \
                     "^ampstop: node $node outlived node $victim: [0-9]+ parked callers ended, later ones refused\$"
             fi
@@ -66,6 +86,10 @@ while [ "$victim" -ge 0 ]; do
     fi
     victim=$((victim - 1))
 done
-said "node $LAST never reached its end" "^ampstop: node $LAST is the last\$"
-[ "$RC" -eq 0 ] || fail "the emulator ended with status $RC, not the last node's 0"
+if heard "$LAST" 0; then
+    said "node $LAST never reached its end" "^ampstop: node $LAST is the last\$"
+fi
+# user/apps/common/ampstop/rows.h, LAST_STATUS.
+want=$((40 + LAST))
+[ "$RC" -eq "$want" ] || fail "the emulator ended with status $RC, not node $LAST's own $want"
 echo "PASS: node $LAST outlived the other $((NODES - 1))"

@@ -632,8 +632,14 @@ namespace selftest
         int const window = child.error();
         tap::diag("share named by main: grant %ld, the other type %ld, a child's window %ld",
                   static_cast<long>(grant), static_cast<long>(other), static_cast<long>(window));
+        // A chip that maps no uncached memory says so first, of any block, main's own included.
+        int32_t refused = -KOS_EPERM;
+        if (other == -KOS_ENOTSUP)
+        {
+            refused = st_self_grant(mine, g, KOS_MEM_NOCACHE);
+        }
         TAP_CHECK(grant == -KOS_EPERM);
-        TAP_CHECK(other == -KOS_EPERM);
+        TAP_CHECK(other == refused);
         TAP_CHECK(window == -KOS_EPERM);
     }
 #endif
@@ -1144,7 +1150,9 @@ namespace selftest
 
         AmpGoneRound const gone = amp_gone_round(ep, line);
         TAP_CHECK(gone.got == -KOS_ECONNREFUSED);
-        TAP_CHECK(gone.taken == 1u);
+        // The count takes in replies: where the peer has no console, its init's line about the first
+        // death goes through this node's relay, and the answer to it can land in this round.
+        TAP_CHECK(gone.taken == 1u or gone.taken == 2u);
         TAP_CHECK(gone.ns >= parked_min_ns and gone.ns < deadline_ns);
         TAP_CHECK(gone.life == static_cast<uint8_t>(restart.life + 1u));
         char more[AMP_FAR_LEN] = {};

@@ -325,6 +325,22 @@ if(KICKOS_WITNESS_TXIDLE)
   add_compile_definitions(KICKOS_WITNESS_TXIDLE=1)
 endif()
 
+# A kernel built with this stores to any physical address its caller names, so only the partition
+# gate witness's scratch configure, which also passes the marker below, may turn it on.
+option(KICKOS_WITNESS_AMP_GATE "Plant a kernel store into another AMP node's memory, for the partition gate witness" OFF)
+if(KICKOS_WITNESS_AMP_GATE)
+  if(NOT "${KICKOS_WITNESS_AMP_GATE_SCRATCH}" STREQUAL "check_amp_gate.sh")
+    message(FATAL_ERROR "KickOS: WITNESS_AMP_GATE_REFUSED: KICKOS_WITNESS_AMP_GATE builds a kernel "
+      "that writes anywhere in memory on request. Only tests/integration/check_amp_gate.sh "
+      "configures it, in a scratch tree of its own.")
+  endif()
+  if(NOT KICKOS_ARCH STREQUAL "rv64imac" OR NOT KICKOS_AMP_OWN_IMAGE)
+    message(FATAL_ERROR "KICKOS_WITNESS_AMP_GATE needs an own-image AMP node of rv64imac, whose "
+      "locked PMP entries it witnesses")
+  endif()
+  add_compile_definitions(KICKOS_WITNESS_AMP_GATE=1)
+endif()
+
 # A kernel built with this prints the kernel block's high-water line on every panic, so only the
 # stack-depth witness's scratch configure, which also passes the marker below, may turn it on.
 option(KICKOS_WITNESS_KSTACK "Print the kernel block's high-water line on a panic, for the stack-depth witness" OFF)

@@ -1532,6 +1532,11 @@ extern "C" void kickos_amp_node_service(void)
 }
 
 #if KICKOS_AMP_OWN_IMAGE
+extern "C" void kickos_amp_stop_tell(void)
+{
+    ::kickos::amp::stop_tell();
+}
+
 extern "C" int kickos_amp_peer_runs(void)
 {
     using namespace ::kickos::amp;

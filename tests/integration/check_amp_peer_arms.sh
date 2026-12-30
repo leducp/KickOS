@@ -10,7 +10,11 @@
 # the harness's permitted one. The named set adds what a `not ok` cannot show: that each of these
 # arms ran against the peer rather than skipping.
 #
-# usage: check_amp_peer_arms.sh <unused.elf> <cmake> <build-dir> <artefact>
+# usage: check_amp_peer_arms.sh <unused.elf> <cmake> <build-dir> <artefact> [1 <unread>]
+#            with 1, the suite runs on node 1 and node 0 echoes: <unread> names, comma-separated, the
+#            arms whose line is not required, those node 0's ports give nothing to run against and those
+#            printed through a node 0 that has stopped. The emulator must end with the suite's own
+#            status, and it ends only once node 0 has stopped, which amp_node_gone alone brings about
 #        check_amp_peer_arms.sh --controls     judges planted captures only
 #        KOS_CAPTURE=<log> check_amp_peer_arms.sh <board-build> <kickos-source> <cmake> <arm>...
 #            judges a silicon capture of the selftest partition: each <arm> of the five above,
@@ -208,21 +212,46 @@ if judging_capture; then
     exit 0
 fi
 
-_unused="${1:?usage: check_amp_peer_arms.sh <unused.elf> <cmake> <build> <artefact>}"
+_unused="${1:?usage: check_amp_peer_arms.sh <unused.elf> <cmake> <build> <artefact> [1 <unread>]}"
 CMAKE="${2:?}"
 BUILD="${3:?}"
 ART="${4:?}"
 : "$_unused"
+NODE="${5:-0}"
+UNREAD="${6:-}"
 
 need_qemu_machine
 
+target=amp_partition_selftest
+if [ "$NODE" -ne 0 ]; then
+    target=amp_partition_selftest_n1
+fi
 echo "== building the selftest partition artefact =="
-"$CMAKE" --build "$BUILD" --target amp_partition_selftest >/dev/null 2>&1 \
-    || fail "the amp_partition_selftest target did not build"
+"$CMAKE" --build "$BUILD" --target "$target" >/dev/null 2>&1 \
+    || fail "the $target target did not build"
 [ -f "$ART" ] || fail "no artefact at $ART"
 
 scratch_dir
 serial1_capture
+if [ "$NODE" -ne 0 ]; then
+    run_image "$ART" > /dev/null
+    OUT="$(printf '%s\n%s\n' "$OUT" "$(serial1_out)")"
+    _kept=""
+    for _arm in $ARMS; do
+        case ",$UNREAD," in
+            *",$_arm,"*) ;;
+            *) _kept="$_kept $_arm" ;;
+        esac
+    done
+    ARMS="${_kept# }"
+    judge
+    if printf '%s\n' "$OUT" | grep -qE "$KOS_PANIC_RE"; then
+        fail "a node panicked: node 0 stops by a shutdown here"
+    fi
+    [ "$RC" -eq 0 ] || fail "the suite on node 1 ended with status $RC"
+    echo "PASS: no arm of node 1's suite reported not ok, and $n_arms arm(s) that needed a running peer ran against node 0"
+    exit 0
+fi
 # The other nodes run on after node 0 ends, and so does the emulator.
 poll_image "$ART" '^# (all tests passed|[0-9]+ test\(s\) failed)' > /dev/null
 judge

@@ -10,14 +10,14 @@ CONFIG_KICKOS_CORES_ONE=y
 CONFIG_KICKOS_AMP_POSTURE_OWN_IMAGE=y
 CONFIG_ARM64_GIC_V3=y
 
-# The partition. THREE nodes of 64 MiB from the DRAM base, with the region every node writes
+# The partition: in the chip's 64 MiB of DRAM, THREE nodes of 20 MiB and the region every node writes
 # above all of them. The emulated machine's DRAM and core count are sized from these.
 #
 # Three and not two: every "each peer against node 0" shortcut is correct at two nodes and
 # wrong at three, so the third node is what separates a bound from a collapse.
 CONFIG_KICKOS_AMP_NODES=3
 CONFIG_KICKOS_AMP_PARTITION_BASE=0x40000000
-CONFIG_KICKOS_AMP_NODE_SHARE=0x4000000
+CONFIG_KICKOS_AMP_NODE_SHARE=0x1400000
 CONFIG_KICKOS_AMP_SHARED_SIZE=0x200000
 CONFIG_KICKOS_AMP_USER_SHARE_SIZE=0x100000
 

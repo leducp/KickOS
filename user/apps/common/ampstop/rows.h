@@ -21,6 +21,10 @@ namespace ampstop
     // wait for a slot there.
     constexpr uint32_t CALLERS = 4;
 
+    // What the emulator ends with, plus the node that ended it: no other node's end reads the same,
+    // and a node with no console of its own says no more than this once its relay's node stopped.
+    constexpr int LAST_STATUS = 40;
+
     constexpr uint64_t POLL_NS = 5ull * 1000ull * 1000ull;
 
     constexpr unsigned char OP_ECHO = 1;

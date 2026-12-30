@@ -382,10 +382,10 @@ class Genconfig(unittest.TestCase):
     def test_amp_slices(self):
         # One share sizes every node alike; a list sizes each, and both derive every base from it.
         for requests, lines in (
-                ((), ('set(KICKOS_AMP_SLICE_LIST "67108864,67108864")', "set(KICKOS_AMP_IMAGE_OFFSET 0)",
-                      "set(KICKOS_AMP_IMAGE_SIZE 67108864)", "set(KICKOS_AMP_SLICES_SIZE 134217728)")),
+                ((), ('set(KICKOS_AMP_SLICE_LIST "31457280,31457280")', "set(KICKOS_AMP_IMAGE_OFFSET 0)",
+                      "set(KICKOS_AMP_IMAGE_SIZE 31457280)", "set(KICKOS_AMP_SLICES_SIZE 62914560)")),
                 (("assert:KICKOS_AMP_NODE_ID=1",),
-                 ("set(KICKOS_AMP_IMAGE_OFFSET 67108864)", "set(KICKOS_AMP_IMAGE_SIZE 67108864)")),
+                 ("set(KICKOS_AMP_IMAGE_OFFSET 31457280)", "set(KICKOS_AMP_IMAGE_SIZE 31457280)")),
                 (("assert:KICKOS_AMP_NODE_SHARE=0x0", "assert:KICKOS_AMP_NODE_SLICES=0x2000000,0x6000000"),
                  ('set(KICKOS_AMP_SLICE_LIST "33554432,100663296")', "set(KICKOS_AMP_IMAGE_OFFSET 0)",
                   "set(KICKOS_AMP_IMAGE_SIZE 33554432)", "set(KICKOS_AMP_SLICES_SIZE 134217728)")),

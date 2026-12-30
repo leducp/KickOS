@@ -152,6 +152,13 @@ if(_hello_share_size GREATER 0)
   kickos_image_rule(arm64_share hello ${_hello_share_base} ${_hello_share_size} ${_hello_share_slot})
 endif()
 
+if(KICKOS_ARCH STREQUAL "rv64imac" AND KICKOS_AMP_OWN_IMAGE)
+  math(EXPR _hello_slice "${KICKOS_AMP_PARTITION_BASE} + ${KICKOS_AMP_IMAGE_OFFSET}")
+  math(EXPR _hello_shared "${KICKOS_AMP_PARTITION_BASE} + ${KICKOS_AMP_SLICES_SIZE}")
+  kickos_image_rule(rv64_node_map hello ${_hello_slice} ${KICKOS_AMP_IMAGE_SIZE}
+                    ${_hello_shared} ${KICKOS_AMP_SHARED_SIZE})
+endif()
+
 # The memory barriers no run can miss (tests/static/check_image_rules.sh, rule barrier), each where
 # the image carries the function that owes it: --gc-sections drops one nothing calls.
 #   arch_ipi_fence    called by the AMP window and by the GICv3 send, so not by a GICv2 or rv64
@@ -181,7 +188,9 @@ if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_ARM64_GIC_VERSION EQUAL 3
   list(APPEND _barriers "arch_ipi_fence=^dmb ish$"
        "kickos_armv8a_gic_doorbell_send=^dsb ish$=^msr icc_sgi1r_el1,")
 elseif(KICKOS_ARCH MATCHES "^rv(32|64)imac$" AND KICKOS_AMP_NODE)
-  list(APPEND _barriers "arch_ipi_fence=^fence rw,rw$")
+  # objdump's word for `fence iorw, iorw`: over memory alone, the store that opens this node's
+  # doorbell could reach the controller after the load of the rings, and a ring between them is lost.
+  list(APPEND _barriers "arch_ipi_fence=^fence$")
 elseif(KICKOS_ARCH STREQUAL "armv7m" AND KICKOS_AMP_NODE)
   list(APPEND _barriers "arch_ipi_fence=^dmb sy$")
 elseif(KICKOS_ARCH STREQUAL "x86_64" AND KICKOS_KERNEL_CORES GREATER 1)
@@ -194,9 +203,12 @@ if(KICKOS_ARCH STREQUAL "rv64imac")
          "arch_irq_clear_pending=^fence rw,rw$" "arch_kernel_lock=^fence r,rw$"
          "arch_kernel_unlock=^fence rw,w$")
   endif()
-  if(KICKOS_NUM_CORES GREATER 1)
-    list(APPEND _barriers "kickos_rv64_mtrap=^fence o,r$=^csrs mip,"
-         "_start=^fence o,r$=^ld t0,0[(]s10[)]$" "_start=^fence r,rw$")
+  if(KICKOS_NUM_CORES GREATER 1 OR KICKOS_AMP_NODE)
+    list(APPEND _barriers "kickos_rv64_mtrap=^fence o,r$=^csrs mip,")
+  endif()
+  # Node 0 of an AMP partition holds the park of every hart.
+  if(KICKOS_NUM_CORES GREATER 1 OR (KICKOS_AMP_NODE AND KICKOS_AMP_NODE_ID EQUAL 0))
+    list(APPEND _barriers "_start=^fence o,r$=^ld t0,0[(]s10[)]$" "_start=^fence r,rw$")
   endif()
 endif()
 if(_barriers)

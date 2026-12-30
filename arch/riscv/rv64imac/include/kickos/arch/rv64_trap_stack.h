@@ -62,7 +62,7 @@
  *   -> task_for[64] -> domain_for[64] -> claim_slot[80] -> aspace_image_seed[144]
  *   -> arch_aspace_map[96] -> map_into[112]x4 -> kickos_frame_alloc[32] -> klock_enter[32]
  *   -> ... -> arch_irq_unmask[16]
- * 2064 on qemu-riscv64 and sv48. arch_rv64imac.cc refuses more than 9 grants. Reserved at 2304,
+ * 2064 on qemu-riscv64 and sv48. arch_rv64imac.cc refuses more than 12 grants. Reserved at 2304,
  * above the measurement. */
 #define KICKOS_RV64_TRAP_DEPTH_SYSK 2304
 
@@ -71,9 +71,10 @@
  * arch_rv64imac.cc asserts. */
 #define KICKOS_RV64_TRAP_WINDOW 1536
 
-/* The system call's descent to arch_irq_window, above SYSWIN's frame. 352 on
- * qemu-riscv64-smp and -smp2, 336 on qemu-riscv64 and sv48:
- *   syscall_dispatch[176] -> frame_create_call[96] -> presync_run[80] -> arch_irq_window[0]
+/* The system call's descent to arch_irq_window, above SYSWIN's frame. 496 on qemu-riscv64-amp2-n0
+ * and -n1, a caller slain on its way out of a far call:
+ *   syscall_dispatch[128] -> endpoint_call[48] -> rendezvous[224] -> exit_current[96]
+ *   -> arch_irq_window[0]
  * WINDOW + 1024 = 2560 against 4092 above the canary. */
 #define KICKOS_RV64_TRAP_DEPTH_SYSWIN 1024
 

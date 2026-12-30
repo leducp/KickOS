@@ -3,6 +3,18 @@
 
 # A node that stops, on the partitions `ampstop` is built for: one boot per node that outlives the
 # others.
+#
+# The nodes given no console of their own: their tasks write through node 0's relay.
+set(_ampstop_mute "")
+string(REPLACE "," ";" _ampstop_uarts "${KICKOS_AMP_CONSOLE_UART_LIST}")
+set(_node 0)
+foreach(_uart IN LISTS _ampstop_uarts)
+  if(_uart LESS 0)
+    list(APPEND _ampstop_mute ${_node})
+  endif()
+  math(EXPR _node "${_node} + 1")
+endforeach()
+list(JOIN _ampstop_mute "," _ampstop_mute)
 foreach(_last RANGE 0 31)
   if(NOT TARGET ampstop_${_last})
     continue()
@@ -16,6 +28,7 @@ foreach(_last RANGE 0 31)
   kickos_add_qemu_test(NAME amp_stop_${_last} TARGET ampstop_${_last}
     SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_ampstop.sh"
     ARGS "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "${_ampstop_artefact}" ${KICKOS_AMP_NODES} ${_last}
+         "${_ampstop_mute}"
     WORK 900)
   if(TEST amp_stop_${_last})
     set_tests_properties(amp_stop_${_last} PROPERTIES RUN_SERIAL TRUE)

@@ -161,6 +161,9 @@ namespace kickos
 #if KICKOS_WITNESS_REWIND
     int64_t witness_rewinds();
 #endif
+#if KICKOS_WITNESS_AMP_GATE
+    int64_t witness_amp_gate(uintptr_t op, uintptr_t at, uintptr_t value);
+#endif
 
     // Every minting call returns a status and writes its handle out-parameter on every path
     // (KCAP_INVALID on failure): a handle spends all 32 bits, so the dispatch answers it beside

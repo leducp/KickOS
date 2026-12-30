@@ -7,7 +7,8 @@
  *
  * A chip whose KICKOS_RV64_CHIP_INIT is 1 has machine-mode state of its own to set: its startup.S
  * defines the assembler macro rv64_chip_machine_init, which may use t0 to t2 and runs once the trap
- * vector is seated.
+ * vector is seated, and any other register it does not return from. RV64_HART_PARK below is for one
+ * whose harts start together.
  *
  * EVERYTHING IN .text.init RUNS UNTRANSLATED, and medany makes `la` here yield the PHYSICAL
  * alias of its target. A high address is reached out of a link-time absolute word.
@@ -34,6 +35,12 @@
 
 #ifndef KICKOS_RV64_CHIP_INIT
 #error "the chip's boot_layout.ld.h does not state KICKOS_RV64_CHIP_INIT, 0 or 1"
+#endif
+#ifndef KICKOS_RV64_MSIP_DOORBELL
+#error "the chip's boot_layout.ld.h does not state KICKOS_RV64_MSIP_DOORBELL, 0 or 1"
+#endif
+#if KICKOS_NUM_CORES > 1 && !KICKOS_RV64_MSIP_DOORBELL
+#error "the harts of one kernel ring each other by the CLINT's msip words, and this chip states none"
 #endif
 
 /* An undefined KICKOS_NUM_CORES makes `#if KICKOS_NUM_CORES > 1` take the one-core arm
@@ -107,6 +114,14 @@
 #error "KICKOS_RV64_UART_STRIDE is neither 1 nor 4"
 #endif
 
+/* An AMP node given no console touches no UART on any path: its PMP entries would refuse the store,
+ * and a refusal would trap in its own report. */
+#if KICKOS_AMP_OWN_IMAGE && !KICKOS_CONSOLE_CHIP
+#define NODE_IS_MUTE 1
+#else
+#define NODE_IS_MUTE 0
+#endif
+
 #define KTEXT_MEGAPAGES (KICKOS_RV64_KTEXT_SIZE / MEGAPAGE)
 
 /* Both halves differ, so a bus that answers with the address or a stuck value fails the
@@ -146,9 +161,53 @@
 8:
 .endm
 
+/* Parks hart \hart until the doubleword at \word is not zero, and leaves it in t0. Clobbers t1.
+ *
+ * WFI'S WAKEUP IS GATED BY mie ALONE, not by mstatus.MIE, so a hart parked with mie at its reset
+ * zero never leaves. The release rings this hart's own msip word as the EDGE beside the release word
+ * as the STATE, and this enable lets the edge land. Never TAKEN here, mstatus.MIE being zero.
+ */
+.macro RV64_HART_PARK hart, word
+    li      t0, 8                   /* mie.MSIE */
+    csrs    mie, t0
+7:
+    wfi
+    /* Drop the edge before reading the state: msip is level-sensitive, so a word left set
+       would carry into supervisor mode as a doorbell no peer asked for. The fence keeps the
+       load after the store: a load that went first could read zero, and the late store then
+       erase the ring that follows the release. */
+    slli    t0, \hart, 2
+    li      t1, KICKOS_RV64_CLINT_PA
+    add     t0, t0, t1
+    sw      zero, 0(t0)
+    fence   o, r
+    ld      t0, 0(\word)
+    beqz    t0, 7b
+    /* Acquire: the branch orders this hart's later stores after the load, never its loads
+       (Unprivileged ISA 20260120, RVWMO rule 11). Pairs with the release's fence. */
+    fence   r, rw
+.endm
+
+#if KICKOS_AMP_OWN_IMAGE
+.if (KICKOS_RV64_DRAM_BASE % MEGAPAGE) != 0 || (KICKOS_RV64_DRAM_SIZE % MEGAPAGE) != 0
+.error "this AMP node's slice is not a whole number of 2 MiB leaves: the boot table maps nothing finer, so the node would map memory it does not own or lose the end of its slice. Round every slice to 2 MiB"
+.endif
+.if (KICKOS_AMP_SHARED_BASE % MEGAPAGE) != 0 || (KICKOS_AMP_SHARED_SIZE % MEGAPAGE) != 0
+.error "KICKOS_AMP_SHARED_SIZE is not a whole number of 2 MiB leaves, or a slice below the region is not: the boot table maps nothing finer. Round it to 2 MiB"
+.endif
+.if KICKOS_AMP_PARTITION_BASE < KICKOS_RV64_KERNEL_WINDOW_BASE || KICKOS_AMP_PARTITION_END > KICKOS_RV64_KERNEL_WINDOW_BASE + GIGAPAGE
+.error "the AMP partition crosses a 1 GiB boundary: the kernel window is one level-1 table"
+.endif
+#if KICKOS_AMP_USER_SHARE_UNCACHED
+.if (KICKOS_AMP_USER_SHARE_SIZE % MEGAPAGE) != 0 || KICKOS_AMP_USER_SHARE_SIZE == 0
+.error "an uncached KICKOS_AMP_USER_SHARE_SIZE is not a whole number of 2 MiB leaves: the kernel objects below it would take its memory type. Make the share a multiple of 2 MiB"
+.endif
+#endif
+#else
 .if (KICKOS_RV64_DRAM_BASE & (GIGAPAGE - 1)) != 0
 .error "KICKOS_RV64_DRAM_BASE is not 1 GiB aligned: no level-2 leaf can name it as an output"
 .endif
+#endif
 .if (KICKOS_RV64_VA_BASE & (GIGAPAGE - 1)) != 0
 .error "KICKOS_RV64_VA_BASE is not a multiple of 1 GiB: the kernel window would straddle two level-2 entries"
 .endif
@@ -229,35 +288,56 @@ _start:
 .Lhart_claimed:
     beqz    s11, .Lhart_prologue
 
-    /* WFI'S WAKEUP IS GATED BY mie ALONE, not by mstatus.MIE, so a hart parked with mie at its
-       reset zero never leaves. The release rings this hart's own msip word as the EDGE beside
-       the release word as the STATE, and this enable lets the edge land. Never TAKEN here,
-       mstatus.MIE being zero. */
-    li      t0, 8                   /* mie.MSIE */
-    csrs    mie, t0
     la      s10, kickos_rv64_hart_release
     slli    t1, s11, 3
     add     s10, s10, t1
-.Lhart_park:
-    wfi
-    /* Drop the edge before reading the state: msip is level-sensitive, so a word left set
-       would carry into supervisor mode as a doorbell no peer asked for. The fence keeps the
-       load after the store: a load that went first could read zero, and the late store then
-       erase the ring that follows the release. */
-    slli    t0, s11, 2
-    li      t1, KICKOS_RV64_CLINT_PA
-    add     t0, t0, t1
-    sw      zero, 0(t0)
-    fence   o, r
-    ld      t0, 0(s10)
-    beqz    t0, .Lhart_park
-    /* Acquire: the branch orders this hart's later stores after the load, never its loads
-       (Unprivileged ISA 20260120, RVWMO rule 11). Pairs with release_secondaries. */
-    fence   r, rw
+    RV64_HART_PARK s11, s10
 
 .Lhart_prologue:
 #endif
 
+#if KICKOS_AMP_OWN_IMAGE
+    /* The node's own entries (rv64_pmp.h, kickos_rv64_pmp_rows). The addresses go in first: a
+       locked configuration freezes the address beside it. All of them stand, or the node does not
+       run: every field is WARL (Privileged ISA 3.7.1), and a hart may have no entry at all. */
+    la      t3, kickos_rv64_pmp_rows
+    .set    _row, 0
+    .rept   8
+    ld      t0, 8 + _row * 8(t3)
+    csrw    0x3b0 + _row, t0        /* pmpaddr0 and up */
+    .set    _row, _row + 1
+    .endr
+    ld      t0, 0(t3)
+    csrw    pmpcfg0, t0
+    csrr    t1, pmpcfg0
+    bne     t0, t1, 3f
+    .set    _row, 0
+    .rept   8
+    ld      t0, 8 + _row * 8(t3)
+    csrr    t1, 0x3b0 + _row
+    beq     t0, t1, 1f
+    /* The entry over the whole space may keep fewer address bits, those the hart has: a run of
+       ones from bit 0 still matches every address. */
+    not     t2, t0
+    srli    t4, t2, 54
+    slli    t4, t4, 54
+    bne     t2, t4, 3f
+    beqz    t1, 3f
+    addi    t2, t1, 1
+    and     t2, t2, t1
+    bnez    t2, 3f
+1:
+    .set    _row, _row + 1
+    .endr
+    j       1f
+3:  la      a0, .Lpmp_rows_refused
+    la      a1, .Llbl_probe_read
+    mv      a2, t1
+    la      a3, .Llbl_mtvec_want
+    mv      a4, t0
+    j       .Lm_refuse
+1:
+#else
     /* PMP entry 0: NAPOT over the whole address space, read/write/execute. */
     li      t0, -1
     srli    t0, t0, 10
@@ -323,6 +403,7 @@ _start:
     mv      a4, t1
     j       .Lm_refuse
 1:
+#endif
 
     /* BIT 9 MUST STAY UNDELEGATED: an ECALL-from-S is a kernel bug here, and delegated it would
        be dispatched as a syscall on a frame that means nothing, and would swallow the kernel's
@@ -467,9 +548,9 @@ _start:
        so this MEASURES what the decode above can only describe.
 
        One address stands for every address because the decode above accepts only
-       all-or-nothing across the space. The word was just read and written in machine mode, so
-       a fault here is the PMP entry alone; mtvec moves to a vector of this probe's own for the
-       two instructions.
+       all-or-nothing across the space, or an AMP node's entries exactly as computed. The word
+       was just read and written in machine mode, so a fault here is the PMP entry alone; mtvec
+       moves to a vector of this probe's own for the two instructions.
 
        THE REGIME IS ESTABLISHED, NOT INHERITED. Under MPRV the access is translated as well as
        protected and satp has no reset value, so satp is written Bare and read back, and MPV is
@@ -607,24 +688,33 @@ _start:
     li      t1, KICKOS_RV64_TRAP_STACK_SIZE
     add     t0, t0, t1
     csrw    sscratch, t0
+#endif
 
+#if KICKOS_RV64_MSIP_DOORBELL
     /* mscratch := this hart's machine-mode save area, PHYSICAL: the trampoline runs
        untranslated. Its word 0 is this hart's own CLINT msip address, precomputed because the
        trampoline has two registers and no stack. */
     la      t0, kickos_rv64_hart_mtrap
+#if KICKOS_NUM_CORES > 1
     slli    t1, s11, 4
     add     t0, t0, t1
     csrw    mscratch, t0
     slli    t1, s11, 2
     li      t2, KICKOS_RV64_CLINT_PA
     add     t1, t1, t2
+#else
+    csrw    mscratch, t0
+    li      t1, KICKOS_RV64_CLINT_PA + 4 * KICKOS_AMP_SELF_CORE
+#endif
     sd      t1, 0(t0)
 
     /* The doorbell's machine-level enable. While the hart runs in supervisor mode a machine
        interrupt is enabled regardless of mstatus.MIE, so this bit alone gates delivery. */
     li      t0, 8                   /* mie.MSIE */
     csrs    mie, t0
+#endif
 
+#if KICKOS_NUM_CORES > 1
     /* A SECONDARY LANDS SOMEWHERE ELSE: the data copy, bss zero and kmain are the boot hart's
        once. */
     beqz    s11, .Lboot_mret
@@ -652,7 +742,7 @@ _start:
     .global kickos_rv64_mtrap       /* tests/static/check_image_rules.sh reads this body */
 kickos_rv64_mtrap:
 .Lmtrap:
-#if KICKOS_NUM_CORES > 1
+#if KICKOS_RV64_MSIP_DOORBELL
     /* THE CROSS-HART DOORBELL'S MACHINE-MODE LEG. A peer's CLINT msip write raises a MACHINE
        software interrupt, cause 3, and mideleg holds bit 3 read-only zero (Privileged ISA 3.1.8
        forbids only read-only ONE there), so it lands here. This lowers it to mip.SSIP, where
@@ -766,6 +856,24 @@ kickos_rv64_mtrap:
     jal     ra, .Lm_puthex
 2:  la      a0, .Lm_eol
     jal     ra, .Lm_puts
+#if KICKOS_AMP_OWN_IMAGE
+    /* A translation is live once this node's kernel is, and that kernel tells the peers. Before it,
+       nothing here can, and the machine ends below. */
+    csrr    t0, satp
+    beqz    t0, 1f
+    csrw    mie, zero
+    ld      t0, .Lnode_lost_high_va
+    csrw    mepc, t0
+    li      t0, 0x1882              /* mstatus.MPP, MPIE and SIE */
+    csrc    mstatus, t0
+    li      t0, 0x800               /* MPP = supervisor */
+    csrs    mstatus, t0
+    mret
+    .balign 8
+.Lnode_lost_high_va:
+    .quad   kickos_rv64_node_lost_high
+1:
+#endif
 #ifdef KICKOS_RV64_TEST_FINISHER_PA
     li      t0, KICKOS_RV64_TEST_FINISHER_PA
     li      t1, KICKOS_RV64_FINISHER_FAIL + (KICKOS_FATAL_STATUS << 16)
@@ -773,9 +881,11 @@ kickos_rv64_mtrap:
 #endif
 3:  j       3b                      /* nothing stopped the machine */
 
-/* One byte, a0, to the console at its PHYSICAL address. Entered with `jal t6` and returned with
- * `jr t6`, so ra is left for a caller's own return. Clobbers t0-t2. */
+/* One byte, a0, to the console at its PHYSICAL address, or nowhere on an AMP node given no console.
+ * Entered with `jal t6` and returned with `jr t6`, so ra is left for a caller's own return.
+ * Clobbers t0-t2. */
 .Lm_putc:
+#if !NODE_IS_MUTE
     li      t0, KICKOS_RV64_UART_POLL_BOUND
 1:  li      t1, KICKOS_RV64_UART0_PA + UART_REG(5)
     UART_LOAD t2, 0(t1)
@@ -785,6 +895,7 @@ kickos_rv64_mtrap:
     bnez    t0, 1b
 2:  li      t1, KICKOS_RV64_UART0_PA
     UART_STORE a0, 0(t1)
+#endif
     jr      t6
 
 /* a0 = a NUL-terminated string, at the physical alias `la` yields in this section. Clobbers
@@ -818,8 +929,13 @@ kickos_rv64_mtrap:
     .asciz  "\r\nKickOS: satp.MODE did not stick: this hart does not implement the configured paging mode"
 .Lmtrap_msg:
     .asciz  "\r\nKickOS: machine-mode trap before the drop: mcause 2 is a CSR this hart does not implement, 5 or 7 a physical address this layout claims and the machine has not"
+#if KICKOS_AMP_OWN_IMAGE
+.Lpmp_rows_refused:
+    .asciz  "\r\nKickOS: a PMP entry of this AMP node did not stand as written: nothing would hold this node to its own memory and devices"
+#else
 .Lpmp_refused:
     .asciz  "\r\nKickOS: PMP entry 0 did not stand as written: cfg byte 0 must read L clear, RWX set and A NAPOT or TOR, and pmpaddr0 a run of ones covering every implemented bit, or supervisor accesses this port makes are denied"
+#endif
 .Lpmp_denied:
     .asciz  "\r\nKickOS: PMP denies the supervisor accesses this port makes: a load and store under mstatus.MPRV with MPP=S faulted on DRAM this machine has, so the entries that stand grant supervisor mode nothing"
 .Lmpp_refused:
@@ -929,6 +1045,7 @@ kickos_rv64_boot_high:
  */
     .global kickos_rv64_supervisor_refuse
 kickos_rv64_supervisor_refuse:
+#if !NODE_IS_MUTE
     li      t5, KICKOS_RV64_VA_BASE + KICKOS_RV64_UART0_PA
     mv      t3, a0
 1:  lbu     t4, 0(t3)
@@ -943,11 +1060,23 @@ kickos_rv64_supervisor_refuse:
     addi    t3, t3, 1
     j       1b
 4:
-#ifdef KICKOS_RV64_TEST_FINISHER_PA
+#endif
+#if KICKOS_AMP_OWN_IMAGE
+    /* THIS NODE ALONE ENDS, on the boot stack, whose contents nothing reads again. A trap from here
+       on parks the hart. */
+    .global kickos_rv64_node_lost_high
+kickos_rv64_node_lost_high:
+    csrci   sstatus, 2
+    la      t0, 5f
+    csrw    stvec, t0
+    la      sp, _estack
+    tail    kickos_rv64_node_lost
+#elif defined(KICKOS_RV64_TEST_FINISHER_PA)
     li      t0, KICKOS_RV64_VA_BASE + KICKOS_RV64_TEST_FINISHER_PA
     li      t1, KICKOS_RV64_FINISHER_FAIL + (KICKOS_FATAL_STATUS << 16)
     sw      t1, 0(t0)
 #endif
+    .balign 4
 5:  j       5b                      /* nothing stopped the machine */
 
 #if KICKOS_NUM_CORES > 1
@@ -1023,21 +1152,43 @@ kickos_rv64_high_l2:
  * tables read-execute; every leaf above is read-write. No leaf carries both, and none carries
  * U. The whole gigabyte stays described, so a frame anywhere in KICKOS_RV64_KERNEL_WINDOW_SIZE
  * is reached by adding the window's delta.
+ *
+ * An AMP node's table describes its own slice and the region every node writes, and nothing else: a
+ * peer's slice is left invalid, for a stray access and for a line fetched ahead alike.
  */
+#if KICKOS_AMP_OWN_IMAGE
+#define SHARED_LO   KICKOS_AMP_SHARED_BASE
+#define SHARED_HI   KICKOS_AMP_PARTITION_END
+#if KICKOS_AMP_USER_SHARE_UNCACHED
+#define SHARE_NC_LO KICKOS_AMP_USER_SHARE_BASE
+#else
+#define SHARE_NC_LO SHARED_HI
+#endif
+#else
+#define SHARED_LO   0
+#define SHARED_HI   0
+#define SHARE_NC_LO 0
+#endif
     .balign 4096
     .global kickos_rv64_kernel_l1
 kickos_rv64_kernel_l1:
-    .set    _kleaf, 0
-    .rept   KTEXT_MEGAPAGES
-    BOOT_LEAF KICKOS_RV64_DRAM_BASE + _kleaf * MEGAPAGE, PTE_R + PTE_X, KICKOS_RV64_PTE_NORMAL
-    .set    _kleaf, _kleaf + 1
+    .set    _kpa, KICKOS_RV64_KERNEL_WINDOW_BASE
+    .rept   512
+    .if     _kpa >= KICKOS_RV64_DRAM_BASE && _kpa < KICKOS_RV64_DRAM_BASE + KICKOS_RV64_KTEXT_SIZE
+    BOOT_LEAF _kpa, PTE_R + PTE_X, KICKOS_RV64_PTE_NORMAL
+    .elseif _kpa >= KICKOS_RV64_DRAM_BASE && _kpa < KICKOS_RV64_KERNEL_RAM_END
+    BOOT_LEAF _kpa, PTE_R + PTE_W, KICKOS_RV64_PTE_NORMAL
+    .elseif _kpa >= SHARE_NC_LO && _kpa < SHARED_HI
+    BOOT_LEAF _kpa, PTE_R + PTE_W, KICKOS_RV64_PTE_NOCACHE
+    .elseif _kpa >= SHARED_LO && _kpa < SHARED_HI
+    BOOT_LEAF _kpa, PTE_R + PTE_W, KICKOS_RV64_PTE_NORMAL
+    .else
+    .quad   0
+    .endif
+    .set    _kpa, _kpa + MEGAPAGE
     .endr
-    .rept   512 - KTEXT_MEGAPAGES
-    BOOT_LEAF KICKOS_RV64_DRAM_BASE + _kleaf * MEGAPAGE, PTE_R + PTE_W, KICKOS_RV64_PTE_NORMAL
-    .set    _kleaf, _kleaf + 1
-    .endr
-.if _kleaf != 512 || . - kickos_rv64_kernel_l1 != 4096
-.error "kickos_rv64_kernel_l1 does not hold 512 leaves stepping 2 MiB from KICKOS_RV64_DRAM_BASE"
+.if _kpa != KICKOS_RV64_KERNEL_WINDOW_BASE + GIGAPAGE || . - kickos_rv64_kernel_l1 != 4096
+.error "kickos_rv64_kernel_l1 does not hold 512 entries stepping 2 MiB from KICKOS_RV64_KERNEL_WINDOW_BASE"
 .endif
 
 #if KICKOS_NUM_CORES > 1
@@ -1057,13 +1208,6 @@ kickos_rv64_hart_release:
 kickos_rv64_hart_probe:
     .fill   KICKOS_NUM_CORES, 8, 0
 
-/* Two doublewords per hart for the machine-mode trampoline: its own CLINT msip address, then
- * the one register it cannot hold in mscratch. */
-    .balign 8
-    .global kickos_rv64_hart_mtrap
-kickos_rv64_hart_mtrap:
-    .fill   KICKOS_NUM_CORES * 2, 8, 0
-
 /* Naturally aligned: amoswap.w takes a 4-byte-aligned address. */
     .global kickos_rv64_hart_claim
 kickos_rv64_hart_claim:
@@ -1071,6 +1215,16 @@ kickos_rv64_hart_claim:
     .balign 4
 .Lrefuse_claim:
     .word   0
+#endif
+
+#if KICKOS_RV64_MSIP_DOORBELL
+/* Two doublewords per hart for the machine-mode trampoline: its own CLINT msip address, then
+ * the one register it cannot hold in mscratch. */
+    .section .smpboot, "aw", @progbits
+    .balign 8
+    .global kickos_rv64_hart_mtrap
+kickos_rv64_hart_mtrap:
+    .fill   KICKOS_NUM_CORES * 2, 8, 0
 #endif
 
 /* One page between the root and the level-2 table per level above 2. Checked here because a

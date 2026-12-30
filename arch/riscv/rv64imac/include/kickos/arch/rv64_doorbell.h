@@ -24,8 +24,8 @@ extern "C"
 // A publish the far side must observe is ordered by the caller ahead of this, so the body owes
 // the fence that makes its own stores visible before the raise.
 //
-// Supervisor mode makes this write directly: PMP entry 0 grants the whole space and QEMU's
-// CLINT does not gate the msip write on privilege.
+// Supervisor mode makes this write directly: the PMP grants it the CLINT, an AMP node's entries too,
+// and QEMU's CLINT does not gate the msip write on privilege.
 void kickos_rv64_doorbell_send(uint32_t cores);
 
 // Whether any peer has asked this core for something it has not answered. THE CELL, NOT THE

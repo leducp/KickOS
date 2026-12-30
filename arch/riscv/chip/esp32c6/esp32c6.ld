@@ -41,8 +41,8 @@ KICKOS_BOOT_ARENA_ASSERT(__kickos_ram_start, __kickos_ram_end)
 KICKOS_POOL_ARENA_ASSERT(__kickos_ram_start, __kickos_ram_end)
 
 #if KICKOS_AMP_OWN_IMAGE
-ASSERT(KICKOS_AMP_PARTITION_BASE == 0x40800000 && KICKOS_AMP_PARTITION_END <= 0x40880000,
-       "KickOS: ESP32-C6 AMP partition must fit its 512 KiB HP SRAM")
+ASSERT(KICKOS_AMP_PARTITION_BASE == KICKOS_LAYOUT_HP_SRAM_BASE,
+       "KickOS: the ESP32-C6 AMP partition does not start where its HP SRAM does")
 #endif
 
 #if KICKOS_ESP32C6_FLASH_TEXT

@@ -12,6 +12,9 @@
 #include <kickos/extent.h>
 
 #include "sysops_rv64imac.h"
+#if KICKOS_AMP_OWN_IMAGE
+#include <amp_partition.ld.h>
+#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -116,6 +119,13 @@ namespace
 
     bool in_kernel_window(arch_phys_addr_t pa)
     {
+#if KICKOS_AMP_OWN_IMAGE
+        // The region every node writes, apart from this node's slice (rv64_start.inc).
+        if (pa >= KICKOS_AMP_SHARED_BASE and pa < KICKOS_AMP_PARTITION_END)
+        {
+            return true;
+        }
+#endif
         return pa >= g_window_pa_lo and pa < g_window_pa_hi;
     }
 
@@ -698,6 +708,44 @@ arch_phys_addr_t arch_aspace_frame_at(struct arch_aspace* space, uintptr_t va)
     arch_irq_restore(s);
     return out;
 }
+
+#if defined(KICKOS_WITNESS_AMP_GATE) && KICKOS_WITNESS_AMP_GATE
+arch_phys_addr_t arch_witness_phys(void const* object)
+{
+    return phys_of(object);
+}
+
+// The boot root's entries and one leaf more, at the root's own level: 1 GiB at least of physical
+// memory at its own address, this node's slice and its peers' alike.
+void arch_witness_wild_store(arch_phys_addr_t pa, uint32_t value)
+{
+    alignas(GRANULE) static uint64_t root[PTES];
+    constexpr unsigned SPAN_SHIFT = GRANULE_SHIFT + INDEX_BITS * LEVEL_ROOT;
+    arch_irq_state_t const s = arch_irq_save();
+    for (size_t i = 0; i < PTES; i++)
+    {
+        root[i] = g_boot_root[i];
+    }
+    arch_phys_addr_t const span = (pa >> SPAN_SHIFT) << SPAN_SHIFT;
+    root[KICKOS_RV64_VPN(pa, LEVEL_ROOT)] = pa_ppn(span) | PTE_V | PTE_R | PTE_W | PTE_A | PTE_D
+                                            | g_type_bits[ARCH_MAP_NOCACHE];
+    uint64_t const satp = read_satp();
+    __asm volatile("csrw satp, %0\n\tsfence.vma zero, zero" ::"r"(satp_of(root)) : "memory");
+    *reinterpret_cast<uint32_t volatile*>(static_cast<uintptr_t>(pa)) = value;
+    __asm volatile("csrw satp, %0\n\tsfence.vma zero, zero" ::"r"(satp) : "memory");
+    arch_irq_restore(s);
+}
+
+void arch_witness_trap_on_trap_stack(void)
+{
+    __asm volatile("csrr sp, sscratch\n\taddi sp, sp, -512\n\tebreak");
+}
+
+void arch_witness_machine_trap(void)
+{
+    __asm volatile("ecall" ::: "memory");
+}
+#endif
 
 void kickos_rv64_aspace_boot(uint64_t* user_root, uintptr_t window_delta, arch_phys_addr_t pa_lo,
                              arch_phys_addr_t pa_hi, unsigned phys_bits,

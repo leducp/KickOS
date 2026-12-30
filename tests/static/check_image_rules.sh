@@ -40,6 +40,9 @@
 #   arm64_share  in both boot roots' level-2 tables (kickos_arm64_ram_table and
 #                kickos_arm64_kernel_ram_table) every valid block holding part of the AMP user
 #                share selects the MAIR_EL1 slot given, and those blocks cover the whole share
+#   rv64_node_map  the kernel window's boot table (kickos_rv64_kernel_l1) maps every 2 MiB of the two
+#                spans given, an AMP node's slice and the region every node writes, and nothing else:
+#                a peer's slice left mapped shows in no run, the PMP refusing the access as well
 #   rx_user_psw  no .kickos_image<n>_text instruction is clrpsw i, setpsw i or an mvtc to psw:
 #                user mode ignores a write to PSW.I without a trap, so an interrupt mask
 #                there masks nothing
@@ -457,6 +460,36 @@ ctl_arm64_share() {
     W="$TMP/w.p"
 }
 
+# A leaf holds V in bit 0 and its output's PPN from bit 10, 2 MiB aligned.
+rule_rv64_node_map() {
+    awk -v spans="$NODE_SPANS" "$AWKLIB"'
+        BEGIN { n = split(spans, s, " ") }
+        {
+            lo = hex(substr($2, 9, 8))
+            if (lo % 2 != 1) next
+            out = int((hex(substr($2, 1, 8)) % 2 ^ 22 * 2 ^ 32 + lo) / 2 ^ 10) * 2 ^ 12
+            held = 0
+            for (i = 1; i <= n; i += 2)
+                if (out >= s[i] && out < s[i] + s[i + 1]) { held = 1; got[i]++ }
+            if (!held) printf "a leaf maps 0x%x, which is not this node'"'"'s\n", out
+        }
+        END {
+            for (i = 1; i <= n; i += 2)
+                if (got[i] * 2 ^ 21 != s[i + 1]) printf "%d leaves map the 0x%x bytes at 0x%x\n", got[i], s[i + 1], s[i]
+        }' "$W"
+}
+# The first empty entry past a mapped one made a leaf of the 2 MiB after it.
+ctl_rv64_node_map() {
+    awk "$AWKLIB"'
+        !done && seen && $2 ~ /^0+$/ {
+            $2 = sprintf("%s%08x", substr(last, 1, 8), hex(substr(last, 9, 8)) + 2 ^ 19)
+            done = 1
+        }
+        hex(substr($2, 9, 8)) % 2 == 1 { seen = 1; last = $2 }
+        { print }' "$W" > "$TMP/w.p"
+    W="$TMP/w.p"
+}
+
 rule_rx_user_psw() {
     awk "$AWKLIB"'
         /^Disassembly of section / {
@@ -564,6 +597,15 @@ case "$RULE" in
         image_map_set "$X" "$TMP/maps"
         XI="$(sed 1d "$TMP/maps" | tr '\n' ' ')"
         XI="${XI% }" ;;
+    rv64_node_map)
+        [ "$#" -eq 4 ] || fail "rv64_node_map takes the base and the size of the slice and of the region above"
+        NODE_SPANS="$(($1)) $(($2)) $(($3)) $(($4))"
+        _a="$(addr_of kickos_rv64_kernel_l1)"
+        [ -n "$_a" ] || fail "no kickos_rv64_kernel_l1 in $ELF"
+        # Past what a shell's signed arithmetic holds: the low word alone is added to.
+        _hi="${_a%????????}"
+        image_words "$OD" "$ELF" 8 --start-address="0x$_a" \
+            --stop-address="$(printf '0x%s%08x' "$_hi" $((0x${_a#"$_hi"} + 4096)))" > "$W" ;;
     arm64_share)
         SHARE_BASE="${1:?arm64_share takes the share's base}"
         SHARE_SIZE="${2:?arm64_share takes the share's size}"

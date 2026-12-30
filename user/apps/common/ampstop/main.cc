@@ -19,6 +19,8 @@ namespace
     // The callers outrank this task: once each has entered, a sleep leaves them parked.
     constexpr uint64_t PARK_NS = 200ull * 1000ull * 1000ull;
 
+    constexpr uint64_t SETTLE_NS = 1000ull * 1000ull * 1000ull;
+
     Row* g_rows = nullptr;
 
     void wait_bit(uint32_t const* word, uint32_t bit)
@@ -180,6 +182,9 @@ int main()
         outlive(victim);
     }
     printf("ampstop: node %u is the last\n", static_cast<unsigned>(SELF));
-    (void)kos_shutdown(0, KOS_SHUTDOWN_HALT);
+    // A node that has said it stopped still looks for one that runs before it halts its core. Late, it
+    // would find none and end the emulator too, and the last status written is the one that counts.
+    kos_sleep_for(kos_ns(SETTLE_NS));
+    (void)kos_shutdown(LAST_STATUS + static_cast<int>(SELF), KOS_SHUTDOWN_HALT);
     return 1;
 }

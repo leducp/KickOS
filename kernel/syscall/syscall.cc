@@ -1422,6 +1422,12 @@ uint64_t syscall_body(uintptr_t nr,
             return static_cast<uint64_t>(witness_rewinds());
         }
 #endif
+#if KICKOS_WITNESS_AMP_GATE
+        case KOS_SYS_WITNESS_AMP_GATE:
+        {
+            return static_cast<uint64_t>(witness_amp_gate(a0, a1, a2));
+        }
+#endif
         default:
         {
             // An unknown syscall is a caller error: refuse it, never panic the kernel.
