@@ -328,13 +328,25 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   are system registers, so no grant can name either. `EXPECT_SKIPS` is empty on this board, so any provisioning skip at all
   is a failure rather than a posture. A vacuity skip (`# SKIP VACUOUS`) is permitted here as it
   is everywhere, sits in no list, and is reported by name in the gate's own output.
-- **`milkv-duo` runs on the CV1800B's main C906 alone.** The second one has an MMU and a PMP too, and its data
-  cache is not coherent with the main one's. It has an interrupt controller of its own, where most devices have
-  another line number and some have none (`platform/cv1800b/chip.yaml`). No image runs on it yet. What its silicon needs that QEMU's `virt` does not:
+- **`milkv-duo` runs on the CV1800B's main C906 alone, and `milkv-duo-amp2` on both, a kernel on each.** The two
+  data caches are not coherent, so no kernel runs on both cores. The second core has an interrupt controller of its
+  own, where most devices have another line number and some have none (`platform/cv1800b/chip.yaml`). Of the pair:
+  - U-Boot loads both images as one, and node 0's kernel starts the second core. Loaded alone, node 0 finds no mark
+    at the start of node 1's slice, says so and leaves the core off.
+  - The window the nodes share is uncached on both. A load of it takes 0.2 us and a store 0.07.
+  - They ring each other by the chip's mailbox: a channel for each, and one by which the second core says that its
+    boot was refused before its kernel ran. Node 0 then prints that node 1 stopped, as for a panic there.
+  - Node 1 does not reach the clocks, the resets, the pads or the watchdogs. `kos_pinmux_set` answers `-KOS_EPERM`
+    there. A composition that gives node 1 an I2C, SPI, USB or Ethernet controller is refused, since the kernel there could
+    not stop it once its holder is dead. A GPIO port given to node 1 is its registers alone, since the GPIO class sets
+    the pads.
+  - A node that stopped runs again only after a reset of the chip, which resets both.
+- **What this silicon needs that QEMU's `virt` does not:**
   - The loader must enter in machine mode, so its U-Boot is not the stock one (`docs/flashing.md`).
   - A page entry's memory type is the vendor's extension (`mxstatus.MAEE`), which gives this board uncached memory.
     A leaf with those bits zero is uncached; a table entry needs none.
-  - The kernel cleans its data cache with the vendor's instructions. The bit that enables them cannot be switched from
+  - The kernel cleans its data cache with the vendor's instructions, by physical address: by a virtual one that is
+    mapped uncached, they leave the line as it is. The bit that enables them cannot be switched from
     supervisor mode, so a thread can run the vendor's arithmetic and load/store instructions too, not the cache ones.
   - The core has no Sstc. The timer is the CLINT's supervisor comparator, and a store to it needs a fence
     before the core stops seeing the interrupt it withdrew.
@@ -968,7 +980,7 @@ link and the host checks read them, and a run on hardware is always a bench step
 | armv6m | `microbit`, which has no MPU | `picopi`, enforcing and flat |
 | armv8a | `qemu-arm64`; four cores under a GICv2, with one core isolated, under a GICv3, and on Cortex-A710; AMP as one image over four cores, and as partitions of two and three images | `qemu-arm64` at two and twelve cores; `imx8mp-evk` |
 | rv32imac | `qemu-riscv`, enforcing (PMP) and flat | `esp32c6-wroom`, enforcing and flat; both nodes of its `amp2` |
-| rv64imac | `qemu-riscv64` under Sv39, under Sv48, and on four harts; AMP as a partition of two images | two harts |
+| rv64imac | `qemu-riscv64` under Sv39, under Sv48, and on four harts; AMP as a partition of two images | two harts; `milkv-duo`; both nodes of `milkv-duo-amp2` and their merged images |
 | x86_64 | `qemu-x86_64` on one core, on two, and with root on core 1 | twelve cores |
 | Xtensa LX6 | -- | `esp32-wroom`, on one core and on two |
 | RXv3 | -- | `rx72m`, enforcing and flat |

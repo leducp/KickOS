@@ -252,7 +252,9 @@ shares a log with its node 0's image captured alone. `ampping_n0` is node 0 of t
 `tests/integration/check_c6_amp_capture.sh` on `esp32c6-wroom`, which reads both node images' ROM
 load lines, the LP core's APM witness and the four rounds across, and
 `tests/integration/check_pizero_amp_gate.sh` on `pizero2350`, which reads the ACCESSCTRL readback,
-node 0's read of its UART0 and the four rounds across. No emulator runs either partition.
+node 0's read of its UART0 and the four rounds across. No emulator runs either partition, nor the
+one of `milkv-duo`, which `tests/integration/check_milkv_duo_amp.sh` judges: `bench.sh` does not drive that
+board, so its capture is taken with `tools/uboot-load.py`.
 `selftest` names the `amp_partition_selftest` target's `kickos-partition-selftest`: its node 0 is
 the selftest image on the kernel console that registers `amp_far_call` and the other arms needing
 a running peer (`selftest_p4` on `esp32c6-wroom`, `selftest` where the suite is one image), named

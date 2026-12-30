@@ -121,6 +121,13 @@ tools/load.sh milkv-duo selftest --before 'mw.l 0x03010004 0xee' --before 'mw.l 
     --before 'mw.l 0x03010000 0x1d' --before 'mw.l 0x0301000c 0x76'
 ```
 
+Both kernels of the `milkv-duo-amp2` pair go over as the one image that node 0's build merges:
+
+```sh
+cmake --build --preset milkv-duo-amp2-n0 --target amp_partition
+FLASH_IMAGE=build/milkv-duo-amp2-n0/kickos-partition tools/load.sh milkv-duo
+```
+
 Commands it needs, and the option that adds each:
 
 | Command | Option | Use |

@@ -312,11 +312,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ethrestart/systems/${KICKOS_BOARD}.yaml"
   add_subdirectory(ethrestart)
 endif()
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cscan/systems/${KICKOS_BOARD}.yaml")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cscan/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
   add_subdirectory(i2cscan)
 endif()
 # Its composition names the pins two jumper wires join.
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cloop/systems/${KICKOS_BOARD}.yaml")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cloop/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
   add_subdirectory(i2cloop)
 endif()
 
@@ -338,7 +340,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/spiloop/systems/${KICKOS_BOARD}.yaml"
 endif()
 
 # It needs a DW_apb_ssi, whose test loop it closes.
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ssiloop/systems/${KICKOS_BOARD}.yaml")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ssiloop/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
   add_subdirectory(ssiloop)
 endif()
 

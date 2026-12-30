@@ -55,8 +55,7 @@ if ! { [ -f "$_cache" ] && grep -q '^KICKOS_WITNESS_AMP_GATE:BOOL=ON$' "$_cache"
         -DKICKOS_WITNESS_AMP_GATE_SCRATCH="$MARKER" -DKICKOS_BUILD_TESTS=OFF > "$TMP/cfg.log" 2>&1 \
         || { cat "$TMP/cfg.log" >&2; fail "configure of the witness kernel failed for $PRESET"; }
 fi
-# <kickos/sys/witness.h>, KOS_WITNESS_GATE_WORD, and GATE_STORE of
-# user/apps/common/ampping/systems/qemu-riscv64/amp2/gate.c.
+# <kickos/sys/witness.h>, KOS_WITNESS_GATE_WORD, and GATE_STORE of user/apps/common/ampping/gate_pmp.c.
 STORED=0xbadc0de5
 BOOTED=0x600df00d
 said() { # <literal> <prose>

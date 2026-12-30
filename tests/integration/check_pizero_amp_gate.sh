@@ -17,6 +17,7 @@
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
+. "$(dirname "$0")/../lib/ampping_rounds.sh"
 
 USAGE="usage: KOS_CAPTURE=<log> check_pizero_amp_gate.sh <board-build> <kickos-source> <cmake>"
 : "${1:?$USAGE}" "${2:?$USAGE}" "${3:?$USAGE}"
@@ -40,16 +41,6 @@ echo "== judging the boot at line $_at of $KOS_CAPTURE =="
 
 rc=0
 
-# The one line matching <ere>, or a finding.
-one() { # <ere> <token> <what>
-  _n="$(printf '%s\n' "$OUT" | grep -cE "$1")"
-  if [ "$_n" -ne 1 ]; then
-    bad "$2: $3: $_n line(s) match '$1', not one"
-    return 1
-  fi
-  return 0
-}
-
 _banners="$(printf '%s\n' "$OUT" | grep -cE "$BANNER_RE")"
 if [ "$_banners" -gt 1 ]; then
   bad "banners: $_banners banners in the judged boot, where node 1's kernel has no console"
@@ -67,31 +58,7 @@ if one "$READBACK_RE" readback "UART0's ACCESSCTRL readback"; then
 fi
 
 one "^ampping: gate: node 0 read 0x11 from its uart0$" gate "node 0's read of its uart0"
-one '^ampping: node 1 serves port 3$' relay "node 1's announcement through node 0's relay"
-
-_faults="$(printf '%s\n' "$OUT" | grep -c '=== THREAD FAULT ===')"
-if [ "$_faults" -ne 0 ]; then
-  bad "fault: $_faults thread fault(s) in the judged boot, where none is expected"
-fi
-
-one '^ampping: 2 of 2 node app\(s\) alive on the port the partition names, own row 1$' \
-    alive "both node apps alive"
-one '^ampping: node 0 calls node 1 port 3$' call "node 0's call line"
-for _n in 1 2 3 4; do
-  one "^  ping $_n -> pong $((_n + 1)) from node 1 \\(4 byte\\(s\\)\\)\$" round "round $_n"
-done
-if one '^ampping: node 1 answered 4 round\(s\), its own record says [0-9]+$' served "node 1's record"; then
-  _served="$(printf '%s\n' "$OUT" | sed -n 's/^ampping: node 1 answered 4 round(s), its own record says \([0-9]*\)$/\1/p')"
-  if [ "$_served" -lt 4 ]; then
-    bad "served: node 1's own record says $_served, not four"
-  fi
-fi
-one '^ampping: node 0 done, 4 round\(s\) across the partition$' done "node 0 done"
-
-_panics="$(printf '%s\n' "$OUT" | grep -cE "$KOS_PANIC_RE")"
-if [ "$_panics" -ne 0 ]; then
-  bad "panic: a panic or fault banner in the judged boot"
-fi
+ampping_rounds
 
 if [ "$rc" -ne 0 ]; then
   exit 1
