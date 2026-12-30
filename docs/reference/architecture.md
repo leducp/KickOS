@@ -1813,8 +1813,9 @@ the arena for each declaration that states some, and it is that task's for the l
   cleared. So no life of a task reads what an earlier one left, and no large clear runs at a death or a start.
 - *The init* never starts again. It has no range, and its blocks come from the arena for the life of the
   system: the stacks, rings and shared regions it lends are counted there.
-- *A device left running.* The kernel stops no DMA when a driver dies, and closing the driver's windows
-  (`arch_periph_disable`) stops a bus master on no chip of the tree. A device's DMA memory (`dma.md`) is made
+- *A device left running.* When a driver dies the kernel stops only the bus masters whose one gate is their
+  own reset (`arch_periph_disable`): ETH0 of the XMC4800 and the USB core of the CV1800B. Every other goes on, and no
+  driver may count on it. A device's DMA memory (`dma.md`) is made
   for that: it is carved with the ranges, in none of them, and belongs to the device for the life of the
   system. A device given any other block may still write to it. That block is in the range of the driver, or
   of the creator that lent it, and never

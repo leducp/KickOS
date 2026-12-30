@@ -213,6 +213,7 @@ A row of a board's `devices` gives each of its pins one word, which the engine h
 | `arm` | the bits every word carries, a chip select's too: where the chip has one, the bit that says the word sets the pad |
 | `function` | the bits of a word that gives the pin to its device, so none of a chip select's |
 | `class` | the bits of each class with roles: one number, or one per role, as the input buffer an RX pin needs |
+| `selectors` | the bits a selector takes beside its own value, as the one that makes the pin an output |
 | `input_select` | where the word carries a pin's `input_select`: its `shift`, its `mask` and the `enable` bit beside it |
 | `release` | the word that returns the pin to an undriven input |
 | `settings` | what a board author may state of a pad, below, and the bits of each value |

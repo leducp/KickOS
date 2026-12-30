@@ -22,6 +22,7 @@ namespace kickos::xmc::reg::port
         constexpr uintptr_t IOCR0 = 0x10;  // IOCRx group = IOCR0 + (pin/4)*4 (IOCR0/4/8/12)
         constexpr uintptr_t IN = 0x24;     // RM 26.8.6: read-only pad input (readable even as PP output)
         constexpr uintptr_t PDR0 = 0x40;   // PDR0 pins 0-7, PDR1 8-15
+        constexpr uintptr_t PDISC = 0x60;  // RM 26.8.3: 1 turns the digital input of P14.x or P15.x off
         constexpr uintptr_t HWSEL = 0x74;  // RM 26.8.8: 2 bits/pin, non-zero hands the pin to a peripheral
     }
 

@@ -116,7 +116,14 @@ devices:
   # The bus matrix's masters but the CPU (Figure 3-1 Multilayer Bus Matrix, p.3-2).
   gpdma0: { window: [0x50014000, 0x4000], bus_master: true, ref: "Table 5-6 Registers Address Space, p.5-59" }
   gpdma1: { window: [0x50018000, 0x8000], bus_master: true, ref: "Table 5-6 Registers Address Space, p.5-59" }
-  eth0: { window: [0x5000C000, 0x4000], bus_master: true, ref: "Table 7-2 Memory Map, p.7-6" }
+  # Its clock, its reset and ETH0_CON, which picks its inputs, are the SCU's.
+  eth0:
+    window: [0x5000C000, 0x4000]
+    bus_master: true
+    classes: { eth: [] }
+    ref: "Table 7-2 Memory Map, p.7-6"
+    lines:
+      sr0: { number: 108, trigger: level, ref: "Table 4-3 Interrupt Node assignment, p.4-7; 15.2.3.4, p.15-39" }
   usb0: { window: [0x50040000, 0x40000], bus_master: true, ref: "Table 7-2 Memory Map, p.7-6" }
 
   ccu40: { window: [0x4000C000, 0x4000], owner: kernel, ref: "Table 7-2 Memory Map, p.7-5" }
@@ -162,8 +169,8 @@ memory:
     symbol: FLASH_CACHED_BASE
     link: { region: FLASH, access: rx }
     ref: "Table 7-2 Memory Map, p.7-4"
-  # DSRAM1 (system) and DSRAM2 (communication), contiguous. The bus matrix ranks ETH and USB
-  # first on DSRAM2, and neither is given a buffer in it.
+  # DSRAM1 (system) and DSRAM2 (communication), contiguous. On DSRAM2 the bus matrix ranks ETH and USB
+  # right behind the CPU (Table 3-1, p.3-3).
   dsram:
     base: 0x20000000
     size: 0x40000
@@ -179,10 +186,13 @@ memory:
 # strength and edge in one, which a pad's class decides: 0 strong with the sharpest edge, 7 weak on an A2
 # pad. The class of each pin is Table 26-10's. IOCR carries a pull for an input and the open drain for an
 # output, so a pin of either kind lacks the other.
+# hw5 is 0x15, a code PCx reserves: an input whose peripheral of the HWI0 and HWO0 columns turns it into an output and
+# back (Pn_HWSEL, 26.3). Bit 11 alone lets a pin go: an input with no pull, the digital input of P14 and P15
+# off as at reset.
 pad:
-  mask: 0x7FF
-  class: { uart: { tx: 0x10, rx: 0x00 } }
-  release: 0x000
+  mask: 0xFFF
+  selectors: { alt1: 0x10, alt2: 0x10, alt3: 0x10, alt4: 0x10, hw5: 0x10 }
+  release: 0x800
   settings:
     pull: { none: 0x0, down: 0x1, up: 0x2 }
     open_drain: 0x8
@@ -190,6 +200,7 @@ pad:
   limits:
     - { selectors: [alt1, alt2, alt3, alt4, gpio], as: an output, pull: [none] }
     - { selectors: [in], as: an input, open_drain: [false] }
+    - { selectors: [hw5], as: its peripheral's, pull: [none], open_drain: [false] }
     # Class A1: medium, weak.
     - { pins: [P9.4, P9.5, P9.9], drive: [0, 1] }
     # Class A1+: strong with a soft edge, strong with a slow edge, medium, weak.
@@ -268,8 +279,25 @@ pinmux:
   ref: "Table 26-5 Standard PCx Coding, p.26-17"
 
 # Pins are PORT.PIN. A function is what the pin's IOCR selects; `in:` names an input path, and
-# its `input_select` is the DXnCR.DSEL value that picks the pin, DXnA being 0.
+# its `input_select` is the DXnCR.DSEL value that picks the pin, DXnA being 0. Of ETH0 it is the bits of
+# ETH0_CON that pick the pin (p.11-75).
 pins:
   P1.5: { alt2: usic0.ch0.dout0 }
   P1.4:
     in: { function: usic0.ch0.dx0, input_select: 1, ref: "DX0B, DXnCR.DSEL, p.18-173" }
+  P2.8: { alt1: eth0.txd0 }
+  P2.9: { alt1: eth0.txd1 }
+  P2.5: { alt1: eth0.tx_en }
+  P2.7: { alt1: eth0.mdc }
+  P2.2:
+    in: { function: eth0.rxd0, input_select: 0x000, ref: "RXD0A, ETH0_CON.RXD0, p.11-75" }
+  P2.3:
+    in: { function: eth0.rxd1, input_select: 0x000, ref: "RXD1A, ETH0_CON.RXD1, p.11-75" }
+  P2.4:
+    in: { function: eth0.rxer, input_select: 0x0000, ref: "RXERA, ETH0_CON.RXER, p.11-77" }
+  P15.8:
+    in: { function: eth0.clk_rmii, input_select: 0x200, ref: "CLK_RMIIC, ETH0_CON.CLK_RMII, p.11-76" }
+  P15.9:
+    in: { function: eth0.crs_dv, input_select: 0x800, ref: "CRS_DVC, ETH0_CON.CRS_DV, p.11-76" }
+  P2.0:
+    hw5: { function: eth0.mdio, input_select: 0x400000, ref: "MDIB, ETH0_CON.MDIO, p.11-77" }

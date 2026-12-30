@@ -85,6 +85,54 @@ TEST_F(Xmc4800PadWord, a_word_takes_the_pin_back_from_the_hardware)
     EXPECT_TRUE(File::before(P0_IOCR4, P0_HWSEL));
 }
 
+// ETH0's MDIO.
+TEST_F(Xmc4800PadWord, a_pin_is_handed_to_its_hardware_and_taken_back)
+{
+    constexpr uintptr_t P2_HWSEL = 0x48028274u;
+    File::file[P2_HWSEL] = 0x00000006u;
+    ASSERT_EQ(pm::refusal(2u, pm::HARDWARE), 0);
+    pm::write<File::at>(2u, 0u, pm::HARDWARE);
+    EXPECT_EQ(File::file[P2_HWSEL], 0x00000005u) << "HWI0 and HWO0, that pin alone";
+    EXPECT_EQ(File::file[0x48028210u], 0u) << "an input until its peripheral drives it";
+    EXPECT_TRUE(File::before(0x48028210u, P2_HWSEL));
+    for (uint32_t word : {0u, pm::RELEASE, 0x11u})
+    {
+        pm::write<File::at>(2u, 0u, pm::HARDWARE);
+        pm::write<File::at>(2u, 0u, word);
+        EXPECT_EQ(File::file[P2_HWSEL], 0x00000004u) << word;
+    }
+}
+
+TEST_F(Xmc4800PadWord, the_other_codes_the_table_reserves_are_refused)
+{
+    for (uint32_t code : {0x14u, 0x1Cu, 0x0Fu})
+    {
+        EXPECT_EQ(pm::refusal(2u, code), 0) << code;
+    }
+    for (uint32_t code : {0x16u, 0x17u, 0x1Du, 0x1Eu, 0x1Fu})
+    {
+        EXPECT_EQ(pm::refusal(2u, code), -KOS_EINVAL) << code;
+    }
+}
+
+TEST_F(Xmc4800PadWord, a_word_turns_the_digital_input_of_an_analog_pin_on_and_the_release_off)
+{
+    constexpr uintptr_t P15_PDISC = 0x48028F60u;
+    File::file[P15_PDISC] = 0xF3FCu; // as it resets
+    pm::write<File::at>(15u, 8u, 0u);
+    EXPECT_EQ(File::file[P15_PDISC], 0xF2FCu);
+    ASSERT_EQ(pm::refusal(15u, pm::RELEASE), 0);
+    pm::write<File::at>(15u, 9u, 0x02u);
+    pm::write<File::at>(15u, 8u, pm::RELEASE);
+    EXPECT_EQ(File::file[P15_PDISC], 0xF1FCu) << "off again, and its neighbour's still on";
+    pm::write<File::at>(15u, 9u, pm::RELEASE);
+    EXPECT_EQ(File::file[P15_PDISC], 0xF3FCu);
+    EXPECT_EQ(File::file[0x48028F18u], 0u) << "with no pull";
+    EXPECT_EQ(pm::refusal(15u, pm::RELEASE | 0x02u), -KOS_EINVAL) << "it goes alone";
+    pm::write<File::at>(2u, 8u, 0u);
+    EXPECT_EQ(File::file.count(0x48028260u), 0u) << "read only on the other ports";
+}
+
 // Pn_IOCR holds the direction and the drain in one field: the level changes under an input.
 TEST_F(Xmc4800PadWord, an_output_shows_no_other_level)
 {
@@ -118,5 +166,5 @@ TEST_F(Xmc4800PadWord, an_analog_port_has_no_driver_to_set)
     EXPECT_EQ(pm::refusal(14u, pm::PD_ARM), -KOS_EINVAL);
     EXPECT_EQ(pm::refusal(14u, 0x10u | pm::OUT_HIGH), -KOS_EINVAL) << "nor a level";
     EXPECT_EQ(pm::refusal(1u, 1u << 5), -KOS_EINVAL) << "a driver code the word does not arm";
-    EXPECT_EQ(pm::refusal(1u, 1u << 11), -KOS_EINVAL);
+    EXPECT_EQ(pm::refusal(1u, 1u << 12), -KOS_EINVAL);
 }

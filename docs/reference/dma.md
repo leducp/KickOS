@@ -4,7 +4,8 @@
 
 Some devices read and write memory by themselves: a DMA engine, an Ethernet or a USB controller. The chip file marks
 them `bus_master`. No MMU and no MPU sees what they write, but the K64F's (below). If a driver dies with a transfer under way, the device
-goes on writing, and the kernel stops no device.
+goes on writing. The kernel stops only a few, those whose one gate is their own reset (`arch_periph_disable`, `porting.md`),
+and a driver does not count on it.
 
 So the memory such a device uses belongs to the **device**, not to the driver. It is set aside at boot, for the life of
 the system. When the driver dies nobody is given it, and the next task that holds the device finds it at the same place.
@@ -67,8 +68,9 @@ The kernel finds a block by the exact base and size of the window. A thread give
 - **A device can use only its own block.** There is no call to give it memory it does not own, such as a client's buffer.
 - **Only the K64F's ENET is confined to its block.** On that chip the boot programs the SYSMPU for it, once, and a transfer
   aimed elsewhere is refused (`ethernet.md`). On every other chip, the address a driver writes to its device is the
-  driver's own doing, and a wrong one reaches all of memory. A chip with a unit for it joins with `arch_dma_confine`
-  (`porting.md`).
+  driver's own doing, and a wrong one reaches all of memory. On the XMC4800 the bus takes the Ethernet controller to the
+  data memory alone, which holds every task's data and the kernel's. A chip with a unit for it joins with
+  `arch_dma_confine` (`porting.md`).
 - **The ESP32-C6 has none**: its bus gate refuses a bus master in silence, so no task may hold one (`architecture.md`).
 
 ## What shows it
@@ -79,7 +81,8 @@ repeats a copy without end. Another task has taken every free frame by then, and
 driver's next life, and another task given the window, each get the same block, cleared.
 
 `k64eth`, on the frdmk64f, aims the ENET out of its block, for a frame received and for one sent. Both are refused, and the
-memory there is unchanged.
+memory there is unchanged. `xmceth`, on the xmc4800-relax, does the same with a controller nothing holds, and shows what it
+reaches.
 
 No emulator models a data cache. On the Duo the driver changes what it has the device copy, and reads the change back:
 through a cached mapping it does not arrive.

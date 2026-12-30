@@ -483,7 +483,7 @@ ARMS = [
     ("chip.pad-word", "virt_arm64/chip.yaml", [("channel: pin,", "channel: { GPIO8: 0 },")], False),
     ("form.type", "virt_arm64/chip.yaml", [("channel: pin,", "channel: { GPIO1: [0, 1, 2] },")], False),
     ("form.missing", "xmc4800/chip.yaml", [("low: 0x200, high: 0x400, ", "low: 0x200, ")], False),
-    ("chip.pad-word", "xmc4800/chip.yaml", [("low: 0x200, high: 0x400,", "low: 0x200, high: 0x800,")], False),
+    ("chip.pad-word", "xmc4800/chip.yaml", [("low: 0x200, high: 0x400,", "low: 0x200, high: 0x1000,")], False),
     ("chip.pad-word", "esp32/chip.yaml", [("  input_only: [GPIO34,", "  input_only: [GPIO24,")], False),
     ("board.name-mismatch", "stm32f411/f411disco.yaml", [("board: f411disco", "board: blackpill")], False),
     ("board.chip-unknown", "stm32f411/f411disco.yaml", [("chip: stm32f411", "chip: stm32f412")], False),

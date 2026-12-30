@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A real capture on the xmc4800-relax.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   xmc4800-relax
+   arch    armv7m
+   cpu     cortex-m4
+   mpu     enforce
+   sched   tickless
+   build   2026-12-29 23:38:04 +0100
+   app     xmceth Dec 29 2026 22:12:43 +0100
+   commit  af0030749-dirty
+   heap    2 KiB available
+   kstack  1008 B x 5 = 5040 B
+
+[xmceth] ok - the notification
+[xmceth] ok - the port opens over the PHY's loopback
+[xmceth] ok - a frame of every length comes back whole
+[xmceth] ok - a short one is padded with zeroes to 60 bytes
+[xmceth] ok - one for another station is not heard
+[xmceth] ok - the counters of the block raise nothing
+[xmceth] ok - an open wakes a PHY that was left powered down
+[xmceth] ok - a full transmit ring tells of its room, and no frame is lost
+[xmceth] ok - no frame is left behind, given as the last one ends
+[xmceth] ok - a receive ring of one writes over no frame that is lent
+[xmceth] ok - nor loses one that comes as its buffer does
+[xmceth] ok - the MAC loops over RMII too
+[xmceth] ok - a count of 4 interrupts with the fourth frame
+[xmceth] ok - a count past the buffers left interrupts with the last of them at the latest
+[xmceth] ok - a smaller count holds from the next frame on, and loses none
+[xmceth] a time of 0 us, set as 0: 11 us, 11 at worst
+[xmceth] ok - a frame is told at its time, not before and not later
+[xmceth] a time of 20 us, set as 18: 30 us, 32 at worst
+[xmceth] ok - a frame is told at its time, not before and not later
+[xmceth] a time of 50 us, set as 50: 61 us, 63 at worst
+[xmceth] ok - a frame is told at its time, not before and not later
+[xmceth] a time of 200 us, set as 200: 210 us, 210 at worst
+[xmceth] ok - a frame is told at its time, not before and not later
+[xmceth] a time of 5000 us, set as 907: 918 us, 920 at worst
+[xmceth] ok - a frame is told at its time, not before and not later
+[xmceth] ok - a count beside a time interrupts ahead of it
+[xmceth] ok - a time for sent frames is refused
+[xmceth] ok - each frame sent tells of its room
+[xmceth] ok - sent frames are counted
+[xmceth]   wakes for 800 frames rc=199
+[xmceth] ok - and tell of room four at a time
+[xmceth]   wakes for 200 frames, two at a time rc=99
+[xmceth] ok - or as the ring runs empty
+[xmceth] ok - the coalescing changes under traffic, and no frame is lost
+[xmceth] ok - nothing holds a received frame to the block of ETH0
+[xmceth] ok - nor one it sends
+[xmceth] ok - one aimed at a device goes nowhere, and the port goes on
+[xmceth] ok - and leaves nothing to the next open
+[xmceth] ok - a frame sent from outside them stops the controller until the next open
+[xmceth] ok - a frame sent from outside them stops the controller until the next open
+[xmceth] kos_eth_send, 60 bytes: 4140 ns, 4737 at worst
+[xmceth] kos_eth_receive, 60 bytes: 4820 ns, 5043 at worst
+[xmceth] tx_take and tx_give, 60 bytes: 2973 ns, 5071 at worst
+[xmceth] rx_take and rx_give, 60 bytes: 4054 ns, 5904 at worst
+[xmceth] kos_eth_send off a word, 60 bytes: 5752 ns, 7820 at worst
+[xmceth] kos_eth_receive off a word, 60 bytes: 6539 ns, 8403 at worst
+[xmceth] kos_eth_send, 1518 bytes: 24502 ns, 26570 at worst
+[xmceth] kos_eth_receive, 1518 bytes: 22661 ns, 24528 at worst
+[xmceth] tx_take and tx_give, 1518 bytes: 2975 ns, 4905 at worst
+[xmceth] rx_take and rx_give, 1518 bytes: 4047 ns, 4140 at worst
+[xmceth] kos_eth_send off a word, 1518 bytes: 66660 ns, 68585 at worst
+[xmceth] kos_eth_receive off a word, 1518 bytes: 67387 ns, 69418 at worst
+[xmceth] a frame seen by its event: 11612 ns, 11459 to 13542
+[xmceth] from the interrupt to the thread: 12270 ns, 14541 at worst
+[xmceth] PASS (33 arms)

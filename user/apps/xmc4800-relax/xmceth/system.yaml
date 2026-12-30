@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# main drives ETH0, and has its DMA leave the block below. Port 9, which this board's chip has no pins of, is a
+# register such a transfer is aimed at.
+
+version: 1
+board: xmc4800-relax
+stdout: kernel
+ends: main
+heap: 0
+dma: { /raw/eth0: 24832 }
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: main
+    program: main
+    stack: 4096
+    priority: 10
+    ceiling: 10
+    devices: [/raw/eth0, /raw/port/9]
+    accepts: [bus_master]
+    watches: [/dev/eth0]

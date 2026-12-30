@@ -537,24 +537,20 @@ def emit_tables(view):
 
 
 def device_selector(chip, entry, pin):
-    """The mux value of the selector at which `pin` carries the board device's raw device."""
+    """The selector at which `pin` carries the board device's raw device."""
     selectors = [selector for selector, function in chip.pins[pin].items()
                  if selector != "gpio" and function.startswith(entry.function_prefix + ".")]
     if len(selectors) != 1:
         raise Failure("device `%s` pin `%s` carries `%s` at the selectors %s, and a device pin names one"
                       % (entry.name, pin, entry.path, ", ".join("`%s`" % s for s in selectors)))
-    value = selector_value(selectors[0])
-    if value is None:
-        raise Failure("device `%s` pin `%s` carries `%s` at `%s`, which names no mux value"
-                      % (entry.name, pin, entry.path, selectors[0]))
-    return selectors[0], value
+    return selectors[0]
 
 
 def device_route(chip, entry, index):
     """(selector or None for the matrix, function, word) of the board device's pin at `index`."""
     pin = entry.pins[index]
     if entry.role_class is None:
-        role, selector = None, device_selector(chip, entry, pin)[0]
+        role, selector = None, device_selector(chip, entry, pin)
         function = chip.pins[pin][selector]
     else:
         role, selector = entry.roles[index]
@@ -583,7 +579,7 @@ def device_pad_word(chip, entry, pin, role, selector, function):
         bits = pad.classes.get(entry.role_class, 0)
         if isinstance(bits, dict):
             bits = bits.get(role, 0)
-        word |= pad.function | bits
+        word |= pad.function | bits | pad.selectors.get(selector, 0)
         select = chip.pin_details.get((pin, selector), (None, None))[0]
         if pad.input_select is not None and select is not None:
             shift, mask, enable = pad.input_select

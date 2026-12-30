@@ -681,6 +681,10 @@ tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||error|swap|ok - an
 tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||arms|drop|[k64eth] ok - and none from outside it|
 tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||verdict|swap|PASS (22 arms)|PASS (21 arms)
 tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||verdict|drop|[k64eth] PASS|
+tests/integration/check_app_arms.sh;xmceth;33|xmceth.capture||error|swap|ok - nor one it sends|ERROR: nor one it sends
+tests/integration/check_app_arms.sh;xmceth;33|xmceth.capture||arms|drop|[xmceth] ok - and leaves nothing to the next open|
+tests/integration/check_app_arms.sh;xmceth;33|xmceth.capture||verdict|swap|PASS (33 arms)|PASS (32 arms)
+tests/integration/check_app_arms.sh;xmceth;33|xmceth.capture||verdict|drop|[xmceth] PASS|
 tests/integration/check_qemu_fp.sh|fp_switch.capture||error|after|FP OK: 10 rounds|  FP FAIL: s20 = 7, expected 20 (round 11)
 tests/integration/check_qemu_fp.sh|fp_switch.capture||verdict|drop|FP OK:|
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||error|after|worker parks sp|[trapnest] ERROR: ticker spawn refused

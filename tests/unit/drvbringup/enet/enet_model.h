@@ -10,6 +10,12 @@
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_ENET_ENET_MODEL_H
 #define KICKOS_TESTS_UNIT_DRVBRINGUP_ENET_ENET_MODEL_H
 
+#include "../eth_phy_model.h"
+
+#include <kickos/driver/eth.h>
+
+#include <regs/enet.h>
+
 #include <gtest/gtest.h>
 
 #include <deque>
@@ -61,39 +67,29 @@ namespace kickos::test::enet
     };
     static_assert(sizeof(Bd) == 32);
 
-    using Frame = std::vector<uint8_t>;
-
-    // The clause 22 registers of a PHY.
-    struct Phy
-    {
-        uint32_t address = 5u;
-        bool present = true;
-        uint16_t reg[32] = {};
-        std::vector<std::pair<uint32_t, uint16_t>> writes;
-
-        Phy()
-        {
-            reg[1] = 0x7949; // 10 and 100 both ways, register 15, negotiates
-            reg[2] = 0x2000;
-            reg[3] = 0xA140;
-            reg[9] = 0x0700; // a preference of its own, and both 1000 abilities
-            reg[15] = 0x3000;
-        }
-
-        // The other end offers `partner` (ANLPAR) and `gig` (register 10), and the negotiation is over.
-        void link_up(uint16_t partner, uint16_t gig = 0u)
-        {
-            reg[5] = partner;
-            reg[10] = gig;
-            reg[1] |= (1u << 5) | (1u << 2);
-        }
-
-        void link_down() { reg[1] = static_cast<uint16_t>(reg[1] & ~((1u << 5) | (1u << 2))); }
-    };
-
     struct Enet
     {
         static constexpr uint32_t DEVICE = 0x58000000u; // where the controller finds the DMA memory
+        static constexpr uint32_t WINDOW = 0x1000u;
+        static constexpr bool KEEPS_ADDRESS = true;
+        static constexpr bool COUNTS_IN_SLOTS = not kickos::enet::COALESCES;
+        static constexpr uint16_t TX_FAILS = BDX_TXE | 1u << 12;
+
+        struct Damage
+        {
+            char const* what;
+            uint16_t status;
+            uint16_t control;
+        };
+
+        static std::vector<Damage> damages()
+        {
+            return {
+                {"a bad FCS", BD_CR, 0u},   {"too long", BD_LG, 0u},     {"not whole octets", BD_NO, 0u},
+                {"an overrun", BD_OV, 0u},  {"cut", BD_TR, 0u},          {"a MAC error", 0u, BDX_ME},
+                {"a PHY error", 0u, BDX_PE}, {"a collision", 0u, BDX_CE}, {"both at once", BD_OV, BDX_ME},
+            };
+        }
 
         std::vector<uint64_t> storage;
         uint32_t memory_bytes = 0u;
@@ -172,6 +168,52 @@ namespace kickos::test::enet
                 reg[0x04] |= RXF;
             }
             return true;
+        }
+
+        bool receive_damaged(Frame const& frame, Damage const& d) { return receive(frame, d.status, d.control); }
+
+        // The buffer of receive slot `i` where the controller owns it, or 0.
+        uint32_t rx_armed(uint32_t i)
+        {
+            if ((rx_bd(i)->status & BD_E) == 0u)
+            {
+                return 0u;
+            }
+            return rx_bd(i)->buffer;
+        }
+
+        uint32_t tx_buffer(uint32_t i) { return tx_bd(i)->buffer; }
+
+        void turn_off() { on = false; }
+
+        void bus_error()
+        {
+            reg[0x04] |= EBERR;
+            reg[0x24] &= ~2u;
+        }
+
+        // The station address, as a last user or a boot loader left it.
+        void address_put(uint8_t const (&mac)[KOS_ETH_ADDR_LEN])
+        {
+            reg[0xE4] = static_cast<uint32_t>(mac[0]) << 24 | static_cast<uint32_t>(mac[1]) << 16
+                        | static_cast<uint32_t>(mac[2]) << 8 | mac[3];
+            reg[0xE8] = static_cast<uint32_t>(mac[4]) << 24 | static_cast<uint32_t>(mac[5]) << 16 | 0x8808u;
+        }
+
+        bool address_held(uint8_t const (&mac)[KOS_ETH_ADDR_LEN])
+        {
+            std::map<uint32_t, uint32_t> const held = reg;
+            address_put(mac);
+            bool const same = held.at(0xE4) == reg[0xE4] and held.at(0xE8) >> 16 == reg[0xE8] >> 16;
+            reg = held;
+            return same;
+        }
+
+        // The access under way comes to its end, with `data`.
+        void mdio_ends(uint16_t data)
+        {
+            reg[0x40] = data;
+            reg[0x04] |= MII;
         }
 
         // The receiver reads the descriptor it is at. RDAR clears itself at one that is not empty.
@@ -267,6 +309,11 @@ namespace kickos::test::enet
             if (deaf)
             {
                 return;
+            }
+            if (not kickos::enet::COALESCES)
+            {
+                EXPECT_NE(offset, 0xF0u) << "it has no TXIC";
+                EXPECT_NE(offset, 0x100u) << "nor RXIC";
             }
             switch (offset)
             {
@@ -367,13 +414,7 @@ namespace kickos::test::enet
             }
             else if (answers)
             {
-                phy.writes.emplace_back(r, static_cast<uint16_t>(frame));
-                phy.reg[r] = static_cast<uint16_t>(frame);
-                if (r == 0u and (frame & 1u << 9) != 0u)
-                {
-                    phy.reg[0] = static_cast<uint16_t>(phy.reg[0] & ~(1u << 9)); // clears itself
-                    phy.link_down();
-                }
+                phy.write(r, static_cast<uint16_t>(frame));
             }
             reg[0x04] |= MII;
         }

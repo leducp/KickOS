@@ -1003,6 +1003,22 @@ class Generated(unittest.TestCase):
         other = chip.generate(self.view(os.path.join(PLATFORM, "stm32f411", "f411disco.yaml")))["board_devices.h"]
         self.assertNotIn("phy", other)
 
+    def test_the_xmc4800_board_s_ethernet_pins_carry_their_direction_and_their_inputs(self):
+        text = chip.generate(self.view(os.path.join(PLATFORM, "xmc4800", "xmc4800-relax.yaml")))["board_devices.h"]
+        for line in ("{32u, 0x15u, 0x800u, 4194304u, nullptr}, /* P2.0 hw5: eth0.mdio */",
+                     "{39u, 0x11u, 0x800u, INPUT_SELECT_NONE, nullptr}, /* P2.7 alt1: eth0.mdc */",
+                     "{40u, 0x131u, 0x800u, INPUT_SELECT_NONE, nullptr}, /* P2.8 alt1: eth0.txd0, drive 1 */",
+                     "{248u, 0x0u, 0x800u, 512u, nullptr}, /* P15.8 in: eth0.clk_rmii */",
+                     '{"/dev/eth0", "/raw/eth0", eth0_pins, 10u, nullptr, 0u},', '{"/dev/eth0", 0u, phy_mode::rmii},'):
+            with self.subTest(line=line):
+                self.assertIn(line, text)
+
+    def test_the_xmc4800_s_mdio_pin_is_its_hardware_s_for_the_holder_of_the_port_alone(self):
+        limits = chip.generate(self.view(os.path.join(PLATFORM, "xmc4800", "chip.yaml")))["chip_limits.h"]
+        self.assertIn("{0x10, 0x10, 0, 0x7},", limits)
+        self.assertIn("{32, 0, 5, 0x5000C000}, /* P2.0 hw5: eth0.mdio */", limits)
+        self.assertEqual(limits.count(", 0, 5, 0x"), 1)
+
     def test_the_rx72m_board_s_i2c_bus_carries_its_pfs_words(self):
         text = chip.generate(self.view(os.path.join(PLATFORM, "rx72m", "rx72m.yaml"), "rxv3"))["board_devices.h"]
         for line in ("{17u, 0x130Fu, 0x200u, INPUT_SELECT_NONE, \"scl\"}, /* P21 psel15: riic1.scl, drive 1 */",
