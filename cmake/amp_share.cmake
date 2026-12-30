@@ -1,11 +1,43 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Validation for KICKOS_AMP_USER_SHARE_SIZE and KICKOS_AMP_USER_SHARE_UNCACHED, the tasks' share
-# carved from the top of the region every node of an own-image AMP partition writes.
+# Validation for an own-image AMP partition against the chip: its extent, and
+# KICKOS_AMP_USER_SHARE_SIZE and KICKOS_AMP_USER_SHARE_UNCACHED, the tasks' share carved from the top
+# of the region every node writes.
 #
 # tests/static/check_amp_share.sh drives these functions in script mode, over synthetic values,
 # so each refusal stays a function and not an inline block.
+
+# The whole partition lies in one memory of the chip file: MEMORIES is its `name=base:size` list
+# (KICKOS_CHIP_MEMORIES). No link sees it, each node's own bounding that node's slice alone.
+function(kickos_amp_partition_fit_check)
+  set(_one BASE SLICES WINDOW ORIGIN)
+  cmake_parse_arguments(AF "" "${_one}" "MEMORIES" ${ARGN})
+  math(EXPR _base "${AF_BASE}")
+  math(EXPR _end "${_base} + ${AF_SLICES} + ${AF_WINDOW}")
+  set(_known "")
+  foreach(_memory IN LISTS AF_MEMORIES)
+    if(NOT _memory MATCHES "^([^=]+)=([^:]+):(.+)$")
+      message(FATAL_ERROR "kickos_amp_partition_fit_check: '${_memory}' is no name=base:size")
+    endif()
+    set(_name "${CMAKE_MATCH_1}")
+    set(_text_base "${CMAKE_MATCH_2}")
+    math(EXPR _lo "${CMAKE_MATCH_2}")
+    math(EXPR _hi "${CMAKE_MATCH_2} + ${CMAKE_MATCH_3}")
+    if(_base GREATER_EQUAL _lo AND _end LESS_EQUAL _hi)
+      return()
+    endif()
+    math(EXPR _text_hi "${_hi}" OUTPUT_FORMAT HEXADECIMAL)
+    string(APPEND _known " ${_name} [${_text_base}, ${_text_hi})")
+  endforeach()
+  math(EXPR _text_lo "${_base}" OUTPUT_FORMAT HEXADECIMAL)
+  math(EXPR _text_end "${_end}" OUTPUT_FORMAT HEXADECIMAL)
+  message(FATAL_ERROR
+    "KickOS: the AMP partition is [${_text_lo}, ${_text_end}), its nodes' slices and the region "
+    "every node writes above them, and no memory of the chip holds it:${_known}. A node linked past "
+    "the end loads into nothing, or over whatever answers there. Shrink the slices or "
+    "KICKOS_AMP_SHARED_SIZE, or move KICKOS_AMP_PARTITION_BASE, in ${AF_ORIGIN}.")
+endfunction()
 
 function(kickos_amp_share_check)
   set(_one SHARE WINDOW UNCACHED TRANSLATES ORIGIN)

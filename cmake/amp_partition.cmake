@@ -16,6 +16,9 @@ set(KICKOS_AMP_USER_SHARE_NC 0)
 if(KICKOS_AMP_NODE AND KICKOS_AMP_OWN_IMAGE)
   set(_amp_user_share "${KICKOS_AMP_USER_SHARE_SIZE}")
   include(amp_share)
+  kickos_amp_partition_fit_check(BASE "${KICKOS_AMP_PARTITION_BASE}" SLICES "${KICKOS_AMP_SLICES_SIZE}"
+                                 WINDOW "${KICKOS_AMP_SHARED_SIZE}" MEMORIES ${KICKOS_CHIP_MEMORIES}
+                                 ORIGIN "${KICKOS_DEFCONFIG}")
   kickos_amp_share_check(SHARE "${_amp_user_share}" WINDOW "${KICKOS_AMP_SHARED_SIZE}"
                          UNCACHED "${KICKOS_AMP_USER_SHARE_UNCACHED}"
                          TRANSLATES "${KICKOS_HAVE_ASPACE}" ORIGIN "${KICKOS_DEFCONFIG}")

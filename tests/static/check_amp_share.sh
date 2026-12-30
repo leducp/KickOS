@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Gate on the configure-time refusals of an AMP partition's user share (cmake/amp_share.cmake): a
+# Gate on the configure-time refusals of an AMP partition (cmake/amp_share.cmake): a partition no
+# memory of the chip holds, and over its user share a
 # share past the region every node writes, an uncached share where the kernel's view has no type
 # of its own, and a share no one region describes, and of several instances sharing one image's
 # heap with no address space between them, each refusal PAIRED WITH A CONTROL.
@@ -33,6 +34,10 @@ grep -q '^kickos_multi_instance_heap_check(' "$SRC/CMakeLists.txt" \
 grep -q 'kickos_amp_share_granule_check' "$SRC/cmake/amp_partition.cmake" \
     || fail "cmake/amp_partition.cmake does not call kickos_amp_share_granule_check, so the
     granule refusal this gate exercises is wired to nothing"
+
+grep -q 'kickos_amp_partition_fit_check' "$SRC/cmake/amp_partition.cmake" \
+    || fail "cmake/amp_partition.cmake does not call kickos_amp_partition_fit_check, so the fit
+    refusal this gate exercises is wired to nothing"
 
 scratch_dir
 
@@ -107,6 +112,41 @@ expect_accept "whole granules" 0x4020 0x8000 OFF OFF 0x2007BFE0 32 0
 expect_refusal "pow2 unit, not a power" "$REGION" 0x3000 0x8000 OFF OFF 0x4087D000 8 1
 expect_refusal "pow2 unit, misaligned" "$REGION" 0x4000 0x8000 OFF OFF 0x4087A000 8 1
 expect_accept "pow2 unit, aligned power" 0x4000 0x8000 OFF OFF 0x4087C000 8 1
+
+FIT_DRIVER="$TMP/drive_fit.cmake"
+cat >"$FIT_DRIVER" <<EOF
+list(APPEND CMAKE_MODULE_PATH "$SRC/cmake")
+include(amp_share)
+kickos_amp_partition_fit_check(BASE "\${AF_BASE}" SLICES "\${AF_SLICES}" WINDOW "\${AF_WINDOW}"
+                               MEMORIES \${AF_MEMORIES} ORIGIN "the fixture")
+message(STATUS "SHARE-ACCEPTED")
+EOF
+
+# <accept|refuse> <label> <base> <slices> <window>, against two memories with a gap between them.
+fit() {
+    if "$CMAKE" "-DAF_BASE=$3" "-DAF_SLICES=$4" "-DAF_WINDOW=$5" \
+           "-DAF_MEMORIES=low=0x20000000:0x10000;dram=0x80000000:0x4000000" -P "$FIT_DRIVER" \
+           >"$TMP/out" 2>&1; then
+        [ "$1" = accept ] || fail "$2: ($3 $4 $5) was ACCEPTED"
+        grep -q 'SHARE-ACCEPTED' "$TMP/out" || fail "$2: exited 0 without reaching the accept marker"
+        echo "amp_share: accepted $2 ($3 $4 $5)"
+        return 0
+    fi
+    tr -s ' \n' '  ' <"$TMP/out" >"$TMP/flat"
+    [ "$1" = refuse ] || fail "$2: ($3 $4 $5) was REFUSED and should not be. $(cat "$TMP/out")"
+    grep -q 'no memory of the chip holds it' "$TMP/flat" && grep -q 'the fixture' "$TMP/flat" \
+        && grep -q 'dram \[0x80000000, 0x84000000)' "$TMP/flat" \
+        || fail "$2: refused, but not saying why, or naming neither the chip's memory nor the
+    configuration to fix. Got: $(cat "$TMP/out")"
+    echo "amp_share: REFUSED $2 ($3 $4 $5)"
+}
+fit accept "the whole of a memory" 0x80000000 0x3C00000 0x400000
+fit refuse "one page past its end" 0x80000000 0x3C01000 0x400000
+fit refuse "slices that fit and a region above them that does not" 0x80000000 0x4000000 0x400000
+fit refuse "one page before its base" 0x7FFFF000 0x1000000 0x400000
+fit refuse "a memory the chip has not" 0x40000000 0x1000000 0x400000
+fit accept "inside the other memory" 0x20000000 0x8000 0x8000
+fit refuse "from one memory into the gap" 0x20008000 0x8000 0x8000
 
 MI_DRIVER="$TMP/drive_mi.cmake"
 cat >"$MI_DRIVER" <<EOF

@@ -110,11 +110,8 @@ KICKOS_AMP_IMAGE_ASSERT(ORIGIN(RAM), _estack)
 KICKOS_AMP_SLICE_ASSERT(ORIGIN(FLASH), ORIGIN(FLASH) + LENGTH(FLASH),
                         KICKOS_AMP_TEXT_BASE, KICKOS_AMP_TEXT_SHARE)
 
-/* The partition's SRAM ends at or below the striped SRAM end (datasheet Table 11), and every
-   node's text lies in the first 16 MiB: bootable content must (datasheet 5.1.2.1) and XIP
+/* Every node's text lies in the first 16 MiB: bootable content must (datasheet 5.1.2.1) and XIP
    window 0 is 16 MiB per chip select (12.14). */
-ASSERT(KICKOS_AMP_PARTITION_END <= KICKOS_LAYOUT_SRAM_BASE + KICKOS_LAYOUT_SRAM_SIZE,
-       "KickOS: the AMP partition runs past the RP2350's striped SRAM end at 0x20080000. The two 4 KiB banks above it are non-striped, sit in the SRAM1 power domain, and are reserved for per-core stacks. Narrow the nodes' slices or KICKOS_AMP_SHARED_SIZE")
 ASSERT(KICKOS_AMP_TEXT_BASE + KICKOS_AMP_NODES * KICKOS_AMP_TEXT_SHARE
            <= KICKOS_LAYOUT_XIP_FLASH_BASE + KICKOS_LAYOUT_XIP_FLASH_SIZE,
        "KickOS: the AMP partition's text runs past the RP2350's first 16 MiB flash window. Bootable content must lie wholly inside it and XIP window 0 ends at 0x11000000. Narrow KICKOS_AMP_TEXT_SHARE")

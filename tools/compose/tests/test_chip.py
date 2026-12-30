@@ -117,6 +117,8 @@ class Generated(unittest.TestCase):
         self.assertIn("\nset(KICKOS_CHIP_LINK_FLASH_ORIGIN 0x8000000)\nset(KICKOS_CHIP_LINK_FLASH_LENGTH 0x200000)\n"
                       "set(KICKOS_CHIP_LINK_RAM_ORIGIN 0x20000000)\nset(KICKOS_CHIP_LINK_RAM_LENGTH 0x20000)\n",
                       outputs["chip.cmake"])
+        self.assertIn("\nset(KICKOS_CHIP_MEMORIES \"flash=0x8000000:0x200000;sram=0x20000000:0x20000\")\n",
+                      outputs["chip.cmake"])
         self.assertTrue(outputs["chip.cmake"].endswith(
             "\nset(KICKOS_CHIP_REGION_UNIT \"pmsav7\")\nset(KICKOS_CHIP_TRANSLATES OFF)\n"))
         self.assertIn("\nset(KICKOS_CHIP_PRIVILEGE ON)\n", outputs["chip.cmake"])
