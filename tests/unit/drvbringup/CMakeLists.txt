@@ -37,6 +37,14 @@ kickos_add_unit_test(NAME drv_spi_proxy
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
+# The I2C class on a served bus, answered by a forged service reply.
+# HOST-ONLY: i2c_client.cc defines public kos_* names.
+kickos_add_unit_test(NAME drv_i2c_proxy
+  SOURCES i2c_client.cc "${PROJECT_SOURCE_DIR}/user/src/i2c_calls.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/i2c_connect.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+
 # The board_devices.h the UART and USIC engines below read.
 set(BOARD_ROWS "${PROJECT_SOURCE_DIR}/tests/unit/common/board_rows")
 
@@ -77,7 +85,7 @@ target_compile_definitions(drv_usic_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::
 kickos_add_unit_test(NAME drv_riic_engine
   SOURCES riic_engine.cc riic/riic_model.cc
           "${PROJECT_SOURCE_DIR}/system/driver/rx72m/i2c/riic.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/front/i2c_front.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/i2c_front.cc" "${PROJECT_SOURCE_DIR}/user/src/i2c_calls.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/riic" "${PROJECT_SOURCE_DIR}/arch/rx/chip/rx72m"
            "${PROJECT_SOURCE_DIR}/system/driver/rx72m/i2c" "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
@@ -129,7 +137,7 @@ kickos_chip_headers(cv1800b milkv-duo rv64imac _duo_include _duo_generated)
 kickos_add_unit_test(NAME drv_dw_i2c_engine
   SOURCES dw_i2c_engine.cc dw_i2c/dw_i2c_model.cc ${KICKOS_CHIP_HEADERS_milkv-duo}
           "${PROJECT_SOURCE_DIR}/system/driver/dw_i2c/dw_i2c.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/front/i2c_front.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/i2c_front.cc" "${PROJECT_SOURCE_DIR}/user/src/i2c_calls.cc"
   INCLUDES "${_duo_generated}" "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b"
            "${PROJECT_SOURCE_DIR}/system/driver/cv1800b/i2c" "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"

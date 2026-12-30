@@ -17,8 +17,8 @@ import tempfile
 import unittest
 
 from kickos_compose import emit, partition
-from test_arms import (ARM64_AMP, ARM64_UNPINNED, MANIFESTS, PLATFORM, PONG, RIGHT_BITS, SELECT_BITS, SYSTEMS, TREE, mutate, read,
-                       write)
+from test_arms import (ARM64_AMP, ARM64_UNPINNED, MANIFESTS, PLATFORM, PONG, RIGHT_BITS, SELECT_BITS, SYSTEMS, TREE, XMC_TWO_I2C, mutate,
+                       read, write)
 
 # The xmc golden's sensor: the board's first chip select, client 1 of the bus and the right it names.
 SPI0_BADGE = 1 | (1 << SELECT_BITS) | (1 << RIGHT_BITS["transfer"])
@@ -27,7 +27,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..")
 
 # A golden system granting what none of the three does: an
-# uncached region, authority, a task whose return ends the system, and the init's priority; and
+# uncached region, authority, a task whose return ends the system, and the init's priority;
+# one with two I2C buses; and
 # one on a node of a partition, using a crossing and mapping a partition region. Each is
 # (golden, its name, edits, its manifest or None for the golden's).
 PARTITION_REGION = ("    cache: cached # shared by tasks of this image only, on coherent memory\n",
@@ -47,6 +48,7 @@ VARIANTS = [
         ("    program: sensor\n", "    program: sensor\n    args: [/dev/uart1, \"\", 'two \"words\" \\ ??/7', \"\\u00e97\"]\n"),
         ("    program: main\n", "    program: main\n    args: [-v]\n"),
     ], None),
+    ("xmc4800-relax.yaml", "xmc4800-relax-i2c.yaml", XMC_TWO_I2C, None),
     # Node 0 of a partition, emitted with the node 1 composition PARTNERS names.
     ("qemu-arm64.yaml", "qemu-arm64-node.yaml", ARM64_UNPINNED + [
         PARTITION_REGION,
@@ -118,6 +120,13 @@ EXPECTED = {
         ("grant", {"kind": "line"}, {"path": "/raw/virtio/3/irq", "line": "51", "line_index": "0"}),
         ("header", {}, {"flags": "ends_task", "ends_task": "2", "init_priority": "5"}),
         ("region", {"#": "0"}, {"flags": "uncached"}),
+    ],
+    "xmc4800-relax-i2c.yaml": [
+        ("grant", {"kind": "endpoint_serve", "path": "/svc/sensor"},
+         {"target": "2", "addresses": "0x68,0x268,0x1E", "base": None, "size": None}),
+        ("grant", {"kind": "endpoint_serve", "path": "/svc/second"},
+         {"target": "3", "addresses": "0x2A,0x68", "base": None, "size": None}),
+        ("grant", {"kind": "endpoint_serve", "path": "/dev/spi0"}, {"base": "0x0", "size": "0x0", "addresses": None}),
     ],
     "qemu-arm64-node.yaml": [
         ("grant", {"kind": "port"}, {"path": "/amp/3", "flags": "signal", "base": "0x3", "target": "1",

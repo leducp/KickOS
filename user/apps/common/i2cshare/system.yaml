@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The i2c program over a bus in software with a device at 0x68 and one at 0x268, a 10-bit address. main uses
+# the first and peer the second. The program dies when main tells it to, and is started again three times.
+
+version: 1
+stdout: kernel
+ends: main
+heap: 0
+
+tasks:
+  - name: bus
+    program: i2cshare_bus
+    args: [/dev/i2c0, /svc/i2c] # its engine opens any name
+    serves: /svc/i2c
+    priority: 6
+    ceiling: 6
+    budgets: { threads: 1 }
+    restart: { max: 3 }
+
+  - name: peer
+    program: i2cshare_peer
+    priority: 5
+    ceiling: 5
+    serves: /svc/peer
+    uses: [{ path: /svc/i2c, addresses: [0x268], rights: [read, write] }]
+    budgets: { threads: 1 }
+
+  - name: main
+    program: main
+    priority: 4
+    ceiling: 4
+    uses: [{ path: /svc/i2c, addresses: [0x68], rights: [read, write] }, /svc/peer]
+    budgets: { threads: 1 }

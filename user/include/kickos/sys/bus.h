@@ -26,7 +26,8 @@ enum kos_bus_proto
 
 // op (kos_bus_req.op). XFER clocks, CONFIG answers the rate the request's setting gives and keeps nothing.
 // BEGIN holds the bus for the caller until END or the deadline that follows its header: between the two the
-// service takes requests on its hold endpoint alone, XFER and END, and from the holder alone.
+// service takes requests on its hold endpoint alone, XFER and END, and from the holder alone. I2C has XFER and
+// CONFIG only.
 enum kos_bus_op
 {
     KOS_BUS_OP_XFER = 0,
@@ -39,12 +40,6 @@ enum kos_bus_op
 enum
 {
     KOS_BUS_SEG_MAX = 8
-};
-
-// The device slots of an I2C bus.
-enum
-{
-    KOS_BUS_DEV_MAX = 4
 };
 
 // kos_bus_seg.flags. SPI clocks full duplex both ways with CS spanning the whole
@@ -64,7 +59,8 @@ enum kos_bus_mode
     KOS_BUS_ADDR_10BIT = 1 << 0      // I2C 10-bit addressing (overlaps CPOL: distinct protos)
 };
 
-// Every call to a bus service starts with this header. nseg kos_bus_seg follow,
+// Every call to a bus service starts with this header. A kos_bus_deadline follows it in an SPI BEGIN and in
+// an I2C XFER, and in no other op. nseg kos_bus_seg follow,
 // then the inline payload bytes (SPI: tx bytes for every segment concatenated,
 // full duplex; I2C: wr-segment bytes only, rd segments carry no request bytes).
 struct kos_bus_req
@@ -80,7 +76,7 @@ struct kos_bus_req
     uint8_t word_bits; // SPI frame size, 0 for 8
 };
 
-// The kos_monotonic_t after the header of a BEGIN, in two words so that every ABI lays the struct out alike.
+// The kos_monotonic_t by which an SPI transaction or an I2C transfer is over, in two words so that every ABI lays the struct out alike.
 struct kos_bus_deadline
 {
     uint32_t lo;
@@ -103,8 +99,8 @@ struct kos_bus_rsp
     uint16_t len;   // rx bytes following
 };
 
-// Inline budget: 12 B header + 8 * 4 B segs = 44 B worst-case framing, leaving 212 B of data under
-// KOS_EP_MSG_MAX (256).
+// Inline budget under KOS_EP_MSG_MAX (256): 12 B header + 8 * 4 B segs leave an SPI transfer 212 B of data, and
+// the 8 B deadline leaves an I2C one 204 B.
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_req) == 12, "kos_bus_req must stay 12 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_deadline) == 8, "kos_bus_deadline must stay 8 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_seg) == 4, "kos_bus_seg must stay 4 bytes (wire ABI)");

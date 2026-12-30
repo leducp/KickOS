@@ -23,9 +23,6 @@ namespace kickos::i2c::dw
 {
     inline constexpr uint32_t ENGINE = KOS_I2C_ENGINE_ADDR_10BIT;
 
-    // kos_i2c_bus_config.irq: the block has one combined interrupt.
-    inline constexpr unsigned LINE_COUNT = 1u;
-
     // The most commands the engine keeps in the transmit FIFO, which an expired transfer still lets
     // out ahead of its STOP.
     inline constexpr uint32_t QUEUE = 16u;

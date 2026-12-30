@@ -36,8 +36,6 @@ namespace
     constexpr char DEVICE[] = "/raw/i2c0";
     constexpr uint32_t PLACE = 3u;
     constexpr uint32_t WINDOW_SIZE = 0x10000u;
-    constexpr kos_cap_t LINE_CAP = 40;
-    constexpr kos_cap_t NOTE_CAP = 50;
     constexpr uint32_t NOTE_BIT = 3u;
     // Pads IIC0_SCL and IIC0_SDA, GPIO0 pins 28 and 29: function 4, pulled up, and back to a GPIO.
     constexpr uint32_t SCL_PIN = 28u;
@@ -63,7 +61,6 @@ namespace
         int enable_rc = 0;
         int disable_rc = 0;
         int pinmux_rc = 0;
-        int bind_rc = 0;
         // The block runs, but takes no store.
         bool dead = false;
         // Waits kos_notify_wait still serves before it answers `wait_rc` to every one.
@@ -72,7 +69,6 @@ namespace
         std::vector<Pinmux> pinmux;
         uint32_t enables = 0u;
         uint32_t disables = 0u;
-        uint32_t binds = 0u;
     };
 
     std::unique_ptr<Host> g_host;
@@ -80,13 +76,7 @@ namespace
     struct kos_i2c_bus_config lines()
     {
         struct kos_i2c_bus_config cfg = {};
-        for (unsigned i = 0u; i < KOS_I2C_LINES_MAX; i++)
-        {
-            cfg.irq[i] = KOS_CAP_NONE;
-        }
-        cfg.irq[0] = LINE_CAP;
-        cfg.notify = NOTE_CAP;
-        cfg.notify_bit = NOTE_BIT;
+        cfg.events = 1u << NOTE_BIT;
         return cfg;
     }
 
@@ -238,13 +228,6 @@ extern "C"
         return g_host->pinmux_rc;
     }
 
-    int kos_notify_bind(kos_cap_t cap)
-    {
-        EXPECT_EQ(cap, NOTE_CAP);
-        g_host->binds++;
-        return g_host->bind_rc;
-    }
-
     int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
     {
         EXPECT_EQ(mask, 1u << NOTE_BIT);
@@ -252,6 +235,10 @@ extern "C"
         if (g_host->waits_left == 0u)
         {
             return g_host->wait_rc;
+        }
+        if (until.ns == KOS_POLL.ns)
+        {
+            return -KOS_EAGAIN;
         }
         if (g_host->waits_left != i2c::NO_LIMIT)
         {
@@ -285,7 +272,6 @@ TEST_F(DwI2c, open_routes_the_row_s_pins_onto_a_controller_that_rests)
     }
     EXPECT_EQ(bus.regs, Model::BASE);
     EXPECT_EQ(bus.window, PLACE);
-    EXPECT_EQ(g_host->binds, 1u);
     EXPECT_EQ(model().resets, 1u);
     expect_at_rest();
 }
@@ -334,23 +320,24 @@ TEST_F(DwI2c, open_refuses_what_it_was_not_handed)
     struct kos_i2c_bus_config const cfg = lines();
     EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/i2c9", &cfg), -KOS_ENOENT);
     EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/gpio0", &cfg), -KOS_ENOENT) << "a name of another class";
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, PLACE, "/raw/gpio0", &cfg), -KOS_ENOENT) << "a row of another class";
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, PLACE, "/raw/i2c1", &cfg), -KOS_ENOENT) << "a block no row wires";
-    struct kos_i2c_bus_config lacking = cfg;
-    lacking.irq[0] = KOS_CAP_NONE;
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &lacking), -KOS_EINVAL);
-    lacking = cfg;
-    lacking.notify = KOS_CAP_NONE;
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &lacking), -KOS_EINVAL);
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, 6u, DEVICE, &cfg), -KOS_EBADF);
+    struct kos_i2c_bus_config const none = {};
+    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &none), -KOS_EINVAL) << "it waits on its line";
     g_held.size = reg::SPAN - 4u;
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, PLACE, DEVICE, &cfg), -KOS_EBADF) << "a window short of the block";
+    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EBADF) << "a window short of the block";
     g_held.size = WINDOW_SIZE;
-    g_host->bind_rc = -KOS_EBUSY;
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EINVAL);
     g_held.granted = nullptr;
     EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EACCES);
     EXPECT_EQ(g_host->enables + g_host->disables, 0u) << "nothing above reached the block";
+}
+
+TEST_F(DwI2c, open_in_a_thread_that_bound_no_notification_is_eperm_with_the_block_untouched)
+{
+    struct kos_i2c_bus_config const cfg = lines();
+    g_host->waits_left = 0u;
+    g_host->wait_rc = -KOS_EPERM;
+    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EPERM);
+    EXPECT_EQ(bus.calls, nullptr);
+    EXPECT_EQ(g_host->enables + g_host->disables, 0u);
 }
 
 TEST_F(DwI2c, a_failed_open_leaves_the_block_as_a_close_does)

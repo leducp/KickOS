@@ -238,6 +238,19 @@ kos_cap_t kos_grant_hold(char const* name)
     return cap_of(name, KOS_GRANT_HOLD_SERVE, KOS_GRANT_HOLD_USE);
 }
 
+uint16_t const* kos_grant_addresses(char const* name, uint32_t* count)
+{
+    *count = 0u;
+    kos_table_grant const* const grant = find(table(), name, KOS_GRANT_ENDPOINT_SERVE, KOS_GRANT_ENDPOINT_SERVE);
+    if (grant == nullptr or grant->size == 0u)
+    {
+        return nullptr;
+    }
+    *count = grant->size;
+    auto const base = reinterpret_cast<unsigned char const*>(kickos_table);
+    return reinterpret_cast<uint16_t const*>(base + grant->base);
+}
+
 kos_cap_t kos_grant_notify(char const* name)
 {
     return cap_of(name, KOS_GRANT_NOTIFICATION, KOS_GRANT_NOTIFICATION);

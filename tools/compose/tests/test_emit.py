@@ -22,7 +22,8 @@ from test_arms import (
     ARM64_AMP, ARM64_OWN_UART, ARM64_PAIR, ARM64_PROGRAM_CONSOLE, C6_AMP, C6_MANIFEST, C6_PAIR, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
     K64F_MANIFEST, LOCAL, LONE,
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PIN_SYNC, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
-    RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, CLIENT_BITS, SELECT_BITS, SYSTEMS, TREE, XMC_KERNEL_CONSOLE, XMC_PROTECTION, amp_of,
+    RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, CLIENT_BITS, SELECT_BITS, SYSTEMS, TREE, XMC_KERNEL_CONSOLE, XMC_PROTECTION, XMC_TWO_I2C,
+    amp_of,
     defaulted, manifest_of, mutate, read, write,
 )
 
@@ -323,6 +324,41 @@ class Emitted(unittest.TestCase):
         first, second = 1 | 1 << SELECT_BITS | transfer, none | 1 | 2 << SELECT_BITS | transfer
         self.assertEqual(held, {"sensor": [("endpoint_use", 0, first), ("hold_use", 1, first)],
                                 "app": [("endpoint_use", 1, second), ("hold_use", 2, second)]})
+
+    def test_the_uses_of_an_i2c_bus_are_badged_by_address_and_its_server_gets_the_list(self):
+        write, read = 1 << RIGHT_BITS["write"], 1 << RIGHT_BITS["read"]
+        refusals, table, path, manifest = self.table(
+            "xmc4800-relax.yaml",
+            [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x68, 0x268], rights: [read] }]\n"),
+             ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n    uses: "
+              "[{ path: /svc/sensor, addresses: [0x1E, 0x68], rights: [write] }]\n")])
+        self.assertEqual(refusals, [])
+        held = {task: [(g.kind, g.badge) for g in self.grants_of(table, task) if g.path == "/svc/sensor"]
+                for task in ("sensor", "app", "health")}
+        self.assertEqual(held["app"], [("endpoint_use", 0b011 | 1 << SELECT_BITS | read)])
+        self.assertEqual(held["health"], [("endpoint_use", 0b101 | 2 << SELECT_BITS | write)])
+        self.assertIn(("endpoint_serve", 0), held["sensor"])
+        self.assertNotIn("hold_serve", [kind for kind, badge in held["sensor"]], "no transaction to hold")
+        text = emit.render(table, path)
+        self.assertRegex(text, r"\.addresses_\d+ = \{ 0x68, 0x268, 0x1E \},")
+        self.assertRegex(text, r"\.base = offsetof\(struct kickos_table_image, addresses_\d+\),\n +\.size = 3,")
+
+    def test_two_i2c_buses_number_their_addresses_and_clients_apart(self):
+        write, read = 1 << RIGHT_BITS["write"], 1 << RIGHT_BITS["read"]
+        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_TWO_I2C)
+        self.assertEqual(refusals, [])
+        self.assertEqual([(g.path, g.addresses) for g in table.grants if g.addresses],
+                         [("/svc/sensor", [0x68, 0x268, 0x1E]), ("/svc/second", [0x2A, 0x68])])
+        uses = [(task, g.path, g.badge) for task in ("app", "health") for g in self.grants_of(table, task)
+                if g.kind == "endpoint_use"]
+        self.assertEqual(uses, [("app", "/svc/sensor", 0b011 | 1 << SELECT_BITS | read),
+                                ("health", "/svc/second", 0b011 | 1 << SELECT_BITS | write),
+                                ("health", "/svc/sensor", 0b101 | 2 << SELECT_BITS | read | write)])
+
+    def test_the_shipped_programs_are_the_folders_of_system_service(self):
+        folder = os.path.join(TREE, "system", "service")
+        self.assertEqual(sorted(composition.SHIPPED_PROGRAMS),
+                         sorted(name for name in os.listdir(folder) if os.path.isdir(os.path.join(folder, name))))
 
     def test_a_chip_select_s_bit_is_its_place_in_the_board_s_row(self):
         def row(name, path, chip_selects, device_class="spi"):

@@ -7,7 +7,9 @@ The exact wire contract a client and an unprivileged bus driver exchange 1:1 ove
 `user/include/kickos/sys/bus.h` (the wire ABI), `user/include/kickos/driver/spi.h` (the SPI CLASS this
 protocol serialises), `system/driver/front/spi_front.cc` (the opens of a bus the task drives itself),
 `user/src/spi_connect.cc` (the connect to a served bus, and its calls), `user/src/spi_calls.cc` (the calls on
-either), `system/service/spi/spi.cc` (the `spi` program, which serves a bus) and the engines `spi_dspi.cc`,
+either), `system/service/spi/spi.cc` (the `spi` program, which serves a bus), for I2C
+`user/include/kickos/driver/i2c.h`, `system/driver/front/i2c_front.cc`, `user/src/i2c_connect.cc`, `user/src/i2c_calls.cc`
+and `system/service/i2c/i2c.cc` in the same parts, and the engines `spi_dspi.cc`,
 `spi_usic.cc`, `spi_pl022.cc` and `spi_dw_ssi.cc` under `system/driver/`. If a page and the code disagree, the page
 is the bug.
 
@@ -38,7 +40,7 @@ kernel-copied within one machine and never crosses a link). Sizes are locked by
     struct kos_bus_req            // 12 bytes -- every request starts here
     {
         uint8_t  proto;           // enum kos_bus_proto: KOS_BUS_SPI=0 / KOS_BUS_I2C=1
-        uint8_t  op;              // enum kos_bus_op: XFER=0 / CONFIG=1 / BEGIN=2 / END=3
+        uint8_t  op;              // enum kos_bus_op: XFER=0 / CONFIG=1 / BEGIN=2 / END=3, the last two SPI's
         uint8_t  device;          // SPI: the chip select, or KOS_SPI_CS_NONE (15); I2C: 0
         uint8_t  nseg;            // 1 .. KOS_BUS_SEG_MAX (8), 0 where the op clocks nothing
         uint32_t hz;              // the device's setting: target clock, rounded DOWN
@@ -47,7 +49,7 @@ kernel-copied within one machine and never crosses a link). Sizes are locked by
         uint8_t  word_bits;       // SPI frame size, 0 for 8
     };
 
-    struct kos_bus_deadline       // 8 bytes -- follows the header of a BEGIN, and of no other op
+    struct kos_bus_deadline       // 8 bytes -- follows the header of an SPI BEGIN and of an I2C XFER, and of no other op
     {
         uint32_t lo;              // a kos_monotonic_t in two words
         uint32_t hi;
@@ -76,7 +78,8 @@ A request is `kos_bus_req` (12 B) + `nseg * kos_bus_seg` (4 B each) + the payloa
 capped by `KOS_EP_MSG_MAX` (256). Worst-case framing is 12 + 8*4 = 44 B, leaving 212 B of data. The SPI
 service and the class both cap a transfer at that 212 B (`KOS_SPI_XFER_MAX`) whatever its segment count, and
 refuse a longer one with `-KOS_EINVAL`. A longer exchange under one chip select is a transaction of several
-transfers. There is no shared-buffer path.
+transfers. There is no shared-buffer path. An I2C transfer carries its deadline too, 8 B, so it is 204 B at most
+(`KOS_I2C_XFER_MAX`), on an own bus as on a served one.
 
 A client must size `recv_cap` (its `kos_call` reply capacity) at least
 `sizeof(kos_bus_rsp) + expected_rx`.
@@ -102,15 +105,14 @@ length-sensitive target needs (e.g. LAN9252) is `nseg = 2` under ONE CS bracket:
 phase then a read phase. `word_bits > 8` frames require each `seg.len` to be a whole-word
 multiple (native word layout).
 
-## I2C (wire contract only: no I2C bus service ships yet)
+## I2C
 
 The canonical register access is a write-then-read: `nseg = 2`, segment 0
 `{ len = reg-addr bytes, flags = 0 }` (write), segment 1
 `{ len = n, flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP }` (read-then-STOP), with a repeated
 START between them (STOP absent on segment 0). A NACK aborts the transaction and surfaces
 as a negative `kos_bus_rsp.status` with `len` = bytes actually transferred before the NACK,
-a lower bound that never over-counts. No CS concept exists on I2C. Two controllers are realised in tree, each
-a local engine behind the I2C class front rather than a service: the RX72M's dedicated RIICa block
+a lower bound that never over-counts. No CS concept exists on I2C. Two controllers have an engine: the RX72M's dedicated RIICa block
 (`system/driver/rx72m/i2c/riic.cc`) and the DW_apb_i2c of the CV1800B (`system/driver/dw_i2c/dw_i2c.cc`),
 of which any chip that has the block can take the engine. They differ where the class leaves it to the
 controller:
@@ -127,10 +129,12 @@ controller:
 The many-modes blocks the SPI services use (XMC USIC IIC mode, RX SCI
 simple-I2C) can carry it too, and there mode-select resolves inside the class, not the wire.
 
-**An I2C service checks its client's rights so** (what its badge says of addresses comes with the first one):
-`KOS_BUS_OP_CONFIG` needs `config`, and a transfer needs `write` if any segment writes and `read` if any reads,
-so a client holding `read` alone cannot write a register. It checks them with `kickos::bus::request_rights`
-(`<kickos/sys/bus_rights.h>`), whose I2C arm is that rule; no service calls it yet.
+**Rights.** A transfer needs `write` if any segment writes and `read` if any reads, or it is `-KOS_EACCES`
+(`kickos::bus::request_rights`, `<kickos/sys/bus_rights.h>`). `KOS_BUS_OP_CONFIG` asks for a rate and changes nothing, so it
+needs no right. **A client with `read` alone can use only the devices that answer without being told a register**:
+reading a register first writes its number. The presence probe is a write too. On the DesignWare
+controller it reads one byte on the wire and drops it, so **a client with `write` alone can cause a read there**, which matters
+for a device where a read changes something.
 
 **`kos_bus_rsp.len` is read against the SIGN of `status`, and an error reply carries no
 payload.** On the error path (`status < 0`) the reply carries NO rx bytes and `len` is the
@@ -174,11 +178,12 @@ refuse the probe unless it reads this.
 > still holds goes out at the head of the next transfer, before any chip select falls. The DW_apb_ssi drops
 > its own when it is disabled.
 
-**What a bus service does not carry.** One request is one transaction to one address. A device that needs
-several transactions with nothing between them (a secure element's session), or one transaction to several
-addresses (a PMBus group command), is driven through the class by the task that owns the controller. A
-client of a device that remembers a register pointer or a command between transactions writes it again on
-every access.
+**What an I2C service does not carry.** One request is one list of segments to one address, and the bus is not held
+between two requests: there is no begin and no end. A device that needs several requests with nothing between them
+(a secure element's session), or one transaction to several addresses (a PMBus group command), is driven through the
+class by a task with its own bus. So is a scan: a client reaches only the addresses the composition names, so a task
+that looks for devices owns the bus (`user/apps/common/i2cscan/`). A client of a device that remembers a register
+pointer or a command between transactions writes it again on every access.
 
 ## Chip selects
 
@@ -204,8 +209,13 @@ whenever its transmit FIFO runs dry (RP2040 datasheet 4.4.3.10 and 4.4.3.11). Th
 
 ## What a client may name
 
-**A path a program serves is a bus where a use of it names chip selects.** The bus is the SPI device of the
-board that the server holds in its `devices`, and none for a program that makes its own. Where it holds several,
+**A path a program serves is a bus where a use of it names chip selects, for SPI, or addresses, for I2C.** One path
+has one or the other (`form.inapplicable`). Where the server is the `i2c` program, each use
+names `addresses` (`form.missing`) and none `chip_selects`; where it is another program KickOS ships, none names
+`addresses`. A program of your own serves what it likes: its path is a bus only where a use of it names chip selects or
+addresses, so a driver that holds an I2C device may also serve a protocol of its own.
+
+An SPI bus is the device of the board that the server holds in its `devices`, and none for a program that makes its own. Where it holds several,
 its `args` name the one it serves, and admission refuses a server whose `args` do not name just one
 (`driver.chip-select`).
 
@@ -219,19 +229,32 @@ chip select that the board does not wire to that bus (`driver.chip-select`). Whe
 no bus: the `spi` program then answers every request `-KOS_EACCES`. The `spi` program tells its clients
 nothing by a notification, so a `watches` of the path it serves never wakes.
 
+**An I2C client reaches the addresses its use names**, and the other tasks and the service's own `args` name none:
+
+    uses: [{ path: /svc/i2c, addresses: [0x68], rights: [read, write] }]
+
+A use of the `i2c` program names `read`, `write` or both under `rights`: it would refuse every transfer of a client with neither, so
+admission refuses a use with no right (`form.missing`, `form.range`) and one with any other (`form.inapplicable`).
+
+One up to `0x7F` is a 7-bit address, and one from `0x80` to `0x3FF` a 10-bit one. A 10-bit address under `0x80` cannot be named:
+its device needs a task with its own bus. Several tasks may name the same address. The uses of one path name 16 different
+ones at most between them. Admission refuses the 17th, address 0 and one past `0x3FF` (`form.range`). The service finds
+them with one call, `kos_grant_addresses(path, &count)`, which reads the table the composition is emitted as.
+
 The badge (`<kickos/sys/rights.h>`) holds, from bit 0:
 
-- bit `d` for the board's chip select `d`, 15 of them, and bit 15 for `none`;
+- for SPI, bit `d` for the board's chip select `d`, 15 of them, and bit 15 for `none`; for I2C, bit `d` for the `d`-th
+  address of that list;
 - the client's number among the uses of that bus, from 1, in 8 bits. Two clients with the same chip selects
   and rights so hold two badges, and the service knows which one holds the bus;
 - one bit per right. A bus service checks one for SPI, `transfer`, which every op needs, so a use without
-  `rights: [transfer]` is refused every op.
+  `rights: [transfer]` is refused every op, and `write` and `read` for I2C, by the segments of a transfer.
 
 The init mints each client's copies with `kos_endpoint_badge` from the endpoints it keeps `HANDOUT` on,
 delegates them `SIGNAL` only, and closes its own once the spawn holds them. A client cannot pass its copy on,
 spawn-time delegation refusing a source without `CAP_TRANSFER`, and a copy cannot mint another badge.
 
-A chip select outside the caller's badge, or a missing right, is `status = -KOS_EACCES`, whatever the op.
+A chip select or an address outside the caller's badge, or a missing right, is `status = -KOS_EACCES`, whatever the op.
 
 ## One setting per task and device
 
@@ -289,7 +312,14 @@ answering without dying is waited for as long as it lives. In a transaction the
 deadline of the transaction bounds the call. Without that, a client whose service died and was started again
 would wait for good on an endpoint the new service does not receive on.
 
-The deadline of a transaction meets a transfer in one of two ways:
+**`kos_i2c_transfer` takes one**, `KOS_I2C_DEADLINE_MAX_MS` (1000) out at most, because a device can hold the clock.
+It travels with the request, as an instant of the one monotonic clock, and covers the wait for a turn too. The
+service runs the transfer under it, so a client that gives up does not leave the service, and every client behind it,
+waiting on that device. A request whose deadline passed in the queue is answered `-KOS_ETIMEDOUT` with the bus untouched. So
+the longest a client keeps the others waiting is its deadline, plus the engine's cleanup (the table above), and
+the recovery of a held bus.
+
+The deadline of an SPI transaction meets a transfer in one of two ways:
 
 - **Before it starts.** The transfer is never clocked. A begin is refused in the same way, its wait for an
   earlier transfer's frames included.
@@ -362,7 +392,7 @@ falls with the first word, not at the begin.
 
 **Every call is answered on EVERY loop path.** A malformed request (bad `proto` / `op`
 / `nseg`, segment lengths exceeding the message, a reply that would not fit the wire) gets an immediate
-`kos_reply` carrying `status = -KOS_EINVAL`, and a chip select outside the caller's badge, or a right the op
+`kos_reply` carrying `status = -KOS_EINVAL`, and a chip select or an address outside the caller's badge, or a right the op
 needs that its badge lacks, one carrying `-KOS_EACCES`. A call left unanswered parks the client forever (until the
 driver dies). The service loop is: `kos_reply_recv` a request, reading the `kos_recv_info`
 nested in its opts; if `reply_to` is `KOS_REPLY_NONE` it is a plain send (not this protocol) --
@@ -429,6 +459,61 @@ source and another definition of that call serves a bus in software (`user/apps/
 also speak the protocol itself, with `<kickos/sys/bus.h>` and nothing else (`user/apps/common/spisvc/server.cc`). A
 new controller is an engine written against `system/driver/front/spi_engine.h` and built with
 `kickos_add_class_engines(spi ...)`.
+
+## The `i2c` program
+
+`i2c` (`system/service/i2c/i2c.cc`) is the same for I2C, on every chip that has an I2C engine:
+
+```yaml
+tasks:
+  - name: i2c
+    program: i2c
+    args: [/dev/i2c0, /svc/i2c]
+    devices: [/raw/riic1]
+    watches: [/dev/i2c0]
+    serves: /svc/i2c
+    priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
+  - name: motion
+    program: main
+    priority: 5
+    ceiling: 5
+    uses: [{ path: /svc/i2c, addresses: [0x68], rights: [read, write] }]
+```
+
+It is one endpoint and one loop, and keeps nothing between two requests: each carries the address and the rate of its device,
+its deadline and its whole list of segments. So a service that was started again goes on with the devices its
+clients opened before, and a new client costs it no memory. It ends with the errno as its status where it cannot start, as
+`spi` does, but for a bus a device holds.
+
+**A bus a device holds.** The request that finds it is answered `-KOS_EBUSY`, and then the program closes the bus and
+opens it again, which runs the line recovery of the engines that have one. Where the open fails, the next request tries
+again, once, and is answered what the open answered; a device open is one too. So the client only tries again, and
+the program neither ends nor spins, nor does it end for a bus that is held as it starts. On a bus with a second
+master that recovery can clock SCL in the middle of the other's transfer, so such a bus is for a task that owns it.
+
+**The client** connects in place of opening, and the calls after it are the same:
+
+```c
+struct kos_i2c_bus bus;
+struct kos_i2c_device imu;
+struct kos_i2c_device_config const cfg = {.hz = 400000, .addr = 0x68};
+kos_i2c_bus_connect(&bus, "/svc/i2c");  // an own bus: kos_i2c_bus_open(&bus, "/dev/i2c0", &bus_cfg)
+kos_i2c_device_open(&imu, &bus, &cfg);  // KOS_BUS_OP_CONFIG, answers the real rate
+kos_i2c_transfer(&imu, seg, 2, buf, len, until, &moved);  // KOS_BUS_OP_XFER
+```
+
+Neither call tries the other, and `cfg.events` of the open is what it is for SPI (below).
+
+A new controller is an engine in the chip's folder, which an `i2c_engine.h` there names `kickos::i2c::engine`, built with
+`kickos_add_class_engines(i2c ...)`. A program made of this one's source and another `kos_i2c_bus_open` serves a bus in
+software (`user/apps/common/i2cshare/`).
+
+`i2cloop` talks to a second controller of the Milk-V Duo through the program, and `i2cloop_own` on a bus of its own.
+`i2cshare` runs the program over a bus in software, so it needs no controller and no wire, and runs on boards as on the emulated
+ones. It is built where a fault kills its thread alone (`KICKOS_FAULT_OUTCOME` is `thread-kill`): two clients that each reach their own
+device and not the other's, a device that holds the bus, and a service that dies and is started again.
 
 ## The client side is the CLASS, not a wrapper (`<kickos/driver/spi.h>`)
 

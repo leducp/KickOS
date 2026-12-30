@@ -95,6 +95,8 @@ class GrantEntry:
         self.window = None
         self.base = 0
         self.size = 0
+        # The I2C addresses of a served bus, which `base` and `size` then give.
+        self.addresses = []
         self.line_index = None
         self.line = None
         # The badge of an endpoint use or a hold use, or, plus one, the bit a watcher's signal or a line its
@@ -305,7 +307,8 @@ def build(admitted):
             elif field == "serves":
                 made = grant("endpoint_serve", task.serves[0], task.serves[0])
                 made.target = task.index
-                if task.serves_bus:
+                made.addresses = task.addresses
+                if task.serves_hold:
                     made = grant("hold_serve", task.serves[0], task.serves[0])
                     made.target = task.index
             elif field == "uses":
@@ -316,7 +319,7 @@ def build(admitted):
                         made = grant("endpoint_use", used, used)
                         made.target = served[used]
                         made.badge = task.use_badges.get(used, 0)
-                        if used in task.bus_uses:
+                        if used in task.hold_uses:
                             made = grant("hold_use", used, used)
                             made.target = served[used]
                             made.badge = task.use_badges[used]
@@ -543,6 +546,9 @@ def render(table, source, composition=None, output="table.c"):
             out.extend(["    // struct kos_table_args", "    struct", "    {", "        uintptr_t lens;",
                         "        uintptr_t at[%d];" % (len(task.argv) + 1),
                         "        char text[%d];" % argv_bytes(task.argv), "    } args_%d;" % n])
+    for n, grant in enumerate(table.grants):
+        if grant.addresses:
+            out.append("    uint16_t addresses_%d[%d];" % (n, len(grant.addresses)))
     out.append("};")
     out.append("")
     end = "sizeof(struct kos_table_header)"
@@ -626,8 +632,12 @@ def render(table, source, composition=None, output="table.c"):
             out.append("            .path = %d," % pool.offsets[grant.path])
             out.append("            .target = %s," % none_or(grant.target))
             out.append("            .window = %s," % none_or(grant.window))
-            out.append("            .base = 0x%Xu," % grant.base)
-            out.append("            .size = 0x%Xu," % grant.size)
+            if grant.addresses:
+                out.append("            .base = offsetof(struct kickos_table_image, addresses_%d)," % n)
+                out.append("            .size = %d," % len(grant.addresses))
+            else:
+                out.append("            .base = 0x%Xu," % grant.base)
+                out.append("            .size = 0x%Xu," % grant.size)
             out.append("            .line_index = %s," % none_or(grant.line_index))
             out.append("            .line = %s," % none_or(grant.line))
             out.append("            .badge = 0x%Xu," % grant.badge)
@@ -665,6 +675,9 @@ def render(table, source, composition=None, output="table.c"):
     for n, task in enumerate(table.tasks):
         if task.argv:
             out.extend(render_args(n, task.argv))
+    for n, grant in enumerate(table.grants):
+        if grant.addresses:
+            out.append("    .addresses_%d = { %s }," % (n, ", ".join("0x%X" % one for one in grant.addresses)))
     out.append("};")
     out.append("")
     out.append("struct kos_table_header const* const kickos_table = &kickos_table_image.header;")
@@ -1094,10 +1107,13 @@ def dump(table):
         for k, text in enumerate(task.argv):
             out.append("arg %d %d %s" % (n, k, text))
     for n, grant in enumerate(table.grants):
-        out.append("grant %d kind=%s flags=%s cap_slot=%s name=%s path=%s target=%s window=%s base=0x%X size=0x%X "
+        extent = "base=0x%X size=0x%X" % (grant.base, grant.size)
+        if grant.addresses:
+            extent = "addresses=%s" % ",".join("0x%X" % one for one in grant.addresses)
+        out.append("grant %d kind=%s flags=%s cap_slot=%s name=%s path=%s target=%s window=%s %s "
                    "line_index=%s line=%s badge=0x%X"
                    % (n, grant.kind, names_or_dash(grant.flags), none_text(grant.cap_slot, "cap0+%d"), grant.name,
-                      grant.path, none_text(grant.target), none_text(grant.window), grant.base, grant.size,
+                      grant.path, none_text(grant.target), none_text(grant.window), extent,
                       none_text(grant.line_index), none_text(grant.line), grant.badge))
     for n, task in enumerate(table.refs):
         out.append("ref %d task=%d" % (n, task))

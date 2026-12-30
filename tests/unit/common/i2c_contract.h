@@ -559,8 +559,7 @@ namespace kickos::test::i2c
         int64_t before = this->bench.now();
         EXPECT_EQ(this->bench.open(&this->bus), -KOS_EBUSY);
         EXPECT_EQ(this->wire().pulses, 9u);
-        EXPECT_EQ(this->bus.regs, 0u) << "a failed open leaves a closed handle";
-        EXPECT_EQ(this->bus.ep, KOS_CAP_NONE);
+        EXPECT_EQ(this->bus.calls, nullptr) << "a failed open leaves a closed handle";
         EXPECT_LE(this->bench.now() - before, this->bench.open_wait_ns() + SAMPLE_NS);
 
         this->bench.power_on();
@@ -689,7 +688,7 @@ namespace kickos::test::i2c
             EXPECT_EQ(d.hz, static_cast<uint32_t>(rate));
         }
         cfg.hz = 100000u;
-        cfg.slot = KOS_BUS_DEV_MAX;
+        cfg.rsv = 1u;
         EXPECT_EQ(kos_i2c_device_open(&d, &this->bus, &cfg), -KOS_EINVAL);
         EXPECT_EQ(d.bus, nullptr) << "the handle is all zero on a failure";
         EXPECT_EQ(this->bench.accesses(), accesses);

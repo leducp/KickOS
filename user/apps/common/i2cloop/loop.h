@@ -12,6 +12,7 @@ namespace loop
 {
     constexpr uint16_t ADDRESS = 0x42u;
     constexpr uint16_t NOBODY = 0x43u;
+    constexpr uint16_t UNNAMED = 0x44u;
 
     // Past twice the controllers' FIFOs of 64 bytes.
     constexpr uint32_t LONGEST = 150u;

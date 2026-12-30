@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Philippe Leduc
 
 # The stock services a composition names as a program, each an executable of its own.
-foreach(_class uart spi)
+foreach(_class uart spi i2c)
   kickos_class_backend(${_class} _backend)
   if(_backend)
     add_subdirectory(${_class})

@@ -131,6 +131,12 @@ namespace seam
         return kos_grant_hold(path);
     }
 
+    uint16_t const* grant_addresses(kos_self_t const* self, char const* path, uint32_t* count)
+    {
+        run_as(self);
+        return kos_grant_addresses(path, count);
+    }
+
     uint16_t held_line(kos_self_t const* self, char const* device)
     {
         run_as(self);

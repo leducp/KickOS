@@ -39,7 +39,7 @@ YAML_KINDS = {
     "tag:yaml.org,2002:bool": "a boolean", "tag:yaml.org,2002:timestamp": "a date",
 }
 SURROGATE = re.compile("[\ud800-\udfff]")
-USE_FIELDS = ("path", "chip_selects", "rights")
+USE_FIELDS = ("path", "chip_selects", "addresses", "rights")
 # The chip select of a device nothing selects.
 NO_SELECT = "none"
 SHARED_FIELDS = ("name", "size", "cache", "partition")
@@ -106,14 +106,18 @@ class Task:
         self.uses = []
         # Each used path whose use names chip selects, mapped to (their names, their node).
         self.use_selects = {}
+        # Each used path whose use names I2C addresses, mapped to (those, their node).
+        self.use_addresses = {}
         # Each used path whose use names rights, mapped to them as (right, its node).
         self.use_rights = {}
-        # Each used path's badge, once a manifest names the bits, and the paths a bus serves, each of
-        # which has a second endpoint for a client's transaction.
+        # Each used path's badge, once a manifest names the bits, and the used paths that have a second
+        # endpoint for a client's transaction.
         self.use_badges = {}
-        self.bus_uses = []
-        # Whether what it serves is a bus: a use of it names chip selects.
-        self.serves_bus = False
+        self.hold_uses = []
+        # Whether what it serves has that endpoint: a use of it names chip selects.
+        self.serves_hold = False
+        # The different I2C addresses the uses of what it serves name, each at its bit of a client's badge.
+        self.addresses = []
         self.watches = []
         # Each watched name or path to the Task its bit reports, and each path of a device it drives
         # itself to its own lines of that device, which raise the bit too.
@@ -881,11 +885,13 @@ def read_args(f, node, what):
 
 
 def check_use(f, node, task, what):
-    """One item of `uses`: a path, or `{ path, chip_selects, rights }` naming the chip selects of a bus it
-    reaches or the rights it holds over the service, or neither."""
+    """One item of `uses`: a path, or `{ path, chip_selects, addresses, rights }` naming the chip selects or the
+    I2C addresses of a bus it reaches, the rights it holds over the service, or none of them."""
     path_node = node
     selects = None
     selects_node = None
+    addresses = None
+    addresses_node = None
     rights = None
     rights_node = None
     if isinstance(node, MappingNode):
@@ -896,13 +902,16 @@ def check_use(f, node, task, what):
         if "chip_selects" in use:
             selects_node = use["chip_selects"]
             selects = read_selects(f, selects_node, "%s chip selects" % what)
+        if "addresses" in use:
+            addresses_node = use["addresses"]
+            addresses = read_addresses(f, addresses_node, "%s addresses" % what)
         if "rights" in use:
             rights_node = use["rights"]
             rights = read_rights(f, rights_node, "%s rights" % what)
     path = endpoint_path(f, path_node, "%s used endpoint" % what)
     if path is None:
         return
-    for named, kind in ((selects_node, "chip selects"), (rights_node, "rights")):
+    for named, kind in ((selects_node, "chip selects"), (addresses_node, "addresses"), (rights_node, "rights")):
         if named is not None and amp_port(path) is not None:
             f.refuse(named, "form.inapplicable",
                      "%s names %s of crossing `%s`, whose server runs on another node and is handed no "
@@ -910,6 +919,8 @@ def check_use(f, node, task, what):
     if amp_port(path) is None:
         if selects_node is not None:
             task.use_selects[path] = (selects or [], selects_node)
+        if addresses_node is not None:
+            task.use_addresses[path] = (addresses, addresses_node)
         if rights_node is not None:
             task.use_rights[path] = rights
     task.uses.append((path, path_node))
@@ -956,6 +967,33 @@ def read_selects(f, node, what):
             seen[name] = line_of(item)
             selects.append(name)
     return selects
+
+
+# The I2C class takes no general call, and no address past 10 bits.
+ADDRESS_MAX = 0x3FF
+
+
+def read_addresses(f, node, what):
+    """The numbers an `addresses` list has: up to 0x7F a 7-bit address, and past it a 10-bit one."""
+    addresses = []
+    items = f.sequence(node, what)
+    if items is not None and not items:
+        f.refuse(node, "form.range", "%s name none, so the use reaches no device" % what)
+    seen = {}
+    for item in items or ():
+        address = f.integer(item, "one of %s" % what, 32)
+        if address is None:
+            continue
+        if address == 0 or address > ADDRESS_MAX:
+            f.refuse(item, "form.range", "%s name 0x%X, and a device's is 0x1 to 0x7F, or to 0x%X with 10 bits"
+                     % (what, address, ADDRESS_MAX))
+        elif address in seen:
+            f.refuse(item, "form.duplicate-entry",
+                     "%s list 0x%X twice, first on line %d" % (what, address, seen[address]))
+        else:
+            seen[address] = line_of(item)
+            addresses.append(address)
+    return addresses
 
 
 def bus_rows(server, board):
@@ -1034,20 +1072,88 @@ def select_mask(f, task, path, server, manifest, board):
     return mask
 
 
-def check_uses(f, tasks, served, manifest, chip, board):
-    """A served path is a bus where a use of it names chip selects: each of its uses then names some,
-    that the board wires to it, and its server holds their ports. A use's badge is its chip selects, its number
-    among the uses of that bus and the rights it names, whatever its server checks."""
-    # The first use of each bus.
+# The programs KickOS ships, a folder each under system/service.
+SHIPPED_PROGRAMS = ("amprelay", "i2c", "spi", "uart", "usbcon")
+# What the badge of an I2C client may hold: the service checks no other right.
+I2C_RIGHTS = ("read", "write")
+
+
+def serves_i2c(server):
+    """Whether `server` serves an I2C bus, or None for a program KickOS does not ship: it serves what it likes, its own
+    protocol over an I2C device included, and only the uses of its path tell."""
+    if server.program not in SHIPPED_PROGRAMS:
+        return None
+    return server.program == "i2c"
+
+
+def check_i2c_rights(f, task, path, node):
+    """The rights of a use of the `i2c` program's bus are the ones it checks, and at least one: with none it refuses every
+    transfer."""
+    if path not in task.use_rights:
+        f.refuse(node, "form.missing", "%s uses `%s`, an I2C bus, and names no `rights`: %s"
+                 % (task.label(), path, ", ".join("`%s`" % right for right in I2C_RIGHTS)))
+    for right, right_node in task.use_rights.get(path, ()):
+        if right not in I2C_RIGHTS:
+            f.refuse(right_node, "form.inapplicable", "%s names right `%s` of `%s`, an I2C bus, whose rights are %s"
+                     % (task.label(), right, path, ", ".join("`%s`" % known for known in I2C_RIGHTS)))
+
+
+def address_mask(f, task, path, server, manifest):
+    """The badge bits of the I2C addresses `task` names on the bus `server` serves: bit d for the d-th different
+    one the uses of that bus name."""
+    addresses, node = task.use_addresses[path]
+    mask = 0
+    for address in addresses:
+        if address not in server.addresses:
+            if len(server.addresses) == manifest.select_bits:
+                f.refuse(node, "form.range", "%s names address 0x%X of `%s`, whose uses name %d others already, and a "
+                         "client's badge has %d" % (task.label(), address, path, manifest.select_bits,
+                                                    manifest.select_bits))
+                return mask
+            server.addresses.append(address)
+        mask = mask | 1 << server.addresses.index(address)
+    return mask
+
+
+def find_buses(f, tasks, served):
+    """Each served path that is a bus, as (the field its uses name what they reach in, what makes it one). Its server
+    tells where it can (serves_i2c), and its uses otherwise."""
     buses = {}
+    for path, server in served.items():
+        if serves_i2c(server):
+            buses[path] = ("addresses", "%s runs the program `i2c`, which serves an I2C bus" % server.label())
     for task in tasks:
-        for path in task.use_selects:
-            server = served.get(path)
-            if server is not None:
-                server.serves_bus = True
-                buses.setdefault(path, task)
+        for path, (names, node) in task.use_selects.items():
+            if path not in served:
+                continue
+            field, why = buses.setdefault(path, ("chip_selects", "%s names chip selects of it" % task.label()))
+            if field == "chip_selects":
+                served[path].serves_hold = True
+            else:
+                f.refuse(node, "form.inapplicable", "%s names chip selects of `%s`, and %s: a bus has chip selects or "
+                         "addresses" % (task.label(), path, why))
+    for task in tasks:
+        for path, (addresses, node) in task.use_addresses.items():
+            if path not in served:
+                continue
+            if serves_i2c(served[path]) is False:
+                f.refuse(node, "form.inapplicable", "%s names addresses of `%s`, and %s runs the program `%s`, which "
+                         "serves no I2C bus" % (task.label(), path, served[path].label(), served[path].program))
+                continue
+            field, why = buses.setdefault(path, ("addresses", "%s names addresses of it" % task.label()))
+            if field != "addresses":
+                f.refuse(node, "form.inapplicable", "%s names addresses of `%s`, and %s: a bus has chip selects or "
+                         "addresses" % (task.label(), path, why))
+    return buses
+
+
+def check_uses(f, tasks, served, manifest, chip, board):
+    """Each use of a bus (find_buses) names chip selects or I2C addresses of it, as the bus has. Chip selects are ones
+    the board wires to it, and its server holds their ports. A use's badge is its chip selects or addresses, its
+    number among the uses of that bus and the rights it names."""
+    buses = find_buses(f, tasks, served)
     for server in tasks:
-        if server.serves_bus:
+        if server.serves_hold:
             check_served_bus(f, server, board)
             check_chip_select_ports(f, server, chip, board)
     clients = {}
@@ -1064,20 +1170,28 @@ def check_uses(f, tasks, served, manifest, chip, board):
                     f.refuse(right_node, "name.right-unknown",
                              "%s names right `%s` of `%s`; the rights are %s (<kickos/sys/rights.h>)"
                              % (task.label(), right, path, ", ".join("`%s`" % known for known in manifest.rights)))
-            named = task.use_selects.get(path)
-            if path in buses and named is None:
-                f.refuse(node, "form.missing",
-                         "%s uses `%s`, a bus, %s naming chip selects of it, so the use names those it reaches, "
-                         "`{ path: %s, chip_selects: [...] }`" % (task.label(), path, buses[path].label(), path))
-            elif path in buses:
+            field, why = buses.get(path, (None, None))
+            named = {"chip_selects": task.use_selects, "addresses": task.use_addresses}.get(field, {})
+            if field is not None and path not in named:
+                # A use that names the other kind is refused already.
+                if path not in task.use_addresses and path not in task.use_selects:
+                    f.refuse(node, "form.missing",
+                             "%s uses `%s`, a bus: %s. So the use names the %s it reaches, `{ path: %s, %s: [...] }`"
+                             % (task.label(), path, why, field.replace("_", " "), path, field))
+            elif field is not None:
                 clients[path] = clients.get(path, 0) + 1
                 if clients[path] >= 1 << manifest.client_bits:
                     f.refuse(node, "form.range",
                              "%s is client %d of `%s`, and a badge numbers %d" % (task.label(), clients[path], path,
                                                                                 (1 << manifest.client_bits) - 1))
-                badge = (badge | clients[path] << manifest.select_bits
-                         | select_mask(f, task, path, server, manifest, board))
-                task.bus_uses.append(path)
+                badge = badge | clients[path] << manifest.select_bits
+                if field == "addresses":
+                    if serves_i2c(server):
+                        check_i2c_rights(f, task, path, node)
+                    badge = badge | address_mask(f, task, path, server, manifest)
+                else:
+                    badge = badge | select_mask(f, task, path, server, manifest, board)
+                    task.hold_uses.append(path)
             task.use_badges[path] = badge
 
 

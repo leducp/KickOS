@@ -11,6 +11,6 @@
    sched   tickless
 
 
-[i2cscan] /dev/i2c0 with 4 lines: open rc 0
+[i2cscan] /dev/i2c0: open rc 0
 [i2cscan] 0 devices
 [i2cscan] PASS

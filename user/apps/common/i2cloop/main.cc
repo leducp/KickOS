@@ -2,11 +2,15 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Talks through the I2C class to a device on a second controller of the chip (target.cc), over two
-// jumper wires, and asks the device what it saw. Each rate has its own verdict. The errors run at
+// jumper wires, and asks the device what it saw. I2CLOOP_LOCAL 1 drives the bus itself, and 0 has the
+// `i2c` program do it. Each rate has its own verdict. The errors run at
 // 100 kHz, ahead of 400 kHz, which the pads' weak pull-ups may not carry.
 
 #include "loop.h"
 
+#if I2CLOOP_LOCAL
+#include <kickos/apps/i2c_own_bus.h>
+#endif
 #include <kickos/driver/i2c.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -18,14 +22,12 @@
 
 namespace
 {
-    constexpr char BUS[] = "/dev/i2c0";
     constexpr int64_t TRANSFER_MS = 100;
     constexpr int64_t SHORT_MS = 5;
     constexpr int64_t ANSWER_MS = 1000;
     constexpr uint32_t SHORT = 8u;
 
     struct kos_i2c_bus g_bus;
-    struct kos_i2c_bus_config g_lines;
     kos_cap_t g_target = KOS_CAP_NONE;
     int g_steps = 0;
     int g_errors = 0;
@@ -47,6 +49,15 @@ namespace
     void check_that(char const* what, bool holds)
     {
         check(what, static_cast<int>(holds), 1);
+    }
+
+    void open_bus()
+    {
+#if I2CLOOP_LOCAL
+        check("the bus opens", kickos::apps::i2c_own_bus(&g_bus, "/dev/i2c0"), 0);
+#else
+        check("the bus connects", kos_i2c_bus_connect(&g_bus, "/svc/i2c"), 0);
+#endif
     }
 
     // `count` bytes no two of which are alike in a row, from `seed` on.
@@ -203,6 +214,18 @@ namespace
         return kos_after(kos_monotonic_now(), kos_ms(TRANSFER_MS));
     }
 
+#if not I2CLOOP_LOCAL
+    // A device the composition names to nobody, and so out of reach through the service.
+    void refused(uint32_t hz)
+    {
+        struct kos_i2c_device_config cfg = {};
+        cfg.addr = loop::UNNAMED;
+        cfg.hz = hz;
+        struct kos_i2c_device d;
+        check("an address no use names", kos_i2c_device_open(&d, &g_bus, &cfg), -KOS_EACCES);
+    }
+#endif
+
     int errors(uint32_t hz)
     {
         int const before = g_errors;
@@ -212,6 +235,9 @@ namespace
         {
             return g_errors - before;
         }
+#if not I2CLOOP_LOCAL
+        refused(hz);
+#endif
         uint8_t buf[4] = {0x01u, 0x02u, 0x03u, 0x04u};
         (void)ask(loop::ARM, nullptr, 0u);
         check("a probe finds the target", kos_i2c_probe(&here, soon()), 1);
@@ -244,7 +270,7 @@ namespace
         free_again(&here);
 
         check("the bus closes", kos_i2c_bus_close(&g_bus), 0);
-        check("and opens again", kos_i2c_bus_open(&g_bus, BUS, &g_lines), 0);
+        open_bus();
         if (open_device(&here, loop::ADDRESS, hz))
         {
             free_again(&here);
@@ -261,35 +287,13 @@ namespace
         }
         printf("[i2cloop] %s: %d steps failed\n", what, failed);
     }
-
-    int bring_up()
-    {
-        g_target = kos_grant_endpoint("/svc/target");
-        kos_line_t const line = kos_grant_irq("irq");
-        for (kos_cap_t& cap : g_lines.irq)
-        {
-            cap = KOS_CAP_NONE;
-        }
-        g_lines.irq[0] = line.cap;
-        g_lines.notify_bit = 0u;
-        int rc = kos_notify_create(&g_lines.notify);
-        if (rc == 0)
-        {
-            rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line.cap, g_lines.notify, nullptr);
-        }
-        if (rc != 0)
-        {
-            return rc;
-        }
-        return ask(loop::ARM, nullptr, 0u).rc;
-    }
 }
 
 int main(int, char**)
 {
-    check("the target is on the bus", bring_up(), 0);
-    int32_t const opened = kos_i2c_bus_open(&g_bus, BUS, &g_lines);
-    check("the bus opens", opened, 0);
+    g_target = kos_grant_endpoint("/svc/target");
+    check("the target is on the bus", ask(loop::ARM, nullptr, 0u).rc, 0);
+    open_bus();
     if (g_errors != 0)
     {
         printf("[i2cloop] FAIL\n");

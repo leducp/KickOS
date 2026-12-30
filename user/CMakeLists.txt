@@ -6,6 +6,7 @@
 set(KICKOS_USER_SOURCES src/syscall_stubs.cc src/task_create.cc src/mutex.cc src/mutex_take.cc src/sem.cc
                         src/cond.cc src/print.cc src/init_args.cc src/root_entry.cc src/image_start.cc src/console_ring.cc
                         src/uart_calls.cc src/uart_connect.cc src/spi_calls.cc src/spi_connect.cc
+                        src/i2c_calls.cc src/i2c_connect.cc
                         src/grant_lookup.cc src/init_status.cc src/task_enter.cc
                         src/program_entry.cc
                         src/console_flush.cc)

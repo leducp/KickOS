@@ -215,15 +215,22 @@ tests/integration/check_rxirq.sh|rxirq.capture||quiet|swap|0x1, high rc -110|0x1
 tests/integration/check_rxirq.sh|rxirq.capture||pass|order|[rxirq] cycle 5:|[rxirq] PASS
 tests/integration/check_rxirq.sh|rxirq.capture||pass|drop|[rxirq] PASS|
 tests/integration/check_rxirq.sh|rxirq.capture||error|after|[rxirq] cycle 5:|[rxirq] FAIL
-tests/integration/check_i2cloop.sh|i2cloop.capture||open|drop|the bus opens|
-tests/integration/check_i2cloop.sh|i2cloop.capture||standard|swap|100 kHz: every step passed|100 kHz: 3 steps failed
-tests/integration/check_i2cloop.sh|i2cloop.capture||errors|swap|the errors: every step passed|the errors: 1 steps failed
-tests/integration/check_i2cloop.sh|i2cloop.capture||fast|swap|400 kHz: every step passed|400 kHz: 13 steps failed
-tests/integration/check_i2cloop.sh|i2cloop.capture||step|drop|a write past the FIFO|
-tests/integration/check_i2cloop.sh|i2cloop.capture||step|last-drop|a write then a read|
-tests/integration/check_i2cloop.sh|i2cloop.capture||error|after|400 kHz: every step passed|[i2cloop] ERROR: 72 the bus closes: got -1, want 0
-tests/integration/check_i2cloop.sh|i2cloop.capture||verdict|drop|[i2cloop] PASS|
-tests/integration/check_i2cloop.sh|i2cloop.capture||fault|after|[i2cloop] PASS|=== THREAD FAULT === thread 'target' killed, system continues
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||open|swap|the bus connects|the bus opens
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||open|drop|[i2cloop] 2 the bus connects|
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||open|last-drop|the bus connects|
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||unnamed|drop|an address no use names|
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||standard|swap|100 kHz: every step passed|100 kHz: 3 steps failed
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||errors|swap|the errors: every step passed|the errors: 1 steps failed
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||fast|swap|400 kHz: every step passed|400 kHz: 13 steps failed
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||step|drop|a write past the FIFO|
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||step|last-drop|a write then a read|
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||error|after|400 kHz: every step passed|[i2cloop] ERROR: 72 the bus closes: got -1, want 0
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||verdict|drop|[i2cloop] PASS|
+tests/integration/check_i2cloop.sh;service|i2cloop.capture||fault|after|[i2cloop] PASS|=== THREAD FAULT === thread 'target' killed, system continues
+tests/integration/check_i2cloop.sh;own|i2cloop_own.capture||open|swap|the bus opens|the bus connects
+tests/integration/check_i2cloop.sh;own|i2cloop_own.capture||open|drop|[i2cloop] 2 the bus opens|
+tests/integration/check_i2cloop.sh;own|i2cloop_own.capture||open|last-drop|the bus opens|
+tests/integration/check_i2cloop.sh;own|i2cloop_own.capture||verdict|drop|[i2cloop] PASS|
 tests/integration/check_ssiloop.sh|ssiloop.capture||open|swap|PASS the bus opens|FAIL the bus opens
 tests/integration/check_ssiloop.sh|ssiloop.capture||receives|drop|without the loop|
 tests/integration/check_ssiloop.sh|ssiloop.capture||modes|swap|PASS mode 2 echoes|FAIL mode 2 echoes
@@ -236,7 +243,6 @@ tests/integration/check_ssiloop.sh|ssiloop.capture||error|swap|PASS a frame of 3
 tests/integration/check_ssiloop.sh|ssiloop.capture||verdict|drop|[ssiloop] PASS (|
 tests/integration/check_ssiloop.sh|ssiloop.capture||fault|after|PASS the bus opens|=== THREAD FAULT === thread 'main' killed, system continues
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|open rc 0|open rc -11
-tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|with 4 lines|with 0 lines
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||error|after|open rc 0|[i2cscan] ERROR: 0x50 rc -11
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||format|after|open rc 0|[i2cscan] 0x%02x present
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||count|drop|0 devices|
@@ -699,6 +705,10 @@ tests/integration/check_app_arms.sh;duoeth;28|duoeth.capture||error|swap|ok - th
 tests/integration/check_app_arms.sh;duoeth;28|duoeth.capture||arms|drop|[duoeth] ok - the PHY loops too|
 tests/integration/check_app_arms.sh;duoeth;28|duoeth.capture||verdict|swap|PASS (28 arms)|PASS (27 arms)
 tests/integration/check_app_arms.sh;duoeth;28|duoeth.capture||verdict|drop|[duoeth] PASS|
+tests/integration/check_app_arms.sh;i2cshare;25|i2cshare.capture||error|swap|ok - peer's does not|ERROR: peer's does not
+tests/integration/check_app_arms.sh;i2cshare;25|i2cshare.capture||arms|drop|[i2cshare] ok - counted whole|
+tests/integration/check_app_arms.sh;i2cshare;25|i2cshare.capture||verdict|swap|PASS (25 arms)|PASS (24 arms)
+tests/integration/check_app_arms.sh;i2cshare;25|i2cshare.capture||verdict|drop|[i2cshare] PASS|
 tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||error|swap|ok - each restart finds the controller still sending|ERROR: each restart finds the controller still sending
 tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||arms|drop|[duoethrestart] ok - each restart finds the controller still sending|
 tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||verdict|swap|PASS (5 arms)|PASS (4 arms)

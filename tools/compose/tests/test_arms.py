@@ -1045,6 +1045,12 @@ XMC_CONSOLE = ("    devices: [/raw/usic0/ch0]\n    watches: [/dev/uart0]\n    li
                "    serves: /svc/console\n    stack: 4096\n    priority: 12\n    ceiling: 12\n")
 # Each USIC0 task's `accepts: [coarse_gate]`, dropped.
 XMC_CONSOLE_ACCEPTS = (XMC_CONSOLE + "    accepts: [coarse_gate]\n", XMC_CONSOLE)
+# Two I2C buses, the sensor's with two clients and the app's with one.
+XMC_TWO_I2C = [("    uses: [/svc/sensor]\n", "    serves: /svc/second\n"
+                "    uses: [{ path: /svc/sensor, addresses: [0x68, 0x268], rights: [read] }]\n"),
+               ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n"
+                "    uses: [{ path: /svc/second, addresses: [0x2A, 0x68], rights: [write] },\n"
+                "           { path: /svc/sensor, addresses: [0x1E, 0x68], rights: [read, write] }]\n")]
 XMC_SPI_ACCEPTS = ("    restart: { max: 3 }\n    accepts: [coarse_gate]\n", "    restart: { max: 3 }\n")
 
 
@@ -1294,6 +1300,31 @@ ADMISSION_ARMS = [
     ("form.unknown-field", "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [selo0], slots: [0], rights")], [], False),
     (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, chip_selects: [none] }]\n")], [], False),
+    # An I2C bus is a path whose uses name addresses, and each of them does.
+    (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x01, 0x7F, 0x80, 1023], rights: [read] }]\n")], [], False),
+    ("form.range", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x00], rights: [read] }]\n")], [], False),
+    ("form.range", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x400], rights: [read] }]\n")], [], False),
+    ("form.range", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [], rights: [read] }]\n")], [], False),
+    ("form.type", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [gyro], rights: [read] }]\n")], [], False),
+    ("form.duplicate-entry", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x68, 104], rights: [read] }]\n")], [], False),
+    ("form.missing", "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x68], rights: [read] }]\n"),
+      ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n    uses: [{ path: /svc/sensor, rights: [read] }]\n")], [], False),
+    # A badge has one bit per different address of the bus: two tasks may name one.
+    (None, "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [%s], rights: [read] }]\n" % ", ".join(map(str, range(1, SELECT_BITS + 1)))),
+      ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n    uses: [{ path: /svc/sensor, addresses: [%d], rights: [read] }]\n" % SELECT_BITS)], [], False),
+    ("form.range", "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [%s], rights: [read] }]\n" % ", ".join(map(str, range(1, SELECT_BITS + 1)))),
+      ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n    uses: [{ path: /svc/sensor, addresses: [%d], rights: [read] }]\n" % (SELECT_BITS + 1))], [], False),
+    # A bus has chip selects or addresses, in one use as in two.
+    ("form.inapplicable", "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, chip_selects: [none], addresses: [0x68], rights: [read] }]\n")], [], False),
+    ("form.inapplicable", "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x68], rights: [read] }]\n"),
+      ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n    uses: [{ path: /svc/sensor, chip_selects: [none] }]\n")], [], False),
+    (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, addresses: [0x68] }]\n")], [], False),
     # A crossing hands its server no badge, so a right of one is refused whether or not it exists.
     (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, rights: [write] }]\n")], [], False),
@@ -2367,6 +2398,22 @@ def three_nodes(written, manifest_path):
 
 I2C_ROW = "    device: /raw/dspi0\n    pins: { scl: PTD1, sda: PTD2 }\n"
 
+
+def on_i2c(use, rules, names=None, devices="[/raw/dspi0]", program="bus_main"):
+    """`program` serving /svc/bus over `devices` of a K64F whose `/raw/dspi0` is its /dev/i2c0, and whose other board
+    device a task may hold is the GPIO port /raw/gpio/1. `rules` are those the use `use` is refused under."""
+    edits = [("    program: spi_main\n", "    program: %s\n    serves: /svc/bus\n" % program),
+             ("    devices: [/raw/dspi0]\n", "    devices: %s\n" % devices),
+             ("    devices: [/raw/gpio/1] # leds\n", "    devices: [/raw/gpio/3] # leds\n    uses: [%s]\n" % use)]
+    platform_edits = (("mk64f/chip.yaml", K64F_I2C),
+                      ("mk64f/frdmk64f.yaml", [("  /dev/spi0:\n" + K64F_SPI_ROW, "  /dev/i2c0:\n" + I2C_ROW)]))
+    return composed("frdmk64f.yaml", K64F_SYSTEM, edits, [("    uses: ", rule) for rule in rules],
+                    platform_edits=platform_edits, names=names, manifest=K64F_MANIFEST)
+
+
+I2C_USE = "{ path: /svc/bus, addresses: [0x68], rights: [read, write] }"
+CHIP_SELECT_USE = "{ path: /svc/bus, chip_selects: [none], rights: [transfer] }"
+
 SCENARIOS = [
     (None, board_device(I2C_ROW, [])),
     (None, board_device(K64F_SPI_ROW, [], name="/dev/spi0")),
@@ -2730,6 +2777,24 @@ SCENARIOS = [
     ("driver.chip-select", on_selects("[/raw/dspi0, /raw/gpio/2]", ["driver.chip-select"],
                                       "board device `/dev/spi0`, whose chip select `PTD0` is on `/raw/gpio/3`",
                                       K64F_SELECTS)),
+    # The i2c program serves an I2C bus, and another program KickOS ships none.
+    (None, on_i2c(I2C_USE, [], program="i2c")),
+    ("form.missing", on_i2c("{ path: /svc/bus, rights: [read] }", ["form.missing"], "runs the program `i2c`",
+                            program="i2c")),
+    ("form.inapplicable", on_i2c(CHIP_SELECT_USE, ["form.inapplicable"], "runs the program `i2c`", program="i2c")),
+    ("form.inapplicable", on_i2c(I2C_USE, ["form.inapplicable"], "runs the program `spi`", program="spi")),
+    # A program of the project's own serves what it likes over an I2C device: the bus, or a protocol of its own.
+    (None, on_i2c(I2C_USE, [])),
+    (None, on_i2c("/svc/bus", [])),
+    (None, on_i2c("{ path: /svc/bus, addresses: [0x68] }", [])),
+    (None, on_i2c(I2C_USE, [], devices="[/raw/gpio/1]")),
+    # The i2c program checks `read` and `write` alone, and a client with neither reaches nothing.
+    ("form.missing", on_i2c("{ path: /svc/bus, addresses: [0x68] }", ["form.missing"], "names no `rights`",
+                            program="i2c")),
+    ("form.range", on_i2c("{ path: /svc/bus, addresses: [0x68], rights: [] }", ["form.range"], "names no right",
+                          program="i2c")),
+    ("form.inapplicable", on_i2c("{ path: /svc/bus, addresses: [0x68], rights: [read, config] }", ["form.inapplicable"],
+                                 "names right `config`", program="i2c")),
     # A task that drives the bus for itself serves none.
     (None, on_k64f([], [], manifest=K64F_MANIFEST)),
     (None, on_k64f([K64F_SHARED], [], manifest=K64F_MANIFEST)),

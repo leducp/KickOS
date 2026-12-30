@@ -26,8 +26,8 @@ and, for hardware facts, the TRM section.)
   address, `KOS_SYS_CALL`/`KOS_SYS_REPLY_RECV`, `kos_recv_info`, the priority-donation funnel, the death matrix, and the documented
   limits.
 - **`bus-service.md`** -- the SPI/I2C bus-service wire ABI over call/reply: `kos_bus_req`/`seg`/
-  `rsp`/`cfg`, the inline budget, the segment model, chip-select policy, and the neutral client
-  wrapper.
+  `rsp`/`cfg`, the inline budget, the segment model, the chip selects and the addresses a client may name, and the `spi` and `i2c`
+  programs.
 - **`dma.md`** -- the memory a device reads and writes by itself: what the composition states, what
   `kos_dma_get` gives, where it comes from on each kind of board, and the limits.
 - **`ethernet.md`** -- the Ethernet class: raw frames copied or lent, how a wait misses none, the link, interrupt

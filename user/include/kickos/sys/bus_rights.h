@@ -15,23 +15,16 @@
 namespace kickos::bus
 {
 
-// Every SPI op needs `transfer`. An I2C CONFIG needs `config`, an I2C transfer `write` for any segment that
-// writes and `read` for any that reads. An unknown op or protocol needs none, and is refused as unknown.
+// Every SPI op needs `transfer`. An I2C transfer needs `write` for any segment that writes and `read` for any
+// that reads, and an I2C CONFIG, which only asks for a rate, none. An unknown op or protocol needs none, and is
+// refused as unknown.
 inline uint32_t request_rights(struct kos_bus_req const& req, struct kos_bus_seg const* seg, unsigned nseg)
 {
     if (req.proto == KOS_BUS_SPI and req.op <= KOS_BUS_OP_END)
     {
         return KOS_RIGHT_TRANSFER;
     }
-    if (req.proto != KOS_BUS_I2C)
-    {
-        return KOS_RIGHT_NONE;
-    }
-    if (req.op == KOS_BUS_OP_CONFIG)
-    {
-        return KOS_RIGHT_CONFIG;
-    }
-    if (req.op != KOS_BUS_OP_XFER)
+    if (req.proto != KOS_BUS_I2C or req.op != KOS_BUS_OP_XFER)
     {
         return KOS_RIGHT_NONE;
     }

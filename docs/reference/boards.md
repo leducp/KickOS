@@ -341,8 +341,8 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   - The header is labelled by GP number, and the chip file names pads: `platform/cv1800b/milkv-duo.yaml` has the
     map. GP10, GP11 and GP22 are 1.8 V pads behind a level shifter, and GP26 and GP27 sit behind a divider by two.
   - `/dev/i2c0` is GP0 (SCL) and GP1 (SDA), pulled up by the pads alone, which is weak: the board's
-    maker asks for resistors to 3.3 V on an I2C bus. `i2cloop` runs it against the chip's I2C1 as a device, over two wires: GP0 to
-    GP9 and GP1 to GP8, no other pair.
+    maker asks for resistors to 3.3 V on an I2C bus. `i2cloop`, through the `i2c` program, and `i2cloop_own`
+    run it against the chip's I2C1 as a device, over two wires: GP0 to GP9 and GP1 to GP8, no other pair.
   - **0x56 and 0x57 are taken on I2C0**, by two devices inside the CV1800B: a scan of GP0 and GP1 finds them with nothing
     wired, and I2C1 does not. A part at either address needs another bus. `i2c0` is marked `bus_master`, since what 0x57
     reaches is not documented.

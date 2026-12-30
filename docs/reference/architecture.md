@@ -427,8 +427,8 @@ KickOS/
                                     #   seam)
     init/compose/                   # the composed init, which walks the composition's table and
                                     #   lowers root's priority (root keeps its full authority)
-    service/                        # stock programs: amprelay, uart (the UART driver), spi (the SPI
-                                    #   bus service), usbcon (the USB console)
+    service/                        # stock programs: amprelay, uart (the UART driver), spi and
+                                    #   i2c (the bus services), usbcon (the USB console)
     cxx/                            # verbose-terminate handler
     driver/<chip>/                  # per chip, its UART and SPI engines and its USB controller's; shared
                                     #   by several chips, the engines espuart/, ns16550/, pl011uart/ and
@@ -1464,8 +1464,8 @@ feeds the slave app.
   class/service driver layer plus the composed init, both **populated**.
   `system/driver/<chip>/` carries the UART, SPI and USB device engines of
   each chip, which the `uart`, `spi` and `usbcon` programs (`system/service/`) run (shared ones in
-  `system/driver/{espuart,ns16550,pl011uart,pl022spi,dw_ssi,dw_otg}/`), the engines of the I2C class (`rx72m/i2c`, and `cv1800b/i2c` over the
-  shared DW_apb_i2c engine in `system/driver/dw_i2c/`), and `system/init/compose/` carries the init, which
+  `system/driver/{espuart,ns16550,pl011uart,pl022spi,dw_ssi,dw_otg}/`), the engines of the I2C class, which the `i2c`
+  program runs (`rx72m/i2c`, and `cv1800b/i2c` over the shared DW_apb_i2c engine in `system/driver/dw_i2c/`), and `system/init/compose/` carries the init, which
   walks the composition table.
   `kickos_system` carries no archive, so it links separately (never in a RESCAN
   group) and is propagated to every app via `kickos_core`.

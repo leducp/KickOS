@@ -36,8 +36,6 @@ namespace
     constexpr char DEVICE[] = "/raw/riic1";
     constexpr uint32_t PLACE = 3u;
     constexpr uint32_t WINDOW_SIZE = 0x20u;
-    constexpr kos_cap_t LINE_CAP = 40;
-    constexpr kos_cap_t NOTE_CAP = 50;
     constexpr uint32_t NOTE_BIT = 3u;
     constexpr uint32_t SELECT_WORD = 0x30Fu;
     constexpr uint32_t SCL_PIN = 17u;
@@ -60,8 +58,6 @@ namespace
         uint32_t clock_hz = Model::PCLKB_HZ;
         int enable_rc = 0;
         int pinmux_rc = 0;
-        int bind_rc = 0;
-        int discard_rc = 0;
         int disable_rc = 0;
         // Timed waits kos_notify_wait still serves before it answers `wait_rc` to every one.
         uint32_t waits_left = i2c::NO_LIMIT;
@@ -69,16 +65,14 @@ namespace
         std::vector<Pinmux> pinmux;
         uint32_t enables = 0u;
         uint32_t disables = 0u;
-        uint32_t binds = 0u;
     };
 
     std::unique_ptr<Host> g_host;
 
     // A second channel, RIIC0 behind `/dev/i2c2`, held once a case makes it: its window in
-    // kickos::test::g_second, its lines, its notification bit and its pins.
+    // kickos::test::g_second, its notification bit and its pins.
     constexpr uint32_t SECOND_PLACE = 4u;
     constexpr uintptr_t SECOND_BASE = 0x00088300u;
-    constexpr kos_cap_t SECOND_LINE_CAP = 60;
     constexpr uint32_t SECOND_NOTE_BIT = 5u;
     constexpr uint32_t SECOND_SCL_PIN = 10u;
     constexpr uint32_t SECOND_SDA_PIN = 11u;
@@ -115,12 +109,7 @@ namespace
     struct kos_i2c_bus_config lines()
     {
         struct kos_i2c_bus_config cfg = {};
-        for (unsigned i = 0u; i < KOS_I2C_LINES_MAX; i++)
-        {
-            cfg.irq[i] = static_cast<kos_cap_t>(LINE_CAP + i);
-        }
-        cfg.notify = NOTE_CAP;
-        cfg.notify_bit = NOTE_BIT;
+        cfg.events = 1u << NOTE_BIT;
         return cfg;
     }
 
@@ -275,13 +264,6 @@ extern "C"
         return g_host->pinmux_rc;
     }
 
-    int kos_notify_bind(kos_cap_t cap)
-    {
-        EXPECT_EQ(cap, NOTE_CAP);
-        g_host->binds++;
-        return g_host->bind_rc;
-    }
-
     int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
     {
         if (g_second_host != nullptr and mask == 1u << SECOND_NOTE_BIT)
@@ -304,17 +286,6 @@ extern "C"
             }
         }
         return g_host->model.notify_wait(mask, until.ns);
-    }
-
-    int kos_irq_discard(kos_cap_t cap)
-    {
-        if (g_second_host != nullptr and cap >= SECOND_LINE_CAP)
-        {
-            g_second_host->model.discard(static_cast<unsigned>(cap - SECOND_LINE_CAP));
-            return 0;
-        }
-        g_host->model.discard(static_cast<unsigned>(cap - LINE_CAP));
-        return g_host->discard_rc;
     }
 
     int64_t kickos_monotonic_now(void)
@@ -342,14 +313,7 @@ TEST_F(Riic, open_routes_the_row_s_pins_once_the_channel_runs)
     EXPECT_FALSE(scl.in_reset or sda.in_reset);
     EXPECT_EQ(bus.regs, Model::BASE);
     EXPECT_EQ(bus.window, PLACE);
-    EXPECT_EQ(g_host->binds, 1u);
     EXPECT_EQ(model().interrupt_enables(), 0u);
-}
-
-TEST_F(Riic, open_drops_a_stale_edge_request_before_the_channel_starts)
-{
-    ASSERT_EQ(bench.open(&bus), 0);
-    EXPECT_EQ(model().discards, 2u) << "RXI and TXI, sec.43.16.2";
 }
 
 TEST_F(Riic, close_releases_the_pins_then_stops_the_channel_and_gates_the_block)
@@ -408,33 +372,17 @@ TEST_F(Riic, open_refuses_what_it_was_not_handed)
     EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/i2c1", &cfg), -KOS_ENOENT) << "a bus on a block that is no RIIC";
     g_held.granted = DEVICE;
 
-    for (unsigned missing = 0u; missing < engine::LINE_COUNT; missing++)
-    {
-        struct kos_i2c_bus_config short_cfg = lines();
-        short_cfg.irq[missing] = KOS_CAP_NONE;
-        EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &short_cfg), -KOS_EINVAL) << "line " << missing;
-    }
-    struct kos_i2c_bus_config unbound = lines();
-    unbound.notify = KOS_CAP_NONE;
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &unbound), -KOS_EINVAL);
-    struct kos_i2c_bus_config wide = lines();
-    wide.notify_bit = 32u;
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &wide), -KOS_EINVAL);
+    struct kos_i2c_bus_config const none = {};
+    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &none), -KOS_EINVAL) << "it waits on its lines";
     EXPECT_EQ(g_host->enables, 0u) << "nothing above reached the block";
 
     g_held.granted = nullptr;
     EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EACCES) << "the device's grant is not held";
-    EXPECT_EQ(g_host->binds, 0u);
 }
 
 TEST_F(Riic, an_open_the_kernel_refuses_answers_the_kernel_s_code_and_shuts_the_block)
 {
     struct kos_i2c_bus_config const cfg = lines();
-    g_host->bind_rc = -KOS_EBUSY;
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EINVAL) << "a notification this thread cannot bind";
-    EXPECT_EQ(g_host->enables, 0u);
-
-    bench.power_on();
     g_host->enable_rc = -KOS_EIO;
     EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EIO) << "a block still in module stop";
 
@@ -442,10 +390,6 @@ TEST_F(Riic, an_open_the_kernel_refuses_answers_the_kernel_s_code_and_shuts_the_
     g_host->pinmux_rc = -KOS_EBUSY;
     EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EBUSY) << "a pin the kernel holds";
     EXPECT_FALSE(model().channel_enabled());
-
-    bench.power_on();
-    g_host->discard_rc = -KOS_EBADF;
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EINVAL) << "a line that is none";
 
     bench.power_on();
     g_host->clock_hz = 0u;
@@ -475,11 +419,7 @@ TEST_F(Riic, two_buses_held_by_one_task_each_reach_only_their_own_registers)
     far.addr = 0x51u;
     second.wire.targets.push_back(far);
     struct kos_i2c_bus_config cfg = lines();
-    for (unsigned i = 0u; i < KOS_I2C_LINES_MAX; i++)
-    {
-        cfg.irq[i] = static_cast<kos_cap_t>(SECOND_LINE_CAP + i);
-    }
-    cfg.notify_bit = SECOND_NOTE_BIT;
+    cfg.events = 1u << SECOND_NOTE_BIT;
     struct kos_i2c_bus other = {};
     ASSERT_EQ(kos_i2c_bus_open(&other, "/dev/i2c2", &cfg), 0);
     EXPECT_EQ(bus.regs, Model::BASE) << "opening the second bus moved the first";
@@ -533,22 +473,22 @@ TEST_F(Riic, open_reaches_its_registers_where_the_window_record_says)
     EXPECT_FALSE(model().channel_enabled());
 }
 
-TEST_F(Riic, the_peripheral_calls_take_the_place_and_an_empty_one_is_ebadf)
+TEST_F(Riic, a_window_short_of_the_block_is_ebadf_with_no_register_reached)
 {
     struct kos_i2c_bus_config const cfg = lines();
-    bus.regs = 1u;
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, 6u, DEVICE, &cfg), -KOS_EBADF);
-    EXPECT_EQ(bus.regs, 0u);
     g_held.size = 0x13u;
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, PLACE, DEVICE, &cfg), -KOS_EBADF)
-        << "a window one register short of the block";
-    EXPECT_EQ(g_host->binds, 0u);
+    bus.regs = 1u;
+    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EBADF);
+    EXPECT_EQ(bus.regs, 0u);
     EXPECT_EQ(g_host->enables, 0u);
-    EXPECT_EQ(model().accesses, 0u) << "no register was reached";
+    EXPECT_EQ(model().accesses, 0u);
+}
 
-    g_held.size = WINDOW_SIZE;
+TEST_F(Riic, the_peripheral_calls_take_the_place_of_the_window)
+{
+    struct kos_i2c_bus_config const cfg = lines();
     g_held.place = 6u;
-    ASSERT_EQ(kos_i2c_bus_open_window(&bus, 6u, DEVICE, &cfg), 0);
+    ASSERT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), 0);
     EXPECT_EQ(bus.window, 6u);
     EXPECT_EQ(g_host->enables, 1u);
     add_device(0x50u);
@@ -557,36 +497,23 @@ TEST_F(Riic, the_peripheral_calls_take_the_place_and_an_empty_one_is_ebadf)
     EXPECT_EQ(g_host->disables, 1u);
 }
 
-TEST_F(Riic, the_name_and_the_window_reach_the_same_row)
+TEST_F(Riic, a_request_the_icu_holds_from_before_costs_no_byte)
 {
-    struct kos_i2c_bus_config const cfg = lines();
-    ASSERT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), 0);
-    void const* const by_name = bus.board;
-    ASSERT_NE(by_name, nullptr);
-    EXPECT_EQ(kos_i2c_bus_close(&bus), 0);
+    model().latch(0u);
+    model().latch(1u);
+    ASSERT_EQ(bench.open(&bus), 0);
+    add_device(0x50u);
+    ASSERT_GT(open_device(&device, 0x50u, 100000u), 0);
+    model().latch(0u);
+    model().latch(1u);
+    EXPECT_EQ(write(&device, 2u), 2);
 
-    bench.power_on();
-    ASSERT_EQ(kos_i2c_bus_open_window(&bus, PLACE, DEVICE, &cfg), 0);
-    EXPECT_EQ(bus.board, by_name);
-    EXPECT_EQ(bus.regs, Model::BASE);
-    ASSERT_EQ(g_host->pinmux.size(), 2u);
-    EXPECT_EQ(g_host->pinmux[0].pin, SCL_PIN);
-    EXPECT_EQ(g_host->pinmux[0].word, SELECT_WORD);
-}
-
-TEST_F(Riic, a_window_open_refuses_a_device_no_bus_is_wired_over)
-{
-    struct kos_i2c_bus_config const cfg = lines();
-    bus.regs = 1u;
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, PLACE, nullptr, &cfg), -KOS_EINVAL) << "a null device";
-    EXPECT_EQ(bus.regs, 0u);
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, PLACE, "/raw/riic9", &cfg), -KOS_ENOENT) << "no row over that device";
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, PLACE, "/raw/sci2", &cfg), -KOS_ENOENT) << "a block that is no RIIC";
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, PLACE, "/raw/riic2", &cfg), -KOS_ENOENT) << "a row of another class";
-    EXPECT_EQ(kos_i2c_bus_open_window(&bus, PLACE, DEVICE, nullptr), -KOS_EINVAL);
-    EXPECT_EQ(kos_i2c_bus_open_window(nullptr, PLACE, DEVICE, &cfg), -KOS_EINVAL);
-    EXPECT_EQ(g_host->binds, 0u);
-    EXPECT_EQ(g_host->enables, 0u);
+    ASSERT_EQ(kos_i2c_bus_close(&bus), 0);
+    model().latch(0u);
+    model().latch(1u);
+    ASSERT_EQ(bench.open(&bus), 0);
+    ASSERT_GT(open_device(&device, 0x50u, 100000u), 0);
+    EXPECT_EQ(write(&device, 2u), 2);
 }
 
 TEST_F(Riic, a_pin_routed_onto_a_held_sda_leaves_no_start_latched)

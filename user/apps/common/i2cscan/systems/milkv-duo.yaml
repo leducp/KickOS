@@ -14,4 +14,4 @@ tasks:
     ceiling: 10
     devices: [/raw/i2c0]
     accepts: [bus_master]
-    lines: { irq0: /raw/i2c0/irq }
+    watches: [/dev/i2c0]
