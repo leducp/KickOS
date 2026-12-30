@@ -155,6 +155,27 @@ if(KICKOS_ARCH STREQUAL "rv64imac" AND KICKOS_AMP_OWN_IMAGE)
   kickos_image_rule(rv64_node_map hello ${_hello_slice} ${KICKOS_AMP_IMAGE_SIZE} 000
                     ${_hello_window} ${KICKOS_AMP_SHARED_SIZE} 000)
 endif()
+# The CV1800B's do. Its two cores make no partition of any board yet, so its own startup.S is assembled
+# for one, with the window's type derived from its chip file as a board's is.
+if(KICKOS_CHIP STREQUAL "cv1800b" AND NOT KICKOS_AMP_NODE)
+  include(amp_share)
+  kickos_amp_window_type(_pair_uncached CORES 0 1 COHERENT "${KICKOS_CHIP_COHERENT_CORES}" FORCED OFF
+                         OWN_IMAGE 1 TRANSLATES "${KICKOS_HAVE_ASPACE}"
+                         MEMORY_TYPE "${KICKOS_CHIP_MEMORY_TYPE}" CHIP "${KICKOS_CHIP}"
+                         ORIGIN "tests/integration/amp_window/cv1800b_pair.S")
+  add_library(amp_window_cv1800b OBJECT "${PROJECT_SOURCE_DIR}/tests/integration/amp_window/cv1800b_pair.S")
+  target_include_directories(amp_window_cv1800b PRIVATE
+    $<TARGET_PROPERTY:kickos_chip_cv1800b,INCLUDE_DIRECTORIES>
+    "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b")
+  target_compile_definitions(amp_window_cv1800b PRIVATE
+    $<TARGET_PROPERTY:kickos_chip_cv1800b,COMPILE_DEFINITIONS> PAIR_WINDOW_UNCACHED=${_pair_uncached})
+  target_compile_options(amp_window_cv1800b PRIVATE $<TARGET_PROPERTY:kickos_chip_cv1800b,COMPILE_OPTIONS>)
+  # 600 is cacheable and bufferable, 200 bufferable alone (boot_layout.ld.h).
+  add_test(NAME image_rv64_node_map_cv1800b
+    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_image_rules.sh" rv64_node_map "${CMAKE_OBJDUMP}"
+            "$<TARGET_OBJECTS:amp_window_cv1800b>" 0x82000000 0x1E00000 600 0x83E00000 0x200000 200)
+  kickos_host_gate(image_rv64_node_map_cv1800b)
+endif()
 
 # The memory barriers no run can miss (tests/static/check_image_rules.sh, rule barrier), each where
 # the image carries the function that owes it: --gc-sections drops one nothing calls.

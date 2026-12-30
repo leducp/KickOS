@@ -589,38 +589,38 @@ jobs:
         run: |
           cmake --preset qemu-arm64-amp
           # Check the resolved AMP configuration before running its conditional tests.
-          . ./.github/scripts/amp-pin.sh build/qemu-arm64-amp 0 shared 4
+          . ./.github/scripts/amp-pin.sh build/qemu-arm64-amp 0 shared 4 cached
           cmake --build --preset qemu-arm64-amp
           tests/ci/ctest_named.sh 'image_barrier_hello|qemu_arm64_selftest|qemu_arm64_system_link_stack|'"$LINK_REFUSALS" \
             --preset qemu-arm64-amp -E "_gdb_(main|space)$" -LE tree
-      - name: armv8a (virt) AMP, node 0 of a two-image partition
+      - name: armv8a (virt) AMP, node 0 of a two-image partition over an uncached window
         run: |
           cmake --preset qemu-arm64-amp2-n0
-          . ./.github/scripts/amp-pin.sh build/qemu-arm64-amp2-n0 0 own 2
+          . ./.github/scripts/amp-pin.sh build/qemu-arm64-amp2-n0 0 own 2 uncached
           cmake --build --preset qemu-arm64-amp2-n0
           # These tests build the peer and merged partition, then run both kernels.
-          tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|^amp_peer_arms_n1$|^amp_stop_0$|^amp_stop_1$|amp_peer_arms_controls|image_barrier_hello|qemu_arm64_system_link_stack|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|^amp_peer_arms_n1$|^amp_stop_0$|^amp_stop_1$|amp_peer_arms_controls|image_barrier_hello|image_arm64_window_hello|qemu_arm64_system_link_stack|'"$LINK_REFUSALS" \
             --preset qemu-arm64-amp2-n0 -E "_gdb_(main|space)$" -LE tree
       - name: armv8a (virt) AMP, node 1 of a two-image partition
         run: |
           cmake --preset qemu-arm64-amp2-n1
           # Build node 1 to catch accidental reuse of node 0's configuration.
-          . ./.github/scripts/amp-pin.sh build/qemu-arm64-amp2-n1 1 own 2
+          . ./.github/scripts/amp-pin.sh build/qemu-arm64-amp2-n1 1 own 2 uncached
           cmake --build --preset qemu-arm64-amp2-n1
           tests/ci/ctest_named.sh 'qemu_arm64_system_link_stack|'"$LINK_REFUSALS" \
             --preset qemu-arm64-amp2-n1 -E "_gdb_(main|space)$" -LE tree
-      - name: armv8a (virt) AMP, a three-image partition over a cached share
+      - name: armv8a (virt) AMP, a three-image partition over a cached window
         run: |
           # The link checks compare every pair of images: two-node checks cannot detect code
-          # that assumes every peer is node 0. This partition is the one whose share is cached.
+          # that assumes every peer is node 0. This partition is the arm64 one whose window is cached.
           for n in 0 1 2; do
             cmake --preset "qemu-arm64-amp3-n$n"
-            . ./.github/scripts/amp-pin.sh "build/qemu-arm64-amp3-n$n" "$n" own 3
+            . ./.github/scripts/amp-pin.sh "build/qemu-arm64-amp3-n$n" "$n" own 3 cached
             cmake --build --preset "qemu-arm64-amp3-n$n"
           done
           # Node 0 builds the peer images and boots the three kernels, one test at a time: each
           # test builds the partition first.
-          tests/ci/ctest_named.sh --only '^amp_partition$|^amp_peer_arms$|^amp_stop_2$' --preset qemu-arm64-amp3-n0 -j1
+          tests/ci/ctest_named.sh --only '^amp_partition$|^amp_peer_arms$|^amp_stop_2$|^image_arm64_window_hello$' --preset qemu-arm64-amp3-n0 -j1
 
   # rv32imac/ilp32, the riscv64-none-elf family's multilib, without PMP enforcement, and the RV32
   # boards built only.
@@ -758,7 +758,7 @@ jobs:
         run: |
           cmake --preset milkv-duo
           cmake --build --preset milkv-duo
-          tests/ci/ctest_named.sh '' --test-dir build/milkv-duo -L host -LE tree
+          tests/ci/ctest_named.sh 'image_rv64_node_map_cv1800b' --test-dir build/milkv-duo -L host -LE tree
 
   # The own-image RV64 pair, one kernel per hart, each held to its own memory by locked PMP entries.
   # Do not retry: console interleaving and publication races must remain visible.
@@ -783,7 +783,7 @@ jobs:
       - name: rv64imac (virt) AMP, node 0 of a two-image partition
         run: |
           cmake --preset qemu-riscv64-amp2-n0
-          . ./.github/scripts/amp-pin.sh build/qemu-riscv64-amp2-n0 0 own 2
+          . ./.github/scripts/amp-pin.sh build/qemu-riscv64-amp2-n0 0 own 2 cached
           cmake --build --preset qemu-riscv64-amp2-n0
           # These tests build the peer and merged partition, then run both kernels.
           tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|^amp_peer_arms_n1$|^amp_stop_0$|^amp_stop_1$|^amp_gate$|amp_peer_arms_controls|image_barrier_hello|'"$LINK_REFUSALS" \
@@ -792,7 +792,7 @@ jobs:
         run: |
           cmake --preset qemu-riscv64-amp2-n1
           # Build node 1 to catch accidental reuse of node 0's configuration.
-          . ./.github/scripts/amp-pin.sh build/qemu-riscv64-amp2-n1 1 own 2
+          . ./.github/scripts/amp-pin.sh build/qemu-riscv64-amp2-n1 1 own 2 cached
           cmake --build --preset qemu-riscv64-amp2-n1
           tests/ci/ctest_named.sh 'image_barrier_hello|'"$LINK_REFUSALS" \
             --preset qemu-riscv64-amp2-n1 -E "_gdb_(main|space)$" -LE tree
