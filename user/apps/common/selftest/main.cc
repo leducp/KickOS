@@ -12034,6 +12034,10 @@ int main(int, char**)
     TAP_ADD("amp_far_server_gone", t_amp_far_server_gone);
 #endif
     TAP_ADD("amp_crossing_task_local", t_amp_crossing_task_local, AG_RAM);
+#if KICKOS_AMP_OWN_IMAGE
+    // The last to need the peer, whose node it ends.
+    TAP_ADD("amp_node_gone", t_amp_node_gone);
+#endif
 #endif
     TAP_ADD("ipc_one_buffer_both_ends", t_ipc_one_buffer_both_ends);
     TAP_ADD("confused_deputy", t_confused_deputy, CD_RAM);

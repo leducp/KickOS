@@ -33,6 +33,8 @@
 #define AMP_WALL_MARK 0xD1u
 // Answered at once, and the peer then stays off its receive as for an AMP_HOLD_MARK call.
 #define AMP_BUSY_MARK 0xD2u
+// Never answered: the peer ends its node by an ordered shutdown.
+#define AMP_STOP_MARK 0xD3u
 #define AMP_HOLD_NS (2000ull * 1000ull * 1000ull)
 
 // The mortal peer: it echoes calls with their third byte replaced by its instance's life, the

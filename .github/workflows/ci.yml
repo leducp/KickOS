@@ -599,7 +599,7 @@ jobs:
           . ./.github/scripts/amp-pin.sh build/qemu-arm64-amp2-n0 0 own 2
           cmake --build --preset qemu-arm64-amp2-n0
           # These tests build the peer and merged partition, then run both kernels.
-          tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|amp_peer_arms_controls|image_barrier_hello|qemu_arm64_system_link_stack|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|^amp_stop_0$|^amp_stop_1$|amp_peer_arms_controls|image_barrier_hello|qemu_arm64_system_link_stack|'"$LINK_REFUSALS" \
             --preset qemu-arm64-amp2-n0 -E "_gdb_(main|space)$" -LE tree
       - name: armv8a (virt) AMP, node 1 of a two-image partition
         run: |
@@ -620,7 +620,7 @@ jobs:
           done
           # Node 0 builds the peer images and boots the three kernels, one test at a time: each
           # test builds the partition first.
-          tests/ci/ctest_named.sh --only '^amp_partition$|^amp_peer_arms$' --preset qemu-arm64-amp3-n0 -j1
+          tests/ci/ctest_named.sh --only '^amp_partition$|^amp_peer_arms$|^amp_stop_2$' --preset qemu-arm64-amp3-n0 -j1
 
   # rv32imac/ilp32, the riscv64-none-elf family's multilib, without PMP enforcement, and the RV32
   # boards built only.

@@ -149,6 +149,10 @@ int main(void)
             msg[2] = (unsigned char)kos_realtime_set(later);
             msg[3] = (unsigned char)ampecho_hold(view, msg[1]);
         }
+        if (msg[0] == AMP_STOP_MARK and got >= 1)
+        {
+            (void)kos_shutdown(0, KOS_SHUTDOWN_HALT);
+        }
         // The caller's own bytes, unchanged: the far-call arms check the payload.
         (void)kos_reply(info.reply_to, msg, (size_t)got);
         if (got >= 2 and msg[0] == AMP_BUSY_MARK)

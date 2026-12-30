@@ -1161,6 +1161,32 @@ namespace selftest
         TAP_CHECK(sent == -KOS_ECONNREFUSED);
         TAP_CHECK(lives->load() == gone.life);
     }
+
+    // --- A node that stops ends the calls made to it ----------------------------------------
+    // The echo peer shuts its node down with this call in hand. No arm may need it afterwards.
+    void t_amp_node_gone()
+    {
+        uint32_t node = 0;
+        kos_cap_t const far = amp_far_answered(&node);
+        TAP_SKIP_UNLESS(far != KOS_CAP_NONE and amp_peer_kernel_live(node),
+                        "no peer kernel answers a far call on this partition");
+        unsigned char req[AMP_FAR_LEN] = {};
+        req[0] = AMP_STOP_MARK;
+        uint64_t const at = kos_monotonic_now().ns;
+        int32_t const held = amp_echo_call(far, req, sizeof(req));
+        uint64_t const ns = kos_monotonic_now().ns - at;
+        int32_t const called = amp_echo_call(far, req, sizeof(req));
+        int32_t const polled = kos_call(far, req, sizeof(req), sizeof(req), KOS_POLL);
+        int32_t const sent = kos_send(far, req, sizeof(req), after_us(STALL_TOLERANT_US));
+        tap::diag("node gone: node %u, held call %ld after %llu ns, then call %ld, polled %ld, send %ld",
+                  static_cast<unsigned>(node), static_cast<long>(held),
+                  static_cast<unsigned long long>(ns), static_cast<long>(called),
+                  static_cast<long>(polled), static_cast<long>(sent));
+        TAP_CHECK(held == -KOS_EPIPE);
+        TAP_CHECK(called == -KOS_EPIPE);
+        TAP_CHECK(polled == -KOS_EPIPE);
+        TAP_CHECK(sent == -KOS_EPIPE);
+    }
 #endif
 
 #if KICKOS_SELFTEST_PEER

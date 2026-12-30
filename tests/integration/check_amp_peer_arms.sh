@@ -47,7 +47,7 @@ here="$(dirname "$0")"
 . "$here/../lib/gate.sh"
 : "${QEMU_TIMEOUT:=120}"
 
-ARMS="amp_far_call amp_far_call_held amp_far_send_held amp_share_crossing amp_far_reply_unmapped amp_far_wall amp_far_share amp_far_server_gone"
+ARMS="amp_far_call amp_far_call_held amp_far_send_held amp_share_crossing amp_far_reply_unmapped amp_far_wall amp_far_share amp_far_server_gone amp_node_gone"
 
 # `ok N - <arm>` with no SKIP directive: a skipped arm reports `ok` too, so the directive is
 # what has to be excluded.
@@ -164,9 +164,9 @@ $_ctl_out"
     # row: its skip set loses the peer arms, which this judge then requires to run.
     scratch_dir
     _cap="$here/app_captures/amp-partition-selftest-c6.capture"
-    _row=amp_far_call,amp_far_call_held,amp_share_crossing
+    _row=amp_far_call,amp_far_call_held,amp_share_crossing,amp_node_gone
     _split="$(split_skips --peer-arms "$_row,planted_other")"
-    [ "$_split" = "amp_far_call;amp_far_call_held;amp_share_crossing" ] \
+    [ "$_split" = "amp_far_call;amp_far_call_held;amp_share_crossing;amp_node_gone" ] \
         || fail "the peer arms of a skip set are not split out of it"
     [ "$(split_skips --other-skips "$_row,planted_other")" = planted_other ] \
         || fail "a skip set without its peer arms keeps another set"
@@ -174,9 +174,9 @@ $_ctl_out"
     route() {
         EXPECT_SKIPS="$(split_skips --other-skips "$_row")" \
             EXPECT_PARTIALS=irq_kernel_line_reserved EXPECT_FAULTS=txtrap \
-            sh "$here/check_tap_stream.sh" partition 28 < "$1" > "$TMP/route.out" 2>&1 || return 1
+            sh "$here/check_tap_stream.sh" partition 29 < "$1" > "$TMP/route.out" 2>&1 || return 1
         KOS_CAPTURE="$1" sh "$0" "$TMP" "$here/../.." cmake amp_far_call amp_far_call_held \
-            amp_share_crossing >> "$TMP/route.out" 2>&1
+            amp_share_crossing amp_node_gone >> "$TMP/route.out" 2>&1
     }
     route "$_cap" || fail "the selftest partition route refuses a capture whose peer arms ran:
 $(cat "$TMP/route.out")"

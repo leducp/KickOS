@@ -258,6 +258,12 @@ if((KICKOS_ARCH STREQUAL "armv8a" AND NOT KICKOS_AMP_NODE)
   add_subdirectory(ampcon)
 endif()
 
+# A node that stops, as the nodes that go on see it.
+if(KICKOS_AMP_NODE AND KICKOS_AMP_OWN_IMAGE
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ampstop/systems/${KICKOS_BOARD}/${KICKOS_CONFIG_VARIANT}")
+  add_subdirectory(ampstop)
+endif()
+
 # --- Full-C++ opt-in smoke test -----------------------------------------------------------
 # The toolchain's libstdc++ over newlib, where the board's heap holds cxxtest's high-water, 6,136 B.
 # Every link runs --orphan-handling=error, so a linker script that homes no EH table refuses the

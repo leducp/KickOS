@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+//
+// Every node of the partition runs this image. All but AMPSTOP_LAST end their kernel, one after
+// the other, the highest first, by a panic or by an ordered shutdown, while every node that still
+// runs has calls and sends with no deadline parked on it (caller.cc). Each of those must end with
+// -KOS_EPIPE, each later one must be refused the same way, and the next node to stop still answers.
+
+#include "rows.h"
+
+#include <stdlib.h>
+
+using namespace ampstop;
+
+namespace
+{
+    constexpr uint32_t LAST = AMPSTOP_LAST;
+
+    // The callers outrank this task: once each has entered, a sleep leaves them parked.
+    constexpr uint64_t PARK_NS = 200ull * 1000ull * 1000ull;
+
+    Row* g_rows = nullptr;
+
+    void wait_bit(uint32_t const* word, uint32_t bit)
+    {
+        while ((get(word) & bit) == 0u)
+        {
+            kos_sleep_for(kos_ns(POLL_NS));
+        }
+    }
+
+    // The next node to stop after `node`, the highest of those left.
+    uint32_t next_victim(uint32_t node)
+    {
+        while (node != 0u)
+        {
+            node--;
+            if (node != LAST)
+            {
+                return node;
+            }
+        }
+        return NODES;
+    }
+
+    void give_up(char const* what, long rc)
+    {
+        printf("ampstop: node %u: %s, %ld\n", static_cast<unsigned>(SELF), what, rc);
+        exit(1);
+    }
+
+    void outlive(uint32_t victim)
+    {
+        // After its first call to keep, the victim answers nobody.
+        wait_bit(&g_rows[victim].serving, 1u);
+        if (SELF == LAST)
+        {
+            unsigned char msg[4] = {OP_ECHO, 7, 8, 9};
+            int32_t const n = kos_call(crossing(victim), msg, sizeof(msg), sizeof(msg), KOS_NEVER);
+            if (n != static_cast<int32_t>(sizeof(msg)) or msg[3] != 9)
+            {
+                give_up("a running node did not answer, rc", n);
+            }
+            printf("ampstop: node %u answers node %u\n", static_cast<unsigned>(victim),
+                   static_cast<unsigned>(SELF));
+        }
+        else
+        {
+            wait_bit(&g_rows[LAST].go, 1u << victim);
+        }
+        set(&g_rows[SELF].go, get(&g_rows[SELF].go) | (1u << victim));
+
+        uint32_t const* const caller = g_rows[SELF].caller[victim];
+        for (uint32_t i = 0; i < CALLERS; i++)
+        {
+            wait_bit(&caller[i], ENTERED | ENDED);
+        }
+        kos_sleep_for(kos_ns(PARK_NS));
+        for (uint32_t i = 0; i < CALLERS; i++)
+        {
+            if (get(&caller[i]) != ENTERED)
+            {
+                give_up("a caller ended before its node stopped, error", get(&caller[i]) & 0xFFFFu);
+            }
+        }
+        set(&g_rows[SELF].parked, get(&g_rows[SELF].parked) | (1u << victim));
+
+        for (uint32_t i = 0; i < CALLERS; i++)
+        {
+            wait_bit(&caller[i], ENDED);
+            if (get(&caller[i]) != ENDED + KOS_EPIPE)
+            {
+                give_up("a parked caller ended with error", get(&caller[i]) & 0xFFFFu);
+            }
+        }
+        kos_cap_t const ep = crossing(victim);
+        kos_monotonic_t const deadlines[] = {KOS_NEVER, KOS_POLL};
+        bool const kinds[] = {false, true};
+        for (bool const send : kinds)
+        {
+            for (kos_monotonic_t const until : deadlines)
+            {
+                int32_t const rc = keep(ep, send, until);
+                if (rc != -KOS_EPIPE)
+                {
+                    give_up("a later call was not refused, rc", rc);
+                }
+            }
+        }
+        printf("ampstop: node %u outlived node %u: %u parked callers ended, later ones refused\n",
+               static_cast<unsigned>(SELF), static_cast<unsigned>(victim), static_cast<unsigned>(CALLERS));
+    }
+
+    [[noreturn]] void stop()
+    {
+        set(&g_rows[SELF].serving, 1u);
+        bool kept = false;
+        while (true)
+        {
+            bool parked = true;
+            for (uint32_t node = 0; node < NODES; node++)
+            {
+                if ((node == LAST or node < SELF) and (get(&g_rows[node].parked) & (1u << SELF)) == 0u)
+                {
+                    parked = false;
+                }
+            }
+            if (parked)
+            {
+                break;
+            }
+            if (kept)
+            {
+                kos_sleep_for(kos_ns(POLL_NS));
+                continue;
+            }
+            unsigned char msg[4];
+            kos_reply_recv_opts opts;
+            kos_reply_recv_opts_init(&opts, crossing(SELF), 0, KOS_NEVER);
+            int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
+            if (n < 1)
+            {
+                give_up("a receive failed, rc", n);
+            }
+            if (opts.info.reply_to == KOS_REPLY_NONE)
+            {
+                continue;
+            }
+            // The first call kept is the last message received: the callers behind it stay held in
+            // the ring or parked for a slot of it.
+            kept = msg[0] == OP_KEEP;
+            if (not kept)
+            {
+                (void)kos_reply(opts.info.reply_to, msg, static_cast<size_t>(n));
+            }
+        }
+        // Each end on each side of a pair, over the partitions of two and of three.
+        if ((NODES == 2u) == (SELF == 1u))
+        {
+            kos_panic("ampstop: this node stops");
+        }
+        (void)kos_shutdown(0, KOS_SHUTDOWN_HALT);
+        abort();
+    }
+}
+
+int main()
+{
+    g_rows = rows();
+    if (g_rows == nullptr)
+    {
+        give_up("no partition region", 0);
+    }
+    for (uint32_t victim = next_victim(NODES); victim < NODES; victim = next_victim(victim))
+    {
+        if (victim == SELF)
+        {
+            stop();
+        }
+        outlive(victim);
+    }
+    printf("ampstop: node %u is the last\n", static_cast<unsigned>(SELF));
+    (void)kos_shutdown(0, KOS_SHUTDOWN_HALT);
+    return 1;
+}
