@@ -301,6 +301,15 @@ ARMS = [
     ("form.missing", "imx8mp/chip.yaml", [("ocram: { size: 0x90000, at:", "ocram: { at:")], False),
     ("form.missing", "virt_rv64/chip.yaml", [("unit: mmu, page: 0x1000,", "unit: mmu,")], False),
     ("form.missing", "imx8mp/chip.yaml", [("    line_offset: 32\n", "")], True),
+    ("form.missing", "cv1800b/chip.yaml", [("number: { main: 56 }", "number: {}")], False),
+    ("chip.cluster-unknown", "cv1800b/chip.yaml", [("number: { main: 56 }", "number: { big: 56 }")], False),
+    ("chip.line-range", "cv1800b/chip.yaml", [("number: { main: 49, second: 32 }", "number: { main: 49, second: 128 }")], False),
+    ("form.inapplicable", "cv1800b/chip.yaml",
+     [("bus_master: true, lines: { irq: { number: { main: 29, second: 25 }",
+       "bus_master: true, cluster: main, lines: { irq: { number: { main: 29, second: 25 }")], False),
+    ("form.inapplicable", "cv1800b/chip.yaml", [("  dma: { window: [0x04330000, 0x10000],",
+                                                 "  dma: { window: [0x04330000, 0x10000], when: partition,")], False),
+    ("form.enum", "cv1800b/chip.yaml", [("    when: partition\n", "    when: doorbell\n")], False),
     ("form.version", "stm32f411/chip.yaml", [("version: 1\n", "version: 2\n")], False),
     ("form.version", "stm32f411/f411disco.yaml", [("version: 1\n", "version: 0\n")], False),
     ("form.exclusive", "q35/chip.yaml", [("com1: { ports:", "com1: { window: [0x1000, 8], ports:")], False),
@@ -2309,6 +2318,27 @@ ARM64_MASTER = [("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n
                  "    accepts: [bus_master]\n")]
 ARM64_DMA_CHIP = [("virt_arm64/chip.yaml", ARM64_DMA)]
 ARM64_ACCEPT = ("shared:\n", "accepts: [cached_incoherent]\nshared:\n")
+
+
+# A pair of the CV1800B's two cores.
+DUO_AMP = amp_of(manifest_of("milkv-duo", "cv1800b", "rv64imac",
+                             TRANSLATING.replace("thread_windows: 4", "thread_windows: 8"), 1, ARM64_POOLS, (2304, 12288, 4096, 20480)),
+                 1, "[[0, 2], [1, 3]]", "0x100000", "uncached",
+                 "[[0x80000000, 0x2000000], [0x82000000, 0x1E00000]]", "[0x83E00000, 0x200000]")
+DUO_CONSOLES = mutate(DUO_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart0, none]\n")])[0]
+DUO_THREE = mutate(DUO_CONSOLES, [("    nodes: 2\n    consoles: [/raw/uart0, none]\n", "    nodes: 3\n    consoles: [/raw/uart0, none, none]\n"),
+                                  ("[0x82000000, 0x1E00000]]", "[0x82000000, 0x1000000], [0x83000000, 0xE00000]]")])[0]
+DUO_PAIR = (PING % ("milkv-duo", "", 8192), PONG % ("milkv-duo", "", 8192))
+
+
+def on_duo(node0, node1, expect, names=None, platform_edits=(), manifest=DUO_CONSOLES, paths=None):
+    """A pair on the CV1800B, each node's one task with the lines given after its crossing, node 1's
+    standard output through node 0."""
+    edits = {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n" + (node0 or ""))],
+             1: [("stdout: kernel", "stdout: /amp/2"), ("    serves: /amp/3\n", "    serves: /amp/3\n" + (node1 or ""))]}
+    return partitioned("duo", DUO_PAIR, edits, expect, manifest, platform_edits, names=names, paths=paths)
+
+
 FAR_STDOUT = {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n")],
               1: [("stdout: kernel", "stdout: /amp/2")]}
 SPARE = ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n  - name: spare\n    program: spare_main\n"
@@ -3129,6 +3159,32 @@ SCENARIOS = [
                                             [("virt_arm64/chip.yaml", [("smp: true", "smp: false")])])),
     (None, partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT], 1: [ARM64_ACCEPT]}, [],
                        ARM64_CACHED_AMP, ARM64_DMA_CHIP)),
+    (None, on_duo(None, None, [])),
+    # The number of a line is its cluster's: 30 is USB0 on the main core and UART0 on the second.
+    (None, on_duo("    lines: { irq: /raw/usb0/irq }\n", "    lines: { irq: /raw/uart0/irq }\n", [])),
+    ("partition.line", on_duo("    lines: { irq: /raw/gpio0/irq }\n", "    lines: { irq: /raw/gpio0/irq }\n",
+                              [(1, "    lines: ", "partition.line")], names="takes as `/raw/gpio0/irq` on node 0")),
+    ("name.line-unknown", on_duo(None, "    lines: { irq: /raw/spi2/irq }\n", [(1, "    lines: ", "name.line-unknown")],
+                                 names="does not exist on cluster `second` of chip `cv1800b`, where this composition runs: "
+                                       "the line reaches `main` alone")),
+    (None, on_duo("    lines: { irq: /raw/spi2/irq }\n", None, [])),
+    # A task may still poll the device.
+    (None, on_duo(None, "    devices: [/raw/spi2]\n", [])),
+    ("form.inapplicable", on_duo(None, "    devices: [/raw/spi2]\n    watches: [/raw/spi2]\n",
+                                 [(1, "    watches: ", "form.inapplicable")], names="reached from cluster `second`")),
+    ("name.line-unknown", on_duo(None, "    pins: [PAD_MIPIRX4N]\n    lines: { irq: /pin/PAD_MIPIRX4N }\n",
+                                 [(1, "    lines: ", "name.line-unknown")], names="its port `gpio2`, which has no line on cluster",
+                                 platform_edits=[("cv1800b/chip.yaml", [("number: { main: 62, second: 43 }",
+                                                                         "number: { main: 62 }")])])),
+    # Its own number, on the cluster it runs on, is one the kernel's mailbox raises.
+    ("ownership.kernel", on_duo(None, "    lines: { irq: /raw/gpio1/irq }\n", [(1, "    lines: ", "ownership.kernel")],
+                                names="is interrupt line 61, which kernel-owned device `mailbox` raises too",
+                                platform_edits=[("cv1800b/chip.yaml", [("number: { main: 61, second: 42 }",
+                                                                        "number: { main: 61, second: 61 }")])])),
+    ("partition.core", partitioned("duo", DUO_PAIR + DUO_PAIR[1:], {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n")],
+                                                                     1: FAR_STDOUT[1], 2: [("stdout: kernel", "stdout: /amp/2"), ("    serves: /amp/3\n", "")]},
+                                   [(2, "version: ", "partition.core")], DUO_THREE,
+                                   names="node 2 has no core of its own: cluster `second` of chip `cv1800b` has 1, and node(s) 1 run")),
     ("partition.cached-incoherent", partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
                                                 [(1, "  - name: /shm/book", "partition.cached-incoherent")], ARM64_CACHED_AMP,
                                                 ARM64_DMA_CHIP, names="`/raw/dma` on node 0")),

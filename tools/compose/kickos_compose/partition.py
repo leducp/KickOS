@@ -11,7 +11,7 @@ import copy
 from .composition import (
     Cache, admit_composition, amp_port, gate_unit, psci_released, read_composition, region_size,
 )
-from .descriptions import cluster_views, coherent
+from .descriptions import cluster_views, coherent, node_cluster
 from .manifest import read_manifest
 from .subset import File, Report, line_of
 from .supply import FarStdout
@@ -81,6 +81,7 @@ def admit_partition(paths, manifest_path):
     if report.refusals or None in admitted:
         return report, None
     partition = Partition(paths, admitted, manifest)
+    check_cores(files, admitted)
     check_devices(files, admitted)
     check_pins(files, admitted)
     check_lines(files, admitted)
@@ -97,6 +98,25 @@ def admit_partition(paths, manifest_path):
     if report.refusals:
         return report, None
     return report, partition
+
+
+def check_cores(files, admitted):
+    """partition.core: a node for which the chip has no core left, each node's kernel driving one of its own."""
+    taken = {}
+    for k, made in enumerate(admitted):
+        cluster = node_cluster(made.chip, made.cluster, k)
+        cores = made.chip.core_max.get(cluster)
+        if cluster is not None:
+            cores = cores or 1
+        taken.setdefault(cluster, []).append(k)
+        if cores is None or len(taken[cluster]) <= cores:
+            continue
+        where = "chip `%s`" % made.chip.name
+        if cluster is not None:
+            where = "cluster `%s` of chip `%s`" % (cluster, made.chip.name)
+        files[k].refuse(made.root, "partition.core",
+                        "node %d has no core of its own: %s has %d, and node(s) %s run there"
+                        % (k, where, cores, ", ".join(str(j) for j in taken[cluster][:-1])))
 
 
 def check_peer_start(files, admitted):
@@ -166,13 +186,6 @@ def check_pins(files, admitted):
                                     % (task.label(), pin, k, other, j, files[j].filename, line_of(at)))
 
 
-def chip_sources(made):
-    """[(the chip file's source number, Line)] of every line a node's tasks take: a cluster's
-    line number less its `line_offset`, so two clusters' numberings of one source compare equal."""
-    offset = made.chip.line_offsets.get(made.cluster, 0)
-    return [(line.line - offset, line) for task in made.tasks for line in task.lines]
-
-
 def check_pin_lines(files, admitted):
     """partition.line: pins that interrupt on two nodes, where the chip has one set of registers for them,
     which two kernels would each read and write."""
@@ -191,20 +204,29 @@ def check_pin_lines(files, admitted):
                            files[first[0]].filename, line_of(first[1].node)))
 
 
+def one_line(chip, a, b):
+    """Whether two Lines are one line of the chip: one source number on some cluster. The numbers two
+    clusters give are never compared, for one number may be two devices' there."""
+    for cluster in chip.clusters or (None,):
+        source = a.sources.get(cluster, a.sources.get(None))
+        if source is not None and source == b.sources.get(cluster, b.sources.get(None)):
+            return True
+    return False
+
+
 def check_lines(files, admitted):
-    """partition.line: an interrupt source two nodes take."""
-    for k, later in enumerate(admitted):
+    """partition.line: a line of the chip two nodes take."""
+    lines = [[line for task in made.tasks for line in task.lines] for made in admitted]
+    for k, later in enumerate(lines):
         for j in range(k):
-            held = dict(chip_sources(admitted[j]))
-            for source, line in chip_sources(later):
-                if source not in held:
+            for line in later:
+                taken = [held for held in lines[j] if one_line(admitted[k].chip, line, held)]
+                if not taken:
                     continue
-                taken = held[source]
                 files[k].refuse(line.node, "partition.line",
-                                "`%s` of %s on node %d is the chip's interrupt source %d, which %s takes as `%s` "
-                                "on node %d (%s:%d)"
-                                % (line.path, line.task.label(), k, source, taken.task.label(), taken.path, j,
-                                   files[j].filename, line_of(taken.node)))
+                                "`%s` of %s on node %d is a line of the chip that %s takes as `%s` on node %d (%s:%d)"
+                                % (line.path, line.task.label(), k, taken[-1].task.label(), taken[-1].path, j,
+                                   files[j].filename, line_of(taken[-1].node)))
 
 
 def check_reset_owner(files, admitted, manifest):

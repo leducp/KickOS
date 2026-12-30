@@ -93,7 +93,7 @@ the paths it needs in its `args`, and the name of a line from the entry, as `lin
 | `manual` | string | yes | the document the values come from, with its version, which opens every header generated from the file |
 | `arch` | string | unless `cores` gives one per cluster | the kernel architecture |
 | `protection` | mapping | unless per cluster | see below |
-| `cores` | mapping | no | a core count range, `smp`, whether the cores of one cluster see one memory coherently, absent being read as `false`, and, on an armv8a view of several cores and on no other, `release`, what starts a core other than the first where no firmware answers PSCI: `chip` for a mechanism of the chip's own, or `psci` for none, PSCI alone starting one; on a part whose cores are protected differently, one entry per cluster, each with its `protection`, and on a multi-architecture part also its `arch`, count range, `smp` and `line_offset`, the number its controller adds to a source number |
+| `cores` | mapping | no | a core count range, `smp`, whether the cores of one cluster see one memory coherently, absent being read as `false`, and, on an armv8a view of several cores and on no other, `release`, what starts a core other than the first where no firmware answers PSCI: `chip` for a mechanism of the chip's own, or `psci` for none, PSCI alone starting one; on a part whose cores are protected differently, one entry per cluster, each with its `protection`, node `n` of a partition running on the `n`th where they share one `arch` and a node past the last refused, and on a multi-architecture part also its `arch`, count range, `smp` and `line_offset`, the number its controller adds to a source number |
 | `partition_gate` | mapping | no | a bus-enforced assignment of devices to nodes: its `kind` (`apm`, `accessctrl`, `rdc`), and either the `device` it is programmed through, a per-peripheral gate each device names its register in by `gate_register` with the registers no node is assigned `never_assigned` (each a name and its offset), or its `gates`, each a device of the chip with the `regions` it holds (its catch-all among them), the device `ranges` it fronts, the `memory` it fronts for every other node, and the ranges every other node's `kernel` holds through it, each a `window` and its `access` |
 | `data_cache` | boolean | no | whether a data cache sits over the part's RAM; absent is read as `true` |
 | `esptool_image` | list | no | where the ROM boots only esptool's image format, the `elf2image` options of that image, each a word |
@@ -136,6 +136,8 @@ whose entries carry none.
 A device entry has a `window` (`[base, size]`), or `ports` for port I/O, or `channels` each with
 its own window; `count` and `stride` for a device repeated at a fixed step, instance k being
 `/raw/<device>/<k>` at the base plus k times the stride and raising each line plus k; `lines`, a mapping from a line's name to the source number the kernel takes,
+or, where each cluster has an interrupt controller of its own, `number`, a mapping from a cluster to its number there, each with a `ref`
+of its own if it needs one, a cluster left out having no such line,
 listed in the device's order so a line's index within its device is its position, and always a
 number (a line private to each core, as the GIC's below 32, is still one), with its `trigger` below; `bus_master`
 when it writes memory by physical address; `usb_device: true` on the USB device controller, whose clocks the chip's
@@ -143,7 +145,8 @@ init starts only in an image where a task may hold it; `phy_reset: true` on an E
 the chip's kernel drives the reset pin that a board names; `owner: kernel` when the kernel holds it for life, in
 which case its `window` or `ports` is required, so its reserved range is checked from this file,
 and a device reached through system registers alone, as the generic timer is, says so with
-`sysreg: true` instead; `privileged_registers` for registers
+`sysreg: true` instead; `when: partition` on a kernel-owned device that only a node of a partition has a use for, as
+a mailbox between two cores; `privileged_registers` for registers
 inside a device window only privilege can write; `module_gate: true` when a register inside each
 channel's window reaches the whole module; `classes`, on a device a board may wire, a mapping
 from each class the device can run (`i2c`, `spi`, `uart`) to the roles of its pins, in the
@@ -609,7 +612,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Partition**: the node compositions admitted together by the partition build
   (`kickos_compose(<system> PARTITION <node0.yaml>...)`, `kickos_compose partition`): `partition.device`, `partition.line`, `partition.pin`, `partition.port`,
   `partition.unserved`, `partition.region`, `partition.cached-incoherent`, `partition.window-cached`,
-  `partition.gate-budget`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a window mapped cached
+  `partition.gate-budget`, `partition.core`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a window mapped cached
   over nodes the chip file does not declare coherent. One composition's admission
   cannot see either: the partition build admits the node compositions together. A node composition
   admitted alone passes unless it names a crossing or a partition region, and the tool prints what

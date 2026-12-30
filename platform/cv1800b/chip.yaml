@@ -5,26 +5,33 @@
 # the CV1835, and from the XuanTie C906 user manual. The datasheet's memory map calls the core's own
 # block reserved: its base is what the part's mapbaddr register reads (C906, 16.1.7.9). It gives no
 # pad's functions: "pinout" is Sophgo's CV180xb-Pinout-v1.xlsx.
+#
+# The lines of the second core are the column C906L_intr_num of Sophgo's CV180X-Interrupt-v1.xlsx, sheet
+# Phobos_intr. Seen on the board: UART0's 30, GPIO0's 41 and the mailbox's 61. Every other `second` number
+# below is read in that table and not seen.
 
 version: 1
 chip: cv1800b
 manual: "CV1800B/CV1801B Preliminary Datasheet (full); XuanTie C906 user manual (openc906, 2024-06-27)"
 arch: rv64imac
 
-# Sv39 is the C906's one paging mode. An entry's memory type is the vendor's extension, which
-# arch/riscv/chip/cv1800b/startup.S keeps on.
-protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: true }
-
-# The main core alone. The second C906 has an Sv39 MMU and 8 PMP entries (measured on the board), and its
-# caches are not coherent with this one's.
-cores: { count: [1, 1] }
+# Two C906, each a cluster of its own: their data caches are not coherent (measured), so no kernel runs on
+# both. Sv39 is the C906's one paging mode. An entry's memory type is the vendor's extension, which
+# arch/riscv/chip/cv1800b/startup.S keeps on. No document gives the second core an MMU: its Sv39 is measured.
+cores:
+  main:
+    count: [1, 1]
+    protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: true }
+  second:
+    count: [1, 1]
+    protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: true }
 
 timebase: { hz: { value: 25000000, ref: "measured against U-Boot's timer; the 25 MHz crystal of the board's schematic" } }
 family: none
 exits_on_fault: false
 
-# A device's line is its PLIC source number, so the lines an app may inject into start above the
-# last source. 128 fills the words the rv64imac backend keeps.
+# A device's line is its source number at the PLIC of each core, so the lines an app may inject into start
+# above the last source of either. 128 fills the words the rv64imac backend keeps.
 interrupts:
   count: 128
   free_from: { value: 102, ref: "Table 3-5 interrupt sources, p.115" }
@@ -33,38 +40,41 @@ devices:
   uart0: # the console
     window: [0x04140000, 0x10000]
     classes: { uart: [tx, rx] }
-    lines: { irq: { number: 44, trigger: level, ref: "Table 3-5 interrupt sources, p.115" } }
+    lines:
+      irq:
+        number: { main: { value: 44, ref: "Table 3-5 interrupt sources, p.115" }, second: { value: 30, ref: "C906L_intr_num, seen on the board" } }
+        trigger: level
     ref: "1.5 Memory map, p.31"
   # Two devices inside the chip answer on this bus, 0x56 and 0x57 (measured). 0x56 is the address the datasheet
   # gives the debug firewall (13.2.3). What 0x57 reaches is not documented, so the holder of this bus is
   # trusted as a bus master until it is known.
-  i2c0: { window: [0x04000000, 0x10000], classes: { i2c: [scl, sda] }, bus_master: true, lines: { irq: { number: 49, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  i2c1: { window: [0x04010000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 50, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c0: { window: [0x04000000, 0x10000], classes: { i2c: [scl, sda] }, bus_master: true, lines: { irq: { number: { main: 49, second: 32 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c1: { window: [0x04010000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 50, second: 33 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # No pad carries it.
-  i2c2: { window: [0x04020000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 51, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  i2c3: { window: [0x04030000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 52, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  i2c4: { window: [0x04040000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 53, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c2: { window: [0x04020000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 51, second: 34 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c3: { window: [0x04030000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 52, second: 35 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c4: { window: [0x04040000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 53, second: 36 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # The table names these four lines SPI1 to SPI4. Measured: 54 is SPI0's, and the others follow.
-  spi0: { window: [0x04180000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 54, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  spi1: { window: [0x04190000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 55, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  spi2: { window: [0x041A0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 56, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi0: { window: [0x04180000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 54, second: 37 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi1: { window: [0x04190000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 55, second: 38 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi2: { window: [0x041A0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 56 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # No pad carries it.
-  spi3: { window: [0x041B0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 57, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi3: { window: [0x041B0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 57 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # A bus master: DMAEn (12.6.3.3, GAHBCFG) makes the core move its transfers through memory itself.
-  usb0: { window: [0x04340000, 0x10000], bus_master: true, usb_device: true, lines: { irq: { number: 30, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  usb0: { window: [0x04340000, 0x10000], bus_master: true, usb_device: true, lines: { irq: { number: { main: 30 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # A DesignWare MAC, wired to a PHY inside the chip and to no other pin.
-  eth0: { window: [0x04070000, 0x10000], bus_master: true, classes: { eth: [] }, lines: { sbd: { number: 31, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  eth0: { window: [0x04070000, 0x10000], bus_master: true, classes: { eth: [] }, lines: { sbd: { number: { main: 31 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Eight channels, each between any two addresses.
-  dma: { window: [0x04330000, 0x10000], bus_master: true, lines: { irq: { number: 29, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  dma: { window: [0x04330000, 0x10000], bus_master: true, lines: { irq: { number: { main: 29, second: 25 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Its timeout resets the system.
   wdt0: { window: [0x03010000, 0x1000], owner: kernel, ref: "Table 3-8 WDT register overview, p.190" }
 
-  gpio0: { window: [0x03020000, 0x1000], pins: 32, lines: { irq: { number: 60, trigger: level, symbol: GPIO0_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
-  gpio1: { window: [0x03021000, 0x1000], pins: 32, lines: { irq: { number: 61, trigger: level, symbol: GPIO1_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
-  gpio2: { window: [0x03022000, 0x1000], pins: 32, lines: { irq: { number: 62, trigger: level, symbol: GPIO2_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
-  gpio3: { window: [0x03023000, 0x1000], pins: 32, lines: { irq: { number: 63, trigger: level, symbol: GPIO3_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio0: { window: [0x03020000, 0x1000], pins: 32, lines: { irq: { number: { main: 60, second: { value: 41, ref: "C906L_intr_num, seen on the board" } }, trigger: level, symbol: GPIO0_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio1: { window: [0x03021000, 0x1000], pins: 32, lines: { irq: { number: { main: 61, second: 42 }, trigger: level, symbol: GPIO1_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio2: { window: [0x03022000, 0x1000], pins: 32, lines: { irq: { number: { main: 62, second: 43 }, trigger: level, symbol: GPIO2_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio3: { window: [0x03023000, 0x1000], pins: 32, lines: { irq: { number: { main: 63, second: 44 }, trigger: level, symbol: GPIO3_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
   # RTCSYS_GPIO, whose pins the pinout names PWR_GPIO.
-  gpio4: { window: [0x05021000, 0x1000], pins: 32, lines: { irq: { number: 70, trigger: level, symbol: GPIO4_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio4: { window: [0x05021000, 0x1000], pins: 32, lines: { irq: { number: { main: 70, second: 48 }, trigger: level, symbol: GPIO4_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
   # The control word of the PHY inside the chip. The memory map calls the page reserved.
   ephy: { window: [0x03009000, 0x1000], owner: kernel, ref: "vendor SDK, u-boot drivers/net/phy/cvitek.c, no document" }
   # Every clock gate and divider, and every block's reset.
@@ -74,6 +84,18 @@ devices:
   pinmux: { window: [0x03001000, 0x1000], owner: kernel, ref: "1.5 Memory map, p.30" }
   # The pad control of the RTC domain's.
   rtc_io: { window: [0x05027000, 0x1000], owner: kernel, ref: "1.5 Memory map, p.32" }
+
+  # Eight channels, each a line of either core (measured).
+  mailbox:
+    window: [0x01900000, 0x1000]
+    owner: kernel
+    when: partition
+    lines:
+      irq:
+        number: { main: { value: 101, ref: "Table 3-5 interrupt sources, p.115" }, second: { value: 61, ref: "C906L_intr_num, seen on the board" } }
+        when: doorbell
+        symbol: MAILBOX_IRQ
+    ref: "1.5 Memory map, p.30"
 
   plic: { window: [0x70000000, 0x4000000], owner: kernel, ref: "C906 user manual, 10.1; mapbaddr" }
   clint: { window: [0x74000000, 0x10000], owner: kernel, ref: "C906 user manual, 9.1; mapbaddr" }

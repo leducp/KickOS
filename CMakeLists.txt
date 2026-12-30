@@ -80,26 +80,6 @@ include_directories("${PROJECT_SOURCE_DIR}/include")
 # Add generated includes before subdirectories inherit the include paths.
 include_directories("${PROJECT_BINARY_DIR}/generated/include")
 
-# --- Board provisioning -----------------------------------------------------
-include(chip_generate)
-kickos_chip_generate("${CMAKE_CURRENT_SOURCE_DIR}" "${KICKOS_BOARD}" "${KICKOS_CHIP}"
-                     "${KICKOS_ARCH}")
-set(KICKOS_CHIP_LIMITS_H "${PROJECT_BINARY_DIR}/generated/include/kickos/chip_limits.h")
-set(KICKOS_CHIP_INCLUDE_DIR
-    "${CMAKE_CURRENT_SOURCE_DIR}/arch/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}/include")
-if(EXISTS "${KICKOS_CHIP_INCLUDE_DIR}")
-  include_directories("${KICKOS_CHIP_INCLUDE_DIR}")
-else()
-  set(KICKOS_CHIP_INCLUDE_DIR "")
-endif()
-
-set(KICKOS_BOARD_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/boards/${KICKOS_BOARD}/include")
-if(EXISTS "${KICKOS_BOARD_INCLUDE_DIR}")
-  include_directories("${KICKOS_BOARD_INCLUDE_DIR}")
-else()
-  set(KICKOS_BOARD_INCLUDE_DIR "")
-endif()
-
 # --- Configuration from Kconfig --------------------------------------------
 # Each variant defconfig is a complete statement, not a delta on another.
 set(KICKOS_CONFIG_VARIANT "base" CACHE STRING
@@ -197,6 +177,31 @@ else()
     "${KICKOS_DEFCONFIG} does not exist. Variants it does ship: ${_have}. A preset "
     "selects a board and a variant and nothing else, so a new posture is a new "
     "defconfig under boards/${KICKOS_BOARD}/configs/, not a -D.")
+endif()
+
+# --- Board provisioning -----------------------------------------------------
+include(chip_generate)
+# After the configuration: a node's index picks its cluster, and with it its interrupt lines.
+set(_chip_node "")
+if(KICKOS_AMP_NODE)
+  set(_chip_node "${KICKOS_AMP_NODE_ID}")
+endif()
+kickos_chip_generate("${CMAKE_CURRENT_SOURCE_DIR}" "${KICKOS_BOARD}" "${KICKOS_CHIP}"
+                     "${KICKOS_ARCH}" "${_chip_node}")
+set(KICKOS_CHIP_LIMITS_H "${PROJECT_BINARY_DIR}/generated/include/kickos/chip_limits.h")
+set(KICKOS_CHIP_INCLUDE_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/arch/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}/include")
+if(EXISTS "${KICKOS_CHIP_INCLUDE_DIR}")
+  include_directories("${KICKOS_CHIP_INCLUDE_DIR}")
+else()
+  set(KICKOS_CHIP_INCLUDE_DIR "")
+endif()
+
+set(KICKOS_BOARD_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/boards/${KICKOS_BOARD}/include")
+if(EXISTS "${KICKOS_BOARD_INCLUDE_DIR}")
+  include_directories("${KICKOS_BOARD_INCLUDE_DIR}")
+else()
+  set(KICKOS_BOARD_INCLUDE_DIR "")
 endif()
 
 set(KICKOS_HAVE_LIBC 1)

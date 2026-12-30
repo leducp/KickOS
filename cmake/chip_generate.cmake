@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# kickos_chip_generate(<source_dir> <board> <chip> <arch>)
+# kickos_chip_generate(<source_dir> <board> <chip> <arch> [<node>])
 #   Refuses <board> unless kickos_board_undescribed finds it described under <source_dir>, then
 #   runs `kickos_compose chip` at configure on its board file, for the cluster whose architecture
-#   is <arch>. It writes kickos/chip_mmap.h and kickos/chip_limits.h under
+#   is <arch>, and on an AMP node for that of <node> where several share it. It writes kickos/chip_mmap.h and kickos/chip_limits.h under
 #   ${PROJECT_BINARY_DIR}/generated/include, and irq.h, chip_layout.h, chip_tables.h,
 #   chip.cmake, board_pins.h, board_devices.h and gpio_tables.h under
 #   ${PROJECT_BINARY_DIR}/generated/chip, each only when its bytes change. The board file, the chip
@@ -22,7 +22,11 @@ function(kickos_chip_generate source_dir board chip arch)
   set(_inputs "${description}" "${_platform}/chip.yaml" ${_tool_inputs})
   list(REMOVE_DUPLICATES _inputs)
   set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_inputs})
-  set(_hashes "${arch}\n")
+  set(_node_args "")
+  if(ARGC GREATER 4 AND NOT ARGV4 STREQUAL "")
+    set(_node_args --node ${ARGV4})
+  endif()
+  set(_hashes "${arch} ${_node_args}\n")
   foreach(_input IN LISTS _inputs)
     file(SHA256 "${_input}" _input_hash)
     string(APPEND _hashes "${_input} ${_input_hash}\n")
@@ -56,7 +60,7 @@ function(kickos_chip_generate source_dir board chip arch)
   file(REMOVE "${_state}/inputs.sha256")
   file(MAKE_DIRECTORY "${_state}/tmp")
   execute_process(
-    COMMAND ${_python} -m kickos_compose chip "${description}" --arch "${arch}"
+    COMMAND ${_python} -m kickos_compose chip "${description}" --arch "${arch}" ${_node_args}
             --include-dir "${_include}" --chip-dir "${_chip}"
     RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err
     TIMEOUT 600)
