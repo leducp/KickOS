@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Values from IMXRT1060RM Table 10-1 and docs/reference/boards.md. That GPIO_B0_03 carries the
-# Teensy 4.1's LED is the board's claim, which no schematic in the reference set backs.
+# Values from IMXRT1060RM Table 10-1 and docs/reference/boards.md, and the wiring from the Teensy 4.1's schematic
+# (pjrc.com/teensy/schematic.html).
 
 version: 1
 board: teensy41
@@ -15,13 +15,31 @@ console:
 
 devices:
   /dev/gpio0: { device: /raw/gpio2, pins: [GPIO_B0_03] } # the LED
+  # RMII to a DP83825I, which has no crystal: the chip gives it the 50 MHz of the RMII. No resistor straps it, so its
+  # own pull-downs make its address 0 and have it expect 25 MHz (SNLS638A, 7.5.1), which the open corrects. It samples
+  # those straps on its four outputs as it leaves its reset, so none of them may be pulled up here.
+  /dev/eth0:
+    device: /raw/enet
+    phy: { address: 0, mode: rmii, part: dp83825, reset: GPIO_B0_14 }
+    pins:
+      - { pin: GPIO_B1_04, pull: down }
+      - { pin: GPIO_B1_05, pull: down }
+      - { pin: GPIO_B1_06, pull: down }
+      - { pin: GPIO_B1_07, slew: 1, speed: 3 }
+      - { pin: GPIO_B1_08, slew: 1, speed: 3 }
+      - { pin: GPIO_B1_09, slew: 1, speed: 3 }
+      - { pin: GPIO_B1_10, slew: 1, speed: 3 }
+      - { pin: GPIO_B1_11, pull: down }
+      - GPIO_B1_14
+      - { pin: GPIO_B1_15, pull: up_22k }
 
 leds:
   led: { pin: GPIO_B0_03, active: high, diagnostic: true } # Teensy pin 13
 
 # The pads of the flash the image runs from (IMXRT1060RM Table 9-1, p.194), the read strobe's
-# loopback among them, which no task takes.
+# loopback among them, and the INTR/PWRDN of the Ethernet PHY, which its own pull-up keeps on. No task takes them.
 system_pins:
+  GPIO_B0_15: Ethernet PHY power down
   GPIO_SD_B1_05: flash
   GPIO_SD_B1_06: flash
   GPIO_SD_B1_07: flash

@@ -650,7 +650,7 @@ namespace
         r32(e->regs + reg::MSCR) = mdio_speed(clock_hz);
         if (e->loopback != KOS_ETH_LOOP_MAC)
         {
-            rc = phy::start(mdio_of(e), e->phy, gigabit(e), e->loopback == KOS_ETH_LOOP_PHY);
+            rc = kickos::eth::phy_start(e, mdio_of(e), gigabit(e));
             if (rc != 0)
             {
                 return rc;

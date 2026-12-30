@@ -55,6 +55,16 @@ namespace kickos::apps
             kos::print(msg);
         }
 
+        // Counts the arms of another task of the same prefix with this one's.
+        void add(int arms, int failures)
+        {
+            arms_ = arms_ + arms;
+            failures_ = failures_ + failures;
+        }
+
+        int arms() const { return arms_; }
+        int failures() const { return failures_; }
+
         // The count comes from a counter and the `ok -` lines from one emit per arm: the judge
         // cross-checks the two, so output lost between them cannot read as a clean run.
         int verdict()

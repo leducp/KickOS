@@ -713,6 +713,10 @@ tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||error
 tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||arms|drop|[duoethrestart] ok - each restart finds the controller still sending|
 tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||verdict|swap|PASS (5 arms)|PASS (4 arms)
 tests/integration/check_app_arms.sh;duoethrestart;5|duoethrestart.capture||verdict|drop|[duoethrestart] PASS|
+tests/integration/check_app_arms.sh;teensyeth;27|teensyeth.capture||error|swap|ok - and each life had|ERROR: and each life had
+tests/integration/check_app_arms.sh;teensyeth;27|teensyeth.capture||arms|drop|[teensyeth] ok - a count beside a time interrupts ahead of it|
+tests/integration/check_app_arms.sh;teensyeth;27|teensyeth.capture||verdict|swap|PASS (27 arms)|PASS (26 arms)
+tests/integration/check_app_arms.sh;teensyeth;27|teensyeth.capture||verdict|drop|[teensyeth] PASS|
 tests/integration/check_qemu_fp.sh|fp_switch.capture||error|after|FP OK: 10 rounds|  FP FAIL: s20 = 7, expected 20 (round 11)
 tests/integration/check_qemu_fp.sh|fp_switch.capture||verdict|drop|FP OK:|
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||error|after|worker parks sp|[trapnest] ERROR: ticker spawn refused

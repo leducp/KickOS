@@ -16,9 +16,13 @@
 
 namespace kickos::imxrt1062::reg::ccm
 {
+    constexpr uintptr_t CBCDR = mmap::CCM_BASE + 0x14u;
+    constexpr uint32_t CBCDR_IPG_PODF_SHIFT = 8; // two bits, the divider less 1
+
     // Clock gating registers (RM 14.7). Each peripheral gate is a 2-bit CGn field.
     constexpr uintptr_t CCGR0 = mmap::CCM_BASE + 0x68u; // GPIO2: CG15 [31:30]
     constexpr uintptr_t CCGR1 = mmap::CCM_BASE + 0x6Cu; // GPT1: CG10 [21:20], CG11 [23:22]
+    constexpr uintptr_t CCGR2 = mmap::CCM_BASE + 0x70u;
     constexpr uintptr_t CCGR3 = mmap::CCM_BASE + 0x74u;
     constexpr uintptr_t CCGR5 = mmap::CCM_BASE + 0x7Cu;
     constexpr uintptr_t CCGR6 = mmap::CCM_BASE + 0x80u;
@@ -29,6 +33,8 @@ namespace kickos::imxrt1062::reg::ccm
         return 3u << (2u * n);
     }
     constexpr uint32_t CCGR1_GPT1 = (3u << 20) | (3u << 22); // bus + serial, on
+    constexpr uint32_t CCGR1_ENET = cg(5);
+    constexpr uint32_t CCGR2_OCOTP = cg(6);
     // gpio2_clocks (RM 14.7.21). CCGR0 resets to all-ones and RM Table 9-6 does not list this
     // gate among the ones the boot ROM disables.
     constexpr uint32_t CCGR0_GPIO2 = 3u << 30;

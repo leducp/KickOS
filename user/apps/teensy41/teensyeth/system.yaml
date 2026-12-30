@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# port drives the ENET and dies; main watches it and ends the system. Rings of 8 and 74 frames take 128576 bytes.
+
+version: 1
+board: teensy41
+stdout: kernel
+ends: main
+heap: 0
+accepts: [no_protection] # for the -flat build alone
+dma: { /raw/enet: 131072 }
+
+shared:
+  - name: /shm/lives # what port's next life and main read
+    size: 4096
+    cache: uncached
+
+tasks:
+  - name: port
+    program: teensyeth_port
+    stack: 8192
+    priority: 10
+    ceiling: 10
+    devices: [/raw/enet]
+    maps: { /shm/lives: rw }
+    accepts: [bus_master]
+    watches: [/dev/eth0]
+    restart: { max: 10 }
+    budgets: { threads: 1 }
+
+  - name: main
+    program: main
+    stack: 8192
+    priority: 2
+    ceiling: 2
+    maps: { /shm/lives: ro }
+    watches: [port]

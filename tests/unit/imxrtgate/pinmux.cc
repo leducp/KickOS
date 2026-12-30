@@ -83,6 +83,32 @@ TEST_F(ImxrtPinmux, the_row_pair_writes_its_mux_and_daisy)
     EXPECT_EQ(g_file[LPUART6_RX_SELECT], 1u);
 }
 
+TEST_F(ImxrtPinmux, each_input_of_the_enet_comes_from_its_pad_on_b1)
+{
+    struct Input
+    {
+        uint32_t pin;
+        uint32_t alt;
+        uintptr_t select;
+        uint32_t value;
+    };
+    // GPIO_B1_04, 05, 06, 10, 11 and 15 are GPIO2's pins 20 to 31 (RM 11.6.263 to 11.6.268).
+    constexpr Input INPUTS[] = {
+        {20u, 3u, 0x401F8434u, 1u}, {21u, 3u, 0x401F8438u, 1u}, {22u, 3u, 0x401F843Cu, 1u},
+        {26u, 6u, 0x401F842Cu, 1u}, {27u, 3u, 0x401F8440u, 1u}, {31u, 0u, 0x401F8430u, 2u},
+    };
+    for (Input const& i : INPUTS)
+    {
+        g_file.clear();
+        EXPECT_EQ(pm::set<fake>(2u, i.pin, i.alt | daisy(i.value)), 0) << i.pin;
+        EXPECT_EQ(g_file.size(), 3u);
+        EXPECT_EQ(g_file[i.select], i.value) << i.pin;
+        g_file.clear();
+        EXPECT_EQ(pm::set<fake>(2u, i.pin, i.alt | daisy(i.value + 1u)), -KOS_EINVAL) << i.pin;
+        EXPECT_TRUE(g_file.empty());
+    }
+}
+
 TEST_F(ImxrtPinmux, a_mux_without_daisy_leaves_every_select_input_alone)
 {
     EXPECT_EQ(pm::set<fake>(1u, 0u, ALT5), 0);

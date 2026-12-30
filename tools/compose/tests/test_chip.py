@@ -994,14 +994,29 @@ class Generated(unittest.TestCase):
         text = chip.generate(self.view(os.path.join(PLATFORM, "imx8mp", "imx8mp-evk.yaml"), "armv8a"))["board_devices.h"]
         for line in ('{"/dev/eth0", "/raw/enet1", nullptr, 0u, nullptr, 0u},',
                      "enum class phy_mode : uint8_t\n    {\n        mii = 0,\n        rmii = 1,\n        rgmii = 2,\n    };",
-                     '{"/dev/eth0", 1u, phy_mode::rgmii},', "eth_port_count = 1u;"):
+                     '{"/dev/eth0", 1u, phy_mode::rgmii, phy_part::standard},', "eth_port_count = 1u;"):
             self.assertIn(line, text)
         alone = chip.generate(self.view(os.path.join(PLATFORM, "imx8mp", "chip.yaml"), "armv8a"))["board_devices.h"]
         self.assertIn("eth_ports = nullptr;\n    inline constexpr uint32_t eth_port_count = 0u;", alone)
         rmii = chip.generate(self.view(os.path.join(PLATFORM, "mk64f", "frdmk64f.yaml")))["board_devices.h"]
-        self.assertIn('{"/dev/eth0", 0u, phy_mode::rmii},', rmii)
+        self.assertIn('{"/dev/eth0", 0u, phy_mode::rmii, phy_part::standard},', rmii)
         other = chip.generate(self.view(os.path.join(PLATFORM, "stm32f411", "f411disco.yaml")))["board_devices.h"]
         self.assertNotIn("phy", other)
+
+    def test_the_teensy41_board_s_ethernet_port_names_its_phy_and_what_resets_it(self):
+        generated = chip.generate(self.view(os.path.join(PLATFORM, "imxrt1062", "teensy41.yaml")))
+        for line in ('{"/dev/eth0", 0u, phy_mode::rmii, phy_part::dp83825},',
+                     "enum class phy_part : uint8_t\n    {\n        standard = 0,\n        dp83825 = 1,\n    };",
+                     "{90u, 0x112FB6u, 0x5u, 1u, nullptr}, /* GPIO_B1_10 alt6: enet.ref_clk, slew 1, speed 3 */",
+                     "{84u, 0x1165A3u, 0x5u, 1u, nullptr}, /* GPIO_B1_04 alt3: enet.rx_data0, pull down */",
+                     "{95u, 0x2765A0u, 0x5u, 2u, nullptr}, /* GPIO_B1_15 alt0: enet.mdio, pull up_22k */"):
+            with self.subTest(line=line):
+                self.assertIn(line, generated["board_devices.h"])
+        for line in ("#define KICKOS_BOARD_ETH0_PHY_RESET_PORT 2\n", "#define KICKOS_BOARD_ETH0_PHY_RESET_BIT 14\n"):
+            with self.subTest(line=line):
+                self.assertIn(line, generated["board_pins.h"])
+        other = chip.generate(self.view(os.path.join(PLATFORM, "mk64f", "frdmk64f.yaml")))["board_pins.h"]
+        self.assertNotIn("PHY", other)
 
     def test_the_xmc4800_board_s_ethernet_pins_carry_their_direction_and_their_inputs(self):
         text = chip.generate(self.view(os.path.join(PLATFORM, "xmc4800", "xmc4800-relax.yaml")))["board_devices.h"]
@@ -1009,7 +1024,7 @@ class Generated(unittest.TestCase):
                      "{39u, 0x11u, 0x800u, INPUT_SELECT_NONE, nullptr}, /* P2.7 alt1: eth0.mdc */",
                      "{40u, 0x131u, 0x800u, INPUT_SELECT_NONE, nullptr}, /* P2.8 alt1: eth0.txd0, drive 1 */",
                      "{248u, 0x0u, 0x800u, 512u, nullptr}, /* P15.8 in: eth0.clk_rmii */",
-                     '{"/dev/eth0", "/raw/eth0", eth0_pins, 10u, nullptr, 0u},', '{"/dev/eth0", 0u, phy_mode::rmii},'):
+                     '{"/dev/eth0", "/raw/eth0", eth0_pins, 10u, nullptr, 0u},', '{"/dev/eth0", 0u, phy_mode::rmii, phy_part::standard},'):
             with self.subTest(line=line):
                 self.assertIn(line, text)
 

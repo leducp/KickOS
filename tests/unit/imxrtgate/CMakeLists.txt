@@ -15,3 +15,11 @@ target_compile_options(imxrtgate PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/i
 target_include_directories(imxrtgate BEFORE PRIVATE "${PROJECT_SOURCE_DIR}/arch/arm/armv7m/include")
 target_compile_definitions(imxrtgate PRIVATE KICKOS_ARM_REGS_FROM_SEAM=1 KICKOS_ARM_MPU_NONE=0
   KICKOS_ARM_MPU_PMSAV7=1 KICKOS_ARM_MPU_PMSAV8=2 KICKOS_ARM_MPU_SYSMPU=3 KICKOS_ARM_MPU=1)
+
+# The ENET's clocks and the reset of its PHY (arch/arm/chip/imxrt1062/enet_gate.h) over the register file of
+# ../clockbringup and its bounded wait, both in its seam/, which is searched first.
+kickos_add_unit_test(NAME imxrt_enet_gate
+  SOURCES enet_gate.cc ../clockbringup/regfile.cc
+  INCLUDES "${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/system/include")
+target_include_directories(imxrt_enet_gate BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../clockbringup/seam")
+target_compile_options(imxrt_enet_gate PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/imxrt1062_mmap.h")

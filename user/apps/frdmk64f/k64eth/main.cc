@@ -24,7 +24,7 @@ namespace
 
     kickos::apps::ArmCount harness("k64eth");
     kickos::apps::EthLoopback g_eth
-        = {harness, "k64eth", {0x02, 0x4B, 0x36, 0x34, 0x00, 0x01}, {EIR, EIMR, EIR_RXF}};
+        = {harness, "k64eth", {0x02, 0x4B, 0x36, 0x34, 0x00, 0x01}, {EIR, EIMR, EIR_RXF, 32u}};
     // In this task's memory, and in no block of the ENET's. Aligned as a frame's buffer is.
     alignas(16) uint8_t g_outside[KOS_ETH_FRAME_MAX + 18u];
 

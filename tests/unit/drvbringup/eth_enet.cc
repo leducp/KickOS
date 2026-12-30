@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The Ethernet class over the ENET engine (system/driver/enet/eth_enet.cc), over a model of the block
-// (enet/enet_model.h): the cases of every engine (eth_port_cases.h), then its own. It is built twice: with the
-// i.MX 8M Plus's facts, and with the K64F's, which has no gigabit and no coalescing register.
+// (enet/enet_model.h): the cases of every engine (eth_port_cases.h), then its own. It is built with
+// the facts of each chip that has it: the i.MX 8M Plus's, the RT1062's, which has no gigabit, and the K64F's, which has
+// no coalescing register either.
 
 #include "enet/enet_model.h"
 
@@ -290,6 +291,16 @@ TEST_F(EthEnet, coalescing_is_rounded_to_the_earlier_side_and_written_back)
     EXPECT_EQ(cfg.coalesce.tx_usecs, 8u);
     EXPECT_EQ(mac.reg[0xF0], 3u << 30 | 8u << 20 | 3u);
     EXPECT_EQ(mac.reg[0x44], 4u << 1) << "MDC at 2.5 MHz";
+    ASSERT_EQ(kos_eth_close(&port), 0);
+
+    g_clock_hz = 132000000u; // the RT1062's as its boot ROM leaves it: a step of 0.48 us
+    cfg.coalesce = {0u, 100u, 4u, 0u};
+    ASSERT_EQ(kos_eth_open(&port, "/dev/eth0", &cfg), 0);
+    EXPECT_EQ(cfg.coalesce.rx_usecs, 100u);
+    EXPECT_EQ(cfg.coalesce.tx_usecs, 31775u);
+    EXPECT_EQ(mac.reg[0x100], 3u << 30 | 200u << 20 | 206u);
+    EXPECT_EQ(mac.reg[0xF0], 3u << 30 | 4u << 20 | 65535u);
+    EXPECT_EQ(mac.reg[0x44], 1u << 8 | 26u << 1) << "2.44 MHz, and 2 clocks of 7.6 ns of hold";
 }
 
 TEST_F(EthEnet, the_coalescing_of_a_direction_goes_off_while_its_limits_change)

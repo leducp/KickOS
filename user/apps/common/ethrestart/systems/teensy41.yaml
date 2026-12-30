@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# ethecho drives the ENET and crashes ten times; main watches it and ends the system.
+
+version: 1
+board: teensy41
+stdout: kernel
+ends: main
+heap: 0
+dma: { /raw/enet: 25088 }
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: ethecho
+    program: ethrestart_echo
+    stack: 8192
+    priority: 10
+    ceiling: 10
+    devices: [/raw/enet]
+    accepts: [bus_master]
+    watches: [/dev/eth0]
+    restart: { max: 10 }
+    budgets: { threads: 1 }
+
+  - name: main
+    program: main
+    stack: 8192
+    priority: 2
+    ceiling: 2
+    watches: [ethecho]

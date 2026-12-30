@@ -325,10 +325,10 @@ target_include_directories(drv_rp_usb BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR
 
 # The Ethernet class over the ENET engine and a model of the block, with the facts of each chip that has it.
 # HOST-ONLY: eth_enet.cc defines public kos_* names and the accessors of seam/.
-foreach(_facts IN ITEMS imx8mp mk64f)
-  set(_regs "${PROJECT_SOURCE_DIR}/arch/arm64/chip/imx8mp")
-  if(_facts STREQUAL "mk64f")
-    set(_regs "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f")
+foreach(_facts IN ITEMS imx8mp imxrt1062 mk64f)
+  set(_regs "${PROJECT_SOURCE_DIR}/arch/arm/chip/${_facts}")
+  if(_facts STREQUAL "imx8mp")
+    set(_regs "${PROJECT_SOURCE_DIR}/arch/arm64/chip/imx8mp")
   endif()
   kickos_add_unit_test(NAME drv_eth_enet_${_facts}
     SOURCES eth_enet.cc
@@ -339,7 +339,8 @@ foreach(_facts IN ITEMS imx8mp mk64f)
              "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
              "${PROJECT_SOURCE_DIR}/lib/include" "${PROJECT_BINARY_DIR}/generated/include")
   target_include_directories(drv_eth_enet_${_facts} BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
-  target_compile_definitions(drv_eth_enet_${_facts} PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)
+  target_compile_definitions(drv_eth_enet_${_facts} PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip
+    KICKOS_TEST_PHY_INSIDE=0)
 endforeach()
 
 # The same cases over the DesignWare MAC's engine and a model of its block, with the facts of each chip that has it.

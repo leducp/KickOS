@@ -91,7 +91,15 @@ devices:
   # Index Allocation, p.1799).
   edma: { window: [0x400E8000, 0x4000], bus_master: true, ref: "Table 3-2 AIPS-1 memory map, p.37" }
   dcp: { window: [0x402FC000, 0x4000], bus_master: true, ref: "Table 3-4 AIPS-3 memory map, p.39" }
-  enet: { window: [0x402D8000, 0x4000], bus_master: true, ref: "Table 3-4 AIPS-3 memory map, p.39" }
+  # Its clocks are the CCM's, and the direction of its RMII clock IOMUXC_GPR1's.
+  enet:
+    window: [0x402D8000, 0x4000]
+    bus_master: true
+    phy_reset: true # a pin of GPIO2
+    classes: { eth: [] }
+    ref: "Table 3-4 AIPS-3 memory map, p.39"
+    lines:
+      mac: { number: 114, trigger: level, ref: "Table 4-2 CM7 domain interrupt summary, p.48" }
   enet2: { window: [0x402D4000, 0x4000], bus_master: true, ref: "Table 3-4 AIPS-3 memory map, p.39" }
   usdhc1: { window: [0x402C0000, 0x4000], bus_master: true, ref: "Table 3-4 AIPS-3 memory map, p.39" }
   usdhc2: { window: [0x402C4000, 0x4000], bus_master: true, ref: "Table 3-4 AIPS-3 memory map, p.39" }
@@ -112,6 +120,8 @@ devices:
   ccm: { window: [0x400FC000, 0x4000], owner: kernel, ref: "Table 3-2 AIPS-1 memory map, p.36" }
   # The PLLs, PLL_USB1 among them.
   ccm_analog: { window: [0x400D8000, 0x1000], owner: kernel, ref: "14.8 CCM Analog Memory Map/Register Definition, p.1089" }
+  # The fuses, the Ethernet address of the board among them.
+  ocotp: { window: [0x401F4000, 0x4000], owner: kernel, ref: "Table 3-3 AIPS-2 memory map, p.38" }
   usbphy1: { window: [0x400D9000, 0x1000], owner: kernel, ref: "43.4 USB PHY Memory Map/Register Definition, p.2522" }
   # The rest of the USB slot: OTG2's core and the unused space up to the non-core block, then
   # that block and the unused space to the slot's end. Opening the slot for OTG1 opens these
@@ -189,10 +199,12 @@ memory:
 # ALT8 or ALT9 and three on the others, and ALT5 is the pad's GPIO.
 # Bit 5 says the word carries SW_PAD_CTL_PAD, as every row's does. What a row leaves out is what most
 # pads reset to: the keeper, R0/6, 150 MHz, the slow slew. `up` and `down` are 100 kohm; drive 0 is the output
-# driver off and drive n is R0/n.
+# driver off and drive n is R0/n. ALT6 takes SION (bit 4) with it: the ENET drives its RMII clock out of the pad and
+# takes it back in from there (11.2.2). Every ALT6 row below is its.
 pad:
   mask: 0xFF7FF7
   arm: 0x20
+  selectors: { alt6: 0x10 }
   input_select: { shift: 20, mask: 0xF, enable: 0x10000 }
   release: 0x5
   settings:
@@ -221,3 +233,19 @@ pins:
   GPIO_AD_B0_02: { alt2: lpuart6.tx }
   GPIO_AD_B0_03:
     alt2: { function: lpuart6.rx, input_select: 1, ref: "11.6.336 LPUART6_RX_SELECT_INPUT, p.855" }
+  GPIO_B1_04:
+    alt3: { function: enet.rx_data0, input_select: 1, ref: "11.6.265 ENET0_RXDATA_SELECT_INPUT, p.792" }
+  GPIO_B1_05:
+    alt3: { function: enet.rx_data1, input_select: 1, ref: "11.6.266 ENET1_RXDATA_SELECT_INPUT, p.793" }
+  GPIO_B1_06:
+    alt3: { function: enet.rx_en, input_select: 1, ref: "11.6.267 ENET_RXEN_SELECT_INPUT, p.794" }
+  GPIO_B1_07: { alt3: enet.tx_data0 }
+  GPIO_B1_08: { alt3: enet.tx_data1 }
+  GPIO_B1_09: { alt3: enet.tx_en }
+  GPIO_B1_10:
+    alt6: { function: enet.ref_clk, input_select: 1, ref: "11.6.263 ENET_IPG_CLK_RMII_SELECT_INPUT, p.791" }
+  GPIO_B1_11:
+    alt3: { function: enet.rx_er, input_select: 1, ref: "11.6.268 ENET_RXERR_SELECT_INPUT, p.795" }
+  GPIO_B1_14: { alt0: enet.mdc }
+  GPIO_B1_15:
+    alt0: { function: enet.mdio, input_select: 2, ref: "11.6.264 ENET_MDIO_SELECT_INPUT, p.791" }

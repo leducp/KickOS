@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -23,6 +24,10 @@ namespace kickos::test
         bool mute = false; // gives its clock and does not answer yet
         uint16_t reg[32] = {};
         std::vector<std::pair<uint32_t, uint16_t>> writes;
+        bool has_own = false;          // has registers past the 16 standard ones
+        std::function<bool()> settled; // whether it is far enough out of its reset, where a case asks
+
+        bool answers(uint32_t to) const { return present and to == address and (not settled or settled()); }
 
         Phy()
         {

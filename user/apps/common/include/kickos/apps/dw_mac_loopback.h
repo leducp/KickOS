@@ -15,16 +15,18 @@
 
 namespace kickos::apps
 {
-    constexpr EthEvents DW_MAC_EVENTS = {0x1014, 0x101C, 1u << 6}; // STATUS, INTERRUPT_ENABLE, RI
+    constexpr EthEvents DW_MAC_EVENTS = {0x1014, 0x101C, 1u << 6, 16u}; // STATUS, INTERRUPT_ENABLE, RI
 
     struct DwMacLoopback
     {
         static constexpr uintptr_t MII_ADDRESS = 0x0010;
         static constexpr uintptr_t MII_DATA = 0x0014;
         static constexpr uintptr_t MMC_CONTROL = 0x0100;
-        static constexpr uint32_t OWN = 1u << 31;
         static constexpr uint32_t DEPTH = EthLoopback::DEPTH;
         static constexpr uint32_t SHORTEST = EthLoopback::SHORTEST;
+
+        static constexpr struct kos_eth_coalesce SETTINGS[]
+            = {{8u, 0u, 0u, 0u}, {0u, 0u, 4u, 0u}, {0u, 50u, 0u, 0u}, {4u, 100u, 8u, 0u}, {0u, 0u, 0u, 0u}};
 
         EthLoopback& eth;
         uint8_t stranger[KOS_ETH_ADDR_LEN]; // an address that is not the port's
@@ -32,106 +34,6 @@ namespace kickos::apps
         void close()
         {
             (void)kos_eth_close(&eth.port);
-        }
-
-        // From a frame there in its slot to the wake it raises: the mean and the worst in us, over frames sent at every
-        // phase of the watchdog's clock. False for one that is not told.
-        bool time_to_a_wake(uint32_t* mean, uint32_t* worst)
-        {
-            constexpr uint32_t FRAMES = 200u;
-            int64_t sum = 0;
-            int64_t most = 0;
-            for (uint32_t i = 0; i < FRAMES; i++)
-            {
-                (void)eth.drain(1000);
-                uint32_t volatile const* const slot
-                    = reinterpret_cast<uint32_t volatile*>(eth.port.memory + 16u * eth.port.rx.next);
-                eth.spin(i * 7u % 61u);
-                if (not eth.send(SHORTEST, i))
-                {
-                    return false;
-                }
-                while ((slot[0] & OWN) != 0u)
-                {
-                }
-                int64_t const from = eth.now();
-                if (not eth.told(5000))
-                {
-                    return false;
-                }
-                int64_t const took = eth.now() - from;
-                sum += took;
-                if (took > most)
-                {
-                    most = took;
-                }
-            }
-            *mean = static_cast<uint32_t>(sum / FRAMES / 1000);
-            *worst = static_cast<uint32_t>(most / 1000);
-            return true;
-        }
-
-        // The timer ends up to a step early, 4 us at most. `at_once` is the way to the thread, the mean with no time to
-        // wait for, which a call for 0 us measures.
-        bool a_time_is_kept(uint32_t usecs, uint32_t* at_once)
-        {
-            struct kos_eth_coalesce set = {0u, usecs, 0u, 0u};
-            uint32_t mean = 0;
-            uint32_t worst = 0;
-            if (eth.open_looped(set) != 0 or kos_eth_coalesce_get(&eth.port, &set) != 0
-                or not time_to_a_wake(&mean, &worst))
-            {
-                return false;
-            }
-            char msg[96];
-            ksnprintf(msg, sizeof(msg), "[%s] a time of %u us, set as %u: %u us, %u at worst\n", eth.name,
-                      static_cast<unsigned>(usecs), static_cast<unsigned>(set.rx_usecs), static_cast<unsigned>(mean),
-                      static_cast<unsigned>(worst));
-            kos::print(msg);
-            if (usecs == 0u)
-            {
-                *at_once = mean;
-                return worst <= 25u;
-            }
-            return mean + 4u >= *at_once + set.rx_usecs and worst <= set.rx_usecs + 25u;
-        }
-
-        // Keeps the transmit ring full of frames nobody takes, and counts the wakes of its refusals. The rooms still hold
-        // the frame from their last use, so that filling one takes no longer than the wire does.
-        uint32_t wakes_to_send(uint32_t frames)
-        {
-            uint32_t waits = 0;
-            eth.frame_make(eth.out, 1000u, 1u, stranger);
-            for (uint32_t i = 0; i < frames;)
-            {
-                void* room = nullptr;
-                int32_t const rc = kos_eth_tx_take(&eth.port, &room);
-                if (rc == -KOS_EAGAIN)
-                {
-                    waits++;
-                    if (not eth.told(5000))
-                    {
-                        return 0u;
-                    }
-                }
-                else if (rc < 0)
-                {
-                    return 0u;
-                }
-                else
-                {
-                    if (i < DEPTH)
-                    {
-                        memcpy(room, eth.out, 1000u);
-                    }
-                    if (kos_eth_tx_give(&eth.port, room, 1000u) != 0)
-                    {
-                        return 0u;
-                    }
-                    i++;
-                }
-            }
-            return waits;
         }
 
         // With all rooms but two kept, the count is never reached: the ring that runs empty tells of the room.
@@ -146,7 +48,7 @@ namespace kickos::apps
                     return false;
                 }
             }
-            uint32_t const wakes = wakes_to_send(200u);
+            uint32_t const wakes = eth.wakes_to_send(200u, stranger);
             eth.harness.note_rc("wakes for 200 frames, two at a time", wakes);
             bool const told = wakes >= 90u;
             for (void* room : kept)
@@ -157,42 +59,6 @@ namespace kickos::apps
                 }
             }
             return told;
-        }
-
-        // Changes the coalescing with frames under way.
-        bool changed_under_traffic()
-        {
-            struct kos_eth_coalesce const settings[]
-                = {{8u, 0u, 0u, 0u}, {0u, 0u, 4u, 0u}, {0u, 50u, 0u, 0u}, {4u, 100u, 8u, 0u}, {0u, 0u, 0u, 0u}};
-            uint32_t sent = 0;
-            uint32_t came = 0;
-            for (uint32_t round = 0; round < 500u; round++)
-            {
-                for (uint32_t i = 0; i < 6u; i++)
-                {
-                    if (not eth.send(SHORTEST + sent % 200u, sent))
-                    {
-                        return false;
-                    }
-                    sent++;
-                }
-                eth.spin(round * 13u % 400u);
-                struct kos_eth_coalesce set = settings[round % 5u];
-                if (kos_eth_coalesce_set(&eth.port, &set) != 0)
-                {
-                    return false;
-                }
-                while (came < sent)
-                {
-                    if (not eth.comes(SHORTEST + came % 200u, came))
-                    {
-                        eth.harness.note_rc("the frame", static_cast<int64_t>(came));
-                        return false;
-                    }
-                    came++;
-                }
-            }
-            return eth.port.rx_errors + eth.port.tx_errors == 0u;
         }
 
         // The counters of the block count from the reset on, and one at half its range may interrupt.
@@ -266,7 +132,7 @@ namespace kickos::apps
             uint32_t at_once = 0;
             for (uint32_t usecs : {0u, 20u, 50u, 200u, 5000u})
             {
-                harness.check(a_time_is_kept(usecs, &at_once), "a frame is told at its time, not before and not later");
+                harness.check(eth.a_time_is_kept(usecs, &at_once), "a frame is told at its time, not before and not later");
                 close();
             }
             struct kos_eth_coalesce both = {4u, 500u, 0u, 0u};
@@ -278,16 +144,16 @@ namespace kickos::apps
             harness.check(kos_eth_coalesce_set(&eth.port, &timed) == -KOS_ENOTSUP, "a time for sent frames is refused");
             close();
 
-            harness.check(eth.open_looped(0u) == 0 and wakes_to_send(800u) >= 700u, "each frame sent tells of its room");
+            harness.check(eth.open_looped(0u) == 0 and eth.wakes_to_send(800u, stranger) >= 700u, "each frame sent tells of its room");
             close();
             struct kos_eth_coalesce sent = {0u, 0u, 4u, 0u};
             harness.check(eth.open_looped(sent) == 0, "sent frames are counted");
-            uint32_t const wakes = wakes_to_send(800u);
+            uint32_t const wakes = eth.wakes_to_send(800u, stranger);
             harness.note_rc("wakes for 800 frames", wakes);
             harness.check(wakes >= 150u and wakes <= 200u, "and tell of room four at a time");
             harness.check(told_of_an_empty_ring(), "or as the ring runs empty");
             close();
-            harness.check(eth.open_looped(0u) == 0 and changed_under_traffic(),
+            harness.check(eth.open_looped(0u) == 0 and eth.changed_under_traffic(SETTINGS),
                           "the coalescing changes under traffic, and no frame is lost");
             close();
         }
