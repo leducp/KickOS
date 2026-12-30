@@ -204,9 +204,7 @@
 /* Image n's libc state, sized by the newlib profile it links: the absolute symbol its user
  * library defines, which tools/image-link.py renames per image where the final link places
  * every image, and which a link of one image reads as its own. */
-#if !KICKOS_LIBC_REENT
-#define KICKOS_REENT_CARVE_OF(n) 0
-#elif KICKOS_IMAGES_PLACED
+#if KICKOS_IMAGES_PLACED
 #define KICKOS_REENT_CARVE_OF(n) KICKOS_LD_IMAGE_SYM(n, reent_carve)
 #else
 #define KICKOS_REENT_CARVE_OF(n) KICKOS_LD_C_SYM(__kickos_reent_carve)

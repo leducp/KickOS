@@ -3,14 +3,17 @@
 
 # The cache maintenance a region chip owes a block when a region of another memory type than its
 # last one is seated over it, at the three seats: a self-grant, and a new thread's windows, task
-# data and stack. Over the REAL kernel/thread/thread.cc, kernel/syscall/syscall_mem.cc,
-# kernel/grant/grant.cc and kernel/mem/ramown.cc at armv7m's KICKOS_ARCH_ARENA_DCACHE, the arch's
-# maintenance counted in its place. Linked with --gc-sections: only the seats' own callees need
-# a seam.
+# data and stack. Over the REAL kernel/thread/thread.cc, tls.cc and reent.cc,
+# kernel/syscall/syscall_mem.cc, kernel/grant/grant.cc and kernel/mem/ramown.cc at armv7m's
+# KICKOS_ARCH_ARENA_DCACHE, the arch's maintenance counted in its place. Linked with
+# --gc-sections: only the seats' own callees need a seam.
 kickos_add_unit_test(NAME region_sync
   SOURCES region_sync.cc "${PROJECT_SOURCE_DIR}/tests/unit/common/kpanic_seam.cc"
           "${PROJECT_SOURCE_DIR}/tests/unit/common/region_seam.cc"
+          "${PROJECT_SOURCE_DIR}/tests/unit/common/image_record_seam.cc"
           "${PROJECT_SOURCE_DIR}/kernel/thread/thread.cc"
+          "${PROJECT_SOURCE_DIR}/kernel/thread/tls.cc"
+          "${PROJECT_SOURCE_DIR}/kernel/thread/reent.cc"
           "${PROJECT_SOURCE_DIR}/kernel/syscall/syscall_mem.cc"
           "${PROJECT_SOURCE_DIR}/kernel/grant/grant.cc"
           "${PROJECT_SOURCE_DIR}/kernel/mem/ramown.cc"

@@ -100,12 +100,11 @@ KOS_IMAGE_RULE(DECL_START, "it has declarations and no task entry, or a task ent
 KOS_IMAGE_RULE(CAS, "its compare-and-swap sequence has one end missing or ends before it starts",
     h.cas_start <= h.cas_store and (h.cas_start == 0) == (h.cas_store == 0))
 KOS_IMAGE_RULE(REENT_CARVE, "its libc state is off the stack alignment or leaves no room for the kernel's cell",
-    b.reent_cell == 0
-    or (h.reent_carve >= b.reent_cell and aligned(h.reent_carve, b.stack_align)))
+    h.reent_carve >= b.reent_cell and aligned(h.reent_carve, b.stack_align))
 KOS_IMAGE_RULE(REENT_MAX, "its libc state takes more of a stack than any libc of this kernel",
-    b.reent_cell == 0 or h.reent_carve <= b.reent_max)
+    h.reent_carve <= b.reent_max)
 KOS_IMAGE_RULE(REENT_WIDTH, "its libc state runs into the kernel's cell",
-    b.reent_cell == 0 or h.reent_width <= h.reent_carve - b.reent_cell)
+    h.reent_width <= h.reent_carve - b.reent_cell)
 
 KOS_IMAGE_SPAN_RULE(TLS_SIZES, "its thread-local data is initialised past its end",
     h.tls_init <= h.tls_total)

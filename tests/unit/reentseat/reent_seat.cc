@@ -17,8 +17,8 @@
 
 #include <stdint.h>
 
-#if not KICKOS_LIBC_REENT or not KICKOS_HAVE_ASPACE
-#error "this gate's posture is a translating backend with the libc reentrant seam on"
+#if not KICKOS_HAVE_ASPACE
+#error "this gate's posture is a translating backend"
 #endif
 
 using namespace kickos;

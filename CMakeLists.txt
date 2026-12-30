@@ -200,8 +200,7 @@ else()
 endif()
 
 set(KICKOS_HAVE_LIBC 1)
-add_compile_definitions(KICKOS_LIBC_REENT=${KICKOS_LIBC_REENT}
-                        KICKOS_LINKER_WEAK_UNDEF=${KICKOS_LINKER_WEAK_UNDEF})
+add_compile_definitions(KICKOS_LINKER_WEAK_UNDEF=${KICKOS_LINKER_WEAK_UNDEF})
 
 option(KICKOS_BUILD_APPS          "Build in-tree demo applications"          ON)
 option(KICKOS_BUILD_TESTS         "Register CTest cases"                     ON)
@@ -460,13 +459,9 @@ if(KICKOS_LIBC_NANO_DEFAULT)
   set(KICKOS_LIBC_DEFAULT nano)
 endif()
 foreach(_kos_profile IN LISTS KICKOS_LIBC_PROFILES)
-  set(KICKOS_REENT_STATE_${_kos_profile} 0)
-  set(KICKOS_REENT_CARVE_${_kos_profile} 0)
-  if(KICKOS_LIBC_REENT)
-    kickos_reent_state(${_kos_profile} KICKOS_REENT_STATE_${_kos_profile})
-    math(EXPR KICKOS_REENT_CARVE_${_kos_profile}
-         "(${KICKOS_REENT_STATE_${_kos_profile}} + ${KICKOS_REENT_CELL_WORDS} * ${CMAKE_SIZEOF_VOID_P} + ${KICKOS_STACK_ALIGN} - 1) / ${KICKOS_STACK_ALIGN} * ${KICKOS_STACK_ALIGN}")
-  endif()
+  kickos_reent_state(${_kos_profile} KICKOS_REENT_STATE_${_kos_profile})
+  math(EXPR KICKOS_REENT_CARVE_${_kos_profile}
+       "(${KICKOS_REENT_STATE_${_kos_profile}} + ${KICKOS_REENT_CELL_WORDS} * ${CMAKE_SIZEOF_VOID_P} + ${KICKOS_STACK_ALIGN} - 1) / ${KICKOS_STACK_ALIGN} * ${KICKOS_STACK_ALIGN}")
 endforeach()
 # The link refuses a program whose header states a larger carve (image_rules.def, REENT_MAX).
 set(KICKOS_REENT_CARVE_MAX 0)
@@ -764,7 +759,6 @@ if(TARGET kickos_kernel)
     KICKOS_ARM_MPU_SYSMPU=3
     KICKOS_ARM_MPU=${_kickos_arm_mpu}
     KICKOS_ARCH_SIM=${KICKOS_ARCH_SIM}
-    KICKOS_LIBC_REENT=${KICKOS_LIBC_REENT}
     KICKOS_REENT_PER_THREAD=${KICKOS_REENT_PER_THREAD}
     KICKOS_REENT_CELL_WORDS=${KICKOS_REENT_CELL_WORDS}
     KICKOS_THREAD_KEYS=${KICKOS_THREAD_KEYS}

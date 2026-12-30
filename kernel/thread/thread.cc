@@ -704,7 +704,6 @@ namespace kickos
             arch_context_second_arg(&t->ctx, reinterpret_cast<uintptr_t>(entry));
         }
 #endif
-#if KICKOS_LIBC_REENT
         // Idle runs on the shared state, which is what every prime copies from.
         t->reent = reent_shared_state();
         if (carve_home != nullptr and kernel().threads.index_of(t) >= 0)
@@ -714,7 +713,6 @@ namespace kickos
             reent_cell_seat(carve_home, stack_base, t->lock_id, tls_libc_carve(image));
             reent_prime(carve_home, image);
         }
-#endif
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
         arch_trace_stamp_id(&t->ctx, t->id);
 #endif

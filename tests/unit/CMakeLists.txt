@@ -3,12 +3,11 @@
 
 kickos_host_directory()
 
-# The posture every test here starts from: a kernel that gives its threads no libc state, no
-# thread_local and no kernel stack block, which a test of one of them states itself. The sim's own
-# has all three. KICKOS_UNIT_KERNEL_DEFS is kickos_kernel's definitions under it.
-set(_unit_posture KICKOS_TLS=0 KICKOS_LIBC_REENT=0 KICKOS_REENT_PER_THREAD=0
-                  KICKOS_REENT_CARVE_MAX=0 KICKOS_KERNEL_STACKS=0)
-set(_unit_re "^KICKOS_(TLS|TLS_STRIDE|TLS_STRIDE_LOG2|LIBC_REENT|REENT_PER_THREAD|REENT_CARVE_MAX|KERNEL_STACKS)=")
+# The posture every test here starts from: a kernel that gives its threads no thread_local and no
+# kernel stack block, which a test of one of them states itself. The sim's own has both.
+# KICKOS_UNIT_KERNEL_DEFS is kickos_kernel's definitions under it.
+set(_unit_posture KICKOS_TLS=0 KICKOS_KERNEL_STACKS=0)
+set(_unit_re "^KICKOS_(TLS|TLS_STRIDE|TLS_STRIDE_LOG2|KERNEL_STACKS)=")
 get_directory_property(_unit_defs COMPILE_DEFINITIONS)
 list(FILTER _unit_defs EXCLUDE REGEX "${_unit_re}")
 set_directory_properties(PROPERTIES COMPILE_DEFINITIONS "${_unit_defs};${_unit_posture}")

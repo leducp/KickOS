@@ -144,7 +144,7 @@ namespace kickos
             t->gen = gen;
             t->domain = d;
             t->image = static_cast<uint8_t>(image);
-#if KICKOS_LIBC_REENT and not KICKOS_REENT_PER_THREAD
+#if not KICKOS_REENT_PER_THREAD
             t->reent_seat = reinterpret_cast<void*>(image_record(image).reent_seat);
 #endif
             // A task whose members are all cancelled ends with this status.

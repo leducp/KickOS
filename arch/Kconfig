@@ -287,10 +287,6 @@ config KICKOS_LINKER_WEAK_UNDEF
 	default 0 if ARCH_X86_64
 	default 1
 
-config KICKOS_LIBC_REENT
-	int
-	default 1
-
 # Where libc asks __getreent the thread pointer answers it: every lx6, armv8a, rv64imac, x86_64
 # and sim image, whose newlib the KickOS toolchain builds dynamic-reent. Elsewhere libc reads
 # _impure_ptr, one word seated at every switch, which is correct only while one core runs its

@@ -15,8 +15,7 @@
 
 #include <stdint.h>
 
-#if not KICKOS_LIBC_REENT or KICKOS_REENT_PER_THREAD or KICKOS_HAVE_ASPACE \
-    or not KICKOS_ARCH_SWITCH_LANDS_LATER
+#if KICKOS_REENT_PER_THREAD or KICKOS_HAVE_ASPACE or not KICKOS_ARCH_SWITCH_LANDS_LATER
 #error "this gate's posture is one seated word on a region backend whose switch lands later"
 #endif
 

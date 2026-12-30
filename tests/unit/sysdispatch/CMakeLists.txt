@@ -16,11 +16,13 @@ set(_sys_aspace "${_k}/syscall/syscall.cc" "${_k}/syscall/syscall_thread.cc"
                 "${_k}/syscall/syscall_mem.cc" "${_k}/syscall/syscall_dma.cc" "${_k}/mem/dma.cc"
                 "${_k}/mem/aspace.cc" "${_k}/mem/vrange.cc" "${_k}/mem/ustack.cc"
                 "${_k}/domain/domain.cc" "${_k}/thread/thread.cc" "${_k}/thread/tls.cc"
+                "${_k}/thread/reent.cc" "${_common}/image_record_seam.cc"
                 "${_k}/grant/grant.cc" "${_k}/syscall/word.cc" "${_k}/time/realtime.cc")
 set(_sys_region "${_k}/syscall/syscall.cc" "${_k}/syscall/syscall_thread.cc"
                 "${_k}/init/terminal.cc"
                 "${_k}/syscall/syscall_mem.cc" "${_k}/syscall/syscall_dma.cc" "${_k}/mem/dma.cc"
                 "${_k}/mem/ramown.cc" "${_k}/thread/thread.cc" "${_k}/thread/tls.cc"
+                "${_k}/thread/reent.cc" "${_common}/image_record_seam.cc"
                 "${_k}/grant/grant.cc" "${_k}/time/realtime.cc")
 set_source_files_properties(${_sys_aspace} ${_sys_region} DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
   PROPERTIES COMPILE_OPTIONS "-ffreestanding;-ffunction-sections;-fdata-sections")

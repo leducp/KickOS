@@ -181,13 +181,10 @@ if(KICKOS_BUILD_TESTS AND NOT (KICKOS_ARCH STREQUAL "sim"))
   endif()
   # One member of libkickos_user.a, never the whole archive: the rest is unprivileged. A
   # thread_local in newlib_reent.cc is read on the wrong thread pointer, since the context
-  # switch seats its word. x86_64 builds no newlib_reent.cc, and the gate refuses a scan that
-  # names a missing member.
-  if(NOT KICKOS_ARCH STREQUAL "x86_64")
-    foreach(_p IN LISTS KICKOS_LIBC_PROFILES)
-      list(APPEND _no_tls_scan "$<TARGET_FILE:kickos_user_${_p}>::newlib_reent.cc.obj")
-    endforeach()
-  endif()
+  # switch seats its word.
+  foreach(_p IN LISTS KICKOS_LIBC_PROFILES)
+    list(APPEND _no_tls_scan "$<TARGET_FILE:kickos_user_${_p}>::newlib_reent.cc.obj")
+  endforeach()
   add_test(
     NAME    no_privileged_tls
     COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_no_privileged_tls.sh"
@@ -391,8 +388,7 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
   if(EXISTS "${PROJECT_SOURCE_DIR}/boards/${KICKOS_BOARD}/${KICKOS_CHIP}.ld")
     set(_ld "${PROJECT_SOURCE_DIR}/boards/${KICKOS_BOARD}/${KICKOS_CHIP}.ld")
   endif()
-  set(_ld_stack_defs -DKICKOS_LIBC_REENT=${KICKOS_LIBC_REENT}
-                     -DKICKOS_USER_STACK_SIZE=${KICKOS_USER_STACK_SIZE}
+  set(_ld_stack_defs -DKICKOS_USER_STACK_SIZE=${KICKOS_USER_STACK_SIZE}
                      -DKICKOS_ROOT_STACK_SIZE=${KICKOS_ROOT_STACK_SIZE}
                      -DKICKOS_MIN_STACK_SIZE=${KICKOS_MIN_STACK_SIZE})
   # A chip may ship no script: x86_64 is a PE32+ UEFI image linked by its own `ld -m i386pep`
@@ -471,8 +467,7 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
     else()
       list(APPEND _ld_defs -DKICKOS_TLS=0)
     endif()
-    # KICKOS_TLS_CARVE_ASSERT's stacks and floors, and whether a pool thread's stack gives its
-    # libc state below the TLS block (KICKOS_REENT_CARVE_OF).
+    # KICKOS_TLS_CARVE_ASSERT's stacks and floors.
     list(APPEND _ld_defs ${_ld_stack_defs})
     # Unset keeps the chip script's freestanding default; a full-C++ build needs a larger
     # window for the heap and libstdc++/unwind state.

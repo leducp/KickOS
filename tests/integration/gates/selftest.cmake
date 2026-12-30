@@ -144,10 +144,6 @@ set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_D
              ${_selftest_sources})
 list(APPEND KICKOS_EXPECT_SKIPS ${_selftest_short})
 
-if(KICKOS_KERNEL_CORES GREATER 1 AND NOT KICKOS_LIBC_REENT)
-  list(APPEND KICKOS_EXPECT_SKIPS reent_per_thread_cores)
-endif()
-
 # Peer-dependent arms skip when an AMP image runs alone; the merged partition gate requires them
 # to run when a peer is available.
 if(KICKOS_AMP_NODE AND KICKOS_AMP_OWN_IMAGE)
