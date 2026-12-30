@@ -8,6 +8,8 @@
 
 import copy
 
+from . import pmp
+from .chip import function_window
 from .composition import (
     Cache, admit_composition, amp_port, gate_unit, psci_released, read_composition, region_size,
 )
@@ -21,18 +23,20 @@ LED_NODE = 0
 
 
 class Row:
-    """One row of the gate assignment: a region of a region gate, or a register of a per-peripheral
-    gate, given to a node."""
+    """One row of the gate assignment: a region of a region gate, a register of a per-peripheral gate,
+    given to a node, or a range of one node's own `pmp` gate, no access closing it."""
 
-    def __init__(self, gate, node, base, size, access, register=0, grant=None):
+    def __init__(self, gate, node, base, size, access, register=0, grant=None, what=None):
         self.gate = gate
         self.node = node
         self.base = base
         self.size = size
         self.access = access
         self.register = register
-        # The grant that made the row, or None for the kernel's own.
+        # The grant or the Line that made the row, or None for the kernel's own.
         self.grant = grant
+        # What it covers, in a refusal's words.
+        self.what = what
 
     def end(self):
         return self.base + self.size
@@ -244,36 +248,43 @@ def check_reset_owner(files, admitted, manifest):
                                 % (task.label(), k, owner))
 
 
-def led_windows(made):
-    """[(device name, base, end)] the board's addressable diagnostic LED is driven through, or [] where
-    the LED is not addressable. Never the pin's port: no chip grants a pin alone, only its whole bank."""
+def led_window(made):
+    """(device name, base, end) that LED_NODE's kernel drives the board's diagnostic LED through and no other
+    node may have, or None: the device of an addressable LED, and the port of a level one where the gate is
+    `pmp`, whose entries would close it to LED_NODE. Elsewhere a port stays open to every kernel, and no chip
+    grants a pin alone, only its whole bank."""
     board = made.board
-    if board is None or board.diag_led is None or board.diag_led[2] != "addressable":
-        return []
+    if board is None or board.diag_led is None:
+        return None
     chip = made.chip
-    if chip.addressable_led not in chip.devices:
-        return []
-    device = chip.devices[chip.addressable_led]
-    return [(device.name, device.window[0], device.window[0] + device.window[1])]
+    pin, active, kind = board.diag_led
+    if kind == "addressable" and chip.addressable_led in chip.devices:
+        device = chip.devices[chip.addressable_led]
+        return (device.name, device.window[0], device.window[0] + device.window[1])
+    if kind != "addressable" and is_pmp(chip):
+        name, base, size = port_window(chip, pin)
+        return (name, base, base + size)
+    return None
 
 
 def check_led(files, admitted):
-    """partition.led: a node other than LED_NODE holding the device the board's addressable diagnostic
-    LED is driven through, which LED_NODE's kernel takes back at its terminal panic."""
+    """partition.led: a node other than LED_NODE that has the device the board's diagnostic LED is driven
+    through, granted or for the interrupt of a pin. LED_NODE's kernel drives it at its terminal panic."""
     for k, made in enumerate(admitted):
-        if k == LED_NODE:
+        window = led_window(made)
+        if k == LED_NODE or window is None:
             continue
-        windows = led_windows(made)
-        for grant in mem_grants(made):
-            if grant.space != "mem":
-                continue
-            for name, base, end in windows:
-                if grant.base < end and base < grant.end():
-                    files[k].refuse(grant.node, "partition.led",
-                                    "%s holds `%s` on node %d, and node %d's kernel drives the board's "
-                                    "addressable diagnostic LED through `%s` at its terminal panic"
-                                    % (grant.task.label(), grant.path, k, LED_NODE, name))
-                    break
+        name, base, end = window
+        held = [(grant, "holds", grant.base, grant.end()) for grant in mem_grants(made) if grant.space == "mem"]
+        if is_pmp(made.chip):
+            held.extend((line, "takes", port, port + size)
+                        for _, line, port, size in pin_ports(made.chip, [(k, line) for task in made.tasks
+                                                                         for line in task.lines]))
+        for item, verb, start, stop in held:
+            if start < end and base < stop:
+                files[k].refuse(item.node, "partition.led",
+                                "%s %s `%s` on node %d, and node %d's kernel drives the board's diagnostic LED through "
+                                "`%s` at its terminal panic" % (item.task.label(), verb, item.path, k, LED_NODE, name))
 
 
 def check_unserved(files, admitted, manifest):
@@ -484,10 +495,12 @@ def coalesce(rows):
         if merged and touches(merged[-1], row):
             last = merged[-1]
             last.size = row.end() - last.base
+            if row.what is not None:
+                last.what = "%s with %s" % (last.what, row.what)
             if last.grant is None:
                 last.grant = row.grant
             continue
-        merged.append(Row(row.gate, row.node, row.base, row.size, row.access, row.register, row.grant))
+        merged.append(Row(row.gate, row.node, row.base, row.size, row.access, row.register, row.grant, row.what))
     return merged
 
 
@@ -495,23 +508,119 @@ def touches(row, after):
     return row.node == after.node and row.access == after.access and row.end() == after.base
 
 
-def derive_gate(chip, manifest, grants, nodes, refuse):
-    """The gate assignment, each row a Row. `grants` holds each memory-window grant as (node, Grant),
-    `nodes` is the partition's node count, and `refuse(node, Grant or None, message)` reports
-    partition.gate-budget: a gate whose rows outnumber its regions less its catch-all, a grant no
-    register or region gate fronts, or a register two nodes' grants would each be assigned."""
+def console_of(chip, manifest, k):
+    """(device, base, size) of the console the kernel of node `k` drives, or None."""
+    if k >= len(manifest.amp_consoles) or manifest.amp_consoles[k] == "none":
+        return None
+    device = chip.devices.get(manifest.amp_consoles[k][len("/raw/"):])
+    if device is None or device.window is None:
+        return None
+    return (device,) + device.window
+
+
+def pin_ports(chip, lines):
+    """[(node, Line, base, size)]: the registers of the port through which each pin of `lines`, (node, Line)
+    pairs, interrupts, and which that node's kernel drives for it."""
+    return [(k, line) + port_window(chip, line.pin)[1:] for k, line in lines if line.pin is not None]
+
+
+def port_window(chip, pin):
+    """(device name, base, size) of the port `pin` is in."""
+    function = chip.pins[pin]["gpio"]
+    device = chip.devices[function.split(".")[0]]
+    return device.name, function_window(chip, function), device.window[1]
+
+
+def is_pmp(chip):
+    return chip.partition_gate is not None and chip.partition_gate.kind == "pmp"
+
+
+def pmp_rows(chip, manifest, grants, lines, nodes, refuse):
+    """What each node's locked PMP entries say, node by node, in the order a core checks them. Node 0 starts
+    the others and holds what they lack: its rows close each peer's slice and devices to it, and the
+    rest is open. Any other node's rows list what it may touch, and the rest is closed. So a device no
+    node names is node 0's alone."""
+    if manifest.amp_slices is None or manifest.amp_window is None:
+        return []
+    held = [(k, grant.base, grant.size, grant, "`%s`" % grant.path) for k, grant in grants]
+    for k in range(nodes):
+        console = console_of(chip, manifest, k)
+        if console is not None:
+            held.append((k, console[1], console[2], None, "its console"))
+    for k, line, base, size in pin_ports(chip, lines):
+        for j, other, other_size, grant, what in held:
+            if j != k and other < base + size and base < other + other_size:
+                refuse(k, line, "%s takes `%s` on node %d, whose kernel drives the registers of the pin's port for it, "
+                                "and node %d has them, for %s" % (line.task.label(), line.path, k, j, what))
+        held.append((k, base, size, line, "the port of `%s`" % line.path))
+    # A console its driver holds, and a port two pins share, are one range each.
+    devices = {}
+    for k, base, size, grant, what in held:
+        devices.setdefault((k, base, size), (grant, what))
+    rows = []
+    for k in range(nodes):
+        rows.append(Row(0, k, manifest.amp_window[0], manifest.amp_window[1], "rw", what="the partition's window"))
+        if k == 0:
+            rows.extend(Row(0, 0, base, size, "", what="node %d's slice" % (j + 1))
+                        for j, (base, size) in enumerate(manifest.amp_slices[1:nodes]))
+            rows.extend(coalesce([Row(0, 0, base, size, "", 0, grant, what)
+                                  for (j, base, size), (grant, what) in devices.items() if j != 0]))
+            continue
+        rows.append(Row(0, k, manifest.amp_slices[k][0], manifest.amp_slices[k][1], "rwx", what="its slice"))
+        shared = [Row(0, k, w.base, w.size, "rw", what=w.label) for w in chip.partition_gate.every_node]
+        rows.extend(coalesce(shared + [Row(0, k, base, size, "rw", 0, grant, what)
+                                       for (j, base, size), (grant, what) in devices.items() if j == k]))
+    owners = {id(grant): k for k, base, size, grant, what in held if grant is not None}
+    for k in range(nodes):
+        check_entries(chip, k, node_entries(rows, k), owners, refuse)
+    return rows
+
+
+def node_entries(rows, k):
+    """The PMP entries of node `k` (pmp.entries_of), from the rows of a `pmp` gate."""
+    return pmp.entries_of([row for row in rows if row.node == k], k == 0)
+
+
+def check_entries(chip, k, entries, owners, refuse):
+    """partition.gate-budget, where the last device of the node's entries is granted: node 0's are its peers'."""
+    if len(entries) <= chip.partition_gate.entries:
+        return
+    grants = [row.grant for cfg, address, row in entries if row is not None and row.grant is not None]
+    grant = None
+    owner = k
+    if grants:
+        grant = grants[-1]
+        owner = owners[id(grant)]
+    taken = {}
+    for cfg, address, row in entries:
+        name = "everything else"
+        if row is not None:
+            name = row.what
+        taken[name] = taken.get(name, 0) + 1
+    refuse(owner, grant, "node %d needs %d locked PMP entries, and a core of chip `%s` has %d: %s. A range takes one where it "
+                     "is a power of two on its own alignment, else two, and devices that touch are one range"
+           % (k, len(entries), chip.name, chip.partition_gate.entries,
+              ", ".join("%s %d" % item for item in taken.items())))
+
+
+def derive_gate(chip, manifest, grants, nodes, refuse, lines=()):
+    """The gate assignment, each row a Row. `grants` holds each memory-window grant as (node, Grant), `lines`
+    each interrupt line as (node, Line), `nodes` is the partition's node count, and `refuse(node, Grant or
+    Line or None, message)` reports partition.gate-budget: a gate whose rows outnumber its regions less its
+    catch-all, or a core's PMP entries, a grant no register or region gate fronts, or a register or a range
+    two nodes would each be assigned."""
     gate = chip.partition_gate
     if gate is None:
         return []
+    if gate.kind == "pmp":
+        return pmp_rows(chip, manifest, grants, lines, nodes, refuse)
     rows = []
     if gate.kind == "accessctrl":
         # A node's kernel console is that node's alone, held by a task or not.
-        for k, path in enumerate(manifest.amp_consoles):
-            device = None
-            if path != "none" and k < nodes:
-                device = chip.devices.get(path[len("/raw/"):])
-            if device is not None and device.gate_register is not None and device.window is not None:
-                rows.append(Row(0, k, device.window[0], device.window[1], "rw", device.gate_register))
+        for k in range(nodes):
+            console = console_of(chip, manifest, k)
+            if console is not None and console[0].gate_register is not None:
+                rows.append(Row(0, k, console[1], console[2], "rw", console[0].gate_register))
         for k, grant in grants:
             register = grant.device.gate_register
             if register is None:
@@ -569,6 +678,7 @@ def derive_gate(chip, manifest, grants, nodes, refuse):
 def partition_gate(files, admitted, manifest):
     """The partition's gate rows, each grant attributed to its node's composition."""
     grants = [(k, grant) for k, made in enumerate(admitted) for grant in mem_grants(made) if grant.space == "mem"]
+    lines = [(k, line) for k, made in enumerate(admitted) for task in made.tasks for line in task.lines]
 
     def refuse(k, grant, message):
         node = admitted[k].root
@@ -576,4 +686,4 @@ def partition_gate(files, admitted, manifest):
             node = grant.node
         files[k].refuse(node, "partition.gate-budget", message)
 
-    return derive_gate(admitted[0].chip, manifest, grants, manifest.amp_nodes or len(admitted), refuse)
+    return derive_gate(admitted[0].chip, manifest, grants, manifest.amp_nodes or len(admitted), refuse, lines)

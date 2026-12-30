@@ -11,7 +11,8 @@ from .chip import pin_id
 from .composition import Cache, admit_composition, amp_port, read_composition, region_size
 from .descriptions import host_runs
 from .manifest import AUTHORITIES, read_manifest
-from .partition import admit_partition, derive_gate, place_regions
+from . import pmp
+from .partition import admit_partition, derive_gate, is_pmp, node_entries, place_regions
 from .subset import File, Report, line_of
 from .region import ram_align, ram_size
 from .supply import (
@@ -168,6 +169,8 @@ def emit_system(path, manifest_path, output="table.c", partition=None, name=None
     gate = None
     if emits_gate(admitted.manifest, admitted.chip):
         gate = render_gate(rows, source)
+        if is_pmp(admitted.chip):
+            gate = render_entries(rows, admitted.manifest.amp_node, source)
     if name is None:
         name = path
     return report, (render(table, source, name, output), render_asserts(admitted, name),
@@ -177,7 +180,9 @@ def emit_system(path, manifest_path, output="table.c", partition=None, name=None
 def emits_gate(manifest, chip):
     """Whether this build's system target carries the gate assignment: node 0 of a partition, or
     any build of a chip stating a partition gate, every node of a partition linking the partition's
-    rows."""
+    rows. PMP entries hold a node of an own-image partition, and no other build."""
+    if is_pmp(chip):
+        return manifest.amp_slices is not None
     return manifest.amp_node == 0 or chip.partition_gate is not None
 
 
@@ -192,6 +197,7 @@ def single_gate(f, admitted):
     own = manifest.amp_node or 0
     grants = [(own, grant) for task in admitted.tasks for grant in task.grants if grant.space == "mem"]
     grants = grants + [(own, grant) for grant in admitted.dynamic.grants if grant.space == "mem"]
+    lines = [(own, line) for task in admitted.tasks for line in task.lines]
 
     def refuse(k, grant, message):
         node = admitted.root
@@ -199,7 +205,30 @@ def single_gate(f, admitted):
             node = grant.node
         f.refuse(node, "partition.gate-budget", message)
 
-    return derive_gate(admitted.chip, manifest, grants, manifest.amp_nodes or 1, refuse)
+    return derive_gate(admitted.chip, manifest, grants, manifest.amp_nodes or 1, refuse, lines)
+
+
+def render_entries(rows, node, source):
+    """The rows of `node` and the PMP entries they make, as C over <kickos/sys/partition_gate.h>: the
+    kernel reads the first, its start code seats the second."""
+    entries = node_entries(rows, node)
+    cfg, addresses = pmp.registers_of(entries)
+    out = render_gate([row for row in rows if row.node == node], source).splitlines() + [""]
+    out.append("// Node %d, in the order the core checks them." % node)
+    out.append("struct kickos_pmp_entries const kickos_rv64_pmp_rows = {")
+    out.append("    .cfg = 0x%Xull," % cfg)
+    out.append("    .addr = {")
+    for k, address in enumerate(addresses):
+        said = "off"
+        if k < len(entries) and entries[k][2] is None:
+            said = "everything else"
+        elif k < len(entries):
+            row = entries[k][2]
+            said = "%s, 0x%X to 0x%X: %s" % (row.what, row.base, row.end() - 1, row.access or "closed")
+        out.append("        0x%Xull, // %s" % (address, said))
+    out.append("    },")
+    out.append("};")
+    return "\n".join(out) + "\n"
 
 
 def render_gate(rows, source):
@@ -220,7 +249,7 @@ def render_gate(rows, source):
         for row in rows:
             access = [ACCESS_SPELLED[letter] for letter in row.access]
             out.append("    { .base = 0x%Xull, .size = 0x%Xull, .gate = %d, .reg = 0x%Xu, .node = %d, .access = %s },"
-                       % (row.base, row.size, row.gate, row.register, row.node, " | ".join(access)))
+                       % (row.base, row.size, row.gate, row.register, row.node, " | ".join(access) or "0"))
         out.append("};")
     out.append("uint16_t const kickos_gate_row_count = %d;" % len(rows))
     return "\n".join(out) + "\n"

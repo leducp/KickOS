@@ -26,6 +26,15 @@ cores:
     count: [1, 1]
     protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: true }
 
+# The PMP of each core, locked by its own start code. Both have 8 entries, the second's measured.
+partition_gate:
+  kind: pmp
+  entries: { value: 8, ref: "C906 user manual, 6.1" }
+  every_node:
+    - mailbox
+    # Each core's own PLIC and CLINT, at one address: the 27 bits below mapbaddr.
+    - { window: [0x70000000, 0x8000000], ref: "C906 user manual, 9.1, 10.1 and 16.1.7.9" }
+
 timebase: { hz: { value: 25000000, ref: "measured against U-Boot's timer; the 25 MHz crystal of the board's schematic" } }
 family: none
 exits_on_fault: false
@@ -134,7 +143,7 @@ gpio: { input: { word: 0x3000 }, output: { word: 0x3000 }, ref: "pinout, sheet 1
 # The block has no trigger on both edges.
 pin_interrupts: { triggers: [rise, fall, high, low], channel: pin, ref: "12.5.5 GPIO Register Description, pp.538-541" }
 
-pinmux: { shift: 12, mask: 0x7, gpio: [3], ref: "pinout, sheet 1" }
+pinmux: { shift: 12, mask: 0x7, gpio: [3], devices: [pinmux, rtc_io], ref: "pinout, sheet 1" }
 
 # Pins are the pinout's pad names. A selector other than `gpio` is the function the pad's FMUX_GPIO_REG
 # selects. PWR_VBAT_DET and XTAL_XIN have no GPIO. Function 7 of PAD_MIPIRX4N to PAD_MIPIRX3P is SPI1 behind a

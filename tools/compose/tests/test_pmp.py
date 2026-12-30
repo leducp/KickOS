@@ -1,0 +1,243 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+"""The locked PMP entries of an own-image AMP node, read back from the C a system target compiles, over a model of
+the check as the RISC-V Privileged ISA states it (20260120, section 3.7): the lowest-numbered entry that matches any
+byte of an access decides it and must match every byte; an entry that is not locked leaves machine mode alone; and
+where none matches, machine mode passes and supervisor mode does not."""
+
+import os
+import re
+import shutil
+import tempfile
+import types
+import unittest
+
+from kickos_compose import emit, partition
+from test_arms import (
+    DUO_CONSOLES, DUO_PADS_OPEN, DUO_PAIR, FAR_STDOUT, PLATFORM, RV64_AMP, RV64_CONSOLES, RV64_MANIFEST, RV64_PAIR,
+    RV64_SYSTEM, mutate, read, write,
+)
+
+MODES = ("supervisor", "machine")
+R, W, X, LOCK = 1, 2, 4, 0x80
+TOR, NAPOT = 1, 3
+MIB = 1 << 20
+
+
+class Entries:
+    """The registers an emitted gate source seats."""
+
+    def __init__(self, source):
+        self.cfg = int(re.search(r"\.cfg = (0x[0-9A-F]+)ull", source).group(1), 16)
+        self.addr = [int(word, 16) for word in re.findall(r"^        (0x[0-9A-F]+)ull, //", source, re.M)]
+        assert len(self.addr) == 8, source
+
+    def what(self, k):
+        return self.cfg >> 8 * k & 0xFF
+
+    def used(self):
+        return max(k + 1 for k in range(8) if self.what(k))
+
+    def span(self, k):
+        how = self.what(k) >> 3 & 3
+        if how == TOR:
+            low = 0
+            if k != 0:
+                low = self.addr[k - 1] << 2
+            return low, self.addr[k] << 2
+        if how == NAPOT:
+            ones = 0
+            while self.addr[k] >> ones & 1:
+                ones += 1
+            size = 8 << ones
+            return (self.addr[k] << 2) & -size, ((self.addr[k] << 2) & -size) + size
+        return 0, 0
+
+    def passes(self, mode, access, at, size=8):
+        for k in range(8):
+            low, high = self.span(k)
+            if at + size <= low or high <= at:
+                continue
+            if at < low or high < at + size:
+                return False
+            if mode == "machine" and not self.what(k) & LOCK:
+                return True
+            return self.what(k) & access == access
+        return mode == "machine"
+
+    def rights(self, at):
+        """What an access at `at` may do, the same in both modes, as letters."""
+        found = ["".join(letter for letter, access in (("r", R), ("w", W), ("x", X)) if self.passes(mode, access, at))
+                 for mode in MODES]
+        assert found[0] == found[1], "0x%X: %s" % (at, found)
+        return found[0]
+
+
+class Pmp(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.mkdtemp(prefix="kickos-pmp-")
+        shutil.copytree(PLATFORM, os.path.join(self.scratch, "platform"))
+        self.manifest = os.path.join(self.scratch, "manifest.yaml")
+
+    def tearDown(self):
+        shutil.rmtree(self.scratch)
+
+    def emitted(self, texts, manifest, edits=None, node=0, alone=False):
+        """The gate source of node `node`'s build, None where it carries none."""
+        write(self.manifest, manifest.replace("    node: 0\n", "    node: %d\n" % node))
+        paths = []
+        for k, text in enumerate(texts):
+            paths.append(os.path.join(self.scratch, "systems", "node%d.yaml" % k))
+            write(paths[k], mutate(text, (edits or {}).get(k, []))[0])
+        if alone:
+            report, made = emit.emit_system(paths[node], self.manifest)
+        else:
+            report, made = emit.emit_system(None, self.manifest, "table.c", paths)
+        self.assertEqual([str(r) for r in report.refusals], [])
+        self.assertEqual("set(KICKOS_COMPOSE_GATE 1)\n" in made[2], made[3] is not None)
+        return made[3]
+
+    def pair(self, texts, manifest, edits=None):
+        return [Entries(self.emitted(texts, manifest, edits, node)) for node in range(2)]
+
+    def expect(self, entries, spans, rights):
+        for base, size in spans:
+            for at in (base, base + size - 8):
+                self.assertEqual(entries.rights(at), rights, "0x%X" % at)
+
+    # Each node's image is built apart, and both sets come from the same two compositions.
+    def test_the_emulated_pair_holds_each_node_to_its_own(self):
+        first, second = self.pair(RV64_PAIR, RV64_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1]})
+        self.expect(second, [(0x82000000, 28 * MIB)], "rwx")
+        self.expect(second, [(0x83C00000, 4 * MIB), (0x02000000, 0x10000), (0x0C000000, 0x4000000), (0x00100000, 0x1000)],
+                    "rw")
+        # Node 0's slice, its console, the RTC and the virtio slots no composition names, and what is nobody's.
+        self.expect(second, [(0x80000000, 32 * MIB), (0x10000000, 0x1000), (0x00101000, 0x1000), (0x10001000, 0x8000),
+                             (0x84000000, MIB), (0, 8), (0x400000000, 8)], "")
+        self.expect(first, [(0x82000000, 28 * MIB)], "")
+        self.expect(first, [(0x83C00000, 4 * MIB)], "rw")
+        self.expect(first, [(0x80000000, 32 * MIB), (0x84000000, MIB), (0x10000000, 0x9000), (0x00100000, 0x2000),
+                            (0x02000000, 0x10000), (0x400000000, 8)], "rwx")
+
+    def test_a_device_is_the_node_s_whose_composition_names_it(self):
+        held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rtc]\n")
+        first, second = self.pair(RV64_PAIR, RV64_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [held]})
+        self.expect(second, [(0x00101000, 0x1000)], "rw")
+        self.expect(first, [(0x00101000, 0x1000)], "")
+        self.expect(second, [(0x10000000, 0x9000), (0x00102000, 0x1000)], "")
+        # One a task of node 1 may ask for at run time is node 1's too.
+        dynamic = ("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/rtc]\n")
+        first, second = self.pair(RV64_PAIR, RV64_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [dynamic]})
+        self.expect(second, [(0x00101000, 0x1000)], "rw")
+        self.expect(first, [(0x00101000, 0x1000)], "")
+
+    # The kernel asks these of a device window a task gets at run time (arch_window_gate_open).
+    def test_an_image_carries_the_rows_of_its_own_node(self):
+        held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rtc]\n")
+        edits = {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [held]}
+        rows = []
+        for node in range(2):
+            source = self.emitted(RV64_PAIR, RV64_CONSOLES, edits, node)
+            found = re.findall(r"^    \{ \.base = 0x(\w+)ull, \.size = 0x(\w+)ull, .*\.node = (\d), \.access = (.*) \},$",
+                               source, re.M)
+            self.assertIn("kickos_gate_row_count = %d;" % len(found), source)
+            self.assertEqual({row[2] for row in found}, {str(node)})
+            rows.append([(int(base, 16), int(size, 16), access) for base, size, _, access in found])
+        opened = "KICKOS_GATE_R | KICKOS_GATE_W"
+        self.assertEqual(rows[0], [(0x83C00000, 4 * MIB, opened), (0x82000000, 28 * MIB, "0"), (0x00101000, 0x1000, "0")])
+        self.assertEqual(rows[1], [(0x83C00000, 4 * MIB, opened), (0x82000000, 28 * MIB, opened + " | KICKOS_GATE_X"),
+                                   (0x00100000, 0x2000, opened), (0x02000000, 0x10000, opened),
+                                   (0x0C000000, 0x4000000, opened)])
+
+    def test_the_uart_is_the_node_s_whose_kernel_or_task_drives_it(self):
+        uart = [(0x10000000, 0x1000)]
+        far = {0: [("stdout: kernel", "stdout: /amp/3")]}
+        first, second = self.pair(RV64_PAIR, RV64_CONSOLES.replace("[/raw/uart0, none]", "[none, /raw/uart0]"), far)
+        self.expect(first, uart, "")
+        self.expect(second, uart, "rw")
+        driver = [("stdout: kernel", "stdout: /svc/console"), ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n"
+                   "    stack: 4096\n    priority: 12\n    ceiling: 12\n    devices: [/raw/uart0]\n    serves: /svc/console\n")]
+        first, second = self.pair(RV64_PAIR, RV64_CONSOLES.replace("[/raw/uart0, none]", "[none, none]"),
+                                  {0: far[0], 1: driver})
+        self.expect(first, uart, "")
+        self.expect(second, uart, "rw")
+
+    def test_the_second_core_of_the_cv1800b_reaches_no_block_that_is_node_0_s(self):
+        held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/i2c2, /raw/i2c3, /raw/gpio1, /raw/spi0]\n"
+                "    accepts: [coarse_gate]\n")
+        first, second = self.pair(DUO_PAIR, DUO_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [held]})
+        self.assertEqual(second.used(), 8)
+        own = [(0x04020000, 0x20000), (0x03021000, 0x1000), (0x04180000, 0x10000)]
+        self.expect(second, own + [(0x01900000, 0x1000), (0x70000000, 0x8000000), (0x83E00000, 2 * MIB)], "rw")
+        self.expect(second, [(0x82000000, 30 * MIB)], "rwx")
+        # The clocks, the resets, the pads of both domains, a watchdog, the console, the firewall's page
+        # beside the mailbox, and the start address of the core itself.
+        others = [(0x03002000, 0x1000), (0x03003000, 0x1000), (0x03001000, 0x1000), (0x05027000, 0x1000),
+                  (0x03010000, 0x1000), (0x04140000, 0x10000), (0x01901000, 0x1000), (0x020B0000, 0x1000)]
+        self.expect(second, others + [(0x80000000, 32 * MIB), (0x04010000, 0x10000), (0x04040000, 0x10000)], "")
+        self.expect(first, own + [(0x82000000, 30 * MIB)], "")
+        self.expect(first, others + [(0x80000000, 32 * MIB), (0x01900000, 0x1000), (0x70000000, 0x8000000)], "rwx")
+
+    def test_the_port_of_a_pin_is_its_node_s_for_its_interrupt(self):
+        pin = ("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [AUX0, SPINOR_SCK]\n"
+               "    lines: { a: /pin/AUX0, b: /pin/SPINOR_SCK }\n")
+        chip = os.path.join(self.scratch, "platform", DUO_PADS_OPEN[0])
+        write(chip, mutate(read(chip), DUO_PADS_OPEN[1])[0])
+        first, second = self.pair(DUO_PAIR, DUO_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [pin]})
+        self.expect(second, [(0x03020000, 0x1000)], "rw")
+        self.expect(first, [(0x03020000, 0x1000)], "")
+        self.expect(second, [(0x03021000, 0x1000)], "")
+
+    # Node 0 started alone, and node 1's image from its composition alone.
+    def test_a_node_admitted_alone_is_held_too(self):
+        alone = [("shared:\n  - name: /shm/book\n    size: 64\n    partition: true\n", ""), ("    maps: { /shm/book: rw }\n", "")]
+        edits = {0: alone + [("    uses: [/amp/3]\n", "")],
+                 1: alone + [("    serves: /amp/3\n", "    devices: [/raw/rtc]\n")]}
+        first = Entries(self.emitted(RV64_PAIR, RV64_AMP, edits, 0, alone=True))
+        second = Entries(self.emitted(RV64_PAIR, RV64_AMP, edits, 1, alone=True))
+        self.expect(first, [(0x82000000, 28 * MIB)], "")
+        self.expect(first, [(0x00101000, 0x1000), (0x10000000, 0x9000)], "rwx")
+        self.expect(second, [(0x00101000, 0x1000)], "rw")
+        self.expect(second, [(0x80000000, 32 * MIB), (0x10000000, 0x9000)], "")
+
+    def test_a_build_of_no_partition_carries_no_entry(self):
+        self.assertIsNone(self.emitted([RV64_SYSTEM], RV64_MANIFEST, alone=True))
+
+    def geometry(self, slices, window, chip_edit=8):
+        """Each node's entries over a chip of one block every node reaches."""
+        every = [types.SimpleNamespace(base=0x02000000, size=0x10000, label="the CLINT")]
+        gate = types.SimpleNamespace(kind="pmp", entries=chip_edit, every_node=every)
+        chip = types.SimpleNamespace(name="kit", partition_gate=gate, devices={}, pins={})
+        manifest = types.SimpleNamespace(amp_slices=slices, amp_window=window, amp_consoles=[])
+        rows = partition.derive_gate(chip, manifest, [], len(slices), self.fail)
+        return [Entries(emit.render_entries(rows, k, "kit.yaml")) for k in range(len(slices))]
+
+    # Three nodes of 20 MiB: no slice is a block, and none but the last has the window beside it.
+    def test_a_slice_that_is_no_block_is_held_to_its_own_bytes(self):
+        slices = [(0x80000000, 20 * MIB), (0x81400000, 20 * MIB), (0x82800000, 20 * MIB)]
+        window = (0x83C00000, 2 * MIB)
+        for node, entries in enumerate(self.geometry(slices, window)):
+            for at in range(0x80000000, 0x84000000, MIB):
+                rights = ""
+                if node == 0:
+                    rights = "rwx"
+                for k, (base, size) in enumerate(slices):
+                    if base <= at < base + size:
+                        rights = ""
+                        if k == node:
+                            rights = "rwx"
+                if window[0] <= at < window[0] + window[1]:
+                    rights = "rw"
+                self.expect(entries, [(at, MIB)], rights)
+
+    # One left open could be written again by the machine-mode code in the node's own memory.
+    def test_every_entry_that_refuses_or_bounds_is_locked(self):
+        for node, entries in enumerate(self.geometry([(0x80000000, 20 * MIB), (0x81400000, 20 * MIB)], (0x82800000, 2 * MIB))):
+            for k in range(entries.used()):
+                last_of_node_0 = node == 0 and k + 1 == entries.used()
+                self.assertEqual(bool(entries.what(k) & LOCK), not last_of_node_0, "node %d entry %d" % (node, k))
+
+
+if __name__ == "__main__":
+    unittest.main()

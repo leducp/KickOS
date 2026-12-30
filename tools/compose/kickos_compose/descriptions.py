@@ -9,6 +9,7 @@ import re
 
 from ruamel.yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
+from . import pmp
 from .subset import (
     ACCESS, C_IDENTIFIER, FILE_NAME, FUNCTION, GPIO_FUNCTION, IDENTIFIER, LINE_ENUM, NAMESPACE, PIN, REGION,
     SELECTOR, File, Report, index_below, line_of, read_utf8,
@@ -61,9 +62,9 @@ LINE_CONDITIONS = ("doorbell",)
 DEVICE_CONDITIONS = ("partition",)
 INTERRUPT_FIELDS = ("count", "soft_only_from", "free_from", "vectors")
 TIMEBASE_FIELDS = ("hz",)
-# The kinds of `partition_gate`: a region gate per security mode, a register per peripheral, and
-# one the tree programs nowhere.
-GATE_KINDS = ("apm", "accessctrl", "rdc")
+# The kinds of `partition_gate`: a region gate per security mode, a register per peripheral, one the
+# tree programs nowhere, and the locked PMP entries of each core, which its own start code seats.
+GATE_KINDS = ("apm", "accessctrl", "rdc", "pmp")
 GATE_FIELDS = ("regions", "ranges", "memory", "kernel")
 # The width of each architecture's addresses, which a window the generated headers name must fit.
 ADDRESS_BITS = {
@@ -111,7 +112,7 @@ PAD_FIELDS = (
 PAD_LEVELS = ("drive", "slew", "speed")
 PAD_SETTINGS = ("pull", "open_drain") + PAD_LEVELS
 PULL = re.compile(r"none|keeper|(up|down)(_[0-9]+k)?")
-PINMUX_FIELDS = ("shift", "mask", "when", "gpio", "matrix", "inputs", "ref")
+PINMUX_FIELDS = ("shift", "mask", "when", "gpio", "matrix", "inputs", "devices", "ref")
 # How a word makes a pin a GPIO, in each direction. `without` lists the settings a direction has no use
 # for, on a chip where their bits would mean something else there.
 GPIO_FIELDS = ("input", "output", "input_only", "ref")
@@ -244,6 +245,9 @@ class PartitionGate:
         self.gates = {}
         # {register offset: name} of a per-peripheral gate's registers no node is ever assigned.
         self.never_assigned = {}
+        # Of a `pmp` gate, the entries a core has, and a Window over each range every node's kernel reaches.
+        self.entries = None
+        self.every_node = []
 
 
 class Named:
@@ -388,6 +392,8 @@ class PinMux:
         self.signals = {}
         # The pins such a matrix does not reach.
         self.lacks = ()
+        # The kernel's devices kos_pinmux_set writes, by name, stated beside a `pmp` partition gate.
+        self.devices = []
         self.ref = None
 
 
@@ -604,6 +610,11 @@ def check_chip(path, text, report):
         chip.pad = check_pad(f, top["pad"])
     if "pinmux" in top:
         chip.pinmux = check_pinmux(f, chip, top["pinmux"], "`pinmux`", PINMUX_FIELDS)
+        gated = chip.partition_gate is not None and chip.partition_gate.kind == "pmp"
+        if gated and chip.pinmux is not None and not chip.pinmux.devices:
+            f.refuse(top["pinmux"], "form.missing",
+                     "`pinmux` needs `devices`, what kos_pinmux_set writes: the `partition_gate` of kind `pmp` may close "
+                     "them to a node")
     if "gpio" in top:
         chip.gpio = check_gpio(f, chip, top["gpio"])
     for device in chip.devices.values():
@@ -627,6 +638,7 @@ def check_chip(path, text, report):
     check_overlaps(f, chip, windows)
     check_apertures(f, top, root, chip, windows)
     check_gate_edges(f, chip, windows)
+    check_shared_ranges(f, chip, windows)
     chip.windows = windows
     if "interrupts" in top:
         check_interrupts(f, top["interrupts"], chip)
@@ -701,13 +713,23 @@ def check_apertures(f, top, root, chip, windows):
 
 
 def check_partition_gate(f, node, chip, devices):
-    gate = f.fields(node, "`partition_gate`", ("kind", "device", "gates", "never_assigned"), ("kind",))
+    gate = f.fields(node, "`partition_gate`",
+                    ("kind", "device", "gates", "never_assigned", "entries", "every_node"), ("kind",))
     if gate is None or "kind" not in gate:
         return None
     kind = f.enum(gate["kind"], "`partition_gate` kind", GATE_KINDS)
     if kind is None:
         return None
     found = PartitionGate(kind)
+    check_gate_shape(f, node, gate, kind)
+    if "entries" in gate:
+        found.entries, _ = check_valued(f, gate["entries"], "`partition_gate` entries",
+                                        lambda item, label: check_size(f, item, label, 8))
+        if found.entries is not None and found.entries > pmp.SEATED:
+            f.refuse(gate["entries"], "form.range",
+                     "`partition_gate` entries is %d, and the start code seats %d" % (found.entries, pmp.SEATED))
+    if "every_node" in gate:
+        found.every_node = check_every_node(f, gate["every_node"], chip, devices)
     named = []
     if "device" in gate:
         found.device = f.name(gate["device"], "`partition_gate` device", IDENTIFIER)
@@ -770,6 +792,62 @@ def check_partition_gate(f, node, chip, devices):
         else:
             claimed[register] = name
     return found
+
+
+def check_gate_shape(f, node, gate, kind):
+    """A `pmp` gate states its `entries` and what `every_node` reaches, and no other kind does."""
+    own = ("entries", "every_node")
+    for field in own:
+        if kind == "pmp" and field not in gate:
+            f.refuse(node, "form.missing", "`partition_gate` of kind `pmp` needs `%s`" % field)
+    for field, value in gate.items():
+        if field != "kind" and (field in own) != (kind == "pmp"):
+            f.refuse(value, "form.inapplicable", "`partition_gate` of kind `%s` has no `%s`" % (kind, field))
+
+
+def check_every_node(f, node, chip, devices):
+    """A Window over each device or window every node's kernel reaches."""
+    ranges = []
+    for item in f.sequence(node, "`partition_gate` every_node") or ():
+        what = "`partition_gate` every_node window"
+        if isinstance(item, MappingNode):
+            values = f.fields(item, what, ("window", "ref"), ("window",))
+            if values is None or "window" not in values:
+                continue
+            check_ref(f, values)
+            window = check_range(f, values["window"], what, "size")
+            if window is not None:
+                what = "the window at 0x%X" % window[0]
+        else:
+            name = f.name(item, "`partition_gate` every_node", IDENTIFIER)
+            if name is None or devices is None:
+                continue
+            what = "`/raw/%s`" % name
+            window = None
+            if name in chip.devices:
+                window = chip.devices[name].window
+            if window is None:
+                f.refuse(item, "chip.device-unknown",
+                         "`partition_gate` every_node names `%s`, which is no device of this chip with a `window`"
+                         % name)
+        if window is not None:
+            ranges.append(Window("mem", what, window[0], window[1], cluster_views(chip, None), item))
+    return ranges
+
+
+def check_shared_ranges(f, chip, windows):
+    """chip.gate-shared: memory, or a device a task may hold, in what a `pmp` gate opens to every node."""
+    if chip.partition_gate is None:
+        return
+    for shared in chip.partition_gate.every_node:
+        for w in windows:
+            if w.space != "mem" or overlap(shared, w) is None:
+                continue
+            if w.label.startswith("/raw/") and chip.devices[w.label.split("/")[2]].owner == "kernel":
+                continue
+            f.refuse(shared.node, "chip.gate-shared",
+                     "`partition_gate` every_node opens %s, 0x%X bytes, to every node, and %s is there, which one node "
+                     "holds" % (shared.label, shared.size, w.label))
 
 
 def check_valued(f, node, what, read):
@@ -1718,6 +1796,16 @@ def check_pinmux(f, chip, node, what, allowed):
             mux.signals[function] = f.integer(value, "%s signal `%s`" % (what, function), 8)
     if "lacks" in values:
         mux.lacks = [f.name(item, "%s lacks" % what, PIN) for item in f.sequence(values["lacks"], "%s lacks" % what) or ()]
+    items = ()
+    if "devices" in values:
+        items = f.sequence(values["devices"], "%s devices" % what) or ()
+    for item in items:
+        name = f.name(item, "%s devices" % what, IDENTIFIER)
+        if name is not None and (name not in chip.devices or chip.devices[name].owner != "kernel"):
+            f.refuse(item, "chip.device-unknown", "%s devices names `%s`, which is no kernel-owned device of this chip"
+                     % (what, name))
+        elif name is not None:
+            mux.devices.append(name)
     mux.ref = check_ref(f, values)
     if None in (mux.shift, mux.mask, *mux.signals.values(), *mux.gpio, *mux.when) or len(mux.when) != 2:
         return None

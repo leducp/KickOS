@@ -29,3 +29,7 @@ set(KICKOS_ARCH_SOURCES
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_rv_hw_mask_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_rv_hw_take_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_rv_hw_unmask_default.cc)
+# What the node's locked PMP entries open, asked of each device window.
+if(KICKOS_AMP_NODE AND KICKOS_AMP_OWN_IMAGE)
+  list(APPEND KICKOS_ARCH_SOURCES riscv/rv64imac/node_gate_rv64imac.cc)
+endif()

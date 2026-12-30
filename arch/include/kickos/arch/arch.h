@@ -88,6 +88,12 @@
 #define KICKOS_ARCH_IRQ_WINDOW 0
 #endif
 
+// An arch that holds each AMP node to its own devices by itself, and answers arch_window_gate_open for
+// it, defines this in its context.h.
+#ifndef KICKOS_ARCH_NODE_GATE
+#define KICKOS_ARCH_NODE_GATE 0
+#endif
+
 // Architecture-specific MPU descriptors. Included only with KICKOS_HAVE_MPU;
 // otherwise the type stays incomplete and is used only through pointers.
 #if KICKOS_HAVE_MPU
@@ -876,7 +882,8 @@ int arch_bitband_present(void);
 
 // Whether the chip's bus gate lets this node reach all of [base, base + size) the way a device
 // window would: 0 refuses the window. A chip whose generated `chip_limits.h` states no silent bus
-// gate is served from arch_chip_tables.cc, which opens everything; a chip whose gate refuses
+// gate is served from arch_chip_tables.cc, which opens everything, but where KICKOS_ARCH_NODE_GATE says
+// the arch answers; a chip whose gate refuses
 // without a fault defines this, or its image fails to link.
 int arch_window_gate_open(uintptr_t base, size_t size);
 

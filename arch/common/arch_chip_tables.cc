@@ -36,7 +36,7 @@ int arch_mpu_nocache_support(void)
 }
 #endif
 
-#if not KICKOS_CHIP_SILENT_BUS_GATE
+#if not KICKOS_CHIP_SILENT_BUS_GATE and not KICKOS_ARCH_NODE_GATE
 int arch_window_gate_open(uintptr_t base, size_t size)
 {
     (void)base;

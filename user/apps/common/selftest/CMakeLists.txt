@@ -94,6 +94,11 @@ endif()
 if(KICKOS_CHIP STREQUAL "virt_arm64")
   list(APPEND _selftest_defs KICKOS_SELFTEST_BUS_MASTER_DEV=0x0A000000)
 endif()
+# A device no composition names, which the locked PMP entries of a node other than node 0 close:
+# virtio-mmio slot 7.
+if(KICKOS_CHIP STREQUAL "virt_rv64" AND KICKOS_AMP_NODE AND KICKOS_AMP_OWN_IMAGE AND NOT KICKOS_AMP_NODE_ID EQUAL 0)
+  list(APPEND _selftest_defs KICKOS_SELFTEST_CLOSED_DEV=0x10008000)
+endif()
 
 # main.cc cuts the registration list into contiguous REGIONS. An image carries a contiguous
 # RUN of them and elides the rest, so the arms are partitioned between the images and still

@@ -19,6 +19,10 @@ data_cache: false
 
 cores: { count: [1, 4], smp: true }
 
+# The PMP of each hart, of which the start code seats 8 entries. The PLIC and the CLINT hold every hart's
+# registers side by side, and the last node to stop ends the machine through the finisher.
+partition_gate: { kind: pmp, entries: 8, every_node: [clint, plic, test_finisher] }
+
 # The rate mtime and the time CSR count at.
 timebase: { hz: { value: 10000000, ref: "RISCV_ACLINT_DEFAULT_TIMEBASE_FREQ" } }
 family: none

@@ -360,6 +360,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
         check_kernel_console_line(f, tasks, chip, board)
         kernel_pins = check_pins(f, tasks, board, seat.console)
+        check_pads(f, chip, tasks, seat)
         check_pin_lines(f, chip, tasks, manifest, seat)
     if chip is not None and manifest is not None:
         check_encoding(f, tasks, dynamic, chip, cluster, manifest)
@@ -1350,7 +1351,7 @@ def resolve_grant(f, chip, cluster, task, node, what, seat):
                  % (what, path, chip.name, from_cluster(cluster), raw_hint(path)))
         return None
     if device.owner == "kernel":
-        kernel_owned(f, node, "%s `%s`" % (what, path), device, chip.driving(device.name, parts[3:]))
+        kernel_owned(f, node, "%s `%s`" % (what, path), chip, device, seat, chip.driving(device.name, parts[3:]))
         return None
     window = device_window(device, parts)
     if window is None:
@@ -1414,7 +1415,7 @@ def device_line(f, chip, task, node, what, path, seat):
                                                                 line_hint(device)))
         return None
     if device.owner == "kernel":
-        kernel_owned(f, node, "%s, `%s`," % (what, path), device)
+        kernel_owned(f, node, "%s, `%s`," % (what, path), chip, device, seat)
         return None
     name = parts[-1]
     source = device.source(name, seat.cluster)
@@ -1576,13 +1577,29 @@ def line_hint(device):
     return "; device `%s` has lines %s" % (device.name, names)
 
 
-def kernel_owned(f, node, subject, device, driving=None):
+def kernel_owned(f, node, subject, chip, device, seat, driving=None):
     """`driving` is the window a task drives the device's pins through, where it has one."""
+    if node_0_holds(chip, device, seat):
+        f.refuse(node, "ownership.kernel",
+                 "%s is of device `%s`, which node 0's kernel alone reaches: the locked PMP entries of node %d leave it "
+                 "out, for what is set there can reach the devices of every node. What node %d's own devices need of "
+                 "it, a clock, a reset or a pad, node 0 does before it starts node %d"
+                 % (subject, device.name, seat.node, seat.node, seat.node))
+        return
     instead = ""
     if driving is not None:
         instead = ": its pins are driven through `%s`" % driving
     f.refuse(node, "ownership.kernel",
              "%s is of device `%s`, which the kernel holds for life%s" % (subject, device.name, instead))
+
+
+def node_0_holds(chip, device, seat):
+    """Whether locked PMP entries keep the kernel of this node, not node 0, from the kernel's own `device`."""
+    gate = chip.partition_gate
+    if gate is None or gate.kind != "pmp" or seat.node in (None, 0) or device.window is None:
+        return False
+    base, size = device.window
+    return not any(w.base <= base and base + size <= w.base + w.size for w in gate.every_node)
 
 
 def name_tasks(f, tasks):
@@ -2093,6 +2110,24 @@ def check_pins(f, tasks, board, console):
             else:
                 task.pins.setdefault(pin, node)
     return kernel
+
+
+def check_pads(f, chip, tasks, seat):
+    """Refuses the pins of a task on a node whose kernel cannot reach the registers that set a pad."""
+    if chip.pinmux is None:
+        return
+    closed = ["`%s`" % name for name in chip.pinmux.devices if node_0_holds(chip, chip.devices[name], seat)]
+    if not closed:
+        return
+    for task in tasks:
+        named = {}
+        for pin, node in task.pins.items():
+            named.setdefault(id(node), (node, []))[1].append("`%s`" % pin)
+        for node, pins in named.values():
+            f.refuse(node, "ownership.pin",
+                     "%s holds pin %s on node %d, and the kernel there cannot set a pad: the locked PMP entries of the node "
+                     "leave out %s, which node 0's kernel alone reaches"
+                     % (task.label(), ", ".join(pins), seat.node, " and ".join(closed)))
 
 
 def console_device(board, manifest):

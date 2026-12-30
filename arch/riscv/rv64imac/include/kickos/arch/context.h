@@ -9,6 +9,9 @@
 #define KICKOS_ARCH_TLS_TCB 0
 #define KICKOS_ARCH_IRQ_WINDOW 1
 #define KICKOS_ARCH_UGUARD 1
+#if defined(KICKOS_AMP_OWN_IMAGE) && KICKOS_AMP_OWN_IMAGE
+#define KICKOS_ARCH_NODE_GATE 1
+#endif
 
 #include <kickos/chip_limits.h>
 

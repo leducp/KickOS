@@ -31,7 +31,7 @@ RULES = (
     "chip.kernel-window", "chip.memory-required", "chip.arena", "chip.page-unit", "chip.page-size",
     "chip.granule-size", "chip.granule-floor", "chip.core-count", "chip.zero-size", "chip.device-unknown",
     "chip.register-outside", "chip.gate-straddle",
-    "chip.gate-register",
+    "chip.gate-register", "chip.gate-shared",
     "chip.block-outside", "chip.line-range", "chip.link-duplicate", "chip.symbol-collision", "chip.reserved",
     "chip.address-width", "chip.line-order", "chip.stack-limit-arch", "chip.aperture-memory",
     "chip.aperture-outside", "chip.map-boundary", "chip.bank-line", "form.text", "chip.class-roles", "chip.pad-word",
