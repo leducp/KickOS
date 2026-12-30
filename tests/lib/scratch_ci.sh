@@ -33,7 +33,7 @@ _scratch_ci_configure() { # <extra cmake arg>...
     CFLAGS="$KOS_CI_FLAGS" CXXFLAGS="$KOS_CI_FLAGS" \
     "$_KOS_CI_CMAKE" -S "$_KOS_CI_SRC" -B "$_KOS_CI_BUILD" --preset "$_KOS_CI_PRESET" "$@" \
         > "$TMP/cfg.log" 2>&1 \
-        || { sed -n '1,40p' "$TMP/cfg.log" >&2
+        || { cat "$TMP/cfg.log" >&2
              fail "configure failed for preset $_KOS_CI_PRESET (cross toolchains come from the environment)"; }
 }
 
@@ -139,7 +139,7 @@ scratch_ci_build() { # <src-dir> <cmake> <preset> <build-dir>
         echo "$KOS_CI_TAG: the scratch build failed; reconfiguring $_KOS_CI_BUILD from scratch and retrying once"
         _scratch_ci_fresh
         "$_KOS_CI_CMAKE" --build "$_KOS_CI_BUILD" > "$TMP/build.log" 2>&1 \
-            || { sed -n '$!d;1,60p' "$TMP/build.log" >&2
+            || { tail -n 60 "$TMP/build.log" >&2
                  grep -E 'error|Error' "$TMP/build.log" | sed -n '1,20p' >&2
                  fail "build failed in $_KOS_CI_BUILD, twice, the second time after a fresh configure"; }
     fi
