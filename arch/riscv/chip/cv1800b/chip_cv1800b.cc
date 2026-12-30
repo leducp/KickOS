@@ -206,8 +206,7 @@ void arch_init(void)
     kickos_rv64_init();
 
     kickos_rv64_aspace_boot(kickos_rv64_root, KICKOS_RV64_VA_BASE,
-                            KICKOS_RV64_DRAM_BASE,
-                            KICKOS_RV64_DRAM_BASE + KICKOS_RV64_KERNEL_WINDOW_SIZE,
+                            KICKOS_RV64_DRAM_BASE, KICKOS_RV64_KERNEL_RAM_END,
                             KICKOS_RV64_PHYS_ADDR_BITS, LEAF_TYPE_BITS);
 }
 

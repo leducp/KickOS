@@ -5,7 +5,9 @@
 // pointer, made on purpose: only a kernel configured by tests/integration/check_uaccess.sh
 // carries it, and its banner says `witness uaccess`. KOS_SYS_WITNESS_REWINDS answers the
 // switcher's rewind count: only a kernel configured by tests/integration/check_rewind.sh carries
-// it, and its banner says `witness rewind`.
+// it, and its banner says `witness rewind`. KOS_SYS_WITNESS_AMP_GATE has an AMP node's kernel store
+// where it has no business: only a kernel configured by tests/integration/check_amp_gate.sh carries
+// it.
 
 #ifndef KICKOS_SYS_WITNESS_H
 #define KICKOS_SYS_WITNESS_H
@@ -17,6 +19,23 @@
 #ifndef KICKOS_WITNESS_REWIND
 #define KICKOS_WITNESS_REWIND 0
 #endif
+
+#ifndef KICKOS_WITNESS_AMP_GATE
+#define KICKOS_WITNESS_AMP_GATE 0
+#endif
+
+// The word each node's kernel holds for a peer to store to, and what it holds at boot.
+#define KOS_WITNESS_GATE_WORD 0x600DF00Du
+
+enum kos_witness_amp_gate_op
+{
+    KOS_WITNESS_GATE_ADDR = 0,  // the word's physical address
+    KOS_WITNESS_GATE_READ = 1,  // what it holds
+    KOS_WITNESS_GATE_STORE = 2, // 0 once the kernel has stored `value` at the physical address, through
+                                //   a translation root of its own making that maps all of memory
+    KOS_WITNESS_GATE_NESTED = 3, // the kernel ends by a trap taken on its trap stack
+    KOS_WITNESS_GATE_MACHINE = 4 // and by one that its machine mode takes
+};
 
 // Each a ring-0 touch of uaddr at a different point. Append new values.
 enum kos_witness_uaccess_op

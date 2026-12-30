@@ -49,6 +49,13 @@ MEMORY
                              + KICKOS_RV64_KTEXT_SIZE + KICKOS_RV64_APP_WINDOW,
                     LENGTH = KICKOS_RV64_DRAM_SIZE - KICKOS_RV64_KTEXT_SIZE
                              - KICKOS_RV64_APP_WINDOW
+#if KICKOS_AMP_OWN_IMAGE
+    SHARED  (rw)  : ORIGIN = KICKOS_RV64_VA_BASE + KICKOS_AMP_SHARED_BASE,
+                    LENGTH = KICKOS_AMP_SHARED_SIZE
+    /* The same region by its physical address: QEMU places its device tree after the highest load
+       address of the image it starts, and a high one leaves it no memory. */
+    SHARED_LMA (rw) : ORIGIN = KICKOS_AMP_SHARED_BASE, LENGTH = KICKOS_AMP_SHARED_SIZE
+#endif
 }
 
 
@@ -307,7 +314,7 @@ SECTIONS
         . = ALIGN(4096);
     } > RAM
 
-#if KICKOS_NUM_CORES > 1
+#if KICKOS_NUM_CORES > 1 || KICKOS_AMP_OWN_IMAGE
     /* The boot handshake (rv64_start.inc): the per-hart claim, release and probe words every hart
        reaches untranslated before the boot hart has run the C runtime. LOADED and outside
        _sbss.._ebss, whose zeroing would take a claim back under its hart. */
@@ -361,6 +368,9 @@ SECTIONS
     __kickos_rom_end = ADDR(.data);
     __kickos_sram_start = ADDR(.data);
 
+#if KICKOS_AMP_OWN_IMAGE
+    KICKOS_AMP_SHARED_SECTION(SHARED AT > SHARED_LMA)
+#endif
 
     /DISCARD/ : { *(.comment) *(.riscv.attributes) }
 
@@ -376,6 +386,16 @@ ASSERT(__kickos_ram_start <= __kickos_ram_end,
 ASSERT(KICKOS_RV64_HART_STACK_STRIDE >= KICKOS_RV64_TRAP_FRAME_NONE + KICKOS_RV64_MAIN_DEPTH
        && KICKOS_RV64_HART_STACK_STRIDE >= KICKOS_RV64_TRAP_FRAME + KICKOS_RV64_CORE_DEPTH,
        "KickOS: a hart's slice of the boot stack cannot hold the boot path, or a secondary's park and the interrupt nested on it (rv64_trap_stack.h)")
+
+#if KICKOS_AMP_OWN_IMAGE
+KICKOS_AMP_SHARED_ASSERT(ADDR(.amp_shared) - KICKOS_RV64_VA_BASE)
+KICKOS_AMP_IMAGE_ASSERT(ORIGIN(KTEXT) - KICKOS_RV64_VA_BASE, _estack - KICKOS_RV64_VA_BASE)
+KICKOS_AMP_SHARED_FILLED_ASSERT()
+
+/* A peer is started at its slice's base, untranslated. */
+ASSERT(_start == ORIGIN(KTEXT),
+       "KickOS: this node's entry is not at its own slice's base, so a peer started at the address the partition derives would fetch something other than _start")
+#endif
 
 /* The root spends ONE level-2 slot on the kernel window, and a level-2 slot spans 1 GiB. */
 ASSERT(_estack <= ORIGIN(KTEXT) + 0x40000000,

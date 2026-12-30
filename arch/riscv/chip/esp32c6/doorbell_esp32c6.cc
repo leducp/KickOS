@@ -58,7 +58,7 @@ void kickos_doorbell_raise(uint32_t cores)
 
 void arch_ipi_fence(void)
 {
-    __asm volatile("fence rw, rw" ::: "memory");
+    __asm volatile("fence iorw, iorw" ::: "memory");
 }
 
 // HP dispatches the PMU source through its interrupt matrix. LP dispatches

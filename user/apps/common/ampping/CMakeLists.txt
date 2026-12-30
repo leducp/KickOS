@@ -32,6 +32,9 @@ cmake_language(DEFER DIRECTORY "${PROJECT_SOURCE_DIR}" CALL _ampping_compose)
 
 # A board whose partition states a gate witnesses it from systems/<board>/<variant>/gate.c.
 set(_ampping_gate gate_none.c)
+# How the gate's node 1 ends, an enum kos_witness_amp_gate_op.
+set(KICKOS_WITNESS_AMP_GATE_END KOS_WITNESS_GATE_STORE CACHE STRING "")
+mark_as_advanced(KICKOS_WITNESS_AMP_GATE_END)
 if(EXISTS "${_ampping_systems}/gate.c")
   set(_ampping_gate "${_ampping_systems}/gate.c")
 endif()
@@ -39,6 +42,7 @@ add_executable(ampping_n0 main_n0.c crossing.c "${_ampping_gate}")
 add_executable(ampserve main_serve.c crossing.c "${_ampping_gate}")
 foreach(_ampping ampping_n0 ampserve)
   target_include_directories(${_ampping} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_definitions(${_ampping} PRIVATE AMPPING_GATE_END=${KICKOS_WITNESS_AMP_GATE_END})
   target_link_libraries(${_ampping} PRIVATE KickOS::kickos ampping_system)
   set_target_properties(${_ampping} PROPERTIES KICKOS_APP_SYSTEM ampping_system)
   kickos_emit_image(${_ampping})
@@ -208,5 +212,23 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
     endif()
     set_target_properties(ampping_n0 PROPERTIES
       KICKOS_AMP_ARTEFACT_SELFTEST "${_amp_st_artefact}")
+    # The same pair the other way round, for the emulators that run it: node 0 echoes and node 1 is
+    # the selftest. One peer tree for both, so the second waits for the first.
+    if(KICKOS_AMP_NODES EQUAL 2 AND NOT "${KICKOS_QEMU_MACHINE}" STREQUAL "")
+      set(_amp_st1_artefact "${PROJECT_BINARY_DIR}/kickos-partition-selftest-n1.elf")
+      add_custom_command(OUTPUT "${_amp_st1_artefact}"
+        COMMAND "${PROJECT_SOURCE_DIR}/tools/amp/build-partition.sh"
+                "${CMAKE_COMMAND}" "${CMAKE_GENERATOR}" "${PROJECT_SOURCE_DIR}"
+                "${PROJECT_BINARY_DIR}/amp-peers-st"
+                "${CMAKE_OBJCOPY}" "${CMAKE_LINKER}" "${CMAKE_READELF}" "${CMAKE_OBJDUMP}"
+                "${CMAKE_TOOLCHAIN_FILE}" "${CMAKE_BUILD_TYPE}"
+                "${_amp_st1_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"
+                "$<TARGET_FILE:ampecho>" ${_amp_st_node0}
+        DEPENDS ampecho "${_amp_st_artefact}"
+        COMMENT "assembling the AMP partition with ${_amp_st_node0} as node 1")
+      add_custom_target(amp_partition_selftest_n1 DEPENDS "${_amp_st1_artefact}")
+      set_target_properties(ampping_n0 PROPERTIES
+        KICKOS_AMP_ARTEFACT_SELFTEST_N1 "${_amp_st1_artefact}")
+    endif()
   endif()
 endif()

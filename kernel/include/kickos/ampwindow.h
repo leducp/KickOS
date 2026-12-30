@@ -13,9 +13,10 @@
 // uncached. Nothing here cleans or invalidates a line.
 //
 // NOT AN ISOLATION BOUNDARY BETWEEN KERNELS. What a node can reach of a peer's own RAM is the
-// port's: some leave the peer's slice unmapped, others do not. The window itself is writable by
-// every node, so a compromised peer kernel can rewrite any ring in it, a third node's stop notice
-// included. The validation below defends a node against a MALFORMED peer, never a hostile one.
+// port's: some leave the peer's slice unmapped, rv64 also shuts it out in the PMP, others do
+// neither. The window itself is writable by every node, so a compromised peer kernel can rewrite
+// any ring in it, a third node's stop notice included. The validation below defends a node against
+// a MALFORMED peer, never a hostile one.
 
 #ifndef KICKOS_AMPWINDOW_H
 #define KICKOS_AMPWINDOW_H

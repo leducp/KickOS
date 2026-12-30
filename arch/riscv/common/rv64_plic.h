@@ -61,6 +61,15 @@ namespace kickos::rv64::plic
         r32(base + CONTEXT + CONTEXT_STRIDE * context + CLAIM) = source;
     }
 
+    inline void context_clear(uintptr_t base, uint32_t context, uint32_t sources)
+    {
+        for (uint32_t word = 0; word <= sources / 32u; word++)
+        {
+            r32(base + ENABLE + ENABLE_STRIDE * context + 4u * word) = 0;
+        }
+        threshold_set(base, context, 0);
+    }
+
     // Sources 1 to `lines` - 1 are the kernel's lines; `sources` is the highest source the part
     // has. Whatever ran before may have left any of them enabled here at a priority that
     // interrupts, or a kernel line claimed and its gateway shut, so each kernel line is sent a
@@ -77,11 +86,7 @@ namespace kickos::rv64::plic
             }
             r32(base + PRIORITY + 4u * source) = priority;
         }
-        for (uint32_t word = 0; word <= sources / 32u; word++)
-        {
-            r32(base + ENABLE + ENABLE_STRIDE * context + 4u * word) = 0;
-        }
-        threshold_set(base, context, 0);
+        context_clear(base, context, sources);
         for (uint32_t source = 1; source < lines and source <= sources; source++)
         {
             gate(base, context, source, true);

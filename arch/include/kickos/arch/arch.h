@@ -215,8 +215,9 @@ void arch_ipi_wait(uint32_t cores);
 bool arch_ipi_answered(uint32_t cores);
 #endif
 
-// Full store-to-load barrier. Release/acquire alone does not order an earlier
-// store against a later load; AMP startup needs this ordering on both nodes.
+// Full store-to-load barrier, device stores included. Release/acquire alone does not order an
+// earlier store against a later load; AMP startup needs this ordering on both nodes, and the store
+// may be the one that opens the doorbell.
 void arch_ipi_fence(void);
 #else
 #define arch_ipi_send(cores) ((void)(cores))
@@ -790,6 +791,17 @@ char const* arch_uaccess_guard(void);
 int arch_witness_irq_lift_flag(void);
 #endif
 
+#if defined(KICKOS_WITNESS_AMP_GATE) && KICKOS_WITNESS_AMP_GATE
+// The partition gate witness's: a kernel object's physical address, and a kernel store to any, by a
+// kernel whose translation has gone wrong. What refuses that store is not the page table.
+arch_phys_addr_t arch_witness_phys(void const* object);
+void arch_witness_wild_store(arch_phys_addr_t pa, uint32_t value);
+// Two ends no panic of the kernel sees: a trap taken on the trap stack, and one that no delegation
+// gives to the kernel.
+void arch_witness_trap_on_trap_stack(void);
+void arch_witness_machine_trap(void);
+#endif
+
 // Return the granule-aligned physical frame containing va; discard its page
 // offset. Return zero for unmapped or invalid addresses, so user mappings
 // must not use physical frame zero. Large-leaf backends must include the
@@ -1059,6 +1071,10 @@ void kickos_amp_node_stopped(uint32_t node);
 // Nonzero while a peer's kernel has started and has not said that it stopped. For an arch_shutdown
 // that ends more than its own node, an emulator's.
 int kickos_amp_peer_runs(void);
+
+// Tell every peer that this node's kernel has stopped. For an arch path that ends the node without the
+// kernel's own panic. Interrupts masked; takes no lock.
+void kickos_amp_stop_tell(void);
 #endif
 #endif
 

@@ -322,6 +322,30 @@ namespace
         EXPECT_FALSE(g_plic.eip(CTX));
     }
 
+    // A node of an AMP partition that starts while another, on the same controller, holds a claim.
+    TEST_F(Plic, a_context_cleared_leaves_a_claim_and_the_sources_to_the_others)
+    {
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
+        g_plic.assert_line(UART, true);
+        ASSERT_EQ(plic::line_take(BASE, CTX), UART_LINE);
+        for (uint32_t word = 0; word < WORDS; word++)
+        {
+            g_plic.enable[PEER][word] = 0xFFFFFFFFu;
+        }
+        g_plic.threshold[PEER] = 5u;
+        Model const before = g_plic;
+
+        plic::context_clear(BASE, PEER, SOURCES);
+        for (uint32_t word = 0; word < WORDS; word++)
+        {
+            EXPECT_EQ(g_plic.enable[PEER][word], 0u) << "word " << word;
+        }
+        EXPECT_EQ(g_plic.threshold[PEER], 0u);
+        EXPECT_TRUE(g_plic.claimed(UART)) << "the claim was ended under its holder";
+        EXPECT_EQ(g_plic.priority[UART], before.priority[UART]);
+        expect_others_untouched(before, PEER);
+    }
+
     TEST_F(Plic, a_take_completes_nothing)
     {
         plic::line_unmask(BASE, CTX, LINES, UART_LINE);

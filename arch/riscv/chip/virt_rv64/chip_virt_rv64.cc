@@ -29,11 +29,22 @@
 #include <kickos/chip_mmap.h>
 #include <kickos/arch/doorbell_protocol.h>
 #include <kickos/arch/rv64_doorbell.h>
+#include <kickos/arch/amp_shared.h>
 
 #include <stdint.h>
 
 #include "boot_layout.ld.h"
 #include "regs/ns16550.h"
+
+// An own-image node given no console touches no UART on any path.
+#if KICKOS_AMP_OWN_IMAGE && !KICKOS_CONSOLE_CHIP
+#define VIRT_RV64_CONSOLE 0
+#else
+#define VIRT_RV64_CONSOLE 1
+#endif
+#if defined(KICKOS_AMP_CONSOLE_UART) && KICKOS_AMP_CONSOLE_UART != 0
+#error "KICKOS_AMP_CONSOLES names a UART qemu-riscv64 does not have: it has /raw/uart0 alone"
+#endif
 
 extern "C"
 {
@@ -84,19 +95,23 @@ namespace
     constexpr uint8_t UART_LSR_TEMT = ns::LSR_TEMT;
     constexpr uint32_t UART_POLL_BOUND = KICKOS_RV64_UART_POLL_BOUND;
 
+#if VIRT_RV64_CONSOLE
     int ns16550_tx_slot_free(void) { return (r8(UART_LSR) & UART_LSR_THRE) != 0; }
     void ns16550_tx_push(uint8_t b) { r8(UART_THR) = b; }
     void ns16550_tx_irq_enable(void) {}
     void ns16550_tx_irq_disable(void) {}
+#endif
 
     constexpr uint8_t UART_LCR_8N1 = ns::LCR_WLS_8;
 
     constexpr uintptr_t CONSOLE_WIN_BASE = UART0_PA;
     constexpr size_t CONSOLE_WIN_SIZE = KICKOS_LAYOUT_UART0_SIZE;
 
+#if VIRT_RV64_CONSOLE
     // The divisor the boot left, captured by Reset_Handler. Both zero = not captured.
     uint8_t g_console_dll = 0;
     uint8_t g_console_dlm = 0;
+#endif
 
     namespace plic = kickos::rv64::plic;
     constexpr uintptr_t PLIC_BASE = DEV_VA + KICKOS_LAYOUT_PLIC_BASE;
@@ -106,12 +121,14 @@ namespace
     // Only while the core index is mhartid and the machine gives hart N the S context 2N + 1.
     uint32_t plic_context(void)
     {
-        return 2u * arch_cpu_id() + 1u;
+        return 2u * arch_doorbell_core() + 1u;
     }
 
+#if VIRT_RV64_CONSOLE
     console_tx_backend const ns16550_console_backend = {
         ns16550_tx_slot_free, ns16550_tx_push, ns16550_tx_irq_enable, ns16550_tx_irq_disable,
         &kickos_console_tx_storage};
+#endif
 
     // QEMU `virt` CLINT: the per-hart msip words are the cross-hart doorbell. The address is in
     // boot_layout.ld.h because startup.S needs it too.
@@ -140,6 +157,15 @@ namespace
     constexpr uint32_t FINISHER_PASS = KICKOS_RV64_FINISHER_PASS;
     constexpr uint32_t FINISHER_FAIL = KICKOS_RV64_FINISHER_FAIL;
     constexpr uint32_t FINISHER_RESET = 0x7777;
+
+    [[noreturn]] void halt_masked(void)
+    {
+        __asm volatile("csrci sstatus, 0x2" ::: "memory");
+        while (true)
+        {
+            __asm volatile("wfi");
+        }
+    }
 }
 
 namespace kickos
@@ -208,8 +234,7 @@ void arch_init(void)
     kickos_rv64_init();
 
     kickos_rv64_aspace_boot(kickos_rv64_root, KICKOS_RV64_VA_BASE,
-                            KICKOS_RV64_DRAM_BASE,
-                            KICKOS_RV64_DRAM_BASE + KICKOS_RV64_KERNEL_WINDOW_SIZE,
+                            KICKOS_RV64_DRAM_BASE, KICKOS_RV64_KERNEL_RAM_END,
                             KICKOS_RV64_PHYS_ADDR_BITS, LEAF_TYPE_BITS);
 
 #if KICKOS_NUM_CORES > 1
@@ -249,7 +274,7 @@ void arch_timer_disarm(void)
     __asm volatile("csrw stimecmp, %0" ::"r"(STIMECMP_NEVER) : "memory");
 }
 
-#if KICKOS_NUM_CORES > 1
+#if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
 // A write of 1 to a hart's CLINT msip word raises a MACHINE software interrupt on it, which
 // mideleg cannot delegate. The machine-mode trampoline in startup.S clears the word and
 // re-raises it as mip.SSIP.
@@ -258,7 +283,7 @@ void arch_timer_disarm(void)
 // kickos_rv64_doorbell_send in arch/riscv/rv64imac/include/kickos/arch/rv64_doorbell.h).
 //
 // THE DENSE CORE INDEX IS THE HART INDEX HERE: startup.S seats each hart's row from its own
-// mhartid, so msip[index] is that core's word.
+// mhartid, and an AMP partition names its cores by it, so msip[index] is that core's word.
 void kickos_rv64_doorbell_send(uint32_t cores)
 {
     if (cores == 0)
@@ -271,7 +296,7 @@ void kickos_rv64_doorbell_send(uint32_t cores)
     // successor `ow` names the device write that raises the doorbell and the memory writes
     // after it.
     __asm volatile("fence rw, ow" ::: "memory");
-    for (uint32_t index = 0; index < KICKOS_NUM_CORES; index++)
+    for (uint32_t index = 0; index < KICKOS_DOORBELL_CORES; index++)
     {
         if ((cores & (1u << index)) != 0)
         {
@@ -283,13 +308,23 @@ void kickos_rv64_doorbell_send(uint32_t cores)
 
 bool arch_console_write_sync(char const* buf, size_t n)
 {
+#if VIRT_RV64_CONSOLE
     return kickos::console_poll::write<ns16550_tx_slot_free, ns16550_tx_push>(buf, n);
+#else
+    (void)buf;
+    (void)n;
+    return false;
+#endif
 }
 
 console_tx_backend const* arch_console_tx_backend(int* irq_line)
 {
     *irq_line = -1; // no TX line is routed through the PLIC; the producer drains
+#if VIRT_RV64_CONSOLE
     return &ns16550_console_backend;
+#else
+    return nullptr;
+#endif
 }
 
 // THRE says the holding register can take a byte; TEMT says the FIFO and the shift register
@@ -298,17 +333,24 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
 // The wait stays because the part's 16-byte TX FIFO and shift register can outrun a shutdown.
 void arch_console_flush_sync(void)
 {
+#if VIRT_RV64_CONSOLE
     uint32_t spin = 0;
     while ((r8(UART_LSR) & UART_LSR_TEMT) == 0 and spin < UART_POLL_BOUND)
     {
         spin++;
     }
+#endif
 }
 
 void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 {
+#if VIRT_RV64_CONSOLE
     *base = CONSOLE_WIN_BASE;
     *size = CONSOLE_WIN_SIZE;
+#else
+    *base = 0;
+    *size = 0;
+#endif
 }
 
 // Panic-path reclaim: absolute stores only, no read-modify-write, safe to repeat from a nested
@@ -317,6 +359,7 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 // while DLAB is set here.
 void arch_console_reclaim(void)
 {
+#if VIRT_RV64_CONSOLE
     r8(UART0_BASE + ns::REG_IER) = 0;
     r8(UART0_BASE + ns::REG_MCR) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
     r8(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE; // no reset: bytes already queued still leave
@@ -328,11 +371,18 @@ void arch_console_reclaim(void)
     }
     // Clears DLAB (THR reads as the divisor) and break (the pin held at space).
     r8(UART0_BASE + ns::REG_LCR) = UART_LCR_8N1;
+#endif
 }
 
 int arch_rv_hw_init(void)
 {
+#if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID != 0
+    // The harts share one controller, and node 0 has set its sources up before it releases any other
+    // node: a completion written here would open a line node 0 has claimed.
+    plic::context_clear(PLIC_BASE, plic_context(), PLIC_SOURCES);
+#else
     plic::init(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, PLIC_SOURCES);
+#endif
     return 1;
 }
 
@@ -353,17 +403,20 @@ int arch_rv_hw_take(void)
 
 void arch_shutdown(int status)
 {
+#if KICKOS_AMP_OWN_IMAGE
+    // The finisher ends the whole machine, so it is the last running node's to write.
+    if (kickos_amp_peer_runs() != 0)
+    {
+        halt_masked();
+    }
+#endif
     uint32_t word = FINISHER_PASS;
     if (status != 0)
     {
         word = FINISHER_FAIL | (static_cast<uint32_t>(status) << 16);
     }
     r32(TEST_FINISHER) = word;
-    __asm volatile("csrci sstatus, 0x2" ::: "memory");
-    while (true)
-    {
-        __asm volatile("wfi");
-    }
+    halt_masked();
 }
 
 // The finisher's reset word restarts the machine: no SBI answers under `-bios none`.
@@ -404,12 +457,16 @@ void Reset_Handler(void)
     {
         *b = 0;
     }
+#if VIRT_RV64_CONSOLE
     arch_console_flush_sync();
     uint8_t const lcr = r8(UART0_BASE + ns::REG_LCR);
     r8(UART0_BASE + ns::REG_LCR) = lcr | ns::LCR_DLAB;
     g_console_dll = r8(UART0_BASE + ns::REG_DLL);
     g_console_dlm = r8(UART0_BASE + ns::REG_DLM);
     r8(UART0_BASE + ns::REG_LCR) = lcr;
+#endif
+    // Ahead of arch_init, for node 0 to clear before any other node runs. A peer's call is a no-op.
+    arch_amp_shared_zero();
     kickos_crt_tail();
 }
 

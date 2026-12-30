@@ -616,6 +616,8 @@ unsized rv64imac __clzdi2 0 calls=kickos_rv64_clzdi2 reason: renamed at link to 
 unsized rv64imac __ctzdi2 0 calls=kickos_rv64_ctzdi2 reason: renamed at link to kickos_rv64_ctzdi2, which the graph sizes
 level   rv64imac MAIN boot reason: Reset_Handler, kickos_rv64_boot_high calling it on _estack with sstatus.SIE clear, which nothing sets before kickos_rv64_start's sret leaves this stack. No trap nests on it: an S-mode exception takes the per-hart trap stack, NESTED's
 root    rv64imac MAIN Reset_Handler level=boot
+# An own-image AMP node's end, which kickos_rv64_node_lost_high enters at _estack whatever ran there.
+root    rv64imac MAIN ?kickos_rv64_node_lost level=boot
 level   rv64imac CORE boot reason: kickos_rv64_secondary_entry, startup.S calling it on hart N's slice, _estack less N strides; the park opens interrupts only to wait, and kickos_kernel_core_start leaves this stack for the hart's first thread
 level   rv64imac CORE interrupt reason: an S-mode interrupt keeps its frame on the parked sp and runs .Lintr's dispatch with SIE clear, so one at a time; an exception inside it takes the trap stack
 root    rv64imac CORE kickos_rv64_secondary_entry level=boot

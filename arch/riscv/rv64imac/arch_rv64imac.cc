@@ -22,6 +22,8 @@
 #include <kickos/diag.h>
 #include <kickos/sys/atomic.h>
 
+#include <fatal_status.ld.h>
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -353,8 +355,8 @@ static_assert(KICKOS_RV64_TRAP_FRAME == KICKOS_RV64_FRAME,
               "rv64_trap_stack.h prices the frame every entry builds");
 static_assert(KICKOS_MIN_STACK_SIZE >= KICKOS_RV64_TASK_START,
               "a thread on the least stack a spawn admits may run its space's startup");
-static_assert(KICKOS_MAX_SPAWN_GRANTS <= 9,
-              "KICKOS_RV64_TRAP_DEPTH_SYSK was measured at a spawn staging 9 grants on the "
+static_assert(KICKOS_MAX_SPAWN_GRANTS <= 12,
+              "KICKOS_RV64_TRAP_DEPTH_SYSK was measured at a spawn staging 12 grants on the "
               "kernel block: re-measure with tests/static/check_trap_redzone.sh first");
 // The gate reads KICKOS_RV64_TRAP_NEST as an immediate.
 static_assert(KICKOS_RV64_TRAP_NEST == KICKOS_RV64_TRAP_FRAME + KICKOS_RV64_TRAP_DEPTH_IRQ,
@@ -705,6 +707,9 @@ void kickos_rv64_isr_dispatch(void* frame)
         {
             kickos_doorbell_service();
         }
+#elif KICKOS_AMP_NODE
+        // No cell says what a ring to an own-image node is for: every one of them has it look.
+        kickos_doorbell_service();
 #endif
 #if KICKOS_KERNEL_CORES > 1
         // Third, outside the service body because it takes the kernel lock.
@@ -834,6 +839,18 @@ bool kickos_rv64_fault_report(void* frame)
 }
 
 // A U-mode trap from a thread whose ctx.kernel_sp is 0 (switch.S .Ltrap_nokstack).
+#if KICKOS_AMP_OWN_IMAGE
+// From kickos_rv64_supervisor_refuse and the machine-mode refusal, which only name the fault.
+[[noreturn]] void kickos_rv64_node_lost(void)
+{
+    kickos_amp_stop_tell();
+    arch_shutdown(KICKOS_FATAL_STATUS);
+    while (true)
+    {
+    }
+}
+#endif
+
 [[noreturn]] void kickos_rv64_no_kernel_stack(void)
 {
     kpanic_enter();

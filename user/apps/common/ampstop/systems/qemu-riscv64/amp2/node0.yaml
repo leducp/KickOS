@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+version: 1
+board: qemu-riscv64
+stdout: kernel
+ends: never
+heap: 16384
+
+shared:
+  - name: /shm/ampstop
+    size: 512
+    cache: cached
+    partition: true
+
+tasks:
+  - name: main
+    program: main
+    stack: 8192
+    priority: 5
+    ceiling: 5
+    authority: [system]
+    serves: /amp/2
+    uses: [/amp/3]
+    maps: { /shm/ampstop: rw }
+
+  - name: caller0
+    program: ampstop_caller
+    args: ["0"]
+    stack: 8192
+    priority: 8
+    ceiling: 8
+    uses: [/amp/3]
+    maps: { /shm/ampstop: rw }
+
+  - name: caller1
+    program: ampstop_caller
+    args: ["1"]
+    stack: 8192
+    priority: 8
+    ceiling: 8
+    uses: [/amp/3]
+    maps: { /shm/ampstop: rw }
+
+  - name: caller2
+    program: ampstop_caller
+    args: ["2"]
+    stack: 8192
+    priority: 8
+    ceiling: 8
+    uses: [/amp/3]
+    maps: { /shm/ampstop: rw }
+
+  - name: caller3
+    program: ampstop_caller
+    args: ["3"]
+    stack: 8192
+    priority: 8
+    ceiling: 8
+    uses: [/amp/3]
+    maps: { /shm/ampstop: rw }
+
+  # Node 1's standard output, each message written whole on this node's console.
+  - name: relay
+    program: amprelay
+    stack: 8192
+    priority: 5
+    ceiling: 5
+    serves: /amp/6
+    budgets: { threads: 1 }

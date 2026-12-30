@@ -599,7 +599,7 @@ jobs:
           . ./.github/scripts/amp-pin.sh build/qemu-arm64-amp2-n0 0 own 2
           cmake --build --preset qemu-arm64-amp2-n0
           # These tests build the peer and merged partition, then run both kernels.
-          tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|^amp_stop_0$|^amp_stop_1$|amp_peer_arms_controls|image_barrier_hello|qemu_arm64_system_link_stack|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|^amp_peer_arms_n1$|^amp_stop_0$|^amp_stop_1$|amp_peer_arms_controls|image_barrier_hello|qemu_arm64_system_link_stack|'"$LINK_REFUSALS" \
             --preset qemu-arm64-amp2-n0 -E "_gdb_(main|space)$" -LE tree
       - name: armv8a (virt) AMP, node 1 of a two-image partition
         run: |
@@ -759,6 +759,43 @@ jobs:
           cmake --preset milkv-duo
           cmake --build --preset milkv-duo
           tests/ci/ctest_named.sh '' --test-dir build/milkv-duo -L host -LE tree
+
+  # The own-image RV64 pair, one kernel per hart, each held to its own memory by locked PMP entries.
+  # Do not retry: console interleaving and publication races must remain visible.
+  qemu-riscv64-amp:
+    needs: [changes, toolchain-riscv64-none-elf]
+    if: needs.changes.outputs.riscv == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
+      # Match the selftest timeout and provide a default for other scripts.
+      QEMU_TIMEOUT: "180"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/kconfiglib
+      - uses: ./.github/actions/build-tools
+        with:
+          packages: cmake ninja-build qemu-system-riscv
+      - uses: ./.github/actions/kickos-toolchain
+        with:
+          family: riscv64-none-elf
+      - name: rv64imac (virt) AMP, node 0 of a two-image partition
+        run: |
+          cmake --preset qemu-riscv64-amp2-n0
+          . ./.github/scripts/amp-pin.sh build/qemu-riscv64-amp2-n0 0 own 2
+          cmake --build --preset qemu-riscv64-amp2-n0
+          # These tests build the peer and merged partition, then run both kernels.
+          tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|^amp_peer_arms_n1$|^amp_stop_0$|^amp_stop_1$|^amp_gate$|amp_peer_arms_controls|image_barrier_hello|'"$LINK_REFUSALS" \
+            --preset qemu-riscv64-amp2-n0 -E "_gdb_(main|space)$" -LE tree
+      - name: rv64imac (virt) AMP, node 1 of a two-image partition
+        run: |
+          cmake --preset qemu-riscv64-amp2-n1
+          # Build node 1 to catch accidental reuse of node 0's configuration.
+          . ./.github/scripts/amp-pin.sh build/qemu-riscv64-amp2-n1 1 own 2
+          cmake --build --preset qemu-riscv64-amp2-n1
+          tests/ci/ctest_named.sh 'image_barrier_hello|'"$LINK_REFUSALS" \
+            --preset qemu-riscv64-amp2-n1 -E "_gdb_(main|space)$" -LE tree
 
   # Boot PE32+ through OVMF, linked by the KickOS toolchain's x86_64-elf ld under i386pep.
   # Require firmware, mtools and gdb-multiarch so image tests cannot silently skip.
