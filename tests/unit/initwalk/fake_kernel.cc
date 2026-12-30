@@ -65,6 +65,7 @@ namespace fake
         // The console's line, which the kernel holds while the console is its own; -1 for none.
         int g_console_line = -1;
         uint32_t g_reclaims = 0;
+        bool g_node_stopped = false;
         // The task the console was published for, into g_tasks, or CONSOLE_SELF for the init's
         // own, which never ends.
         constexpr int64_t CONSOLE_SELF = -1;
@@ -720,6 +721,7 @@ namespace fake
         g_console_line = -1;
         g_owner = Owner::KERNEL;
         g_reclaims = 0;
+        g_node_stopped = false;
         g_console_task = CONSOLE_SELF;
         on_spawn = nullptr;
         g_next_cap = 0x100u;
@@ -883,6 +885,23 @@ namespace fake
     void raise_bit(uint32_t bit)
     {
         g_objects[init_notification()].pending |= 1u << bit;
+    }
+
+    void stop_node()
+    {
+        g_node_stopped = true;
+        for (Object& o : g_objects)
+        {
+            o.pending |= o.node_bits;
+            o.node_bits = 0u;
+        }
+    }
+
+    uint32_t take_bits(size_t object)
+    {
+        uint32_t const bits = g_objects.at(object).pending;
+        g_objects.at(object).pending = 0u;
+        return bits;
     }
 
     void console_line(int line)
@@ -1796,6 +1815,45 @@ static int watch_line(uint32_t events, uintptr_t source, kos_cap_t notify_cap)
     return 0;
 }
 
+static int watch_node(uint32_t events, uintptr_t source, kos_cap_t notify_cap)
+{
+    if (source > fake::OTHER_NODE)
+    {
+        return -KOS_ENOENT;
+    }
+    if (source != fake::OTHER_NODE)
+    {
+        return -KOS_EINVAL;
+    }
+    Cap const* const note = find_cap(notify_cap);
+    if (note == nullptr or g_objects[note->object].kind != Kind::NOTIFY)
+    {
+        return -KOS_EBADF;
+    }
+    if ((note->rights & KOS_CAP_SIGNAL) == 0u)
+    {
+        return -KOS_EACCES;
+    }
+    uint32_t bit = 1u;
+    if (note->badge >= 0)
+    {
+        bit = 1u << note->badge;
+    }
+    fake::Object& object = g_objects[note->object];
+    object.node_bits = object.node_bits & ~bit;
+    if (events == 0u)
+    {
+        return 0;
+    }
+    if (g_node_stopped)
+    {
+        object.pending = object.pending | bit;
+        return 0;
+    }
+    object.node_bits = object.node_bits | bit;
+    return 0;
+}
+
 // kernel/notify/watch.cc, the INSTANCE kind: armed only where a past incarnation is in the way.
 static int watch_instance(uint32_t events, uintptr_t source, kos_cap_t notify_cap,
                           kos_cap_t* out_watch)
@@ -1873,6 +1931,10 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
     {
         defined = KOS_INSTANCE_STARTABLE;
     }
+    else if (kind == KOS_WATCH_NODE)
+    {
+        defined = KOS_NODE_STOPPED;
+    }
     if (defined == 0u or (events & ~defined) != 0u)
     {
         return finish(call, -KOS_EINVAL);
@@ -1890,6 +1952,10 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
             return finish(call, -KOS_EINVAL);
         }
         return finish(call, watch_task(events, source, notify_cap));
+    }
+    if (kind == KOS_WATCH_NODE)
+    {
+        return finish(call, watch_node(events, source, notify_cap));
     }
     return finish(call, watch_line(events, source, notify_cap));
 }

@@ -174,8 +174,9 @@ namespace kickos
     // Whether `node` is stopped for good.
     bool endpoint_far_node_stopped(uint32_t node);
     // Fail with -KOS_EPIPE every far call and send parked on a node stopped since the last pass,
-    // and withdraw the calls it made here that no receiver has taken: its sends stay for one. Run by
-    // the node service after its drain, so a reply already in the ring is delivered.
+    // withdraw the calls it made here that no receiver has taken, its sends staying for one, and raise
+    // the watches on that node. Run by the node service after its drain, so a reply already in the
+    // ring is delivered.
     void endpoint_far_stopped_abort(Held held);
     // Print the line of each node stopped since the last call, once a node. A line the console
     // refuses is offered again by the next doorbell, or once the console's ring has room for it.

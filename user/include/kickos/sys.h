@@ -556,7 +556,9 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //                   raw call, `events` 0 for INSTANCE, a TASK disarm naming a notification.
 //   -KOS_EBADF      a stale task, or a capability naming nothing of the kind.
 //   -KOS_EPERM      TASK: a task the caller did not create. INSTANCE: no KOS_AUTH_TASKS.
-//   -KOS_ENOENT     INSTANCE: no declaration of that number.
+//   -KOS_ENOENT     INSTANCE: no declaration of that number. NODE: no such node in the partition,
+//                   as on a build that is no AMP node.
+//   -KOS_EINVAL     NODE: this node itself.
 //   -KOS_EPERM      INSTANCE: a create of it would be refused the caller, or a declaration that
 //                   starts once has started.
 //   -KOS_EINVAL     TASK: READY of a task whose declaration names no ready endpoint.
@@ -599,6 +601,12 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     -KOS_EALREADY the next create reads the state, and a -KOS_EAGAIN it answers then is a
 //     budget's. A create that follows the event may still answer -KOS_EBUSY where another starter
 //     took the instance first.
+//   KOS_WATCH_NODE: `source` is the index of another AMP node of the partition, the event
+//     KOS_NODE_STOPPED. Raised ONCE, when that node's kernel has stopped for good, with the end of the
+//     calls parked on it (-KOS_EPIPE), or at once where it stopped before the arming. A node that hangs
+//     says nothing. -KOS_ENOTSUP where the nodes share one image: the others run no kernel, and none
+//     would tell. No authority is asked. The watch is part of the notification and ends with it. A
+//     capability arms and, with events 0, disarms its own bit alone. `out_watch` may be NULL.
 //   A thread parked in kos_notify_wait, or in kos_reply_recv with the notification open, on a bit
 //   a TASK watch asking for KOS_TASK_DEAD or an INSTANCE watch raises lends its priority to the
 //   threads of that task, or of that instance's last incarnation and of the tasks it created,
@@ -670,8 +678,8 @@ kos_cap_t kos_grant_hold(char const* name);
 // a 10-bit address. NULL and 0 where no use names any.
 uint16_t const* kos_grant_addresses(char const* name, uint32_t* count);
 kos_cap_t kos_grant_notify(char const* name);
-// The bit of /init/events that what the caller watches as `name` raises, as a mask for kos_notify_wait: a task
-// or a path, written as its `watches` writes it. 0 for a name it does not watch.
+// The bit of /init/events that what the caller watches as `name` raises, as a mask for kos_notify_wait: a task,
+// a path or an AMP node, written as its `watches` writes it. 0 for a name it does not watch.
 uint32_t kos_grant_watch(char const* name);
 // The i-th task that watches the endpoint the caller serves, for kos_notify: it raises that task's
 // bit of /init/events. KOS_CAP_NONE past the last. *badge, where `badge` is not NULL, takes the badge that
@@ -702,7 +710,7 @@ static inline uint32_t kos_window_index(kos_window_t window)
 }
 // The i-th task the caller's declaration watches, the one bit i of /init/events stands for, or the
 // task that serves the i-th path it watches, itself for a device it drives, read from record i of its own /init/status. 0, or -KOS_EINVAL (a null `out`, i past the last, or no status window
-// held), `out` then untouched. A record the init is writing is slept on until the write ends.
+// held), or -KOS_ENOTSUP where the i-th entry is an AMP node, which is no task, `out` then untouched. A record the init is writing is slept on until the write ends.
 // It names a function and its struct, as stat does, which GCC's -Wshadow reads in C++ as the
 // function hiding the struct's constructor.
 #if defined(__GNUC__)

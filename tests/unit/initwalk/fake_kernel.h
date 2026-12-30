@@ -72,6 +72,8 @@ namespace fake
         int decl = -1;
         int bit = -1;
         bool armed = false;
+        // A notification's: the bits a NODE watch on the partition's other node raises there.
+        uint32_t node_bits = 0;
     };
 
     struct Cap
@@ -237,6 +239,11 @@ namespace fake
     void ready_all();
     // Raises `bit` of the init's notification with no task behind it.
     void raise_bit(uint32_t bit);
+    // The partition's other node, OTHER_NODE, stops for good: each NODE watch on it raises, once.
+    constexpr uint32_t OTHER_NODE = 1;
+    void stop_node();
+    // Takes the raised bits of notification `object`, as its waiter does.
+    uint32_t take_bits(size_t object);
     // The interrupt line the kernel holds while the console is its own.
     void console_line(int line);
     // A past incarnation of declaration `name` in the way of a create: the create answers

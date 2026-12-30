@@ -54,6 +54,9 @@ TASK_LIMITATIONS = ("device_not_isolated", "coarse_gate", "bus_master")
 WATCH_BITS = 32
 # The ports an /amp crossing names: the window layer carries one in a byte.
 AMP_PORTS = 256
+# A node of the partition, as `watches` names it, and how many a partition may have, KICKOS_AMP_NODES.
+AMP_NODE_STEM = "/amp/node"
+AMP_NODES = 32
 # The port the window layer keeps for replies, which no crossing names.
 AMP_PORT_REPLY = 1
 # KOS_TABLE_NONE, which no line of the table may be.
@@ -119,6 +122,8 @@ class Task:
         # Each watched name or path to the Task its bit reports, and each path of a device it drives
         # itself to its own lines of that device, which raise the bit too.
         self.watched = {}
+        # Each watched path of an AMP node to that node's index.
+        self.watched_nodes = {}
         self.watched_lines = {}
         # The tasks that watch the endpoint it serves, as (task, bit).
         self.watchers = []
@@ -332,7 +337,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     named = name_tasks(f, tasks)
     served = serve_endpoints(f, tasks)
     stdout = check_order(f, top, tasks, named, served, shared, manifest)
-    check_watched_paths(f, tasks, served, chip, cluster, board, console_device(board, manifest))
+    check_watched_paths(f, tasks, served, chip, cluster, board, manifest)
     check_restart(f, top, named)
     if chip is not None:
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
@@ -661,10 +666,17 @@ def endpoint_path(f, node, what):
         return None
     if under(path, "/amp") and amp_port(path) is None:
         f.refuse(node, "name.namespace",
-                 "%s `%s` is under /amp and no crossing /amp/<port>, its port a decimal below %d"
-                 % (what, path, AMP_PORTS))
+                 "%s `%s` is under /amp and no crossing /amp/<port>, its port a decimal below %d; a node, "
+                 "/amp/node<index>, is named in `watches` alone" % (what, path, AMP_PORTS))
         return None
     return path
+
+
+def amp_node(path):
+    """The index of a node path /amp/node<index>, or None for any other path."""
+    if not path.startswith(AMP_NODE_STEM):
+        return None
+    return index_below(path[len(AMP_NODE_STEM):], AMP_NODES)
 
 
 def amp_port(path):
@@ -801,6 +813,8 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, console=No
         for node in items or ():
             if isinstance(node, ScalarNode) and node.value.startswith("/raw/"):
                 name = f.path(node, "%s watched path" % what)
+            elif isinstance(node, ScalarNode) and amp_node(node.value) is not None:
+                name = f.path(node, "%s watched node" % what)
             elif isinstance(node, ScalarNode) and node.value.startswith("/"):
                 name = endpoint_path(f, node, "%s watched path" % what)
             else:
@@ -1542,15 +1556,42 @@ def name_tasks(f, tasks):
     return named
 
 
-def check_watched_paths(f, tasks, served, chip, cluster, board, console):
-    """Each path a task watches: a device it drives itself, whose lines raise the bit, or the endpoint of a
-    server that signals its watchers."""
+def check_watched_node(f, task, path, node, manifest):
+    """The AMP node a task watches: another one of this build's partition."""
+    index = amp_node(path)
+    task.watched_nodes[path] = index
+    if manifest is None:
+        return
+    if manifest.amp_nodes is None:
+        f.refuse(node, "order.undeclared",
+                 "%s watches `%s`, and this composition is no node of an AMP partition" % (task.label(), path))
+    elif index >= manifest.amp_nodes:
+        f.refuse(node, "order.undeclared",
+                 "%s watches `%s`, and the partition has %d nodes, the last of them `%s%d`"
+                 % (task.label(), path, manifest.amp_nodes, AMP_NODE_STEM, manifest.amp_nodes - 1))
+    elif index == manifest.amp_node:
+        f.refuse(node, "form.inapplicable",
+                 "%s watches `%s`, which is this composition's own node: once it stops, no task of it runs"
+                 % (task.label(), path))
+    elif manifest.amp_image == "shared":
+        f.refuse(node, "form.inapplicable",
+                 "%s watches `%s`, and the nodes of this partition share one image: that node runs no kernel, and "
+                 "nothing tells when it stops" % (task.label(), path))
+
+
+def check_watched_paths(f, tasks, served, chip, cluster, board, manifest):
+    """Each path a task watches: another AMP node, a device it drives itself, whose lines raise the bit, or
+    the endpoint of a server that signals its watchers."""
+    console = console_device(board, manifest)
     rows = {}
     if board is not None:
         rows = {row.name: row.path for row in board.devices}
     for task in tasks:
         for bit, (path, node) in enumerate(task.watches):
             if not path.startswith("/"):
+                continue
+            if amp_node(path) is not None:
+                check_watched_node(f, task, path, node, manifest)
                 continue
             raw = rows.get(path)
             if path.startswith("/raw/"):

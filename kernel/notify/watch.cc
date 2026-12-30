@@ -3,7 +3,9 @@
 
 #include <kickos/watch.h>
 
+#include <kickos/ampwindow.h>
 #include <kickos/cap.h>
+#include <kickos/endpoint.h>
 #include <kickos/irq.h>
 #include <kickos/irqlock.h>
 #include <kickos/notify.h>
@@ -23,10 +25,11 @@ namespace kickos
             KOS_TASK_READY | KOS_TASK_DEAD | KOS_TASK_ENDED,
             KOS_IRQ_FIRED,
             KOS_INSTANCE_STARTABLE,
+            KOS_NODE_STOPPED,
         };
         constexpr uint32_t WATCH_KIND_COUNT = sizeof(WATCH_EVENTS) / sizeof(WATCH_EVENTS[0]);
         static_assert(KOS_WATCH_TASK == 1 and KOS_WATCH_IRQ == 2 and KOS_WATCH_INSTANCE == 3
-                          and WATCH_KIND_COUNT == 4,
+                          and KOS_WATCH_NODE == 4 and WATCH_KIND_COUNT == 5,
                       "WATCH_EVENTS is indexed by enum kos_watch_kind");
         constexpr uint32_t WATCH_FLAGS_MASK = 0xFFu;
 
@@ -134,6 +137,51 @@ namespace kickos
             }
             return start_watch_arm(c, decl, to.obj, to.bit, out_cap, held);
         }
+
+        int watch_node(Thread* c, uint32_t events, uint32_t node, uint32_t notify_cap)
+        {
+#if KICKOS_AMP_NODE
+            if (node >= amp::NODE_MAX)
+            {
+                return -KOS_ENOENT;
+            }
+            if (node == amp::self())
+            {
+                return -KOS_EINVAL;
+            }
+            if (KICKOS_AMP_SHARED_IMAGE)
+            {
+                return -KOS_ENOTSUP;
+            }
+            Target to{};
+            int const rc = target_of(c, notify_cap, CAP_SIGNAL, &to);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            // The capability's own bit alone: another holder's watch on the object stands.
+            uint32_t const mask = 1u << to.bit;
+            uint32_t& armed = to.n->node_bits[node];
+            if (events == 0)
+            {
+                armed = armed & ~mask;
+                return 0;
+            }
+            if (endpoint_far_node_stopped(node))
+            {
+                (void)notify_raise(to.n, mask);
+                return 0;
+            }
+            armed = armed | mask;
+            return 0;
+#else
+            (void)c;
+            (void)events;
+            (void)node;
+            (void)notify_cap;
+            return -KOS_ENOENT;
+#endif
+        }
     }
 
     int watch_call(Thread* c, uint32_t spec, uintptr_t source, uint32_t notify_cap,
@@ -178,6 +226,10 @@ namespace kickos
             case KOS_WATCH_INSTANCE:
             {
                 return watch_instance(c, handle, notify_cap, out_cap, lock);
+            }
+            case KOS_WATCH_NODE:
+            {
+                return watch_node(c, events, handle, notify_cap);
             }
         }
         return -KOS_EINVAL;

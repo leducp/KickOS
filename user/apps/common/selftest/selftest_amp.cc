@@ -316,6 +316,14 @@ namespace selftest
         }
         TAP_SKIP_UNLESS(named > 0u, "main holds no far crossing");
         TAP_CHECK(refused == named);
+
+        // Nor does such a peer tell when it stops.
+        kos_cap_t note = KOS_CAP_NONE;
+        TAP_CHECK(kos_notify_create(&note) == 0);
+        kos_cap_t bit = KOS_CAP_NONE;
+        TAP_CHECK(kos_notify_badge(note, 0u, &bit) == 0);
+        TAP_CHECK(kos_watch(KOS_WATCH_NODE, KOS_NODE_STOPPED, 1u, bit, nullptr) == -KOS_ENOTSUP);
+        TAP_CHECK(kos_handle_close(bit) == 0 and kos_handle_close(note) == 0);
     }
 #endif
 

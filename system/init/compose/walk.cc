@@ -452,7 +452,13 @@ namespace kickos::init
         s.line_count = 0u;
         s.badged_count = 0u;
         s.step = nullptr;
-        int rc = 0;
+        // Ahead of the create: a node that has already stopped is in the task's first wait.
+        int rc = watch_nodes(s);
+        if (rc != 0)
+        {
+            *step = s.step;
+            return rc;
+        }
         // A line is claimed on the core that will wait on it.
         bool const pinned = build_.multicore and grant_of(i, KOS_GRANT_LINE) != nullptr;
         if (pinned)
@@ -507,6 +513,33 @@ namespace kickos::init
         *step = s.step;
         *out = s.handle;
         return rc;
+    }
+
+    int Walk::watch_nodes(Start& s)
+    {
+        kos_table_task const& t = tasks_[s.task];
+        for (uint16_t k = 0; k < t.watch_count; k++)
+        {
+            kos_table_ref const& ref = refs_[t.first_watch + k];
+            if (ref.task != KOS_TABLE_NONE)
+            {
+                continue;
+            }
+            kos_cap_t copy = KOS_CAP_NONE;
+            s.step = "kos_notify_badge";
+            int rc = kos_notify_badge(record(s.task).notify, k, &copy);
+            if (rc == 0)
+            {
+                s.step = "kos_watch";
+                rc = kos_watch(KOS_WATCH_NODE, KOS_NODE_STOPPED, ref.node, copy, nullptr);
+                close(copy, "kos_handle_close of a node watch's copy", s.task);
+            }
+            if (rc != 0)
+            {
+                return rc;
+            }
+        }
+        return 0;
     }
 
     int Walk::take_lines(Start& s)

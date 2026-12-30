@@ -23,9 +23,11 @@
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
+#include <kickos/notify.h>
 #include <kickos/sched.h>
 #include <kickos/sync.h>
 #include <kickos/thread.h>
+#include <kickos/watch.h>
 
 #include <kickos/sys/abi.h>
 #include <kickos/sys/errno.h>
@@ -3815,6 +3817,199 @@ namespace kickos
             EXPECT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 0u);
             EXPECT_TRUE(still_waiting(other));
             EXPECT_EQ(endpoint_far_send_waiting(OTHER, OTHER_LANE.index), 1u);
+        }
+
+        // --- a watch on a node ------------------------------------------------------------
+        namespace
+        {
+            constexpr uint32_t STOPPED = (static_cast<uint32_t>(KOS_WATCH_NODE) << KOS_WATCH_KIND_SHIFT)
+                                         | KOS_NODE_STOPPED;
+            constexpr uint32_t DISARM = static_cast<uint32_t>(KOS_WATCH_NODE) << KOS_WATCH_KIND_SHIFT;
+
+            int watch_with(Thread* c, uint32_t spec, uintptr_t node, uint32_t cap)
+            {
+                uint32_t unused = KCAP_INVALID;
+                return watch_call(c, spec, node, cap, &unused);
+            }
+
+            // A thread with a notification of its own, bound to it.
+            Thread* seat_watcher(int slot, uint8_t prio, uint32_t* out_note)
+            {
+                Thread* const t = seat_pool(slot, prio);
+                attach_caps(t, KICKOS_SEAM_CAP_WIDTH);
+                EXPECT_EQ(notify_create(t, out_note), 0);
+                EXPECT_EQ(notify_bind(t, *out_note), 0);
+                return t;
+            }
+
+            uint32_t badged(Thread* c, uint32_t note, uint32_t bit)
+            {
+                uint32_t copy = KCAP_INVALID;
+                EXPECT_EQ(notify_badge(c, note, bit, &copy), 0);
+                return copy;
+            }
+
+            uint32_t pending(Thread* t)
+            {
+                IrqLock lock;
+                return notify_pending_of(t);
+            }
+
+            int64_t taken_now(Thread* t)
+            {
+                return notify_wait(t, ~0u, DEADLINE_POLL);
+            }
+
+            void peer_dies_under_a_watcher(Thread* parked)
+            {
+                // What notify_wait seats, which the fixture's park overwrote.
+                parked->wait_result = 0;
+                peer_dies(parked);
+                EXPECT_EQ(parked->wait_kind, WAIT_NONE) << "the stop left its watcher parked";
+            }
+        }
+
+        TEST_F(AmpHold, a_watcher_parked_in_the_common_wait_is_woken_by_its_nodes_stop)
+        {
+            uint32_t note = KCAP_INVALID;
+            Thread* const t = seat_watcher(1, PRIO_RECEIVER, &note);
+            {
+                IrqLock lock;
+                sched::reschedule(nullptr, lock);
+            }
+            ASSERT_EQ(sched::current(), t);
+            uint32_t const copy = badged(t, note, 5u);
+            ASSERT_EQ(watch_with(t, STOPPED, PEER, copy), 0);
+            {
+                IrqLock lock;
+                ASSERT_EQ(handle_close(t, copy, lock), 0);
+            }
+            EXPECT_EQ(taken_now(t), -KOS_EAGAIN) << "raised with every node running";
+            wake_next_park(peer_dies_under_a_watcher);
+            EXPECT_EQ(notify_wait(t, 1u << 5, KOS_LIMIT_NONE), notify_wait_bits(1u << 5));
+
+            doorbell();
+            kickos_amp_node_stopped(PEER);
+            doorbell();
+            EXPECT_EQ(taken_now(t), -KOS_EAGAIN) << "one stop raised twice";
+        }
+
+        TEST_F(AmpHold, a_node_its_chip_stopped_raises_the_watch_on_it)
+        {
+            uint32_t note = KCAP_INVALID;
+            Thread* const t = seat_watcher(1, PRIO_RECEIVER, &note);
+            run_above_the_waiters();
+            ASSERT_EQ(watch_with(t, STOPPED, PEER, note), 0);
+            node_stops(nullptr);
+            EXPECT_EQ(pending(t), 1u);
+        }
+
+        TEST_F(AmpHold, a_watch_armed_after_the_stop_is_raised_at_once)
+        {
+            uint32_t note = KCAP_INVALID;
+            Thread* const t = seat_watcher(1, PRIO_RECEIVER, &note);
+            run_above_the_waiters();
+            peer_dies(nullptr);
+            ASSERT_EQ(watch_with(t, STOPPED, OTHER, note), 0);
+            EXPECT_EQ(pending(t), 0u) << "another node's stop raised it";
+            uint32_t const copy = badged(t, note, 3u);
+            ASSERT_EQ(watch_with(t, STOPPED, PEER, copy), 0);
+            EXPECT_EQ(pending(t), 1u << 3);
+            EXPECT_EQ(taken_now(t), notify_wait_bits(1u << 3));
+            // As the next incarnation of a restarted watcher is armed.
+            ASSERT_EQ(watch_with(t, STOPPED, PEER, copy), 0);
+            EXPECT_EQ(pending(t), 1u << 3);
+        }
+
+        TEST_F(AmpHold, each_watcher_is_told_of_the_node_it_watches_on_its_own_bit)
+        {
+            uint32_t note_a = KCAP_INVALID;
+            uint32_t note_b = KCAP_INVALID;
+            Thread* const a = seat_watcher(1, PRIO_RECEIVER, &note_a);
+            Thread* const b = seat_watcher(2, PRIO_BELOW, &note_b);
+            run_above_the_waiters();
+            ASSERT_EQ(watch_with(a, STOPPED, PEER, badged(a, note_a, 1u)), 0);
+            ASSERT_EQ(watch_with(a, STOPPED, OTHER, badged(a, note_a, 2u)), 0);
+            ASSERT_EQ(watch_with(b, STOPPED, PEER, badged(b, note_b, 31u)), 0);
+            peer_dies(nullptr);
+            EXPECT_EQ(pending(a), 1u << 1);
+            EXPECT_EQ(pending(b), 1u << 31);
+            both_peers_die(nullptr);
+            EXPECT_EQ(pending(a), (1u << 1) | (1u << 2));
+            EXPECT_EQ(pending(b), 1u << 31);
+        }
+
+        TEST_F(AmpHold, a_capability_disarms_its_own_bit_and_no_other_holders)
+        {
+            uint32_t note = KCAP_INVALID;
+            Thread* const t = seat_watcher(1, PRIO_RECEIVER, &note);
+            run_above_the_waiters();
+            uint32_t const mine = badged(t, note, 1u);
+            uint32_t const theirs = badged(t, note, 2u);
+            ASSERT_EQ(watch_with(t, STOPPED, PEER, mine), 0);
+            ASSERT_EQ(watch_with(t, STOPPED, PEER, theirs), 0);
+            ASSERT_EQ(watch_with(t, DISARM, PEER, theirs), 0);
+            peer_dies(nullptr);
+            EXPECT_EQ(pending(t), 1u << 1);
+        }
+
+        // The slot of a dead watcher's notification keeps its fields, and the next one takes it.
+        TEST_F(AmpHold, a_dead_watchers_watch_reaches_no_later_notification)
+        {
+            uint32_t note = KCAP_INVALID;
+            Thread* const t = seat_watcher(1, PRIO_RECEIVER, &note);
+            run_above_the_waiters();
+            ASSERT_EQ(watch_with(t, STOPPED, PEER, note), 0);
+            ASSERT_EQ(watch_with(t, STOPPED, OTHER, note), 0);
+            Notification const* freed = nullptr;
+            {
+                IrqLock lock;
+                freed = kernel().notifies.resolve(cap_lookup(t, note)->obj);
+                notify_unbind_self(t, lock);
+                ASSERT_EQ(handle_close(t, note, lock), 0);
+            }
+            peer_dies(nullptr);
+            for (int i = 0; i < kernel().notifies.count(); i++)
+            {
+                EXPECT_EQ(kernel().notifies.at(i)->pending, 0u) << "a freed slot was raised, " << i;
+            }
+            // Round the pool, back to the freed slot.
+            Notification const* reused = nullptr;
+            for (int i = 0; i < kernel().notifies.count() and reused != freed; i++)
+            {
+                uint32_t next = KCAP_INVALID;
+                ASSERT_EQ(notify_create(t, &next), 0);
+                IrqLock lock;
+                reused = kernel().notifies.resolve(cap_lookup(t, next)->obj);
+                if (reused != freed)
+                {
+                    ASSERT_EQ(handle_close(t, next, lock), 0);
+                }
+            }
+            ASSERT_EQ(reused, freed);
+            both_peers_die(nullptr);
+            EXPECT_EQ(freed->pending, 0u) << "an earlier watch raised the notification";
+        }
+
+        TEST_F(AmpHold, a_watch_refuses_a_node_outside_the_partition_and_this_one)
+        {
+            uint32_t note = KCAP_INVALID;
+            Thread* const t = seat_watcher(1, PRIO_RECEIVER, &note);
+            run_above_the_waiters();
+            constexpr uint32_t BAD_CAP = 0x7FFFu;
+            EXPECT_EQ(watch_with(t, STOPPED | 2u, PEER, note), -KOS_EINVAL) << "an event of no node";
+            EXPECT_EQ(watch_with(t, STOPPED, amp::NODE_MAX, BAD_CAP), -KOS_ENOENT);
+            EXPECT_EQ(watch_with(t, STOPPED, 32u, note), -KOS_ENOENT);
+            EXPECT_EQ(watch_with(t, STOPPED, ME, BAD_CAP), -KOS_EINVAL);
+            EXPECT_EQ(watch_with(t, STOPPED, PEER, BAD_CAP), -KOS_EBADF);
+            IrqLock lock;
+            int const obj = cap_lookup(t, note)->obj;
+            uint32_t wait_only = KCAP_INVALID;
+            ASSERT_TRUE(obj_ref_inc(CapType::CAP_NOTIFY, obj, CAP_WAIT));
+            ASSERT_EQ(cap_install(t, obj, CapType::CAP_NOTIFY, CAP_WAIT, &wait_only), 0);
+            EXPECT_EQ(watch_with(t, STOPPED, PEER, wait_only), -KOS_EACCES);
+            peer_dies(nullptr);
+            EXPECT_EQ(notify_pending_of(t), 0u) << "a refused watch was armed";
         }
     }
 }

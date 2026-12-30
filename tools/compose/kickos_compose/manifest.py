@@ -31,7 +31,7 @@ SYMBOL_PREFIX = re.compile(r"_*")
 THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stack", "stack_align")
 INIT_FIELDS = ("status_record_size", "private_record_size", "free_regions")
 # The layouts of the emitted table emit.py writes.
-TABLE_LAYOUTS = (14,)
+TABLE_LAYOUTS = (15,)
 
 
 class BudgetKind:

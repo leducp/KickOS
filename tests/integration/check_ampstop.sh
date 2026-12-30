@@ -4,7 +4,7 @@
 #
 # Boots a partition whose nodes stop one after the other, by a panic or an ordered shutdown, and
 # asserts that each node still running saw it: its parked callers ended with -KOS_EPIPE, its later
-# calls were refused, its kernel printed the stop once, and it went on; and that the last node took
+# calls were refused, its sleeping watcher was woken, its kernel printed the stop once, and it went on; and that the last node took
 # the send each other left behind. The emulator ends with the last node, so a node that hangs or
 # takes the machine with it fails here too, and it ends with that node's own status, which it gives
 # only once it has seen the others stop.
@@ -89,6 +89,8 @@ while [ "$victim" -ge 0 ]; do
             if { [ "$node" -lt "$victim" ] || [ "$node" -eq "$LAST" ]; } && heard "$node" "$victim"; then
                 said "node $node did not outlive node $victim" \
                     "^ampstop: node $node outlived node $victim: [0-9]+ parked callers ended, later ones refused\$"
+                said "node $node's watcher was not told that node $victim stopped" \
+                    "^ampstop: node $node's watcher was told that node $victim stopped\$"
             fi
             node=$((node + 1))
         done

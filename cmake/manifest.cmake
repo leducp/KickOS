@@ -8,7 +8,7 @@
 # The layout version of the table a composition is emitted as. Declared on this side, which
 # exports it; the table's C header takes it from here, through the generated
 # <kickos/sys/table_version.h>.
-set(KICKOS_TABLE_VERSION 14)
+set(KICKOS_TABLE_VERSION 15)
 
 function(_kickos_json_quote value out)
   string(REPLACE "\\" "\\\\" value "${value}")

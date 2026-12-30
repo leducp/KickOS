@@ -13,6 +13,7 @@
 #ifndef KICKOS_NOTIFY_H
 #define KICKOS_NOTIFY_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <kickos/config.h>
@@ -79,11 +80,20 @@ namespace kickos
         // parking or woken finds what it lends to; cleared by a look that finds none. In the
         // padding before hold_mark.
         uint8_t lend_mark = 0;
-        // The holdings epoch that last counted this slot (cap.cc), in the tail padding.
+        // The holdings epoch that last counted this slot (cap.cc), in the padding behind lend_mark.
         uint16_t hold_mark = 0;
+#if KICKOS_AMP_NODE
+        // The bits the NODE watches on each node raise here.
+        uint32_t node_bits[KICKOS_AMP_NODES] = {};
+#endif
     };
+#if KICKOS_AMP_NODE
+    static_assert(offsetof(Notification, node_bits) == 2 * sizeof(void*) + 8,
+                  "lend_mark and hold_mark sit in padding");
+#else
     static_assert(sizeof(Notification) == 2 * sizeof(void*) + 8,
                   "lend_mark and hold_mark sit in padding: 16 bytes at 32 bits, 24 at 64");
+#endif
 
     // Create a notification and install a full-rights CAP_NOTIFY naming it. 0 with the cap in
     // *out_cap, or -KOS_E*: ENOMEM (pool), EMFILE (cap table), EOVERFLOW (task budget).
@@ -186,6 +196,12 @@ namespace kickos
     // task pool + the declarations + the INSTANCE watches armed on the dying ones) where the
     // object is marked, else O(1). Caller holds IrqLock.
     bool notify_lend_owe(Thread* w);
+
+#if KICKOS_AMP_NODE
+    // Raise the bits of every NODE watch on a node of the set `nodes`. O(the notification pool) for
+    // each of them. Caller holds IrqLock, in an interrupt.
+    void notify_nodes_stopped(uint32_t nodes, Held held);
+#endif
 
 #if KICKOS_KERNEL_CORES > 1
     // irq_admit_signallers over whatever `c` is bound to, and 0 where it is bound to nothing.

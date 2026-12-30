@@ -441,6 +441,54 @@ namespace
         EXPECT_EQ(bits, std::vector<uint64_t>{0u});
     }
 
+    TEST_F(Walk, a_watched_node_that_stops_raises_the_bit_of_its_place)
+    {
+        use("node_watch");
+        uint32_t told = 0;
+        fake::script({[&told]
+                      {
+                          size_t const events = fake::spawned("guard").at(0)->caps.at(0).object;
+                          EXPECT_EQ(fake::take_bits(events), 0u) << "raised before the node stopped";
+                          fake::stop_node();
+                          told = fake::take_bits(events);
+                      }});
+        expect_idle(run());
+        EXPECT_EQ(told, 1u << 1);
+        EXPECT_EQ(fake::calls_of("kos_watch").at(1).args.at(0), static_cast<uint64_t>(KOS_WATCH_NODE));
+        EXPECT_EQ(fake::calls_of("kos_watch").at(1).args.at(2), 1u) << "the node watched";
+    }
+
+    TEST_F(Walk, a_node_that_stopped_first_is_told_to_each_incarnation_ahead_of_its_start)
+    {
+        use("node_watch");
+        std::vector<uint32_t> told;
+        fake::on_spawn = [&told](fake::Thread const& t)
+        {
+            if (t.name == "worker")
+            {
+                fake::stop_node();
+            }
+            if (t.name == "guard")
+            {
+                told.push_back(fake::take_bits(t.caps.at(0).object));
+            }
+        };
+        fake::script({step::die("guard")});
+        expect_idle(run());
+        EXPECT_EQ(told, (std::vector<uint32_t>{1u << 1, 1u << 1}));
+    }
+
+    TEST_F(Walk, a_refused_node_watch_is_a_failed_start)
+    {
+        use("node_watch");
+        fake::refuse_if("kos_watch", -KOS_EACCES, 1,
+                        [](fake::Call const& c) { return c.args.at(0) == KOS_WATCH_NODE; });
+        expect_idle(run());
+        EXPECT_NE(fake::console().find("init: `guard` failed to start: kos_watch answered -13\n"),
+                  std::string::npos);
+        EXPECT_EQ(starts("guard"), 1u) << "its one restart";
+    }
+
     TEST_F(Walk, a_task_dead_for_good_drops_the_last_handout)
     {
         use("golden_arm64");

@@ -216,7 +216,9 @@ int main(int argc, char** argv)
 
     for (unsigned n = 0; n < h->ref_count; ++n)
     {
-        printf("ref %u name=%s task=%u\n", n, text_at(strings, h->strings_size, refs[n].name), (unsigned)refs[n].task);
+        printf("ref %u name=%s", n, text_at(strings, h->strings_size, refs[n].name));
+        print_index("task", refs[n].task);
+        printf(" node=%u\n", (unsigned)refs[n].node);
     }
 
     for (unsigned n = 0; n < h->region_count; ++n)

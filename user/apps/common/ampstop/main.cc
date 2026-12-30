@@ -3,8 +3,9 @@
 //
 // Every node of the partition runs this image. All but AMPSTOP_LAST end their kernel, one after
 // the other, the highest first, by a panic or by an ordered shutdown, while every node that still
-// runs has calls and sends with no deadline parked on it (caller.cc). Each of those must end with
-// -KOS_EPIPE, each later one must be refused the same way, and the next node to stop still answers.
+// runs has calls and sends with no deadline parked on it (caller.cc) and a task asleep that watches it
+// (watcher.cc). Each call and send must end with -KOS_EPIPE, each later one must be refused the same way,
+// the watcher must be woken, and the next node to stop still answers.
 // Each node leaves a send and, where the lane has room, a call behind on the last one, which nobody
 // there receives before the stop: the send must still be taken afterwards, and the call must be gone.
 
@@ -107,7 +108,13 @@ namespace
         {
             wait_bit(&caller[i], ENTERED | ENDED);
         }
+        wait_bit(&g_rows[SELF].watching, 1u);
         kos_sleep_for(kos_ns(PARK_NS));
+        uint32_t const told = get(&g_rows[SELF].told);
+        if ((told & (1u << victim)) != 0u)
+        {
+            give_up("the watcher was told of a stop too early, nodes", told);
+        }
         for (uint32_t i = 0; i < CALLERS; i++)
         {
             if (get(&caller[i]) != ENTERED)
@@ -125,6 +132,13 @@ namespace
                 give_up("a parked caller ended with error", get(&caller[i]) & 0xFFFFu);
             }
         }
+        // Woken with the callers, and above this task as they are.
+        if (get(&g_rows[SELF].told) != (told | (1u << victim)))
+        {
+            give_up("the watcher was not told, nodes", get(&g_rows[SELF].told));
+        }
+        printf("ampstop: node %u's watcher was told that node %u stopped\n", static_cast<unsigned>(SELF),
+               static_cast<unsigned>(victim));
         kos_cap_t const ep = crossing(victim);
         kos_monotonic_t const deadlines[] = {KOS_NEVER, KOS_POLL};
         bool const kinds[] = {false, true};

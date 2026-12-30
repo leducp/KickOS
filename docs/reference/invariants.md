@@ -477,11 +477,16 @@
 - **`amp-a-stopped-node-holds-nobody`** (`KICKOS_AMP_NODE`) -- When the kernel of an AMP node stops, by a panic, a terminal fault or an ordered shutdown, no thread of another node stays parked on it. Its peers run on.
   - Each call or send parked on that node ends with -KOS_EPIPE, whatever its deadline. A reply that the node published before it stopped is still delivered.
   - Each later call or send to it is refused -KOS_EPIPE at once, until the chip resets.
-  - A call of that node that no receiver has taken yet is dropped. A send of that node stays, and a later receive takes it while its endpoint can still be served.
+  - A call of that node that no receiver has taken yet is dropped. Its sends stay (`amp-a-stopped-nodes-send-is-still-received`).
   - A peer that was masked, or had not booted yet, learns of the stop all the same.
+  - A task that watches that node is told once: with the end of the parked calls, or as its watch starts where the node had stopped before.
   - This does not cover a node that hangs without a panic. That needs a deadline or a watchdog.
   - *applies:* AMP far IPC, panic and shutdown; every AMP node
-  - *source:* kernel/amp/ampwindow.cc (stop_tell, node_service); kernel/init/console.cc (kpanic_enter, kickos_terminate); kernel/syscall/syscall_ipc.cc (rendezvous_once, endpoint_far_stopped_abort); tests/unit/amphold/hold.cc; tests/unit/ampwindow/window.cc; tests/integration/check_ampstop.sh; selftest (t_amp_node_gone); ipc-call-reply.md "A node that stops"
+  - *source:* kernel/amp/ampwindow.cc (stop_tell, node_service); kernel/init/console.cc (kpanic_enter, kickos_terminate); kernel/syscall/syscall_ipc.cc (rendezvous_once, endpoint_far_stopped_abort); kernel/notify/notify.cc (notify_nodes_stopped); kernel/notify/watch.cc (watch_node); tests/unit/amphold/hold.cc; tests/unit/ampwindow/window.cc; tests/integration/check_ampstop.sh; selftest (t_amp_node_gone); ipc-call-reply.md "A node that stops"
+
+- **`amp-a-stopped-nodes-send-is-still-received`** (`KICKOS_AMP_NODE`) -- A send that an AMP node published before it stopped is still delivered to a later receive, while its endpoint can still be served.
+  - *applies:* AMP far IPC, panic and shutdown; every AMP node
+  - *source:* kernel/amp/ampwindow.cc (dispatch_call, take_call); kernel/syscall/syscall_ipc.cc (endpoint_far_stopped_abort); tests/unit/amphold/hold.cc; tests/integration/check_ampstop.sh; ipc-call-reply.md "A node that stops"
 
 - **`join-accepts-the-unreclaimed-exit`** -- Any thread of a task may join another thread of the same task, before or after its exit, and no other task may. A join of a thread that has already exited returns 0 and its exit status at once, for as long as its slot has not been reused. A cancel of such a thread answers -KOS_EBADF. A thread handle goes stale only when its slot is reused.
   - *applies:* thread join and cancel; kernel (all arches)

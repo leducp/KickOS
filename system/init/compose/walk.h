@@ -138,6 +138,8 @@ namespace kickos::init
         // One try at creating task `i`, holding nothing of its own after: 0 with *out, or the refusal
         // of the kernel call *step.
         int attempt(uint16_t i, char const** step, kos_task_t* out);
+        // Arms the watch of each AMP node the task watches, on its own notification.
+        int watch_nodes(Start& s);
         int take_lines(Start& s);
         // Past the create of the task that takes the console: waits on its watch, armed through `badged`,
         // until the task `handle` receives, or is dead: false, with the status it ended with. An ended task
