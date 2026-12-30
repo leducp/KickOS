@@ -46,8 +46,8 @@ macro(kickos_toolchain_cpu_baseline _kos_tc_label _kos_tc_arch)
   if(NOT DEFINED KICKOS_MCPU)
     message(FATAL_ERROR "KickOS ${_kos_tc_label} toolchain: board '${KICKOS_BOARD}' resolved "
       "no CPU baseline. Neither boards/${KICKOS_BOARD}/board.cmake nor "
-      "arch/${_kos_tc_arch}/chip/${KICKOS_CHIP}/cpu.cmake states one (is it the sim? use the "
-      "host toolchain for that)")
+      "arch/${_kos_tc_arch}/chip/${KICKOS_CHIP}/cpu.cmake states one (is it the sim? its "
+      "toolchain file is toolchain-sim.cmake)")
   endif()
   set(_kos_cpu ${KICKOS_MCPU})
 endmacro()

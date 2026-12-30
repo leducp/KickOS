@@ -156,6 +156,22 @@ function(kickos_add_qemu_test)
 endfunction()
 
 # ---------------------------------------------------------------------------
+# kickos_add_boot_test(TARGET <app> SCRIPT <sh> [ARGS <arg...>])
+#   SCRIPT on the app's image wherever this build boots it: under the board's emulator
+#   (kickos_add_qemu_test), or natively on the sim, as sim_<app>.
+# ---------------------------------------------------------------------------
+function(kickos_add_boot_test)
+  cmake_parse_arguments(BT "" "TARGET;SCRIPT" "ARGS" ${ARGN})
+  if(NOT KICKOS_ARCH STREQUAL "sim")
+    kickos_add_qemu_test(${ARGN})
+    return()
+  endif()
+  add_test(NAME sim_${BT_TARGET}
+    COMMAND "${BT_SCRIPT}" "$<TARGET_FILE:${BT_TARGET}>" ${BT_ARGS})
+  kickos_boot_timeout(sim_${BT_TARGET} "${BT_SCRIPT}")
+endfunction()
+
+# ---------------------------------------------------------------------------
 # kickos_boot_timeout(<test> <script> [BOOTS <n>] [WORK <s>] [BOUND <s>])
 #   Register the TIMEOUT of a test booting the configured board's image, under its emulator or
 #   natively on the sim, as the charge tests/lib/gate.sh's boot_bound puts on its boots, plus one
@@ -281,8 +297,9 @@ endfunction()
 # kickos_posture_scrub(<out> <MACRO=VALUE>...)
 #   Drops exactly the macros named here from the CALLER'S directory property (a function
 #   shares its caller's directory scope), and returns in <out> the definition list a host
-#   target compiling kernel sources wants: kickos_kernel's own definitions with those same
-#   macros filtered out, then the given values.
+#   target compiling kernel sources wants: kickos_kernel's own definitions, under the unit tests'
+#   own posture (KICKOS_UNIT_KERNEL_DEFS), with those same macros filtered out, then the given
+#   values.
 function(kickos_posture_scrub out)
   set(_names "")
   foreach(_d IN LISTS ARGN)
@@ -291,7 +308,7 @@ function(kickos_posture_scrub out)
     endif()
     list(APPEND _names "${CMAKE_MATCH_1}")
   endforeach()
-  set(_kernel_defs "$<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>")
+  set(_kernel_defs "${KICKOS_UNIT_KERNEL_DEFS}")
   if(_names)
     list(REMOVE_DUPLICATES _names)
     string(REPLACE ";" "|" _alt "${_names}")

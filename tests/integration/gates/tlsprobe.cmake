@@ -12,7 +12,7 @@ if(TARGET tlsprobe_wide)
                    ARGS --image=tlsprobe_wide)
 endif()
 
-kickos_add_qemu_test(TARGET tlsprobe
+kickos_add_boot_test(TARGET tlsprobe
   SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_qemu_tlsprobe.sh")
 
 # Its two programs' mains in the merged ELF, where every image sits at an address of its own.

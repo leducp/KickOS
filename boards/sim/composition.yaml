@@ -5,7 +5,7 @@ version: 1
 board: sim
 stdout: kernel
 ends: main
-heap: 16384
+heap: 1048576
 
 tasks:
   - name: main

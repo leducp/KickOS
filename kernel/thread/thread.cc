@@ -51,8 +51,7 @@ namespace kickos
         static_assert(KSTACK_WORDS >= 2, "KICKOS_KERNEL_STACK_SIZE holds only the canary");
 
         // The pools' storage, kernel .bss below __kickos_ram_start, so Rule 7 keeps every RAM
-        // grant clear of it and the arch's stack alignment is all these need. Per instance:
-        // the multi-instance sim hosts one kernel per emulated MCU.
+        // grant clear of it and the arch's stack alignment is all these need. Per instance.
         unsigned char* kstack_block(int index)
         {
             return pool_local(kickos_kernel_pools.kstacks) + static_cast<size_t>(index) * KICKOS_KERNEL_STACK_SIZE;

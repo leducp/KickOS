@@ -11,7 +11,7 @@ set(_libc_death_outcome ${KICKOS_FAULT_OUTCOME})
 foreach(_libc_death_app libc_death libc_death_env)
   kickos_app_judge(${_libc_death_app} tests/integration/check_libc_death.sh
     ARGS ${_libc_death_outcome})
-  kickos_add_qemu_test(TARGET ${_libc_death_app}
+  kickos_add_boot_test(TARGET ${_libc_death_app}
     SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_libc_death.sh"
     ARGS ${_libc_death_outcome})
 endforeach()

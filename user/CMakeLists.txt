@@ -11,36 +11,37 @@ set(KICKOS_USER_SOURCES src/syscall_stubs.cc src/task_create.cc src/mutex.cc src
                         src/console_flush.cc)
 
 # newlib_sbrk.cc stays its own TU: merging it into newlib_stubs.cc disables the heapless-board
-# link error (-Wl,-u,_exit force-links that object everywhere). sim_exit.cc and newlib_exit.cc are
-# separate so the archive pulls them only for an image that calls exit().
+# link error (-Wl,-u,_exit force-links that object everywhere). newlib_exit.cc is separate so the
+# archive pulls it only for an image that calls exit().
 if(KICKOS_ARCH STREQUAL "sim")
-  list(APPEND KICKOS_USER_SOURCES src/sim_exit.cc src/arch/sim/user_cas.cc)
+  list(APPEND KICKOS_USER_SOURCES src/arch/sim/user_cas.cc)
 else()
   list(APPEND KICKOS_USER_SOURCES src/arch/${KICKOS_ARCH}/user_cas.S)
-  # The syscall trap's user side; on lx6 the arch's entry is a call, and the arch defines it.
-  if(NOT KICKOS_ARCH STREQUAL "lx6")
-    list(APPEND KICKOS_USER_SOURCES src/arch/${KICKOS_ARCH}/syscall.S)
-  endif()
-  # The thread-local access helpers a compiler calls in the thread's own image.
-  if(KICKOS_ARCH MATCHES "^armv[67]m$")
-    list(APPEND KICKOS_USER_SOURCES src/arch/arm/read_tp.S)
-  elseif(KICKOS_ARCH STREQUAL "rxv3")
-    list(APPEND KICKOS_USER_SOURCES src/arch/rxv3/emutls.cc)
-  endif()
-  # The atomics calls a compiler makes where user mode has no compare-and-swap instruction.
-  if(KICKOS_ARCH MATCHES "^(armv6m|rxv3)$")
-    list(APPEND KICKOS_USER_SOURCES src/user_atomic.cc)
-  endif()
-  if(KICKOS_ARCH STREQUAL "x86_64")
-    list(APPEND KICKOS_USER_SOURCES src/arch/x86_64/rdseed.S)
-  endif()
-  list(APPEND KICKOS_USER_SOURCES src/newlib_stubs.cc src/newlib_sbrk.cc src/newlib_fcntl.cc
-                                  src/newlib_posix.cc src/newlib_exit.cc)
-  list(APPEND KICKOS_USER_SOURCES src/newlib_reent.cc src/newlib_lock.cc src/toolchain_layout.cc
-                                  src/gthr.cc src/gthr_once.cc src/thread_atexit.cc)
-  # A once's function may throw through it.
-  set_source_files_properties(src/gthr_once.cc PROPERTIES COMPILE_OPTIONS -fexceptions)
 endif()
+# The syscall trap's user side; on lx6 and the sim the arch's entry is a call, and the arch defines
+# it.
+if(NOT KICKOS_ARCH MATCHES "^(lx6|sim)$")
+  list(APPEND KICKOS_USER_SOURCES src/arch/${KICKOS_ARCH}/syscall.S)
+endif()
+# The thread-local access helpers a compiler calls in the thread's own image.
+if(KICKOS_ARCH MATCHES "^armv[67]m$")
+  list(APPEND KICKOS_USER_SOURCES src/arch/arm/read_tp.S)
+elseif(KICKOS_ARCH STREQUAL "rxv3")
+  list(APPEND KICKOS_USER_SOURCES src/arch/rxv3/emutls.cc)
+endif()
+# The atomics calls a compiler makes where user mode has no compare-and-swap instruction.
+if(KICKOS_ARCH MATCHES "^(armv6m|rxv3)$")
+  list(APPEND KICKOS_USER_SOURCES src/user_atomic.cc)
+endif()
+if(KICKOS_ARCH MATCHES "^(x86_64|sim)$")
+  list(APPEND KICKOS_USER_SOURCES src/arch/x86_64/rdseed.S)
+endif()
+list(APPEND KICKOS_USER_SOURCES src/newlib_stubs.cc src/newlib_sbrk.cc src/newlib_fcntl.cc
+                                src/newlib_posix.cc src/newlib_exit.cc)
+list(APPEND KICKOS_USER_SOURCES src/newlib_reent.cc src/newlib_lock.cc src/toolchain_layout.cc
+                                src/gthr.cc src/gthr_once.cc src/thread_atexit.cc)
+# A once's function may throw through it.
+set_source_files_properties(src/gthr_once.cc PROPERTIES COMPILE_OPTIONS -fexceptions)
 
 # One archive per newlib profile the toolchain carries: the libc bottom edge sizes each thread's
 # libc state by its profile's struct _reent. kickos_user names the one the consuming image's
@@ -85,9 +86,7 @@ target_link_libraries(kickos_user INTERFACE "${_kickos_user_selected}")
 # libc.a carries a no-op default of every lock hook, which the archive order picks unless
 # newlib_lock.cc's object is in the link before libc is searched. Some carry a sysconf too, which
 # the wrap keeps out of every link. exit() runs its caller's thread_local destructors first.
-if(NOT KICKOS_ARCH STREQUAL "sim")
-  target_link_options(kickos_user INTERFACE
-    "LINKER:-u,${KICKOS_C_SYMBOL_PREFIX}__retarget_lock_acquire_recursive"
-    "LINKER:--wrap=sysconf" "LINKER:--wrap=exit")
-endif()
+target_link_options(kickos_user INTERFACE
+  "LINKER:-u,${KICKOS_C_SYMBOL_PREFIX}__retarget_lock_acquire_recursive"
+  "LINKER:--wrap=sysconf" "LINKER:--wrap=exit")
 kickos_export_targets(kickos_user)

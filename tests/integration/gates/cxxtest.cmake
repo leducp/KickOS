@@ -9,9 +9,9 @@ endif()
 kickos_app_judge(cxxtest tests/integration/check_qemu_cxxtest.sh)
 
 # One call for every board: the boards that build this app at all are enumerated in
-# user/apps/common/CMakeLists.txt, and every emulatable one of them boots the image through
-# this same script and reports under the derived <board tag>_cxxtest name.
-kickos_add_qemu_test(TARGET cxxtest
+# user/apps/common/CMakeLists.txt, and the sim and every emulatable one of them boot the image
+# through this same script and report under the derived <board tag>_cxxtest name.
+kickos_add_boot_test(TARGET cxxtest
   SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_qemu_cxxtest.sh")
 
 # The same image on the x86_64 model without RDSEED, where getentropy has no source.

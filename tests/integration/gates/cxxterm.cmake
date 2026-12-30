@@ -10,16 +10,16 @@ if(NOT TARGET cxxterm)
 endif()
 kickos_app_judge(cxxterm tests/integration/check_qemu_cxxterm.sh)
 
-kickos_add_qemu_test(TARGET cxxterm
+kickos_add_boot_test(TARGET cxxterm
   SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_qemu_cxxterm.sh")
 
 kickos_app_judge(cxxterm_orphan tests/integration/check_qemu_cxxterm.sh ARGS --orphan)
-kickos_add_qemu_test(TARGET cxxterm_orphan
+kickos_add_boot_test(TARGET cxxterm_orphan
   SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_qemu_cxxterm.sh" ARGS --orphan)
 
 if(TARGET cxxterm_worker)
   kickos_app_judge(cxxterm_worker tests/integration/check_qemu_cxxterm.sh ARGS --worker)
-  kickos_add_qemu_test(TARGET cxxterm_worker
+  kickos_add_boot_test(TARGET cxxterm_worker
     SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_qemu_cxxterm.sh" ARGS --worker)
 endif()
 

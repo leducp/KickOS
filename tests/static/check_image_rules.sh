@@ -274,7 +274,8 @@ ctl_rv_entry() {
 
 rule_weak() {
     awk 'FNR == NR { if ($1 !~ /^#/) allow[$1] = 1; next }
-        NF > 1 && $(NF - 1) ~ /^[wWvV]$/ && $NF !~ /^_?_Z/ && !($NF in allow) { print "weak symbol " $NF }' \
+        NF > 1 && $(NF - 1) ~ /^[wWvV]$/ && $NF !~ /^_?_Z/ && $NF !~ /^__kickos_absent_/ \
+            && !($NF in allow) { print "weak symbol " $NF }' \
         "$X" "$N" | sort -u
 }
 ctl_weak() {

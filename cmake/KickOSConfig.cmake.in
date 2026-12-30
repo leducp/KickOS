@@ -37,23 +37,35 @@ endif()
 # platform/ beside it.
 set(KICKOS_MANIFEST "${CMAKE_CURRENT_LIST_DIR}/manifest.yaml")
 
-# The leaves pull POSIX threads only on the host sim; a bare-metal
-# package must not require Threads (there is no pthreads on an MCU).
+# The sim's programs take the KickOS toolchain's compiler, as a board's do, and its final link this
+# PC's.
 if(KICKOS_ARCH STREQUAL "sim")
-  include(CMakeFindDependencyMacro)
-  find_dependency(Threads)
-else()
-  # The arch<->kernel<->chip archive cycle links via $<LINK_GROUP:RESCAN>. The
-  # bare-metal "Generic" platform does not predefine that feature, so a consumer
-  # using its own toolchain (not ours) would fail to generate. Declare it here so
-  # the packaged leaves link regardless of the consumer's toolchain.
-  foreach(_lang C CXX ASM)
-    if(NOT CMAKE_${_lang}_LINK_GROUP_USING_RESCAN_SUPPORTED)
-      set(CMAKE_${_lang}_LINK_GROUP_USING_RESCAN_SUPPORTED TRUE)
-      set(CMAKE_${_lang}_LINK_GROUP_USING_RESCAN "LINKER:--start-group" "LINKER:--end-group")
-    endif()
-  endforeach()
+  if(NOT KICKOS_SIM_TOOLCHAIN)
+    message(FATAL_ERROR "KickOS: the sim's programs are built by the KickOS toolchain's x86_64-elf "
+      "GCC, as a board's are by theirs, and this project configured ${CMAKE_C_COMPILER}. Configure "
+      "it, in a fresh build directory, with\n"
+      "  -DCMAKE_TOOLCHAIN_FILE=${CMAKE_CURRENT_LIST_DIR}/toolchain-sim.cmake")
+  endif()
+  find_program(KICKOS_HOST_C_COMPILER NAMES cc gcc
+               DOC "The PC's C compiler, which links the sim")
+  if(NOT KICKOS_HOST_C_COMPILER)
+    message(FATAL_ERROR "KickOS: no C compiler of this PC's own was found, which links the sim. "
+      "Install one (gcc), or name it in KICKOS_HOST_C_COMPILER.")
+  endif()
+  set(KICKOS_HOST_FLAGS "" CACHE STRING
+      "Flags of the PC's compiler in the sim's final link, beside the package's own")
+  set(KICKOS_HOST_LINK_FLAGS "@KICKOS_HOST_LINK_FLAGS@ ${KICKOS_HOST_FLAGS}")
 endif()
+# The arch<->kernel<->chip archive cycle links via $<LINK_GROUP:RESCAN>. The
+# bare-metal "Generic" platform does not predefine that feature, so a consumer
+# using its own toolchain (not ours) would fail to generate. Declare it here so
+# the packaged leaves link regardless of the consumer's toolchain.
+foreach(_lang C CXX ASM)
+  if(NOT CMAKE_${_lang}_LINK_GROUP_USING_RESCAN_SUPPORTED)
+    set(CMAKE_${_lang}_LINK_GROUP_USING_RESCAN_SUPPORTED TRUE)
+    set(CMAKE_${_lang}_LINK_GROUP_USING_RESCAN "LINKER:--start-group" "LINKER:--end-group")
+  endif()
+endforeach()
 
 # Whether this package's images are programs the kernel's link embeds, the kernel entries an
 # image calls instead of trapping, and the objects only the kernel's link takes.

@@ -6,17 +6,15 @@
 # calls them under the app's names (kickos/kruntime.h) the provider is the kickos_string object;
 # elsewhere the kernel has its own copies and the app's are the libc's.
 
-if(NOT KICKOS_ARCH STREQUAL "sim")
-  set(_string_provider kickos)
-  if(KICKOS_HAVE_ASPACE)
-    set(_string_provider libc)
-  endif()
-  add_test(NAME ${_tag}_images_string_provider
-    COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_string_provider.sh"
-            "${CMAKE_NM}" ${_string_provider}
-            --images "${PROJECT_BINARY_DIR}/kickos-image-maps.txt")
-  kickos_host_gate(${_tag}_images_string_provider TIMEOUT 300)
+set(_string_provider kickos)
+if(KICKOS_HAVE_ASPACE)
+  set(_string_provider libc)
 endif()
+add_test(NAME ${_tag}_images_string_provider
+  COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_string_provider.sh"
+          "${CMAKE_NM}" ${_string_provider}
+          --images "${PROJECT_BINARY_DIR}/kickos-image-maps.txt")
+kickos_host_gate(${_tag}_images_string_provider TIMEOUT 300)
 
 # An image naming the libc ahead of KickOS, whose first mem*/str* reference is memset's, so the
 # libc answers it before any KickOS archive is read. It links only where no KickOS archive offers

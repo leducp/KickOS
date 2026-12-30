@@ -12,14 +12,11 @@
 
 #include <kickos/sys/abi.h>
 
+#include "kernel_nodes.h"
+
 #if not KICKOS_MULTI_INSTANCE or KICKOS_MAX_INSTANCES != 2
 #error "two_kernels.cc needs two instances"
 #endif
-
-namespace kickos::detail
-{
-    __thread unsigned g_instance_index __attribute__((tls_model("initial-exec"))) = 0;
-}
 
 namespace
 {

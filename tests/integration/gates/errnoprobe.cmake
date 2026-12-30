@@ -10,7 +10,7 @@ endif()
 set(_errnoprobe_script "${PROJECT_SOURCE_DIR}/tests/integration/check_qemu_errnoprobe.sh")
 
 if(NOT KICKOS_ARCH STREQUAL "x86_64")
-  kickos_add_qemu_test(TARGET errnoprobe SCRIPT "${_errnoprobe_script}")
+  kickos_add_boot_test(TARGET errnoprobe SCRIPT "${_errnoprobe_script}")
 endif()
 
 # q35 adds arm F, libc on root, which runs the app's constructors, as a core's first thread, and

@@ -92,7 +92,8 @@ features. Small targets split the self-test across multiple images.
 Requirements:
 
 - CMake 3.25 or newer for the supplied version-6 presets, plus Ninja.
-- A host C/C++ compiler for sim, or the target's toolchain.
+- KickOS's own [toolchain](#toolchains) for the target. The sim takes its `x86_64-elf` family, and
+  this PC's own GCC (`g++` 10 or newer) beside it, on an x86-64 Linux PC.
 - Python 3 with `kconfiglib` for configuration.
 - [uv](https://docs.astral.sh/uv/), which runs the composition tool (`tools/compose`) under a
   Python of 3.12 or newer with the `ruamel.yaml` its `uv.lock` pins: a board with a default
@@ -108,6 +109,15 @@ python3 -m venv "$HOME/.venvs/kickos-kconfig"
 export KICKOS_KCONFIG_PY="$HOME/.venvs/kickos-kconfig/bin/python"
 ```
 
+Every target builds with KickOS's own [toolchain](#toolchains). Provision it once, whole or by
+family, then source it in each shell that configures:
+
+```sh
+tools/kickos-toolchain.sh kickos-toolchain              # every family
+tools/kickos-toolchain.sh kickos-toolchain x86_64-elf   # what the sim needs
+. kickos-toolchain/kickos-toolchain.sh
+```
+
 Build sim and run its tests:
 
 ```sh
@@ -121,13 +131,8 @@ The [CI setup](.github/actions/gtest/action.yml) shows how to install it with Co
 Without GoogleTest, sim can build with `KICKOS_BUILD_UNIT_TESTS=OFF`, but the host unit
 suite is omitted.
 
-Every other target builds with KickOS's own [toolchain](#toolchains). Provision it once, then
-source it in each shell that configures:
-
-```sh
-tools/kickos-toolchain.sh kickos-toolchain
-. kickos-toolchain/kickos-toolchain.sh
-```
+`KICKOS_SIM_INSTANCES=4 build/sim/user/apps/common/hello/hello` runs four boards of an image at
+once ([The host simulator](docs/reference/boards.md#the-host-simulator)).
 
 Build and test an emulator target:
 

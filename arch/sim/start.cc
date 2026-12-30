@@ -1,30 +1,25 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The host process entry. Under KICKOS_MULTI_INSTANCE the process hosts several independent
-// kernels, one per emulated MCU, handed to host threads here.
+// The process entry. KICKOS_SIM_INSTANCES in the environment asks for several boards: each runs in
+// a process of its own, forked here before anything starts, and this one waits for them all.
 
-#include <kickos/arch/arch.h>
-
-#if KICKOS_MULTI_INSTANCE
-#include <kickos/instance_local.h>
-#include <kickos/sys/image.h>
-
-#include <pthread.h>
+#include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
-extern "C" int arch_sim_instance_run(int argc, char** argv);
-extern "C" void arch_sim_instance_hosting(unsigned count);
-// The final link's table of the images' headers (tools/image-link.py).
-extern "C" kos_image_header const* const __kickos_image_table[];
-extern "C" kos_image_header const* const __kickos_image_table_end[];
-#else
+extern "C" void arch_init(void);
+extern "C" void arch_sim_board(int index);
+
 namespace kickos
 {
     int kmain(int argc, char** argv);
 }
-#endif
 
 // The windows a hosted image has none of, stated empty: kmain and domain.cc reference these
 // bounds strongly, so absent is a link error. Labels, so each pair is start == end at a real
@@ -44,114 +39,177 @@ asm(".pushsection .kickos_link_bounds,\"a\"\n"
     "_kickos_heap_limit:\n"
     ".popsection\n");
 
-#if KICKOS_MULTI_INSTANCE
-
 namespace
 {
-    struct Node
-    {
-        unsigned index;
-        int argc;
-        char** argv;
-        int status;
-    };
+    // One entry per board, its process, 0 for one that ended.
+    pid_t* g_boards = nullptr;
+    int g_count = 0;
+    // What this process was started with, given back once its handlers are in place.
+    sigset_t g_mask;
 
-    void* node_entry(void* arg)
+    // Async-signal-safe: a signal that ends the run ends every board, each as it ends alone.
+    void forward(int signo)
     {
-        Node* const n = static_cast<Node*>(arg);
-        // An unadopted host thread holds index 0 and would run inside instance 0's kernel.
-        kickos::instance_select(n->index);
-        n->status = arch_sim_instance_run(n->argc, n->argv);
-        return nullptr;
+        int const kept = errno;
+        for (int i = 0; i < g_count; i++)
+        {
+            if (g_boards[i] > 0)
+            {
+                (void)kill(g_boards[i], signo);
+            }
+        }
+        errno = kept;
     }
 
-    // An env knob, not an argument: argv belongs to the app inside each instance.
-    unsigned instance_count()
+    // How many boards the environment asks for: 1 where it asks nothing, 0 where it asks no count.
+    int board_count()
     {
         char const* const spec = getenv("KICKOS_SIM_INSTANCES");
-        if (spec == nullptr or spec[0] == '\0')
+        if (spec == nullptr)
         {
             return 1;
         }
         char* end = nullptr;
-        unsigned long const n = strtoul(spec, &end, 10);
-        if (end == spec or *end != '\0' or n == 0 or n > KICKOS_MAX_INSTANCES)
+        errno = 0;
+        long const n = strtol(spec, &end, 10);
+        if (end == spec or *end != '\0' or errno != 0 or n < 1 or n > 0x7FFFFFFFl)
         {
-            fprintf(stderr,
-                    "[KickOS] KICKOS_SIM_INSTANCES='%s' is not 1..%d "
-                    "(KICKOS_MAX_INSTANCES)\n",
-                    spec, KICKOS_MAX_INSTANCES);
+            fprintf(stderr, "[KickOS] KICKOS_SIM_INSTANCES='%s' is no count of boards\n", spec);
             return 0;
         }
-        return static_cast<unsigned>(n);
+        return static_cast<int>(n);
     }
 
-    // Every instance runs over the one copy of each image, so no instance may construct it.
-    void construct_images()
+    // The status of the run is the first failing board's, in the order of their numbers.
+    int wait_boards()
     {
-        for (kos_image_header const* const* h = __kickos_image_table; h != __kickos_image_table_end;
-             h++)
+        int failed = -1;
+        int status = 0;
+        while (true)
         {
-            auto const end = reinterpret_cast<void (**)()>((*h)->ctor_end);
-            for (auto fn = reinterpret_cast<void (**)()>((*h)->ctor_start); fn != end; fn++)
+            int how = 0;
+            pid_t const pid = waitpid(-1, &how, 0);
+            if (pid < 0 and errno == EINTR)
             {
-                (*fn)();
+                continue;
+            }
+            if (pid < 0)
+            {
+                return status;
+            }
+            int board = 0;
+            while (board < g_count and g_boards[board] != pid)
+            {
+                board++;
+            }
+            if (board == g_count)
+            {
+                continue;
+            }
+            g_boards[board] = 0;
+            int its = 0;
+            if (WIFSIGNALED(how))
+            {
+                fprintf(stderr, "[KickOS] board %d: ended by signal %d\n", board, WTERMSIG(how));
+                its = 128 + WTERMSIG(how);
+            }
+            else
+            {
+                its = WEXITSTATUS(how);
+            }
+            if (its != 0 and (failed < 0 or board < failed))
+            {
+                failed = board;
+                status = its;
             }
         }
+    }
+
+    // In a board's process: its number, with SIGINT and SIGTERM still held. In the first one, below
+    // 0 with the run's status in *status.
+    int fork_boards(int count, int* status)
+    {
+        g_boards = static_cast<pid_t*>(calloc(static_cast<size_t>(count), sizeof(pid_t)));
+        if (g_boards == nullptr)
+        {
+            fprintf(stderr, "[KickOS] no memory for %d boards\n", count);
+            *status = 1;
+            return -1;
+        }
+        // A launcher that ignores SIGCHLD hands that on, and Linux then keeps no ended board to
+        // wait for.
+        signal(SIGCHLD, SIG_DFL);
+        // Held while the boards start, so that one arriving then reaches every board.
+        sigset_t ending;
+        sigemptyset(&ending);
+        sigaddset(&ending, SIGINT);
+        sigaddset(&ending, SIGTERM);
+        sigprocmask(SIG_BLOCK, &ending, &g_mask);
+        pid_t const parent = getpid();
+        bool refused = false;
+        for (int i = 0; i < count; i++)
+        {
+            pid_t const pid = fork();
+            if (pid == 0)
+            {
+                // No board outlives this process, however it ends.
+                (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
+                if (getppid() != parent)
+                {
+                    _exit(1);
+                }
+                free(g_boards);
+                return i;
+            }
+            if (pid < 0)
+            {
+                fprintf(stderr, "[KickOS] board %d: no process for it (%s)\n", i, strerror(errno));
+                refused = true;
+                break;
+            }
+            g_boards[i] = pid;
+            g_count = i + 1;
+        }
+        struct sigaction sa = {};
+        sa.sa_handler = forward;
+        sigaction(SIGINT, &sa, nullptr);
+        sigaction(SIGTERM, &sa, nullptr);
+        sigprocmask(SIG_SETMASK, &g_mask, nullptr);
+        if (refused)
+        {
+            forward(SIGKILL);
+            while (wait(nullptr) > 0 or errno == EINTR)
+            {
+            }
+            *status = 1;
+            return -1;
+        }
+        *status = wait_boards();
+        return -1;
     }
 }
 
 int main(int argc, char** argv)
 {
-    unsigned const count = instance_count();
+    int const count = board_count();
     if (count == 0)
     {
         return 1;
     }
-    arch_sim_instance_hosting(count);
-    construct_images();
-
-    static Node nodes[KICKOS_MAX_INSTANCES];
-    static pthread_t threads[KICKOS_MAX_INSTANCES];
-    unsigned started = 0;
-    for (unsigned i = 0; i < count; i++)
+    if (count > 1)
     {
-        nodes[i].index = i;
-        nodes[i].argc = argc;
-        nodes[i].argv = argv;
-        nodes[i].status = 0;
-        int const rc = pthread_create(&threads[i], nullptr, node_entry, &nodes[i]);
-        if (rc != 0)
+        int status = 0;
+        int const board = fork_boards(count, &status);
+        if (board < 0)
         {
-            // Instances already running still finish; the exit status then reports the failure.
-            fprintf(stderr, "[KickOS] instance %u: pthread_create failed (%d)\n", i, rc);
-            break;
+            return status;
         }
-        started++;
+        arch_sim_board(board);
     }
-
-    int status = 0;
-    for (unsigned i = 0; i < started; i++)
-    {
-        pthread_join(threads[i], nullptr);
-        if (status == 0)
-        {
-            status = nodes[i].status;
-        }
-    }
-    if (started != count and status == 0)
-    {
-        status = 1;
-    }
-    return status;
-}
-
-#else
-
-int main(int argc, char** argv)
-{
     arch_init();
+    if (count > 1)
+    {
+        sigprocmask(SIG_SETMASK, &g_mask, nullptr);
+    }
     return kickos::kmain(argc, argv);
 }
-
-#endif

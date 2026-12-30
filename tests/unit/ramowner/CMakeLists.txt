@@ -16,7 +16,7 @@ kickos_add_unit_test(NAME ram_owner
           "${PROJECT_SOURCE_DIR}/kernel/mem/ramown.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS> KICKOS_ARCH_ARENA_DCACHE=1)
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS} KICKOS_ARCH_ARENA_DCACHE=1)
 
 # Each declaration's range, carved and filled through the same source over the real arena rule.
 kickos_add_unit_test(NAME ram_range
@@ -26,7 +26,7 @@ kickos_add_unit_test(NAME ram_range
           "${PROJECT_SOURCE_DIR}/kernel/mem/ramown.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
            "${PROJECT_SOURCE_DIR}/tests/unit/common" "${PROJECT_SOURCE_DIR}/arch/common"
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS})
 
 # The same table at the three-instance posture owner_instances.h sets.
 kickos_add_unit_test(NAME ram_owner_instances
@@ -34,7 +34,7 @@ kickos_add_unit_test(NAME ram_owner_instances
           "${PROJECT_SOURCE_DIR}/tests/unit/common/region_seam.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS})
 
 # The devices' DMA blocks carved with the ranges, against the composition tool's placement.
 set(_ro_carve "${CMAKE_CURRENT_BINARY_DIR}/carve_table.h")
@@ -60,4 +60,4 @@ kickos_add_unit_test(NAME dma_carve
           "${PROJECT_SOURCE_DIR}/kernel/mem/ramown.cc"
   INCLUDES "${CMAKE_CURRENT_BINARY_DIR}" $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
            "${PROJECT_SOURCE_DIR}/tests/unit/common" "${PROJECT_SOURCE_DIR}/arch/common"
-  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS> KICKOS_HAVE_DMA=1 KICKOS_SEAM_DMA_OWN=1)
+  DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS} KICKOS_HAVE_DMA=1 KICKOS_SEAM_DMA_OWN=1)

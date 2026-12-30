@@ -26,10 +26,6 @@
 
 namespace kickos
 {
-#if KICKOS_ARCH_SIM
-    InstanceLocal<uint32_t> sim_self_seat = {};
-#endif
-
     namespace
     {
 
@@ -359,9 +355,6 @@ namespace kickos
             arch_current_store(next);
 #endif
             next->state.to<ThreadState::RUNNING>();
-#if KICKOS_ARCH_SIM
-            sim_self_seat.get() = next->lock_id;
-#endif
         }
 
         // prev is the published thread and may already differ from the executing one after a
@@ -1356,7 +1349,7 @@ extern "C" void kickos_thread_slay_exit(void* arg)
     // The stub completes the death on any stack, so this is the only witness that it runs
     // where a domain sibling cannot rewrite its frames.
     KICKOS_ASSERT(::kickos::sched::current()->ctx.kernel_sp == 0
-                  or kickos_fault_frame_on_kernel_stack(__builtin_stack_address(), 0));
+                  or kickos_fault_frame_on_kernel_stack(KICKOS_STACK_HERE(), 0));
 #endif
     ::kickos::kconsole_slain();
     ::kickos::Thread const* const c = ::kickos::sched::current();

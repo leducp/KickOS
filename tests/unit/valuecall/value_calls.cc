@@ -193,13 +193,19 @@ namespace
     }
 }
 
-namespace kickos
-{
-    InstanceLocal<uint32_t> sim_self_seat = {};
-}
-
 extern "C"
 {
+    // The cell a thread's libc state ends in holds it (user/src/newlib_reent.cc).
+    uint32_t kickos_self_lock_id(void)
+    {
+        return 0;
+    }
+
+    uint64_t kickos_host_clock(void)
+    {
+        return 0;
+    }
+
     uint64_t arch_syscall64(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t)
     {
         g_traps++;

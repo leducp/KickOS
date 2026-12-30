@@ -66,6 +66,9 @@ endif()
 # The check of every program's header that ends the image link, and the rules and layouts it reads.
 set(KICKOS_IMAGE_CHECK "${_kos_check_tool}/image_check.py" "${_kos_check_headers}/image_rules.def"
                        "${_kos_check_headers}/image.h")
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/image_host_partial.lds")
+  list(APPEND KICKOS_IMAGE_CHECK "${CMAKE_CURRENT_LIST_DIR}/image_host_partial.lds")
+endif()
 set(KICKOS_IMAGE_NAMES "${CMAKE_CURRENT_LIST_DIR}/image_names.txt")
 set(KICKOS_IMAGE_EMBED_NAMES "${CMAKE_CURRENT_LIST_DIR}/embed_names.txt")
 
@@ -107,7 +110,7 @@ function(kickos_load_board_descriptor board out_arch out_chip out_family)
          AND DEFINED KICKOS_ARCH AND board STREQUAL "${KICKOS_BOARD}")
     # Installed package: no boards/ tree, so fall back to the arch/chip this package recorded
     # for the single board it was built for. Gated on the boards/ tree being ABSENT so an
-    # in-tree typo'd board still errors: in-tree the host toolchain also defines KICKOS_ARCH.
+    # in-tree typo'd board still errors: in-tree every toolchain file also defines KICKOS_ARCH.
     set(${out_arch} "${KICKOS_ARCH}" PARENT_SCOPE)
     set(${out_chip} "${KICKOS_CHIP}" PARENT_SCOPE)
   else()
@@ -125,7 +128,7 @@ endfunction()
 # ---------------------------------------------------------------------------
 # Flag posture.
 #   Kernel / lib / userspace  -> freestanding C++ (no exceptions/rtti).
-#   arch/sim                  -> hosted (bridges to host libc), still no exc/rtti.
+#   arch/sim                  -> hosted (over the PC's libc), still no exc/rtti.
 #
 # Warning flags never leave this project: they are applied PRIVATE to targets we own, and
 # the exported KickOS::kernel usage target carries none of them.
@@ -150,7 +153,10 @@ endif()
 set(KICKOS_FREESTANDING_FLAGS
   -ffreestanding
   -fno-common)
+# Without -D_GLIBCXX_NO_ASSERTIONS, GCC 15+ headers call libstdc++ at -O0, whose exception runtime
+# the init's image would link, and that image has no heap to register its unwind tables with.
 set(KICKOS_FREESTANDING_CXX_FLAGS
+  -D_GLIBCXX_NO_ASSERTIONS
   -fno-exceptions -fno-rtti
   -fno-threadsafe-statics -fno-use-cxa-atexit)
 
@@ -250,8 +256,10 @@ endfunction()
 function(kickos_apply_hosted target)
   target_compile_features(${target} PRIVATE ${KICKOS_CXX_STANDARD})
   target_compile_features(${target} INTERFACE ${KICKOS_CXX_INTERFACE_STANDARD})
-  target_compile_options(${target} PRIVATE
-    ${KICKOS_WARN_FLAGS} -fno-exceptions -fno-rtti)
+  # -fno-stack-protector: a signal handler and a program's call enter it with the FS base, where
+  # the canary is, still the program's.
+  target_compile_options(${target} PRIVATE ${KICKOS_WARN_FLAGS} -fno-stack-protector
+    "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti;-fno-threadsafe-statics>")
   target_compile_definitions(${target} PRIVATE _GNU_SOURCE)
 endfunction()
 
@@ -261,11 +269,15 @@ endfunction()
 # ---------------------------------------------------------------------------
 # kickos_image_host_launcher(<out var>)
 #   The sim's image link as a linker launcher: an executable whose link carries the kernel's
-#   group is an image, and any other link runs unchanged.
+#   group is an image, and any other link runs unchanged. The final link is the PC's compiler's
+#   (cmake/host_compiler.cmake).
 # ---------------------------------------------------------------------------
 function(kickos_image_host_launcher out)
   find_program(KICKOS_PYTHON3 NAMES python3 REQUIRED)
-  set(${out} "${KICKOS_PYTHON3}" -I "${KICKOS_IMAGE_LINK_TOOL}" --host "${CMAKE_OBJCOPY}"
+  separate_arguments(_host NATIVE_COMMAND "${KICKOS_HOST_LINK_FLAGS}")
+  list(TRANSFORM _host PREPEND "--host-flag=")
+  set(${out} "${KICKOS_PYTHON3}" -I "${KICKOS_IMAGE_LINK_TOOL}" --host
+             "--host-cc=${KICKOS_HOST_C_COMPILER}" ${_host} "${CMAKE_OBJCOPY}"
              "${CMAKE_NM}" "${KICKOS_IMAGE_NAMES}" ${KICKOS_IMAGE_KERNEL_ENTRIES} ${ARGN} --link
       PARENT_SCOPE)
 endfunction()

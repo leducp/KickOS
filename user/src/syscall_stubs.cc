@@ -13,7 +13,7 @@
 #endif
 
 #if KICKOS_CLOCK_USER and KICKOS_ARCH_SIM
-#include <time.h>
+#include <kickos/arch/host.h>
 #elif KICKOS_CLOCK_USER and defined(__riscv)
 #include <kickos/chip_limits.h>
 #elif KICKOS_CLOCK_USER and defined(__x86_64__)
@@ -216,13 +216,6 @@ int kos_task_cores(kos_task_t task)
     return -KOS_ENOSYS;
 #endif
 }
-
-#if KICKOS_ARCH_SIM
-uint32_t kickos_self_lock_id(void)
-{
-    return kickos::sim_self_seat.get();
-}
-#endif
 
 kos_thread_t kos_thread_self(void)
 {
@@ -500,9 +493,7 @@ static uint64_t clock_now(void)
 #if not KICKOS_CLOCK_USER
     return arch_syscall64(KOS_SYS_MONOTONIC_NOW, 0, 0, 0, 0, 0);
 #elif KICKOS_ARCH_SIM
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return static_cast<uint64_t>(ts.tv_sec) * CLOCK_NS_PER_SEC + static_cast<uint64_t>(ts.tv_nsec);
+    return kickos_host_clock();
 #elif defined(__aarch64__)
     uint64_t ticks = 0;
     uint64_t hz = 0;

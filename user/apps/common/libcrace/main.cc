@@ -23,7 +23,6 @@
 
 #include "libcrace.h"
 
-#if defined(_NEWLIB_VERSION)
 // The image's heap window and its break (user/src/newlib_sbrk.cc).
 extern "C" char _kickos_heap_start[];
 extern "C" char _kickos_heap_limit[];
@@ -33,7 +32,6 @@ extern "C" void __fp_lock_all(void);
 extern "C" void __fp_unlock_all(void);
 extern "C" int __cxa_atexit(void (*fn)(void*), void* arg, void* dso);
 extern "C" void __cxa_finalize(void* dso);
-#endif
 
 namespace
 {
@@ -44,30 +42,21 @@ namespace
     // How long main waits for an arm's threads.
     constexpr std::chrono::seconds ARM_WAIT{20};
 
-    // The sim's host libc has no lock to hold.
     void malloc_holder(void*)
     {
-#if defined(_NEWLIB_VERSION)
         __malloc_lock(_REENT);
-#endif
         kos_sem_post(&gates()->held);
         kos_sem_wait(&gates()->release, KOS_NEVER);
-#if defined(_NEWLIB_VERSION)
         __malloc_unlock(_REENT);
-#endif
     }
 
     void file_holder_victim(void*)
     {
-#if defined(_NEWLIB_VERSION)
         flockfile(stdout);
-#endif
         kos_sem_post(&gates()->entering);
         void* volatile block = malloc(32);
         free(block);
-#if defined(_NEWLIB_VERSION)
         funlockfile(stdout);
-#endif
     }
 
     void printer(void*)
@@ -76,7 +65,6 @@ namespace
         kos_sem_post(&gates()->printed);
     }
 
-#if defined(_NEWLIB_VERSION)
     uint32_t g_core_mask = 0;
     uint32_t g_reask_took = 0;
     bool g_reask_ran = false;
@@ -112,7 +100,6 @@ namespace
         __atomic_store_n(&g_env_after_kill, 1u, __ATOMIC_RELAXED);
         kos_yield();
     }
-#endif
 
     // Holds the malloc lock in a thread of main's task, ended by end_hold.
     bool hold_malloc(kos::thread::Handle* holder)
@@ -158,23 +145,17 @@ namespace
         return ended;
     }
 
-    // The killed holder's death reaches the next take of stdout's lock, which holds it; the host
-    // libc of the sim takes no lock of ours.
+    // The killed holder's death reaches the next take of stdout's lock, which holds it.
     bool file_lock_handed_over()
     {
-#if defined(_NEWLIB_VERSION)
         kos_mutex_t* const lock = kos_libc_file_lock(stdout);
         if (kos_mutex_lock(lock, KOS_POLL) != -KOS_EOWNERDEAD)
         {
             return false;
         }
         return kos_mutex_unlock(lock) == 0;
-#else
-        return true;
-#endif
     }
 
-#if defined(_NEWLIB_VERSION)
     // A waiter of the malloc lock is killed and its holder frees the lock before the waiter runs
     // again: *asked when the waiter ended at its next entry without taking it.
     bool killed_waiter_asks_the_kernel(bool* asked)
@@ -219,9 +200,7 @@ namespace
         unpin_main(core_mask);
         return ran;
     }
-#endif
 
-#if defined(_NEWLIB_VERSION)
 
     // On fd 1, and its close leaves fd 1 open, since nothing reopens a closed fd. Not funopen:
     // newlib's stream walks skip a stream with no fd.
@@ -414,7 +393,6 @@ namespace
         *took = g_exit_took;
         return ran and g_exit_ran;
     }
-#endif
 
     // The peer program run with a role, whose task's exit status is the answer.
     class PeerRun
@@ -500,11 +478,9 @@ namespace
         Ballast* next;
     };
 
-    // The sim's host heap has no end to reach.
     Ballast* exhaust_heap()
     {
         Ballast* head = nullptr;
-#if defined(_NEWLIB_VERSION)
         size_t size = 4096;
         while (size >= sizeof(Ballast))
         {
@@ -517,11 +493,9 @@ namespace
             b->next = head;
             head = b;
         }
-#endif
         return head;
     }
 
-#if defined(_NEWLIB_VERSION)
     // Within the allocator's own headers and alignment of the window's end.
     constexpr size_t HEAP_END_SLACK = 64;
 
@@ -541,7 +515,6 @@ namespace
                    static_cast<unsigned>(window - reached), static_cast<unsigned>(window));
         }
     }
-#endif
 
     void release_heap(Ballast* head)
     {
@@ -566,7 +539,6 @@ namespace
 int main(int, char**)
 {
     printf("libcrace: %d workers x %d rounds\n", WORKERS, ROUNDS);
-#if defined(_NEWLIB_VERSION)
     // newlib gave stdout its buffer at that first write, or none where the heap could not.
     if ((stdout->_flags & __SNBF) != 0)
     {
@@ -576,7 +548,6 @@ int main(int, char**)
     {
         kos::print("libcrace: main's stdout is buffered\n");
     }
-#endif
     gates_seat();
     if (not kill_inside_malloc(malloc_victim, "mvictim"))
     {
@@ -589,7 +560,6 @@ int main(int, char**)
         return 1;
     }
     kos::print("libcrace: a thread killed holding stdout's lock handed it over\n");
-#if defined(_NEWLIB_VERSION)
     bool asked = false;
     if (not killed_waiter_asks_the_kernel(&asked))
     {
@@ -631,7 +601,6 @@ int main(int, char**)
     {
         kos::print("libcrace: getenv with a kill pending died at the libc lock\n");
     }
-#endif
 #if KICKOS_FAULT_ISOLATION and KICKOS_HAVE_ASPACE
     int dead = run_peer("dead_waiting");
     if (dead != 0 and dead != KOS_EXIT_FAULT)
@@ -669,7 +638,6 @@ int main(int, char**)
     {
         return refused("printf beside malloc");
     }
-#if defined(_NEWLIB_VERSION)
     if (not race_orders(order_closer, order_flusher))
     {
         kos::print("libcrace: fclose and fflush(NULL) never both ended\n");
@@ -699,11 +667,8 @@ int main(int, char**)
     {
         kos::print("libcrace: an exit handler waited behind the atexit lock\n");
     }
-#endif
     Ballast* const ballast = exhaust_heap();
-#if defined(_NEWLIB_VERSION)
     report_heap_end();
-#endif
     // Above the racers while the ballast holds the heap: a racer that cannot allocate polls, and a
     // poller above main keeps main from ever releasing it.
     (void)kos_thread_set_priority(WORKER_PRIO + 1);

@@ -175,9 +175,9 @@ namespace kickos
         }
 #endif
 
-        // Per instance: the multi-instance sim boots its kernels at once over one image. Where
-        // no backend translates, the kernel reads each header where the link's table names it;
-        // where one does, through the headers kept in the pools' storage.
+        // Per instance: the kernels of an AMP image boot at once over one image. Where no backend
+        // translates, the kernel reads each header where the link's table names it; where one
+        // does, through the headers kept in the pools' storage.
         struct Records
         {
             size_t count;

@@ -200,7 +200,9 @@ def assembly(symbol, section, data, more=''):
 class HostLink(unittest.TestCase):
     """tools/image-link.py --host over a kernel that is its limits, and two programs."""
 
-    def link(self, change):
+    def link(self, change, code='', heap=0):
+        """The link with `change` made to the headers, `code` in the task's object and `heap` bytes
+        of heap. `self.names` is then the output's names, as nm prints them."""
         system = System(8, 'b.spans = false; b.enforced = false; b.build_id = 0; o.build_id = 0; '
                            'h.build_id = 0; h.decls = 0; h.decl_count = 0; h.decl_start = 0; ' + change)
         kernel = assembly('kickos_kernel_pools', '.rodata',
@@ -212,7 +214,7 @@ class HostLink(unittest.TestCase):
             'init': assembly('kickos_image_header', header, system.pack('kos_image_header', system.o),
                              '.set __kickos_image_init_object, 1'),
             'task': assembly('kickos_image_header', header, system.pack('kos_image_header', system.h),
-                             '.set __kickos_image_task_object, 0'),
+                             '.set __kickos_image_task_object, 0\n' + code),
             'kernel': kernel}
         cc = os.environ.get('CC', 'cc')
         with tempfile.TemporaryDirectory() as folder:
@@ -224,11 +226,17 @@ class HostLink(unittest.TestCase):
             out = os.path.join(folder, 'system')
             done = subprocess.run(
                 [sys.executable, '-I', os.path.join(ROOT, 'tools', 'image-link.py'), '--host',
+                 '--host-cc=' + cc,
                  os.environ.get('OBJCOPY', 'objcopy'), os.environ.get('NM', 'nm'),
-                 os.path.join(ROOT, 'cmake', 'image_names.txt'), '--link', cc, '-o', out,
+                 os.path.join(ROOT, 'cmake', 'image_names.txt'), '--link', cc, '-nostdlib', '-no-pie',
+                 '-Wl,--defsym=KICKOS_USER_HEAP_SIZE=%d' % heap, '-o', out,
                  objects['init'], objects['task'],
                  '-Wl,--kickos-image-link-needs-kickos_image_link,--start-group', objects['kernel'],
                  '-Wl,--end-group,--kickos-image-link-end'], capture_output=True, text=True)
+            self.names = ''
+            if os.path.exists(out):
+                self.names = subprocess.run([os.environ.get('NM', 'nm'), out], capture_output=True,
+                                            text=True, check=True).stdout
             return done.returncode, done.stderr, os.path.exists(out)
 
     def test_a_link_whose_programs_hold_every_rule_writes_its_output(self):
@@ -237,6 +245,78 @@ class HostLink(unittest.TestCase):
     def test_a_refused_program_stops_the_link_and_leaves_no_output(self):
         self.assertEqual(self.link('h.start = 0'),
                          (1, 'image-link: system: image 1: it has no entry (START: start 0x0)\n', False))
+
+
+    def test_a_name_only_the_pc_defines_is_an_undefined_reference(self):
+        rc, said, left = self.link('', '.text\ncall epoll_create')
+        self.assertEqual((rc, left), (1, False))
+        self.assertIn("image 1 of system: undefined reference to `epoll_create'", said)
+
+    def test_a_weak_reference_never_binds_to_the_pc(self):
+        self.assertEqual(self.link('', '.weak epoll_create\n.text\n'
+                                       'movq epoll_create@GOTPCREL(%rip), %rax'), (0, '', True))
+        self.assertRegex(self.names, r'(?m)^ +w __kickos_absent_epoll_create$')
+        self.assertNotIn(' epoll_create', self.names)
+
+    def test_a_thread_local_of_shared_library_code_is_refused(self):
+        rc, said, left = self.link('', '.section .tdata,"awT",@progbits\nown: .long 1\n.text\n'
+                                       'movq own@gottpoff(%rip), %rax')
+        self.assertEqual((rc, left), (1, False))
+        self.assertIn('image 1 of system: `own` is a thread_local the code reaches through a table', said)
+        for reason in ('-fPIC', 'weak', 'tls_model'):
+            self.assertIn(reason, said)
+
+    def test_a_static_destructor_is_refused(self):
+        rc, said, left = self.link('', '.section .fini_array,"aw"\n.quad 0')
+        self.assertEqual((rc, left), (1, False))
+        self.assertIn('image 1 of system: KickOS: .fini_array is non-empty', said)
+        self.assertIn('Static destructors are not supported', said)
+        rc, said, left = self.link('', '.section .preinit_array,"aw"\n.quad 0')
+        self.assertEqual((rc, left), (1, False))
+        self.assertIn('image 1 of system: KickOS: .preinit_array is non-empty', said)
+
+    def test_the_heap_stops_short_of_the_simulated_devices(self):
+        self.assertEqual(self.link('', heap=0x3f000000), (0, '', True))
+        rc, said, left = self.link('', heap=0x40000000)
+        self.assertEqual((rc, left), (1, False))
+        self.assertIn('the image reaches the addresses of the simulated devices', said)
+
+    def test_a_thread_local_past_a_blocks_alignment_is_refused(self):
+        self.assertEqual(self.link('', '.section .tbss,"awT",@nobits\n.balign 16\n.zero 4'),
+                         (0, '', True))
+        rc, said, left = self.link('', '.section .tbss,"awT",@nobits\n.balign 64\n.zero 4')
+        self.assertEqual((rc, left), (1, False))
+        self.assertIn('image 1 of system: a thread_local aligned to 64 bytes', said)
+
+
+class ThreadLocals(unittest.TestCase):
+    """place_tls of tools/image-link.py: each access at its distance below the end of the image's own
+    span, on 16 bytes, and a debugger's left to the final link against the end it reserves."""
+
+    def test_an_access_is_placed_below_the_thread_pointer(self):
+        tool = importlib.util.spec_from_file_location(
+            'image_link', os.path.join(ROOT, 'tools', 'image-link.py'))
+        image_link = importlib.util.module_from_spec(tool)
+        tool.loader.exec_module(image_link)
+        source = ('.section .tdata,"awT",@progbits\n.balign 4\n.long 7\nset: .long 8\n'
+                  '.section .tbss,"awT",@nobits\n.balign 8\nclear: .zero 12\n'
+                  '.data\n.long set@tpoff\n.long clear@tpoff + 4\n'
+                  '.section .debug_info,"",@progbits\n.quad clear@dtpoff\n')
+        cc = os.environ.get('CC', 'cc')
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'tls.o')
+            subprocess.run([cc, '-c', '-x', 'assembler', '-', '-o', path],
+                           input=source + '.globl __kickos_tls_top\n', text=True, check=True)
+            subprocess.run([os.environ.get('LD', 'ld'), '-r', '-u', '__kickos_tls_top', path,
+                            '-o', path + '.r'], check=True)
+            self.assertEqual(image_link.place_tls(path + '.r', 'tls'), (8, 20))
+            elf = image_check.Elf(path + '.r')
+            # The span is 8 bytes set and 12 clear, 20, which end 12 below the pointer.
+            self.assertEqual(struct.unpack('<ii', elf.section('.data')), (4 - 32, 8 + 4 - 32))
+            said = subprocess.run([os.environ.get('READELF', 'readelf'), '-rW', path + '.r'],
+                                  capture_output=True, text=True, check=True).stdout
+            self.assertRegex(said, r'R_X86_64_DTPOFF64 .*__kickos_tls_top - 18')
+            self.assertNotIn('TPOFF32', said)
 
 
 class RefusedLink(unittest.TestCase):

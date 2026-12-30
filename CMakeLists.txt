@@ -8,6 +8,12 @@ kickos_version("${CMAKE_CURRENT_SOURCE_DIR}" _kickos_version _kickos_package_ver
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_kickos_version_inputs})
 # Cached so tools/bench/bench.sh reads the version the banner prints.
 set(KICKOS_VERSION "${_kickos_version}" CACHE INTERNAL "")
+# The sim is the board of a configure that names none, and has a toolchain file as every board.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NOT CMAKE_TOOLCHAIN_FILE
+   AND (NOT KICKOS_BOARD OR KICKOS_BOARD STREQUAL "sim"))
+  set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchain-sim.cmake"
+      CACHE FILEPATH "The toolchain file of the board")
+endif()
 project(KickOS VERSION ${_kickos_package_version} LANGUAGES C CXX ASM)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -45,14 +51,26 @@ set(KICKOS_IMAGE_EMBED OFF)
 if(KICKOS_ARCH MATCHES "^(armv8a|rv64imac|x86_64)$")
   set(KICKOS_IMAGE_EMBED ON)
 endif()
-# lx6 has no privilege split, and its syscall entry is a call into the arch. The sim's user side
-# calls the kernel, and reads the thread's lock id seat and its kernel instance in place.
+# lx6 has no privilege split, and its syscall entry is a call into the arch. So is the sim's, beside
+# the calls its programs make to the PC (<kickos/arch/host.h>).
 set(KICKOS_IMAGE_KERNEL_ENTRIES "")
 if(KICKOS_ARCH STREQUAL "lx6")
   set(KICKOS_IMAGE_KERNEL_ENTRIES arch_syscall arch_syscall64)
 elseif(KICKOS_ARCH STREQUAL "sim")
-  set(KICKOS_IMAGE_KERNEL_ENTRIES arch_syscall arch_syscall64 _ZN6kickos13sim_self_seatE
-                                  _ZN6kickos6detail16g_instance_indexE)
+  set(KICKOS_IMAGE_KERNEL_ENTRIES arch_syscall arch_syscall64 kickos_host_clock
+                                  kickos_host_write kickos_host_uart_load)
+  if(NOT KICKOS_SIM_TOOLCHAIN)
+    message(FATAL_ERROR "KickOS: the sim's programs are built by the KickOS toolchain's x86_64-elf "
+      "GCC, as a board's are by theirs, and this project configured ${CMAKE_C_COMPILER}. Configure "
+      "the whole project, in a fresh build directory, with\n"
+      "  -DCMAKE_TOOLCHAIN_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchain-sim.cmake")
+  endif()
+  include(cmake/host_compiler.cmake)
+  if(KICKOS_UBSAN)
+    foreach(_kos_lang C CXX)
+      string(APPEND CMAKE_${_kos_lang}_FLAGS " ${KICKOS_UBSAN_PROGRAM_FLAGS}")
+    endforeach()
+  endif()
 endif()
 kickos_image_link_features()
 message(STATUS "KickOS: board=${KICKOS_BOARD} family=${KICKOS_ARCH_FAMILY} arch=${KICKOS_ARCH} chip=${KICKOS_CHIP}")
@@ -194,12 +212,13 @@ set(_kickos_gtest_found OFF)
 if(KICKOS_ARCH STREQUAL "sim")
   # GTest is IMPORTED for Release only and its interface properties are gated on
   # $<CONFIG:Release>; without this mapping a MinSizeRel sim build gets no include path.
+  # None is a distribution's.
   foreach(_cfg MINSIZEREL RELWITHDEBINFO DEBUG)
     if(NOT DEFINED CMAKE_MAP_IMPORTED_CONFIG_${_cfg})
-      set(CMAKE_MAP_IMPORTED_CONFIG_${_cfg} ${_cfg} Release "")
+      set(CMAKE_MAP_IMPORTED_CONFIG_${_cfg} ${_cfg} Release None "")
     endif()
   endforeach()
-  find_package(GTest QUIET CONFIG)
+  kickos_host_package(GTest)
   if(GTest_FOUND)
     set(_kickos_gtest_found ON)
   endif()
@@ -213,16 +232,21 @@ if(KICKOS_BUILD_UNIT_TESTS AND NOT _kickos_gtest_found)
       "build must never need GTest. Configure the sim preset to run them.")
   endif()
   message(FATAL_ERROR
-    "KICKOS_BUILD_UNIT_TESTS=ON but find_package(GTest CONFIG) found nothing. Install it with "
-    "Conan and point the configure at the generators folder:\n"
+    "KICKOS_BUILD_UNIT_TESTS=ON but find_package(GTest CONFIG) found nothing. Install it "
+    "(libgtest-dev), or get it with Conan and point the configure at the generators folder:\n"
     "  conan install ${CMAKE_CURRENT_SOURCE_DIR}/conan/conanfile.py --output-folder=<gen> "
     "-s compiler.cppstd=20 --build=missing\n"
     "  cmake --preset sim -DCMAKE_PREFIX_PATH=<gen>")
 endif()
 if(KICKOS_ARCH STREQUAL "sim" AND NOT _kickos_gtest_found)
-  message(STATUS
-    "KickOS: GTest not found, host unit tests OFF. Get it from Conan "
-    "(conan install conan/conanfile.py --output-folder=<gen>) and add <gen> to CMAKE_PREFIX_PATH.")
+  set(_kos_level STATUS)
+  if(PROJECT_IS_TOP_LEVEL AND KICKOS_BUILD_TESTS)
+    set(_kos_level WARNING)
+  endif()
+  message(${_kos_level}
+    "KickOS: GTest not found, so the host unit tests are OFF. Install it (libgtest-dev), or get it "
+    "from Conan (conan install conan/conanfile.py --output-folder=<gen>) and add <gen> to "
+    "CMAKE_PREFIX_PATH.")
 endif()
 # option() writes the cache ONCE, so a directory first configured without GTest keeps
 # KICKOS_BUILD_UNIT_TESTS=OFF after one is installed.
@@ -401,9 +425,9 @@ endif()
 # The shipped arch.h reads the stride wherever the generated header turns KICKOS_TLS on.
 add_compile_definitions(${_kickos_tls_defs})
 
-# lx6 and armv8a seat their thread pointer only where KICKOS_TLS carves a block; rv64imac and
-# x86_64 seat theirs on every build.
-if(KICKOS_REENT_PER_THREAD AND NOT KICKOS_TLS AND KICKOS_ARCH MATCHES "^(lx6|armv8a)$")
+# lx6, armv8a and the sim seat their thread pointer only where KICKOS_TLS carves a block; rv64imac
+# and x86_64 seat theirs on every build.
+if(KICKOS_REENT_PER_THREAD AND NOT KICKOS_TLS AND KICKOS_ARCH MATCHES "^(lx6|armv8a|sim)$")
   message(FATAL_ERROR
     "KickOS: KICKOS_TLS is off on arch '${KICKOS_ARCH}'. There each thread reaches its libc "
     "reentrant state through the cell below its thread pointer, and only KICKOS_TLS seats "
@@ -482,11 +506,9 @@ add_compile_definitions(KICKOS_HAVE_STACK_LIMIT=${KICKOS_HAVE_STACK_LIMIT})
 
 # Do not override fault isolation: duplicate architecture and fallback
 # definitions would make archive order select the implementation.
-# sim is x86_64-only: arch_fault_is_user_thread reads a host layout it only knows there.
 set(KICKOS_FAULT_ISOLATION 0)
 set(KICKOS_FAULT_OUTCOME panic)
-if(KICKOS_HAVE_PRIV_RING AND KICKOS_ARCH_FAULT_ISOLATION
-   AND NOT (KICKOS_ARCH STREQUAL "sim" AND NOT CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "x86_64"))
+if(KICKOS_HAVE_PRIV_RING AND KICKOS_ARCH_FAULT_ISOLATION)
   set(KICKOS_FAULT_ISOLATION 1)
   set(KICKOS_FAULT_OUTCOME thread-kill)
 endif()
@@ -516,7 +538,7 @@ add_compile_definitions(KICKOS_HAVE_ASPACE=${KICKOS_HAVE_ASPACE})
 
 include(amp_share)
 kickos_multi_instance_heap_check(MULTI "${KICKOS_MULTI_INSTANCE}" TRANSLATES "${KICKOS_HAVE_ASPACE}"
-                                 ARCH "${KICKOS_ARCH}" ORIGIN "board '${KICKOS_BOARD}'")
+                                 ORIGIN "board '${KICKOS_BOARD}'")
 
 # Read only by kickos_split_image_tu (cmake/kickos.cmake); empty leaves that function inert.
 # Set here because kernel/CMakeLists.txt calls the same function and cannot see arch/'s scope.
@@ -754,8 +776,11 @@ if(TARGET kickos_kernel)
   # SHELL: keeps this second -include from being de-duplicated against the app.h one above.
   target_compile_options(kickos_core INTERFACE "SHELL:-include kickos/sys/init.h")
   if(KICKOS_ARCH STREQUAL "sim")
-    find_package(Threads REQUIRED)
-    target_link_libraries(kickos_core INTERFACE Threads::Threads rt)
+    target_link_options(kickos_core INTERFACE -nostartfiles "LINKER:-u,_exit")
+    if(KICKOS_UBSAN)
+      separate_arguments(_kos_ubsan NATIVE_COMMAND "${KICKOS_UBSAN_PROGRAM_FLAGS}")
+      target_compile_options(kickos_core INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:${_kos_ubsan}>")
+    endif()
   endif()
   # The force-refs below name objects nothing references, which --gc-sections would
   # otherwise drop.
@@ -904,12 +929,9 @@ if(TARGET kickos_kernel)
   endfunction()
   kickos_export_name(kickos_kernel _kickos_kernel_lib)
   kickos_export_name(kickos_lib _kickos_lib_name)
-  # The sim's C and C++ libraries are the host's, which the compiler driver adds. x86_64 has no
-  # driver, so its group names every library the image links.
+  # x86_64 has no driver, so its group names every library the image links.
   set(_kickos_user_libc ",stdc++,supc++,c")
-  if(KICKOS_ARCH STREQUAL "sim")
-    set(_kickos_user_libc "")
-  elseif(KICKOS_ARCH STREQUAL "x86_64")
+  if(KICKOS_ARCH STREQUAL "x86_64")
     set(_kickos_user_libc ",stdc++,supc++,c,m,gcc,${_kickos_cxx_throw_name}")
   endif()
   _kickos_profile_groups(_kickos_user_group
@@ -919,40 +941,38 @@ if(TARGET kickos_kernel)
   # In-tree TUs get __KickOS__ from the add_compile_definitions above; this is what carries
   # it to find_package consumers.
   target_compile_definitions(kickos_core INTERFACE __KickOS__=1)
-  if(NOT (KICKOS_ARCH STREQUAL "sim"))
-    # Link the custom terminate handler and the per-thread exception state as objects before
-    # libstdc++.
-    add_library(kickos_cxx_rt OBJECT system/cxx/vterminate.cc system/cxx/eh_globals.cc)
-    target_compile_features(kickos_cxx_rt PRIVATE cxx_std_20)
-    target_compile_options(kickos_cxx_rt PRIVATE ${KICKOS_WARN_FLAGS} -fno-exceptions -fno-rtti)
-    # An object library links nothing: kickos_user/kickos_kernel here are usage
-    # requirements (include dirs) only, and PRIVATE keeps them off consumers.
-    target_link_libraries(kickos_cxx_rt PRIVATE kickos_core kickos_user kickos_kernel)
-    # Extracted only through --wrap=__cxa_allocate_exception; nothing may reference it directly.
-    add_library(kickos_cxx_throw_objects OBJECT system/cxx/exception_report.cc)
-    target_compile_features(kickos_cxx_throw_objects PRIVATE cxx_std_20)
-    target_compile_options(kickos_cxx_throw_objects PRIVATE
-      ${KICKOS_WARN_FLAGS} -fexceptions -frtti)
-    target_link_libraries(kickos_cxx_throw_objects PRIVATE kickos_core kickos_user kickos_kernel)
-    add_library(kickos_cxx_throw STATIC $<TARGET_OBJECTS:kickos_cxx_throw_objects>)
+  # Link the custom terminate handler and the per-thread exception state as objects before
+  # libstdc++.
+  add_library(kickos_cxx_rt OBJECT system/cxx/vterminate.cc system/cxx/eh_globals.cc)
+  target_compile_features(kickos_cxx_rt PRIVATE cxx_std_20)
+  target_compile_options(kickos_cxx_rt PRIVATE ${KICKOS_WARN_FLAGS} -fno-exceptions -fno-rtti)
+  # An object library links nothing: kickos_user/kickos_kernel here are usage
+  # requirements (include dirs) only, and PRIVATE keeps them off consumers.
+  target_link_libraries(kickos_cxx_rt PRIVATE kickos_core kickos_user kickos_kernel)
+  # Extracted only through --wrap=__cxa_allocate_exception; nothing may reference it directly.
+  add_library(kickos_cxx_throw_objects OBJECT system/cxx/exception_report.cc)
+  target_compile_features(kickos_cxx_throw_objects PRIVATE cxx_std_20)
+  target_compile_options(kickos_cxx_throw_objects PRIVATE
+    ${KICKOS_WARN_FLAGS} -fexceptions -frtti)
+  target_link_libraries(kickos_cxx_throw_objects PRIVATE kickos_core kickos_user kickos_kernel)
+  add_library(kickos_cxx_throw STATIC $<TARGET_OBJECTS:kickos_cxx_throw_objects>)
 
-    kickos_export_name(kickos_cxx_rt _kickos_cxx_rt_name)
-    # Full C++ in each program: its own link takes the toolchain libstdc++/libsupc++ (EH, RTTI,
-    # new/delete) over newlib, while the kernel's link takes none (tools/image-link.py).
-    target_compile_options(kickos_kernel_leaf INTERFACE
-      "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions;-frtti>")
-    # A second rescan group, one layer out: the driver-appended libstdc++'s operator new
-    # must reach down to `_sbrk`, and libgcc's unwinder to the threads layer. Listed after
-    # kickos_core so the core group resolves first.
-    # x86_64 has no driver, and its first group holds the C++ libraries.
-    if(NOT KICKOS_ARCH STREQUAL "x86_64")
-      _kickos_profile_groups(_kickos_cxx_group
-        "$<LINK_GROUP:RESCAN,stdc++,supc++,c,gcc,@USER@,${_kickos_cxx_throw_name}>")
-      target_link_libraries(kickos_kernel_leaf INTERFACE ${_kickos_cxx_group})
-    endif()
-    target_link_libraries(kickos_kernel_leaf INTERFACE "$<TARGET_OBJECTS:${_kickos_cxx_rt_name}>")
-    target_link_options(kickos_kernel_leaf INTERFACE "LINKER:--wrap=__cxa_allocate_exception")
+  kickos_export_name(kickos_cxx_rt _kickos_cxx_rt_name)
+  # Full C++ in each program: its own link takes the toolchain libstdc++/libsupc++ (EH, RTTI,
+  # new/delete) over newlib, while the kernel's link takes none (tools/image-link.py).
+  target_compile_options(kickos_kernel_leaf INTERFACE
+    "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions;-frtti>")
+  # A second rescan group, one layer out: the driver-appended libstdc++'s operator new
+  # must reach down to `_sbrk`, and libgcc's unwinder to the threads layer. Listed after
+  # kickos_core so the core group resolves first.
+  # x86_64 has no driver, and its first group holds the C++ libraries.
+  if(NOT KICKOS_ARCH STREQUAL "x86_64")
+    _kickos_profile_groups(_kickos_cxx_group
+      "$<LINK_GROUP:RESCAN,stdc++,supc++,c,gcc,@USER@,${_kickos_cxx_throw_name}>")
+    target_link_libraries(kickos_kernel_leaf INTERFACE ${_kickos_cxx_group})
   endif()
+  target_link_libraries(kickos_kernel_leaf INTERFACE "$<TARGET_OBJECTS:${_kickos_cxx_rt_name}>")
+  target_link_options(kickos_kernel_leaf INTERFACE "LINKER:--wrap=__cxa_allocate_exception")
 
   # KickOS::kickos (`kickos` in tree): a program's link interface, the kernel leaf's compile
   # usage and its user runtime without the kernel. Each archive goes by file, so no kernel
@@ -971,22 +991,17 @@ if(TARGET kickos_kernel)
   _kickos_profile_groups(_kickos_user_group
     "$<LINK_GROUP:RESCAN,$<TARGET_FILE:@USER@>,$<TARGET_FILE:${_kickos_lib_name}>${_kickos_user_libc}>")
   target_link_libraries(kickos INTERFACE ${_kickos_user_group})
-  if(TARGET kickos_cxx_rt)
-    target_compile_options(kickos INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions;-frtti>")
-    if(NOT KICKOS_ARCH STREQUAL "x86_64")
-      _kickos_profile_groups(_kickos_cxx_group
-        "$<LINK_GROUP:RESCAN,stdc++,supc++,c,gcc,$<TARGET_FILE:@USER@>,${_kickos_cxx_throw_name}>")
-      target_link_libraries(kickos INTERFACE ${_kickos_cxx_group})
-    endif()
-    target_link_libraries(kickos INTERFACE "$<TARGET_OBJECTS:${_kickos_cxx_rt_name}>")
-    target_link_options(kickos INTERFACE "LINKER:--wrap=__cxa_allocate_exception")
+  target_compile_options(kickos INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions;-frtti>")
+  if(NOT KICKOS_ARCH STREQUAL "x86_64")
+    _kickos_profile_groups(_kickos_cxx_group
+      "$<LINK_GROUP:RESCAN,stdc++,supc++,c,gcc,$<TARGET_FILE:@USER@>,${_kickos_cxx_throw_name}>")
+    target_link_libraries(kickos INTERFACE ${_kickos_cxx_group})
   endif()
+  target_link_libraries(kickos INTERFACE "$<TARGET_OBJECTS:${_kickos_cxx_rt_name}>")
+  target_link_options(kickos INTERFACE "LINKER:--wrap=__cxa_allocate_exception")
 
   # kickos_core is a link dependency of the leaf, so it must be in the export set.
-  kickos_export_targets(kickos_core kickos_kernel_leaf kickos)
-  if(TARGET kickos_cxx_rt)
-    kickos_export_targets(kickos_cxx_rt kickos_cxx_throw)
-  endif()
+  kickos_export_targets(kickos_core kickos_kernel_leaf kickos kickos_cxx_rt kickos_cxx_throw)
 endif()
 
 if(KICKOS_ARCH STREQUAL "x86_64")
@@ -1110,14 +1125,12 @@ function(_kickos_write_images)
       "the test that does, or state why none can (kickos_unbooted, kickos_inapplicable)")
   endif()
   # Every image's link map, one per line, for the host gates that read them all.
-  if(NOT KICKOS_ARCH STREQUAL "sim")
-    set(_maps "")
-    foreach(_image IN LISTS _images)
-      get_target_property(_map ${_image} KICKOS_IMAGE_MAP)
-      string(APPEND _maps "${_map}\n")
-    endforeach()
-    file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/kickos-image-maps.txt" CONTENT "${_maps}")
-  endif()
+  set(_maps "")
+  foreach(_image IN LISTS _images)
+    get_target_property(_map ${_image} KICKOS_IMAGE_MAP)
+    string(APPEND _maps "${_map}\n")
+  endforeach()
+  file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/kickos-image-maps.txt" CONTENT "${_maps}")
 endfunction()
 cmake_language(DEFER DIRECTORY "${PROJECT_SOURCE_DIR}" CALL _kickos_write_images)
 # --- Install / export: the dependency-inversion package --------------------
@@ -1217,6 +1230,7 @@ install(FILES
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/heap_symbol.cmake"
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/qemu_cpu.cmake"
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/compose.cmake"
+          "${CMAKE_CURRENT_SOURCE_DIR}/cmake/image_host_partial.lds"
           "${CMAKE_CURRENT_SOURCE_DIR}/user/src/image_header.c"
           "${CMAKE_CURRENT_SOURCE_DIR}/user/src/init_image_header.c"
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/image_names.txt"
@@ -1230,67 +1244,65 @@ install(FILES
         DESTINATION "${KICKOS_CMAKE_DIR}")
 
 # Install the toolchain that configured this build, with board.cmake beside it.
-if(NOT KICKOS_ARCH STREQUAL "sim")
-  if(NOT CMAKE_TOOLCHAIN_FILE)
-    message(FATAL_ERROR "KickOS: board '${KICKOS_BOARD}' is a cross target configured with no "
-      "CMAKE_TOOLCHAIN_FILE, so the package would ship none and no out-of-tree consumer could "
-      "build against it.")
-  endif()
-  set(_kos_tc_install "${CMAKE_TOOLCHAIN_FILE}")
-  # Include recursively referenced toolchain fragments. Exclude board.cmake,
-  # which is generated below.
-  set(_kos_tc_pending "${CMAKE_TOOLCHAIN_FILE}")
-  set(_kos_tc_seen "")
-  while(_kos_tc_pending)
-    list(POP_FRONT _kos_tc_pending _kos_tc_from)
-    file(READ "${_kos_tc_from}" _kos_tc_text)
-    string(REGEX MATCHALL "\\\${CMAKE_CURRENT_LIST_DIR}/[A-Za-z0-9_.+-]+\\.(cmake|h)"
-           _kos_tc_incs "${_kos_tc_text}")
-    foreach(_kos_inc IN LISTS _kos_tc_incs)
-      string(REPLACE "\${CMAKE_CURRENT_LIST_DIR}/" "" _kos_inc "${_kos_inc}")
-      if(_kos_inc STREQUAL "board.cmake" OR _kos_inc IN_LIST _kos_tc_seen)
-        continue()
-      endif()
-      list(APPEND _kos_tc_seen "${_kos_inc}")
-      if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${_kos_inc}")
-        message(FATAL_ERROR "KickOS: ${_kos_tc_from} includes ${_kos_inc}, which is "
-          "not in cmake/, so the package would ship a toolchain file that cannot configure.")
-      endif()
-      list(APPEND _kos_tc_install "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${_kos_inc}")
-      list(APPEND _kos_tc_pending "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${_kos_inc}")
-    endforeach()
-  endwhile()
-  list(REMOVE_DUPLICATES _kos_tc_install)
-  install(FILES ${_kos_tc_install} DESTINATION "${KICKOS_CMAKE_DIR}")
+if(NOT CMAKE_TOOLCHAIN_FILE)
+  message(FATAL_ERROR "KickOS: board '${KICKOS_BOARD}' was configured with no "
+    "CMAKE_TOOLCHAIN_FILE, so the package would ship none and no out-of-tree consumer could "
+    "build against it.")
+endif()
+set(_kos_tc_install "${CMAKE_TOOLCHAIN_FILE}")
+# Include recursively referenced toolchain fragments. Exclude board.cmake,
+# which is generated below.
+set(_kos_tc_pending "${CMAKE_TOOLCHAIN_FILE}")
+set(_kos_tc_seen "")
+while(_kos_tc_pending)
+  list(POP_FRONT _kos_tc_pending _kos_tc_from)
+  file(READ "${_kos_tc_from}" _kos_tc_text)
+  string(REGEX MATCHALL "\\\${CMAKE_CURRENT_LIST_DIR}/[A-Za-z0-9_.+-]+\\.(cmake|h)"
+         _kos_tc_incs "${_kos_tc_text}")
+  foreach(_kos_inc IN LISTS _kos_tc_incs)
+    string(REPLACE "\${CMAKE_CURRENT_LIST_DIR}/" "" _kos_inc "${_kos_inc}")
+    if(_kos_inc STREQUAL "board.cmake" OR _kos_inc IN_LIST _kos_tc_seen)
+      continue()
+    endif()
+    list(APPEND _kos_tc_seen "${_kos_inc}")
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${_kos_inc}")
+      message(FATAL_ERROR "KickOS: ${_kos_tc_from} includes ${_kos_inc}, which is "
+        "not in cmake/, so the package would ship a toolchain file that cannot configure.")
+    endif()
+    list(APPEND _kos_tc_install "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${_kos_inc}")
+    list(APPEND _kos_tc_pending "${CMAKE_CURRENT_SOURCE_DIR}/cmake/${_kos_inc}")
+  endforeach()
+endwhile()
+list(REMOVE_DUPLICATES _kos_tc_install)
+install(FILES ${_kos_tc_install} DESTINATION "${KICKOS_CMAKE_DIR}")
 # The CPU baseline is baked in: a package has no arch/ tree for the toolchain file to read a
 # cpu.cmake out of. Only the knobs the descriptor leaves to the chip are appended. So is the nano
 # newlib default of a configuration that sets it.
-  set(_kos_baked "${PROJECT_BINARY_DIR}/generated/board.cmake")
-  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/boards/${KICKOS_BOARD}/board.cmake" _kos_desc)
-  set(_kos_bake "")
-  if(DEFINED KICKOS_MCPU AND NOT _kos_desc MATCHES "(^|\n)set\\(KICKOS_MCPU[ \t]")
-    string(JOIN " " _kos_mcpu_txt ${KICKOS_MCPU})
-    string(APPEND _kos_bake "set(KICKOS_MCPU ${_kos_mcpu_txt})\n")
-  endif()
-  if(DEFINED KICKOS_MFLOAT_ABI AND NOT _kos_desc MATCHES "(^|\n)set\\(KICKOS_MFLOAT_ABI[ \t]")
-    string(APPEND _kos_bake "set(KICKOS_MFLOAT_ABI ${KICKOS_MFLOAT_ABI})\n")
-  endif()
-  if(NOT _kos_bake STREQUAL "")
-    string(APPEND _kos_desc
-      "\n# Appended at install: the CPU baseline this package was built with, which in tree\n"
-      "# comes from arch/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}/cpu.cmake.\n"
-      "${_kos_bake}")
-  endif()
-  if(KICKOS_LIBC_DEFAULT STREQUAL "nano"
-     AND NOT _kos_desc MATCHES "(^|\n)set\\(KICKOS_BOARD_NEWLIB[ \t]")
-    string(APPEND _kos_desc
-      "\n# Appended at install: the newlib default of the configuration this package was built\n"
-      "# with.\n"
-      "set(KICKOS_BOARD_NEWLIB \"nano\")\n")
-  endif()
-  kickos_write_if_changed("${_kos_baked}" "${_kos_desc}")
-  install(FILES "${_kos_baked}" DESTINATION "${KICKOS_CMAKE_DIR}")
+set(_kos_baked "${PROJECT_BINARY_DIR}/generated/board.cmake")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/boards/${KICKOS_BOARD}/board.cmake" _kos_desc)
+set(_kos_bake "")
+if(DEFINED KICKOS_MCPU AND NOT _kos_desc MATCHES "(^|\n)set\\(KICKOS_MCPU[ \t]")
+  string(JOIN " " _kos_mcpu_txt ${KICKOS_MCPU})
+  string(APPEND _kos_bake "set(KICKOS_MCPU ${_kos_mcpu_txt})\n")
 endif()
+if(DEFINED KICKOS_MFLOAT_ABI AND NOT _kos_desc MATCHES "(^|\n)set\\(KICKOS_MFLOAT_ABI[ \t]")
+  string(APPEND _kos_bake "set(KICKOS_MFLOAT_ABI ${KICKOS_MFLOAT_ABI})\n")
+endif()
+if(NOT _kos_bake STREQUAL "")
+  string(APPEND _kos_desc
+    "\n# Appended at install: the CPU baseline this package was built with, which in tree\n"
+    "# comes from arch/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}/cpu.cmake.\n"
+    "${_kos_bake}")
+endif()
+if(KICKOS_LIBC_DEFAULT STREQUAL "nano"
+   AND NOT _kos_desc MATCHES "(^|\n)set\\(KICKOS_BOARD_NEWLIB[ \t]")
+  string(APPEND _kos_desc
+    "\n# Appended at install: the newlib default of the configuration this package was built\n"
+    "# with.\n"
+    "set(KICKOS_BOARD_NEWLIB \"nano\")\n")
+endif()
+kickos_write_if_changed("${_kos_baked}" "${_kos_desc}")
+install(FILES "${_kos_baked}" DESTINATION "${KICKOS_CMAKE_DIR}")
 
 # An add_subdirectory/FetchContent consumer's scope gets what KickOSConfig.cmake gives a
 # find_package one: the kickos_* functions read these from their caller's scope.

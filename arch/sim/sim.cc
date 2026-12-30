@@ -4,6 +4,7 @@
 #include <kickos/arch/arch.h>
 
 #include <kickos/arch/clk_q32.h>
+#include <kickos/arch/host.h>
 #include <kickos/console_tx.h>
 #include <kickos/instance_local.h>
 #include <kickos/sys/atomic.h>
@@ -15,14 +16,14 @@
 #include "chip_layout.h"
 #include "ram_arena.h"
 #include "irq.h"
-#include "sim_host_stack.h"
+#include "sim_fs_base.h"
 #include "sim_mpu.h"
 
 #include <new>
 
 #include <ucontext.h>
 #include <signal.h>
-#include <sys/syscall.h>
+#include <stdio.h>
 #include <errno.h>
 #include <time.h>
 #include <sys/mman.h>
@@ -46,13 +47,19 @@ namespace kickos
 {
     void kprintf(char const* fmt, ...) __attribute__((format(printf, 1, 2)));
     void kpanic(char const* msg) __attribute__((noreturn));
-#if KICKOS_MULTI_INSTANCE
-    int kmain(int argc, char** argv);
-#endif
 }
 extern "C" void kpanic_enter(void);
 extern "C" void kfault_terminate(void);
 extern "C" void kickos_terminal_outcome_apply(void);
+extern "C" void (*kickos_image_thread_return)(void);
+
+// The running thread's kernel stack block, which entry.S moves a program's call onto.
+extern "C" uintptr_t kickos_sim_kstack_base;
+extern "C" uintptr_t kickos_sim_kstack_top;
+uintptr_t kickos_sim_kstack_base = 0;
+uintptr_t kickos_sim_kstack_top = 0;
+extern "C" void kickos_sim_enter_user(void (*entry)(void*), void* arg, uintptr_t top,
+                                      void (*back)(void)) __attribute__((noreturn));
 
 namespace
 {
@@ -67,6 +74,13 @@ namespace
         void* arg;
         Atomic<int, Order::RELAXED> raised; // >0 while mid-syscall (read from signal-driven switch)
         bool privileged;
+        // What it runs the kernel on, uc's stack: its kernel stack block, idle's own stack.
+        uintptr_t kstack_base;
+        uintptr_t kstack_top;
+        // An unprivileged thread's own stack top, thread pointer and the exit its entry returns to.
+        uintptr_t user_top;
+        uintptr_t thread_pointer;
+        void (*user_return)(void);
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
         uint16_t tid; // owning thread's trace id (arch_trace_stamp_id)
 #endif
@@ -78,6 +92,42 @@ namespace
     {
         return reinterpret_cast<SimContext*>(c->opaque);
     }
+
+    // The PC's C library keeps its own per-thread state at the FS base, and a program its thread's.
+    uintptr_t g_host_thread_pointer = 0;
+    bool g_fs_base_instructions = false;
+
+    inline void thread_pointer_set(uintptr_t tp)
+    {
+        kickos::sim::fs_base_set(g_fs_base_instructions, tp);
+    }
+
+    // First in every signal handler and in every call a program makes: the simulator runs under the
+    // PC's thread pointer, and what it interrupted resumes under its own.
+    class HostSide
+    {
+    public:
+        HostSide()
+            : was_(kickos::sim::fs_base_get(g_fs_base_instructions))
+        {
+            if (was_ != g_host_thread_pointer)
+            {
+                thread_pointer_set(g_host_thread_pointer);
+            }
+        }
+        ~HostSide()
+        {
+            if (was_ != g_host_thread_pointer)
+            {
+                thread_pointer_set(was_);
+            }
+        }
+        HostSide(HostSide const&) = delete;
+        HostSide& operator=(HostSide const&) = delete;
+
+    private:
+        uintptr_t was_;
+    };
 
     // getcontext() is returns-twice, so values live across it in the function that calls
     // it are -Wclobbered: fatal above -O0, and it fires or not depending on instrumentation
@@ -93,14 +143,10 @@ namespace
     constexpr size_t UART_COUNT = sizeof(UART_LINE) / sizeof(UART_LINE[0]);
     constexpr long UART_LOAD_NS = 1000000;
 
-#if KICKOS_MULTI_INSTANCE
     // Longest line held before it is emitted unterminated. A cap, not a limit on output:
     // a longer line is simply split across two writes.
     enum { SIM_OUT_LINE_MAX = 240 };
-#endif
 
-    // Several sim backends (one per emulated MCU / KickCAT slave) co-reside in one
-    // host process, so this state is instance-scoped and never a plain global.
     struct SimInstance
     {
         // --- running-context tracking + deferred-switch state ---
@@ -122,7 +168,6 @@ namespace
         // SIM_PVREG_SPAN bytes outside the arena. Null: the host refused the mapping, so no
         // DEV window is encodable and the privileged-write seam declines.
         unsigned char* pvreg = nullptr;
-        kickos::sim::HostStack* host_stacks = nullptr;
 
         // The running thread's resting region set, so the syscall raise lowers back
         // to exactly it. This is the caller's own TCB regions[], valid only while
@@ -159,24 +204,14 @@ namespace
         uint16_t switch_from = 0xFFFF;
 #endif
 
-#if KICKOS_MULTI_INSTANCE
-        // Where arch_shutdown goes instead of ending the process: the host frame that
-        // started this instance. _exit would take every co-resident instance with it.
-        ucontext_t exit_uc;
-        int entry_argc = 0;
-        char** entry_argv = nullptr;
-        int exit_status = 0;
-        bool exit_armed = false;
-
-        // One host stdout serves every instance and this backend emits a byte at a time,
-        // so a line is held here and emitted in one write or it comes out shredded.
+        // Beside other boards, whose processes share this standard output, a line is held here and
+        // emitted in one write or it comes out shredded.
         char out_line[SIM_OUT_LINE_MAX];
         unsigned out_len = 0;
-#endif
     };
 
     // All-constant init keeps this in BSS. Signal handlers read it, so the selector must
-    // stay async-signal-safe: never a lazy TLS call (instance_local.h).
+    // stay async-signal-safe.
     kickos::InstanceLocal<SimInstance> g_sim;
     SimInstance& sim()
     {
@@ -210,8 +245,8 @@ namespace
 
     // --- Fake write-PV-only register block (arch_periph_reg_write's sim backend) ---
     // Everywhere but in a task's own loads and stores its address is the chip file's, SIM_PVREG_BASE: in
-    // the grants, in the kernel and in this file's seams. The host maps it where it likes, once for each
-    // instance, and kos_window_get answers a task that address, as on a board that translates.
+    // the grants, in the kernel and in this file's seams. The host maps it where it likes,
+    // and kos_window_get answers a task that address, as on a board that translates.
     // Every host page size in practice (4/16/64 KiB) divides it, so mprotect can describe it.
     constexpr size_t SIM_PVREG_WINDOW = 0x10000u;
     // An allowlist entry sits OUTSIDE the first window with host pages still behind it, so a
@@ -251,6 +286,24 @@ namespace
 
     void arena_lower_to_applied();
 
+    // The stack the running context takes its signals on: a program's thread changes to its kernel
+    // stack block, and the kernel, on it already, stays where it is. The host refuses the change
+    // while the caller runs on the stack in force, so this runs once a swap has landed, with the
+    // IRQ signals still blocked.
+    void kstack_seat()
+    {
+        SimContext const* const c = sim().current;
+        kickos_sim_kstack_base = c->kstack_base;
+        kickos_sim_kstack_top = c->kstack_top;
+        stack_t ss{};
+        ss.ss_sp = reinterpret_cast<void*>(c->kstack_base);
+        ss.ss_size = c->kstack_top - c->kstack_base;
+        if (sigaltstack(&ss, nullptr) != 0)
+        {
+            kickos::kpanic("sim: the host refused a signal stack");
+        }
+    }
+
     // makecontext takes ints, so the context pointer travels as two.
     void trampoline(unsigned hi, unsigned lo)
     {
@@ -260,23 +313,28 @@ namespace
         // A new thread's first run resumes here, not after a swapcontext.
         trace_emit_switch_in();
 #endif
+        kstack_seat();
         // arch_context_init blocked the IRQ signals; this is the matching unblock, and
         // it must precede the arena transition below, whose arch_irq_restore is exact
         // and would otherwise re-block them for this thread's whole life.
         sigprocmask(SIG_UNBLOCK, &sim().irq_signals, nullptr);
         // arch_mpu_apply at the starting switch left the arena raised: lower to this thread's
-        // resting posture here, on its own stack, masked so no ISR reprograms the arena mid-way.
+        // resting posture here, masked so no ISR reprograms the arena mid-way.
         {
             arch_irq_state_t s = arch_irq_save();
             arena_lower_to_applied();
             arch_irq_restore(s);
         }
-        c->entry(c->arg);
-        kickos_thread_return();
+        if (c->privileged)
+        {
+            c->entry(c->arg);
+            kickos_thread_return();
+        }
+        thread_pointer_set(c->thread_pointer);
+        kickos_sim_enter_user(c->entry, c->arg, c->user_top, c->user_return);
     }
 
-    // Whole arena accessible, for kernel code. An unprivileged thread's stack is an arena
-    // block, so kernel code running on it must keep it mapped.
+    // Whole arena accessible, for kernel code.
     void arena_raise_all()
     {
         if (sim().pvreg != nullptr)
@@ -330,7 +388,7 @@ namespace
     {
         return arena_region_valid(base, size) or pvreg_window(base, size);
     }
-    // Never transiently unmaps a granted region: the caller runs on its own arena-resident
+    // Never transiently unmaps a granted region: idle runs on its own arena-resident
     // stack, which would fault on the next push. PROT_NONE only the gaps, then set each region.
     void arena_lower_to_applied()
     {
@@ -432,12 +490,13 @@ namespace
             trace_switch_arm(interrupted->tid);
 #endif
             swapcontext(&interrupted->uc, &sim().current->uc);
+            kstack_seat();
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
             trace_emit_switch_in();
 #endif
         }
         // A context preempted in user code resumes here, under whatever a switch-in during the
-        // ISR raised: lower on its own stack, the IRQ signals still blocked by the handler.
+        // ISR raised: lower, the IRQ signals still blocked by the handler.
         if (sim().arena_open and sim().current != nullptr and sim().current->raised == 0)
         {
             arena_lower_to_applied();
@@ -465,13 +524,32 @@ namespace
         return 0;
     }
 
-#if KICKOS_MULTI_INSTANCE
-    // Process wide, not instance local: it states whether this stdout is shared. A lone instance
-    // emits byte for byte what a build without the knob emits.
-    bool g_out_tagged = false;
+    // This board's number among the several of one run, below 0 for a lone one, whose output takes
+    // no tag. Settled before arch_init.
+    int g_board = -1;
 
-    // One write keeps a line intact against the co-residents sharing this fd. Async-signal-safe:
-    // the tag is formed by hand, not by printf.
+    // A scheduling signal (no SA_RESTART) can interrupt the write. False where the host refused it.
+    bool wire(char const* bytes, size_t n)
+    {
+        size_t off = 0;
+        while (off < n)
+        {
+            ssize_t const w = write(1, bytes + off, n - off);
+            if (w < 0 and errno == EINTR)
+            {
+                continue;
+            }
+            if (w <= 0)
+            {
+                return false;
+            }
+            off += static_cast<size_t>(w);
+        }
+        return true;
+    }
+
+    // One write keeps a line intact against the other boards. Async-signal-safe: the tag is formed
+    // by hand, not by printf.
     void sim_line_flush()
     {
         SimInstance& s = sim();
@@ -479,24 +557,23 @@ namespace
         {
             return;
         }
-        char buf[8 + SIM_OUT_LINE_MAX];
-        unsigned n = 0;
-        if (g_out_tagged)
+        char digits[12];
+        unsigned count = 0;
+        unsigned left = static_cast<unsigned>(g_board);
+        while (count == 0 or left != 0)
         {
-            unsigned const idx = kickos_instance_index();
-            buf[n++] = '[';
-            if (idx >= 100u)
-            {
-                buf[n++] = static_cast<char>('0' + (idx / 100u) % 10u);
-            }
-            if (idx >= 10u)
-            {
-                buf[n++] = static_cast<char>('0' + (idx / 10u) % 10u);
-            }
-            buf[n++] = static_cast<char>('0' + idx % 10u);
-            buf[n++] = ']';
-            buf[n++] = ' ';
+            digits[count++] = static_cast<char>('0' + left % 10u);
+            left = left / 10u;
         }
+        char buf[sizeof(digits) + 3 + SIM_OUT_LINE_MAX];
+        unsigned n = 0;
+        buf[n++] = '[';
+        while (count != 0)
+        {
+            buf[n++] = digits[--count];
+        }
+        buf[n++] = ']';
+        buf[n++] = ' ';
         for (unsigned i = 0; i < s.out_len; i++)
         {
             buf[n++] = s.out_line[i];
@@ -504,20 +581,7 @@ namespace
         // Cleared before the write: a fault inside it must not leave the line for the shutdown
         // flush to emit twice.
         s.out_len = 0;
-        unsigned off = 0;
-        while (off < n)
-        {
-            ssize_t w = write(1, buf + off, n - off);
-            if (w < 0)
-            {
-                if (errno == EINTR)
-                {
-                    continue;
-                }
-                break;
-            }
-            off += static_cast<unsigned>(w);
-        }
+        (void)wire(buf, n);
     }
 
     void sim_line_put(char c)
@@ -530,7 +594,21 @@ namespace
             sim_line_flush();
         }
     }
-#endif
+
+    // What the board sends: as it comes on a lone board, by tagged lines beside others. A tail with
+    // no newline is written by arch_shutdown, which panic and fault reach.
+    bool sim_send(char const* bytes, size_t n)
+    {
+        if (g_board < 0)
+        {
+            return wire(bytes, n);
+        }
+        for (size_t i = 0; i < n; i++)
+        {
+            sim_line_put(bytes[i]);
+        }
+        return true;
+    }
 
     void sim_tx_push(uint8_t b)
     {
@@ -538,25 +616,8 @@ namespace
         {
             sim().tx_budget--;
         }
-        char c = static_cast<char>(b);
-#if KICKOS_MULTI_INSTANCE
-        sim_line_put(c);
-#else
-        while (true)
-        {
-            ssize_t w = write(1, &c, 1);
-            if (w == 1)
-            {
-                break;
-            }
-            // A scheduling signal (no SA_RESTART) can interrupt the write.
-            if (w < 0 and errno == EINTR)
-            {
-                continue;
-            }
-            break;
-        }
-#endif
+        char const c = static_cast<char>(b);
+        (void)sim_send(&c, 1);
     }
 
     void sim_tx_irq_enable()
@@ -595,13 +656,13 @@ namespace
 
     void on_sigalrm(int, siginfo_t*, void*)
     {
+        HostSide const host;
         SimContext* interrupted = sim().current;
         isr_frame_enter();
         kickos_isr_timer();
         isr_frame_leave(interrupted);
     }
 
-    // The driver of a loopback UART filled its FIFO, and queued the UART's line to say so.
     void uart_load(int line)
     {
         for (size_t i = 0; i < UART_COUNT; i++)
@@ -617,13 +678,10 @@ namespace
 
     void on_sigusr1(int, siginfo_t* si, void*)
     {
+        HostSide const host;
         SimContext* interrupted = sim().current;
         isr_frame_enter();
-        if (si->si_code == SI_QUEUE)
-        {
-            uart_load(si->si_value.sival_int);
-        }
-        else if (si->si_code == SI_TIMER)
+        if (si->si_code == SI_TIMER)
         {
             (void)arch_irq_inject(si->si_value.sival_int);
         }
@@ -662,8 +720,11 @@ namespace
         return g_sim_fault.get();
     }
 
+    // Neither return of a fault handler resumes what faulted, so each takes the PC's thread pointer
+    // for good.
     void on_sigsegv(int, siginfo_t* si, void* ucontext)
     {
+        thread_pointer_set(g_host_thread_pointer);
         uintptr_t addr = reinterpret_cast<uintptr_t>(si->si_addr);
         // Before isr_frame_enter: arch_fault_is_user_thread reads isr_depth to tell a fault in
         // an ISR body from one in the thread it interrupted.
@@ -679,15 +740,11 @@ namespace
         // A garbage context traps on an instruction fetch at 0 and reads like a null store in the
         // shared banner. SI_KERNEL with pc == 0 is the tell, which si_addr alone cannot show.
         uintptr_t pc = 0;
-#if defined(__x86_64__)
         if (ucontext != nullptr)
         {
             pc = static_cast<uintptr_t>(
                 static_cast<ucontext_t*>(ucontext)->uc_mcontext.gregs[REG_RIP]);
         }
-#else
-        (void)ucontext;
-#endif
         kpanic_enter();
         ::kickos::kprintf("\n[sim] SIGSEGV si_code=%d si_addr=%p pc=%p\n", si->si_code,
                           reinterpret_cast<void*>(addr), reinterpret_cast<void*>(pc));
@@ -701,6 +758,7 @@ namespace
     // survives an armed console ring.
     void on_sigill(int, siginfo_t* si, void* ucontext)
     {
+        thread_pointer_set(g_host_thread_pointer);
         // si_addr is the faulting PC here, not a data address.
         sim_fault() = {0, si->si_code, false, "si_code"};
         if (kickos_fault_kill_thread(ucontext))
@@ -717,6 +775,7 @@ namespace
     // Host x86 #DE: an integer divide by zero, or a quotient that overflows.
     void on_sigfpe(int, siginfo_t* si, void* ucontext)
     {
+        thread_pointer_set(g_host_thread_pointer);
         sim_fault() = {0, si->si_code, false, "SIGFPE si_code"};
         if (kickos_fault_kill_thread(ucontext))
         {
@@ -733,9 +792,9 @@ namespace
     // Only async-signal-safe calls.
     void on_sigterm(int, siginfo_t*, void*)
     {
+        thread_pointer_set(g_host_thread_pointer);
         static char const msg[] = "\n[KickOS] halted.\n";
-        ssize_t n = write(1, msg, sizeof(msg) - 1);
-        (void)n;
+        (void)sim_send(msg, sizeof(msg) - 1);
         _exit(0);
     }
 
@@ -745,8 +804,16 @@ namespace
 extern "C"
 {
 
+// Board `index` of a run of several. Before arch_init.
+void arch_sim_board(int index)
+{
+    g_board = index;
+}
+
 void arch_init(void)
 {
+    g_fs_base_instructions = kickos::sim::fs_base_instructions();
+    g_host_thread_pointer = kickos::sim::fs_base_get(g_fs_base_instructions);
     sim().pagesize = sysconf(_SC_PAGESIZE);
 
     // The user-RAM arena the MPU emulation governs. It must fit the whole thread pool at once
@@ -778,22 +845,8 @@ void arch_init(void)
     sigaddset(&sim().irq_signals, SIGALRM);
     sigaddset(&sim().irq_signals, SIGUSR1);
 
-    // Fault handler runs on its own stack (the faulting thread's stack may be exactly what
-    // tripped the guard). Fixed size: SIGSTKSZ is not a compile constant under glibc >= 2.34
-    // with _GNU_SOURCE. Per HOST THREAD: sigaltstack is a per-thread POSIX property, so one
-    // shared block is corrupted the moment two host threads fault at once.
-#if KICKOS_MULTI_INSTANCE
-    static __thread unsigned char altstack[64 * 1024];
-#else
-    static unsigned char altstack[64 * 1024];
-#endif
-    stack_t ss{};
-    ss.ss_sp = altstack;
-    ss.ss_size = sizeof(altstack);
-    sigaltstack(&ss, nullptr);
-
     struct sigaction sa{};
-    sa.sa_flags = SA_SIGINFO;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sa.sa_mask = sim().irq_signals;
 
     sa.sa_sigaction = on_sigalrm;
@@ -803,7 +856,7 @@ void arch_init(void)
 
     struct sigaction fa{};
     fa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-    // A deferred switch out of the fault handler would abandon its alt-stack frame mid-report.
+    // A deferred switch out of the fault handler would abandon its report.
     fa.sa_mask = sim().irq_signals;
     fa.sa_sigaction = on_sigsegv;
     sigaction(SIGSEGV, &fa, nullptr);
@@ -813,22 +866,14 @@ void arch_init(void)
     sigaction(SIGFPE, &fa, nullptr);
 
     struct sigaction ta{};
-    ta.sa_flags = SA_SIGINFO;
+    ta.sa_flags = SA_SIGINFO | SA_ONSTACK;
     ta.sa_sigaction = on_sigterm;
     sigaction(SIGINT, &ta, nullptr);
     sigaction(SIGTERM, &ta, nullptr);
 
     struct sigevent sev{};
     sev.sigev_signo = SIGALRM;
-#if KICKOS_MULTI_INSTANCE
-    // SIGEV_SIGNAL is process-directed: one instance's tick could land on another's host thread
-    // and the instance that armed it would never wake.
-    sev.sigev_notify = SIGEV_THREAD_ID;
-    // glibc has no name for the tid member.
-    sev._sigev_un._tid = static_cast<pid_t>(syscall(SYS_gettid));
-#else
     sev.sigev_notify = SIGEV_SIGNAL;
-#endif
     bool created = timer_create(CLOCK_MONOTONIC, &sev, &sim().timer) == 0;
     sev.sigev_signo = SIGUSR1;
     for (size_t i = 0; i < UART_COUNT; i++)
@@ -846,9 +891,8 @@ void arch_trace_stamp_id(struct arch_context* ctx, uint16_t id)
 }
 #endif
 
-// The one backend that does not switch stacks (arch.h): KICKOS_PANIC_STACK_SIZE is 0, a host
-// stack is megabytes, and a hand-switched one would surprise the host's signal and coroutine
-// machinery.
+// The one backend that does not switch stacks (arch.h): KICKOS_PANIC_STACK_SIZE is 0, a reporter
+// running on a kernel stack block of 64 KiB.
 void kickos_panic_stack_enter(char const* msg, char const* file, unsigned line, uintptr_t top)
 {
     (void)top;
@@ -875,15 +919,24 @@ void arch_shutdown(int status)
 #endif
     // Anything still enqueued is stranded by _exit. Safe because the drain ISR cannot run masked.
     console_tx_flush_sync();
-#if KICKOS_MULTI_INSTANCE
     sim_line_flush();
-#endif
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
-    // Path is $KICKOS_TRACE_FILE or a default in the CWD.
+    // Path is $KICKOS_TRACE_FILE or a default in the CWD, each of several boards adding its number.
     char const* path = getenv("KICKOS_TRACE_FILE");
     if (path == nullptr)
     {
         path = "kicktrace.bin";
+    }
+    char own[4096];
+    if (g_board >= 0)
+    {
+        int const n = snprintf(own, sizeof(own), "%s.%d", path, g_board);
+        if (n < 0 or static_cast<size_t>(n) >= sizeof(own))
+        {
+            fputs("[KickOS] KICKOS_TRACE_FILE is too long a path\n", stderr);
+            _exit(1);
+        }
+        path = own;
     }
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0)
@@ -910,89 +963,12 @@ void arch_shutdown(int status)
         close(fd);
     }
 #endif
-#if KICKOS_MULTI_INSTANCE
-    // Ends this instance, not the process; setcontext returns only on failure.
-    if (sim().exit_armed)
-    {
-        sim().exit_status = status;
-        setcontext(&sim().exit_uc);
-    }
-#endif
     _exit(status);
 }
 
-#if KICKOS_MULTI_INSTANCE
-// Settled before the first instance thread: every console flush reads it, a signal handler's
-// included.
-void arch_sim_instance_hosting(unsigned count)
-{
-    g_out_tagged = count > 1u;
-}
-
-// Bring up the instance already selected on this host thread and run its kernel.
-//
-// getcontext MUST be called here and not through the file's noinline wrapper: a resumed context
-// returns through the return address ON THE STACK, so the capturing frame must still be intact.
-// The arguments are parked in the instance so nothing lives across the returns-twice call.
-int arch_sim_instance_run(int argc, char** argv)
-{
-    sim().entry_argc = argc;
-    sim().entry_argv = argv;
-    getcontext(&sim().exit_uc);
-    if (sim().exit_armed)
-    {
-        // Resumed from arch_shutdown, which restored the capture-time signal mask: block this
-        // instance's interrupts and drop its timers.
-        sigprocmask(SIG_BLOCK, &sim().irq_signals, nullptr);
-        if (sim().timer_created)
-        {
-            timer_delete(sim().timer);
-            for (timer_t uart : sim().uart_timer)
-            {
-                timer_delete(uart);
-            }
-            sim().timer_created = false;
-        }
-        return sim().exit_status;
-    }
-    sim().exit_armed = true;
-    arch_init();
-    return kickos::kmain(sim().entry_argc, sim().entry_argv);
-}
-#endif
-
 bool arch_console_write_sync(char const* buf, size_t n)
 {
-#if KICKOS_MULTI_INSTANCE
-    // A tail with no newline is tagged and written by arch_shutdown, which panic and fault reach:
-    // a line written a byte at a time stays one tagged line.
-    for (size_t i = 0; i < n; i++)
-    {
-        sim_line_put(buf[i]);
-    }
-    return true;
-#else
-    size_t off = 0;
-    while (off < n)
-    {
-        ssize_t w = write(1, buf + off, n - off);
-        if (w < 0)
-        {
-            // A scheduling signal (no SA_RESTART) can interrupt the write.
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            return false;
-        }
-        if (w == 0)
-        {
-            return false;
-        }
-        off += static_cast<size_t>(w);
-    }
-    return true;
-#endif
+    return sim_send(buf, n);
 }
 
 console_tx_backend const* arch_console_tx_backend(int* irq_line)
@@ -1008,29 +984,23 @@ void arch_context_init(struct arch_context* ctx,
                        int privileged)
 {
     SimContext* c = sc(ctx);
-    // An MCU-sized caller stack would overflow the host: a host stack is substituted below
-    // the floor, one per context slot. A substituted stack is no memory the thread may name to a
-    // system call, and a create's argv comes off the top of a declared 64 KiB one.
-    constexpr size_t SIM_HOST_STACK_FLOOR = 32 * 1024;
-    constexpr size_t SIM_HOST_MIN_STACK = 64 * 1024;
-    if (stack_size < SIM_HOST_STACK_FLOOR)
-    {
-        stack_base = kickos::sim::host_stack_for(&sim().host_stacks, c, SIM_HOST_MIN_STACK,
-                                                 [](size_t bytes) { return malloc(bytes); });
-        if (stack_base == nullptr)
-        {
-            kickos::kpanic("sim: the host refused a substitute thread stack");
-        }
-        stack_size = SIM_HOST_MIN_STACK;
-    }
     // Not memset: SimContext holds atomics.
     new (static_cast<void*>(c)) SimContext{};
     c->privileged = privileged != 0;
+    c->kstack_base = reinterpret_cast<uintptr_t>(stack_base);
+    c->kstack_top = c->kstack_base + stack_size;
+    if (privileged == 0)
+    {
+        c->user_top = c->kstack_top;
+        c->user_return = kickos_image_thread_return;
+        c->kstack_top = ctx->kernel_sp;
+        c->kstack_base = c->kstack_top - KICKOS_KERNEL_STACK_SIZE;
+    }
     context_capture(&c->uc);
     // Not the creating thread's mask, which may be inside a critical section.
     sigemptyset(&c->uc.uc_sigmask);
     // The IRQ signals stay blocked until the trampoline unblocks them, which is the first point
-    // at which this thread runs on its own stack.
+    // at which this thread runs on its own kernel stack.
     //
     // glibc's swapcontext installs the TARGET's sigmask before it loads the target's rsp, and
     // arch_switch publishes sim().current before the swap. With an empty mask here, a SIGALRM
@@ -1039,8 +1009,8 @@ void arch_context_init(struct arch_context* ctx,
     // makecontext entry.
     sigaddset(&c->uc.uc_sigmask, SIGALRM);
     sigaddset(&c->uc.uc_sigmask, SIGUSR1);
-    c->uc.uc_stack.ss_sp = stack_base;
-    c->uc.uc_stack.ss_size = stack_size;
+    c->uc.uc_stack.ss_sp = reinterpret_cast<void*>(c->kstack_base);
+    c->uc.uc_stack.ss_size = c->kstack_top - c->kstack_base;
     c->uc.uc_link = nullptr;
     c->entry = entry;
     c->arg = arg;
@@ -1051,28 +1021,33 @@ void arch_context_init(struct arch_context* ctx,
     makecontext(&c->uc, reinterpret_cast<void (*)()>(trampoline), 2, hi, lo);
 }
 
-void arch_ctx_redirect(struct arch_context* ctx, void (*entry)(void* arg),
-                       void* stack_base, size_t stack_size)
+void arch_context_tls(struct arch_context* ctx, uintptr_t tp)
+{
+    sc(ctx)->thread_pointer = tp;
+    // The pointer's own address, which the psABI asks for. Then what the PC's libthread_db, which
+    // gdb finds a thread_local through, reads as the thread's module table: one of generation 0,
+    // older than the process, for which it measures from the thread pointer.
+    uintptr_t* const at = reinterpret_cast<uintptr_t*>(tp);
+    at[0] = tp;
+    at[1] = tp + 2u * sizeof(uintptr_t);
+    at[2] = 0;
+    at[3] = 0;
+}
+
+// On the thread's kernel stack block, whose frames the thread never returns to.
+void arch_ctx_redirect(struct arch_context* ctx, void (*entry)(void* arg), void*, size_t)
 {
     SimContext* c = sc(ctx);
-    // (1) Reuse the host stack this context runs on: re-deriving from the caller's fields would
-    // malloc another substitute per rebuild.
-    void* const host_base = c->uc.uc_stack.ss_sp;
-    size_t const host_size = c->uc.uc_stack.ss_size;
-    if (host_base != nullptr and host_size != 0)
-    {
-        stack_base = host_base;
-        stack_size = host_size;
-    }
+    void* const block = reinterpret_cast<void*>(ctx->kernel_sp - KICKOS_KERNEL_STACK_SIZE);
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
     // The trace id is stamped once at thread_create and arch_context_init clears it.
     uint16_t const tid = c->tid;
 #endif
-    arch_context_init(ctx, entry, nullptr, stack_base, stack_size, 1);
+    arch_context_init(ctx, entry, nullptr, block, KICKOS_KERNEL_STACK_SIZE, 1);
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
     c->tid = tid;
 #endif
-    // (2) Raise: switch-in programs the thread's resting grant, so the stub would SIGSEGV on its
+    // Raise: switch-in programs the thread's resting grant, so the stub would SIGSEGV on its
     // first read of kernel state. The count holds the arena up across the teardown's blocking
     // points and is never unwound, the stub never returning. Not the running context: its
     // switch-in raises, so do not call arena_raise_all() here.
@@ -1096,6 +1071,7 @@ void arch_switch(struct arch_context* from, struct arch_context* to)
     trace_switch_arm(f->tid);
 #endif
     swapcontext(&f->uc, &t->uc);
+    kstack_seat();
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
     trace_emit_switch_in();
 #endif
@@ -1203,9 +1179,9 @@ void arch_timer_disarm(void)
 // --- MPU: mprotect over the user-RAM arena ---------------------------------
 // Runs at switch-in for the INCOMING thread while still executing on the OUTGOING thread's
 // stack, arch_switch not having swapped yet. THIS MUST NOT LOWER TO THE INCOMING RESTING
-// POSTURE: that would PROT_NONE the outgoing thread's arena-resident stack and fault the
+// POSTURE: that would PROT_NONE an outgoing idle's arena-resident stack and fault the
 // swap itself. It RECORDS the incoming set and RAISES the arena, and the incoming
-// thread's resting posture is applied on ITS OWN stack at its return-to-user boundary: the
+// thread's resting posture is applied at its return-to-user boundary: the
 // syscall return, the ISR return, or the trampoline for a fresh thread. The regions pointer is
 // the caller's TCB regions[], stable while the thread runs.
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
@@ -1258,12 +1234,11 @@ void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
 // SimContext::raised, so `raised == 0` at fault time carries what CONTROL.nPRIV carries on ARM:
 // user code, not kernel code the thread merely called. isr_depth covers a fault inside an ISR.
 //
-// The resume context is the ucontext the HOST kernel wrote, on a dedicated sigaltstack, so it is
-// complete by construction and no stack-bounds test applies. A sim thread's stack is a plain
-// arena block with no guard page, so a guest stack overflow is undetected on this backend.
+// The resume context is the ucontext the HOST kernel wrote, on the thread's kernel stack block, so
+// it is complete by construction and no stack-bounds test applies. A thread's own stack has no guard
+// page: an overflow runs over its own libc state and thread_locals, and faults past its region.
 bool arch_fault_is_user_thread(void* frame)
 {
-#if defined(__x86_64__)
     if (frame == nullptr)
     {
         return false;
@@ -1277,15 +1252,10 @@ bool arch_fault_is_user_thread(void* frame)
         return false;
     }
     return true;
-#else
-    (void)frame;
-    return false;
-#endif
 }
 
 void arch_fault_redirect_to_exit(void* frame)
 {
-#if defined(__x86_64__)
     ucontext_t* const uc = static_cast<ucontext_t*>(frame);
     uintptr_t const pc = static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]);
     SimFaultInfo const& f = sim_fault();
@@ -1300,21 +1270,12 @@ void arch_fault_redirect_to_exit(void* frame)
     }
     uc->uc_mcontext.gregs[REG_RIP] =
         static_cast<greg_t>(reinterpret_cast<uintptr_t>(&kickos_thread_fault_exit));
-    // Guarded on the faulting RSP lying inside the recorded stack: a substituted host stack is
-    // not what those fields describe. System V AMD64 wants rsp+8 16-byte aligned at the
-    // callee's first instruction, and this jump skips the call that pushes the return address,
-    // so the slot is reserved and filled with one that cannot be taken.
-    uintptr_t const rsp = static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RSP]);
-    uintptr_t const top = kickos_fault_stack_top();
-    if (top != 0 and kickos_fault_frame_trusted(reinterpret_cast<void const*>(rsp), 0))
-    {
-        uintptr_t const sp = (top & ~static_cast<uintptr_t>(15)) - 8;
-        *reinterpret_cast<uintptr_t*>(sp) = 0;
-        uc->uc_mcontext.gregs[REG_RSP] = static_cast<greg_t>(sp);
-    }
-#else
-    (void)frame;
-#endif
+    // System V AMD64 wants rsp+8 16-byte aligned at the callee's first instruction, and this jump
+    // skips the call that pushes the return address, so the slot is reserved and filled with one
+    // that cannot be taken.
+    uintptr_t const sp = kickos_fault_stack_top() - 8;
+    *reinterpret_cast<uintptr_t*>(sp) = 0;
+    uc->uc_mcontext.gregs[REG_RSP] = static_cast<greg_t>(sp);
 }
 
 size_t arch_mpu_min_region(void)
@@ -1454,11 +1415,13 @@ bool arch_user_data_writable(uintptr_t ptr, size_t len)
 }
 
 // --- Syscall trap -----------------------------------------------------------
-// A direct call. No ARCH_HAS_IPC_FASTPATH: a caller's continuation is a host return address on
-// its own stack, not a saved register frame a reply could land in.
-uint64_t arch_syscall64(uintptr_t nr,
-                        uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4)
+// arch_syscall and arch_syscall64 of entry.S, which moved the call onto the thread's kernel stack
+// block. No ARCH_HAS_IPC_FASTPATH: a caller's continuation is a host return address on that block,
+// not a saved register frame a reply could land in.
+uint64_t kickos_sim_syscall64(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3,
+                              uintptr_t a4)
 {
+    HostSide const host;
     SimContext* self = nullptr;
     if (sim().arena != nullptr and sim().current != nullptr)
     {
@@ -1488,10 +1451,45 @@ uint64_t arch_syscall64(uintptr_t nr,
     return r;
 }
 
-uintptr_t arch_syscall(uintptr_t nr,
-                       uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4)
+uintptr_t kickos_sim_syscall(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3,
+                             uintptr_t a4)
 {
-    return static_cast<uintptr_t>(arch_syscall64(nr, a0, a1, a2, a3, a4));
+    return static_cast<uintptr_t>(kickos_sim_syscall64(nr, a0, a1, a2, a3, a4));
+}
+
+// --- What a program asks of the PC (<kickos/arch/host.h>) --------------------
+uint64_t kickos_sim_host_clock(void)
+{
+    HostSide const host;
+    return arch_clock_now();
+}
+
+void kickos_sim_host_write(void const* bytes, size_t n)
+{
+    HostSide const host;
+    // The caller's own reads, under its own rights: a byte it may not read is its fault, as in the
+    // loop that feeds a board's UART. write(2) would answer an error, and the line below is masked.
+    unsigned char const volatile* const at = static_cast<unsigned char const volatile*>(bytes);
+    size_t const page = static_cast<size_t>(sim().pagesize);
+    for (size_t i = 0; i < n; i += page - (reinterpret_cast<uintptr_t>(at + i) % page))
+    {
+        (void)at[i];
+    }
+    if (g_board < 0)
+    {
+        (void)wire(static_cast<char const*>(bytes), n);
+        return;
+    }
+    // The kernel's console fills the same line.
+    arch_irq_state_t const s = arch_irq_save();
+    (void)sim_send(static_cast<char const*>(bytes), n);
+    arch_irq_restore(s);
+}
+
+void kickos_sim_host_uart_load(int line)
+{
+    HostSide const host;
+    uart_load(line);
 }
 
 // --- Interrupt controller (mask / unmask / raise) --------------------------

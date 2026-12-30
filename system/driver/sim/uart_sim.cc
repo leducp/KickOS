@@ -4,7 +4,7 @@
 // The host sim's UARTs, each at 115200 baud, 8N1, and at nothing else. What they send goes to host
 // fd 1. The console's receives nothing; the two others receive every byte they send. A loopback UART
 // takes TX_FIFO bytes, which leave together LOAD_NS later and interrupt then (arch/sim/sim.cc). Its state is
-// in its registers, so that each kernel of a host process has its own.
+// in its registers.
 
 #include <kickos/driver/uart.h>
 
@@ -13,6 +13,7 @@
 #include "../front/uart_engine.h"
 #include "../front/uart_pins.h" // uart_row
 
+#include <kickos/arch/host.h>
 #include <kickos/io/mmio.h> // r32
 #include <kickos/sys.h>     // kos_monotonic_now, kos_sleep_for
 #include <kickos/sys/errno.h>
@@ -22,23 +23,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The host's, declared rather than included: this TU is built freestanding and must not pull host
-// headers. pthread_t is an unsigned long. arch/sim/sim.cc takes SIGUSR1 queued with a UART's line for
-// a FIFO its driver filled.
-extern "C" long write(int, void const*, unsigned long);
-extern "C" int* __errno_location(void);
-extern "C" unsigned long pthread_self(void);
-union sigval
-{
-    int sival_int;
-    void* sival_ptr;
-};
-extern "C" int pthread_sigqueue(unsigned long, int, union sigval);
-
 namespace
 {
-    constexpr int HOST_EINTR = 4;
-    constexpr int HOST_SIGUSR1 = 10;
     constexpr int32_t BAUD = 115200;
     constexpr int64_t LOAD_NS = 1000000; // arch/sim/sim.cc, UART_LOAD_NS
 
@@ -72,24 +58,6 @@ namespace
             return KICKOS_LAYOUT_LINE_UART2_IRQ;
         }
         return 0;
-    }
-
-    // fd 1 is a pipe under a harness, and a scheduling signal (no SA_RESTART) can interrupt the write.
-    void wire(unsigned char const* bytes, uint32_t n)
-    {
-        uint32_t done = 0;
-        while (done < n)
-        {
-            long const put = write(1, bytes + done, n - done);
-            if (put > 0)
-            {
-                done += static_cast<uint32_t>(put);
-            }
-            else if (put == 0 or *__errno_location() != HOST_EINTR)
-            {
-                return;
-            }
-        }
     }
 }
 
@@ -149,7 +117,7 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     if (u->engine_word == 0u)
     {
-        wire(src, n);
+        kickos_host_write(src, n);
         return static_cast<int32_t>(n);
     }
     uint32_t loaded = 0u;
@@ -166,7 +134,7 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     {
         return 0;
     }
-    wire(src, took);
+    kickos_host_write(src, took);
     uint32_t in = r32(u->regs + RX_IN);
     for (uint32_t i = 0; i < took; i++)
     {
@@ -184,8 +152,7 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     if (loaded == 0u)
     {
         left_at(u) = kos_monotonic_now().ns + LOAD_NS;
-        union sigval const started = {.sival_int = u->engine_word};
-        (void)pthread_sigqueue(pthread_self(), HOST_SIGUSR1, started);
+        kickos_host_uart_load(u->engine_word);
     }
     return static_cast<int32_t>(took);
 }

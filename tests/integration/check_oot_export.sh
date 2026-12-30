@@ -48,11 +48,24 @@ echo "== the installed export manifest and its descriptions =="
 installed_manifest "$KICKOS_BUILD" "$KICKOS_SRC" "$TMP/prefix"
 
 echo "== the names a user links, under KickOS:: =="
-package_names "$KICKOS_BUILD" "$KICKOS_SRC" "$CMAKE" "$TMP/prefix" "$TMP/names"
+package_toolchain "$TMP/prefix"
+package_names "$KICKOS_BUILD" "$KICKOS_SRC" "$CMAKE" "$TMP/prefix" "$TMP/names" \
+  -DCMAKE_TOOLCHAIN_FILE="$PACKAGE_TC"
+
+echo "== a configure with the PC's compiler alone is refused, naming the toolchain file =="
+if "$CMAKE" -S "$KICKOS_SRC/examples/oot-app" -B "$TMP/bare" -G "$GEN" \
+  -DCMAKE_PREFIX_PATH="$TMP/prefix" >"$TMP/bare.log" 2>&1; then
+  fail "an out-of-tree configure without the package's toolchain file is accepted"
+fi
+grep -qF -- "-DCMAKE_TOOLCHAIN_FILE=$PACKAGE_TC" "$TMP/bare.log" || {
+  sed -n '1,20p' "$TMP/bare.log" >&2
+  fail "the refusal of a configure without the package's toolchain file does not name the file"
+}
 
 echo "== configuring out-of-tree app via find_package(KickOS) =="
 "$CMAKE" -S "$KICKOS_SRC/examples/oot-app" -B "$TMP/build" -G "$GEN" \
-  -DCMAKE_PREFIX_PATH="$TMP/prefix" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  -DCMAKE_PREFIX_PATH="$TMP/prefix" -DCMAKE_TOOLCHAIN_FILE="$PACKAGE_TC" \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DKICKOS_HOST_FLAGS=-Wl,--defsym=oot_host_flag=1 \
   -DCMAKE_PROJECT_INCLUDE="$KICKOS_SRC/tests/integration/oot_provisioning.cmake" \
   -DKICKOS_EXPECT_BUDGET_THREADS="$EXPECT_BUDGET_THREADS" \
   -DKICKOS_EXPECT_USER_STACK_SIZE="$EXPECT_USER_STACK_SIZE" >/dev/null \
@@ -128,6 +141,9 @@ awk '($5 == "GLOBAL" || $5 == "LOCAL") && $7 != "UND" && $8 ~ /^kickos_link_one_
   || fail "the out-of-tree app defines no kickos_link_one_system_target, so it links no system \
 target and the run below would not witness the default composition"
 
+grep -q ' oot_host_flag$' "$TMP/app_syms" \
+  || fail "the consumer's KICKOS_HOST_FLAGS did not reach the final link"
+
 echo "== running out-of-tree app through the default composition =="
 "$(dirname "$0")/check_system_default.sh" "$APP" "$APP_LINE" "$APP_STATUS" \
   || fail "the out-of-tree app did not print its line and end with status $APP_STATUS"
@@ -150,6 +166,7 @@ mkdir -p "$TMP/uart-src"
 } >"$TMP/uart-src/CMakeLists.txt"
 {
   "$CMAKE" -S "$TMP/uart-src" -B "$TMP/uart" -G "$GEN" -DCMAKE_PREFIX_PATH="$TMP/prefix" \
+      -DCMAKE_TOOLCHAIN_FILE="$PACKAGE_TC" \
     && "$CMAKE" --build "$TMP/uart"
 } >"$TMP/uart.log" 2>&1 || {
   grep -m5 -i -A6 'error' "$TMP/uart.log" >&2
@@ -181,7 +198,8 @@ SUB_TC="$(cache_of CMAKE_TOOLCHAIN_FILE)"
 [ -n "$SUB_TC" ] || fail "$KICKOS_BUILD/CMakeCache.txt names no CMAKE_TOOLCHAIN_FILE"
 "$CMAKE" -S "$TMP/subdir-src" -B "$TMP/subdir" -G "$GEN" \
   -DCMAKE_MAKE_PROGRAM="$(cache_of CMAKE_MAKE_PROGRAM)" -DCMAKE_TOOLCHAIN_FILE="$SUB_TC" \
-  -DKICKOS_BOARD="$(cache_of KICKOS_BOARD)" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  -DKICKOS_BOARD="$(cache_of KICKOS_BOARD)" -DKICKOS_UBSAN="$(cache_of KICKOS_UBSAN)" \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   >"$TMP/subdir.configure.log" 2>&1 || {
   sed -n '/CMake Error/,$p' "$TMP/subdir.configure.log" | sed -n '1,30p' >&2
   fail "add_subdirectory(KickOS) does not configure"
@@ -201,6 +219,14 @@ grep -q ' -Wall ' "$SUB_CDB" || fail "no TU in $SUB_CDB carries -Wall, so the -W
 below reads lines the warning flags never reach"
 if grep -qE ' -Werror\b' "$SUB_CDB"; then
   fail "KickOS built as a consumer's subdirectory turns its warnings into errors"
+fi
+
+if [ "$(cache_of KICKOS_UBSAN)" = ON ]; then
+  echo "== a UBSan build's programs, the consumer's own included, take the sanitizer =="
+  for _db in "$CDB" "$SUB_CDB"; do
+    grep 'examples/oot-app/main.cc' "$_db" | grep -q -- '-fsanitize-trap=undefined' \
+      || fail "the consumer's main.cc in $_db is compiled without the sanitizer"
+  done
 fi
 
 echo "PASS: the find_package(KickOS) and add_subdirectory(KickOS) apps ran and ended with main's status"

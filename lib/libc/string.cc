@@ -9,11 +9,6 @@
 // library's include path.
 __asm__(".set __kickos_image_both_object, 1");
 
-// Not compiled for the host sim. These are global symbols with default visibility, so a
-// definition here PREEMPTS the host libc's for the whole process, the C++ runtime and
-// every host library included, and no call site says so.
-#if !KICKOS_ARCH_SIM
-
 namespace
 {
     // may_alias is load-bearing: without it the word accesses below and the byte
@@ -227,5 +222,3 @@ size_t strnlen(char const* s, size_t maxlen)
     return n;
 }
 }
-
-#endif // !KICKOS_ARCH_SIM

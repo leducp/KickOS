@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The same payload over the uart program: every kernel of the process then has a console driver of its own.
+# The same payload over the uart program: each of several boards then has a console driver of its own.
 
 version: 1
 stdout: /svc/console

@@ -10809,31 +10809,20 @@ namespace
 
 #endif
 
-#if KICKOS_SELFTEST_PEER or not KICKOS_ARCH_SIM
-    // O_NONBLOCK through fcntl where the libc is the kernel's own, else through its word.
     bool pa_nonblocking()
     {
-#if KICKOS_LIBC_REENT
         return (fcntl(1, F_GETFL) & O_NONBLOCK) != 0;
-#else
-        return kickos::stdout_nonblock() != 0u;
-#endif
     }
 
     void pa_nonblock_set(bool on)
     {
-#if KICKOS_LIBC_REENT
         int flags = 0;
         if (on)
         {
             flags = O_NONBLOCK;
         }
         (void)fcntl(1, F_SETFL, flags);
-#else
-        kickos::stdout_nonblock() = static_cast<uint32_t>(on);
-#endif
     }
-#endif
 
 #if KICKOS_SELFTEST_PEER
     int peer_own()
@@ -11051,14 +11040,11 @@ namespace
         }
         if (argc == 2 and peer_is(argv[1], "nop"))
         {
-#if not KICKOS_ARCH_SIM
-            // The sim's errno is its host thread's.
             if (errno != 0)
             {
                 return PEER_ERRNO;
             }
             errno = 1;
-#endif
             return PEER_OK;
         }
         if (argc == 2 and peer_is(argv[1], "nonblock"))
@@ -11278,10 +11264,7 @@ namespace
         g_pa_bss = 43u;
         g_pa_cxx.value = 44u;
         TAP_CHECK(pa_run("own") == PEER_OK);
-#if not KICKOS_ARCH_SIM
-        // The sim's host runtime starts each image once, before the kernel boots.
         TAP_CHECK(pa_run("own") == PEER_OK);
-#endif
         TAP_CHECK(g_pa_data == 42u and g_pa_bss == 43u and g_pa_cxx.value == 44u);
 #if PA_REGION_BOARD
         // Another task's state is outside a thread's region set: a global, a C++ static, its
@@ -11404,10 +11387,9 @@ namespace
         TAP_CHECK(kos_notify_unbind(n) == 0);
     }
 
-#if not KICKOS_ARCH_SIM
     // O_NONBLOCK is one word of each task's image: main non-blocking leaves peer0 starting
     // blocking, and peer0 non-blocking while main is blocking again leaves both as they set
-    // them. The sim's tasks share one image.
+    // them.
     void t_image_nonblock()
     {
         TAP_ASK(.tasks = 1, .notifies = 2, .caps = 2);
@@ -11438,7 +11420,6 @@ namespace
         TAP_CHECK(kos_notify_unbind(n) == 0);
         TAP_CHECK(kos_handle_close(n) == 0);
     }
-#endif
 
     // A declaration's instance takes its own task record at every start: each start ends the
     // dead incarnation's hold, so the handle its creator kept answers -KOS_EBADF and no start runs
@@ -11930,9 +11911,7 @@ int main(int, char**)
     TAP_ADD("image_statics_instances", t_image_statics_instances);
     TAP_ADD("image_restart_churn", t_image_restart_churn);
     TAP_ADD("ram_comes_back", t_ram_comes_back);
-#if not KICKOS_ARCH_SIM
     TAP_ADD("image_nonblock", t_image_nonblock);
-#endif
 #undef TAP_ADD
 // A region this file cuts but the build does not know about is elided from EVERY image and
 // runs nowhere, which no plan check can see.

@@ -989,6 +989,49 @@ Each `microbit_selftest*` gate names the tests its image cannot host in `EXPECT_
 `tests/integration/gates/selftest.cmake` derives from what each arm asks for. So a test that merely
 stopped running fails the gate.
 
+### The host simulator
+
+`sim` runs an image as a process of an x86-64 Linux PC. Its programs are built as a board's are: by
+the KickOS toolchain, family `x86_64-elf`, with its newlib, its libstdc++ and its threads, so
+`thread_local`, `errno`, `malloc`, C++ exceptions and `std::thread` behave as on a board. The kernel
+and the simulated devices are built by the PC's own compiler, which also does the final link.
+
+**What it needs.** The `x86_64-elf` family of the KickOS toolchain, below, the PC's own GCC
+(`g++` 10 or newer; clang refuses the kernel's sources), and what every configure needs. The build is
+proved on GCC 13, 15 and 16. `cc` and `c++` are taken unless
+`KICKOS_HOST_C_COMPILER` and `KICKOS_HOST_CXX_COMPILER` name others, and `KICKOS_HOST_FLAGS` adds
+flags to every compile and link they do.
+
+**Your own project.** Configure it with the toolchain file the package ships,
+`<prefix>/lib/cmake/KickOS/toolchain-sim.cmake`, as for any board. The same file serves a project that
+takes KickOS with `add_subdirectory`: it is `cmake/toolchain-sim.cmake` in the source tree. A
+project that builds a program for the PC as well does that in a build directory of its own.
+
+**What a program may call.** Its own code, KickOS and the toolchain's libraries. A call to anything
+of the PC's, `epoll_create` say, is an undefined reference at the link. A `thread_local` is aligned
+to 16 bytes at most and its code is not compiled with `-fPIC`; the link says so otherwise.
+
+**Stacks and heap.** A thread runs on the stack its composition or its creator gives it, and the
+kernel runs on a block of its own. The heap is the composition's `heap:`, 1 MiB in the default one.
+An image's heaps and data together stay under 1 GiB, where the simulated devices' addresses start.
+
+**Several boards.** `KICKOS_SIM_INSTANCES=<n>` in the environment starts `n` boards of the image,
+each in a process of its own. Each line of output then starts with its board's number, `[3] `. The
+run ends when every board has ended, with the status of the first board that failed, in the order of
+their numbers; 128 plus the signal stands for a board a signal ended. A board that cannot be started
+ends them all and fails the run. Ctrl-C or SIGTERM ends every board. With telemetry, board `3` writes
+`$KICKOS_TRACE_FILE.3`. One board alone is what the image does without the variable.
+
+**Undefined behaviour.** `-DKICKOS_UBSAN=ON`, given when KickOS itself is configured, builds with
+UBSan: the kernel, KickOS's libraries and every program that links them, a project's own against the
+installed package included. An error in the kernel stops the run with the file and the line. One in a
+program, or in the code of `lib/` that both use, is an illegal instruction: the fault report names the
+address, and `x86_64-elf-addr2line -e <image> <PC>` its line.
+
+**A debugger.** gdb reads the image as any program: a backtrace goes from a signal handler or a
+system call into the program, and `print` of a `thread_local` reads the thread that runs. Give it
+`handle SIGALRM SIGUSR1 nostop noprint pass`: they are the simulator's timer and interrupts.
+
 ### Cross toolchains
 
 Every cross toolchain file takes its compiler and binutils from the KickOS toolchain, below, and
@@ -1036,7 +1079,7 @@ file at the package's compiler, whose newlib is its own.
 
 ### newlib for cross boards
 
-Every cross image links the KickOS toolchain's own newlib. AArch64, RV64 and Xtensa use
+Every image links the KickOS toolchain's own newlib. AArch64, RV64, Xtensa, x86-64 and the sim use
 `__getreent()`; Cortex-M, RV32 and RX use `_impure_ptr`. At configure, `cross_newlib.cmake`
 checks that the libc the board's flags select has the board's reentrancy, by its `__getreent`
 references and a header probe, and for nano that the nano header and archives answer.

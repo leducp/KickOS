@@ -75,28 +75,24 @@ namespace
     // `done` PUBLISHES the fields above it: the worker stores it last, main reads it first.
     struct Report
     {
-        unsigned addr;
-        unsigned sp;
+        uintptr_t addr;
+        uintptr_t sp;
         unsigned seeded;
         unsigned read_back;
         unsigned zeroed;
-        unsigned state;
-        unsigned seeded_at;
+        uintptr_t state;
+        uintptr_t seeded_at;
         int err;
         kickos::Atomic<unsigned, kickos::Order::ACQUIRE | kickos::Order::RELEASE> done;
     };
 
-    unsigned read_sp()
+    uintptr_t read_sp()
     {
-        unsigned sp = 0;
-#if defined(__arm__)
+        uintptr_t sp = 0;
+#if defined(__arm__) or defined(__aarch64__)
         __asm__ volatile("mov %0, sp" : "=r"(sp));
-#elif defined(__aarch64__)
-        // Through a 64-bit temporary: `mov w0, sp` is not an encoding, and the report field
-        // is 32 bits, which every address on the boards that run this fits in.
-        unsigned long long sp64 = 0;
-        __asm__ volatile("mov %0, sp" : "=r"(sp64));
-        sp = static_cast<unsigned>(sp64);
+#elif defined(__x86_64__)
+        __asm__ volatile("movq %%rsp, %0" : "=r"(sp));
 #elif defined(__riscv)
         __asm__ volatile("mv %0, sp" : "=r"(sp));
 #elif defined(__XTENSA__)
@@ -243,9 +239,9 @@ namespace
     }
 
     // The lowest of the worker's thread_locals as it saw them.
-    unsigned tls_lo(Report const& r)
+    uintptr_t tls_lo(Report const& r)
     {
-        unsigned lo = r.addr;
+        uintptr_t lo = r.addr;
         if (r.seeded_at < lo)
         {
             lo = r.seeded_at;
@@ -278,9 +274,9 @@ namespace
         // this is where a switch that forgot to restore it shows up.
         kos::sleep_for(std::chrono::milliseconds{50});
         g_report[k].err = errno;
-        g_report[k].state = static_cast<unsigned>(reinterpret_cast<uintptr_t>(_REENT));
-        g_report[k].seeded_at = static_cast<unsigned>(reinterpret_cast<uintptr_t>(&g_seeded));
-        g_report[k].addr = static_cast<unsigned>(reinterpret_cast<uintptr_t>(&g_written));
+        g_report[k].state = reinterpret_cast<uintptr_t>(_REENT);
+        g_report[k].seeded_at = reinterpret_cast<uintptr_t>(&g_seeded);
+        g_report[k].addr = reinterpret_cast<uintptr_t>(&g_written);
         g_report[k].sp = read_sp();
         g_report[k].seeded = seeded;
         g_report[k].read_back = g_written;
@@ -343,10 +339,11 @@ int main(int, char**)
         }
     }
 
-    unsigned const main_addr = static_cast<unsigned>(reinterpret_cast<uintptr_t>(&g_written));
+    uintptr_t const main_addr = reinterpret_cast<uintptr_t>(&g_written);
     {
         char d[72];
-        ksnprintf(d, sizeof(d), "[tlsprobe] main tp %x sp %x\n", main_addr, read_sp());
+        ksnprintf(d, sizeof(d), "[tlsprobe] main tp %x sp %x\n",
+                  static_cast<unsigned>(main_addr), static_cast<unsigned>(read_sp()));
         kos::print(d);
     }
     g_written = 0x4F4F5400u;
@@ -460,8 +457,9 @@ int main(int, char**)
         }
 #endif
         ksnprintf(b, sizeof(b), "[tlsprobe] w%d tp %x sp %x seed %x read %x state %x %s\n",
-                  k, g_report[k].addr, g_report[k].sp, g_report[k].seeded,
-                  g_report[k].read_back, g_report[k].state, verdict);
+                  k, static_cast<unsigned>(g_report[k].addr),
+                  static_cast<unsigned>(g_report[k].sp), g_report[k].seeded,
+                  g_report[k].read_back, static_cast<unsigned>(g_report[k].state), verdict);
         kos::print(b);
     }
     for (int i = 0; i < WORKERS; i++)
@@ -507,7 +505,8 @@ int main(int, char**)
         kos::print("[tlsprobe] MAIN COPY CLOBBERED\n");
         bad++;
     }
-    ksnprintf(b, sizeof(b), "[tlsprobe] main addr %x read %x\n", main_addr, g_written);
+    ksnprintf(b, sizeof(b), "[tlsprobe] main addr %x read %x\n",
+              static_cast<unsigned>(main_addr), g_written);
     kos::print(b);
 
     g_release = 1;

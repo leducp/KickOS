@@ -102,9 +102,9 @@ chip. When a build is configured, KickOS checks that the newlib the compiler wil
 use matches what the board asks for: the full newlib or its smaller "nano" build,
 and how newlib finds the running thread's reentrancy structure.
 
-The **sim**, KickOS built as a Linux program, is the exception. It uses the host's
-C library, which already provides all of this, so none of the functions above are
-compiled for it. The [boards reference](../reference/boards.md) lists each board's
+The **sim**, KickOS built as a Linux program, is no exception. Its programs are built
+by the same toolchain, with that newlib and the functions above. Only its kernel uses
+the C library of the PC. The [boards reference](../reference/boards.md) lists each board's
 choices.
 
 ## The C++ runtime is three stacked libraries
@@ -210,9 +210,6 @@ the second table again, once, in its own address space. The first of its threads
 to run does the walk, and the task's other threads wait until it is done. The walk
 runs as that thread, with its priority, its stack and its permissions, so a
 constructor must need nothing the task is not allowed to use.
-
-In the sim, the second table is empty, because the host's own startup code already
-runs the constructors.
 
 ## The f411 example: what printf pulls in
 

@@ -5,10 +5,6 @@
 // header: the image header (<kickos/sys/image.h>) STATES where libc's own state lives, as plain
 // addresses and a width.
 //
-// The sim's libc is the HOST's and owns its own state, so nothing below is compiled there; do
-// NOT answer that posture with an empty descriptor, whose seat word is an address the kernel
-// would still write through.
-//
 // Each pool thread's state is the first tls_libc_carve(image) bytes of its stack block, below its
 // TLS block (kickos/tls.h), sized by the newlib profile its image links. The carve ends in the
 // CELL, KICKOS_REENT_CELL_WORDS pointer-wide words that end where the TLS block starts: the user

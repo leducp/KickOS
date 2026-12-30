@@ -18,6 +18,8 @@
 #include <chrono>
 #include <thread>
 
+#include "kernel_nodes.h"
+
 #if not KICKOS_AMP_CLOCK_SHARED or KICKOS_AMP_NODES != 2 or not KICKOS_MULTI_INSTANCE
 #error "this gate's posture is one wall clock shared by two nodes, one instance each"
 #endif
@@ -54,11 +56,6 @@ extern "C"
 
 namespace kickos
 {
-    namespace detail
-    {
-        __thread unsigned g_instance_index __attribute__((tls_model("initial-exec"))) = 0;
-    }
-
     bool cap_check_authority(Thread*, uint32_t need)
     {
         return need == AUTH_REALTIME;

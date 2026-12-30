@@ -288,15 +288,15 @@
   - *source:* arch/include/kickos/arch/arch.h (arch_periph_enable, arch_periph_disable, arch_periph_clock_hz, arch_periph_reg_write, arch_port_reg_write); kernel/syscall/syscall.cc (the KOS_SYS_PERIPH_* arms); kernel/syscall/syscall_mem.cc (caller_device_window, port_reg_write_call); arch/common/arch_periph_reg_write_default.cc; arch/arm/chip/xmc4800/chip_xmc4800.cc (the allowlist); tests/unit/sysdispatch (sys_periph_place, sys_memtype_admit, sys_window_flat); selftest (periph_enable_unheld, periph_reg_write_unheld, port_window); user/apps/xmc4800-relax/pvprobe; porting.md "Privileged register write"
 
 - **`tls-carve-sits-below-stack-lo`** -- The thread-local storage and the C-library state of a thread sit below the lower bound of its stack. Every system call and every context switch refuses a stack pointer under that bound. A core with a hardware stack limit refuses one at every write of the stack pointer. The size of this area comes from the link, not from a knob. Every minimum stack size (the spawn minimum, the user and root stack sizes, the idle minimum) includes this area. A size that does not include it is refused at link or at spawn. Only an idle thread on an arch that derives the thread pointer from SP has no such area, and it reaches no `thread_local`.
-  - *applies:* thread creation, TLS, stack bounds; armv7m, armv6m, armv8a, rv32imac, rxv3, lx6 (sim cannot: `ARCH_SIM` does not select `ARCH_HAS_TLS`)
+  - *applies:* thread creation, TLS, stack bounds; armv7m, armv6m, armv8a, rv32imac, rxv3, lx6, sim (which checks no stack pointer)
   - *source:* kernel/thread/tls.cc (tls_carve, tls_stack_admissible); kernel/thread/reent.cc (reent_cell_seat); user/src/newlib_reent.cc; kernel/syscall/syscall_thread.cc (spawn_stack_admit); tests/unit/tlscarve; selftest (caller_stack); porting.md "Thread pointer and kernel stacks"
 
 - **`tls-thread-pointer-forces-a-pow2-stack-stride`** -- The rule for the size of a thread stack depends on where the arch keeps the thread pointer.
   - On an arch that derives it from SP (armv6m, armv7m, rxv3), with `thread_local` in use, every thread stack except an idle's is exactly one power-of-two stride, and is aligned on it. User and root stack sizes that do not round to one shared power of two are refused at configure. A spawn on any other stack is refused.
-  - On an arch that has a register for it (armv8a, lx6, rv32imac), a stack may have any size, at the ABI's 16-byte alignment.
+  - On an arch that has a register for it (armv8a, lx6, rv32imac, the sim), a stack may have any size, at the ABI's 16-byte alignment.
   - Every stack that holds the area of `tls-carve-sits-below-stack-lo` is larger than that area.
   - When no `thread_local` is declared, the stride does not apply.
-  - *applies:* TLS, thread stack geometry, arena allocation; armv7m, armv6m, rxv3 (the stride); armv8a, lx6, rv32imac (the seat)
+  - *applies:* TLS, thread stack geometry, arena allocation; armv7m, armv6m, rxv3 (the stride); armv8a, lx6, rv32imac, sim (the seat)
   - *source:* user/src/arch/arm/read_tp.S (__aeabi_read_tp); arch/Kconfig (ARCH_TLS_FROM_SP); CMakeLists.txt (the stride refusals); arch/include/kickos/arch/arch.h (arch_ram_region_align); kernel/thread/tls.cc (tls_stack_admissible); user/apps/common/tlsprobe; tests/unit/ramalign; tests/unit/tlscarve; porting.md "Thread pointer and kernel stacks"
 
 ## Tickless timer & clock
@@ -433,9 +433,9 @@
 
 ## Scheduler & instance state
 
-- **`instance-scoped-state-no-arch-crossing`** -- Several kernel instances in one host process (the sim) share no kernel state. Each has its own ready lists, pools, IRQ table and telemetry counters.
-  - *applies:* kernel state, sim multi-instance; kernel + sim
-  - *source:* kernel/include/kickos/instance.h (struct Kernel, kernel()); arch/sim/sim.cc (SimInstance)
+- **`instance-scoped-state-no-arch-crossing`** -- Several kernel instances share no kernel state. Each has its own ready lists, pools, IRQ table and telemetry counters. The nodes of an AMP image that share one copy of it are such instances. Several boards of one sim run are processes, and share nothing but the standard streams.
+  - *applies:* kernel state; AMP on a shared image, several sim boards
+  - *source:* kernel/include/kickos/instance.h (struct Kernel, kernel()); include/kickos/instance_local.h; arch/sim/start.cc (fork_boards)
 
 - **`ready-member-is-placeable`** (`KICKOS_KERNEL_CORES > 1`) -- With more than one kernel core, a thread runs only on the cores in its affinity mask. When the mask of a running thread is changed and its core is no longer in it, the thread leaves that core at the core's next switch.
   - *applies:* scheduler, affinity; kernel above one kernel core

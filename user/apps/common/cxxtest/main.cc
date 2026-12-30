@@ -335,10 +335,7 @@ namespace
 #endif
 
     // Root's startup is the init's alone, and the app's constructors run in the entry thread of
-    // the app's first task, which here is main's: the thread this word names. The host runs a sim
-    // image's before the kernel boots.
-#if not KICKOS_ARCH_SIM
-#define CXXTEST_OWN_STARTUP 1
+    // the app's first task, which here is main's: the thread this word names.
     kos_thread_t g_ctor_thread = KOS_THREAD_NONE;
 
     struct CtorWitness
@@ -353,12 +350,13 @@ namespace
     void test_own_startup()
     {
         report("app constructors ran in main's thread", g_ctor_thread == kos_thread_self());
+#if not KICKOS_ARCH_SIM
         uintptr_t const at = reinterpret_cast<uintptr_t>(&g_ctor_thread);
         uintptr_t const base = kickos_image_header.window_start;
         report("app statics in the app image's window",
                at >= base and at - base < kickos_image_header.window_size);
-    }
 #endif
+    }
 
     kos::Semaphore g_done;
 
@@ -385,9 +383,7 @@ namespace
 int main(int, char**)
 {
     kos::print("KickOS full-C++ opt-in test\n");
-#if CXXTEST_OWN_STARTUP
     test_own_startup();
-#endif
 #if KICKOS_HAVE_ASPACE
     test_task_start();
 #endif

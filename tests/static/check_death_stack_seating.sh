@@ -7,8 +7,8 @@
 #
 # Run from the repo root, no arguments: tests/static/check_death_stack_seating.sh
 #
-# The fault and slay stubs assert their own seat, so on the arches an emulator runs, listed in
-# EMULATED, the fault and slay gates witness it and this reads nothing. The rest have no run
+# The fault and slay stubs assert their own seat, so on the sim and the arches an emulator runs,
+# listed in EMULATED, the fault and slay gates witness it and this reads nothing. The rest have no run
 # that slays a thread, and their source is what gets read.
 #
 # Comments and literals are blanked before anything is read, so no claim can be met by prose.
@@ -20,7 +20,7 @@ require_repo_root
 
 scratch_dir
 
-EMULATED="armv6m armv7m armv8a rv32imac rv64imac x86_64"
+EMULATED="armv6m armv7m armv8a rv32imac rv64imac x86_64 sim"
 
 STRIP="$(dirname "$0")/../lib/strip_comments.awk"
 BODY="$(dirname "$0")/fn_body.awk"

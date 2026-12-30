@@ -15,7 +15,14 @@
 
 // The armv6m/armv7m/xtensa value: a variant 1 arch reserves this much BELOW the thread
 // pointer. Picking the non-zero one keeps the reserve inside every arithmetic check.
+#ifndef TLSCARVE_TCB
 #define TLSCARVE_TCB 8u
+#endif
+
+// What a variant 2 arch keeps above its thread_locals; 0 is a variant 1's.
+#ifndef TLSCARVE_ABOVE
+#define TLSCARVE_ABOVE 0u
+#endif
 
 // WHICH MECHANISM DERIVES THE THREAD POINTER. 1 is the masking arch, where the stride is a
 // real constraint on every stack block; 0 is the arch that seats the register from the
@@ -24,7 +31,7 @@
 #define TLSCARVE_FROM_SP 1
 #endif
 
-// The libc state a pool thread's stack gives below its TLS block; 0 is the sim's.
+// The libc state a pool thread's stack gives below its TLS block.
 #ifndef TLSCARVE_REENT_CARVE
 #define TLSCARVE_REENT_CARVE 0u
 #endif

@@ -14,7 +14,12 @@ if(KICKOS_ARCH STREQUAL "sim")
     COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/telemetry/check_run.py"
             "$<TARGET_FILE:tele_pingpong>"
             "${PROJECT_SOURCE_DIR}/tools/kicktrace.py")
-  set_tests_properties(telemetry_structural PROPERTIES TIMEOUT 40)
+  add_test(
+    NAME    telemetry_structural_boards
+    COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/telemetry/check_run.py"
+            "$<TARGET_FILE:tele_pingpong>"
+            "${PROJECT_SOURCE_DIR}/tools/kicktrace.py" 3)
+  set_tests_properties(telemetry_structural telemetry_structural_boards PROPERTIES TIMEOUT 40)
 else()
   # CI gate 4: the same bounded workload booted under QEMU, the only automated
   # coverage of the PendSV-tail switch-hook ASM. Trace captured via semihosting.

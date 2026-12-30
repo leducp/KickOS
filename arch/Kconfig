@@ -29,7 +29,7 @@ config ARCH_KERNEL_STACKS_MANDATORY
 
 	  WHY IT IS NOT IMPLIED BY ARCH_HAS_KERNEL_STACKS. That symbol says the entry CAN
 	  transfer; this one says it can do nothing else. armv6m, armv8a, rxv3, rv32imac,
-	  rv64imac and x86_64 select this: every chip on them either has an MPU or opted in,
+	  rv64imac, x86_64 and the sim select this: every chip on them either has an MPU or opted in,
 	  so the fallback was never written and their asserts have always been the only
 	  thing standing behind the knob's `default 0`.
 
@@ -51,11 +51,8 @@ config ARCH_HAS_TLS
 	  leaf the kernel provides that derives it from SP (armv7m, armv6m
 	  __aeabi_read_tp; rxv3 through its emutls anchor).
 
-	  ARCH_SIM DOES NOT SELECT IT, and cannot. Its threads are ucontext coroutines
-	  in ONE host thread sharing one %fs, and instance_local.h already owns host
-	  TLS deliberately for the signal handlers. An fs-base swap was probed and
-	  segfaults. So the arch with the largest test suite cannot witness this
-	  feature at all, and that is stated here rather than left to be discovered.
+	  On ARCH_SIM it is the FS base, which the PC's C library uses too: arch/sim/sim.cc
+	  changes it at every passage between a program and the simulator.
 
 config ARCH_TLS_FROM_SP
 	bool
@@ -68,13 +65,11 @@ config ARCH_TLS_FROM_SP
 	  to unprivileged code. rxv3 has none either: its emutls anchor runs unprivileged
 	  and SP is the only register that differs per thread there.
 
-	  ARMV8A, LX6 AND RV32IMAC DO NOT SELECT IT. Each seats its register (TPIDR_EL0,
-	  THREADPTR, tp) from the context at every switch-in, and the context derives that
+	  ARMV8A, LX6, RV32IMAC AND THE SIM DO NOT SELECT IT. Each seats its register (TPIDR_EL0,
+	  THREADPTR, tp, the FS base) from the context at every switch-in, and the context derives that
 	  value from the block by SUBTRACTION, so the stack's low bound owes no alignment
 	  past the ABI's sixteen bytes and a caller may hand in a stack of any size at any
 	  such boundary.
-
-	  ARCH_SIM does not select it and cannot: it does not select ARCH_HAS_TLS either.
 
 config ARCH_HAS_IPC_FASTPATH
 	bool
@@ -241,6 +236,9 @@ config ARCH_X86_64
 config ARCH_SIM
 	bool
 	select ARCH_HAS_FAULT_ISOLATION
+	select ARCH_HAS_KERNEL_STACKS
+	select ARCH_KERNEL_STACKS_MANDATORY
+	select ARCH_HAS_TLS
 
 # kos_monotonic_now reads the counter the kernel's clock reads, in user mode with no kernel entry.
 # Every core opens that read to user mode at bring-up.
@@ -291,16 +289,15 @@ config KICKOS_LINKER_WEAK_UNDEF
 
 config KICKOS_LIBC_REENT
 	int
-	default 0 if ARCH_SIM
 	default 1
 
-# Where libc asks __getreent the thread pointer answers it: every lx6, armv8a, rv64imac and
-# x86_64 image, whose newlib the KickOS toolchain builds dynamic-reent. Elsewhere libc reads
+# Where libc asks __getreent the thread pointer answers it: every lx6, armv8a, rv64imac, x86_64
+# and sim image, whose newlib the KickOS toolchain builds dynamic-reent. Elsewhere libc reads
 # _impure_ptr, one word seated at every switch, which is correct only while one core runs its
 # readers.
 config KICKOS_REENT_PER_THREAD
 	int
-	default 1 if ARCH_RV64IMAC || ARCH_X86_64 || ARCH_ARMV8A || ARCH_LX6
+	default 1 if ARCH_RV64IMAC || ARCH_X86_64 || ARCH_ARMV8A || ARCH_LX6 || ARCH_SIM
 	default 0
 
 config KICKOS_ARCH_FAMILY

@@ -11,9 +11,5 @@ namespace kickos
     namespace detail
     {
         constinit InstanceLocal<Kernel> g_instance;
-
-#if KICKOS_MULTI_INSTANCE && !KICKOS_AMP_SHARED_IMAGE
-        __thread unsigned g_instance_index __attribute__((tls_model("initial-exec"))) = 0;
-#endif
     }
 }

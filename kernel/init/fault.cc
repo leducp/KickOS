@@ -486,7 +486,7 @@ extern "C" void kickos_thread_fault_exit(void)
     // The stub completes the death on any stack, so this is the only witness that it runs
     // where a domain sibling cannot rewrite its frames.
     KICKOS_ASSERT(c == nullptr or c->ctx.kernel_sp == 0
-                  or kickos_fault_frame_on_kernel_stack(__builtin_stack_address(), 0));
+                  or kickos_fault_frame_on_kernel_stack(KICKOS_STACK_HERE(), 0));
 #endif
     if (c != nullptr and c->wild_stack_contained != 0)
     {

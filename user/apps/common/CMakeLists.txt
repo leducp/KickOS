@@ -101,12 +101,8 @@ if(KICKOS_HAVE_LIBC)
   kickos_shape_app(reclaimwit flat telem)
   add_subdirectory(rebootdemo)
 endif()
-# The host libc of the sim takes none of KickOS's locks.
-if(KICKOS_HAVE_LIBC AND NOT KICKOS_ARCH STREQUAL "sim")
+if(KICKOS_HAVE_LIBC)
   kickos_shape_app(libc_death)
-endif()
-# The sim's std::atomic is the host's.
-if(KICKOS_HAVE_LIBC AND NOT KICKOS_ARCH STREQUAL "sim")
   add_subdirectory(uatomic)
 endif()
 # One system whose two images link the two newlib profiles, where the toolchain carries both.
@@ -155,7 +151,8 @@ if(KICKOS_WITNESS_KSTACK)
   add_subdirectory(stackdepth)
 endif()
 # Sim only: each drives something that is only automatable on the host, a loopback "device"
-# that is the host wire, a published posture, __builtin_trap, or many kernels in one process.
+# that is the host wire, a published posture, __builtin_trap, many boards in one run, or the
+# timer signal between any two instructions of a program.
 if(KICKOS_ARCH STREQUAL "sim")
   add_subdirectory(sched_exit)
   add_subdirectory(pubpanic)
@@ -165,6 +162,11 @@ if(KICKOS_ARCH STREQUAL "sim")
   add_subdirectory(testcon)
   add_subdirectory(drvdeath)
   add_subdirectory(conrestart)
+  kickos_shape_app(preempt)
+  kickos_shape_app(simrun)
+  if(KICKOS_UBSAN)
+    add_subdirectory(ubsanwit)
+  endif()
 endif()
 # Over the console's UART, on the host, on an emulated board and on one real board.
 if(KICKOS_BOARD MATCHES "^(sim|qemu-arm64|xmc4800-relax)$" AND NOT KICKOS_AMP_NODE)
@@ -208,9 +210,9 @@ endif()
 if(KICKOS_TLS)
   kickos_shape_app(tlsprobe core)
 endif()
-# Built only where an emulator runs it: its only witness is a QEMU gate.
+# Built only where an emulator or the sim runs it, no bench judging it.
 kickos_qemu_machine("${KICKOS_BOARD}" _kos_errno_env _kos_errno_machine)
-if(NOT _kos_errno_machine STREQUAL "")
+if(NOT _kos_errno_machine STREQUAL "" OR KICKOS_ARCH STREQUAL "sim")
   kickos_shape_app(errnoprobe root core)
 endif()
 # The budgets' witnesses, eight declarations over two programs, on an emulator or the sim.
@@ -220,8 +222,7 @@ if(NOT KICKOS_CHIP STREQUAL "nrf51"
   add_subdirectory(budgetwit)
 endif()
 
-# Per-thread stdout regression. newlib_stubs.cc (the _write under test) is compiled ONLY for
-# the cross toolchains, NOT the sim, so the sim gives zero coverage. The QEMU mps2 images are
+# Per-thread stdout regression over newlib_stubs.cc's _write. The QEMU mps2 images are
 # the automatable armv7m gates: they run and exit, and arch_shutdown forwards the exit status
 # over semihosting. All threads share one address space there, so the app's globals are a valid
 # cross-thread channel.
@@ -256,14 +257,13 @@ if((KICKOS_ARCH STREQUAL "armv8a" AND NOT KICKOS_AMP_NODE)
 endif()
 
 # --- Full-C++ opt-in smoke test -----------------------------------------------------------
-# The toolchain's libstdc++ over newlib, so not the sim, whose runtime and terminate handler are
-# the host's; and where the board's heap holds cxxtest's high-water, 6,136 B.
+# The toolchain's libstdc++ over newlib, where the board's heap holds cxxtest's high-water, 6,136 B.
 # Every link runs --orphan-handling=error, so a linker script that homes no EH table refuses the
 # image.
 file(STRINGS "${PROJECT_SOURCE_DIR}/boards/${KICKOS_BOARD}/composition.yaml" _kos_heap
      REGEX "^heap: *[0-9]+" LIMIT_COUNT 1)
 string(REGEX REPLACE "^heap: *([0-9]+).*$" "\\1" _kos_heap "${_kos_heap}")
-if(NOT KICKOS_ARCH STREQUAL "sim" AND _kos_heap GREATER_EQUAL 6136)
+if(_kos_heap GREATER_EQUAL 6136)
   kickos_shape_app(cxxtest flat paging)
   kickos_shape_app(cxxterm core flat)
 endif()

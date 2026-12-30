@@ -12,16 +12,7 @@ kickos_app_judge(libc_exit tests/integration/check_libc_exit.sh ARGS ${_libc_exi
 
 set(_libc_exit_script "${PROJECT_SOURCE_DIR}/tests/integration/check_libc_exit.sh")
 
-if(KICKOS_ARCH STREQUAL "sim")
-  add_test(NAME sim_libc_exit
-    COMMAND "${_libc_exit_script}" "$<TARGET_FILE:libc_exit>")
-  set_tests_properties(sim_libc_exit PROPERTIES TIMEOUT 15)
-endif()
+kickos_add_boot_test(TARGET libc_exit SCRIPT "${_libc_exit_script}" ARGS ${_libc_exit_args})
 
-# Every other emulated board runs newlib's own exit(), which runs the task's handlers.
-kickos_add_qemu_test(TARGET libc_exit SCRIPT "${_libc_exit_script}" ARGS ${_libc_exit_args})
-
-if(TARGET libc_exit_abort)
-  kickos_app_judge(libc_exit_abort tests/integration/check_libc_exit.sh ARGS --abort)
-  kickos_add_qemu_test(TARGET libc_exit_abort SCRIPT "${_libc_exit_script}" ARGS --abort)
-endif()
+kickos_app_judge(libc_exit_abort tests/integration/check_libc_exit.sh ARGS --abort)
+kickos_add_boot_test(TARGET libc_exit_abort SCRIPT "${_libc_exit_script}" ARGS --abort)

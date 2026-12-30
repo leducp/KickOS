@@ -15,6 +15,7 @@ list(REMOVE_ITEM _sim_defaults
 set(KICKOS_ARCH_HOSTED ON)
 set(KICKOS_ARCH_SOURCES
   sim/sim.cc
+  sim/entry.S
   sim/start.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/system_core_clock_default.cc
   ${_sim_defaults})
@@ -23,9 +24,3 @@ set(KICKOS_ARCH_PRIVATE_INCLUDE_DIRS
   "${CMAKE_CURRENT_SOURCE_DIR}/common"
   # rtt.h, for the shutdown flush of the telemetry ring.
   "${CMAKE_CURRENT_SOURCE_DIR}/../lib/include")
-if(KICKOS_MULTI_INSTANCE)
-  # Linked PUBLIC: -pthread has to reach the final link of every app, not just this
-  # archive's compiles.
-  find_package(Threads REQUIRED)
-  set(KICKOS_ARCH_LINK_LIBRARIES Threads::Threads)
-endif()

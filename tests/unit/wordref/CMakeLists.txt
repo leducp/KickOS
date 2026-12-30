@@ -3,7 +3,7 @@
 
 # A user word the kernel names on a board that does not translate, over the REAL
 # kernel/syscall/word.cc and syscall_mem.cc on the K-seam, at the three postures it ships at:
-# the sim's, where the host's own memory lies outside the arena; a region board's; and a flat
+# the sim's, whose programs' statics lie outside the arena; a region board's; and a flat
 # board's, where nothing is enforced. The translating posture's gate is sys_word_ref. A region
 # board's again with an AMP partition's user share stated. The sim's posture again over the
 # bounded compare-and-swap an arch whose store can be lost builds, with a store attempt the test

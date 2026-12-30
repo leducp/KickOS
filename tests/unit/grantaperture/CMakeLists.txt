@@ -20,7 +20,7 @@ foreach(_pair IN ITEMS "rp2040:armv6m" "rp2350:armv7m" "esp32c6:rv32imac" "stm32
   if(_fields EQUAL 3)
     list(GET _pair 2 _view)
   endif()
-  set(_defs DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+  set(_defs DEFINITIONS ${KICKOS_UNIT_KERNEL_DEFS})
   if(_arch STREQUAL "armv8a")
     set(_defs POSTURE KICKOS_HAVE_ASPACE=1 KICKOS_ARCH_IRQ_WINDOW=1)
   endif()

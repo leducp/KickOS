@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
+if(KICKOS_ARCH STREQUAL "sim")
+  kickos_host_directory()
+endif()
+
 if(KICKOS_CHIP STREQUAL "esp32c6" AND KICKOS_AMP_OWN_IMAGE AND KICKOS_AMP_NODE_ID EQUAL 1)
   add_compile_definitions(KICKOS_RV32_LP=1)
 else()
