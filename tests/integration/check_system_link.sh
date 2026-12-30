@@ -172,10 +172,23 @@ case "$ARM" in
         }
         RAM_START=$(symbol __kickos_ram_start)
         RAM_END=$(symbol __kickos_ram_end)
-        [ "$RAM_START" -gt "$BASE" ] && [ "$RAM_END" -lt $((BASE + 2 * S)) ] \
-            || fail "the control's arena [$RAM_START, $RAM_END) does not start past $BASE and end below \
-$((BASE + 2 * S)), so a stack of $S need not fail on this board"
         edited '^( *stack: *)[0-9]+' "\\1$S"
+        if [ "$RAM_END" -eq $((BASE + 2 * S)) ]; then
+            # The image leaves that stack its place. Regions of S / 8, S / 4 and S / 2, placed ahead of
+            # it, fill the chip file's arena from base + S / 8 to base + S. Past the image and the boot
+            # stacks each of them moves up, and the last one takes the stack's place.
+            BOOT_END=$((RAM_START + $(manifest_number idle_stack) + $(manifest_number root_stack)))
+            [ "$BOOT_END" -gt $((BASE + S / 8)) ] \
+                || fail "the control's boot stacks end at $BOOT_END, at or below $((BASE + S / 8)), so \
+regions ahead of a stack of $S need not take its place on this board"
+            printf '    maps: { /shm/a: rw, /shm/b: rw, /shm/c: rw }\nshared:\n' >>"$COMPOSITION"
+            printf '  - { name: /shm/%s, size: %d, cache: cached }\n' a $((S / 8)) b $((S / 4)) \
+                c $((S / 2)) >>"$COMPOSITION"
+        else
+            [ "$RAM_START" -gt "$BASE" ] && [ "$RAM_END" -lt $((BASE + 2 * S)) ] \
+                || fail "the control's arena [$RAM_START, $RAM_END) does not start past $BASE and end \
+at or below $((BASE + 2 * S)), so a stack of $S need not fail on this board"
+        fi
         EXPECT="the arena cannot hold task .main.'s stack" ;;
     heap)
         if ls "$TMP"/prefix/lib/kickos/*.image.ld >/dev/null 2>&1; then
