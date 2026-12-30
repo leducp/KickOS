@@ -113,6 +113,9 @@ namespace kickos::x86_64
     // staying closed. One compare when the set is unchanged.
     void tss_load_ports(struct arch_port_range const* ports, uint8_t count);
 
+    // tss_load_ports with the port set of the thread this core runs, none before its first.
+    void ports_reload_here(void);
+
     // Whether the platform keeps `port` for kos_port_reg_write, never opening it to a thread,
     // and the bits that write may set.
     bool port_allowlisted(uint16_t port);

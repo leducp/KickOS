@@ -17,6 +17,15 @@ namespace
     constexpr uintptr_t BASE = 0x40001000u;
 }
 
+TEST(DeviceWindow, a_window_is_found_past_the_empty_places_below_it)
+{
+    kickos::test::g_window = {PLACE, BASE, 0x40u, KOS_WINDOW_DEVICE, nullptr};
+    EXPECT_EQ(kos_device_window_at(BASE), PLACE);
+    kickos::test::g_window.place = KOS_WINDOW_PLACES - 1u;
+    EXPECT_EQ(kos_device_window_at(BASE), KOS_WINDOW_PLACES - 1u);
+    EXPECT_EQ(kos_device_window_at(BASE + 0x40u), KOS_TABLE_NONE);
+}
+
 TEST(DeviceWindow, only_a_device_window_as_long_as_the_block_answers_its_base)
 {
     kickos::test::g_window = {PLACE, BASE, 0x40u, KOS_WINDOW_DEVICE, nullptr};

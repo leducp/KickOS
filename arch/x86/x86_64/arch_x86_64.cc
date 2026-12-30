@@ -233,6 +233,32 @@ namespace
         kickos::x86_64::write_msr(KICKOS_X86_64_MSR_FS_BASE, to->fs_base);
     }
 
+}
+
+void kickos::x86_64::ports_reload_here(void)
+{
+    struct arch_context const* const running = local_state().ctx_current;
+    if (running != nullptr)
+    {
+        tss_load_ports(running->ports->range, running->ports->count);
+    }
+}
+
+#if KICKOS_KERNEL_CORES > 1
+extern "C" uint32_t kickos_x86_64_online_cores(void);
+extern "C" void kickos_x86_64_translation_rendezvous(uint32_t peers);
+#endif
+
+extern "C" void arch_ports_reload(void)
+{
+    kickos::x86_64::ports_reload_here();
+#if KICKOS_KERNEL_CORES > 1
+    kickos_x86_64_translation_rendezvous(kickos_x86_64_online_cores() & ~(1u << arch_cpu_id()));
+#endif
+}
+
+namespace
+{
     // One pass: a line rung by a handler inside this loop rings the doorbell again, so a bit
     // set behind the index is delivered by that ring.
     void dispatch_doorbell(void)

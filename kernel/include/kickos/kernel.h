@@ -83,6 +83,9 @@ namespace kickos
     // Whether [base, base+size) overlaps the console's registers while the console is a task's
     // other than `t`, or handed over for one. Caller holds IrqLock.
     bool console_window_withheld(uintptr_t base, size_t size, Task const* t);
+    // Whether [base, base+size) overlaps the console's registers while `t` serves the console:
+    // only its end gives them back. Caller holds IrqLock.
+    bool console_window_served(uintptr_t base, size_t size, Task const* t);
 
     // Unrecoverable error: report and halt the system.
     void kpanic(char const* msg) __attribute__((noreturn));

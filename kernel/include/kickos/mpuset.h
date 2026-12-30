@@ -19,6 +19,7 @@
 #include <kickos/arch/mpu_overlap.h>
 #include <kickos/config.h>
 #include <kickos/config/limits.h>
+#include <kickos/sys/abi.h> // KOS_WINDOW_PLACES
 
 // Whether a region unit, and no page table, decides what a thread reaches.
 #define KICKOS_REGION_UNIT (KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE)
@@ -37,7 +38,7 @@ namespace kickos
                   "the encoded image carries fewer descriptor slots than the kernel hands it");
 #endif
     static_assert(KICKOS_TASK_REGIONS <= 8, "MpuSet::places_ names a region in three bits");
-    static_assert(KICKOS_MAX_THREAD_WINDOWS <= 4,
+    static_assert(KICKOS_MAX_THREAD_WINDOWS <= KOS_WINDOW_PLACES and KOS_WINDOW_PLACES == 4,
                   "MpuSet::places_ and window_flags_ hold four places of a window list");
     static_assert(KICKOS_TASK_REGIONS < 32,
                   "the seating bitmask is a uint32_t, and the no-MPU encode shifts by a count "
@@ -137,6 +138,40 @@ namespace kickos
             places_ = static_cast<uint16_t>(places_ | ((PLACE_SEATED | at) << (4u * place)));
             window_flags_ = static_cast<uint8_t>(window_flags_ | ((flags & 3u) << (2u * place)));
             return true;
+        }
+
+        // Takes out the device window based at `base`, where there is one. Every other window keeps
+        // its place, and the regions their order, which decides an overlap on some units.
+        void drop_device(uintptr_t base)
+        {
+            uint8_t at = 0;
+            while (at < count_
+                   and (regions_[at].base != base or (regions_[at].attr & ARCH_MPU_DEV) == 0))
+            {
+                at++;
+            }
+            if (at == count_)
+            {
+                return;
+            }
+            count_--;
+            for (uint8_t i = at; i < count_; i++)
+            {
+                regions_[i] = regions_[i + 1u];
+            }
+            for (uint32_t shift = 0; shift < 16u; shift += 4u)
+            {
+                uint32_t const seat = (places_ >> shift) & 0xFu;
+                if (seat == (PLACE_SEATED | at))
+                {
+                    places_ = static_cast<uint16_t>(places_ & ~(0xFu << shift));
+                }
+                else if (seat > (PLACE_SEATED | at))
+                {
+                    places_ = static_cast<uint16_t>(places_ - (1u << shift));
+                }
+            }
+            encode();
         }
 
         // The region of the window at `place` and its window flags, or null.

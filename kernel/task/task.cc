@@ -1656,6 +1656,13 @@ namespace kickos
     }
 #endif
 
+    void task_device_drop(Task* t, uintptr_t base)
+    {
+        // -KOS_ENOSYS and -KOS_EINVAL are the answers for a block nothing gates.
+        (void)arch_periph_disable(base);
+        t->set.drop_device(base);
+    }
+
     bool task_release(Task* t, Held held)
     {
         if (t == nullptr or t->refcount == 0)

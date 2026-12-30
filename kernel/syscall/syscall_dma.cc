@@ -56,21 +56,28 @@ namespace kickos
             return row;
         }
 
+        // Caller holds IrqLock.
+        bool dma_clearing(int row)
+        {
+            uint32_t const mark = dma_block(row).clearing;
+            if (mark == 0)
+            {
+                return false;
+            }
+            Thread const* const by = kernel().threads.resolve(mark - 1u);
+            return by != nullptr and not by->dying;
+        }
+
         // Marks row `row`'s block as being cleared by the caller, or answers -KOS_EAGAIN where a
         // sibling clears it. Caller holds IrqLock.
         int dma_clear_begin(int row)
         {
-            ThreadPool& threads = kernel().threads;
-            uint32_t& mark = dma_block(row).clearing;
-            if (mark != 0)
+            if (dma_clearing(row))
             {
-                Thread const* const by = threads.resolve(mark - 1u);
-                if (by != nullptr and not by->dying)
-                {
-                    return -KOS_EAGAIN;
-                }
+                return -KOS_EAGAIN;
             }
-            mark = threads.handle_for(threads.index_of(sched::current())) + 1u;
+            ThreadPool& threads = kernel().threads;
+            dma_block(row).clearing = threads.handle_for(threads.index_of(sched::current())) + 1u;
             return 0;
         }
 
@@ -214,12 +221,6 @@ namespace kickos
             return DMA_MORE;
         }
 
-        __attribute__((noinline)) bool dma_unwind_step()
-        {
-            IrqLock lock;
-            return presync_map_unwind_pass(lock);
-        }
-
         // The call's answer where `rc` is 0, else `rc`, the block no longer marked.
         __attribute__((noinline)) int dma_end(int rc, int row, uintptr_t at, uint64_t device,
                                               uintptr_t out)
@@ -232,6 +233,16 @@ namespace kickos
             }
             return dma_answer(row, at, device, out);
         }
+    }
+
+    bool dma_window_lent(uintptr_t base, size_t size)
+    {
+        int const row = dma_row_of(base, size);
+        return row >= 0
+               and (dma_clearing(row)
+                    or dma_range_of(domain_ranges(thread_domain(sched::current())),
+                                    frame_run_slot_of(dma_block(row).run))
+                           != nullptr);
     }
 
     int dma_get_call(uint32_t window, size_t size, uintptr_t out)
@@ -256,10 +267,7 @@ namespace kickos
             }
         }
         // The page tables taken up front and not used, and on a refusal what was mapped.
-        while (dma_unwind_step())
-        {
-            presync_yield();
-        }
+        presync_map_settle();
         return dma_end(rc, row, va, f->base, out);
     }
 #else
@@ -271,6 +279,14 @@ namespace kickos
             uint32_t const slot = static_cast<uint32_t>(t - kernel().tasks().begin());
             return (static_cast<uint32_t>(task_gen(t)) << 16) | (slot + 1u);
         }
+    }
+
+    bool dma_window_lent(uintptr_t base, size_t size)
+    {
+        int const row = dma_row_of(base, size);
+        return row >= 0
+               and (dma_clearing(row)
+                    or dma_block(row).last == dma_task_key(sched::current()->task));
     }
 
     int dma_get_call(uint32_t window, size_t size, uintptr_t out)
@@ -330,6 +346,11 @@ namespace kickos
     int dma_get_call(uint32_t, size_t, uintptr_t)
     {
         return -KOS_ENOSYS;
+    }
+
+    bool dma_window_lent(uintptr_t, size_t)
+    {
+        return false;
     }
 }
 

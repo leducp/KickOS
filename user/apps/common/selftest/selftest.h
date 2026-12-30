@@ -144,6 +144,17 @@ namespace selftest
     }
 #endif
 
+// Whether this build has the arms of a window taken and given back (selftest_window.cc).
+#if KICKOS_MEMORY_ENFORCED && KICKOS_FAULT_ISOLATION \
+    && (defined(KICKOS_SELFTEST_DEV_BASE) || defined(KICKOS_SELFTEST_SPARE_DEV))
+#define KICKOS_SELFTEST_WINDOWS 1
+#else
+#define KICKOS_SELFTEST_WINDOWS 0
+#endif
+
+    KICKOS_SELFTEST_LOCAL void t_window_take_release();
+    KICKOS_SELFTEST_LOCAL void t_window_take_ports();
+
 #if KICKOS_AMP_NODE && KICKOS_AMP_OWN_IMAGE
     constexpr bool SELFTEST_OWNS_RESET = KICKOS_AMP_NODE_ID == KICKOS_AMP_RESET_OWNER;
 #else
@@ -310,6 +321,9 @@ namespace selftest
 #endif
 #if KICKOS_KERNEL_CORES > 1
     KICKOS_SELFTEST_LOCAL int peer_roles_smp(int argc, char** argv);
+#endif
+#if KICKOS_SELFTEST_WINDOWS
+    KICKOS_SELFTEST_LOCAL int peer_roles_window(int argc, char** argv);
 #endif
 #if KICKOS_HAVE_ASPACE
     KICKOS_SELFTEST_LOCAL int peer_roles_aspace(int argc, char** argv);

@@ -87,6 +87,7 @@ SYSCALL_NAME = {
     85: "task_create",
     87: "realtime_now", 88: "realtime_set", 89: "watch",
     90: "pin_trigger_set", 91: "dma_get", 92: "witness_amp_gate",
+    93: "window_take", 94: "window_release",
 }
 
 TRACE_MAGIC = 0x4B545243

@@ -59,7 +59,7 @@ namespace kickos
         // installed, in any space, since they were last synced, so a cacheable one owes them a
         // sync. Survives that mapping's teardown, which syncs nothing.
         VR_SYNC_OWED = 1u << 6,
-        // On a pending VR_FRAMECAP range: its pages are being taken back, so no map of the run
+        // On a pending VR_FRAMECAP or VR_WINDOW range: its pages are being taken back, so no map
         // resumes it.
         VR_UNWIND = 1u << 7
     };
@@ -100,11 +100,11 @@ namespace kickos
         uint8_t memtype = 0;
         uint8_t flags = 0; // VR_*
         VirtualState state = VirtualState::Free;
-        // The thread that maps or unmaps a pending VR_FRAMECAP range, as a thread slot index
-        // plus one, and the domain whose reservation a memory window maps, as a domain slot index
-        // plus one, which the mapping holds a reference on. Zero for none, as `run` is. A
-        // reservation keeps in `lends` the handoffs and memory windows of other spaces mapping its
-        // frames.
+        // The thread that maps or unmaps a pending VR_FRAMECAP range, or a VR_WINDOW one of a
+        // running task, as a thread slot index plus one, and the domain whose reservation a memory
+        // window maps, as a domain slot index plus one, which the mapping holds a reference on.
+        // Zero for none, as `run` is. A reservation keeps in `lends` the handoffs and memory
+        // windows of other spaces mapping its frames.
         union
         {
             uint16_t holder = 0;

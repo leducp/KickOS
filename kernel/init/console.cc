@@ -1031,6 +1031,13 @@ namespace kickos
         return w.size != 0 and not dev_window_free(w.base, w.size);
     }
 
+    static bool console_window_overlaps(uintptr_t base, size_t size)
+    {
+        ConsoleWindow const w = console_window();
+        return w.size != 0
+               and grant_ranges_overlap(base, base + size - 1u, w.base, w.base + w.size - 1u);
+    }
+
     bool console_window_withheld(uintptr_t base, size_t size, Task const* t)
     {
         ConsoleState const state = g_console_state.get();
@@ -1045,13 +1052,13 @@ namespace kickos
             Thread const* const c = sched::current();
             taker = console_handed_over_by(c) and t != c->task and task_declares_console(t);
         }
-        if (taker)
-        {
-            return false;
-        }
-        ConsoleWindow const w = console_window();
-        return w.size != 0
-               and grant_ranges_overlap(base, base + size - 1u, w.base, w.base + w.size - 1u);
+        return not taker and console_window_overlaps(base, size);
+    }
+
+    bool console_window_served(uintptr_t base, size_t size, Task const* t)
+    {
+        return published(g_console_state.get()) and task_serves_console(t)
+               and console_window_overlaps(base, size);
     }
 
 #if defined(KICKOS_WITNESS_KSTACK) && KICKOS_WITNESS_KSTACK

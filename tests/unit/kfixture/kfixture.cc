@@ -116,6 +116,8 @@ namespace kickos
         bool g_console_window_held = false;
         Thread const* g_handed_over_by = nullptr;
         void (*g_domain_for_probe)() = nullptr;
+        void (*g_periph_disable_probe)() = nullptr;
+        bool g_console_window_served = false;
         uint32_t g_parked = 0;
         uintptr_t g_periph_disabled[PERIPH_RECORD_MAX] = {};
         uint32_t g_periph_disables = 0;
@@ -533,6 +535,8 @@ namespace kickos
             g_console_window_held = false;
             g_handed_over_by = nullptr;
             g_domain_for_probe = nullptr;
+            g_periph_disable_probe = nullptr;
+            g_console_window_served = false;
             g_parked = 0;
             for (uintptr_t& b : g_periph_disabled)
             {

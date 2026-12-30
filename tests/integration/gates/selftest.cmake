@@ -294,6 +294,10 @@ endif()
 if(KICKOS_MEMORY_ENFORCED AND KICKOS_FAULT_ISOLATION)
   list(APPEND KICKOS_EXPECT_FAULTS peer0 txf)
 endif()
+# window_take_release's sibling, reading the device its task gave back, and window_take_ports' one.
+if(KICKOS_MEMORY_ENFORCED AND KICKOS_FAULT_ISOLATION)
+  list(APPEND KICKOS_EXPECT_FAULTS wrS)
+endif()
 # image_statics' peer, writing a static of main's image, on a region board.
 if(KICKOS_MEMORY_ENFORCED AND KICKOS_FAULT_ISOLATION AND KICKOS_HAVE_MPU AND NOT KICKOS_HAVE_ASPACE
    AND NOT KICKOS_ARCH STREQUAL "sim")

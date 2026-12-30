@@ -349,6 +349,8 @@ listed only for what no emulator and no host test shows.
         shown a break), and an overrun counted in `rx_dropped`; a noisy byte counted in `rx_noise` on f411disco, blackpill and
         frdmk64f needs a line that is noisy and still frames;
       - send a byte to the CDC console of pizero2350. teensy41 has taken a few, from a terminal's echo.
+- [ ] **`selftest` and `k64drv` on frdmk64f since device windows belong to the task**, and since a running task
+      takes and gives them back.
 - [ ] **A boot and a `selftest` since the Arm boards share their reset code and vector tables:** f411disco,
       blackpill, frdmk64f, teensy41, picopi, pizero2350 and both its AMP nodes. The due too, whose memory
       set-up at reset also changed; its unit is faulty.

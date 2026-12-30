@@ -84,6 +84,29 @@ namespace kickos
     // base where the caller reaches it. 0, or -KOS_EFAULT (`out`), -KOS_EBADF (no window there).
     int window_get_call(uint32_t index, uintptr_t out);
 
+    // The window at `index` of c's task in *w, zeroed by the caller: false past the list, and for one
+    // still being mapped or unmapped. Caller holds IrqLock.
+    bool thread_window_at(Thread const* c, uint32_t index, kos_window* w);
+#if KICKOS_ARCH_HAS_PORTS
+    // The port window `t` holds at `place` closed, on every core. Caller holds IrqLock.
+    void port_window_drop(Task* t, uint32_t place);
+#endif
+
+    // The lowest place of `t`'s window list that holds none, KICKOS_MAX_THREAD_WINDOWS where each
+    // does. Caller holds IrqLock.
+    uint32_t window_place_free(Task const* t);
+
+#if KICKOS_HAVE_ASPACE
+    // Where the window at `place` of `t` is still being mapped or unmapped, 0 where it is whole.
+    // Caller holds IrqLock.
+    uintptr_t window_pending_at(Task const* t, uint32_t place);
+#endif
+
+    // KOS_SYS_WINDOW_TAKE and KOS_SYS_WINDOW_RELEASE (syscall_thread.cc): the refusals and their
+    // order are those of kos_window_take and kos_window_release (<kickos/sys.h>).
+    int window_take_call(struct kos_window const* from, uint32_t* place);
+    int window_release_call(uint32_t index);
+
     // KOS_SYS_PERIPH_REG_WRITE of KOS_WINDOW_PORTS: one byte to the port at `offset` of the port
     // window at `place`, which the chip keeps for the kernel's write. 0, or -KOS_EINVAL (a value
     // past a byte, or an offset past the window), -KOS_EBADF (no port window there), else the
@@ -94,6 +117,9 @@ namespace kickos
     // memory of the device at `window`, cleared on a task's first call, and writes a struct
     // kos_dma_block to `out`. The refusals and their order are kos_dma_get's (<kickos/sys.h>).
     int dma_get_call(uint32_t window, size_t size, uintptr_t out);
+    // Whether the caller's task has the DMA memory of the device window it holds at
+    // [base, base + size), or one of its threads is getting it. Caller holds IrqLock.
+    bool dma_window_lent(uintptr_t base, size_t size);
 
 #if KICKOS_HAVE_ASPACE
     // --- Frame runs and address spaces (syscall_mem.cc) ------------------------
@@ -275,6 +301,11 @@ namespace kickos
     // An interrupt window between two rounds or passes of a call, and its cancelled caller's
     // death point.
     void presync_yield();
+    // Takes back what the calling thread's map left under way, and the page tables it did not use,
+    // a locked pass at a time with a window between.
+    void presync_map_settle();
+    // The passes left of the calling thread's unmap, whose first one is done.
+    void presync_unmap_finish();
     // Under the kernel lock, on a task create's first round: its parameters and window list into the
     // caller's record, which every round's plan and locked pass then read.
     void task_spawn_presync_enter(uintptr_t params);

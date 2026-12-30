@@ -990,6 +990,20 @@ one they are its grantable devices' own windows. No aperture holds RAM, so a tas
 that writes memory by physical address is listed and marked. A device window is also never the
 buffer of a kernel copy: a system call's pointer into one answers `-KOS_EFAULT`.
 
+**A running task takes and gives back device and port windows** (`kos_window_take`,
+`kos_window_release`). A take is admitted by the same function as a create's window list and puts the
+window at the task's lowest free place. A release takes any of them, one the composition gave too. On
+a region backend it is one locked step. On a translating one it keeps this order: no thread reaches the
+window on any core, then the device's gate is shut (`arch_periph_disable`), and the record that refuses
+a second holder goes last (`task_device_drop`). There the pages go in passes, and the
+range in the task's space is what tells a window from one under way: while it is pending, no call of the
+task finds the window, and its place is not free. While the task lives, the thread that maps or unmaps it is the only one to
+finish it; a thread that dies part way takes the rest back from its own exit
+(`presync_map_unwind_pass`). A memory window stays to the task's end, because the kernel writes a
+waiting thread's buffer it checked when the wait began. The window of a device whose DMA memory the task
+has stays for the same reason (`-KOS_EBUSY`), and so does the console's while the task serves the
+console: only the end of its driver gives the console back to the kernel.
+
 | Chip / unit | MPU covers MMIO? | Separate peripheral gate | Per-task MMIO isolation | Evidence |
 |---|---|---|---|---|
 | XMC4800 -- ARM v7-M PMSA (CPU-side) | yes | none per-task (some peripheral registers are PV-write-only at the bus -- a kernel/user split, not a per-master gate) | **yes** | silicon-witnessed: a granted USIC-SSC DEV window works + an ungranted peripheral poke faults MemManage (`pvprobe`, and the `xmcssc` loopback) |

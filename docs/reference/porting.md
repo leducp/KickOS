@@ -1138,8 +1138,8 @@ so opening USB1's slot also opens OTG2 and USBNC. The K64F's M4 has no core MPU 
 bus-side SYSMPU, whose slave ports leave the peripheral bridge out, which is why the `AIPS` bit
 is the only gate there. A flat build enforces neither and claims nothing. A bus engine's close calls it last, after its own register stores.
 The kernel calls it too, for every device window an ending task holds, from the exit of its last
-thread, while the window is still that task's, so the block is closed before a second holder can be
-admitted to it: a slot `AIPS0` opens to all user code stays open exactly as long as one task
+thread, and for one a task gives back (`kos_window_release`), while the window is still that task's,
+so the block is closed before a second holder can be admitted to it: a slot `AIPS0` opens to all user code stays open exactly as long as one task
 holds the window.
 On `mk64f` the DSPI engine's and the UART backend's closes re-protect their blocks too, so
 DSPI0's and UART0's registers fault from the close to the next open; that guarantee is the
@@ -2049,6 +2049,11 @@ reached from userspace as syscall `KOS_SYS_PERIPH_REG_WRITE` (42) via
 `kos_periph_reg_write(window, offset, value)`. The call's fourth word is the kind of window
 meant, `KOS_WINDOW_DEVICE` here; `kos_port_reg_write` makes the same call with
 `KOS_WINDOW_PORTS`, which takes the port path to `arch_port_reg_write`.
+
+An arch with ports also gives `arch_ports_reload`. The kernel calls it under its lock when a running
+task takes or gives back a port window. Before it returns, each core has opened exactly the ports of
+the thread it runs. On x86_64 a core reloads its I/O permission bitmap in the service of the
+translation shootdown's doorbell.
 
 **The `U` / `PV` notation this page uses is the XMC reference manual's, and it is ADDITIVE.**
 XMC4700/XMC4800 RM V1.3 front matter, Table 2: `U` = unprivileged mode permitted, `PV` =

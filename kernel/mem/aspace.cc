@@ -1116,6 +1116,10 @@ namespace kickos
         {
             word_reach_lost(domain_space(d), pass.base, pass.bytes, held);
         }
+        if (pass.device != 0)
+        {
+            task_device_drop(sched::current()->task, static_cast<uintptr_t>(pass.device));
+        }
         if (pass.done)
         {
             r->map_into = nullptr;
@@ -1685,11 +1689,18 @@ namespace kickos
         {
             e = ranges->at_base(va);
         }
-        if (space == nullptr or e == nullptr or e->base != va or (e->flags & VR_FRAMECAP) == 0
-            or not vr_pending(e) or e->holder != holder or holder == 0)
+        if (space == nullptr or e == nullptr or e->base != va
+            or (e->flags & (VR_FRAMECAP | VR_WINDOW)) == 0 or not vr_pending(e)
+            or e->holder != holder or holder == 0)
         {
             pass->done = true;
             return;
+        }
+        bool const window = (e->flags & VR_WINDOW) != 0;
+        arch_phys_addr_t device = 0;
+        if (window)
+        {
+            device = arch_aspace_frame_at(space, va);
         }
         int const slot = static_cast<int>(e->run) - 1;
         uint32_t const mapped = e->pending_pages;
@@ -1709,8 +1720,13 @@ namespace kickos
             return;
         }
         (void)ranges->release(va);
-        frame_run_release_by_slot(slot);
         pass->done = true;
+        if (window)
+        {
+            pass->device = device;
+            return;
+        }
+        frame_run_release_by_slot(slot);
     }
 
     int aspace_cap_unmap(VirtualRanges* ranges, uintptr_t va, int run_obj, uint16_t holder)
@@ -1742,7 +1758,8 @@ namespace kickos
 
     int aspace_window_map(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
                           arch_phys_addr_t pa, size_t bytes, uint32_t rights,
-                          enum arch_map_memtype type, uint32_t place, Domain* donor, size_t* budget)
+                          enum arch_map_memtype type, uint32_t place, Domain* donor, size_t* budget,
+                          uint16_t holder)
     {
         size_t const g = arch_aspace_granule();
         if (space == nullptr or ranges == nullptr or bytes == 0 or (pa % g) != 0)
@@ -1776,7 +1793,8 @@ namespace kickos
             donor_tag = static_cast<uint16_t>((domain_handle(donor) & 0xFFFF) + 1);
         }
         if (va == 0
-            or not ranges->reserve(va, pages, VR_BORROWED | VR_WINDOW, place, 0, donor_tag))
+            or not ranges->reserve(va, pages, VR_BORROWED | VR_WINDOW, place, holder,
+                                    donor_tag))
         {
             return -KOS_ENOMEM;
         }
@@ -1815,6 +1833,16 @@ namespace kickos
         edited(pa, pages);
         owner_mapped(owner, type);
         return 0;
+    }
+
+    int aspace_window_map_pass(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
+                               uintptr_t va, MapPass* pass)
+    {
+        *pass = MapPass{};
+        VirtualRange const* const e = ranges->at_base(va);
+        KICKOS_ASSERT(vr_pending(e) and (e->flags & VR_WINDOW) != 0);
+        return map_pass(payer, space, ranges, e, arch_aspace_frame_at(space, va), e->rights,
+                        ARCH_MAP_DEVICE, pass);
     }
 
     bool aspace_create_pending(VirtualRanges const* ranges)
