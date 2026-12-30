@@ -13,6 +13,7 @@
 #endif
 #include <kickos/cap.h>
 #include <kickos/console_tx.h>
+#include <kickos/endpoint.h>
 #include <kickos/grant.h>
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
@@ -474,6 +475,10 @@ void console_on_driver_death(void)
 
 extern "C" void console_tx_room_freed(void)
 {
+#if KICKOS_AMP_NODE
+    // Ahead of the writers woken below, which would take the room.
+    kickos::endpoint_far_stopped_say();
+#endif
     kickos::IrqLock lock;
     kickos::console_wake(lock);
 }
@@ -930,10 +935,14 @@ namespace kickos
         }
     }
 
-    int kconsole_isr_record(char const* buf, size_t n)
+    int kconsole_isr_record(char const* buf, size_t n, bool again)
     {
+        (void)again;
 #if KICKOS_CONSOLE_RTT
-        rtt_write_line(buf, n);
+        if (not again)
+        {
+            rtt_write_line(buf, n);
+        }
 #endif
 #if KICKOS_CONSOLE_CHIP
         IrqLock lock;

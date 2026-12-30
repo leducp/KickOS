@@ -1619,6 +1619,7 @@ namespace kickos
         FarSendWaits& w = kernel().far_send;
         uint32_t const bit = 1u << node;
         w.stop_owed = w.stop_owed | (bit & ~w.stopped);
+        w.stop_unsaid = w.stop_unsaid | (bit & ~w.stopped);
         w.stopped = w.stopped | bit;
     }
 
@@ -1659,6 +1660,35 @@ namespace kickos
                 far_held_clear(h);
                 amp::inbound_withdraw(h.record);
             }
+        }
+    }
+
+    void endpoint_far_stopped_say(void)
+    {
+        FarSendWaits& w = kernel().far_send;
+        for (uint32_t node = 0; w.stop_unsaid != 0u and node < amp::NODE_MAX; node++)
+        {
+            uint32_t const bit = 1u << node;
+            bool again = false;
+            {
+                IrqLock lock;
+                if ((w.stop_unsaid & bit) == 0u)
+                {
+                    continue;
+                }
+                w.stop_unsaid = w.stop_unsaid & ~bit;
+                again = (w.stop_refused & bit) != 0u;
+            }
+            char line[diag::kNodeStoppedMax];
+            size_t const n = diag::node_stopped_line(line, node);
+            if (kconsole_isr_record(line, n, again) != 0)
+            {
+                continue;
+            }
+            IrqLock lock;
+            w.stop_unsaid = w.stop_unsaid | bit;
+            w.stop_refused = w.stop_refused | bit;
+            (void)console_tx_room_want(console_tx_line_needed(line, n, KICKOS_CONSOLE_CRLF));
         }
     }
 

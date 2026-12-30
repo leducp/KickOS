@@ -109,6 +109,7 @@ namespace kickos
         uint32_t g_held_len = 0;
         uint32_t g_held_off = 0;
         uint32_t g_console_noted = 0;
+        uint32_t g_room_wanted = 0;
         uint32_t g_console_reclaimed = 0;
         char const* g_fault_fmt[FAULT_FMT_MAX] = {};
         uint32_t g_fault_fmts = 0;
@@ -526,6 +527,7 @@ namespace kickos
             g_held_len = 0;
             g_held_off = 0;
             g_console_noted = 0;
+            g_room_wanted = 0;
             g_console_reclaimed = 0;
             g_fault_fmts = 0;
             g_console_window_held = false;

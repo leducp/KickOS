@@ -255,8 +255,9 @@ extern "C"
         return 0;
     }
 
-    int console_tx_room_want(uint32_t)
+    int console_tx_room_want(uint32_t needed)
     {
+        kickos::testfix::g_room_wanted = needed;
         return 0;
     }
 

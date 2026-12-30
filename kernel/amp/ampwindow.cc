@@ -1521,24 +1521,28 @@ namespace kickos
 
         void calls_open(void)
         {
-            IrqLock lock;
-            g_calls_held.of[self()] = false;
-            node_service(lock);
+            {
+                IrqLock lock;
+                g_calls_held.of[self()] = false;
+                node_service(lock);
+            }
+            // A node that stopped before this one booted.
+            endpoint_far_stopped_say();
         }
     }
 }
 
 extern "C" void kickos_amp_node_service(void)
 {
-    ::kickos::IrqLock lock;
-#if KICKOS_AMP_CLOCK_SHARED
-    ::kickos::realtime_rekey(lock);
-#endif
-    ::kickos::amp::node_service(lock);
-    // Not inside node_service: the IRQ red zone does not hold both frames. Inert on a node that
-    // runs no kernel, whose wait table is zeroed.
-    ::kickos::endpoint_far_send_wake(lock);
     {
+        ::kickos::IrqLock lock;
+#if KICKOS_AMP_CLOCK_SHARED
+        ::kickos::realtime_rekey(lock);
+#endif
+        ::kickos::amp::node_service(lock);
+        // Not inside node_service: the IRQ red zone does not hold both frames. Inert on a node that
+        // runs no kernel, whose wait table is zeroed.
+        ::kickos::endpoint_far_send_wake(lock);
         uint32_t const me = ::kickos::amp::self();
         ::kickos::amp::ring_hold(me);
         if (::kickos::amp::runs_kernel(me))
@@ -1547,6 +1551,10 @@ extern "C" void kickos_amp_node_service(void)
         }
         ::kickos::endpoint_far_held_withdrawn(lock);
         ::kickos::amp::ring_flush(me);
+    }
+    if (::kickos::amp::runs_kernel(::kickos::amp::self()))
+    {
+        ::kickos::endpoint_far_stopped_say();
     }
 }
 

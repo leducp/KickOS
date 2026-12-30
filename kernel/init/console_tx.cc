@@ -283,13 +283,32 @@ int console_tx_insert_line(char const* buf, size_t n, int crlf)
     return static_cast<int>(n);
 }
 
+// On a backend with no TX interrupt, the queued bytes that find a slot free now. Caller holds
+// IrqLock. noinline: tests/static/trap_redzone_indirect.txt binds the backend calls to this body.
+static __attribute__((noinline)) void push_free(ConsoleTxRing& r)
+{
+    while (r.irq_line < 0 and r.used() != 0 and r.backend->slot_free() != 0)
+    {
+        uint8_t const b = static_cast<uint8_t>(r.buf[r.tail]);
+        r.tail = (r.tail + 1u) & r.mask;
+        r.backend->push(b);
+    }
+}
+
 int console_tx_insert_isr(char const* buf, size_t n, int crlf)
 {
-    ConsoleTxRing const& r = tx();
-    if (n == 0 or not r.armed or r.irq_line < 0 or not insert_locked(buf, n, crlf))
+    ConsoleTxRing& r = tx();
+    if (n == 0 or not r.armed)
     {
         return 0;
     }
+    // Before the line, to make room for it, and after.
+    push_free(r);
+    if (not insert_locked(buf, n, crlf))
+    {
+        return 0;
+    }
+    push_free(r);
     return static_cast<int>(n);
 }
 

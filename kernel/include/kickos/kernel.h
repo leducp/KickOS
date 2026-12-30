@@ -62,11 +62,12 @@ namespace kickos
     // system's end, where this death ends that driver too.
     void krecord_end(Task const* ending = nullptr);
     // From an interrupt: one record line, held for a published console's driver and handed to it
-    // at once, or queued in a kernel-owned ring that a TX interrupt drains. 0 where it was dropped:
-    // no held record could take it whole, or the console is reclaimed or panicked, its ring
-    // unarmed, full or with no TX interrupt. It never waits on the device: at most its first byte
-    // goes to a free TX slot, to start the drain.
-    int kconsole_isr_record(char const* buf, size_t n);
+    // at once, or queued in a kernel-owned ring. 0 where it was refused: no held record could take it
+    // whole, or the console is reclaimed or panicked, its ring unarmed or full. It never waits on the
+    // device: at most its first byte goes to a free TX slot, to start the drain, and with no TX
+    // interrupt the bytes that find a slot free, the rest ahead of the next line written. `again`
+    // offers a refused line once more, which RTT has already.
+    int kconsole_isr_record(char const* buf, size_t n, bool again = false);
     // A thread ended inside its record or its kernel console write never reaches their ends: its
     // open record is dropped, its line and its chip-writer bracket left.
     void kconsole_slain(void);

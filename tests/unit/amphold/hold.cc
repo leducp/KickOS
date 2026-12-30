@@ -231,6 +231,10 @@ namespace kickos
                     KSeam::SetUp();
                     amp_reset();
                     amphold::g_raises = 0;
+                    amphold::g_printed.clear();
+                    amphold::g_offers = 0;
+                    amphold::g_offers_again = 0;
+                    amphold::g_console_full = false;
                     amphold::g_raise_mask = 0;
                     g_after_service = nullptr;
                     amphold::g_after_snapshot = nullptr;
@@ -3680,6 +3684,50 @@ namespace kickos
             kos_reply_recv_opts opts{};
             EXPECT_EQ(receive_now(ep, &opts), -KOS_EAGAIN);
             EXPECT_TRUE(rbuf_untouched(g_rbuf));
+        }
+
+        // --- the line that says so ----------------------------------------------------------
+        TEST_F(AmpHold, each_stopped_node_is_printed_once)
+        {
+            run_above_the_waiters();
+            doorbell();
+            EXPECT_EQ(amphold::g_offers, 0u);
+            both_peers_die(nullptr);
+            EXPECT_EQ(amphold::g_printed, "KickOS: node 1 stopped\nKickOS: node 2 stopped\n");
+            doorbell();
+            kickos_amp_node_stopped(PEER);
+            doorbell();
+            EXPECT_EQ(amphold::g_offers, 2u) << "a line was offered again";
+        }
+
+        TEST_F(AmpHold, a_node_that_stopped_before_this_one_booted_is_printed_as_its_calls_open)
+        {
+            notice_of(PEER).store(amp::NODE_STOPPED);
+            amp::window_init();
+            amp::calls_open();
+            EXPECT_EQ(amphold::g_printed, "KickOS: node 1 stopped\n");
+        }
+
+        TEST_F(AmpHold, a_stopped_nodes_line_a_full_console_refused_is_offered_again)
+        {
+            run_above_the_waiters();
+            amphold::g_console_full = true;
+            peer_dies(nullptr);
+            EXPECT_EQ(amphold::g_offers, 1u);
+            EXPECT_EQ(amphold::g_offers_again, 0u);
+            EXPECT_EQ(g_room_wanted, strlen("KickOS: node 1 stopped\n")) << "nothing brings the line back";
+            amphold::g_console_full = false;
+            endpoint_far_stopped_say();
+            EXPECT_EQ(amphold::g_printed, "KickOS: node 1 stopped\n");
+            EXPECT_EQ(amphold::g_offers_again, 1u) << "a debug probe reads the line twice";
+            endpoint_far_stopped_say();
+            EXPECT_EQ(amphold::g_offers, 2u);
+        }
+
+        TEST(AmpLine, a_node_of_two_digits_fits_its_line)
+        {
+            char line[diag::kNodeStoppedMax];
+            EXPECT_EQ(std::string(line, diag::node_stopped_line(line, 31u)), "KickOS: node 31 stopped\n");
         }
 
         // --- a node its chip stopped ------------------------------------------------------

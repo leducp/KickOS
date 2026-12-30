@@ -92,9 +92,9 @@ int console_tx_armed(void);
 // (console_room_wait).
 int console_tx_insert_line(char const* buf, size_t n, int crlf);
 
-// Caller holds IrqLock. The whole line into an armed ring that a TX interrupt drains, or 0: an
-// unarmed ring, one with no TX interrupt and a full one each refuse it, so nothing waits on the
-// device.
+// Caller holds IrqLock. The whole line into an armed ring, or 0: an unarmed ring and a full one
+// refuse it. Nothing waits on the device: where no TX interrupt drains the ring, the bytes that find
+// a slot free go out, and the rest ahead of the next line a producer writes.
 int console_tx_insert_isr(char const* buf, size_t n, int crlf);
 
 // The ring bytes a line takes once crlf expands each '\n' to CR+LF.
@@ -114,8 +114,8 @@ int console_tx_room_want(uint32_t needed);
 // The bytes that have left the ring since it was armed, modulo 2^32; 0 while it is not armed.
 uint32_t console_tx_sent(void);
 
-// The drain freed the room a waiting writer asked for, in console.cc: wakes every writer waiting
-// on the console.
+// The drain freed the room a waiting writer asked for, in console.cc: prints the line of a stopped
+// AMP peer the ring refused, then wakes every writer waiting on the console.
 void console_tx_room_freed(void);
 
 // The synchronous line writer, in console.cc. Takes RAW bytes and expands '\n' to CR+LF

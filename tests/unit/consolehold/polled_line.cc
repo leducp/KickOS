@@ -145,8 +145,8 @@ TEST(ConsolePolledLine, AnInterruptsRecordGoesIntoAnArmedRing)
     });
 }
 
-// No ring to queue an interrupt's record in, or none a TX interrupt drains: it is dropped and
-// says so, never written at the device from the interrupt.
+// No ring to queue an interrupt's record in: it is dropped and says so, never written at the device
+// from the interrupt.
 TEST(ConsolePolledLine, AnInterruptsRecordOnAnUnarmedRingIsDroppedNotPolled)
 {
     run_isolated([]() {
@@ -159,14 +159,31 @@ TEST(ConsolePolledLine, AnInterruptsRecordOnAnUnarmedRingIsDroppedNotPolled)
     });
 }
 
-TEST(ConsolePolledLine, AnInterruptsRecordOnARingWithNoTxInterruptIsDroppedNotPolled)
+// With no TX interrupt behind the ring, the interrupt sends what finds a slot free, and makes room by
+// it: a node that prints nothing more still shows the line.
+TEST(ConsolePolledLine, AnInterruptsRecordOnARingWithNoTxInterruptLeavesWhileSlotsAreFree)
 {
     run_isolated([]() {
         consoleseam::reset(kRing, -1);
         g_record_took = -1;
         isr_record();
-        EXPECT_EQ(g_record_took, 0);
-        EXPECT_EQ(consoleseam::wire(), "") << "the interrupt drained its record polled";
+        EXPECT_EQ(g_record_took, static_cast<int>(kRecord.size()));
+        EXPECT_EQ(consoleseam::wire(), kRecord);
+    });
+}
+
+TEST(ConsolePolledLine, AnInterruptsRecordOnABusyChannelWithNoTxInterruptWaitsForTheNextLine)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing, -1);
+        consoleseam::set_slot_free(0);
+        g_record_took = -1;
+        isr_record();
+        EXPECT_EQ(g_record_took, static_cast<int>(kRecord.size()));
+        EXPECT_EQ(consoleseam::wire(), "") << "the interrupt pushed into a busy channel";
+        consoleseam::set_slot_free(1);
+        kickos::kputs("next\n");
+        EXPECT_EQ(consoleseam::wire(), kRecord + "next\n");
     });
 }
 

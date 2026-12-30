@@ -53,6 +53,8 @@ slot console_tx.cc:insert_locked@2/3 slot_free
 slot console_tx.cc:insert_locked@3/3 push
 slot console_tx.cc:drain_in_producer@1/2 slot_free
 slot console_tx.cc:drain_in_producer@2/2 push
+slot console_tx.cc:push_free@1/2 slot_free
+slot console_tx.cc:push_free@2/2 push
 
 backend armv7m blackpill chip_stm32f411.cc:f4_tx_
 backend armv7m blackpill-flat chip_stm32f411.cc:f4_tx_

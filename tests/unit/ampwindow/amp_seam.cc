@@ -7,12 +7,15 @@
 //
 // which is arch_cpu_id, arch_ipi_send, arch_ipi_fence, endpoint_far_call_deliver,
 // endpoint_far_hold, endpoint_far_reply_deliver, endpoint_far_send_wake,
-// endpoint_far_node_stopped, endpoint_far_stopped_abort and kickos_amp_node_stopped at four nodes;
+// endpoint_far_node_stopped, endpoint_far_stopped_abort, endpoint_far_stopped_say and
+// kickos_amp_node_stopped at four nodes;
 // kmemcpy folds to memcpy where no address space is enforced. One thread of execution runs the
 // arms, so the doorbell only records: servicing it here would take a call an arm has not yet
 // inspected.
 
 #include "amp_seam.h"
+
+#include <gtest/gtest.h>
 
 #include <kickos/ampwindow.h>
 #include <kickos/irqlock.h>
@@ -49,6 +52,7 @@ namespace kickos
         uint32_t g_reply_hold = 0;
         uint32_t g_stopped = 0;
         uint32_t g_replies_at_stop = 0;
+        uint32_t g_says = 0;
 
         void reset()
         {
@@ -120,6 +124,7 @@ namespace kickos
             g_reply_hold = 0;
             g_stopped = 0;
             g_replies_at_stop = 0;
+            g_says = 0;
         }
     }
 
@@ -180,6 +185,12 @@ namespace kickos
 
     void endpoint_far_stopped_abort(Held)
     {
+    }
+
+    void endpoint_far_stopped_say(void)
+    {
+        EXPECT_EQ(0u, ampfix::g_mask_depth) << "the line of a stopped node is printed under the lock";
+        ampfix::g_says++;
     }
 
     // A caller that takes the reply HOLDS it: releasing it is the arm's, as landing it is a

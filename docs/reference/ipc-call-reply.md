@@ -919,7 +919,8 @@ next doorbell service:
   order: a last print line or a last sensor value is still of use, and its bytes are in the window, not in
   the dead node's memory. A send its sender had withdrawn before the stop is not delivered. Where the
   endpoint dies first, the send goes with it. A blocked send between two threads of one node still dies
-  with its sender.
+  with its sender;
+- prints `KickOS: node <n> stopped` on its kernel's console, once (`console.md`, *An AMP node's console*).
 
 `-KOS_EPIPE` does not say whether the stopped node had taken the request. Nothing else changes for the
 peer, and only a chip reset brings the node back.

@@ -2911,6 +2911,15 @@ namespace
         EXPECT_EQ(answers.head.v[0].load(), answers.tail.v[0].load()) << "the dropped call was answered";
     }
 
+    TEST_F(AmpWindow, a_doorbell_prints_the_nodes_that_stopped_with_the_lock_released)
+    {
+        fix::g_node = NODE_A;
+        kickos_amp_node_service();
+        EXPECT_EQ(1u, fix::g_says);
+        amp::calls_open();
+        EXPECT_EQ(2u, fix::g_says);
+    }
+
     // =======================================================================================
 
     struct AmpCount : public AmpWindow
