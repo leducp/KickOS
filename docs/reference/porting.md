@@ -1688,7 +1688,7 @@ same core: a thread handling a line does not migrate, so the core a backend is h
 every later touch and wake of the line happens on. `irq_claim` calls `arch_irq_route(line, core)`
 with the claimer's own kernel core index, after its last exit that can fail, and the release of the last capability naming the line
 calls it with `KICKOS_IRQ_ROUTE_NONE`. The line is masked across both calls: a claim leaves it
-masked until the first wait arms it, and the release masks it BEFORE it drops the route, so the
+masked until the first wait or ack arms it, and the release masks it BEFORE it drops the route, so the
 mask reaches the core the old route names.
 
 **After a route, every raise of that line is taken on that core, an `arch_irq_inject` from any

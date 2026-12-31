@@ -41,8 +41,6 @@ struct kos_eth_link_state link = {0};
 struct kos_eth_config cfg = {0};
 cfg.rx_count = 8;
 cfg.tx_count = 8;
-kos_cap_t const events = kos_grant_notify("/self/events");
-uint32_t const event = kos_grant_watch("/dev/eth0");
 int32_t rc = kos_eth_open(&port, "/dev/eth0", &cfg);
 while (rc == 0 && link.up == 0)
 {
@@ -54,7 +52,7 @@ while (rc >= 0)
     rc = kos_eth_receive(&port, frame, sizeof(frame)); /* the length of the frame */
     if (rc == -KOS_EAGAIN)
     {
-        rc = kos_notify_wait(events, event, KOS_NEVER, NULL);
+        rc = kos_event_wait(port.event, KOS_NEVER, NULL);
         continue;
     }
     /* ... */
@@ -103,9 +101,11 @@ the same rings, so a program may mix them.
 
 ## Waiting
 
-The class has no wait of its own. One bit of the task's notification covers a received frame and, after a refused send,
-room in the transmit ring. A second port is a second bit of the same wait. The bit does not say what happened, so a
-program looks at both directions it uses.
+The class has no wait of its own. The open takes the event the lines of the port raise, which the task's `watches` give them, and keeps
+it in `port.event`: one bit of the task's notification for a received frame and, after a refused send, room in the
+transmit ring. A second port is a second bit of the same wait. The bit does not say what happened, so a
+program looks at both directions it uses, and one thread waits for a port. A program that attached the line itself
+gives its own event, `cfg.event`. A port the task does not watch is refused, `-KOS_EACCES`.
 
 **No wake is lost.** The interrupt line is a level, up for as long as an event stands in the controller. A call that
 answers `-KOS_EAGAIN` clears the event first and looks at the ring again after it. So:

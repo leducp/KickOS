@@ -249,19 +249,19 @@ $ grep -E '\.kind|\.cap_slot|\.base|\.size' build/frdmk64f/kickos_compose/k64dsp
             .kind = KOS_GRANT_HOLD_USE,
             .cap_slot = KOS_SPAWN_DELEGATED_CAP0 + 1,
 $ arm-none-eabi-nm -C $PROXY | grep -E ' t (kos_spi_|main|kickos::spi::(engine::clock|proxy.*transfer))' | sort
-00012378 t main
-000127bc t kos_spi_bus_open_window
-00012810 t kos_spi_bus_open
-00012ba8 t kickos::spi::engine::clock(kos_spi_device*, unsigned char*, unsigned long, bool)
-000131c8 t kos_spi_device_open
-000131f6 t kos_spi_transfer
-000132cc t kos_spi_begin
-00013334 t kos_spi_end
-00014658 t main
-00014a74 t kos_spi_device_open
-00014aa2 t kos_spi_transfer
-00014d56 t kickos::spi::proxy::(anonymous namespace)::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)
-00014e40 t kos_spi_bus_connect
+00012ab8 t main
+00012f5c t kos_spi_bus_open_window
+00013034 t kos_spi_bus_open
+000133a8 t kickos::spi::engine::clock(kos_spi_device*, unsigned char*, unsigned long, bool)
+00013978 t kos_spi_device_open
+000139a8 t kos_spi_transfer
+00013a80 t kos_spi_begin
+00013ae8 t kos_spi_end
+000150f0 t main
+000154e4 t kos_spi_device_open
+00015514 t kos_spi_transfer
+000157c8 t kickos::spi::proxy::(anonymous namespace)::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)
+000158b0 t kos_spi_bus_connect
 ```
 
 Each task has its own copy of the code it runs, its `main` first. The driver's comes first in memory and the
@@ -334,15 +334,7 @@ bring-up, through the class:
 ```cpp
         void start(char const* name)
         {
-            struct kos_spi_bus_config cfg = {};
-            kos_cap_t const events = kos_grant_notify("/self/events");
-            // An engine that polls needs no line.
-            if (events != KOS_CAP_NONE)
-            {
-                cfg.notify = events;
-                cfg.events = ANY_EVENT;
-            }
-            int32_t const opened = kos_spi_bus_open(&bus_, name, &cfg);
+            int32_t const opened = kos_spi_bus_open(&bus_, name, nullptr);
             if (opened != 0)
             {
                 end(opened);
@@ -350,9 +342,10 @@ bring-up, through the class:
         }
 ```
 
-This task watches nothing, so it has no notification, and the engine reads no `events`. `kos_spi_bus_open` looks
-the name up in the board's devices, and asks for this task's window of the device it is over (`resolve`). A task
-that holds none is refused `-KOS_EACCES`.
+`kos_spi_bus_open` looks the name up in the board's devices, and asks for this task's window of the device it is
+over (`resolve`). A task that holds none is refused `-KOS_EACCES`. Then it looks for the event of the bus, what its
+interrupt raises in this task (`event_arm`). This task watches nothing, so there is none, and this engine polls: it
+asks for none. An engine that waits for its interrupt would refuse here, `-KOS_EACCES`.
 
 The task holds the window, so this is its **own bus**: the open goes to the engine, and when the engine
 accepts it, stores in the bus a pointer to a small constant table of the engine's functions. Every later
@@ -453,7 +446,7 @@ The bus is open. The driver enters `run` and never leaves it while the system ru
 
 `kos_reply_recv` is the fused "reply to the last caller, then wait for the next one" syscall. On
 the first pass there is no caller yet (`client` is `KOS_REPLY_NONE`), so it only waits, on the
-endpoint `every`, which `kos_grant_endpoint("/dev/spi0")` found in the slot the task's create
+endpoint `every`, which `kos_find_served("/dev/spi0", &every)` found in the slot the task's create
 put it in. The thread parks ([05, Stop 3](05-call-and-reply.md)). This client opens no transaction, so
 `held()` is never true here and the loop stays on that endpoint. The open transaction is the one thing the driver
 remembers from a request to the next: it keeps nothing of its clients or of their devices.
@@ -484,7 +477,7 @@ receive (nothing else in this system receives on a watched endpoint). Then `brea
 ### Stop 6: the client connects to the bus through the SPI class
 **Where:** `user/apps/frdmk64f/k64dspi/main.cc`, `main`, `open_device`;
 `user/src/spi_connect.cc`, `kos_spi_bus_connect`, `device_open`, `request`, `ask`; `user/src/grant_lookup.cc`,
-`served_endpoint`; `user/src/spi_calls.cc`
+`kos_find_endpoint`; `user/src/spi_calls.cc`
 
 The client connects to the bus by the path the composition used:
 
@@ -493,8 +486,8 @@ The client connects to the bus by the path the composition used:
 ```
 
 The call says that another task serves the bus, so the reader knows what comes with it: each call is a
-round trip to that task, which may have other clients. `served_endpoint` looks for a use of that path
-among the grants of the client's own declaration, which `kos_self()` names, and returns its `cap_slot`. There
+round trip to that task, which may have other clients. `kos_find_endpoint` looks for a use of that path
+among the grants of the client's own declaration, which `kos_self()` names, and gives its `cap_slot`. There
 is no kernel call: the slot was decided at build time. A path of the composition that the client has no use
 of is refused with `-KOS_EACCES`, and one nobody serves with `-KOS_ENOENT`. Nothing else is tried: a client
 that held DSPI0's window would get the same answers, and would call `kos_spi_bus_open` instead.
@@ -523,17 +516,17 @@ transfer carries it again, so the driver has nothing to remember and no client c
 
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image2_text $PROXY --disassemble=main | grep -E '\bbl\b' | head -7
-   14662:	bl	14e40 <kos_spi_bus_connect>
-   14672:	bl	15648 <ksnprintf>
-   14678:	bl	14a04 <kos_print>
-   14690:	bl	14a74 <kos_spi_device_open>
-   146aa:	bl	15648 <ksnprintf>
-   146b0:	bl	14a04 <kos_print>
-   146d6:	bl	14aa2 <kos_spi_transfer>
+   150fa:	bl	158b0 <kos_spi_bus_connect>
+   1510a:	bl	160dc <ksnprintf>
+   15110:	bl	15474 <kos_print>
+   1512c:	bl	154e4 <kos_spi_device_open>
+   15142:	bl	160dc <ksnprintf>
+   15148:	bl	15474 <kos_print>
+   15174:	bl	15514 <kos_spi_transfer>
 ```
 
 On a board: `break kos_spi_device_open`, `continue`, `finish`. Expect the return value in `$r0` to
-be the achieved rate. With the core at 120 MHz the DSPI runs off a 60 MHz bus clock, and a 10 MHz
+be 0: the achieved rate is in the handle, `dev.hz`. With the core at 120 MHz the DSPI runs off a 60 MHz bus clock, and a 10 MHz
 request divides exactly (`/3` then `/2`), so expect `10000000`, and the client's line
 `[k64dspi] device open rc=0 achieved=10000000 Hz`. <!-- unverified: needs a FRDM-K64F -->
 
@@ -802,8 +795,7 @@ And the source says so, in the one place where the two images part:
 
 ```cpp
 #if K64DSPI_LOCAL
-        struct kos_spi_bus_config const bcfg = {}; // the engine polls its FIFOs
-        int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", &bcfg);
+        int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", nullptr);
         // ...
 #else
         int32_t const brc = kos_spi_bus_connect(bus, "/dev/spi0");
@@ -967,21 +959,20 @@ Statically, the driver's `main` in the image:
 
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY --disassemble=main | grep -E '\bbl\b'
-   12386:	bl	135b6 <__wrap_exit>
-   12390:	bl	12626 <memset>
-   1239c:	bl	13532 <kos_grant_notify>
-   123ba:	bl	12810 <kos_spi_bus_open>
-   123ca:	bl	1350a <kos_grant_endpoint>
-   123d2:	bl	1352a <kos_grant_hold>
-   123ea:	bl	13170 <kickos_monotonic_now>
-   123fa:	bl	13334 <kos_spi_end>
-   12442:	bl	13108 <kos_reply_recv>
-   124dc:	bl	122fe <(anonymous namespace)::Service::transfer(kos_spi_device*, unsigned char, unsigned char*, unsigned int) [clone .isra.0]>
-   124ea:	bl	13334 <kos_spi_end>
-   1251c:	bl	12626 <memset>
-   12526:	bl	131c8 <kos_spi_device_open>
-   1257e:	bl	132cc <kos_spi_begin>
-   12598:	bl	13334 <kos_spi_end>
+   12ac6:	bl	13fca <__wrap_exit>
+   12ad0:	bl	12d82 <memset>
+   12ada:	bl	13034 <kos_spi_bus_open>
+   12af0:	bl	13e68 <kos_find_served>
+   12b06:	bl	13e7c <kos_find_hold>
+   12b1a:	bl	13920 <kickos_monotonic_now>
+   12b2a:	bl	13ae8 <kos_spi_end>
+   12b76:	bl	138f6 <kos_reply_recv>
+   12c22:	bl	12a40 <(anonymous namespace)::Service::transfer(kos_spi_device*, unsigned char, unsigned char*, unsigned int) [clone .isra.0]>
+   12c34:	bl	13ae8 <kos_spi_end>
+   12c68:	bl	12d82 <memset>
+   12c72:	bl	13978 <kos_spi_device_open>
+   12cdc:	bl	13a80 <kos_spi_begin>
+   12cf4:	bl	13ae8 <kos_spi_end>
 ```
 
 The first call is `end`, the one place it leaves from: a failed open and a refused receive branch back

@@ -239,7 +239,7 @@ admission refuses a use with no right (`form.missing`, `form.range`) and one wit
 One up to `0x7F` is a 7-bit address, and one from `0x80` to `0x3FF` a 10-bit one. A 10-bit address under `0x80` cannot be named:
 its device needs a task with its own bus. Several tasks may name the same address. The uses of one path name 16 different
 ones at most between them. Admission refuses the 17th, address 0 and one past `0x3FF` (`form.range`). The service finds
-them with one call, `kos_grant_addresses(path, &count)`, which reads the table the composition is emitted as.
+them with one call, `kos_find_addresses(path, &addresses, &count)`, which reads the table the composition is emitted as.
 
 The badge (`<kickos/sys/rights.h>`) holds, from bit 0:
 
@@ -342,7 +342,7 @@ The chip select stays asserted from the first clock to the end, and no other cli
 The calls work on an own bus too.
 
 **How the service holds the bus.** The init gives the server of a bus a second endpoint, the HOLD endpoint, and
-each client a copy of it under the badge of its use. `kos_grant_hold(path)` finds it, on both sides.
+each client a copy of it under the badge of its use. `kos_find_hold(path, &hold)` finds it, on both sides.
 `KOS_BUS_OP_BEGIN` comes on the first endpoint. From then to the `KOS_BUS_OP_END` or the deadline, the service
 receives on the hold endpoint alone, with the deadline of the transaction as the deadline of its receive. The
 requests of the other clients stay in the kernel's queue on the first endpoint, in its priority order, neither
@@ -440,8 +440,8 @@ thin transport over the SPI class: the bus it opened is its own, so each class c
 What it does in the cases that are not a transfer:
 
 - **It cannot start.** It ends, and its exit status is the errno: 13 for a device or a port its task does not
-  hold, 2 for a name no board row carries, 22 for a missing argument or for no `watches` where the engine needs
-  its interrupt.
+  hold, or for no `watches` of the bus where the engine needs its interrupt, 2 for a name no board row carries,
+  22 for a missing argument.
 - **A client's buffer is refused by the kernel** (`-KOS_EFAULT`). The loop goes on to the next request.
 - **A plain send** is dropped. Only a call is a request.
 - **It is started again.** The engine's open resets the controller and releases every chip select, and the program
@@ -495,12 +495,12 @@ master that recovery can clock SCL in the middle of the other's transfer, so suc
 struct kos_i2c_bus bus;
 struct kos_i2c_device imu;
 struct kos_i2c_device_config const cfg = {.hz = 400000, .addr = 0x68};
-kos_i2c_bus_connect(&bus, "/svc/i2c");  // an own bus: kos_i2c_bus_open(&bus, "/dev/i2c0", &bus_cfg)
-kos_i2c_device_open(&imu, &bus, &cfg);  // KOS_BUS_OP_CONFIG, answers the real rate
+kos_i2c_bus_connect(&bus, "/svc/i2c");  // an own bus: kos_i2c_bus_open(&bus, "/dev/i2c0", NULL)
+kos_i2c_device_open(&imu, &bus, &cfg);  // KOS_BUS_OP_CONFIG, the real rate in imu.hz
 kos_i2c_transfer(&imu, seg, 2, buf, len, until, &moved);  // KOS_BUS_OP_XFER
 ```
 
-Neither call tries the other, and `cfg.notify` and `cfg.events` of the open are what they are for SPI (below).
+Neither call tries the other, and the event of an own bus is what it is for SPI (below).
 
 A new controller is an engine in the chip's folder, which an `i2c_engine.h` there names `kickos::i2c::engine`, built with
 `kickos_add_class_engines(i2c ...)`. A program made of this one's source and another `kos_i2c_bus_open` serves a bus in
@@ -515,13 +515,13 @@ device and not the other's, a device that holds the bus, and a service that dies
 
 There is no separate client API. A task calls the SPI class, and says which of two kinds each bus is:
 
-- **an own bus**, `kos_spi_bus_open(&bus, name, &cfg)`: the task drives the board device `name` itself. The
-  chip's engine runs the transfer in the calling thread, with no message. `cfg.notify` is the
-  notification the lines of the bus raise, and `cfg.events` their bits in it: a task that watches the bus gives
-  `kos_grant_notify("/self/events")` and `kos_grant_watch(name)`. An engine that polls needs neither: leave both 0. With `events`, fill
-  `notify` too: left at 0, the open answers `-KOS_EBADF`. The open arms those
-  lines before it starts the controller. It answers `-KOS_ENOENT` for a name
-  no SPI device of the board has, and `-KOS_EACCES` for one whose controller the task does not hold.
+- **an own bus**, `kos_spi_bus_open(&bus, name, NULL)`: the task drives the board device `name` itself. The
+  chip's engine runs the transfer in the calling thread, with no message. An
+  engine that waits for its interrupt takes the event the lines of the bus raise, which the task's `watches` give them. The
+  open arms its lines before it starts the controller, and takes no bit of the notification. A program that
+  attached the line itself gives its own event, `cfg.event`. The open answers `-KOS_ENOENT` for a name
+  no SPI device of the board has, and `-KOS_EACCES` for one whose controller the task does not hold, or does not
+  watch where the engine needs it. An engine that polls needs no `watches`.
 - **a served bus**, `kos_spi_bus_connect(&bus, path)`: another task drives it, and each call is a message of
   this protocol to that task's endpoint. The path is any path a task serves a bus under. It answers
   `-KOS_EACCES` for a path of the composition the task has no use of, one it serves itself included, and
@@ -537,7 +537,7 @@ function that is handed an open bus works on either:
 ```c
 struct kos_spi_bus flash = {0};
 struct kos_spi_bus sensors = {0};
-kos_spi_bus_open(&flash, "/dev/spi0", &cfg);  // the composition gives the task /raw/spi4
+kos_spi_bus_open(&flash, "/dev/spi0", NULL);  // the composition gives the task /raw/spi4
 kos_spi_bus_connect(&sensors, "/dev/spi1");   // the composition gives it a use of the path
 ```
 
