@@ -373,8 +373,8 @@ extern "C"
     // passed: the thread can be preempted between the two, and hardware that finished meanwhile
     // is not a failure.
     //
-    // Size `until` for the device, not the byte count. Clock stretching is normal on real
-    // sensors and can last for a conversion.
+    // Size `until` for the bytes and for the device: at nine clocks a byte, 65535 of them take 5.9 s
+    // at 100 kHz, and clock stretching is normal on real sensors and can last for a conversion.
     //
     // A transfer never runs the line recovery. On an error it issues a STOP where it owns the
     // bus and resets its own controller at most; it clocks no SCL pulse. The original error is
@@ -397,8 +397,14 @@ extern "C"
     //                   out, KOS_NEVER included.
     //   -KOS_EMSGSIZE   on a served bus, a `len` over KOS_I2C_SERVED_LEN_MAX.
     //   -KOS_EBADF      a closed handle: zeroed, or on a bus that is closed.
-    //   -KOS_ECANCELED  the thread was cancelled in a wait. The transaction was abandoned as on
-    //                   expiry.
+    //   -KOS_ECANCELED  the thread was cancelled in a wait, and its next system call ends it. The
+    //                   controller is off the bus, or the next transfer takes it off, but not always
+    //                   with a STOP: a device stopped in the middle of a byte may hold a line, which
+    //                   that transfer answers -KOS_EBUSY. A cancel that comes between two waits may
+    //                   end the thread inside this call, which then cleans nothing up; the next
+    //                   transfer does. A thread that ends while it resets the controller's block may
+    //                   leave it stopped: each transfer is then -KOS_EBUSY until kos_i2c_bus_close
+    //                   and kos_i2c_bus_open.
     //   -KOS_EPERM      a wait was refused: the thread's core mask is not the lines' core, or the
     //                   notification is gone or may not be waited on any more. The transaction
     //                   was abandoned as on expiry.
@@ -406,6 +412,7 @@ extern "C"
     //                   reached the device. A served bus also adds what kos_i2c_device_open says
     //                   of it, and -KOS_EACCES for a segment that writes with no `write` right or
     //                   reads with no `read` right.
+    //   Any other refusal is the kernel's answer to the reset of a controller an ended thread left on.
     //
     // `xferred` is mandatory and written before every return, failures included; null is
     // -KOS_EINVAL. It counts payload bytes of `buf` across the whole list that were transferred

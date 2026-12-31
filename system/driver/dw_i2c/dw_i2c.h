@@ -5,6 +5,8 @@
 //   - a regs/dw_i2c.h in its REGDIR that defines, in kickos::dw_i2c, the block's registers and bits,
 //     FIFO_DEPTH and RATE_MAX_HZ;
 //   - a kos_periph_clock_hz that answers the block's ic_clk, which nothing changes while a bus is open;
+//   - a clock a thread reads with no system call (KICKOS_CLOCK_USER), as a cancelled transfer times its
+//     cleanup;
 //   - a kos_periph_disable that puts the block in reset, which kos_periph_enable releases: the one way
 //     to get a controller off a bus that a device holds.
 //

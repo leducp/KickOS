@@ -405,9 +405,9 @@ falls with the first word, not at the begin.
 ## Service-side discipline (invariant)
 
 **Every call is answered on EVERY loop path.** A malformed request (bad `proto` / `op`
-/ `nseg`, segment lengths exceeding the message, a deadline cut short or too far out, a reply that would not fit the
-wire) gets an immediate
-`kos_reply` carrying `status = -KOS_EINVAL`, and a chip select or an address outside the caller's badge, or a right the op
+/ `nseg`, segment lengths exceeding the message, a deadline cut short or too far out) gets an immediate
+`kos_reply` carrying `status = -KOS_EINVAL`, an I2C transfer longer than `KOS_I2C_SERVED_LEN_MAX`, whose reply might not
+fit the wire, one carrying `-KOS_EMSGSIZE`, and a chip select or an address outside the caller's badge, or a right the op
 needs that its badge lacks, one carrying `-KOS_EACCES`. A call left unanswered parks the client forever (until the
 driver dies). The service loop is: `kos_reply_recv` a request, reading the `kos_recv_info`
 nested in its opts; if `reply_to` is `KOS_REPLY_NONE` it is a plain send (not this protocol) --

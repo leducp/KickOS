@@ -765,6 +765,10 @@ namespace kickos::test::dw
             {
                 next = foreign_stop_at;
             }
+            if (next == INT64_MAX)
+            {
+                return -KOS_ECANCELED; // nothing else ever ends this park
+            }
             now = next;
         }
     }

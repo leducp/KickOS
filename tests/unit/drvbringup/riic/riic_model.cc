@@ -741,6 +741,10 @@ namespace kickos::test::riic
             {
                 return -KOS_EAGAIN;
             }
+            if (event_ == Event::NONE and until == INT64_MAX)
+            {
+                return -KOS_ECANCELED; // nothing else ever ends this park
+            }
             if (event_ == Event::NONE or event_at_ > until)
             {
                 now = std::max(now, until);
