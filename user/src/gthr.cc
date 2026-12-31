@@ -159,7 +159,7 @@ namespace
 
     int take(kos_mutex_t* m)
     {
-        return kickos_mutex_take(m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+        return kickos_mutex_lock(m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
     }
 
     // The registry a thread died editing is this library's, which no program can repair.
@@ -217,7 +217,7 @@ namespace
         {
             return EINVAL;
         }
-        int const rc = kickos_mutex_take(m, at, kind);
+        int const rc = kickos_mutex_lock(m, at, kind);
         // A deadline at or before the clock's epoch is a poll, answered -KOS_EBUSY.
         if (rc == -KOS_EBUSY)
         {
@@ -249,7 +249,7 @@ namespace
         }
         else
         {
-            rc = errno_of(kickos_mutex_take(w, untimed.ns, KOS_LIMIT_MONOTONIC));
+            rc = errno_of(kickos_mutex_lock(w, untimed.ns, KOS_LIMIT_MONOTONIC));
         }
         if (rc == 0)
         {
@@ -405,7 +405,7 @@ int __kickos_gthr_mutex_lock(__gthread_mutex_t* m)
 
 int __kickos_gthr_mutex_trylock(__gthread_mutex_t* m)
 {
-    int const rc = kickos_mutex_take(word_of(m), KOS_POLL.ns, KOS_LIMIT_MONOTONIC);
+    int const rc = kickos_mutex_lock(word_of(m), KOS_POLL.ns, KOS_LIMIT_MONOTONIC);
     if (rc == -KOS_EDEADLK)
     {
         return EBUSY;

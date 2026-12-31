@@ -22,7 +22,7 @@ kickos_add_unit_test(NAME kos_chrono
 # kos::Notification.
 kickos_add_unit_test(NAME kos_locks
   SOURCES kos_locks.cc "${PROJECT_SOURCE_DIR}/user/src/mutex.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/mutex_take.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/mutex_lock.cc"
           "${PROJECT_SOURCE_DIR}/user/src/sem.cc"
           "${PROJECT_SOURCE_DIR}/user/src/arch/sim/user_cas.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"

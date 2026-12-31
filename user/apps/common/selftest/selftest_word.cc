@@ -270,7 +270,7 @@ namespace selftest
     {
         kos_sem_post(&g_done);
         g_wdt_rc[reinterpret_cast<uintptr_t>(arg)] =
-            kickos_mutex_take(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+            kickos_mutex_lock(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
     }
     void t_mutex_dead_told()
     {
@@ -298,11 +298,11 @@ namespace selftest
         uint32_t const contended = __atomic_load_n(&g_wdt_m.word, __ATOMIC_RELAXED);
         TAP_CHECK(holder.cancel(KOS_CANCEL_SLAY) == 0);
         TAP_CHECK(hold.joined());
-        int const later = kickos_mutex_take(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
-        int const tried = kickos_mutex_take(&g_wdt_m, KOS_POLL.ns, KOS_LIMIT_MONOTONIC);
+        int const later = kickos_mutex_lock(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+        int const tried = kickos_mutex_lock(&g_wdt_m, KOS_POLL.ns, KOS_LIMIT_MONOTONIC);
         int const repairing = kos_mutex_lock(&g_wdt_m, KOS_NEVER);
         int const unlocked = kos_mutex_unlock(&g_wdt_m);
-        int const after = kickos_mutex_take(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+        int const after = kickos_mutex_lock(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
         int const released = kos_mutex_unlock(&g_wdt_m);
         tap::diag("dead told: word 0x%x, waiters %ld %ld, later %d, try %d, repair %d, after %d",
                   static_cast<unsigned>(contended), static_cast<long>(g_wdt_rc[0].load()),

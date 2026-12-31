@@ -3,7 +3,7 @@
 
 # grant_lookup.cc stays its own TU: it names kickos_table, which only a system target defines.
 # image_start.cc stays its own TU: the app's image links it, and root's entry names the init's.
-set(KICKOS_USER_SOURCES src/syscall_stubs.cc src/task_create.cc src/mutex.cc src/mutex_take.cc src/sem.cc
+set(KICKOS_USER_SOURCES src/syscall_stubs.cc src/task_create.cc src/mutex.cc src/mutex_lock.cc src/sem.cc
                         src/cond.cc src/print.cc src/init_args.cc src/root_entry.cc src/image_start.cc src/console_ring.cc
                         src/uart_calls.cc src/uart_connect.cc src/spi_calls.cc src/spi_connect.cc
                         src/i2c_calls.cc src/i2c_connect.cc
