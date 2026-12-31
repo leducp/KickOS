@@ -11,9 +11,9 @@
 // Register facts: Texas Instruments PC16550D data sheet, SNLS378C, sections 8.4.1 (FIFO interrupt
 // mode), 8.5.1 (baud generator) and 8.6 (registers).
 //
-// flush() POLLS LSR.TEMT, ASLEEP BETWEEN TWO READS: the part interrupts on its transmit
-// FIFO going empty and on nothing when the shifter does (Table 5), and the class holds no line
-// to wait on. Its bound is a time: TX_FIFO_DEPTH + 1 characters at the divisor in place.
+// THE OPEN'S WAIT FOR AN IDLE TRANSMITTER POLLS LSR.TEMT, ASLEEP BETWEEN TWO READS: the part interrupts on
+// its transmit FIFO going empty and on nothing when the shifter does (Table 5). Its bound is a time:
+// TX_FIFO_DEPTH + 1 characters at the divisor in place.
 
 #ifndef KICKOS_SYSTEM_DRIVER_NS16550_UART_NS16550_H
 #define KICKOS_SYSTEM_DRIVER_NS16550_UART_NS16550_H

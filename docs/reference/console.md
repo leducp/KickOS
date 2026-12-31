@@ -915,7 +915,8 @@ without `read`, their timing being the console's input, and states none of them 
 task's standard output carries `write` alone: the kernel badges it with `KOS_RIGHT_WRITE` and
 delivers its own held records under that badge. A task that reads the console or sets its mode holds
 a use of the console's path, `uses: [{ path: /svc/console, rights: [read] }]`, whose badge the init
-mints. A use that names no right holds none.
+mints, with the client's number among the uses of that path: two tasks with the same rights are two clients. A use that
+names no right holds none.
 
 | op | answer |
 | --- | --- |
@@ -923,12 +924,12 @@ mints. A use that names no right holds none.
 | `KOS_UART_READ` | up to `req.len` bytes, always 0 from a UART with no receive path, as the XMC4800's and the sim's console; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
 | `KOS_UART_STATS` | the driver's `struct kos_uart_stats` counters, and in `measured` one bit (`enum kos_uart_stat`) for each counter something on the channel counts: a counter whose bit is clear reads 0 and says nothing. `rx_dropped` is a lower bound: a ring's refusals always, a hardware overrun where the controller flags one |
 | `KOS_UART_SET_MODE` | the write policy below |
-| `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the reply carries the rate the channel then runs at. A request for the setting in place answers its rate and touches nothing: baud 0, the rate asked last or the rate the channel runs at, with the same frame. On a console still at the rate the kernel left, 115200 is that setting too where the rate is within 3 % of it. For any other, what was queued leaves first at the old setting, `-KOS_EBUSY` where that takes longer than a drain may, `-KOS_EAGAIN` as for a drain, and what was received before is dropped. While another change waits, a request is judged only once that one is done, against the setting it left. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
-| `KOS_UART_DRAIN` | `status` 0 once the TX ring and the device's transmit path have drained, `-KOS_EBUSY` where the driver's bound expired first, `-KOS_EAGAIN` at once where the driver holds too many of them already. With `KOS_UART_F_NONBLOCK` it tests once and answers at once; any other flag is refused `-KOS_EINVAL` |
+| `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the reply carries the rate the channel then runs at. A request for the setting in place answers its rate and touches nothing: baud 0, the rate asked last or the rate the channel runs at, with the same frame. On a console still at the rate the kernel left, 115200 is that setting too where the rate is within 3 % of it. For any other, what was queued leaves first at the old setting, however long that takes, `-KOS_EAGAIN` as for a drain, and what was received before is dropped. A request for the setting in place is answered at once though a change waits, and that change is still made. A client has one change waiting at most: a newer request of it that is not refused at once, for the setting in place too, withdraws the older, which is answered `-KOS_ECANCELED`. The changes of several clients are made in the order they came. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
+| `KOS_UART_DRAIN` | `status` 0 once the TX ring and the device's transmit path have drained, `-KOS_EAGAIN` at once where the driver holds too many of them already. With `KOS_UART_F_NONBLOCK` it tests once and answers at once, `-KOS_EAGAIN` with bytes left; any other flag is refused `-KOS_EINVAL` |
 
 **`KOS_UART_DRAIN` answers the drain's real result.** The driver replies only once its TX ring
-and the device's transmit path have drained or its bound has expired, and the reply's `status`
-says which. Every byte a sender's earlier sends delivered was taken before the request, so a
+and the device's transmit path have drained, and the reply's `status`
+says how that ended. Every byte a sender's earlier sends delivered was taken before the request, so a
 status of 0 covers them. `kos_console_flush(until)` (`<kickos/sys.h>`) is that call on a
 thread's stdout, the whole call bounded by the deadline `until`, and answers the status, so a drain that
 failed or timed out is reported as a failure. It asks again, within `until`, where the driver answers
@@ -938,17 +939,24 @@ Bytes stdio still buffers were never sent, so an app flushing its output calls
 `fflush(stdout)` first. Drained is as
 strong as the device allows: the last stop bit on every UART, and the host's acknowledgement of
 the last bulk IN packet on USB CDC, where a transfer ending on a full packet is closed by a
-zero-length one. The wait is bounded inside the driver, so a device that never drains costs that bound and
-never the endpoint. The sim's console writes to the host's standard output, and the bytes the host refuses are lost
+zero-length one. The driver sets no bound of its own: the deadline is the client's, on its call. A device that
+never drains costs the client its own deadline, or its call for good with `KOS_NEVER`, and never the endpoint.
+The sim's console writes to the host's standard output, and the bytes the host refuses are lost
 and counted nowhere, their writer having been told they were taken.
 
 The program that serves the console, `uart` or `usbcon`, keeps the drain's client and goes on serving the
 others, but for the two cases below. Bytes it takes after the drain stay in its queue until the drain is
-answered, so a client that writes without a pause cannot make another's drain fail. Its bound is 400 ms, for its queue and the device together. It keeps four
+answered, so a client that writes without a pause cannot make another's drain fail. It keeps four
 clients at a time, a `KOS_UART_CONFIGURE` that waits being one too, and answers a fifth `-KOS_EAGAIN` at once.
-It cannot tell two clients of one task or of the same rights apart, so the four places are everyone's. A client
-that gave up keeps its place until the bytes have left or the bound has passed. A change of setting whose client
-has gone while it waited is still made.
+It cannot tell two clients of one task apart, and the four places are everyone's. A client
+that gave up keeps its place until the bytes have left, and bytes taken after its request wait behind it as before.
+So on a line that never moves, four clients that gave up make every later drain answer `-KOS_EAGAIN` until the line
+moves again. `kos_uart_flush` and `kos_uart_connect` then ask again until their deadline. A change of setting whose
+client has gone while it waited is still made, unless a newer request of that client withdraws it.
+
+No interrupt says that the last byte left the shifter, so `uart` looks for it while it keeps a drain: after 100 us at
+first, then each time after twice as long, up to 10 ms. A client that gave up on a line that never moves thus costs one
+look every 10 ms, and a drain is answered at most 10 ms after its last bit.
 
 The others wait all the same in two cases:
 
@@ -1022,7 +1030,8 @@ The board's own USB port is served by another program, `usbcon` (*The USB consol
 
 ```c
 struct kos_uart gps = {0};
-int32_t rc = kos_uart_connect(&gps, "/svc/gps", &cfg); // 0, the real rate is in gps.baud
+kos_monotonic_t until = kos_after(kos_monotonic_now(), kos_s(1));
+int32_t rc = kos_uart_connect(&gps, "/svc/gps", &cfg, until); // 0, the real rate is in gps.baud
 int32_t sent = kos_uart_write(&gps, request, request_len);
 int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
 ```
@@ -1035,14 +1044,18 @@ int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
   service.
 - The connect is a `KOS_UART_CONFIGURE`. One with the setting in place, or with baud 0 and
   the same frame, needs no right. One that asks for another setting needs `config` and changes it for
-  every client of that UART. A USB console has no rate, so a connect to it is refused `-KOS_ENOTSUP`.
+  every client of that UART. Its deadline covers the wait for the bytes the driver still holds, which leave at the old
+  setting, and for the drains and changes of the other clients. After `-KOS_ETIMEDOUT` the change may still be made. A
+  USB console has no rate, so a connect to it is refused `-KOS_ENOTSUP`.
 - Other tasks may use the same service. They share one receive queue, so a byte one client reads is gone
   for the others.
 - `kos_uart_read` and `kos_uart_write` send as many messages as the length takes and stop at the first
   one the service answers short. A count below the length therefore says there is nothing more to read,
   or no more room, now, and `-KOS_EAGAIN` says that nothing moved. A refusal is a negative error where nothing
   moved, and otherwise the next call answers it.
-- `kos_uart_flush` is a `KOS_UART_DRAIN`, `kos_uart_drained` one with `KOS_UART_F_NONBLOCK`.
+- `kos_uart_flush(&gps, until)` is a `KOS_UART_DRAIN`, and with `KOS_POLL` one with `KOS_UART_F_NONBLOCK`. It means the
+  same on a UART of the task's own: 0 once the bytes have left, `-KOS_ETIMEDOUT` at the deadline, and `-KOS_EAGAIN` for
+  `KOS_POLL` with bytes left.
 - `kos_uart_close` closes the handle. The UART stays open in its driver, at the rate it has.
 
 A program that opens a UART names the class, `kickos_link_class_backends(<app> uart)` in its
@@ -1059,6 +1072,10 @@ The open takes the event the lines of the UART raise, which the task's `watches`
 interrupt before it enables the UART, and from there the kernel keeps every interrupt until a wait takes it, so a byte
 that comes before the first wait is told. It takes no bit: what another source of the notification raised is still
 there. A task that does not watch its UART opens it all the same, and polls it.
+
+`kos_uart_flush` is one loop for every engine: it asks whether the transmit path is empty, and sleeps for one character at
+the real rate, until the deadline. Every engine can answer for the shifter too, so 0 means that the last stop bit has
+left. No engine ends the flush by itself: with `KOS_NEVER` it waits for good on a line that never moves.
 
 The two channels of an XMC4800 USIC share six lines, so a task that drives one of them names the line it uses,
 `lines: { irq: /raw/usic1/sr0 }`. The open then sends the UART's interrupt to the first line of that USIC the task
@@ -1079,7 +1096,7 @@ the client waits for it with `kos_event_wait`, or beside whatever else it watche
 - after a write that took fewer bytes than it was given, once half of the driver's send buffer is free,
   for a client with `write`;
 - when the driver dies. `kos_task_status` then shows one death more, and the client connects
-  again: the connect waits until the restarted driver serves. A call the driver held when it died answers
+  again: the connect waits until the restarted driver serves, to its deadline. A call the driver held when it died answers
   `-KOS_EPIPE`.
 
 The bit does not say which, and one client's short write also wakes the other writers. Bytes that come
@@ -1106,7 +1123,7 @@ while (st.alive)
     if (st.alive and st.deaths != deaths)
     {
         deaths = st.deaths;
-        kos_uart_connect(&uart, "/svc/gps", &cfg);
+        kos_uart_connect(&uart, "/svc/gps", &cfg, KOS_NEVER);
     }
 }
 ```
@@ -1161,8 +1178,8 @@ It answers the requests of the table above, with three differences:
   `tx_dropped`. A `KOS_UART_WRITE` answers how much it took, and its client is told when there is room again.
 - `KOS_UART_CONFIGURE` is refused `-KOS_ENOTSUP`: there is no rate. The line coding a host sets is kept and given back
   to the host, and does nothing.
-- A drain is answered once the host has acknowledged the last packet, `-KOS_EBUSY` after 400 ms with bytes left, as on a
-  board with no host, and `-KOS_EIO` where a bus reset or a new configuration took a packet away before the host had it.
+- A drain is answered once the host has acknowledged the last packet, which on a board with
+  no host is never, and `-KOS_EIO` where a bus reset or a new configuration took a packet away before the host had it.
   With `KOS_UART_F_NONBLOCK` it answers 0 after such a loss too: nothing is left to send. `tx_dropped` counts it.
 
 One thread does it all. An interrupt says that a packet was taken, but none says that the controller is idle, so each

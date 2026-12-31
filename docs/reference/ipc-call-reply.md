@@ -480,7 +480,7 @@ the party that handed the capability out chose.
   validate (`kernel/include/kickos/ampwindow.h`).
 - **A badge names a client's reach and its rights** (`<kickos/sys/rights.h>`): the low
   `KOS_BADGE_SELECT_BITS` (16) are the chip selects a bus client may name, the next
-  `KOS_BADGE_CLIENT_BITS` (8) its number on that bus, and each bit above is one right
+  `KOS_BADGE_CLIENT_BITS` (8) its number among the clients of that path, and each bit above is one right
   over the service's protocol, `KOS_RIGHT_WRITE`, `READ`, `CONTROL`, `CONFIG` and `TRANSFER`. A
   service checks the right an op needs with `kos_badge_grants` before it acts on the op.
 - The init mints each badge a composition declares (`bus-service.md`, *What a client may name*). The kernel badges every task's standard output with

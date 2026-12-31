@@ -146,20 +146,27 @@ namespace tap
         }
 
         // A USB CDC console has no reader until the host opens the port, and drops what its
-        // ring cannot hold until then; each drain answers -KOS_EBUSY while nothing reads.
+        // ring cannot hold until then; no drain is answered 0 while nothing reads.
         constexpr int64_t READER_WAIT_S = 10;
+        constexpr int64_t READER_RETRY_MS = 10;
 
         bool wait_for_reader()
         {
             kos_monotonic_t const until = kos_after(kos_monotonic_now(), kos_s(READER_WAIT_S));
-            while (kos_console_flush(KOS_NEVER) == -KOS_EBUSY)
+            while (true)
             {
-                if (kos_monotonic_now().ns >= until.ns)
+                int32_t const rc = kos_console_flush(until);
+                if (rc == -KOS_ETIMEDOUT)
                 {
                     return false;
                 }
+                // A driver of its own may give up before the deadline.
+                if (rc != -KOS_EBUSY)
+                {
+                    return true;
+                }
+                kos_sleep_for(kos_ms(READER_RETRY_MS));
             }
-            return true;
         }
     }
 

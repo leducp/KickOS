@@ -457,7 +457,7 @@ namespace
         EXPECT_EQ(calls[0].args, (std::vector<uint64_t>{KOS_CAP_STDOUT, sizeof(struct kos_uart_req),
                                                         static_cast<uint64_t>(until.ns)}));
         fake::set_console_drain(-KOS_EBUSY);
-        EXPECT_EQ(kos_console_flush(soon()), -KOS_EBUSY) << "a drain whose bound expired read as drained";
+        EXPECT_EQ(kos_console_flush(soon()), -KOS_EBUSY) << "a drain its driver gave up on read as drained";
         fake::set_console_drain(0);
         fake::set_console_receives(false);
         EXPECT_EQ(kos_console_flush(soon()), -KOS_ETIMEDOUT);

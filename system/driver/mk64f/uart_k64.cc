@@ -174,7 +174,7 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
 
     // PFIFO is writable only while TE and RE are clear (RM 52.3.16), and a byte still in the
     // shifter would be truncated on the wire.
-    if (kickos::driver::front::uart_flush_spin(&found) != 0)
+    if (not kickos::driver::front::uart_idle_spin(&found))
     {
         // Nothing was written yet, so the channel is as found. The refusal stands whatever
         // the disable says.
@@ -308,21 +308,12 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     return static_cast<int32_t>(i);
 }
 
-int32_t flush(struct kos_uart* u)
-{
-    return kickos::driver::front::uart_flush_spin(u);
-}
-
-int32_t drained(struct kos_uart* u)
+bool drained(struct kos_uart* u)
 {
     // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
     // TDRE alone is only the data register handing off to the shifter; TC is set when the
     // transmitter is idle with nothing pending (RM 52.3.5).
-    if (tx_idle(u->regs))
-    {
-        return 0;
-    }
-    return -KOS_EBUSY;
+    return tx_idle(u->regs);
 }
 
 int32_t close(struct kos_uart* u)

@@ -148,15 +148,27 @@ class Emitted(unittest.TestCase):
                 self.assertIn("set(KICKOS_COMPOSE_USB_DEVICE %d)\n" % held, fragment)
 
     def test_a_use_of_a_program_s_path_carries_the_rights_it_names(self):
+        first = 1 << SELECT_BITS
         for use, badge in (("/svc/sensor", 0), ("{ path: /svc/sensor }", 0),
-                           ("{ path: /svc/sensor, rights: [read] }", 1 << RIGHT_BITS["read"]),
+                           ("{ path: /svc/sensor, rights: [read] }", first | 1 << RIGHT_BITS["read"]),
                            ("{ path: /svc/sensor, rights: [transfer, write] }",
-                            1 << RIGHT_BITS["transfer"] | 1 << RIGHT_BITS["write"])):
+                            first | 1 << RIGHT_BITS["transfer"] | 1 << RIGHT_BITS["write"])):
             with self.subTest(use=use):
                 refusals, table, path, manifest = self.table("qemu-arm64.yaml",
                                                              [("uses: [/svc/sensor]", "uses: [%s]" % use)])
                 self.assertEqual(refusals, [])
                 self.assertEqual([g.badge for g in self.grants_of(table, "app") if g.kind == "endpoint_use"], [badge])
+
+    def test_two_clients_of_a_program_with_the_same_rights_hold_two_badges(self):
+        config = 1 << RIGHT_BITS["config"]
+        use = "    uses: [{ path: /svc/sensor, rights: [config] }]\n"
+        refusals, table, path, manifest = self.table(
+            "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", use),
+                                   ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n" + use)])
+        self.assertEqual(refusals, [])
+        self.assertEqual([[g.badge for g in self.grants_of(table, task) if g.path == "/svc/sensor"]
+                          for task in ("app", "health")],
+                         [[1 << SELECT_BITS | config], [2 << SELECT_BITS | config]])
 
     def test_a_line_is_claimed_by_the_trigger_its_chip_file_states(self):
         sensor = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    lines: { a: /raw/usic0/sr2 }\n")
@@ -307,12 +319,13 @@ class Emitted(unittest.TestCase):
         self.assertEqual(refusals, [])
         uses = [(g.path, g.badge) for task in ("sensor", "app") for g in self.grants_of(table, task)
                 if g.kind == "endpoint_use"]
-        self.assertEqual(uses, [("/dev/spi0", 1 | 1 << SELECT_BITS | transfer), ("/svc/sensor", 0), ("/svc/console", read)])
+        self.assertEqual(uses, [("/dev/spi0", 1 | 1 << SELECT_BITS | transfer), ("/svc/sensor", 0),
+                                ("/svc/console", 1 << SELECT_BITS | read)])
         refusals, table, path, manifest = self.table(
             "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n",
                                     "    uses: [/svc/sensor, { path: /svc/console, rights: [write, read, control] }]\n")])
         self.assertEqual([g.badge for g in self.grants_of(table, "app") if g.path == "/svc/console"],
-                         [write | read | control])
+                         [1 << SELECT_BITS | write | read | control])
 
     def test_two_clients_of_one_chip_select_hold_two_badges_each_on_both_endpoints(self):
         transfer, none = 1 << RIGHT_BITS["transfer"], 1 << (SELECT_BITS - 1)

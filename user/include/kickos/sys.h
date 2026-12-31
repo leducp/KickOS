@@ -358,8 +358,10 @@ int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens,
 // Wait until the console driver holding this thread's stdout has written every byte sent to it
 // before, as far as its device can tell: a KOS_UART_DRAIN call on KOS_CAP_STDOUT, the whole call
 // bounded by `until` as kos_call bounds it (docs/reference/console.md). Bytes stdio still
-// buffers were never sent: fflush(stdout) first. -> 0 once drained, the driver's -KOS_EBUSY where
-// its own bound expired first, or the call's -KOS_E*: EBADF where stdout is the kernel console,
+// buffers were never sent: fflush(stdout) first. The uart and usbcon programs set no bound of their
+// own, so KOS_NEVER waits for good on a line that never moves, a USB console with no host among
+// them. -> 0 once drained, what another driver answers where it gives up first, or the call's
+// -KOS_E*: EBADF where stdout is the kernel console,
 // ETIMEDOUT where no answer came in time, EAGAIN for KOS_POLL, EIO for an answer shorter than a reply or
 // for bytes a USB host never got.
 // A driver that holds too many drains answers one more -KOS_EAGAIN at once: this asks again until `until`.

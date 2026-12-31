@@ -66,5 +66,5 @@ TEST(UartClient, the_count_returned_is_the_count_copied)
 TEST(UartClient, a_configure_reply_with_no_rate_is_an_io_error)
 {
     forge(0u, static_cast<int32_t>(sizeof(struct kos_uart_rsp)));
-    EXPECT_EQ(kos_uart_configure(2, 9600u, 8u, KOS_UART_PARITY_NONE, 1u), -KOS_EIO);
+    EXPECT_EQ(kos_uart_configure(2, 9600u, 8u, KOS_UART_PARITY_NONE, 1u, KOS_NEVER), -KOS_EIO);
 }

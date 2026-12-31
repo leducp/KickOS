@@ -36,7 +36,6 @@ namespace
     constexpr uint32_t ALL = WRITE | READ | KOS_RIGHT_CONTROL;
     constexpr size_t QUEUE = 1023u; // what the program's transmit queue holds
     constexpr size_t PACKET = KOS_USB_CDC_BULK_MAX_PACKET;
-    constexpr int64_t BOUND_NS = 400000000;
     constexpr uintptr_t WINDOW = 0x50100000u;
 
     struct Done
@@ -178,12 +177,6 @@ namespace
         Arrival a;
         a.error = error;
         return a;
-    }
-
-    // A receive nothing ends but its deadline.
-    Arrival quiet()
-    {
-        return Arrival{};
     }
 
     void run_program(std::vector<char const*> args)
@@ -482,8 +475,7 @@ extern "C"
         {
             return -KOS_ENOTIFY;
         }
-        EXPECT_NE(until, -1) << "a deadline passed that was not set";
-        g.now = until;
+        ADD_FAILURE() << "an arrival that is none";
         return -KOS_ETIMEDOUT;
     }
 
@@ -814,7 +806,7 @@ namespace
             EXPECT_EQ(status_of(2u), 0);
             ASSERT_EQ(g.untils.size(), 7u);
             EXPECT_EQ(g.untils[2], -1);
-            EXPECT_EQ(g.untils[3], 1000 + BOUND_NS);
+            EXPECT_EQ(g.untils[3], -1);
             EXPECT_EQ(g.untils[6], -1);
         });
     }
@@ -833,17 +825,32 @@ namespace
         });
     }
 
-    TEST(UsbconProgram, ADrainAnswersAtItsBoundWhereNoHostReads)
+    // The deadline is the client's own: a host that is there and does not read ends no drain, and holds up nobody else.
+    TEST(UsbconProgram, ADrainWaitsWithNoDeadlineForAHostThatReads)
     {
         alone([] {
-            run_configured({write(1u, "abc"), call(2u, request(KOS_UART_DRAIN)), quiet(), raw("on")});
-            EXPECT_EQ(status_of(2u), -KOS_EBUSY);
-            EXPECT_EQ(g.now, 1000 + BOUND_NS);
+            run_configured({write(1u, "abc"), call(2u, request(KOS_UART_DRAIN)), raw("on"),
+                            call(3u, request(KOS_UART_STATS)), host([] {
+                                EXPECT_EQ(status_of(2u), 1) << "answered with a packet the host did not take";
+                                EXPECT_EQ(status_of(3u), 0);
+                                take_packet();
+                            })});
+            EXPECT_EQ(status_of(2u), 0);
             EXPECT_EQ(g.status, -1);
+            for (int64_t const until : g.untils)
+            {
+                EXPECT_EQ(until, -1);
+            }
         });
+        // With no host at all too.
         alone([] {
-            run({write(1u, "abc"), call(2u, request(KOS_UART_DRAIN)), quiet()});
-            EXPECT_EQ(status_of(2u), -KOS_EBUSY) << "no host at all";
+            run({write(1u, "abc"), call(2u, request(KOS_UART_DRAIN)), raw("on")});
+            EXPECT_EQ(status_of(2u), 1);
+            EXPECT_EQ(g.status, -1);
+            for (int64_t const until : g.untils)
+            {
+                EXPECT_EQ(until, -1);
+            }
         });
     }
 
@@ -895,11 +902,11 @@ namespace
         });
         alone([] {
             run_configured({write(1u, "abc"), call(3u, request(KOS_UART_DRAIN, "", KOS_UART_F_NONBLOCK))});
-            EXPECT_EQ(status_of(3u), -KOS_EBUSY) << "the packet is with the controller";
+            EXPECT_EQ(status_of(3u), -KOS_EAGAIN) << "the packet is with the controller";
         });
         alone([] {
             run({write(1u, "abc"), call(3u, request(KOS_UART_DRAIN, "", KOS_UART_F_NONBLOCK))});
-            EXPECT_EQ(status_of(3u), -KOS_EBUSY) << "the bytes are in the queue";
+            EXPECT_EQ(status_of(3u), -KOS_EAGAIN) << "the bytes are in the queue";
         });
     }
 

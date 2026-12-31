@@ -7,6 +7,7 @@
 #include <kickos/driver/uart.h>
 
 #include <kickos/driver/uart_calls.h>
+#include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
 #include "class_name.h"
@@ -18,11 +19,36 @@ namespace
 {
     namespace engine = kickos::uart::engine;
 
+    // Not every controller has an interrupt for a shifter that empties, so none is waited for: the engine is
+    // asked once a character.
+    int32_t flush(struct kos_uart* u, kos_monotonic_t until)
+    {
+        kos_duration_t const step = kickos::driver::front::uart_char_time(1u, u->baud);
+        while (not engine::drained(u))
+        {
+            if (until.ns <= KOS_POLL.ns)
+            {
+                return -KOS_EAGAIN;
+            }
+            kos_monotonic_t const now = kos_monotonic_now();
+            if (until.ns <= now.ns)
+            {
+                return -KOS_ETIMEDOUT;
+            }
+            kos_monotonic_t wake = kos_after(now, step);
+            if (until.ns < wake.ns)
+            {
+                wake = until;
+            }
+            kos_sleep_until(wake);
+        }
+        return 0;
+    }
+
     constexpr struct kos_uart_calls ENGINE = {
         .read = engine::read,
         .write = engine::write,
-        .flush = engine::flush,
-        .drained = engine::drained,
+        .flush = flush,
         .close = engine::close,
     };
 

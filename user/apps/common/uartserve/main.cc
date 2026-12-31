@@ -33,7 +33,7 @@ namespace
 #if UARTSERVE_OWN
         return kos_uart_open(uart, "/dev/uart1", cfg);
 #else
-        return kos_uart_connect(uart, "/dev/uart1", cfg);
+        return kos_uart_connect(uart, "/dev/uart1", cfg, kos::after(std::chrono::seconds{5}));
 #endif
     }
 
@@ -88,7 +88,7 @@ int main(int, char**)
     rc = kos_send(kickos::apps::endpoint("/dev/uart1"), RAW, sizeof(RAW) - 1u, KOS_NEVER);
     verdict("plain send", rc >= 0, rc);
 #endif
-    rc = kos_uart_flush(&uart);
+    rc = kos_uart_flush(&uart, kos::after(std::chrono::seconds{5}));
     verdict("flush", rc == 0, rc);
     kos::print("[uartserve] rx ready\n");
     uint8_t got[WANT] = {};
@@ -115,7 +115,7 @@ int main(int, char**)
     // Sent back on the wire it came from.
     rc = kos_uart_write(&uart, got, n);
     verdict("received and sent back", rc == static_cast<int32_t>(n), rc);
-    rc = kos_uart_flush(&uart);
+    rc = kos_uart_flush(&uart, kos::after(std::chrono::seconds{5}));
     verdict("last flush", rc == 0, rc);
     rc = kos_uart_close(&uart);
     verdict("close", rc == 0, rc);

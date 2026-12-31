@@ -112,7 +112,8 @@ namespace
     int echo(struct kos_uart* uart)
     {
         int32_t const sent = kos_uart_write(uart, LINE, LINE_LEN);
-        if (sent != static_cast<int32_t>(LINE_LEN) or kos_uart_flush(uart) != 0)
+        kos_monotonic_t const until = kos_after(kos_monotonic_now(), kos_s(1));
+        if (sent != static_cast<int32_t>(LINE_LEN) or kos_uart_flush(uart, until) != 0)
         {
             return -1;
         }

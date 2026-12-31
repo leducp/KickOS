@@ -14,12 +14,21 @@
 
 #include <stdint.h>
 
+namespace kickos::uart
+{
+    // A KOS_UART_DRAIN on the service of `ep`, sent again until `until` where it holds too many of them. Its
+    // status, or what kos_call answered.
+    int32_t served_drain(kos_cap_t ep, kos_monotonic_t until);
+
+    // Waits a little ahead of the next try, or to `until`.
+    void served_retry_wait(kos_monotonic_t until);
+}
+
 struct kos_uart_calls
 {
     int32_t (*read)(struct kos_uart* u, unsigned char* dst, uint32_t n);
     int32_t (*write)(struct kos_uart* u, unsigned char const* src, uint32_t n);
-    int32_t (*flush)(struct kos_uart* u);
-    int32_t (*drained)(struct kos_uart* u);
+    int32_t (*flush)(struct kos_uart* u, kos_monotonic_t until);
     int32_t (*close)(struct kos_uart* u);
 };
 

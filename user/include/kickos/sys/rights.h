@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // A service endpoint badge, from bit 0: what a client of a bus may name, in KOS_BADGE_SELECT_BITS; the client's
-// number on that bus, so that no two clients hold one badge; then one right per bit. On an SPI bus it names chip
+// number on that path, so that no two clients hold one badge; then one right per bit. On an SPI bus it names chip
 // selects, bit d for the d-th of the board's row and the last bit for no chip select at all, and on an I2C bus
-// addresses, bit d for the d-th of kos_find_addresses.
+// addresses, bit d for the d-th of kos_find_addresses. A standard output has the number 0, in every task.
 //
 // THE ONE LIST: tools/manifest/genmanifest.py parses it as text, so keep each X(NAME, name, bit) on its
 // own line and each KOS_BADGE_*_BITS a plain `<n>u`.

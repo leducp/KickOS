@@ -42,17 +42,6 @@ namespace
         return static_cast<int32_t>(done);
     }
 
-    int32_t drain(kos_cap_t ep, uint8_t flags)
-    {
-        uint8_t msg[KOS_EP_MSG_MAX];
-        int32_t const rc = kos_uart_call_in_place(ep, msg, KOS_UART_DRAIN, flags, 0, 0);
-        if (rc > 0)
-        {
-            return 0;
-        }
-        return rc;
-    }
-
     int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     {
         uint8_t msg[KOS_EP_MSG_MAX];
@@ -115,14 +104,24 @@ namespace
         return count_or(done, took);
     }
 
-    int32_t flush(struct kos_uart* u)
+    int32_t flush(struct kos_uart* u, kos_monotonic_t until)
     {
-        return drain(u->ep, 0);
-    }
-
-    int32_t drained(struct kos_uart* u)
-    {
-        return drain(u->ep, KOS_UART_F_NONBLOCK);
+        if (kos_monotonic_now().ns < until.ns)
+        {
+            return served_drain(u->ep, until);
+        }
+        // A call whose deadline has passed has no answer to give, so the test is the service's.
+        uint8_t msg[KOS_EP_MSG_MAX];
+        int32_t const rc = kos_uart_call_in_place(u->ep, msg, KOS_UART_DRAIN, KOS_UART_F_NONBLOCK, 0, 0);
+        if (rc > 0)
+        {
+            return 0;
+        }
+        if (rc == -KOS_EAGAIN and until.ns > KOS_POLL.ns)
+        {
+            return -KOS_ETIMEDOUT;
+        }
+        return rc;
     }
 
     int32_t close(struct kos_uart*)
@@ -134,13 +133,13 @@ namespace
         .read = read,
         .write = write,
         .flush = flush,
-        .drained = drained,
         .close = close,
     };
 }
 }
 
-extern "C" int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct kos_uart_config const* cfg)
+extern "C" int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct kos_uart_config const* cfg,
+                                    kos_monotonic_t until)
 {
     if (u == nullptr or path == nullptr or cfg == nullptr)
     {
@@ -158,8 +157,12 @@ extern "C" int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct
     {
         return found;
     }
-    int32_t const rate = kos_uart_configure(ep, cfg->baud, cfg->data_bits,
-                                            cfg->parity, cfg->stop_bits);
+    int32_t rate = kos_uart_configure(ep, cfg->baud, cfg->data_bits, cfg->parity, cfg->stop_bits, until);
+    while (rate == -KOS_EAGAIN and until.ns > KOS_POLL.ns)
+    {
+        kickos::uart::served_retry_wait(until);
+        rate = kos_uart_configure(ep, cfg->baud, cfg->data_bits, cfg->parity, cfg->stop_bits, until);
+    }
     if (rate == 0)
     {
         return -KOS_EIO;

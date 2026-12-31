@@ -100,6 +100,11 @@ namespace
         g_sustained = static_cast<int>(sent);
     }
 
+    kos_monotonic_t soon()
+    {
+        return kos::after(std::chrono::seconds{5});
+    }
+
     bool service_stats(struct kos_uart_stats* out)
     {
         unsigned char st[sizeof(struct kos_uart_stats)];
@@ -142,7 +147,7 @@ namespace
         }
         struct kos_uart_stats before = {};
         struct kos_uart_stats after = {};
-        if (kos_uart_flush(&g_uart) != 0 or not stats_after_all(&before))
+        if (kos_uart_flush(&g_uart, soon()) != 0 or not stats_after_all(&before))
         {
             return -KOS_EIO;
         }
@@ -154,7 +159,7 @@ namespace
                 return rc;
             }
         }
-        int32_t const left = kos_uart_flush(&g_uart);
+        int32_t const left = kos_uart_flush(&g_uart, soon());
         if (left != 0)
         {
             return left;
@@ -238,7 +243,7 @@ int main(int, char**)
         kos_print("[uartloop] ERROR: no use of the served UART\n");
         exit(1);
     }
-    int32_t const reached = kos_uart_connect(&g_uart, NAME, &cfg);
+    int32_t const reached = kos_uart_connect(&g_uart, NAME, &cfg, soon());
     if (reached != 0 or g_uart.baud != RATE)
     {
         ksnprintf(line, sizeof(line), "[uartloop] ERROR: connect to the served UART rc %d\n", static_cast<int>(reached));
@@ -248,7 +253,7 @@ int main(int, char**)
     // This task holds no `config`, so no connect of its own moves the line under its other clients.
     struct kos_uart other = {};
     cfg.baud = 9600u;
-    int32_t const moved = kos_uart_connect(&other, NAME, &cfg);
+    int32_t const moved = kos_uart_connect(&other, NAME, &cfg, soon());
     if (moved != -KOS_EACCES)
     {
         ksnprintf(line, sizeof(line), "[uartloop] FAIL (another rate answered %d)\n", static_cast<int>(moved));
@@ -297,7 +302,7 @@ int main(int, char**)
         kos_print("[uartloop] FAIL (raw: a plain send was lost or never left)\n");
         exit(1);
     }
-    if (kos_uart_flush(&g_uart) != 0 or kos_uart_close(&g_uart) != 0)
+    if (kos_uart_flush(&g_uart, soon()) != 0 or kos_uart_close(&g_uart) != 0)
     {
         kos_print("[uartloop] FAIL (flush or close)\n");
         exit(1);

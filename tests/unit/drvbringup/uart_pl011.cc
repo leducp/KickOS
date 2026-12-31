@@ -1091,48 +1091,13 @@ namespace
     TEST_F(Pl011, a_drained_test_never_waits)
     {
         ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(engine::drained(&uart_), 0);
+        EXPECT_TRUE(engine::drained(&uart_));
         ASSERT_EQ(engine::write(&uart_, src_, 2u), 2);
-        EXPECT_EQ(engine::drained(&uart_), -KOS_EBUSY);
+        EXPECT_FALSE(engine::drained(&uart_));
         g_part.tx_held = 0u;
         g_part.shifting = true;
-        EXPECT_EQ(engine::drained(&uart_), -KOS_EBUSY) << "an empty FIFO is not a sent byte";
+        EXPECT_FALSE(engine::drained(&uart_)) << "an empty FIFO is not a sent byte";
         EXPECT_EQ(g_part.sleeps, 0u);
-    }
-
-    TEST_F(Pl011, a_flush_waits_for_the_last_stop_bit_asleep)
-    {
-        ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(engine::flush(&uart_), 0);
-        EXPECT_EQ(g_part.sleeps, 0u) << "a drained transmitter costs no sleep";
-        ASSERT_EQ(engine::write(&uart_, src_, 5u), 5);
-        EXPECT_EQ(engine::flush(&uart_), 0);
-        EXPECT_GE(g_part.sleeps, 5u);
-        EXPECT_FALSE(g_part.shifting);
-        EXPECT_EQ(g_part.tx_held, 0u);
-    }
-
-    TEST_F(Pl011, a_flush_is_bounded_by_the_fifo_and_the_shifter)
-    {
-        ASSERT_GT(open(115200u), 0);
-        ASSERT_EQ(engine::write(&uart_, src_, 80u), DEPTH);
-        g_part.shifting = true;
-        EXPECT_EQ(engine::flush(&uart_), 0) << "a full FIFO behind a busy shifter drains inside the bound";
-        EXPECT_LE(g_part.sleeps, DEPTH + 1u);
-        g_part.sleeps = 0;
-        ASSERT_EQ(engine::write(&uart_, src_, 1u), 1);
-        g_part.cr = 0u; // a stopped transmitter never drains
-        EXPECT_EQ(engine::flush(&uart_), -KOS_EBUSY);
-        EXPECT_EQ(g_part.sleeps, DEPTH + 1u);
-    }
-
-    TEST_F(Pl011, a_flush_with_no_divisor_in_place_refuses_at_once)
-    {
-        ASSERT_GT(open(115200u), 0);
-        ASSERT_EQ(engine::write(&uart_, src_, 1u), 1);
-        g_part.ibrd = 0u;
-        EXPECT_EQ(engine::flush(&uart_), -KOS_EBUSY);
-        EXPECT_EQ(g_part.sleeps, 0u) << "a sleep of no time yields and bounds nothing";
     }
 
     TEST_F(Pl011, a_close_stops_the_channel_and_a_reopen_arms_it_again)

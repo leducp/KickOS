@@ -32,7 +32,8 @@ enum kos_uart_op
     // the kernel left within 3 % of it. Any other needs `config`. For it the service sends what it holds
     // first, as for a KOS_UART_DRAIN, whose refusals it answers too. The bytes received before are
     // dropped. A refusal keeps the old setting. A byte that arrives while the setting changes, refused or
-    // not, is lost. A service whose line has no rate at all answers -KOS_ENOTSUP to every request.
+    // not, is lost. A client has one change waiting at most: a newer request that is not refused at once withdraws
+    // it, and it is answered -KOS_ECANCELED. A service whose line has no rate at all answers -KOS_ENOTSUP to every request.
     KOS_UART_CONFIGURE = 0,
     KOS_UART_WRITE = 1,     // queue bytes for TX; may accept fewer than offered
     KOS_UART_READ = 2,      // take up to len bytes from RX; may return 0
@@ -42,9 +43,9 @@ enum kos_uart_op
     // and then not applied.
     KOS_UART_SET_MODE = 4,
     // Wait until every byte the service took before this request has left the device, as far as
-    // the device can tell, bounded inside the service: status 0 once drained, -KOS_EBUSY where
-    // the bound expired first, -KOS_EAGAIN at once where too many others wait already. With
-    // KOS_UART_F_NONBLOCK it tests once and waits for nothing.
+    // the device can tell: status 0 once drained, -KOS_EAGAIN at once where too many others wait
+    // already. The deadline of the call is the only one: on a line that never moves the answer never
+    // comes. With KOS_UART_F_NONBLOCK it tests once and waits for nothing.
     KOS_UART_DRAIN = 5
 };
 
@@ -65,7 +66,7 @@ enum kos_uart_flags
     // flag with -KOS_ENOSYS rather than silently returning 0 bytes, so a client cannot
     // mistake "not supported" for "no data".
     KOS_UART_F_BLOCK = 1 << 0,
-    // KOS_UART_DRAIN: answer -KOS_EBUSY at once with bytes still in flight. Any other flag there is
+    // KOS_UART_DRAIN: answer -KOS_EAGAIN at once with bytes still in flight. Any other flag there is
     // refused with -KOS_EINVAL.
     //
     // KOS_UART_SET_MODE: O_NONBLOCK for the unframed console arm. Clear, a write waits for
@@ -270,11 +271,13 @@ static inline int kos_uart_call(kos_cap_t ep, uint8_t op, uint8_t flags, uint16_
     return n;
 }
 
-// KOS_UART_CONFIGURE. Returns the rate the channel runs at, or a negative kos_errno: those of
-// kos_uart_open (<kickos/driver/uart.h>) for the rate and the frame, -KOS_EACCES for a change asked
-// without `config`, which a service with one fixed rate gives nobody, and those of kos_call.
+// KOS_UART_CONFIGURE, answered by `until`. Returns the rate the channel runs at, or a negative kos_errno: those
+// of kos_uart_open (<kickos/driver/uart.h>) for the rate and the frame, -KOS_EACCES for a change asked
+// without `config`, which a service with one fixed rate gives nobody, -KOS_EAGAIN at once where too many others
+// wait in the service, -KOS_ECANCELED for a change a newer request of the same client withdrew, and those of
+// kos_call.
 static inline int32_t kos_uart_configure(kos_cap_t ep, uint32_t baud, uint8_t data_bits, uint8_t parity,
-                                         uint8_t stop_bits)
+                                         uint8_t stop_bits, kos_monotonic_t until)
 {
     union
     {
@@ -293,7 +296,7 @@ static inline int32_t kos_uart_configure(kos_cap_t ep, uint32_t baud, uint8_t da
     m.req.parity = parity;
     m.req.stop_bits = stop_bits;
     m.req.rsv = 0;
-    int32_t const rc = kos_call(ep, &m, sizeof(m.req), sizeof(m.answer), KOS_NEVER);
+    int32_t const rc = kos_call(ep, &m, sizeof(m.req), sizeof(m.answer), until);
     if (rc < 0)
     {
         return rc;

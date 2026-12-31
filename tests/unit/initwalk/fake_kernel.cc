@@ -2036,6 +2036,16 @@ void kos_sleep_for(kos_duration_t d)
     finish(call, 0);
 }
 
+void kos_sleep_until(kos_monotonic_t until)
+{
+    size_t const call = record("kos_sleep_until", {static_cast<uint64_t>(until.ns)});
+    if (until.ns > static_cast<int64_t>(now()))
+    {
+        advance(static_cast<uint64_t>(until.ns) - now());
+    }
+    finish(call, 0);
+}
+
 int64_t kickos_monotonic_now(void)
 {
     return static_cast<int64_t>(now());

@@ -253,11 +253,11 @@ int main(int, char**)
     for (int i = 0; i < 100 and rc == 0; i++)
     {
         (void)send_only(g_one, 1);
-        rc = kos_uart_drained(&g_one.uart);
+        rc = kos_uart_flush(&g_one.uart, KOS_POLL);
     }
-    verdict("busy after a write", rc == -KOS_EBUSY, rc);
-    rc = kos_uart_flush(&g_one.uart);
-    verdict("flushed", rc == 0 and kos_uart_drained(&g_one.uart) == 0, rc);
+    verdict("busy after a write", rc == -KOS_EAGAIN, rc);
+    rc = kos_uart_flush(&g_one.uart, kos::after(std::chrono::seconds{1}));
+    verdict("flushed", rc == 0 and kos_uart_flush(&g_one.uart, KOS_POLL) == 0, rc);
     kos::print("[uartpair] PASS\n");
     return 0;
 }

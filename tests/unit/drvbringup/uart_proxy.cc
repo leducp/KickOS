@@ -12,6 +12,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include <stdint.h>
 #include <string.h>
 
@@ -43,6 +45,11 @@ namespace
     struct kos_uart_rsp g_forged = {};
     int32_t g_forged_size = 0;
     uint32_t g_forged_rate = 0u;
+    int64_t g_now = 0;
+    std::vector<int64_t> g_untils; // the deadline of every call
+    // The service holds no more drains or changes for this many calls.
+    uint32_t g_full = 0u;
+    int64_t g_answer_ns = 0; // how long the service keeps a request, past any deadline for INT64_MAX
 
     class UartProxy : public ::testing::Test
     {
@@ -57,14 +64,18 @@ namespace
             g_forge_from = UINT32_MAX;
             g_forged = {};
             g_forged_rate = 0u;
+            g_now = 1000000;
+            g_full = 0u;
+            g_answer_ns = 0;
             cfg_.stats = &stats_;
             cfg_.baud = 115200u;
             cfg_.data_bits = 8u;
             cfg_.stop_bits = 1u;
-            ASSERT_EQ(kos_uart_connect(&uart_, NAME, &cfg_), 0);
-    EXPECT_EQ(uart_.baud, 115199u);
+            ASSERT_EQ(kos_uart_connect(&uart_, NAME, &cfg_, KOS_NEVER), 0);
+            EXPECT_EQ(uart_.baud, 115199u);
             stats_ = {};
             g_sent.clear();
+            g_untils.clear();
             for (uint32_t i = 0; i < sizeof(src_); i++)
             {
                 src_[i] = static_cast<unsigned char>(i * 7u + 1u);
@@ -126,9 +137,29 @@ static struct kos_event g_event = {};
 
 extern "C"
 {
-    int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monotonic_t)
+    int64_t kickos_monotonic_now(void)
+    {
+        return g_now;
+    }
+
+    void kos_sleep_until(kos_monotonic_t until)
+    {
+        g_now = std::max(g_now, until.ns);
+    }
+
+    // As the kernel: a call under KOS_POLL has no answer in time, and one whose deadline passed sends nothing.
+    int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monotonic_t until)
     {
         EXPECT_EQ(ep, EP);
+        if (until.ns <= kos_monotonic_t(KOS_POLL).ns)
+        {
+            return -KOS_EAGAIN;
+        }
+        if (until.ns <= g_now)
+        {
+            return -KOS_ETIMEDOUT;
+        }
+        g_untils.push_back(until.ns);
         uint32_t const at = static_cast<uint32_t>(g_sent.size());
         struct kos_uart_req req;
         memcpy(&req, buf, sizeof(req));
@@ -145,6 +176,22 @@ extern "C"
                 memcpy(static_cast<unsigned char*>(buf) + sizeof(g_forged), &g_forged_rate, sizeof(g_forged_rate));
             }
             return g_forged_size;
+        }
+        if (req.op == KOS_UART_CONFIGURE or req.op == KOS_UART_DRAIN)
+        {
+            if (g_full != 0u)
+            {
+                g_full--;
+                struct kos_uart_rsp full = {};
+                full.status = -KOS_EAGAIN;
+                memcpy(buf, &full, sizeof(full));
+                return sizeof(full);
+            }
+            if ((req.flags & KOS_UART_F_NONBLOCK) == 0u and g_answer_ns >= until.ns - g_now)
+            {
+                g_now = until.ns;
+                return -KOS_ETIMEDOUT;
+            }
         }
         if (req.op == KOS_UART_CONFIGURE)
         {
@@ -184,18 +231,18 @@ TEST_F(UartProxy, a_connect_carries_the_event_of_the_path_it_watches)
 {
     struct kos_uart u = {};
     g_event = {0x42u, 4u};
-    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(u.event.notification, 0x42u);
     EXPECT_EQ(u.event.bits, 4u);
     g_event = {};
-    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(u.event.bits, 0u);
 }
 
 TEST_F(UartProxy, a_connect_keeps_the_channel_s_rate_and_binds_the_handle)
 {
     struct kos_uart u = {};
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(u.baud, 115199u);
     EXPECT_EQ(u.ep, EP);
     EXPECT_EQ(u.regs, 0u);
@@ -210,7 +257,7 @@ TEST_F(UartProxy, a_connect_sends_the_whole_setting)
     cfg_.data_bits = 7u;
     cfg_.parity = KOS_UART_PARITY_ODD;
     cfg_.stop_bits = 2u;
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(u.baud, 9599u);
     ASSERT_EQ(g_sent.size(), 1u);
     EXPECT_EQ(g_sent[0].op, KOS_UART_CONFIGURE);
@@ -224,10 +271,10 @@ TEST_F(UartProxy, a_refused_connect_leaves_the_handle_closed_and_states_no_count
 {
     struct kos_uart u = {};
     forge(-KOS_EACCES, 0u, sizeof(struct kos_uart_rsp));
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), -KOS_EACCES);
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), -KOS_EACCES);
     g_fail_from = 0u;
     g_call_rc = -KOS_ECONNREFUSED;
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), -KOS_ECONNREFUSED);
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), -KOS_ECONNREFUSED);
     EXPECT_EQ(u.calls, nullptr);
     EXPECT_EQ(kos_counter_load(&stats_.measured), 0u);
 }
@@ -240,7 +287,7 @@ TEST_F(UartProxy, a_connect_answered_with_a_rate_of_0_is_an_io_error)
     cfg_.baud = 0u;
     cfg_.data_bits = 0u;
     cfg_.stop_bits = 0u;
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), -KOS_EIO);
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), -KOS_EIO);
     EXPECT_EQ(u.calls, nullptr);
 }
 
@@ -251,11 +298,11 @@ TEST_F(UartProxy, a_connect_answered_with_a_rate_past_the_return_type_is_an_io_e
     for (uint32_t const rate : {0x80000000u, 0xFFFFFFF3u})
     {
         g_forged_rate = rate;
-        EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), -KOS_EIO) << rate;
+        EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), -KOS_EIO) << rate;
         EXPECT_EQ(u.calls, nullptr);
     }
     g_forged_rate = 9600u;
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(u.baud, 9600u);
 }
 
@@ -274,7 +321,7 @@ TEST_F(UartProxy, a_handle_with_no_counters_reads)
 {
     struct kos_uart u = {};
     cfg_.stats = nullptr;
-    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), 0);
     received(1u);
     EXPECT_EQ(kos_uart_read(&u, dst_, sizeof(dst_)), 1);
 }
@@ -335,8 +382,8 @@ TEST_F(UartProxy, a_call_without_its_right_is_refused)
     EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 0u);
     g_badge = KOS_RIGHT_READ;
     EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_EACCES);
-    EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EACCES);
-    EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EACCES);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), -KOS_EACCES);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_EACCES);
 }
 
 TEST_F(UartProxy, a_refusal_before_any_byte_moved_is_returned)
@@ -345,8 +392,8 @@ TEST_F(UartProxy, a_refusal_before_any_byte_moved_is_returned)
     g_call_rc = -KOS_ECONNREFUSED;
     EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_ECONNREFUSED);
     EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_ECONNREFUSED);
-    EXPECT_EQ(kos_uart_flush(&uart_), -KOS_ECONNREFUSED);
-    EXPECT_EQ(kos_uart_drained(&uart_), -KOS_ECONNREFUSED);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), -KOS_ECONNREFUSED);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_ECONNREFUSED);
 }
 
 TEST_F(UartProxy, a_refusal_after_bytes_moved_gives_their_count_and_the_next_call_the_refusal)
@@ -367,8 +414,9 @@ TEST_F(UartProxy, a_reply_shorter_than_its_header_is_an_io_error)
     forge(0, 0u, static_cast<int32_t>(sizeof(struct kos_uart_rsp)) - 1);
     EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_EIO);
     EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_EIO);
-    EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EIO);
-    EXPECT_EQ(kos_uart_connect(&uart_, NAME, &cfg_), -KOS_EIO);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), -KOS_EIO);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_EIO);
+    EXPECT_EQ(kos_uart_connect(&uart_, NAME, &cfg_, KOS_NEVER), -KOS_EIO);
 }
 
 TEST_F(UartProxy, a_reply_that_claims_more_than_was_asked_is_an_io_error)
@@ -380,16 +428,79 @@ TEST_F(UartProxy, a_reply_that_claims_more_than_was_asked_is_an_io_error)
     EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_EIO);
 }
 
-TEST_F(UartProxy, a_flush_and_a_drained_are_one_drain_each_and_answer_its_status)
+TEST_F(UartProxy, a_flush_is_one_drain_and_one_under_poll_waits_for_nothing)
 {
-    EXPECT_EQ(kos_uart_flush(&uart_), 0);
-    EXPECT_EQ(kos_uart_drained(&uart_), 0);
+    kos_monotonic_t const until = {g_now + 5000000};
+    EXPECT_EQ(kos_uart_flush(&uart_, until), 0);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), 0);
     ASSERT_EQ(g_sent.size(), 2u);
     EXPECT_EQ(g_sent[0].op, KOS_UART_DRAIN);
     EXPECT_EQ(g_sent[0].flags, 0u);
+    EXPECT_EQ(g_untils[0], until.ns);
     EXPECT_EQ(g_sent[1].op, KOS_UART_DRAIN);
     EXPECT_EQ(g_sent[1].flags, static_cast<uint8_t>(KOS_UART_F_NONBLOCK));
-    forge(-KOS_EBUSY, 0u, sizeof(struct kos_uart_rsp));
-    EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EBUSY);
-    EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EBUSY);
+    forge(-KOS_EAGAIN, 0u, sizeof(struct kos_uart_rsp));
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_EAGAIN) << "bytes left";
+    EXPECT_EQ(g_sent.size(), 3u) << "asked once";
+    forge(-KOS_EIO, 0u, sizeof(struct kos_uart_rsp));
+    EXPECT_EQ(kos_uart_flush(&uart_, until), -KOS_EIO) << "the service's answer is the flush's";
+}
+
+// As an own UART answers: the deadline says how long to wait, not whether the bytes have left.
+TEST_F(UartProxy, a_flush_past_its_deadline_asks_once_whether_the_bytes_have_left)
+{
+    for (int64_t const past : {g_now, g_now - 1, int64_t{1}})
+    {
+        g_sent.clear();
+        g_forge_from = UINT32_MAX;
+        EXPECT_EQ(kos_uart_flush(&uart_, {past}), 0) << past;
+        ASSERT_EQ(g_sent.size(), 1u);
+        EXPECT_EQ(g_sent[0].flags, static_cast<uint8_t>(KOS_UART_F_NONBLOCK));
+        forge(-KOS_EAGAIN, 0u, sizeof(struct kos_uart_rsp));
+        EXPECT_EQ(kos_uart_flush(&uart_, {past}), -KOS_ETIMEDOUT) << "bytes left";
+        EXPECT_EQ(g_sent.size(), 2u);
+        forge(-KOS_EIO, 0u, sizeof(struct kos_uart_rsp));
+        EXPECT_EQ(kos_uart_flush(&uart_, {past}), -KOS_EIO);
+    }
+}
+
+TEST_F(UartProxy, a_flush_and_a_connect_end_at_their_deadline)
+{
+    g_answer_ns = INT64_MAX;
+    kos_monotonic_t until = {g_now + 5000000};
+    EXPECT_EQ(kos_uart_flush(&uart_, until), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_now, until.ns);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), 0) << "a line that never moves holds no test";
+
+    struct kos_uart u = {};
+    until.ns = g_now + 5000000;
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, until), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_now, until.ns);
+    EXPECT_EQ(u.calls, nullptr);
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_POLL), -KOS_EAGAIN);
+    EXPECT_EQ(u.calls, nullptr);
+    g_answer_ns = 0;
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, {g_now + 1}), 0);
+}
+
+// A full service is not the caller's affair: its deadline is.
+TEST_F(UartProxy, a_service_with_no_place_is_asked_again_to_the_deadline)
+{
+    int64_t const began = g_now;
+    g_full = 3u;
+    EXPECT_EQ(kos_uart_flush(&uart_, {g_now + 100000000}), 0);
+    EXPECT_EQ(g_sent.size(), 4u);
+    EXPECT_EQ(g_now - began, 6000000) << "2 ms between two tries";
+    g_full = UINT32_MAX;
+    kos_monotonic_t until = {g_now + 5000000};
+    EXPECT_EQ(kos_uart_flush(&uart_, until), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_now, until.ns) << "the last wait is cut to it";
+
+    struct kos_uart u = {};
+    g_full = 2u;
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), 0);
+    g_full = UINT32_MAX;
+    until.ns = g_now + 5000000;
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, until), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_now, until.ns);
 }

@@ -38,6 +38,8 @@ namespace
     constexpr uint32_t STALL_MAX =
         static_cast<uint32_t>((STALL_BUDGET_MS * 1000000ull) / RETRY_SLEEP_NS);
 
+    constexpr int64_t FLUSH_MS = 1000;
+
     // Flushed per line: the run ends in a reboot that takes the USB device away, and a
     // stdio buffer would go with it.
     void say(char const* s)
@@ -106,8 +108,8 @@ int main(int, char**)
         kos_sleep_for(kos_ns(RETRY_SLEEP_NS));
     }
 
-    // Before the counters are read, so tx_dropped has stopped moving.
-    (void)kos_console_flush(KOS_NEVER);
+    // Before the counters are read, so tx_dropped has stopped moving. A host that stopped reading ends it.
+    (void)kos_console_flush(kos_after(kos_monotonic_now(), kos_ms(FLUSH_MS)));
 
     uint8_t st[sizeof(struct kos_uart_stats)];
     struct kos_uart_stats stats = {};
