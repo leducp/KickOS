@@ -15,17 +15,14 @@ tasks:
     accepts: [coarse_gate, device_not_isolated]
     serves: /dev/spi0
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 
   - name: owner
     program: main
     priority: 10
-    ceiling: 10
     uses: [{ path: /dev/spi0, chip_selects: [PTC4], rights: [transfer] }]
 
   - name: intruder
     program: k64dspi_selects_intruder
     priority: 9
-    ceiling: 9
     uses: [{ path: /dev/spi0, chip_selects: [none], rights: [transfer] }]

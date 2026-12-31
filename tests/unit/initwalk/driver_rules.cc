@@ -570,6 +570,37 @@ namespace
             << fake::console();
     }
 
+    // The console's task is the one `ends` names, and returns 0 ahead of its first receive.
+    TEST_P(Console, a_clean_end_of_the_ends_task_before_it_is_ready_ends_the_system)
+    {
+        harness::Patched patched{systems::find(GetParam())};
+        patched.task("console").restart_max = KOS_RESTART_ALWAYS;
+        patched.header().flags = KOS_TABLE_ENDS_TASK;
+        patched.header().ends_task = harness::index_of(patched.system(), "console");
+        use(patched);
+        fake::set_console_receives(false);
+        fake::script({step::end("console", 0), step::die("console")});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::SHUTDOWN) << outcome.message;
+        EXPECT_EQ(outcome.status, 0);
+        EXPECT_EQ(creates_of("console").size(), 1u);
+    }
+
+    // The same with no restart left: the system ends with the status of the task.
+    TEST_P(Console, a_failed_end_of_the_ends_task_before_it_is_ready_ends_the_system_with_its_status)
+    {
+        harness::Patched patched{systems::find(GetParam())};
+        patched.task("console").restart_max = 0u;
+        patched.header().flags = KOS_TABLE_ENDS_TASK;
+        patched.header().ends_task = harness::index_of(patched.system(), "console");
+        use(patched);
+        fake::set_console_receives(false);
+        fake::script({step::end("console", 3), step::die("console")});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::SHUTDOWN) << outcome.message;
+        EXPECT_EQ(outcome.status, 3);
+    }
+
     struct Ending
     {
         char const* system;

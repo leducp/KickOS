@@ -17,6 +17,5 @@ tasks:
     program: main
     stack: 16384
     priority: 5
-    ceiling: 5
     serves: /amp/5
     maps: { /shm/ampbook: rw }

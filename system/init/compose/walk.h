@@ -50,9 +50,10 @@ namespace kickos::init
         kos_cap_t startwait; // the INSTANCE watch a STARTWAIT record holds, or KOS_CAP_NONE
         void* block;        // its reserved stack, or null
         StatusRecord* status; // a watcher's status block, a record per task it watches, or null
-        uint16_t deaths;
+        uint32_t deaths;
         uint8_t restarts_left;
         Phase phase;
+        bool failing; // its last start failed, and that was reported
     };
 
     // What a watcher reads of the task `record` keeps.
@@ -184,6 +185,8 @@ namespace kickos::init
         PrivateRecord* private_;
         Report reports_[REPORTS];
         uint16_t report_count_;
+        // A failed start of this pass left a restart, which no event announces.
+        bool retry_;
     };
 }
 

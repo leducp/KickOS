@@ -14,7 +14,6 @@ tasks:
   - name: main
     program: main
     priority: 3
-    ceiling: 3
     serves: /svc/verdict
     budgets: { threads: 1 }
 
@@ -25,13 +24,11 @@ tasks:
     watches: [/dev/spi0]
     serves: /dev/spi0
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 
   - name: slave
     program: spishare_slave
     priority: 10
-    ceiling: 10
     devices: [/raw/spi2]
     watches: [/dev/spi1]
     uses: [{ path: /dev/spi0, chip_selects: [none], rights: [transfer] }, /svc/verdict]
@@ -40,20 +37,17 @@ tasks:
   - name: imu
     program: spishare_client
     priority: 8
-    ceiling: 8
     uses: [{ path: /dev/spi0, chip_selects: [none], rights: [transfer] }, /svc/verdict]
     budgets: { threads: 1 }
 
   - name: safety
     program: spishare_client
     priority: 6
-    ceiling: 6
     uses: [{ path: /dev/spi0, chip_selects: [none], rights: [transfer] }, /svc/verdict]
     budgets: { threads: 1 }
 
   - name: fan
     program: spishare_client
     priority: 5
-    ceiling: 5
     uses: [{ path: /dev/spi0, chip_selects: [none], rights: [transfer] }, /svc/verdict]
     budgets: { threads: 1 }

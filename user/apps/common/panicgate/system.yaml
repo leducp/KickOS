@@ -17,6 +17,5 @@ tasks:
   - name: pgtask
     program: panicgate_peer
     priority: 2
-    ceiling: 2
     start: on_request
     budgets: { threads: 1 }

@@ -21,7 +21,6 @@ tasks:
   - name: echo
     program: main
     priority: 5
-    ceiling: 5
     authority: [realtime]
     serves: /amp/5
     maps: { /shm/share: rw }

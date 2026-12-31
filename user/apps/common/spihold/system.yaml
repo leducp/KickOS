@@ -16,14 +16,12 @@ tasks:
     args: [/dev/spi0, /svc/spi] # its engine opens any name
     serves: /svc/spi
     priority: 6
-    ceiling: 6
     budgets: { threads: 2 }
     restart: { max: 5 }
 
   - name: rival
     program: spihold_rival
     priority: 5
-    ceiling: 5
     serves: /svc/rival
     uses: [{ path: /svc/spi, chip_selects: [none], rights: [transfer] }]
     budgets: { threads: 1 }
@@ -31,7 +29,6 @@ tasks:
   - name: victim
     program: spihold_victim
     priority: 4
-    ceiling: 4
     serves: /svc/victim
     uses: [{ path: /svc/spi, chip_selects: [none], rights: [transfer] }]
     budgets: { threads: 2 }
@@ -40,6 +37,5 @@ tasks:
   - name: main
     program: main
     priority: 3
-    ceiling: 3
     uses: [{ path: /svc/spi, chip_selects: [none], rights: [transfer] }, /svc/rival, /svc/victim]
     budgets: { threads: 1 }

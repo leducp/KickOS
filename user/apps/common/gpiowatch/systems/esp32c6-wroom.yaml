@@ -15,7 +15,6 @@ tasks:
     program: main
     stack: 4096
     priority: 10
-    ceiling: 10
     devices: [/raw/gpio]
     accepts: [coarse_gate]
     pins: [GPIO10, GPIO11]

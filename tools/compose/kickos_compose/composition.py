@@ -22,13 +22,15 @@ COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts"
                       "reserve", "shared", "tasks", "dynamic_devices", "dma", "boot")
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
-    "name", "program", "args", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
+    "name", "program", "args", "stack", "priority", "ceiling", "cores", "devices", "lines", "serves", "uses",
     "maps", "watches", "authority", "accepts", "restart", "start", "budgets", "caps", "pins",
 )
 # The widest figure a budget states: a declaration carries each in 32 bits.
 BUDGET_BITS = 32
 # The cores a task's 32-bit core mask names.
 CORES = 32
+# KOS_RESTART_ALWAYS (<kickos/sys/table.h>).
+RESTART_ALWAYS = 255
 # What YAML reads a plain scalar as.
 YAML_STRING = "tag:yaml.org,2002:str"
 YAML_KINDS = {
@@ -160,7 +162,8 @@ class Task:
         self.stack = None
         self.priority = None
         self.ceiling = None
-        self.core = None
+        # Empty for a task the kernel places on any of its cores.
+        self.cores = []
         self.modes = {}
         self.authority = []
         # Each held authority's node, for a refusal that names its line.
@@ -355,7 +358,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     served = serve_endpoints(f, tasks)
     stdout = check_order(f, top, tasks, named, served, shared, manifest)
     check_watched_paths(f, tasks, served, chip, board, manifest, seat)
-    check_restart(f, top, named)
+    check_ends(f, top, named)
     if chip is not None:
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
         check_kernel_console_line(f, tasks, chip, board)
@@ -787,23 +790,16 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
         task.stack = f.integer(values["stack"], "%s stack" % what, 32)
     if "priority" in values:
         task.priority = f.integer(values["priority"], "%s priority" % what, 8)
+    task.ceiling = task.priority
     if "ceiling" in values:
         task.ceiling = f.integer(values["ceiling"], "%s ceiling" % what, 8)
         if task.ceiling is not None and task.priority is not None and task.ceiling < task.priority:
             f.refuse(values["ceiling"], "scheduling.ceiling",
                      "%s ceiling %d, the highest priority its threads may take, is below its priority %d, which "
-                     "its entry thread runs at; the usual value is the kernel build's top priority"
+                     "its entry thread runs at; absent, it is the priority"
                      % (what, task.ceiling, task.priority))
-    else:
-        f.refuse(item, "form.missing", "%s needs `ceiling`, the highest priority its threads "
-                 "may take; the usual value is the kernel build's top priority" % what)
-    if "core" in values:
-        core = f.integer(values["core"], "%s core" % what, 16)
-        if core is not None and core >= CORES:
-            f.refuse(values["core"], "form.range",
-                     "%s core %d is past the %d cores a task's core mask carries" % (what, core, CORES))
-        elif core is not None:
-            task.core = core
+    if "cores" in values:
+        task.cores = read_cores(f, values["cores"], "%s cores" % what)
 
     if "devices" in values:
         items = f.sequence(values["devices"], "%s devices" % what)
@@ -878,9 +874,7 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
     if "accepts" in values:
         task.accepts = check_accepts(f, values["accepts"], "%s accepts" % what, TASK_LIMITATIONS)
     if "restart" in values:
-        restart = f.fields(values["restart"], "%s restart" % what, ("max",), ("max",))
-        if restart is not None and "max" in restart:
-            task.restart_max = f.integer(restart["max"], "%s restart max" % what, 8)
+        task.restart_max = read_restart(f, values["restart"], "%s restart" % what)
     if "start" in values:
         task.on_request = f.enum(values["start"], "%s start" % what, ("init", "on_request")) == "on_request"
     if "budgets" in values:
@@ -895,6 +889,40 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
                          "%s starts on request, from a creator that passes it what it holds, so the init "
                          "grants it nothing and it has no `%s`" % (what, field))
     return task
+
+
+def read_cores(f, node, what):
+    """The cores the task may run on, as (core, its node)."""
+    items = f.sequence(node, what)
+    if items is not None and not items:
+        f.refuse(node, "form.range", "%s names no core; a task that may run on any core states no `cores`" % what)
+    cores = []
+    for item in items or ():
+        core = f.integer(item, "a core in %s" % what, 16)
+        if core is not None and core >= CORES:
+            f.refuse(item, "form.range", "%s names core %d, past the %d cores a task's core mask carries"
+                     % (what, core, CORES))
+        elif core is not None:
+            cores.append((core, item))
+    unique(f, cores, what)
+    return cores
+
+
+def read_restart(f, node, what):
+    """How many times the task is started again, RESTART_ALWAYS for `always`."""
+    if isinstance(node, ScalarNode):
+        if f.enum(node, what, ("always",)) is None:
+            return 0
+        return RESTART_ALWAYS
+    values = f.fields(node, what, ("max",), ("max",))
+    if values is None or "max" not in values:
+        return 0
+    most = f.integer(values["max"], "%s max" % what, 8)
+    if most == RESTART_ALWAYS:
+        f.refuse(values["max"], "form.range",
+                 "%s max is %d, and a count goes to %d; `restart: always` has no count"
+                 % (what, most, RESTART_ALWAYS - 1))
+    return most
 
 
 def read_args(f, node, what):
@@ -1994,14 +2022,11 @@ def check_psci(f, admitted):
                  "where the firmware answers PSCI" % (admitted.psci_from, cores, admitted.chip.name))
 
 
-def check_restart(f, top, named):
-    """A task that ends the system starts once."""
+def check_ends(f, top, named):
+    """The task that ends the system is one the init starts."""
     ending = None
     if "ends" in top and isinstance(top["ends"], ScalarNode):
         ending = named.get(top["ends"].value)
-    if ending is not None and ending.restart_max:
-        f.refuse(ending.nodes["restart"], "restart.ends",
-                 "%s ends the system, `ends` naming it, so it is never restarted" % ending.label())
     if ending is not None and ending.on_request:
         f.refuse(top["ends"], "form.inapplicable",
                  "%s starts on request, and `ends` names a task the init starts" % ending.label())

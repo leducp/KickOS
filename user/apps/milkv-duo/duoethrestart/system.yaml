@@ -20,7 +20,6 @@ tasks:
     program: duoethrestart_port
     stack: 16384
     priority: 10
-    ceiling: 10
     devices: [/raw/eth0]
     maps: { /shm/lives: rw }
     accepts: [bus_master]
@@ -32,6 +31,5 @@ tasks:
     program: main
     stack: 16384
     priority: 2
-    ceiling: 2
     maps: { /shm/lives: ro }
     watches: [port]

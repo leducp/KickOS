@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# main ends the system, and is started again for as long as it faults. The region outlives each start.
+
+version: 1
+stdout: kernel
+ends: main
+heap: 0
+
+shared:
+  - name: /shm/lives
+    size: 64
+    cache: cached
+
+tasks:
+  - name: main
+    program: main
+    priority: 2
+    maps: { /shm/lives: rw }
+    restart: always

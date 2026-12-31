@@ -41,7 +41,6 @@ tasks:
     args: [/dev/uart0, /svc/console]
     stack: 2048
     priority: 12
-    ceiling: 12
     devices: [/raw/console]
     watches: [/dev/uart0]
     serves: /svc/console
@@ -426,7 +425,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 15\n", "  table: 9\n")]
+        edits = [("  table: 16\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])
@@ -610,15 +609,18 @@ class Emitted(unittest.TestCase):
         report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
         self.assertIn("set(KICKOS_COMPOSE_HEAP 12288)\n", fragment)
 
-    def test_a_composition_naming_no_board_states_each_ceiling(self):
-        default = os.path.join("boards", "qemu-arm64", "composition.yaml")
-        os.makedirs(os.path.dirname(os.path.join(self.scratch, default)), exist_ok=True)
-        write(os.path.join(self.scratch, default), read(os.path.join(TREE, default)))
+    def test_the_cores_of_a_task_are_the_bits_of_its_mask(self):
+        refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [3, 0]\n")])
+        self.assertEqual(refusals, [])
+        self.assertEqual({t.name: t.core_mask for t in table.tasks}, {"sensor": 0x2, "app": 0x9, "health": 0})
+        self.assertIn("            .core_mask = 0x9u,\n", emit.render(table, path))
+
+    def test_a_ceiling_left_out_is_the_priority(self):
         refusals, table, path, manifest = self.table(
-            "qemu-arm64.yaml", [("board: qemu-arm64\n", ""), ("    priority: 8\n    ceiling: 8\n", "    priority: 8\n")],
-            [("descriptions:\n", "default:\n  composition: %s\ndescriptions:\n" % default)])
-        self.assertEqual([r.split(": ")[1] for r in refusals], ["form.missing"])
-        self.assertIn("task `app` needs `ceiling`", refusals[0])
+            "qemu-arm64.yaml", [("    priority: 9\n", "    priority: 9\n    ceiling: 12\n")])
+        self.assertEqual(refusals, [])
+        self.assertEqual({t.name: (t.priority, t.ceiling) for t in table.tasks},
+                         {"sensor": (9, 12), "app": (8, 8), "health": (10, 10)})
 
     # User code reads the table's places: each window of a task has one, from 0 with no gap.
     def test_each_window_of_a_task_has_a_place_of_its_own(self):
@@ -718,6 +720,14 @@ class Emitted(unittest.TestCase):
         for decl in decls:
             self.assertEqual(decl["CAP_SLOTS"] % 8, 0)
         return pools, decls, init
+
+    def test_a_restart_without_a_count_is_named_in_the_table(self):
+        for restart, stated in (("always", "KOS_RESTART_ALWAYS"), ("{ max: 254 }", "254")):
+            refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("restart: { max: 3 }", "restart: " + restart)])
+            self.assertEqual(refusals, [])
+            source = emit.render(table, path)
+            self.assertIn("            .restart_max = %s,\n" % stated, source)
+            self.assertIn(".flags = KOS_DECL_RESTARTS,", source)
 
     def test_every_pool_is_the_sum_of_its_budgets(self):
         self.check_sums("xmc4800-relax.yaml")
@@ -1187,7 +1197,7 @@ class Reserved(unittest.TestCase):
                 self.partition = False
 
         class Manifest:
-            status_record_size = 8
+            status_record_size = 12
             private_record_size = 64
 
         shared = {"/shm/a": Region(64), "/shm/b": Region(None)}

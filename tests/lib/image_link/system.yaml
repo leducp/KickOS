@@ -13,12 +13,10 @@ tasks:
   - name: main
     program: main
     priority: 2
-    ceiling: 2
     authority: [memory, system, tasks]
     budgets: { threads: 1 }
 
   - name: peer
     program: image_link_program
     priority: 3
-    ceiling: 3
     budgets: { threads: 1 }

@@ -18,6 +18,5 @@ tasks:
   - name: peer
     program: cxxterm_worker_peer
     priority: 10
-    ceiling: 10
     start: on_request
     budgets: { threads: 3 }

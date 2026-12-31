@@ -317,7 +317,7 @@ A composition naming no board takes what it leaves out of `cluster`, `heap` and 
 `program` task's `stack`, from the default composition of the build's board, the stack
 being that of the default's own `program` task, and the `accepts` only the default's platform-wide names. What it states is admitted as it is under a named board, an
 empty `accepts` included, so the one file states only what its app adds to every board's default.
-A `program` task's `ceiling` is never taken from the default: every such task states its own.
+A task's `ceiling` is never taken from the default: absent, it is the task's own `priority`.
 
 `dynamic_devices` names device windows no task holds at boot, as a task's `devices` names them, a
 register window or a port range. Each entry must be a device path of the board's chip that the
@@ -345,8 +345,9 @@ linking the system, or the target `kickos_compose(... DEFAULT <target>)` names; 
 the project may be a program KickOS ships, as `uart`, the UART driver), a driver being a program like any
 other; `args`, the strings its `main` takes after its name
 (*What a program is told*, below); `stack` and `priority`; `ceiling`, the highest
-priority the task's threads may take, at least its `priority` and within the kernel build's range;
-optionally `core`; `devices`, a list of
+priority the task's threads may take, at least its `priority` and within the kernel build's range, and its
+`priority` when absent, so only a task that starts or raises a thread above itself states one;
+optionally `cores`, a list of the cores it may run on, as `[1]` or `[2, 3]`, any of the kernel's when absent; `devices`, a list of
 device paths, each a register window or a port range, so one task can hold a DMA engine beside
 its peripheral; `lines`, a mapping from the names the task looks up to line paths, which a task that watches its
 device needs only to choose among that device's lines (*What a task watches*, below); `serves`, an
@@ -363,7 +364,7 @@ or `rw`;
 raw devices, one task to a pin, the diagnostic LED's among them; `authority`, the kernel authorities it holds; `accepts`, the grant-level
 limitations it runs with; `budgets`, its own figure per budget kind, refused below what the
 composition shows it holding; `caps`, the slots of its capability table, refused below what it is
-passed; `restart: { max: N }`; and `start`, `init` (the default: the init starts
+passed; `restart` (*When a task ends*, below); and `start`, `init` (the default: the init starts
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
 only what that creator passes, its argv included, so it takes no `args`, `uses`, `maps`, `devices`,
 `lines`, `watches` or `restart` and is never `ends`. It may `serves`: the create takes the
@@ -380,7 +381,7 @@ pins again. `kos_pinmux_set` then answers the borrower `-KOS_EACCES`, and the pa
 task with neither `restart` nor
 `start: on_request` starts once: `kos_task_create` answers `-KOS_EPERM` for a second start, on
 every board. Where `.data` loads where it runs (RV32, the ESP32), only a task that may start again
-keeps a copy of its image's `.data`. A task name and a line name are lowercase identifiers, `[a-z][a-z0-9_]*`; `core` is below 32, the table's
+keeps a copy of its image's `.data`. A task name and a line name are lowercase identifiers, `[a-z][a-z0-9_]*`; each of `cores` is below 32, the table's
 `core_mask` being 32 bits, and every other integer is bounded by the width of the table field that
 carries it.
 
@@ -535,9 +536,42 @@ accepts a cached window there. And `uncached` is refused where the protection un
 cannot express a memory type and the memory is data-cached; where the part has no data cache
 over it, as the ESP32-C6's SRAM has none, both values are equivalent and both admitted.
 
-`ends: never` keeps the init resident until reset. `ends: <task>` ends the system when that
-task's entry returns or calls `exit`, or the task faults, which is how a plain app's `main`
-returning shuts the system down.
+**When a task ends.** A task ends when its `main` returns, when it calls `exit`, or when it faults.
+`restart` says how many times the init then starts it again, whatever its status:
+
+- absent: never. The task is over;
+- `restart: { max: N }`: N times, 254 at most, for the life of the system. Nothing gives a used one back;
+- `restart: always`: every time, for the life of the system.
+
+A task that ran and ended is started again without a pause, also one that ends at once each time. A start that
+fails counts as a death, and the init waits 100 ms, or until something else happens, before it tries again.
+It reports each failure. Under `always` it reports the first one and stays silent until a start succeeds.
+
+`ends` names the task whose work is the system's, or `never`, which keeps the init resident until reset. The
+rule is the same for every task, plus one line for this one: **status 0 from the task `ends` names ends the
+system.** So:
+
+- it returns 0: its work is done, and the system ends at once with status 0, whatever restarts are left;
+- it faults or gives another status: it is started again if a restart is left. If none is, the system ends
+  with that status;
+- it cannot run any more, its last start refused or a server it uses dead for good: the system ends with
+  `KOS_EXIT_CANCELLED`.
+
+A plain app's `main` has no `restart`, so its return, whatever the status, shuts the system down.
+
+```yaml
+ends: main
+
+tasks:
+  - name: main
+    program: main
+    priority: 2
+    restart: always
+```
+
+A watcher reads what happened with `kos_task_status`. `deaths` counts on 32 bits and stops at its highest
+value, so it never goes back to a small one. `restarts_left` goes down to 0 with a count, and stays
+`KOS_RESTART_ALWAYS` (255) under `always`.
 
 **A plain app uses a default composition file.** Each
 board carries `boards/<board>/composition.yaml`, from which the kernel package builds and exports
@@ -570,7 +604,6 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   `order.forward`. A watched node that is this one; a `uses` or
   `watches` naming a task started on request, which the init never starts; a watched path the task does not use; a watched device the task drives itself that
   has no line, or whose lines another watched one has. `form.inapplicable`.
-- **Restart**: `restart` on the task `ends` names, whose one exit ends the system. `restart.ends`.
 - **Ownership**: a window, a line or a gate around them held twice; a kernel-owned device named
   in a grant; the line of a module that the kernel holds for its console on another channel; the board's console device granted to a task `stdout` does not name. Within a chip file, no
   window or port range overlaps another.
@@ -606,7 +639,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   init, a task's `watches` or a `shared` region, `supply.one-task`.
 - **Scheduling**: a task outside
   the kernel build's priority range; a `ceiling` below its task's `priority` or outside that
-  range; a declared `core` the kernel build lacks; a task taking a
+  range; a declared core the kernel build lacks; a task taking a
   line not on exactly one core; a task that writes standard output declared
   before the task `stdout` names, which the init starts; the init's priority, stated or defaulted, outside the kernel
   build's range. A thread at or above the init's priority that never blocks starves the init,
@@ -674,6 +707,7 @@ task      name u32, program u32 (its program, a string the init finds it by),
           first_watch u16, watch_count u16  -> ref[]: the tasks it watches, a path's being its server, and the AMP nodes
           first_pin u16, pin_count u16      -> pin[]: the pins the init gives it
           priority u8, ceiling u8 (the grant's priority ceiling), cap_slots u8, restart_max u8
+          (255, KOS_RESTART_ALWAYS: `restart: always`)
 
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port; watcher: a signal on the `/self/events` of task `target`, which watches the endpoint
@@ -890,9 +924,10 @@ as long as its deadline allows.
 4. If resident, wait for notifications. Read each reported task's state, a failed start being a
    death; start newly unblocked tasks in file order only when the server instance is still live
    and ready. Release the dead task, tell watchers, and restart it with the same grants while its
-   count remains. Once retries are spent, drop HANDOUT so callers get `-KOS_ECONNREFUSED`, and
+   count remains, or always. A failed start is tried again after 100 ms or at the next event, so it holds back no
+   other task. Once retries are spent, drop HANDOUT so callers get `-KOS_ECONNREFUSED`, and
    mark its pending dependants as dependency-down.
-5. End the system when the declared ending condition occurs.
+5. End the system when the task `ends` names gives status 0, or is over with no restart left.
 
 **What one task costs**, which admission counts against the manifest's pools and budgets and the
 init spends exactly:
@@ -909,7 +944,7 @@ init spends exactly:
   and the init holds nothing for it;
 - a notification when it watches;
 - an IRQ binding per line, which the init claims and passes on at the spawn; a task taking a
-  line is pinned to its declared `core`, where its lines are
+  line is pinned to the one core its `cores` names, where its lines are
   claimed and waited on;
 - at the spawn, its capability-bearing grants, within `KICKOS_MAX_SPAWN_GRANTS`;
 - its windows within `KICKOS_MAX_THREAD_WINDOWS`: its devices, the regions it maps and, for a

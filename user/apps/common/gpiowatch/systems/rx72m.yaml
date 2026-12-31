@@ -15,7 +15,6 @@ tasks:
     program: main
     stack: 4096
     priority: 10
-    ceiling: 10
     devices: [/raw/port]
     accepts: [coarse_gate]
     pins: [P07, P05]

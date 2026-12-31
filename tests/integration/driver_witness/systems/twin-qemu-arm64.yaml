@@ -18,8 +18,7 @@ tasks:
     lines: { irq: /raw/pcie/intb }
     serves: /svc/first
     priority: 10
-    ceiling: 10
-    core: 1
+    cores: [1]
 
   - name: second
     program: twin
@@ -28,12 +27,10 @@ tasks:
     lines: { irq: /raw/pcie/intc }
     serves: /svc/second
     priority: 10
-    ceiling: 10
-    core: 1
+    cores: [1]
 
   - name: twins
     program: main
     stack: 12288
     priority: 8
-    ceiling: 8
     uses: [/svc/first, /svc/second]

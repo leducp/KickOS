@@ -48,7 +48,7 @@ RULES = (
     "ownership.pin",
     "encoding.window", "encoding.budget", "encoding.page", "encoding.table",
     "encoding.bus-master",
-    "encoding.watches", "restart.ends",
+    "encoding.watches",
     "enforcement.no-protection", "enforcement.no-privilege-split", "enforcement.device-not-isolated",
     "enforcement.coarse-gate", "enforcement.port-bank", "enforcement.bus-master",
     "memory.uncached", "memory.cached-incoherent", "memory.dma-device",

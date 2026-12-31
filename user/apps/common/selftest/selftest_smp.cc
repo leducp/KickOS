@@ -168,7 +168,10 @@ namespace selftest
         return 0;
     }
 
-    // Starts peer3, the instance declared on core 0 alone, running `role` with g_pl_ep at
+    // The set peer3 is declared on (CMakeLists.txt): core 0, and core 2 where the build has it.
+    constexpr uint32_t PL_DECLARED = 0x5u & PL_ALL;
+
+    // Starts peer3, the instance declared on PL_DECLARED, running `role` with g_pl_ep at
     // child_cap(0), and takes the report it sends there.
     void pl_member_report(char const* role, void* rep, size_t len)
     {
@@ -263,11 +266,11 @@ namespace selftest
         // peer3, the fourth instance.
         TAP_ASK(.tasks = 4, .endpoints = 1, .peer_workers = 1);
         pl_reset();
-        // The authority refusal: the task holds core 0 alone, so a pin to core 1, a core the
+        // The authority refusal: the task does not hold core 1, so a pin to it, a core the
         // image drives, is refused.
         int32_t rep[XS_WORDS] = {0, 0, 0, 0};
         pl_member_report("sibpin", rep, sizeof(rep));
-        TAP_CHECK(rep[XS_CORES] == 0x1);
+        TAP_CHECK(static_cast<uint32_t>(rep[XS_CORES]) == PL_DECLARED);
         TAP_CHECK(rep[XS_MADE] == 1);
         TAP_CHECK(rep[XS_ONE] == -KOS_EPERM);
         TAP_CHECK(rep[XS_ZERO] == 0x1);
@@ -432,18 +435,18 @@ namespace selftest
     }
 #endif
 
-    // A task declared on one core: its set, and its entry's affinity seated from it.
+    // A task declared on some of the cores: its set, and its entry's affinity seated from it.
     void t_grant_narrows()
     {
         // peer3, the fourth instance.
         TAP_ASK(.workers = 1, .tasks = 4, .endpoints = 1);
         int32_t rep[GN_WORDS] = {0, 0, 0};
         pl_member_report("gn", rep, sizeof(rep));
-        TAP_CHECK(rep[GN_CORES] == 0x1);
+        TAP_CHECK(static_cast<uint32_t>(rep[GN_CORES]) == PL_DECLARED);
         // Affinity is seated FROM the set, so a set nothing re-derived shows as a thread wider
         // than its own task.
-        TAP_CHECK(rep[GN_AFF] == 0x1);
-        TAP_CHECK(rep[GN_CORE] == 0);
+        TAP_CHECK(static_cast<uint32_t>(rep[GN_AFF]) == PL_DECLARED);
+        TAP_CHECK(rep[GN_CORE] >= 0 and ((PL_DECLARED >> rep[GN_CORE]) & 1u) != 0u);
     }
 
     void pl_exit_worker(void*)

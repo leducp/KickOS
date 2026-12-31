@@ -18,19 +18,16 @@ tasks:
     program: priority_pulse
     stack: 2048
     priority: 7
-    ceiling: 7
     restart: { max: 1 }
 
   - name: high
     program: priority_high
     stack: 4096
     priority: 6
-    ceiling: 6
     watches: [pulse]
 
   - name: low
     program: main
     stack: 4096
     priority: 4
-    ceiling: 4
     watches: [pulse]

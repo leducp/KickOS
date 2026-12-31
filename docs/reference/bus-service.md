@@ -416,12 +416,10 @@ tasks:
     watches: [/dev/spi0]
     serves: /svc/sensors
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
   - name: main
     program: main
     priority: 5
-    ceiling: 5
     uses: [{ path: /svc/sensors, chip_selects: [GPIO17], rights: [transfer] }]
 ```
 
@@ -432,7 +430,7 @@ tasks:
   the module serve both channels, and `lines: { irq: /raw/usic0/sr1 }` beside the watch takes one. The engine
   routes its events to the first line of the module that the task holds.
 - `budgets: { threads: 1 }` is not required. It is all the program uses.
-- `core` is needed on a build of several kernel cores, as for any task that takes a line.
+- `cores`, naming one core, is needed on a build of several kernel cores, as for any task that takes a line.
 - Nothing is linked by hand: a composition that says `program: spi` gets the program, with the chip's engine.
 
 It is one thread and one loop: receive a request, run it on the bus, and send the answer with the receive of the
@@ -473,12 +471,10 @@ tasks:
     watches: [/dev/i2c0]
     serves: /svc/i2c
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
   - name: motion
     program: main
     priority: 5
-    ceiling: 5
     uses: [{ path: /svc/i2c, addresses: [0x68], rights: [read, write] }]
 ```
 

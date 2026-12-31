@@ -13,13 +13,11 @@ tasks:
     args: [/svc/loop]
     serves: /svc/loop
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
     restart: { max: 1 }
 
   - name: main
     program: main
     priority: 5
-    ceiling: 5
     uses: [{ path: /svc/loop, rights: [write, read] }]
     watches: [/svc/loop]

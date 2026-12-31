@@ -13,7 +13,6 @@ tasks:
     program: main
     budgets: { threads: 1 }
     priority: 9
-    ceiling: 9
     devices: [/raw/spi0, /raw/sio_gpio]
     accepts: [coarse_gate]
     watches: [/dev/spi0]

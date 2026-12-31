@@ -9,6 +9,5 @@ tasks:
   - name: f411spi
     program: main
     priority: 10
-    ceiling: 10
     devices: [/raw/spi1]
     lines: { irq: /raw/spi1/global }

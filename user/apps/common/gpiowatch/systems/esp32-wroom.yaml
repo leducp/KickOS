@@ -15,8 +15,7 @@ tasks:
     program: main
     stack: 4096
     priority: 10
-    ceiling: 10
-    core: 0
+    cores: [0]
     devices: [/raw/gpio]
     pins: [GPIO18, GPIO19]
     lines: { a: /pin/GPIO18, b: /pin/GPIO19 }

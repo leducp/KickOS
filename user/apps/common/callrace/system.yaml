@@ -12,6 +12,5 @@ tasks:
   - name: main
     program: main
     priority: 14
-    ceiling: 14
     authority: [memory, system, irq]
     budgets: { threads: 4 }

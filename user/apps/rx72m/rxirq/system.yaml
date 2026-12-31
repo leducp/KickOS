@@ -9,7 +9,6 @@ tasks:
   - name: rxirq
     program: main
     priority: 10
-    ceiling: 10
     devices: [/raw/port]
     accepts: [coarse_gate]
     pins: [P07]

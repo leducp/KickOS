@@ -17,6 +17,5 @@ tasks:
   - name: faulter
     program: @FS_APP@_peer
     priority: 10
-    ceiling: 10
     start: on_request
     budgets: { threads: @FS_PEER_THREADS@@FS_PEER_RAM@ }@FS_PEER_EXTRA@

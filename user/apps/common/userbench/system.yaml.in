@@ -21,13 +21,11 @@ tasks:
   - name: xa
     program: userbench_peer
     priority: 4
-    ceiling: 4
     start: on_request
     budgets: { threads: 1 }
 
   - name: xb
     program: userbench_peer
     priority: 4
-    ceiling: 4
     start: on_request
     budgets: { threads: 1 }

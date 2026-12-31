@@ -13,8 +13,7 @@ tasks:
     args: [/dev/uart9, /svc/console]
     stack: 8192
     priority: 12
-    ceiling: 12
-    core: 0
+    cores: [0]
     devices: [/raw/console]
     watches: [/dev/uart0]
     serves: /svc/console
@@ -25,6 +24,5 @@ tasks:
     args: [/svc/console, write]
     stack: 8192
     priority: 2
-    ceiling: 2
     uses: [{ path: /svc/console, rights: [write] }]
     watches: [/svc/console]

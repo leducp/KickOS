@@ -101,13 +101,11 @@ tasks:
     accepts: [coarse_gate, device_not_isolated]
     serves: /dev/spi0
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 
   - name: client
     program: main
     priority: 9
-    ceiling: 9
     uses: [{ path: /dev/spi0, chip_selects: [PTC4, none], rights: [transfer] }]
 ```
 
@@ -792,7 +790,6 @@ tasks:
   - name: client
     program: main
     priority: 9
-    ceiling: 9
     devices: [/raw/dspi0, /raw/gpio/2]
     accepts: [coarse_gate, device_not_isolated]
 ```
@@ -1027,7 +1024,7 @@ same client; a different engine and a different isolation ceiling.
 ## Exercises
 
 1. **Give the driver restarts.** Copy `proxy.yaml`, add `restart: { max: 2 }` under the driver's
-   `ceiling: 12`, and run `kickos_compose admit` on it as in Stop 1. Predict whether admission
+   `priority: 12`, and run `kickos_compose admit` on it as in Stop 1. Predict whether admission
    accepts it (it does), then predict what `restart_max` the emitted table carries and what a
    client calling during the gap sees (Stop 12).
 2. **Two holders.** In a copy of `proxy.yaml`, give the client `devices: [/raw/dspi0]` too (with

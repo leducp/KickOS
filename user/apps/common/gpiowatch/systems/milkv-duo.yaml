@@ -14,7 +14,6 @@ tasks:
     program: main
     stack: 8192
     priority: 10
-    ceiling: 10
     devices: [/raw/gpio0]
     accepts: [coarse_gate]
     pins: [SD0_PWR_EN, SPK_EN]

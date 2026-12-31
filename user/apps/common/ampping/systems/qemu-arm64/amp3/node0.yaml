@@ -17,7 +17,6 @@ tasks:
     program: main
     stack: 16384
     priority: 5
-    ceiling: 5
     authority: [system]
     uses: [/amp/3, /amp/5]
     maps: { /shm/ampbook: rw }
@@ -27,6 +26,5 @@ tasks:
     program: amprelay
     stack: 8192
     priority: 5
-    ceiling: 5
     serves: /amp/6
     budgets: { threads: 1 }

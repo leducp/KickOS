@@ -17,16 +17,14 @@ tasks:
     args: [/raw/usbctrl, /svc/console]
     devices: [/raw/usbctrl]
     watches: [/raw/usbctrl]
-    core: 0
+    cores: [0]
     serves: /svc/console
     stack: 4096
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 
   - name: main
     program: main
     stack: 8192
     priority: 2
-    ceiling: 2
     authority: [memory, system, tasks, realtime]

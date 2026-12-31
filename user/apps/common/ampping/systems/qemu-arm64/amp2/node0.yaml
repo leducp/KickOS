@@ -17,7 +17,6 @@ tasks:
     program: main
     stack: 16384
     priority: 5
-    ceiling: 5
     authority: [system]
     uses: [/amp/3]
     maps: { /shm/ampbook: rw }

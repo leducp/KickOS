@@ -19,7 +19,6 @@ tasks:
     program: main
     stack: 8192
     priority: 5
-    ceiling: 5
     devices: [/raw/timg1]
     serves: /amp/3
     maps: { /shm/ampbook: rw }

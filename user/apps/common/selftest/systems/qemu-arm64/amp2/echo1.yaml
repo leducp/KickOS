@@ -21,7 +21,6 @@ tasks:
   - name: echo
     program: main
     priority: 5
-    ceiling: 5
     authority: [realtime, system]
     serves: /amp/3
     maps: { /shm/share: rw }
@@ -29,13 +28,11 @@ tasks:
   - name: spare4
     program: ampecho_spare
     priority: 4
-    ceiling: 4
     serves: /amp/4
 
   - name: mortal
     program: ampecho_mortal
     priority: 5
-    ceiling: 5
     serves: /amp/7
     maps: { /shm/share: rw }
     restart: { max: 1 }

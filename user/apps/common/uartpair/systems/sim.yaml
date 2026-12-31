@@ -11,6 +11,5 @@ tasks:
   - name: main
     program: main
     priority: 5
-    ceiling: 5
     devices: [/raw/uart1, /raw/uart2]
     watches: [/dev/uart1, /dev/uart2]

@@ -972,13 +972,11 @@ tasks:
     serves: /svc/gps
     stack: 4096
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
   - name: main
     program: main
     stack: 4096
     priority: 5
-    ceiling: 5
     uses: [{ path: /svc/gps, rights: [read, write, config] }]
     watches: [/svc/gps]
 ```
@@ -990,7 +988,7 @@ tasks:
   aside for the build's default number of threads.
 - `stack` is required, but in a composition that names no `board`, where the board's default is taken. The
   program's queues and its own calls take under 3 KiB of it.
-- `core` is needed on a build of several kernel cores, as for any task that takes a line.
+- `cores`, naming one core, is needed on a build of several kernel cores, as for any task that takes a line.
 - Nothing is linked by hand: a composition that says `program: uart` gets the program, with the chip's engine.
   A project with an executable of its own named `uart` runs that one. It is declared before the end of the
   directory that composes the system: after that the name is taken, and CMake refuses it.
@@ -1080,7 +1078,7 @@ a read returns fewer bytes than it asked for, and only then waits:
 ```c
 struct kos_task_status st;
 kos_task_status(0, &st); // the first entry of `watches`
-uint16_t deaths = st.deaths;
+uint32_t deaths = st.deaths;
 kos_cap_t const events = kos_grant_notify("/self/events");
 while (st.alive)
 {
@@ -1127,7 +1125,6 @@ tasks:
     serves: /svc/console
     stack: 4096
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 ```
 

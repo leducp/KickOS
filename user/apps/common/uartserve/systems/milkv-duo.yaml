@@ -19,13 +19,11 @@ tasks:
     serves: /dev/uart1
     stack: 8192
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 
   - name: main
     program: main
     stack: 8192
     priority: 2
-    ceiling: 2
     uses: [{ path: /dev/uart1, rights: [write, read, config] }]
     watches: [/dev/uart1]

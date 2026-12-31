@@ -14,15 +14,13 @@ tasks:
     args: [/dev/uart1, /dev/uart1]
     devices: [/raw/uart1]
     watches: [/dev/uart1]
-    core: 0
+    cores: [0]
     serves: /dev/uart1
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 
   - name: main
     program: main
     priority: 2
-    ceiling: 2
     uses: [{ path: /dev/uart1, rights: [write, read, config] }]
     watches: [/dev/uart1]

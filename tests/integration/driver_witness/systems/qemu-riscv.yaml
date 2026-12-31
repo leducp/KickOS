@@ -17,7 +17,6 @@ tasks:
     stack: 4096
     serves: /svc/exits
     priority: 10
-    ceiling: 10
     restart: { max: 1 }
 
   - name: traps
@@ -26,7 +25,6 @@ tasks:
     stack: 4096
     serves: /svc/traps
     priority: 10
-    ceiling: 10
     restart: { max: 1 }
 
   - name: fails
@@ -35,33 +33,28 @@ tasks:
     stack: 4096
     serves: /svc/fails
     priority: 8
-    ceiling: 8
     restart: { max: 1 }
 
   - name: exits_client
     program: exits_client
     stack: 4096
     priority: 8
-    ceiling: 8
     uses: [/svc/exits]
 
   - name: traps_client
     program: traps_client
     stack: 4096
     priority: 8
-    ceiling: 8
     uses: [/svc/traps]
 
   - name: fails_client
     program: fails_client
     stack: 4096
     priority: 8
-    ceiling: 8
     uses: [/svc/fails]
 
   - name: watcher
     program: main
     stack: 4096
     priority: 9
-    ceiling: 9
     watches: [exits, traps, fails, fails_client]

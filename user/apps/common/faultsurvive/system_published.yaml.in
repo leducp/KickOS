@@ -15,7 +15,6 @@ tasks:
     watches: [/dev/uart0]
     serves: /svc/console
     priority: 12
-    ceiling: 12
 
   - name: main
     program: @FS_APP@
@@ -26,6 +25,5 @@ tasks:
   - name: faulter
     program: @FS_APP@_peer
     priority: 10
-    ceiling: 10
     start: on_request
     budgets: { threads: 1 }

@@ -16,17 +16,15 @@ tasks:
     args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
     watches: [/dev/uart0]
-    core: 1
+    cores: [1]
     serves: /svc/console
     stack: 8192
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 
   - name: main
     program: main
     stack: 8192
     priority: 2
-    ceiling: 2
     uses: [{ path: /svc/console, rights: [write, read] }]
     authority: [memory, system, tasks]
