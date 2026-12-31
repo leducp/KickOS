@@ -1077,11 +1077,30 @@ namespace kickos
                 }
                 for (uint32_t from = 0; from < NODE_MAX; from++)
                 {
-                    if (from != me
-                        and ring_for(Class::REPLY, me, from).head.stopped.load() == NODE_STOPPED)
+                    if (from == me)
+                    {
+                        continue;
+                    }
+                    uint32_t const notice = ring_for(Class::REPLY, me, from).head.stopped.load();
+                    if (notice == NODE_STOPPED)
                     {
                         kickos_amp_node_stopped(from);
                     }
+                    else if (notice == NODE_ABSENT)
+                    {
+                        endpoint_far_node_absent(from);
+                    }
+                }
+            }
+        }
+
+        void absent_tell(uint32_t node)
+        {
+            for (uint32_t to = 0; to < NODE_MAX; to++)
+            {
+                if (to != node)
+                {
+                    ring_for(Class::REPLY, to, node).head.stopped.store(NODE_ABSENT);
                 }
             }
         }

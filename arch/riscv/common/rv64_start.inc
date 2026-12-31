@@ -6,7 +6,7 @@
  * (rv64imac.ld.h).
  *
  * A chip whose KICKOS_RV64_CHIP_INIT is 1 has machine-mode state of its own to set: its startup.S
- * defines the assembler macro rv64_chip_machine_init, which may use t0 to t2 and runs once the trap
+ * defines the assembler macro rv64_chip_machine_init, which may use t0 to t3 and runs once the trap
  * vector is seated, and any other register it does not return from. RV64_HART_PARK below is for one
  * whose harts start together.
  *
@@ -239,8 +239,8 @@ _start:
 
 #if KICKOS_AMP_OWN_IMAGE
     j       1f
-    .org    _start + KICKOS_RV64_AMP_MARK_AT
-    .quad   KICKOS_RV64_AMP_MARK
+    .org    _start + KICKOS_RV_AMP_MARK_AT
+    .quad   KICKOS_RV_AMP_MARK
 1:
 #endif
     /* mtvec BEFORE THE FIRST OTHER MACHINE-CSR WRITE: RISC-V defines no reset value, so until

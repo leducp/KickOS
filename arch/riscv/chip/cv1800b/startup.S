@@ -72,10 +72,10 @@
     la      t0, kickos_cv1800b_node1_loaded
     sw      zero, 0(t0)
     li      t0, KICKOS_AMP_IMAGE_END
-    ld      t1, KICKOS_RV64_AMP_MARK_AT(t0)
-    li      t2, KICKOS_RV64_AMP_MARK
+    ld      t1, KICKOS_RV_AMP_MARK_AT(t0)
+    li      t2, KICKOS_RV_AMP_MARK
     bne     t1, t2, 1f
-    sd      zero, KICKOS_RV64_AMP_MARK_AT(t0)
+    sd      zero, KICKOS_RV_AMP_MARK_AT(t0)
     la      t0, kickos_cv1800b_node1_loaded
     li      t1, 1
     sw      t1, 0(t0)

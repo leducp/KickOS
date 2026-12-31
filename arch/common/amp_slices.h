@@ -13,7 +13,7 @@
 
 namespace kickos::amp_slices
 {
-    constexpr uintptr_t SIZE[KICKOS_AMP_NODES] = KICKOS_AMP_SLICE_LIST;
+    constexpr uintptr_t SIZE[KICKOS_AMP_NODES] = {KICKOS_AMP_SLICE_LIST};
 
     // The sum of the slices below `node`, in the form a uniform list folds to node * SIZE[0].
     constexpr uintptr_t offset(uint32_t node)

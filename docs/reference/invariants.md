@@ -486,10 +486,11 @@
   - Each later call or send to it is refused -KOS_EPIPE at once, until the chip resets.
   - A call of that node that no receiver has taken yet is dropped. Its sends stay (`amp-a-stopped-nodes-send-is-still-received`).
   - A peer that was masked, or had not booted yet, learns of the stop all the same.
+  - A node that was never loaded counts as stopped from the start. Calls and sends to it are refused at once.
   - A task that watches that node is told once: with the end of the parked calls, or as its watch starts where the node had stopped before.
   - This does not cover a node that hangs without a panic. That needs a deadline or a watchdog.
   - *applies:* AMP far IPC, panic and shutdown; every AMP node
-  - *source:* kernel/amp/ampwindow.cc (stop_tell, node_service); kernel/init/console.cc (kpanic_enter, kickos_terminate); kernel/syscall/syscall_ipc.cc (rendezvous_once, endpoint_far_stopped_abort); kernel/notify/notify.cc (notify_nodes_stopped); kernel/notify/watch.cc (watch_node); tests/unit/amphold/hold.cc; tests/unit/ampwindow/window.cc; tests/integration/check_ampstop.sh; selftest (t_amp_node_gone); ipc-call-reply.md "A node that stops"
+  - *source:* kernel/amp/ampwindow.cc (stop_tell, node_service); kernel/init/console.cc (kpanic_enter, kickos_terminate); kernel/syscall/syscall_ipc.cc (rendezvous_once, endpoint_far_stopped_abort, kickos_amp_node_absent); kernel/notify/notify.cc (notify_nodes_stopped); kernel/notify/watch.cc (watch_node); tests/unit/amphold/hold.cc; tests/unit/ampwindow/window.cc; tests/integration/check_ampstop.sh; selftest (t_amp_node_gone, t_amp_far_call); ipc-call-reply.md "A node that stops"
 
 - **`amp-a-stopped-nodes-send-is-still-received`** (`KICKOS_AMP_NODE`) -- A send that an AMP node published before it stopped is still delivered to a later receive, while its endpoint can still be served.
   - *applies:* AMP far IPC, panic and shutdown; every AMP node

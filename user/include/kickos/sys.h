@@ -607,8 +607,8 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     took the instance first.
 //   KOS_WATCH_NODE: `source` is the index of another AMP node of the partition, the event
 //     KOS_NODE_STOPPED. Raised ONCE, when that node's kernel has stopped for good, with the end of the
-//     calls parked on it (-KOS_EPIPE), or at once where it stopped before the arming. A node that hangs
-//     says nothing. -KOS_ENOTSUP where the nodes share one image: the others run no kernel, and none
+//     calls parked on it (-KOS_EPIPE), or at once where it stopped before the arming or was never loaded. A
+//     node that hangs says nothing. -KOS_ENOTSUP where the nodes share one image: the others run no kernel, and none
 //     would tell. No authority is asked. The watch is part of the notification and ends with it. A
 //     capability arms and, with events 0, disarms its own bit alone. `out_watch` may be NULL.
 //   A thread parked in kos_notify_wait, or in kos_reply_recv with the notification open, on a bit

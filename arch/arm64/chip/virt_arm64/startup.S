@@ -116,6 +116,15 @@ _start:
     KICKOS_ARM64_BOOT_SP            /* SP_EL1 is UNKNOWN across the eret */
 
 .Lat_el1:
+#if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID == 0
+    /* With the MMU off: the tables below map no other node's slice. */
+    ldr     x0, =__kickos_app_rom_start
+    bl      kickos_virt_arm64_find_nodes
+    ldr     x9, =__kickos_arm64_va_base
+    ldr     x1, =kickos_virt_arm64_loaded
+    sub     x1, x1, x9
+    str     w0, [x1]
+#endif
     KICKOS_ARM64_BOOT_EL1
 
     /* A direct b, PC-relative: a literal would be the high VA, and the MMU is still off. */

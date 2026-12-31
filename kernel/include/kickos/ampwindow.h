@@ -329,14 +329,16 @@ namespace kickos
         struct alignas(LINE_BYTES) Index
         {
             Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> v[LANE_MAX]; // one per lane
-            // far: NODE_STOPPED once the producer's kernel has stopped for good, on the head of a
-            // reply ring alone. In the head's line because a drain reads that line anyway.
+            // far: NODE_STOPPED once the producer's kernel has stopped for good, NODE_ABSENT where the
+            // producer was never loaded, on the head of a reply ring alone. In the head's line because a
+            // drain reads that line anyway.
             Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> stopped;
         };
         static_assert(sizeof(Index) == LINE_BYTES, "the stop notice must fit the head's own line");
 
         // Any other word is no notice, so a stray write does not stop a node.
         constexpr uint32_t NODE_STOPPED = 0x53544F50u;
+        constexpr uint32_t NODE_ABSENT = 0x474F4E45u;
 
         // ONE ring per ORDERED PAIR of nodes: one inbox shared by every sender would put
         // several producers on one head, and moving that head needs a read-modify-write.
@@ -642,6 +644,10 @@ namespace kickos
         // this node publishes, made with its interrupts masked for good: each caller parked on it
         // ends with -KOS_EPIPE. Takes no lock and waits on nothing.
         void stop_tell(void);
+
+        // Write the notice of `node`, which was never loaded, to every other node. Rings nobody: a
+        // node released after it finds the notice in window_init.
+        void absent_tell(uint32_t node);
 
         // Seat THIS NODE'S OWN rows, then read the rings once, its calls left unread until
         // calls_open. Kernel init, before any node can be poked.

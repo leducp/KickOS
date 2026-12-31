@@ -5,11 +5,19 @@
  * kickos_rv32_init, so no trap may occur before then.
  */
 
+#include <amp_mark.ld.h>
+
     .section .text.init, "ax"
     .global _start
 _start:
     .option push
     .option norelax
+#if KICKOS_AMP_OWN_IMAGE
+    j       1f
+    .org    _start + KICKOS_RV_AMP_MARK_AT
+    .quad   KICKOS_RV_AMP_MARK
+1:
+#endif
     la      gp, __global_pointer$
     .option pop
 

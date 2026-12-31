@@ -234,6 +234,7 @@ namespace kickos
                     amp_reset();
                     amphold::g_raises = 0;
                     amphold::g_printed.clear();
+                    amphold::g_kprinted.clear();
                     amphold::g_offers = 0;
                     amphold::g_offers_again = 0;
                     amphold::g_console_full = false;
@@ -3849,6 +3850,49 @@ namespace kickos
             EXPECT_EQ(endpoint_far_send_waiting(OTHER, OTHER_LANE.index), 1u);
         }
 
+        // --- a node that was never loaded -------------------------------------------------
+        TEST_F(AmpReplyHold, a_far_call_or_send_to_a_node_never_loaded_is_refused_at_once)
+        {
+            uint32_t far = KCAP_INVALID;
+            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
+            amphold::g_raise_mask = 0;
+            kickos_amp_node_absent(PEER);
+
+            EXPECT_EQ(call(far), -KOS_EPIPE);
+            EXPECT_EQ(send_far(far, KOS_LIMIT_NONE), -KOS_EPIPE);
+            EXPECT_EQ(send_far(far, DEADLINE_POLL), -KOS_EPIPE);
+            EXPECT_EQ(c->wait_kind, WAIT_NONE);
+            EXPECT_FALSE(endpoint_far_node_stopped(OTHER));
+            EXPECT_EQ(amphold::g_raise_mask, 0u) << "no other node runs yet";
+        }
+
+        // Its notice waits for the nodes released after it, and node 0 says it once.
+        TEST_F(AmpHold, a_node_never_loaded_is_told_to_the_others_and_never_printed_as_stopped)
+        {
+            run_above_the_waiters();
+            kickos_amp_node_absent(PEER);
+            EXPECT_EQ(notice_of(PEER).load(), amp::NODE_ABSENT);
+            EXPECT_EQ(amp::ring_for(amp::Class::REPLY, OTHER, PEER).head.stopped.load(), amp::NODE_ABSENT);
+            amp::calls_open();
+            doorbell();
+            kickos_amp_node_stopped(PEER);
+            doorbell();
+            EXPECT_EQ(amphold::g_offers, 0u) << amphold::g_printed;
+            EXPECT_EQ(amphold::g_kprinted, "KickOS: node 1 has no image, its core stays off\n");
+        }
+
+        TEST_F(AmpReplyHold, a_node_released_later_hears_that_a_peer_was_never_loaded)
+        {
+            uint32_t far = KCAP_INVALID;
+            seat_caller(1, PRIO_RECEIVER, &far);
+            notice_of(PEER).store(amp::NODE_ABSENT);
+            amp::window_init();
+            amp::calls_open();
+            EXPECT_EQ(call(far), -KOS_EPIPE);
+            EXPECT_EQ(amphold::g_offers, 0u) << amphold::g_printed;
+            EXPECT_EQ(amphold::g_kprinted, "") << "node 0 has said it";
+        }
+
         // --- a watch on a node ------------------------------------------------------------
         namespace
         {
@@ -3922,6 +3966,19 @@ namespace kickos
             kickos_amp_node_stopped(PEER);
             doorbell();
             EXPECT_EQ(taken_now(t), -KOS_EAGAIN) << "one stop raised twice";
+        }
+
+        TEST_F(AmpHold, a_watch_on_a_node_never_loaded_is_raised_as_it_starts_and_once)
+        {
+            kickos_amp_node_absent(PEER);
+            uint32_t note = KCAP_INVALID;
+            Thread* const t = seat_watcher(1, PRIO_RECEIVER, &note);
+            EXPECT_EQ(watch_with(t, STOPPED, PEER, badged(t, note, 5u)), 0);
+            EXPECT_EQ(watch_with(t, STOPPED, OTHER, badged(t, note, 6u)), 0);
+            EXPECT_EQ(pending(t), 1u << 5);
+            EXPECT_EQ(taken_now(t), notify_wait_bits(1u << 5));
+            doorbell();
+            EXPECT_EQ(pending(t), 0u) << "raised twice";
         }
 
         TEST_F(AmpHold, a_node_its_chip_stopped_raises_the_watch_on_it)
