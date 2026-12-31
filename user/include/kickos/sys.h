@@ -515,8 +515,7 @@ int kos_instance_find(char const* program, char const* instance);
 // Never waits: an instance whose last incarnation has ended and is not yet dead, its members
 // still running to their deaths or sweeping, a task the last incarnation created not gone yet, or
 // an IRQ binding it released still retiring, answers -KOS_EAGAIN, and a KOS_WATCH_INSTANCE watch reports when it can start again. A
-// declared line still retiring from its last holder answers its claim the same way, and holds the
-// watch back too.
+// declared line still retiring from its last holder holds the watch back too.
 // The params, the names, argv and its strings are read in the caller, and out_task is cleared there: a
 // bad pointer among them faults it.
 // Returns 0 and out_task, or KOS_TASK_NONE and one of these, or of kos_thread_create's codes, whose
@@ -837,9 +836,11 @@ void kos_panic(char const* msg) __attribute__((noreturn));
 // must be pinned to that same core.
 // -> 0, or -KOS_E*: EINVAL (a null or misaligned out_cap, asked before anything else), EPERM (also no
 // KOS_AUTH_IRQ, or a line the kernel takes on a vector of its own, which no holder ever frees),
-// EINVAL (the line or the flags), EBUSY (the line is owned), EAGAIN (the line is still retiring from
-// its last holder, or this TASK is at its ceiling of bindings with the pool still having slots),
-// ENOMEM (binding pool) or EMFILE (the task's cap table); the cap lands in *out_cap.
+// EINVAL (the line or the flags), EBUSY (the line is owned), EAGAIN (this TASK is at its ceiling of
+// bindings with the pool still having slots), ENOMEM (binding pool) or EMFILE (the task's cap
+// table); the cap lands in *out_cap. Above one kernel core a release ends once every other core has
+// left its handlers, and a claim waits for it, with no deadline, where the line, this task's budget
+// or the pool is what that release gives back.
 int kos_irq_claim(int line, unsigned int flags, kos_cap_t* out_cap);
 // Rearm early after servicing the device, allowing IRQs during later work.
 // Optional: kos_notify_wait rearms on entry. Repeated acks have no effect.

@@ -1408,8 +1408,18 @@ uint64_t syscall_body(uintptr_t nr,
                 return static_cast<uint64_t>(-KOS_EPERM);
             }
             uint32_t h = KCAP_INVALID;
-            int const rc = irq_claim(sched::current(), static_cast<int>(a0),
-                                     static_cast<unsigned int>(a1), &h);
+            int rc = irq_claim(sched::current(), static_cast<int>(a0),
+                               static_cast<unsigned int>(a1), &h);
+#if KICKOS_KERNEL_CORES > 1
+            while (rc == IRQ_CLAIM_RETIRING)
+            {
+#if KICKOS_ARCH_IRQ_WINDOW
+                arch_irq_window();
+#endif
+                rc = irq_claim(sched::current(), static_cast<int>(a0),
+                               static_cast<unsigned int>(a1), &h);
+            }
+#endif
             return answer(rc, h);
         }
         case KOS_SYS_IRQ_ACK:

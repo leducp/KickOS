@@ -521,13 +521,6 @@ namespace selftest
     // arm may read a refusal that outlived the bound as a verdict about ordering.
     constexpr uint64_t IRQ_EDGE_POLL_NS = 100000ull;
 
-    // A retired line comes back with its publication record's grace period, which ends when
-    // every peer core has left the interrupt dispatch entry, and its binding slot comes back
-    // after it. That is not a property of the calling thread's progress, so above one kernel
-    // core a first attempt can legally find the line still retiring or the pool still owed its
-    // slot; only a refusal that never lifts is a lost line.
-    KICKOS_SELFTEST_LOCAL int irq_claim_await(int line, kos_cap_t* out);
-
     // One message of exactly `len` bytes off `ep`, STALL_TOLERANT_US at most.
     KICKOS_SELFTEST_LOCAL bool report_await(kos_cap_t ep, void* rep, size_t len);
     // Polls `cell`, sleeping between reads, until it reads `want` / anything but `from`, for
@@ -587,9 +580,9 @@ namespace selftest
         // Threads each task the arm creates spawns beside its entry, which sizes the peers.
         int peer_workers = 0;
     };
-    // Everything probed is given back except the line, which is handed over in *line: a line
-    // given back is still retiring at its next claim. True once the arm is skipped, naming the
-    // supply that ran out, or failed, for a refusal that is not a supply running out.
+    // Everything probed is given back except the line, which is handed over in *line. True once the
+    // arm is skipped, naming the supply that ran out, or failed, for a refusal that is not a supply
+    // running out.
     KICKOS_SELFTEST_LOCAL bool objects_refused(ObjectDemand want, kos_cap_t* line = nullptr);
 // The one ask, before the arm creates anything; returns from the arm when it is refused.
 #define TAP_ASK(...)                                       \

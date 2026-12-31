@@ -1759,7 +1759,7 @@ namespace selftest
     // the first refusal.
     int xirq_own(int line, kos_cap_t* irq, kos_cap_t* note)
     {
-        int rc = irq_claim_await(line, irq);
+        int rc = kos_irq_claim(line, KOS_IRQ_EDGE, irq);
         if (rc != 0)
         {
             return rc;
@@ -2029,7 +2029,7 @@ namespace selftest
         peer_seat(IR_HOLDER_PRIO, 1u << XIRQ_CLAIM_CORE);
         kos_cap_t irq = KOS_CAP_NONE;
         kos_cap_t note = KOS_CAP_NONE;
-        int rc = irq_claim_await(IR_HELD_LINE, &irq);
+        int rc = kos_irq_claim(IR_HELD_LINE, KOS_IRQ_EDGE, &irq);
         if (rc == 0)
         {
             rc = kos_notify_create(&note);
@@ -2073,7 +2073,7 @@ namespace selftest
     {
         kos_cap_t irq = KOS_CAP_NONE;
         kos_cap_t note = KOS_CAP_NONE;
-        int rc = irq_claim_await(IR_BUSY_LINE, &irq);
+        int rc = kos_irq_claim(IR_BUSY_LINE, KOS_IRQ_EDGE, &irq);
         if (rc == 0)
         {
             rc = kos_notify_create(&note);

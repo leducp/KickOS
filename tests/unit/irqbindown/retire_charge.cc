@@ -138,7 +138,7 @@ TEST_F(IrqRetireCharge, a_retiring_binding_is_charged_to_its_last_holder_until_r
     seat_holder();
     peer_dispatch();
     ASSERT_TRUE(g_ran) << "the carrier handler never ran inside core one's dispatch entry";
-    EXPECT_EQ(g_claim_inside, -KOS_EAGAIN)
+    EXPECT_EQ(g_claim_inside, kickos::IRQ_CLAIM_RETIRING)
         << "the released binding still holds its slot, so the task's claim of another line "
            "takes one past its budget";
     uint32_t other = KCAP_INVALID;

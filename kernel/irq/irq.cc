@@ -665,6 +665,13 @@ namespace kickos
             // refused without spending either.
             if (not task_admit(t, BudgetKind::IRQ_BINDINGS, 1))
             {
+#if KICKOS_KERNEL_CORES > 1
+                HeadList const* const retiring = task_irq_retiring(t);
+                if (retiring != nullptr and retiring->head != nullptr)
+                {
+                    return IRQ_CLAIM_RETIRING;
+                }
+#endif
                 return -KOS_EAGAIN; // this task holds its budget of bindings already
             }
             if (irq_line_of_pin(line))
@@ -674,7 +681,7 @@ namespace kickos
 #if KICKOS_KERNEL_CORES > 1
             if ((kernel().irq_table[line].pub.load() & IRQ_PUB_RETIRING) != 0)
             {
-                return -KOS_EAGAIN; // released, but a dispatch on another core may still hold it
+                return IRQ_CLAIM_RETIRING;
             }
 #endif
             // This is also what keeps the console line unclaimable until the kernel's own
@@ -795,11 +802,18 @@ namespace kickos
         {
             rc = claim_admit(line, c->task);
         }
-        if (rc != 0)
+        if (rc == 0)
         {
-            return rc;
+            rc = claim_commit(c, line, flags, kickos_kernel_core(), out_cap, lock);
         }
-        return claim_commit(c, line, flags, kickos_kernel_core(), out_cap, lock);
+#if KICKOS_KERNEL_CORES > 1
+        // Whichever task pays for it, a release gives a slot back to the pool.
+        if (rc == -KOS_ENOMEM and (g_drain_open or g_pending_head >= 0))
+        {
+            return IRQ_CLAIM_RETIRING;
+        }
+#endif
+        return rc;
     }
 
     namespace

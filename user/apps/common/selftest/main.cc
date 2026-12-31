@@ -2527,8 +2527,8 @@ namespace
         int const acked = peer_dead_status(t);
         TAP_CHECK(task_end(&t) == 0);
         TAP_CHECK(acked == 0);
-        // A refusal that never lifts means death did not release the line.
-        TAP_CHECK(irq_claim_await(RECLAIM_LINE, &second) == 0);
+        // A refusal means death did not release the line.
+        TAP_CHECK(kos_irq_claim(RECLAIM_LINE, KOS_IRQ_EDGE, &second) == 0);
         TAP_CHECK(hold.close(&second) == 0);
     }
 
@@ -4592,7 +4592,7 @@ namespace
     int irq_claim_and_close(int line, bool raise_banked)
     {
         kos_cap_t cap = KOS_CAP_NONE;
-        int const rc = irq_claim_await(line, &cap);
+        int const rc = kos_irq_claim(line, KOS_IRQ_EDGE, &cap);
         if (rc != 0)
         {
             if (cap != KOS_CAP_NONE)
@@ -5031,7 +5031,7 @@ namespace
     int g_wl_rc = -99;
     void wl_opener(void*) // leaves line@0, note@1, E@2
     {
-        g_wl_rc = irq_claim_await(HANDOVER_LINE, &g_handed[0]);
+        g_wl_rc = kos_irq_claim(HANDOVER_LINE, KOS_IRQ_EDGE, &g_handed[0]);
         if (g_wl_rc != 0)
         {
             return;
@@ -6847,7 +6847,7 @@ namespace
                           .irq_line = IRQ_CTX_LINE);
         // One object, two lines, one bit each: the badge is what tells them apart, and it is
         // seated at the MINT, so main holds two badged copies just long enough to attach.
-        TAP_CHECK(irq_claim_await(FRN_LINE2, &l2) == 0);
+        TAP_CHECK(kos_irq_claim(FRN_LINE2, KOS_IRQ_EDGE, &l2) == 0);
         TAP_CHECK(kos_notify_create(&note) == 0);
         TAP_CHECK(kos_notify_badge(note, 0u, &b1) == 0);
         TAP_CHECK(kos_notify_badge(note, 1u, &b2) == 0);

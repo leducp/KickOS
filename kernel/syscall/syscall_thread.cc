@@ -2006,7 +2006,7 @@ namespace kickos
         // With the lock released: a writer counted before the refusal may be preempted below this
         // caller's priority.
         console_publish_drain();
-        // A caller that claims the console's line next finds it free.
+        // The ring's handler may still stand on another core, where it ends by writing the device.
         while (not irq_line_settled(line))
         {
 #if KICKOS_ARCH_IRQ_WINDOW

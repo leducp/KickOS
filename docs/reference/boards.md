@@ -1210,7 +1210,7 @@ re-deriving the per-region counts as a whole-suite one.
   states in its `TAP_ASK` against the workers its composition seats, the tasks it asks
   for against the task pool size less main's own and the image's driver tasks, the line it asks for
   against main's IRQ binding budget (main holds no line between arms; a binding still
-  retiring from the arm before is waited out by the ask, not predicted), the objects it asks for
+  retiring from the arm before is waited out by the claim, not predicted), the objects it asks for
   against main's endpoint and notification budgets, the capability slots either ask holds or its skip reason
   states against the table main has left (`tests/static/selftest_demands.py` reads the arms).
   The blocks the arms use are reserved at image start, out of main's `ram_bytes`, which the selftest's
