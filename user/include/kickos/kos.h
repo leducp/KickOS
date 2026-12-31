@@ -15,7 +15,6 @@
 #include <type_traits>
 #if __STDC_HOSTED__
 #include <bits/functexcept.h> // std::__throw_system_error
-#include <errno.h>
 #endif
 
 // Time crosses as std::chrono, defining no clock: a duration converts to kos_duration_t rounding
@@ -253,24 +252,7 @@ namespace kos
         [[noreturn]] inline void mutex_refused([[maybe_unused]] int rc)
         {
 #if __STDC_HOSTED__
-            int e = EINVAL;
-            if (rc == -KOS_EOWNERDEAD)
-            {
-                e = EOWNERDEAD;
-            }
-            else if (rc == -KOS_EDEADLK)
-            {
-                e = EDEADLK;
-            }
-            else if (rc == -KOS_EFAULT)
-            {
-                e = EFAULT;
-            }
-            else if (rc == -KOS_EPERM)
-            {
-                e = EPERM;
-            }
-            std::__throw_system_error(e);
+            std::__throw_system_error(-rc);
 #else
             end_task();
 #endif

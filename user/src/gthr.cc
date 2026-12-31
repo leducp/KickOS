@@ -113,50 +113,6 @@ namespace
         return reinterpret_cast<kos_mutex_t*>(&m->__word);
     }
 
-    int errno_of(int rc)
-    {
-        switch (rc)
-        {
-            case 0:
-            {
-                return 0;
-            }
-            case -KOS_ETIMEDOUT:
-            {
-                return ETIMEDOUT;
-            }
-            case -KOS_EBUSY:
-            {
-                return EBUSY;
-            }
-            case -KOS_EDEADLK:
-            {
-                return EDEADLK;
-            }
-            case -KOS_EPERM:
-            {
-                return EPERM;
-            }
-            case -KOS_EAGAIN:
-            case -KOS_ENOMEM:
-            {
-                return EAGAIN;
-            }
-            case -KOS_EFAULT:
-            {
-                return EFAULT;
-            }
-            case -KOS_EOWNERDEAD:
-            {
-                return EOWNERDEAD;
-            }
-            default:
-            {
-                return EINVAL;
-            }
-        }
-    }
-
     int take(kos_mutex_t* m)
     {
         return kickos_mutex_lock(m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
@@ -221,9 +177,9 @@ namespace
         // A deadline at or before the clock's epoch is a poll, answered -KOS_EBUSY.
         if (rc == -KOS_EBUSY)
         {
-            return ETIMEDOUT;
+            return KOS_ETIMEDOUT;
         }
-        return errno_of(rc);
+        return -rc;
     }
 
     uint32_t holder_of(kos_mutex_t const* m)
@@ -249,7 +205,7 @@ namespace
         }
         else
         {
-            rc = errno_of(kickos_mutex_lock(w, untimed.ns, KOS_LIMIT_MONOTONIC));
+            rc = -kickos_mutex_lock(w, untimed.ns, KOS_LIMIT_MONOTONIC);
         }
         if (rc == 0)
         {
@@ -266,7 +222,7 @@ namespace
         {
             std::terminate();
         }
-        return errno_of(rc);
+        return -rc;
     }
 
     int cond_wait(__gthread_cond_t* c, kos_mutex_t* m)
@@ -400,7 +356,7 @@ int __kickos_gthr_mutex_destroy(__gthread_mutex_t*)
 
 int __kickos_gthr_mutex_lock(__gthread_mutex_t* m)
 {
-    return errno_of(take(word_of(m)));
+    return -take(word_of(m));
 }
 
 int __kickos_gthr_mutex_trylock(__gthread_mutex_t* m)
@@ -410,7 +366,7 @@ int __kickos_gthr_mutex_trylock(__gthread_mutex_t* m)
     {
         return EBUSY;
     }
-    return errno_of(rc);
+    return -rc;
 }
 
 int __kickos_gthr_mutex_timedlock(__gthread_mutex_t* m, __gthread_time_t const* abs)
@@ -426,7 +382,7 @@ int __kickos_gthr_mutex_clocklock(__gthread_mutex_t* m, clockid_t clock,
 
 int __kickos_gthr_mutex_unlock(__gthread_mutex_t* m)
 {
-    return errno_of(kos_mutex_unlock(word_of(m)));
+    return -kos_mutex_unlock(word_of(m));
 }
 
 int __kickos_gthr_recursive_mutex_destroy(__gthread_recursive_mutex_t*)
@@ -468,7 +424,7 @@ int __kickos_gthr_recursive_mutex_unlock(__gthread_recursive_mutex_t* m)
     {
         return 0;
     }
-    return errno_of(kos_mutex_unlock(w));
+    return -kos_mutex_unlock(w);
 }
 
 int __kickos_gthr_cond_destroy(__gthread_cond_t*)
@@ -478,12 +434,12 @@ int __kickos_gthr_cond_destroy(__gthread_cond_t*)
 
 int __kickos_gthr_cond_broadcast(__gthread_cond_t* c)
 {
-    return errno_of(kos_cond_broadcast(reinterpret_cast<kos_cond_t*>(c)));
+    return -kos_cond_broadcast(reinterpret_cast<kos_cond_t*>(c));
 }
 
 int __kickos_gthr_cond_signal(__gthread_cond_t* c)
 {
-    return errno_of(kos_cond_signal(reinterpret_cast<kos_cond_t*>(c)));
+    return -kos_cond_signal(reinterpret_cast<kos_cond_t*>(c));
 }
 
 int __kickos_gthr_cond_wait(__gthread_cond_t* c, __gthread_mutex_t* m)
@@ -586,7 +542,12 @@ int __kickos_gthr_create(__gthread_t* thread, void* (*func)(void*), void* arg)
     if (rc != 0)
     {
         free(r);
-        return errno_of(rc);
+        // The threads model has one code for a thread it lacks the resources to start.
+        if (rc == -KOS_ENOMEM)
+        {
+            return EAGAIN;
+        }
+        return -rc;
     }
     take_runs();
     r->handle = h;

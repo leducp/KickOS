@@ -35,7 +35,7 @@ while [ "$_n" -le 5 ]; do
     if [ "$3" != 0 ] || [ "$4" != 0x1 ]; then
         jfail wake "cycle $_n: the low drive woke nothing (rc $3, bits $4)"
     fi
-    if [ "$5" != -110 ]; then
+    if [ "$5" != -116 ]; then
         jfail quiet "cycle $_n: the wait while the pin was high answered $5, not -KOS_ETIMEDOUT"
     fi
     _n=$((_n + 1))

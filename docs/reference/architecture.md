@@ -800,9 +800,10 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
   library writes the handle to the caller's out-parameter; `KOS_SYS_THREAD_CREATE` and
   `KOS_SYS_TASK_CREATE` write it there from the kernel, before the new thread can run. So every handle class spends all 32 bits and a live handle may have bit 31 set:
   `cap.h`'s `KCAP_INDEX_BITS` / `KCAP_GEN_BITS`, the "NO SIGN TEST" note on `free()` in
-  `kernel/include/kickos/slotpool.h`, and `ThreadPool::INDEX_BITS`. A code means
-  what POSIX means by it. `errno.h` says what each one means here, and `user/include/kickos/sys.h`
-  which ones each call answers and why. Four rules hold across the calls:
+  `kernel/include/kickos/slotpool.h`, and `ThreadPool::INDEX_BITS`. A code means what POSIX means by
+  it, and its magnitude is the C library's errno, so `strerror(-rc)` names it. `errno.h` says what
+  each one means here, and `user/include/kickos/sys.h` which ones each call answers and why. Four
+  rules hold across the calls:
   - **Each exhaustion has its own code.** `ENOMEM` is a pool or memory, `EAGAIN` a budget, `EMFILE` a
     capability table, whose cure is a wider table and not more RAM, and `EOVERFLOW` a counter at its
     ceiling, refused rather than wrapped.

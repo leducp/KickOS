@@ -267,8 +267,8 @@ pointer the caller chose -- which is where the kernel's real work begins.
 A syscall that can fail returns its error as the **negated** code, `-KOS_E*`; a
 success is non-negative, being a handle, a count, or a byte count (invariant
 `syscall-return-abi`). So `rc < 0` is unambiguously an error and can never alias a
-valid result. The magnitudes mirror POSIX errno where a POSIX reading exists, which
-means a reader mostly does not have to learn a new taxonomy.
+valid result. The magnitude is the C library's errno, so `strerror(-rc)` names it and
+a reader does not have to learn a new taxonomy.
 
 The convention has exceptions, and they are worth teaching because none of them is a
 matter of taste -- each is a *type* problem the sign trick cannot solve.

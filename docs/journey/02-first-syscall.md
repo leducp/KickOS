@@ -521,8 +521,8 @@ Back in `rendezvous_once`, the null pointer turns into a return of `-err`, that 
 `-KOS_EBADF`, which `rendezvous` and `endpoint_send` hand back unchanged. The convention for
 every syscall that can fail is the same: success is zero or a positive count, failure is a
 *negated* error code, so `rc < 0` always means an error and can never be confused with a byte
-count (`syscall-return-abi`). The codes follow POSIX `errno` values where one exists:
-`KOS_EBADF` is 9, as in POSIX. The Book lists the few syscalls that cannot use this convention,
+count (`syscall-return-abi`). The magnitude is the C library's `errno`: `KOS_EBADF` is 9, as
+`EBADF` is in newlib. The Book lists the few syscalls that cannot use this convention,
 such as one returning a pointer, and why.
 
 The `-9` travels back up the same path you will see in Stop 11, and `stdout_write` reads it as

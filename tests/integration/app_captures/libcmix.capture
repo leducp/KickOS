@@ -24,6 +24,7 @@ libcmix main: ok malloc
 libcmix main: ok file_lock
 libcmix main: thread profile full
 libcmix main: ok thread
+libcmix main: ok errno
 libcmix peer: start
 libcmix peer: ok printf
 libcmix peer: profile nano
@@ -32,6 +33,7 @@ libcmix peer: ok malloc
 libcmix peer: ok file_lock
 libcmix peer: thread profile nano
 libcmix peer: ok thread
+libcmix peer: ok errno
 libcmix peer: done
 libcmix peer: static destructor
 libcmix main: peer status 5

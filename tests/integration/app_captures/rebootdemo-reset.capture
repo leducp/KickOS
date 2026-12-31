@@ -23,7 +23,7 @@ otloader in 3s
 
 [rebootdemo] KickOS reboot-to-bootloader demo
 [rebootdemo] handing the chip to its bootloader in 3s
-[rebootdemo] reboot declined: rc=-38
+[rebootdemo] reboot declined: rc=-88
   ==============================================
    KickOS 0.5.1  -  microkernel RTOS
   ==============================================
@@ -40,7 +40,7 @@ otloader in 3s
 
 [rebootdemo] KickOS reboot-to-bootloader demo
 [rebootdemo] handing the chip to its bootloader in 3s
-[rebootdemo] reboot declined: rc=-38
+[rebootdemo] reboot declined: rc=-88
   ==============================================
 == KickOS unknown ==
   ==============================================

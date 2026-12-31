@@ -9,7 +9,7 @@ set(KICKOS_USER_SOURCES src/syscall_stubs.cc src/task_create.cc src/mutex.cc src
                         src/i2c_calls.cc src/i2c_connect.cc
                         src/grant_lookup.cc src/init_status.cc src/task_enter.cc
                         src/program_entry.cc
-                        src/console_flush.cc)
+                        src/console_flush.cc src/errno_match.cc)
 
 # newlib_sbrk.cc stays its own TU: merging it into newlib_stubs.cc disables the heapless-board
 # link error (-Wl,-u,_exit force-links that object everywhere). newlib_exit.cc is separate so the

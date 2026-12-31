@@ -24,7 +24,7 @@
 [i2cshare] ok - main's does not (-13)
 [i2cshare] ok - a byte written and read back (90)
 [i2cshare] ok - counted whole (4)
-[i2cshare] ok - a device that holds the clock (-110)
+[i2cshare] ok - a device that holds the clock (-116)
 [i2cshare] ok - is given up at the deadline (30)
 [i2cshare] ok - the bus is free again (17)
 [i2cshare] ok - one request alone was told it was held (1)

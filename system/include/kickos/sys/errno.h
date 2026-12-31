@@ -9,10 +9,11 @@
 // Lives in the kickos_system library alongside cap_index.h; keep it dependency-free.
 // Shared verbatim by the kernel dispatch and the userspace wrappers.
 //
-// Values mirror the common POSIX errno numbers, but only the MAGNITUDE is contract (the
-// sign is applied at the return site). Every code is returned NEGATIVE; there is no
-// positive success-variant. -KOS_EOWNERDEAD is the one a caller must special-case as
-// HELD: the mutex was ACQUIRED (see kos_mutex_lock).
+// The magnitude is the C library's errno: `errno = -rc` and `strerror(-rc)` are right, except
+// for KOS_ENOTIFY, which is KickOS's own. The numbers are newlib's, which user/src/errno_match.cc
+// checks. Every code is returned NEGATIVE; there is no positive success-variant.
+// -KOS_EOWNERDEAD is the one a caller must special-case as HELD: the mutex was ACQUIRED (see
+// kos_mutex_lock).
 
 #ifndef KICKOS_SYS_ERRNO_H
 #define KICKOS_SYS_ERRNO_H
@@ -34,18 +35,18 @@ enum kos_errno
     KOS_EINVAL = 22,     // malformed argument: bad prio/stack/mask/count/irq line/alignment/size
     KOS_EMFILE = 24,     // capability table full
     KOS_EPIPE = 32,      // the server died holding the request, or a far node stopped or could not take it
-    KOS_EDEADLK = 35,    // self/recursive lock, a cycle-closing lock, a join of oneself
-    KOS_ENOSYS = 38,     // syscall or architecture backend unavailable
-    KOS_ENOTIFY = 42,    // IRQ notification without a message; service the notified lines
-    KOS_EOVERFLOW = 75,  // a count would exceed its field: a refcount or semaphore at its maximum
-    KOS_EMSGSIZE = 90,   // message longer than the device or the protocol takes, e.g. an Ethernet frame
-    KOS_ENOTSUP = 95,    // valid request unsupported by the device, e.g. frame format or rate
-    KOS_ENETDOWN = 100,  // the network interface is down: no link
-    KOS_ETIMEDOUT = 110, // deadline expired before completion; effects depend on the operation
+    KOS_EDEADLK = 45,    // self/recursive lock, a cycle-closing lock, a join of oneself
+    KOS_ENOSYS = 88,     // syscall or architecture backend unavailable
     KOS_ECONNREFUSED = 111, // endpoint has no receiver and no holder able to seat one
-    KOS_EALREADY = 114,  // requested state already present, e.g. an IRQ notification is pending
-    KOS_ECANCELED = 125, // wait cancelled; the thread is expected to exit
-    KOS_EOWNERDEAD = 130 // a mutex acquired after owner death
+    KOS_ENETDOWN = 115,  // the network interface is down: no link
+    KOS_ETIMEDOUT = 116, // deadline expired before completion; effects depend on the operation
+    KOS_EALREADY = 120,  // requested state already present, e.g. an IRQ notification is pending
+    KOS_EMSGSIZE = 122,  // message longer than the device or the protocol takes, e.g. an Ethernet frame
+    KOS_ENOTSUP = 134,   // valid request unsupported by the device, e.g. frame format or rate
+    KOS_EOVERFLOW = 139, // a count would exceed its field: a refcount or semaphore at its maximum
+    KOS_ECANCELED = 140, // wait cancelled; the thread is expected to exit
+    KOS_EOWNERDEAD = 142, // a mutex acquired after owner death
+    KOS_ENOTIFY = 255    // IRQ notification without a message; service the notified lines
 };
 
 #endif

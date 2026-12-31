@@ -83,57 +83,6 @@ namespace
         }
     }
 #endif
-
-    int posix_errno(int32_t error)
-    {
-        switch (error)
-        {
-            case -KOS_EAGAIN:
-            {
-                return EAGAIN;
-            }
-            case -KOS_ETIMEDOUT:
-            {
-                return ETIMEDOUT;
-            }
-            case -KOS_EFAULT:
-            {
-                return EFAULT;
-            }
-            case -KOS_ECANCELED:
-            {
-                return ECANCELED;
-            }
-            case -KOS_EACCES:
-            {
-                return EACCES;
-            }
-            case -KOS_EPERM:
-            {
-                return EPERM;
-            }
-            case -KOS_EINVAL:
-            {
-                return EINVAL;
-            }
-            case -KOS_EBUSY:
-            {
-                return EBUSY;
-            }
-            case -KOS_ECONNREFUSED:
-            {
-                return ECONNREFUSED;
-            }
-            case -KOS_EPIPE:
-            {
-                return EPIPE;
-            }
-            default:
-            {
-                return EIO;
-            }
-        }
-    }
 }
 
 extern "C"
@@ -157,7 +106,7 @@ int _write(int fd, char const* buf, int len)
     {
         return static_cast<int>(r.sent);
     }
-    errno = posix_errno(r.error);
+    errno = -r.error;
     return -1;
 }
 
@@ -346,7 +295,7 @@ int clock_settime(clockid_t id, struct timespec const* ts)
     int const rc = kos_realtime_set(t);
     if (rc != 0)
     {
-        errno = posix_errno(rc);
+        errno = -rc;
         return -1;
     }
     return 0;

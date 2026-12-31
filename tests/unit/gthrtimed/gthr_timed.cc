@@ -133,6 +133,7 @@ extern "C"
     int __kickos_gthr_cond_clockwait(Cond* c, Mutex* m, clockid_t clock, timespec const* abs);
     uint32_t __kickos_gthr_self(void);
     int __kickos_gthr_join(uint32_t thread, void** value);
+    int __kickos_gthr_create(uint32_t* thread, void* (*func)(void*), void* arg);
 
     int __real_clock_gettime(clockid_t clock, timespec* ts);
     int __wrap_clock_gettime(clockid_t clock, timespec* ts);
@@ -415,7 +416,7 @@ TEST_P(GthrTimed, a_deadline_before_the_epoch_is_handed_as_passed)
     }
     g_script.push_back({polled, false, 0});
 
-    EXPECT_EQ(wait_until({-1, 0}), ETIMEDOUT);
+    EXPECT_EQ(wait_until({-1, 0}), KOS_ETIMEDOUT);
     EXPECT_EQ(g_calls, 1u);
     EXPECT_LT(g_handed_ns, 0) << "a time before the clock's epoch became a wait";
 }
@@ -429,7 +430,7 @@ TEST_P(GthrTimed, a_passed_deadline_is_one_try)
     }
     g_script.push_back({-KOS_ETIMEDOUT, false, 0});
 
-    EXPECT_EQ(wait_until(abs), ETIMEDOUT);
+    EXPECT_EQ(wait_until(abs), KOS_ETIMEDOUT);
     EXPECT_EQ(g_calls, 1u);
     EXPECT_EQ(g_handed_kind, kind());
     EXPECT_EQ(g_handed_ns, ns_at(abs));
@@ -449,7 +450,7 @@ TEST_P(GthrTimed, a_far_deadline_is_one_kernel_wait)
     g_script.push_back({-KOS_ETIMEDOUT, true, 0});
     g_script.push_back({-KOS_ETIMEDOUT, true, 0});
 
-    EXPECT_EQ(wait_until(abs), ETIMEDOUT);
+    EXPECT_EQ(wait_until(abs), KOS_ETIMEDOUT);
     EXPECT_EQ(g_calls, 1u) << "a wait was asked again before its deadline";
     EXPECT_EQ(g_handed_ns, ns_at(abs));
 }
@@ -459,7 +460,7 @@ TEST_P(GthrTimed, a_timeout_at_the_deadline_answers_timed_out)
     timespec const abs = in(50000000);
     g_script.push_back({-KOS_ETIMEDOUT, true, 0});
 
-    EXPECT_EQ(wait_until(abs), ETIMEDOUT);
+    EXPECT_EQ(wait_until(abs), KOS_ETIMEDOUT);
     EXPECT_EQ(g_calls, 1u);
     EXPECT_EQ(g_handed_ns, ns_at(abs));
 }
@@ -475,7 +476,7 @@ TEST_P(GthrTimed, a_wall_clock_set_back_during_the_wait_moves_only_a_realtime_de
 
     int const rc = wait_until(abs);
 
-    EXPECT_EQ(rc, ETIMEDOUT);
+    EXPECT_EQ(rc, KOS_ETIMEDOUT);
     EXPECT_EQ(g_calls, 1u);
     if (on_wall())
     {
@@ -496,7 +497,7 @@ TEST_P(GthrTimed, a_wall_clock_set_forward_during_the_wait_moves_only_a_realtime
 
     int const rc = wait_until(abs);
 
-    EXPECT_EQ(rc, ETIMEDOUT);
+    EXPECT_EQ(rc, KOS_ETIMEDOUT);
     EXPECT_EQ(g_calls, 1u);
     if (on_wall())
     {
@@ -552,12 +553,12 @@ TEST(GthrDeadHolder, every_take_is_told_and_holds_nothing)
     RecursiveMutex r = {};
     timespec const abs = {101, 0};
 
-    EXPECT_EQ(__kickos_gthr_mutex_lock(&m), EOWNERDEAD);
-    EXPECT_EQ(__kickos_gthr_mutex_trylock(&m), EOWNERDEAD);
-    EXPECT_EQ(__kickos_gthr_mutex_timedlock(&m, &abs), EOWNERDEAD);
-    EXPECT_EQ(__kickos_gthr_recursive_mutex_lock(&r), EOWNERDEAD);
-    EXPECT_EQ(__kickos_gthr_recursive_mutex_trylock(&r), EOWNERDEAD);
-    EXPECT_EQ(__kickos_gthr_recursive_mutex_timedlock(&r, &abs), EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_mutex_lock(&m), KOS_EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_mutex_trylock(&m), KOS_EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_mutex_timedlock(&m, &abs), KOS_EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_recursive_mutex_lock(&r), KOS_EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_recursive_mutex_trylock(&r), KOS_EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_recursive_mutex_timedlock(&r, &abs), KOS_EOWNERDEAD);
     EXPECT_EQ(g_given_back, 6u);
     EXPECT_EQ(r.depth, 0u);
 }
@@ -590,6 +591,12 @@ TEST(GthrTryLock, a_held_mutex_answers_ebusy)
     EXPECT_EQ(__kickos_gthr_recursive_mutex_trylock(&r), EBUSY);
     EXPECT_EQ(g_calls, 2u);
     EXPECT_EQ(g_handed_ns, KOS_POLL.ns);
+}
+
+TEST(GthrCreate, a_thread_no_memory_is_left_for_answers_eagain)
+{
+    uint32_t thread = 0;
+    EXPECT_EQ(__kickos_gthr_create(&thread, nullptr, nullptr), EAGAIN);
 }
 
 TEST(GthrSelf, root_has_a_thread_id_and_others_their_handle)

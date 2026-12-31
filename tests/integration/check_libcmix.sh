@@ -54,7 +54,7 @@ for role in main peer; do
         || cfail "$role-profile" "$role's printf does not answer as the $want profile"
     has "^libcmix $role: thread profile $want\$" \
         || cfail "$role-thread-profile" "$role's spawned thread's printf does not answer as the $want profile"
-    for arm in printf profile malloc file_lock thread; do
+    for arm in printf profile malloc file_lock thread errno; do
         has "^libcmix $role: ok $arm\$" || cfail "$role-ok-$arm" "$role never passed its $arm arm"
     done
     has "^libcmix $role: done\$" || cfail "$role-done" "$role never reached its exit()"
@@ -64,5 +64,5 @@ after_done peer "static destructor" \
     || cfail peer-destructor "the peer's exit() ran no static destructor after its arms"
 has "^libcmix main: ok peer_exit\$" || cfail peer-exit "main did not read the peer's exit status 5"
 status_clause "main's exit(0) ended the system with status 0" 0
-echo "PASS: main ($main_profile) and its peer ($peer_profile) each ran printf, malloc, a FILE lock and exit() in their own profile"
+echo "PASS: main ($main_profile) and its peer ($peer_profile) each ran printf, malloc, a FILE lock, the errno of a refused call and exit() in their own profile"
 exit 0
