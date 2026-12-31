@@ -972,13 +972,11 @@ tasks:
     serves: /svc/gps
     stack: 4096
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
   - name: main
     program: main
     stack: 4096
     priority: 5
-    ceiling: 5
     uses: [{ path: /svc/gps, rights: [read, write, config] }]
     watches: [/svc/gps]
 ```
@@ -1127,7 +1125,6 @@ tasks:
     serves: /svc/console
     stack: 4096
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 ```
 

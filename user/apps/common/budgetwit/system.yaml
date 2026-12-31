@@ -25,7 +25,6 @@ tasks:
     # Past the 64 bytes the library packs on a short frame, on 32 bits too.
     args: [server, /dev/uart1, "", "115200", "two \"words\" \\ ??/7", "caf\u00e9", /svc/a_path_that_only_the_program_reads]
     priority: 11
-    ceiling: 11
     core: 0
     uses: [/svc/report]
     restart: { max: 1 }
@@ -34,7 +33,6 @@ tasks:
   - name: hog
     program: budgetwit_peer
     priority: 11
-    ceiling: 11
     core: 0
     start: on_request
     budgets: { threads: 4, endpoints: 3 }
@@ -42,7 +40,6 @@ tasks:
   - name: sibling
     program: budgetwit_peer
     priority: 11
-    ceiling: 11
     core: 0
     start: on_request
     budgets: { threads: 4 }
@@ -50,7 +47,6 @@ tasks:
   - name: table
     program: budgetwit_peer
     priority: 11
-    ceiling: 11
     core: 0
     start: on_request
     budgets: { threads: 2, notifications: 2 }
@@ -59,7 +55,6 @@ tasks:
   - name: ram
     program: budgetwit_peer
     priority: 11
-    ceiling: 11
     core: 0
     start: on_request
     authority: [memory]
@@ -68,7 +63,6 @@ tasks:
   - name: relaunch
     program: budgetwit_peer
     priority: 11
-    ceiling: 11
     core: 0
     start: on_request
     authority: [memory]

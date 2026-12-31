@@ -19,8 +19,8 @@
 #   * a grant the platform cannot enforce, unless the limitation the chip file names is listed
 #     under `accepts`;
 #   * a task writing stdout declared before the task `stdout` names;
-#   * a priority outside the kernel build's range, a `program` task stating no `ceiling` or one
-#     below its `priority`, and counts and sizes past what the kernel build exports, a supply
+#   * a priority outside the kernel build's range, a `ceiling` below its task's
+#     `priority`, and counts and sizes past what the kernel build exports, a supply
 #     refusal naming the Kconfig knob that would have to grow.
 
 version: 1
@@ -68,7 +68,6 @@ tasks:
     serves: /svc/console
     stack: 4096
     priority: 12
-    ceiling: 12
     accepts: [coarse_gate]
 
   # The SPI bus service, a program shipped with the kernel package too, over the module's other channel and
@@ -82,17 +81,15 @@ tasks:
     serves: /dev/spi0
     stack: 4096
     priority: 11
-    ceiling: 11
     restart: { max: 3 }
     accepts: [coarse_gate]
 
-  # User code from here on. `program` names an executable target of this project, and `ceiling` the
-  # highest priority the task's threads may take, here the task's own.
+  # User code from here on. `program` names an executable target of this project. A
+  # task's threads take its own priority at most, unless a `ceiling` says a higher one.
   - name: sensor
     program: sensor
     stack: 4096
     priority: 9
-    ceiling: 9
     # A bus client names the chip selects it reaches, as the board file does, and the rights it holds
     # over the bus. Another client may name the same ones.
     uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]
@@ -104,7 +101,6 @@ tasks:
     program: main
     stack: 4096
     priority: 8
-    ceiling: 8
     uses: [/svc/sensor]
 
   # A user task told of every death among the tasks it watches, after the init has applied
@@ -113,6 +109,5 @@ tasks:
     program: health
     stack: 4096
     priority: 10
-    ceiling: 10
     watches: [spi0, sensor]
     maps: { /shm/history: ro }

@@ -16,7 +16,6 @@ tasks:
     program: ethrestart_echo
     stack: 8192
     priority: 10
-    ceiling: 10
     devices: [/raw/enet]
     accepts: [bus_master]
     watches: [/dev/eth0]
@@ -27,5 +26,4 @@ tasks:
     program: main
     stack: 8192
     priority: 2
-    ceiling: 2
     watches: [ethecho]

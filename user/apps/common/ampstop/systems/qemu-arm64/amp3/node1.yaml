@@ -17,7 +17,6 @@ tasks:
     program: main
     stack: 8192
     priority: 5
-    ceiling: 5
     authority: [system]
     serves: /amp/3
     uses: [/amp/2, /amp/5]
@@ -28,7 +27,6 @@ tasks:
     args: ["0"]
     stack: 8192
     priority: 8
-    ceiling: 8
     uses: [/amp/2, /amp/5]
     maps: { /shm/ampstop: rw }
 
@@ -37,7 +35,6 @@ tasks:
     args: ["1"]
     stack: 8192
     priority: 8
-    ceiling: 8
     uses: [/amp/2, /amp/5]
     maps: { /shm/ampstop: rw }
 
@@ -46,7 +43,6 @@ tasks:
     args: ["2"]
     stack: 8192
     priority: 8
-    ceiling: 8
     uses: [/amp/2, /amp/5]
     maps: { /shm/ampstop: rw }
 
@@ -55,7 +51,6 @@ tasks:
     args: ["3"]
     stack: 8192
     priority: 8
-    ceiling: 8
     uses: [/amp/2, /amp/5]
     maps: { /shm/ampstop: rw }
 
@@ -63,6 +58,5 @@ tasks:
     program: ampstop_watcher
     stack: 8192
     priority: 8
-    ceiling: 8
     watches: [/amp/node0, /amp/node2]
     maps: { /shm/ampstop: rw }

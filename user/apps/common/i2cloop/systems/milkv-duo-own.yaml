@@ -15,7 +15,6 @@ tasks:
     program: i2cloop_target
     stack: 8192
     priority: 12
-    ceiling: 12
     serves: /svc/target
     devices: [/raw/i2c1]
     pins: [SD1_D3, SD1_D0] # GP9 and GP8
@@ -25,7 +24,6 @@ tasks:
     program: main
     stack: 8192
     priority: 10
-    ceiling: 10
     uses: [/svc/target]
     devices: [/raw/i2c0]
     accepts: [bus_master]

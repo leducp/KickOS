@@ -22,7 +22,6 @@ tasks:
     program: restart_sensor
     stack: 4096
     priority: 9
-    ceiling: 9
     core: 1
     devices: [/raw/cmos_rtc]
     serves: /svc/sensor
@@ -33,13 +32,11 @@ tasks:
     program: main
     stack: 8192
     priority: 8
-    ceiling: 8
     uses: [/svc/sensor]
 
   - name: health
     program: health
     stack: 4096
     priority: 10
-    ceiling: 10
     watches: [sensor]
     maps: { /shm/history: ro }

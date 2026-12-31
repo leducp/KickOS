@@ -317,7 +317,7 @@ A composition naming no board takes what it leaves out of `cluster`, `heap` and 
 `program` task's `stack`, from the default composition of the build's board, the stack
 being that of the default's own `program` task, and the `accepts` only the default's platform-wide names. What it states is admitted as it is under a named board, an
 empty `accepts` included, so the one file states only what its app adds to every board's default.
-A `program` task's `ceiling` is never taken from the default: every such task states its own.
+A task's `ceiling` is never taken from the default: absent, it is the task's own `priority`.
 
 `dynamic_devices` names device windows no task holds at boot, as a task's `devices` names them, a
 register window or a port range. Each entry must be a device path of the board's chip that the
@@ -345,7 +345,8 @@ linking the system, or the target `kickos_compose(... DEFAULT <target>)` names; 
 the project may be a program KickOS ships, as `uart`, the UART driver), a driver being a program like any
 other; `args`, the strings its `main` takes after its name
 (*What a program is told*, below); `stack` and `priority`; `ceiling`, the highest
-priority the task's threads may take, at least its `priority` and within the kernel build's range;
+priority the task's threads may take, at least its `priority` and within the kernel build's range, and its
+`priority` when absent, so only a task that starts or raises a thread above itself states one;
 optionally `core`; `devices`, a list of
 device paths, each a register window or a port range, so one task can hold a DMA engine beside
 its peripheral; `lines`, a mapping from the names the task looks up to line paths, which a task that watches its

@@ -13,6 +13,5 @@ tasks:
     program: main
     budgets: { threads: 1 }
     priority: 9
-    ceiling: 9
     devices: [/raw/spi4]
     watches: [/dev/spi0]

@@ -19,7 +19,6 @@ tasks:
     program: main
     stack: 8192
     priority: 5
-    ceiling: 5
     authority: [system]
     devices: [/raw/timg0]
     uses: [/amp/3]
@@ -30,6 +29,5 @@ tasks:
     program: amprelay
     stack: 8192
     priority: 5
-    ceiling: 5
     serves: /amp/6
     budgets: { threads: 1 }

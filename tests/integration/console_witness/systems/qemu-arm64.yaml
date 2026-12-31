@@ -18,11 +18,9 @@ tasks:
     devices: [/raw/uart0]
     serves: /svc/console
     priority: 12
-    ceiling: 12
     restart: { max: 1 }
 
   - name: writer
     program: main
     stack: 12288
     priority: 8
-    ceiling: 8

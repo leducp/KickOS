@@ -13,7 +13,6 @@ tasks:
     program: main
     stack: 8192
     priority: 10
-    ceiling: 10
     devices: [/raw/gpio/2]
     accepts: [coarse_gate, device_not_isolated]
     pins: [PTC2, PTC3]

@@ -19,12 +19,10 @@ tasks:
     serves: /svc/console
     stack: 12288
     priority: 12
-    ceiling: 12
 
   - name: main
     program: main
     stack: 20480
     priority: 2
-    ceiling: 2
     uses: [{ path: /svc/console, rights: [write, read] }]
     authority: [memory, system, tasks]

@@ -17,6 +17,5 @@ tasks:
   - name: main
     program: main
     priority: 2
-    ceiling: 2
     maps: { /shm/lives: rw }
     restart: always

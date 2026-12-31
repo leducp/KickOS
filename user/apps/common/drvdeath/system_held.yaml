@@ -20,7 +20,6 @@ tasks:
     serves: /svc/console
     maps: { /shm/release: ro }
     priority: 12
-    ceiling: 12
 
   - name: main
     program: main
@@ -35,5 +34,4 @@ tasks:
   - name: dfault
     program: drvdeath_fault
     priority: 9
-    ceiling: 9
     start: on_request

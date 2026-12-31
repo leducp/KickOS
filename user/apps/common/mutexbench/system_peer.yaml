@@ -19,6 +19,5 @@ tasks:
   - name: peer
     program: mutexbench_peer
     priority: 5
-    ceiling: 5
     start: on_request
     budgets: { threads: 1 }

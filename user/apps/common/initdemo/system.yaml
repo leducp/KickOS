@@ -19,6 +19,5 @@ tasks:
     program: appsink
     serves: /svc/console
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
     start: on_request

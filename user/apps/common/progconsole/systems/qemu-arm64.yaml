@@ -14,7 +14,6 @@ tasks:
     args: [/dev/uart0, /svc/console]
     stack: 8192
     priority: 12
-    ceiling: 12
     core: 0
     devices: [/raw/console]
     watches: [/dev/uart0]
@@ -25,7 +24,6 @@ tasks:
     args: [/svc/console, read]
     stack: 8192
     priority: 2
-    ceiling: 2
     uses: [{ path: /svc/console, rights: [read] }]
     watches: [/svc/console]
 
@@ -34,6 +32,5 @@ tasks:
     args: [/svc/console, write]
     stack: 8192
     priority: 2
-    ceiling: 2
     uses: [{ path: /svc/console, rights: [write] }]
     watches: [/svc/console, reader]

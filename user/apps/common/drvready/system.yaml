@@ -18,13 +18,11 @@ tasks:
     serves: /svc/console
     maps: { /shm/starts: rw }
     priority: 12
-    ceiling: 12
     restart: { max: 1 }
 
   - name: main
     program: main
     priority: 2
-    ceiling: 2
     uses: [{ path: /svc/console, rights: [write] }]
     maps: { /shm/starts: ro }
     watches: [console]

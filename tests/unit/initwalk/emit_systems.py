@@ -41,7 +41,6 @@ tasks:
     program: sensor
     stack: 4096
     priority: 9
-    ceiling: 9
     serves: /svc/sensor
     restart: { max: 2 }
 
@@ -49,14 +48,12 @@ tasks:
     program: slow
     stack: 4096
     priority: 9
-    ceiling: 9
     serves: /svc/slow
 
   - name: mid
     program: mid
     stack: 4096
     priority: 8
-    ceiling: 8
     uses: [/svc/sensor]
     serves: /svc/mid
     restart: { max: 1 }
@@ -65,21 +62,18 @@ tasks:
     program: late
     stack: 4096
     priority: 8
-    ceiling: 8
     uses: [/svc/sensor, /svc/slow]
 
   - name: top
     program: top
     stack: 4096
     priority: 7
-    ceiling: 7
     uses: [/svc/mid]
 
   - name: watcher
     program: watcher
     stack: 4096
     priority: 10
-    ceiling: 10
     watches: [sensor, mid, top, late]
 """
 
@@ -97,7 +91,6 @@ tasks:
     stack: 2048
     serves: /svc/test
     priority: 11
-    ceiling: 11
     pins: [P5.8]
     restart: { max: 1 }
 
@@ -105,7 +98,6 @@ tasks:
     program: app
     stack: 2048
     priority: 8
-    ceiling: 8
     pins: [P5.9]
     uses: [/svc/test]
 
@@ -113,7 +105,6 @@ tasks:
     program: health
     stack: 2048
     priority: 10
-    ceiling: 10
     watches: [drv]
 """
 
@@ -129,13 +120,11 @@ tasks:
     program: worker
     stack: 4096
     priority: 8
-    ceiling: 8
 
   - name: guard
     program: guard
     stack: 4096
     priority: 10
-    ceiling: 10
     watches: [worker, /amp/node1]
     restart: { max: 1 }
 """

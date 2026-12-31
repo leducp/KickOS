@@ -416,12 +416,10 @@ tasks:
     watches: [/dev/spi0]
     serves: /svc/sensors
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
   - name: main
     program: main
     priority: 5
-    ceiling: 5
     uses: [{ path: /svc/sensors, chip_selects: [GPIO17], rights: [transfer] }]
 ```
 
@@ -473,12 +471,10 @@ tasks:
     watches: [/dev/i2c0]
     serves: /svc/i2c
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
   - name: motion
     program: main
     priority: 5
-    ceiling: 5
     uses: [{ path: /svc/i2c, addresses: [0x68], rights: [read, write] }]
 ```
 

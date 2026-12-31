@@ -17,11 +17,9 @@ tasks:
     stack: 4096
     serves: /svc/late
     priority: 10
-    ceiling: 10
 
   - name: client
     program: main
     stack: 4096
     priority: 8
-    ceiling: 8
     uses: [/svc/late]

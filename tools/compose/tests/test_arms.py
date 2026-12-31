@@ -74,7 +74,7 @@ def run_manifest(paths):
 
 BIG = "1" * 5000
 # Thirty-two tasks above `health` in the x86 golden, each watched with `sensor` by WATCHES_33.
-WATCHED = ("\n  - name: health\n", "".join("\n  - name: w%d\n    program: w%d_main\n    stack: 4096\n    priority: 7\n    ceiling: 7\n"
+WATCHED = ("\n  - name: health\n", "".join("\n  - name: w%d\n    program: w%d_main\n    stack: 4096\n    priority: 7\n"
                                          % (n, n) for n in range(32)) + "\n  - name: health\n")
 WATCHES_33 = ", ".join(["sensor"] + ["w%d" % n for n in range(32)])
 WATCHES_32 = ", ".join(["w%d" % n for n in range(32)])
@@ -648,7 +648,7 @@ ARMS = [
 # A task no init starts, holding nothing its creator would pass.
 ON_REQUEST = ("    maps: { /shm/history: ro }\n",
               "    maps: { /shm/history: ro }\n\n  - name: spare\n    program: spare_main\n    stack: 4096\n"
-              "    priority: 3\n    ceiling: 3\n    start: on_request\n")
+              "    priority: 3\n    start: on_request\n")
 
 # The same task serving the endpoint its creator passes it.
 ON_REQUEST_SERVING = (ON_REQUEST[0], ON_REQUEST[1].replace("    start: on_request\n", "    serves: /svc/spare\n    start: on_request\n"))
@@ -657,7 +657,7 @@ ON_REQUEST_SERVING = (ON_REQUEST[0], ON_REQUEST[1].replace("    start: on_reques
 def spare_named_by(field):
     """A task after `spare` whose `field` names it."""
     return ("    start: on_request\n", "    start: on_request\n\n  - name: late\n    program: late_main\n    stack: 4096\n"
-            "    priority: 2\n    ceiling: 2\n    %s\n" % field)
+            "    priority: 2\n    %s\n" % field)
 
 
 def sensor_args(text):
@@ -673,7 +673,7 @@ def argv_bounds(strings, size):
 # The arm64 golden's console, held and served by a program.
 ARM64_PROGRAM_CONSOLE = [
     ("stdout: kernel", "stdout: /svc/console"),
-    ("\ntasks:\n", "\ntasks:\n  - name: console\n    program: uart\n    stack: 4096\n    priority: 12\n    ceiling: 12\n"
+    ("\ntasks:\n", "\ntasks:\n  - name: console\n    program: uart\n    stack: 4096\n    priority: 12\n"
      "    core: 1\n    devices: [/raw/console]\n    watches: [/dev/uart0]\n"
      "    serves: /svc/console\n    restart: { max: 1 }\n")]
 # The arm64 golden's `sensor` driving the board's second UART, and watching it.
@@ -1080,7 +1080,7 @@ NO_PROTECTION = ("ends: never\n", "ends: never\naccepts: [no_protection]\n")
 PORTS = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/3, /raw/port/4, /raw/port/6]\n")
 SENSOR_ALARM = ("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/alarm }")
 XMC_CONSOLE = ("    devices: [/raw/usic0/ch0]\n    watches: [/dev/uart0]\n    lines: { irq: /raw/usic0/sr0 }\n"
-               "    serves: /svc/console\n    stack: 4096\n    priority: 12\n    ceiling: 12\n")
+               "    serves: /svc/console\n    stack: 4096\n    priority: 12\n")
 # Each USIC0 task's `accepts: [coarse_gate]`, dropped.
 XMC_CONSOLE_ACCEPTS = (XMC_CONSOLE + "    accepts: [coarse_gate]\n", XMC_CONSOLE)
 # Two I2C buses, the sensor's with two clients and the app's with one.
@@ -1100,7 +1100,7 @@ XMC_KERNEL_CONSOLE = [("stdout: /svc/console", "stdout: kernel"),
 # The app holding both channels of USIC1, a module nothing else touches.
 XMC_APP_USIC1 = ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")
 XMC_SPI = ("    devices: [/raw/usic0/ch1]\n    watches: [/dev/spi0]\n    lines: { irq: /raw/usic0/sr1 }\n    serves: /dev/spi0\n"
-           "    stack: 4096\n    priority: 11\n    ceiling: 11\n    restart: { max: 3 }\n")
+           "    stack: 4096\n    priority: 11\n    restart: { max: 3 }\n")
 SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    lines: { a: /raw/usic0/sr2, b: /raw/usic0/sr3 }\n")
 
 
@@ -1190,28 +1190,28 @@ ADMISSION_ARMS = [
     ("scheduling.init-priority-range", "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ninit: { priority: 0 }\n")], [],
      False),
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ninit: { priority: 31 }\n")], [], False),
-    (("scheduling.init-priority-range", "scheduling.priority", "scheduling.ceiling"), "xmc4800-relax.yaml", [],
+    (("scheduling.init-priority-range", "scheduling.priority"), "xmc4800-relax.yaml", [],
      [("  priority: [1, 31]\n", "  priority: [1, 1]\n")], True),
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ninit: { priority: 1 }\n")], [], False),
     ("form.unknown-field", "xmc4800-relax.yaml",
      [("heap: 16384\n", "heap: 16384\ninit: { priority: 5, stack: 4096 }\n")], [], False),
     ("form.type", "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ninit: 5\n")], [], False),
     (("scheduling.priority", "scheduling.ceiling"), "xmc4800-relax.yaml",
-     [("    priority: 10\n    ceiling: 10\n", "    priority: 32\n    ceiling: 32\n")], [], False),
+     [("    priority: 10\n", "    priority: 32\n    ceiling: 32\n")], [], False),
     ("scheduling.priority", "xmc4800-relax.yaml", [("    priority: 8\n", "    priority: 0\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    priority: 8\n", "    priority: 1\n")], [], False),
-    ("scheduling.ceiling", "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 8\n    ceiling: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 7\n")],
+    ("scheduling.ceiling", "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 7\n")],
      [], False),
     ("scheduling.ceiling", "xmc4800-relax.yaml",
-     [("    stack: 4096\n    priority: 8\n    ceiling: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 32\n")], [], False),
-    (None, "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 8\n    ceiling: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 31\n")],
+     [("    stack: 4096\n    priority: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 32\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 31\n")],
      [], False),
-    (None, "qemu-x86_64.yaml", [("    priority: 8\n    ceiling: 8\n", "    priority: 8\n    ceiling: 31\n")], [], False),
-    ("form.missing", "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 8\n    ceiling: 8\n", "    stack: 4096\n    priority: 8\n")],
-     [], True),
-    (None, "xmc4800-relax.yaml", [("    priority: 10\n    ceiling: 10\n", "    priority: 31\n    ceiling: 31\n")], [], False),
+    (None, "qemu-x86_64.yaml", [("    priority: 8\n", "    priority: 8\n    ceiling: 31\n")], [], False),
+    # Absent, it is the priority, so one refusal is enough for the two.
+    ("scheduling.priority", "xmc4800-relax.yaml", [("    priority: 10\n", "    priority: 32\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    priority: 10\n", "    priority: 31\n")], [], False),
     ("scheduling.stdout-order", "xmc4800-relax.yaml",
-     [("\ntasks:\n", "\ntasks:\n  - name: early\n    program: early_main\n    stack: 2048\n    priority: 5\n    ceiling: 5\n")], [], False),
+     [("\ntasks:\n", "\ntasks:\n  - name: early\n    program: early_main\n    stack: 2048\n    priority: 5\n")], [], False),
     ("ownership.console", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: kernel")], [], True),
     # A task's stated budget below what its composition gives it to hold: the sensor serves an
     # endpoint and uses another. Its standard output, the console, counts in no budget.
@@ -1754,7 +1754,6 @@ tasks:
     program: audio_main
     stack: 4096
     priority: 9
-    ceiling: 9
     devices: [/raw/sai5, /raw/sai6]
     lines: { irq: /raw/sai5/shared }
 """
@@ -1769,14 +1768,12 @@ tasks:
     program: spi_main
     stack: 2048
     priority: 9
-    ceiling: 9
     devices: [/raw/dspi0]
     accepts: [device_not_isolated, coarse_gate]
   - name: leds
     program: leds_main
     stack: 1024
     priority: 8
-    ceiling: 8
     devices: [/raw/gpio/1] # leds
     accepts: [device_not_isolated, coarse_gate]
 """
@@ -1791,7 +1788,6 @@ tasks:
     program: pins_main
     stack: 1024
     priority: 9
-    ceiling: 9
     devices: [/raw/port]
     accepts: [coarse_gate]
 """
@@ -1811,7 +1807,6 @@ tasks:
     program: blink_main
     stack: 1024
     priority: 9
-    ceiling: 9
     devices: [/raw/gpio]
     maps: { /shm/state: rw }
 """
@@ -1830,7 +1825,6 @@ tasks:
     program: clock_main
     stack: 4096
     priority: 9
-    ceiling: 9
     devices: [/raw/rtc]
     maps: { /shm/state: rw }
 """
@@ -1943,14 +1937,12 @@ tasks:
     program: first_main
     stack: 4096
     priority: 9
-    ceiling: 9
     devices: [/raw/dspi0]
     accepts: [coarse_gate, device_not_isolated]
   - name: second
     program: second_main
     stack: 4096
     priority: 9
-    ceiling: 9
     devices: [/raw/dspi1]
     accepts: [coarse_gate, device_not_isolated]
 """
@@ -1986,7 +1978,6 @@ tasks:
       program: probe_main
       stack: 4096
       priority: 9
-      ceiling: 9
       devices: [/raw/rtc, /raw/gpio, /raw/uart1, /raw/dma]
       accepts: [bus_master]
       budgets: { threads: 1 }
@@ -2007,13 +1998,11 @@ tasks:
       program: probe_main
       stack: 4096
       priority: 9
-      ceiling: 9
       budgets: { threads: 1 }
     - name: watcher
       program: watcher_main
       stack: 4096
       priority: 8
-      ceiling: 8
       devices: [/raw/rtc, /raw/gpio, /raw/uart1, /raw/dma]
       accepts: [bus_master]
       watches: [probe]
@@ -2080,8 +2069,8 @@ XMC_NO_LINES = [(_usic0[_usic0.index("    lines:\n"):_usic0.index("    ref: \"Ta
 XMC_NO_CONSOLE = [("console:\n  device: /raw/usic0/ch0\n  pins: { dout0: P1.5, dx0: P1.4 }\n",
                    "console:\n  semihosting: true\n")]
 # USIC0's channels and USIC1's, each module's other channel left unheld.
-XMC_UNSHARED = [XMC_SPI_ACCEPTS, ("    priority: 12\n    ceiling: 12\n    accepts: [coarse_gate]\n",
-                                  "    priority: 12\n    ceiling: 12\n")]
+XMC_UNSHARED = [XMC_SPI_ACCEPTS, ("    priority: 12\n    accepts: [coarse_gate]\n",
+                                  "    priority: 12\n")]
 
 
 K64F_SCRATCH = [("  dspi0: { window: [0x4002C000, 0x40],",
@@ -2138,8 +2127,8 @@ C6_FREE = C6_MANIFEST.replace("  free_regions: 5\n", "  free_regions: %d\n")
 # Two watchers of blink, each reserving and self-granting a status block of its own.
 C6_WATCHERS = [("    maps: { /shm/state: rw }\n",
                 "    maps: { /shm/state: rw }\n"
-                "  - name: first\n    program: first_main\n    stack: 1024\n    priority: 8\n    ceiling: 8\n    watches: [blink]\n"
-                "  - name: second\n    program: second_main\n    stack: 1024\n    priority: 8\n    ceiling: 8\n    watches: [blink]\n")]
+                "  - name: first\n    program: first_main\n    stack: 1024\n    priority: 8\n    watches: [blink]\n"
+                "  - name: second\n    program: second_main\n    stack: 1024\n    priority: 8\n    watches: [blink]\n")]
 LP_PROTECTED = [("{ unit: none, privilege: false }",
                  "{ unit: pmp, granule: 8, covers_devices: true, memory_type: false }")]
 
@@ -2150,7 +2139,7 @@ def diagnostic_app(name, grants, expect):
     def scenario(root):
         path = golden(root, "xmc4800-relax.yaml")
         text = read(path)
-        task = "\n  - name: %s\n    program: %s_main\n    stack: 2048\n    priority: 10\n    ceiling: 10\n%s" % (name, name, grants)
+        task = "\n  - name: %s\n    program: %s_main\n    stack: 2048\n    priority: 10\n%s" % (name, name, grants)
         write(path, text + task)
         first = text.count("\n") + 1
         expected = []
@@ -2265,7 +2254,7 @@ IMX_AMP = amp_of(manifest_of("imx8mp-evk", "imx8mp", "armv8a", XMC_PROTECTION.re
 IMX_CACHED_AMP = mutate(IMX_AMP, [("    window_cache: uncached\n", "    window_cache: cached\n")])[0]
 RP_CONSOLES = mutate(RP_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart1, none]\n")])[0]
 RP_OWN_CONSOLE = [("stdout: kernel", "stdout: /svc/console"),
-                  ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n    stack: 4096\n    ceiling: 12\n    devices: [/raw/uart1]\n"
+                  ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n    stack: 4096\n    devices: [/raw/uart1]\n"
                    "    lines: { irq: /raw/console/irq }\n    serves: /svc/console\n    priority: 12\n")]
 
 PING = """version: 1
@@ -2282,7 +2271,6 @@ tasks:
     program: ping_main
     stack: %d
     priority: 9
-    ceiling: 9
     uses: [/amp/3]
     maps: { /shm/book: rw }
 """
@@ -2301,7 +2289,6 @@ tasks:
     program: serve_main
     stack: %d
     priority: 9
-    ceiling: 9
     serves: /amp/3
     maps: { /shm/book: rw }
 """
@@ -2415,7 +2402,7 @@ def on_duo(node0, node1, expect, names=None, platform_edits=(), manifest=DUO_CON
 FAR_STDOUT = {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n")],
               1: [("stdout: kernel", "stdout: /amp/2")]}
 SPARE = ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n  - name: spare\n    program: spare_main\n"
-         "    stack: 8192\n    priority: 8\n    ceiling: 8\n    serves:  /amp/3\n")
+         "    stack: 8192\n    priority: 8\n    serves:  /amp/3\n")
 C6_HP_SMALL = [("regions: { value: 16,", "regions: { value: 2,")]
 # The HP gate fronting less than timg1.
 C6_HP_NARROW = [("ranges: [[0x60000000, 0xB0000]]", "ranges: [[0x60000000, 0x9000]]")]
@@ -2446,7 +2433,7 @@ ARM64_AMP3 = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 3\n"),
                                 ("[0x48000000, 0x400000]", "[0x4C000000, 0x400000]")])[0]
 # Node 0's console driver holding the node's console UART and serving its stdout.
 OWN_CONSOLE = [("stdout: kernel", "stdout: /svc/console"),
-               ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n    stack: 4096\n    ceiling: 12\n    devices: [/raw/uart0]\n"
+               ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n    stack: 4096\n    devices: [/raw/uart0]\n"
                 "    lines: { irq: /raw/uart0/global }\n    serves: /svc/console\n    priority: 12\n")]
 ARM64_CONSOLES = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart0, /raw/uart1]\n")])[0]
 ARM64_NONE1 = ARM64_CONSOLES.replace("[/raw/uart0, /raw/uart1]", "[/raw/uart0, none]")
@@ -2812,7 +2799,7 @@ SCENARIOS = [
                                  [("    watches: ", "form.inapplicable")])),
     ("ownership.line", on_imx([("    lines: { irq: /raw/sai5/shared }\n",
                                 "    lines: { irq: /raw/sai5/shared }\n  - name: echo\n    program: echo_main\n"
-                                "    stack: 4096\n    priority: 8\n    ceiling: 8\n    lines: { irq: /raw/sai6/shared }\n")],
+                                "    stack: 4096\n    priority: 8\n    lines: { irq: /raw/sai6/shared }\n")],
                               [("    lines: { irq: /raw/sai6", "ownership.line")])),
     ("name.line-unknown", on_arm64([PIN_SYNC], [("    lines: { sync: /pin/GPIO3 }", "name.line-unknown")],
                                    [(PL061_INTERRUPTS, "")])),
@@ -2960,7 +2947,7 @@ SCENARIOS = [
     # A pin the board merely reserves is the composition's to take by name.
     (None, c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO9]\n")], [])),
     ("ownership.pin", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10]\n  - name: second\n    program: second_main\n"
-                                "    priority: 9\n    ceiling: 9\n    pins:  [GPIO10]\n")],
+                                "    priority: 9\n    pins:  [GPIO10]\n")],
                               [("    pins:  ", "ownership.pin")], names="which task `c6blink` holds on line")),
     ("board.pin-unknown", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO31]\n")], [("    pins: ", "board.pin-unknown")])),
     ("form.duplicate-entry", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO10]\n")],
@@ -3522,16 +3509,12 @@ SCENARIOS = [
     ("form.missing", composed("xmc4800-relax.yaml", read(os.path.join(SYSTEMS, "xmc4800-relax.yaml")), [("heap: 16384\n", "")], [("version: ", "form.missing")],
                               names="the bytes of libc heap its image carves (0 for none); a composition naming no "
                                     "`board` inherits its build board's")),
-    ("form.missing", composed("xmc4800-relax.yaml", read(os.path.join(SYSTEMS, "xmc4800-relax.yaml")), [("    stack: 4096\n    priority: 8\n    ceiling: 8\n", "    stack: 4096\n    priority: 8\n")],
-                              [("  - name: app", "form.missing")],
-                              names="the highest priority its threads may take; the usual value is the kernel "
-                                    "build's top priority")),
-    ("scheduling.ceiling", composed("xmc4800-relax.yaml", read(os.path.join(SYSTEMS, "xmc4800-relax.yaml")), [("    stack: 4096\n    priority: 8\n    ceiling: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 7\n")],
+    ("scheduling.ceiling", composed("xmc4800-relax.yaml", read(os.path.join(SYSTEMS, "xmc4800-relax.yaml")), [("    stack: 4096\n    priority: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 7\n")],
                                     [("    ceiling: 7", "scheduling.ceiling")],
                                     names="the highest priority its threads may take, is below its priority 8")),
-    ("scheduling.ceiling", on_xmc([("    stack: 4096\n    priority: 8\n    ceiling: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 32\n")],
+    ("scheduling.ceiling", on_xmc([("    stack: 4096\n    priority: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 32\n")],
                                   [("    ceiling: 32", "scheduling.ceiling")], [], XMC_MANIFEST,
-                                  names="range [1, 31]; the usual value is its top, 31")),
+                                  names="is outside the kernel build's range [1, 31]")),
     ("partition.port", partitioned("arm64", ARM64_PAIR, {0: [("uses: [/amp/3]", "uses: [/amp/9]")]},
                                    [(0, "    uses: ", "partition.port")], ARM64_AMP,
                                    names="does not name; it names port 2..4")),

@@ -16,14 +16,12 @@ tasks:
     watches: [/dev/spi1]
     serves: /dev/spi1
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 
   - name: client
     program: main
     budgets: { threads: 1 }
     priority: 9
-    ceiling: 9
     devices: [/raw/spi4]
     watches: [/dev/spi0]
     uses: [{ path: /dev/spi1, chip_selects: [none], rights: [transfer] }]

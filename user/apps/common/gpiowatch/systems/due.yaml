@@ -15,7 +15,6 @@ tasks:
     program: main
     stack: 4096
     priority: 10
-    ceiling: 10
     devices: [/raw/pio_data/1]
     accepts: [coarse_gate]
     pins: [PB25, PB26]

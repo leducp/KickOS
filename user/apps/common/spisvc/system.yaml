@@ -12,13 +12,11 @@ tasks:
   - name: bus
     program: spisvc_server
     priority: 3
-    ceiling: 3
     serves: /svc/spi
     budgets: { threads: 1 }
 
   - name: main
     program: main
     priority: 2
-    ceiling: 2
     uses: [/svc/spi]
     budgets: { threads: 1 }

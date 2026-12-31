@@ -16,7 +16,6 @@ tasks:
     lines: { irq: /raw/console/sr0 }
     serves: /svc/console
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
 
   - name: main

@@ -15,11 +15,9 @@ tasks:
     watches: [/dev/uart1]
     serves: /svc/loop
     priority: 12
-    ceiling: 12
 
   - name: main
     program: uartloop
     priority: 10
-    ceiling: 10
     uses: [{ path: /svc/loop, rights: [write, read] }]
     authority: [memory, system]

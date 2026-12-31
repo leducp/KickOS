@@ -789,16 +789,14 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
         task.stack = f.integer(values["stack"], "%s stack" % what, 32)
     if "priority" in values:
         task.priority = f.integer(values["priority"], "%s priority" % what, 8)
+    task.ceiling = task.priority
     if "ceiling" in values:
         task.ceiling = f.integer(values["ceiling"], "%s ceiling" % what, 8)
         if task.ceiling is not None and task.priority is not None and task.ceiling < task.priority:
             f.refuse(values["ceiling"], "scheduling.ceiling",
                      "%s ceiling %d, the highest priority its threads may take, is below its priority %d, which "
-                     "its entry thread runs at; the usual value is the kernel build's top priority"
+                     "its entry thread runs at; absent, it is the priority"
                      % (what, task.ceiling, task.priority))
-    else:
-        f.refuse(item, "form.missing", "%s needs `ceiling`, the highest priority its threads "
-                 "may take; the usual value is the kernel build's top priority" % what)
     if "core" in values:
         core = f.integer(values["core"], "%s core" % what, 16)
         if core is not None and core >= CORES:

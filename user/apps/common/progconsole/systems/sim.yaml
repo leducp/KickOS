@@ -13,7 +13,6 @@ tasks:
     program: uart
     args: [/dev/uart1, /svc/loop]
     priority: 12
-    ceiling: 12
     devices: [/raw/uart1]
     watches: [/dev/uart1]
     serves: /svc/loop
@@ -22,7 +21,6 @@ tasks:
     program: main
     args: [/svc/loop, read]
     priority: 3
-    ceiling: 3
     uses: [{ path: /svc/loop, rights: [read] }]
     watches: [/svc/loop]
 
@@ -30,6 +28,5 @@ tasks:
     program: main
     args: [/svc/loop, write]
     priority: 2
-    ceiling: 2
     uses: [{ path: /svc/loop, rights: [write] }]
     watches: [/svc/loop, reader]

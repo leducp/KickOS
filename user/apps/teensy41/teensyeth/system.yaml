@@ -21,7 +21,6 @@ tasks:
     program: teensyeth_port
     stack: 8192
     priority: 10
-    ceiling: 10
     devices: [/raw/enet]
     maps: { /shm/lives: rw }
     accepts: [bus_master]
@@ -33,6 +32,5 @@ tasks:
     program: main
     stack: 8192
     priority: 2
-    ceiling: 2
     maps: { /shm/lives: ro }
     watches: [port]

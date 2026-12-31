@@ -161,7 +161,7 @@ class Pmp(unittest.TestCase):
         self.expect(first, uart, "")
         self.expect(second, uart, "rw")
         driver = [("stdout: kernel", "stdout: /svc/console"), ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n"
-                   "    stack: 4096\n    priority: 12\n    ceiling: 12\n    devices: [/raw/uart0]\n    serves: /svc/console\n")]
+                   "    stack: 4096\n    priority: 12\n    devices: [/raw/uart0]\n    serves: /svc/console\n")]
         first, second = self.pair(RV64_PAIR, RV64_CONSOLES.replace("[/raw/uart0, none]", "[none, none]"),
                                   {0: far[0], 1: driver})
         self.expect(first, uart, "")

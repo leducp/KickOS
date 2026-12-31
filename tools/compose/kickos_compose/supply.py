@@ -23,10 +23,10 @@ def check_priorities(f, tasks, manifest):
             f.refuse(task.nodes["priority"], "scheduling.priority",
                      "%s runs at priority %d outside the kernel build's range [%d, %d]"
                      % (task.label(), task.priority, lo, hi))
-        if task.ceiling is not None and not lo <= task.ceiling <= hi:
+        if "ceiling" in task.nodes and task.ceiling is not None and not lo <= task.ceiling <= hi:
             f.refuse(task.nodes["ceiling"], "scheduling.ceiling",
                      "%s ceiling %d, the highest priority its threads may take, is outside the kernel build's "
-                     "range [%d, %d]; the usual value is its top, %d" % (task.label(), task.ceiling, lo, hi, hi))
+                     "range [%d, %d]" % (task.label(), task.ceiling, lo, hi))
 
 
 class Held:

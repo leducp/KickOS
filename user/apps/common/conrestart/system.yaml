@@ -14,7 +14,6 @@ tasks:
     args: [/svc/console, "2"]
     serves: /svc/console
     priority: 12
-    ceiling: 12
     budgets: { threads: 1 }
     restart: { max: 1 }
 

@@ -28,7 +28,6 @@ tasks:
     serves: /svc/console
     stack: 4096
     priority: 12
-    ceiling: 12
     accepts: [coarse_gate]
 
   - name: spi0
@@ -40,7 +39,6 @@ tasks:
     serves: /dev/spi0
     stack: 4096
     priority: 11
-    ceiling: 11
     restart: { max: 3 }
     accepts: [coarse_gate]
 
@@ -48,7 +46,6 @@ tasks:
     program: restart_sensor
     stack: 4096
     priority: 9
-    ceiling: 9
     serves: /svc/sensor
     maps: { /shm/history: rw }
     restart: { max: 2 }
@@ -59,13 +56,11 @@ tasks:
     program: main
     stack: 4096
     priority: 8
-    ceiling: 8
     uses: [/svc/sensor]
 
   - name: health
     program: health
     stack: 4096
     priority: 10
-    ceiling: 10
     watches: [spi0, sensor]
     maps: { /shm/history: ro }

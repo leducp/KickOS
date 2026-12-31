@@ -11,7 +11,6 @@ tasks:
   - name: main
     program: main
     priority: 10
-    ceiling: 10
     devices: [/raw/i2c0]
     accepts: [bus_master]
     watches: [/dev/i2c0]

@@ -14,7 +14,6 @@ tasks:
     program: main
     stack: 8192
     priority: 10
-    ceiling: 10
     devices: [/raw/uart1]
     pins: [SD1_D0, SD1_D3] # GP8 and GP9
     watches: [/dev/uart1]

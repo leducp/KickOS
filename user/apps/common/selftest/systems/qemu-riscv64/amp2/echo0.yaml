@@ -19,7 +19,6 @@ tasks:
   - name: echo
     program: main
     priority: 5
-    ceiling: 5
     authority: [realtime, system]
     serves: /amp/2
     maps: { /shm/share: rw }
@@ -28,6 +27,5 @@ tasks:
   - name: relay
     program: amprelay
     priority: 5
-    ceiling: 5
     serves: /amp/6
     budgets: { threads: 1 }

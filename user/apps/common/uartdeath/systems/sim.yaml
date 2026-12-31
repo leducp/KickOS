@@ -12,7 +12,6 @@ tasks:
     program: uart_mortal
     args: [/dev/uart0, /svc/console]
     priority: 12
-    ceiling: 12
     devices: [/raw/console]
     watches: [/dev/uart0]
     serves: /svc/console
@@ -21,6 +20,5 @@ tasks:
   - name: main
     program: main
     priority: 5
-    ceiling: 5
     uses: [{ path: /svc/console, rights: [write] }]
     watches: [/svc/console]

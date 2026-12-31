@@ -41,7 +41,6 @@ tasks:
     args: [/dev/uart0, /svc/console]
     stack: 2048
     priority: 12
-    ceiling: 12
     devices: [/raw/console]
     watches: [/dev/uart0]
     serves: /svc/console
@@ -610,15 +609,12 @@ class Emitted(unittest.TestCase):
         report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
         self.assertIn("set(KICKOS_COMPOSE_HEAP 12288)\n", fragment)
 
-    def test_a_composition_naming_no_board_states_each_ceiling(self):
-        default = os.path.join("boards", "qemu-arm64", "composition.yaml")
-        os.makedirs(os.path.dirname(os.path.join(self.scratch, default)), exist_ok=True)
-        write(os.path.join(self.scratch, default), read(os.path.join(TREE, default)))
+    def test_a_ceiling_left_out_is_the_priority(self):
         refusals, table, path, manifest = self.table(
-            "qemu-arm64.yaml", [("board: qemu-arm64\n", ""), ("    priority: 8\n    ceiling: 8\n", "    priority: 8\n")],
-            [("descriptions:\n", "default:\n  composition: %s\ndescriptions:\n" % default)])
-        self.assertEqual([r.split(": ")[1] for r in refusals], ["form.missing"])
-        self.assertIn("task `app` needs `ceiling`", refusals[0])
+            "qemu-arm64.yaml", [("    priority: 9\n", "    priority: 9\n    ceiling: 12\n")])
+        self.assertEqual(refusals, [])
+        self.assertEqual({t.name: (t.priority, t.ceiling) for t in table.tasks},
+                         {"sensor": (9, 12), "app": (8, 8), "health": (10, 10)})
 
     # User code reads the table's places: each window of a task has one, from 0 with no gap.
     def test_each_window_of_a_task_has_a_place_of_its_own(self):
