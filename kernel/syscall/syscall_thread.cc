@@ -1278,34 +1278,17 @@ namespace kickos
             return 0;
         }
 
-        // The refusals both kinds share, under the caller's lock: 0 with *out the live target.
-        int cancel_target(Thread* c, kos_thread_t thread, Thread** out)
+        // The thread `c` may cancel by `cancel`, a CancelKind, under the caller's lock: 0 with it in
+        // *out.
+        int cancel_target(Thread const* c, kos_thread_t thread, uint8_t cancel, Thread** out)
         {
-            Thread* const t = kernel().threads.resolve(thread);
-            if (t == nullptr)
-            {
-                return -KOS_EBADF;
-            }
-            // Nothing left to cancel.
-            if (t->state == ThreadState::EXITED or t->state == ThreadState::INACTIVE)
-            {
-                return -KOS_EBADF;
-            }
-            if (t == c)
-            {
-                return -KOS_EINVAL; // ending yourself is kos_exit; this path must return
-            }
-            // Cancelling idle ends the scheduler's fallback.
-            if (sched::is_idle(t))
+            int const rc = thread_target(c, thread, out);
+            // The call returns to its caller, which a slay lets run no further.
+            if (rc == 0 and *out == c and cancel == CANCEL_SLAY)
             {
                 return -KOS_EINVAL;
             }
-            if (t->task != c->task)
-            {
-                return -KOS_EPERM;
-            }
-            *out = t;
-            return 0;
+            return rc;
         }
     }
 
@@ -1330,7 +1313,7 @@ namespace kickos
         }
         IrqLock lock;
         Thread* t = nullptr;
-        int const rc = cancel_target(sched::current(), thread, &t);
+        int const rc = cancel_target(sched::current(), thread, cancel, &t);
         if (rc != 0)
         {
             return rc;

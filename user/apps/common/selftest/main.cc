@@ -10715,6 +10715,57 @@ namespace
         victim = kos::thread::Handle();
     }
 
+    // --- A thread cancels itself ------------------------------------------------------------
+    // The call returns 0, plain code runs on, and the next system call ends the thread.
+    Atomic<int, Order::RELAXED> g_cs_rc{-99};
+    Atomic<int, Order::RELAXED> g_cs_after{0};
+    void cancel_self_worker(void*)
+    {
+        g_cs_rc = kos_thread_cancel(kos_thread_self(), KOS_CANCEL_KILL);
+        g_cs_after = 1;
+        (void)kos_yield();
+        g_cs_after = 2;
+    }
+    void t_thread_cancel_self()
+    {
+        TAP_ASK(.workers = 1);
+        g_cs_rc = -99;
+        g_cs_after = 0;
+        kos::thread::Handle h;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&h));
+        h = kos::thread::create(cancel_self_worker, nullptr, "slfc", 10);
+        TAP_CHECK(h.valid());
+        int status = 0;
+        TAP_CHECK(h.join_for(std::chrono::microseconds{STALL_TOLERANT_US}, &status) == 0);
+        h = kos::thread::Handle();
+        TAP_CHECK(g_cs_rc.load() == 0);
+        TAP_CHECK(g_cs_after.load() == 1);
+        TAP_CHECK(status == KOS_EXIT_CANCELLED);
+    }
+
+    // A task's first thread: its end is its task's.
+#if KICKOS_SELFTEST_PEER
+    int cancel_self_entry()
+    {
+        if (kos_thread_cancel(kos_thread_self(), KOS_CANCEL_KILL) != 0)
+        {
+            return 1;
+        }
+        (void)kos_yield();
+        return 2;
+    }
+#endif
+    void t_task_cancel_self_entry()
+    {
+        TAP_ASK(.tasks = 1);
+        kos_task_t t = KOS_TASK_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.task(&t));
+        TAP_CHECK(PeerRun("cself").start(&t) == 0);
+        TAP_CHECK(peer_dead_status(t) == KOS_EXIT_CANCELLED);
+    }
+
     // --- An own-id read is no death point ----------------------------------------------------
     // kos_thread_self makes no kernel entry, so a thread a kill broke out of its park reads its
     // own handle and runs on to its next syscall, where it dies. The handle is the one its
@@ -10900,8 +10951,8 @@ namespace
         TAP_HOLD(hold.thread(&probe) and hold.thread(&victim) and hold.thread(&s));
         TAP_CHECK(kos_thread_cancel(KOS_THREAD_NONE, KOS_CANCEL_SLAY) == -KOS_EBADF);
         TAP_CHECK(kos_thread_cancel(0x7fffffffu, KOS_CANCEL_SLAY) == -KOS_EBADF);
-        // Not -KOS_EDEADLK as join answers: ending yourself is kos_exit, and this call has
-        // to be able to return to its caller.
+        // Not -KOS_EDEADLK as join answers: this call returns to its caller, which a slay lets
+        // run no further.
         TAP_CHECK(kos_thread_cancel(g_main, KOS_CANCEL_SLAY) == -KOS_EINVAL);
         // An EXITED-but-unreclaimed slot, which join deliberately ACCEPTS and every cancel
         // deliberately refuses: there is nothing left in it to condemn.
@@ -11711,6 +11762,10 @@ namespace
         {
             sc_worker(nullptr);
         }
+        if (argc == 2 and peer_is(role, "cself"))
+        {
+            return cancel_self_entry();
+        }
         if (argc == 3 and peer_is(role, "xd"))
         {
             xd_worker(at);
@@ -12443,6 +12498,8 @@ int main(int, char**)
     TAP_ADD("sched_sibling_refused", t_sched_sibling_refused);
     TAP_ADD("thread_slay_window", t_thread_slay_window);
     TAP_ADD_PINNED("thread_slay_raise", t_thread_slay_raise);
+    TAP_ADD("thread_cancel_self", t_thread_cancel_self);
+    TAP_ADD("task_cancel_self_entry", t_task_cancel_self_entry);
     TAP_ADD("thread_self_after_kill", t_thread_self_after_kill);
     TAP_ADD("user_clock_agrees", t_user_clock_agrees);
     TAP_ADD("clock_after_kill", t_clock_after_kill);

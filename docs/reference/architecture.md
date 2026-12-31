@@ -574,6 +574,11 @@ it stands, a peer core being asked through its ring. A new policy ends the slice
 (`sched::set_policy`): the core that runs the thread, asked the same way when it is another one,
 starts a whole new slice or none.
 
+**Cancelling.** `kos_thread_cancel(thread, KOS_CANCEL_KILL)` is `pthread_cancel` with the deferred
+type, the thread's next system call being its cancellation point. The caller may name itself, as
+`pthread_cancel(pthread_self())` does. A slay (`KOS_CANCEL_SLAY`) has no POSIX form and is refused
+`EINVAL` for the caller, which ends itself at once with `kos_exit`.
+
 **`pick_and_seat()`** is the scheduling pass: ask the policy for `policy_pick_next()`;
 if != current, call `arch_switch(from, to)` (which may defer). `sched::reschedule(woken)` and
 `sched::resched_after_wake(woken)` both enter it with the thread just made ready, so above one

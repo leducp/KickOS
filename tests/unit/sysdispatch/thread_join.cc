@@ -30,6 +30,11 @@ namespace kickos
         {
             constexpr uint8_t PRIO = 10;
 
+            Thread*& running()
+            {
+                return kernel().current(kickos_kernel_core());
+            }
+
             class SysThreadJoin : public KSeam
             {
               protected:
@@ -162,6 +167,43 @@ namespace kickos
             EXPECT_EQ(kernel().init_status, KOS_EXIT_CANCELLED);
             EXPECT_EQ(joiner_->cancel_kind, CANCEL_SLAY) << "a member outlives the init's end";
             EXPECT_EQ(stranger_->cancel_kind, CANCEL_NONE);
+        }
+
+        // Its next call ends it, whatever that call is.
+        TEST_F(SysThreadJoin, a_thread_that_cancels_itself_runs_on_to_its_next_call)
+        {
+            EXPECT_EQ(cancel_as(target_), 0);
+
+            EXPECT_EQ(target_->cancel_kind, CANCEL_KILL);
+            EXPECT_EQ(running(), target_) << "the call did not return to its caller";
+            EXPECT_FALSE(target_->dying);
+            run_noreturn([] { (void)syscall_dispatch(KOS_SYS_YIELD, 0, 0, 0, 0, 0); });
+            ASSERT_EQ(target_->state, ThreadState::EXITED);
+            expect_status(joiner_, KOS_EXIT_CANCELLED);
+            EXPECT_FALSE(task_ended(group_)) << "a member's cancel ended its task";
+        }
+
+        TEST_F(SysThreadJoin, a_task_s_first_thread_that_cancels_itself_ends_the_task)
+        {
+            target_->task_role = TASK_ROLE_ENTRY;
+            EXPECT_EQ(cancel_as(target_), 0);
+            EXPECT_FALSE(task_ended(group_)) << "the task ended ahead of its thread";
+
+            run_noreturn([] { (void)syscall_dispatch(KOS_SYS_YIELD, 0, 0, 0, 0, 0); });
+
+            EXPECT_TRUE(task_ended(group_));
+            EXPECT_EQ(group_->exit_status, KOS_EXIT_CANCELLED);
+            EXPECT_EQ(joiner_->cancel_kind, CANCEL_SLAY) << "a member outlives its task";
+        }
+
+        TEST_F(SysThreadJoin, a_thread_may_not_slay_itself)
+        {
+            running() = target_;
+
+            EXPECT_EQ(static_cast<int32_t>(syscall_dispatch(KOS_SYS_THREAD_CANCEL, handle_,
+                                                            KOS_CANCEL_SLAY, 0, 0, 0)),
+                      -KOS_EINVAL);
+            EXPECT_EQ(target_->cancel_kind, CANCEL_NONE);
         }
 
         // The cancel answers once it is raised, the target still alive; the join is what waits.
