@@ -251,7 +251,10 @@ namespace kickos
     // Leave it masked until the server's first wait or ack. Return 0 with out_cap,
     // or -KOS_E*: EINVAL for a line out of range, EPERM for a line the kernel drives,
     // ENOMEM for pool exhaustion, EMFILE for a full cap table,
-    // EAGAIN for the task budget or a line still retiring, EBUSY for an occupied line.
+    // EAGAIN for the task budget, EBUSY for an occupied line; or IRQ_CLAIM_RETIRING, above one
+    // kernel core, where a release still in its grace period is what refuses it: the line, the
+    // task's budget or the pool slot comes back once every core has left its dispatch.
+    constexpr int IRQ_CLAIM_RETIRING = 1;
     int irq_claim(Thread* c, int line, unsigned int flags, uint32_t* out_cap);
 
     // The IRQ watch's halves (kernel/notify/watch.cc). Caller holds IrqLock.

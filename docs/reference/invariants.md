@@ -268,11 +268,11 @@
 
 - **`a-device-window-belongs-to-one-task`** -- Exactly one task holds a device window. All its threads have access to the device through it, on every board.
   - The window is closed (device disabled, any per-privilege bus gate shut) when its task gives it back or ends, before anyone else can be granted it. The end of one thread closes none.
-  - A window has one holder at a time. A grant that overlaps a live one, even partly, is refused -KOS_EBUSY. This includes two entries of one spawn list.
+  - A window has one holder at a time. A grant that overlaps a live one, even partly, is refused -KOS_EBUSY. This includes two entries of one window list.
   - An ending task lets go of its windows before it is reported dead. So a supervisor can start the next one at once.
   - Two tasks can hold channels that share one module gate only with explicit consent (`accepts: [coarse_gate]`).
   - A window over a bus-master device needs `AUTH_BUS_MASTER` as well as `AUTH_MEMORY`.
-  - A thread spawned into an existing task may not bring a memory base of its own (-KOS_EINVAL).
+  - A memory window stays to the task's end. So does a device while the task holds its DMA memory or serves the console with it.
   - *applies:* MMIO isolation, memory domains, thread lifecycle; kernel + every enforcing chip
   - *source:* kernel/thread/thread.cc (dev_window_free, task_window_seat); kernel/sched/sched.cc (window_step); kernel/task/task.cc (task_release, task_device_drop); kernel/syscall/syscall_thread.cc (window_admit, windows_give, window_take_call, window_release_call); tools/compose/kickos_compose/composition.py (`coarse_gate`); tests/unit/windowclose; tests/unit/windowholder; tests/unit/sysdispatch/window_space.cc and window_region.cc (was: dev-window-has-one-holder, dev-window-access-is-thread-scoped-its-lifetime-task-scoped)
 
@@ -377,9 +377,9 @@
   - *applies:* console handover; every board with a userspace console service
   - *source:* system/init/compose/walk.cc (attempt, prove); kernel/syscall/cap.cc (cap_console_publish_through); kernel/syscall/syscall_thread.cc (console_publish_call, task_name_and_start); kernel/task/task.cc (KOS_TASK_READY); tests/unit/initwalk/driver_rules.cc; tests/unit/consolepub/publish_through.cc; tests/integration/check_sim_drvdeath.sh; console.md "The publisher's obligations" (was: console-publish-leaves-a-wait)
 
-- **`irq-line-is-a-capability`** -- An IRQ line binding is reached only through a `CAP_IRQ` capability. Creating this capability needs `AUTH_IRQ`. The watch, the ack and the discard need it with `CAP_WAIT`, and a raise needs it with `CAP_SIGNAL`. The task that holds a pin chooses what triggers the pin's interrupt, even when another task waits on it. This choice is lost when that task ends or lends the pin. When the last capability is dropped, by a close or the end of the task, the line is detached, and every stale capability that names it does nothing. If a driver waits at that moment, this is safe: it waits on its notification, which still exists. The ISR does no lookup, except one table read for a pin.
+- **`irq-line-is-a-capability`** -- An IRQ line binding is reached only through a `CAP_IRQ` capability. Creating this capability needs `AUTH_IRQ`. The watch, the ack and the discard need it with `CAP_WAIT`, and a raise needs it with `CAP_SIGNAL`. The task that holds a pin chooses what triggers the pin's interrupt, even when another task waits on it. This choice is lost when that task ends or lends the pin. When the last capability is dropped, by a close or the end of the task, the line is detached, and every stale capability that names it does nothing. If a driver waits at that moment, this is safe: it waits on its notification, which still exists. The ISR does no lookup, except one table read for a pin. A claim of a line that was just released waits until no core is still in its handler.
   - *applies:* IRQ dispatch, capability layer; kernel
-  - *source:* kernel/include/kickos/cap.h (CapType); kernel/irq/irq.cc (irq_claim, irq_ref_drop); kernel/syscall/cap.cc (the CAP_IRQ arms); ipc-call-reply.md
+  - *source:* kernel/include/kickos/cap.h (CapType); kernel/irq/irq.cc (irq_claim, irq_ref_drop); kernel/syscall/cap.cc (the CAP_IRQ arms); kernel/syscall/syscall.cc (KOS_SYS_IRQ_CLAIM); tests/unit/sysdispatch/grace_drive.cc; ipc-call-reply.md
 
 - **`notification-is-the-delivery-object`** -- A raise goes to a notification object, never to a thread. So pending bits survive the death of the bound thread, and a driver handover loses no event. A badged capability reaches its own bit and no other, and it cannot be badged again. The bind and each attached IRQ binding keep the notification alive, and count against the task's budget. No authority bit controls the use of a notification: `CAP_WAIT` binds, `CAP_SIGNAL` signals, and attaching an interrupt line needs both.
   - *applies:* IRQ dispatch, IPC, capability layer; kernel

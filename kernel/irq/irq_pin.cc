@@ -162,6 +162,12 @@ namespace kickos
     int irq_pin_claim_admit(int line)
     {
         uint32_t const channel = static_cast<uint32_t>(channel_of(pin_of(line)));
+#if KICKOS_KERNEL_CORES > 1
+        if (irq_line_retiring(arch_pin_irq_parent(channel)))
+        {
+            return IRQ_CLAIM_RETIRING;
+        }
+#endif
         if (binding_of(channel) != nullptr or not irq_shared_admit(arch_pin_irq_parent(channel), irq_pin_isr))
         {
             return -KOS_EBUSY;

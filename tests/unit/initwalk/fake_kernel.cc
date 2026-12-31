@@ -320,15 +320,10 @@ namespace fake
             return g_next_cap;
         }
 
-        // The emitted table's tasks, grants and strings.
+        // The emitted table's tasks and strings.
         kos_table_task const* table_tasks()
         {
             return reinterpret_cast<kos_table_task const*>(g_config.table + 1);
-        }
-
-        kos_table_grant const* table_grants()
-        {
-            return reinterpret_cast<kos_table_grant const*>(table_tasks() + g_config.table->task_count);
         }
 
         char const* table_strings()
@@ -389,24 +384,6 @@ namespace fake
                     g_objects[static_cast<size_t>(o.binding)].pending |= 1u << o.bit;
                 }
             }
-        }
-
-        // Whether `line` is one a declaration in the way lists.
-        bool line_retiring(int line)
-        {
-            for (uint16_t d : g_retiring)
-            {
-                kos_table_task const& t = table_tasks()[d];
-                for (uint16_t k = 0; k < t.grant_count; k++)
-                {
-                    kos_table_grant const& g = table_grants()[t.first_grant + k];
-                    if (g.kind == KOS_GRANT_LINE and g.line == line)
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
         }
 
         Cap* find_cap(kos_cap_t cap)
@@ -2052,10 +2029,6 @@ int kos_irq_claim(int line, unsigned int flags, kos_cap_t* out_cap)
         }
     }
     if (g_config.limits.task_lines != 0u and claimed >= g_config.limits.task_lines)
-    {
-        return finish(call, -KOS_EAGAIN);
-    }
-    if (line_retiring(line))
     {
         return finish(call, -KOS_EAGAIN);
     }

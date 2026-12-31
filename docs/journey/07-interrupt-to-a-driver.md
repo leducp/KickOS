@@ -821,7 +821,7 @@ two coalesced ones.
    Predict whether the first raise is still delivered, and who arms the line. Check with
    `break arch_irq_unmask` and `bt 3`.
 2. Claim `t_irq_mask`'s line with `KOS_IRQ_LEVEL` instead of `KOS_IRQ_EDGE` (the claim is in
-   `irq_claim_await`, `user/apps/common/selftest/selftest_common.cc`). Predict whether the two
+   `objects_refused`, `user/apps/common/selftest/selftest_common.cc`). Predict whether the two
    raises in the masked window are still delivered after the ack. Check with
    `break arch_irq_clear_pending if line == 12` and the ISPR read of Stop 13.
 3. In Stop 9, `accept` was `0xffffffff`. Predict what happens if the driver waits with an accept

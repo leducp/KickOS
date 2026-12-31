@@ -667,7 +667,7 @@ namespace
         ASSERT_FALSE(g_starve.line_bindable)
             << "the line was still bindable, so the claim below was never going to be refused "
                "and this arm asserts nothing about a refusal";
-        ASSERT_LT(g_starve.rc, 0) << "the claim was not refused";
+        ASSERT_NE(g_starve.rc, 0) << "the claim was not refused";
 
         EXPECT_EQ(g_starve.free_after, g_starve.free_before)
             << "the refused claim kept a binding slot. Nothing names it and no publication "
@@ -976,7 +976,7 @@ namespace
         int const rc = kickos::irq_claim(&g_claim_thread, LINE_TARGET, 0u, &again);
         if (g_stale.rebind_rc.load() != 0)
         {
-            EXPECT_EQ(g_stale.rebind_rc.load(), -KOS_EAGAIN)
+            EXPECT_EQ(g_stale.rebind_rc.load(), kickos::IRQ_CLAIM_RETIRING)
                 << "a line refused only for its grace period must read as try-again, not held";
             EXPECT_EQ(rc, 0)
                 << "the line was refused after the dispatch holding its retired pair had left, "

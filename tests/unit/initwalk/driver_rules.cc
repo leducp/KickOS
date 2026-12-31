@@ -214,7 +214,7 @@ namespace
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
         std::vector<fake::Call> const creates = creates_of("spi0");
-        ASSERT_EQ(creates.size(), 1u) << "its line was refused, then it started at the bit";
+        ASSERT_EQ(creates.size(), 2u) << "refused, then started at the bit";
         std::vector<fake::Call> const watches = harness::instance_watches();
         ASSERT_EQ(watches.size(), 1u);
         EXPECT_EQ(watches[0].args[2], spi) << "its number in the table";
@@ -338,7 +338,7 @@ namespace
                       step::ready_all(), step::ready_all()});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        ASSERT_EQ(creates_of("console").size(), 1u) << "its line was refused, then it started at the bit";
+        ASSERT_EQ(creates_of("console").size(), 2u) << "refused, then started at the bit";
         fake::Cap const* const ep = console_endpoint();
         ASSERT_NE(ep, nullptr);
         EXPECT_EQ(ep->rights, KEPT);

@@ -6,7 +6,8 @@
 // INSTANCE watch on the driver is raised only by the reclamation, strictly after the grace, which
 // completes with or without a watcher, and the create then starts the driver at once. A user
 // task's line, which its creator claims, holds its watch the same way. A hand-over of the console,
-// which retires the kernel console's own line, waits that grace out before it returns.
+// which retires the kernel console's own line, waits that grace out before it returns, and so does
+// a claim of the line, or of another line whose budget the release still holds.
 // Single-threaded: core one's dispatch runs the arm as core zero from inside its handler, or
 // stands on a context of its own while the arm runs.
 
@@ -304,7 +305,7 @@ namespace kickos
             EXPECT_NE(g_seen.state & KOS_TASK_DEAD, 0) << "fixture: drv is not dead";
             EXPECT_TRUE(g_seen.record_retiring) << "fixture: drv's binding is not retiring";
             EXPECT_EQ(g_seen.pending, 0u) << "raised at the death, the grace still open";
-            EXPECT_EQ(g_seen.create, -KOS_EAGAIN) << "a create inside the grace";
+            EXPECT_EQ(g_seen.create, IRQ_CLAIM_RETIRING) << "a create inside the grace";
             EXPECT_EQ(main_->wait_kind, WAIT_NONE) << "the create parked";
             EXPECT_EQ(pending(), 0u) << "raised by core one leaving its dispatch, before any pass";
             dispatch_as(1);
@@ -330,7 +331,7 @@ namespace kickos
             g_core = 0;
             ASSERT_TRUE(g_seen.ran);
             ASSERT_TRUE(g_seen.record_retiring) << "fixture: drv's binding is not retiring";
-            EXPECT_EQ(g_seen.create, -KOS_EAGAIN);
+            EXPECT_EQ(g_seen.create, IRQ_CLAIM_RETIRING);
             dispatch_as(1);
             {
                 IrqLock lock;
@@ -353,7 +354,7 @@ namespace kickos
             ASSERT_TRUE(g_seen.ran);
             EXPECT_GE(g_seen.armed, 0) << "the retiring line was not in drv's way";
             EXPECT_EQ(g_seen.pending, 0u);
-            EXPECT_EQ(g_seen.create, -KOS_EAGAIN);
+            EXPECT_EQ(g_seen.create, IRQ_CLAIM_RETIRING);
             dispatch_as(1);
             EXPECT_EQ(pending(), 1u << WATCH_BIT) << "the line's reclamation did not raise the watch";
             kos_task_t t = KOS_TASK_NONE;
@@ -374,7 +375,7 @@ namespace kickos
             ASSERT_TRUE(g_seen.ran);
             EXPECT_GE(g_seen.armed, 0) << "answered nothing in the way while its line retires";
             EXPECT_EQ(g_seen.pending, 0u);
-            EXPECT_EQ(g_seen.claim, -KOS_EAGAIN) << "fixture: the line does not retire";
+            EXPECT_EQ(g_seen.claim, IRQ_CLAIM_RETIRING) << "fixture: the line does not retire";
             dispatch_as(1);
             EXPECT_EQ(pending(), 1u << WATCH_BIT) << "the line's reclamation did not raise the watch";
             uint32_t again = KCAP_INVALID;
@@ -433,11 +434,12 @@ namespace kickos
             }
 
             bool g_waited_open = false;
+            int g_waited_line = -1;
 
             // Core one leaves at the first interrupt window of core zero's wait for it.
             void peer_leaves_at_window(uint32_t)
             {
-                if (g_core == 0 and irq_line_retiring(CONSOLE_LINE))
+                if (g_core == 0 and irq_line_retiring(g_waited_line))
                 {
                     g_waited_open = true;
                     peer_leaves();
@@ -452,7 +454,7 @@ namespace kickos
             // The creator slain at that window, no driver of its built yet.
             void slay_the_waiter(uint32_t)
             {
-                if (g_core == 0 and irq_line_retiring(CONSOLE_LINE))
+                if (g_core == 0 and irq_line_retiring(g_waited_line))
                 {
                     g_waited_open = true;
                     (void)thread_cancel_escalate(running(), CANCEL_SLAY);
@@ -478,6 +480,7 @@ namespace kickos
                         g_ep = ep_;
                     }
                     g_console_line = CONSOLE_LINE;
+                    g_waited_line = CONSOLE_LINE;
                     ASSERT_TRUE(irq_attach(CONSOLE_LINE, console_isr, nullptr));
                 }
 
@@ -532,6 +535,122 @@ namespace kickos
             running() = other;
             uint32_t line = KCAP_INVALID;
             EXPECT_EQ(irq_claim(other, CONSOLE_LINE, 0, &line), 0) << "the line is nobody's";
+            running() = main_;
+        }
+
+        namespace
+        {
+            // Main's task holds LINE, released while core one stands in a handler.
+            class SysClaimGrace : public SysGraceDrive
+            {
+              protected:
+                void release_under_the_peer()
+                {
+                    ASSERT_EQ(irq_claim(main_, LINE, 0, &line_), 0) << "fixture: the last holder";
+                    ASSERT_TRUE(irq_attach(LINE_CARRIER, stand_in_the_handler, nullptr));
+                    g_waited_open = false;
+                    g_waited_line = LINE;
+                    peer_enters();
+                    ASSERT_TRUE(g_peer_inside);
+                    IrqLock lock;
+                    ASSERT_EQ(handle_close(main_, line_, lock), 0);
+                    ASSERT_TRUE(irq_line_retiring(LINE)) << "fixture: core one holds no grace";
+                }
+
+                // A claim of `line` by main, which core one lets go of at its first window.
+                int32_t claim_under_the_peer(int line)
+                {
+                    on_window(peer_leaves_at_window);
+                    int32_t const rc = err(call_as(main_, KOS_SYS_IRQ_CLAIM, line, KOS_IRQ_EDGE));
+                    on_window(nullptr);
+                    peer_leaves();
+                    return rc;
+                }
+
+                void TearDown() override
+                {
+                    on_window(nullptr);
+                    peer_leaves();
+                    SysGraceDrive::TearDown();
+                }
+            };
+        }
+
+        TEST_F(SysClaimGrace, a_claim_waits_for_the_line_a_peer_s_handler_still_holds)
+        {
+            release_under_the_peer();
+            EXPECT_EQ(claim_under_the_peer(LINE), 0);
+            EXPECT_TRUE(g_waited_open) << "the caller's core took no interrupt while it waited";
+        }
+
+        // The released binding holds its slot and its charge until the grace ends.
+        TEST_F(SysClaimGrace, a_claim_of_another_line_waits_for_the_budget_a_release_still_holds)
+        {
+            for (int line = OTHER_CORE_LINE; task_admit(task_, BudgetKind::IRQ_BINDINGS, 2); line++)
+            {
+                uint32_t cap = KCAP_INVALID;
+                ASSERT_EQ(irq_claim(main_, line, 0, &cap), 0);
+            }
+            release_under_the_peer();
+            EXPECT_EQ(claim_under_the_peer(CONSOLE_LINE), 0);
+            EXPECT_TRUE(g_waited_open);
+        }
+
+        TEST_F(SysClaimGrace, a_claim_past_the_budget_is_refused_and_opens_no_window)
+        {
+            uint32_t cap = KCAP_INVALID;
+            for (int line = OTHER_CORE_LINE; task_admit(task_, BudgetKind::IRQ_BINDINGS, 1); line++)
+            {
+                ASSERT_EQ(irq_claim(main_, line, 0, &cap), 0);
+            }
+            g_windows = 0;
+            EXPECT_EQ(err(call_as(main_, KOS_SYS_IRQ_CLAIM, LINE, KOS_IRQ_EDGE)), -KOS_EAGAIN);
+            EXPECT_EQ(g_windows, 0u);
+        }
+
+        TEST_F(SysClaimGrace, a_full_budget_is_refused_at_once_whatever_another_task_releases)
+        {
+            uint32_t cap = KCAP_INVALID;
+            int line = OTHER_CORE_LINE;
+            for (; task_admit(task_, BudgetKind::IRQ_BINDINGS, 1); line++)
+            {
+                ASSERT_EQ(irq_claim(main_, line, 0, &cap), 0);
+            }
+            Thread* const other = entry_of(new_task(main_, 0, 0, 0));
+            ASSERT_NE(other, nullptr);
+            testfix::seat_authority(other, AUTH_IRQ);
+            other->affinity = 1u;
+            running() = other;
+            uint32_t theirs = KCAP_INVALID;
+            ASSERT_EQ(irq_claim(other, LINE, 0, &theirs), 0);
+            ASSERT_TRUE(irq_attach(LINE_CARRIER, stand_in_the_handler, nullptr));
+            peer_enters();
+            ASSERT_TRUE(g_peer_inside);
+            {
+                IrqLock lock;
+                ASSERT_EQ(handle_close(other, theirs, lock), 0);
+            }
+            ASSERT_TRUE(irq_line_retiring(LINE)) << "fixture: no release under way";
+            running() = main_;
+            g_windows = 0;
+            EXPECT_EQ(err(call_as(main_, KOS_SYS_IRQ_CLAIM, line, KOS_IRQ_EDGE)), -KOS_EAGAIN);
+            EXPECT_EQ(g_windows, 0u) << "waited for a release that gives this task nothing";
+        }
+
+        TEST_F(SysClaimGrace, a_claimer_slain_waiting_leaves_the_line_free)
+        {
+            // Outlives the claimer, whose space it keeps.
+            Thread* const other = member(4, 1, task_);
+            testfix::seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ);
+            release_under_the_peer();
+            on_window(slay_the_waiter);
+            run_noreturn([]() { (void)call_as(running(), KOS_SYS_IRQ_CLAIM, LINE, KOS_IRQ_EDGE); });
+            on_window(nullptr);
+            EXPECT_TRUE(g_waited_open) << "fixture: the call opened no window";
+            peer_leaves();
+            other->affinity = 1u;
+            uint32_t line = KCAP_INVALID;
+            EXPECT_EQ(irq_claim(other, LINE, 0, &line), 0);
             running() = main_;
         }
     }

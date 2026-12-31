@@ -307,7 +307,7 @@ namespace selftest
         kos_cap_t claimed = KOS_CAP_NONE;
         if (r.rc == 0 and want.irq_line >= 0)
         {
-            note(&r, irq_claim_await(want.irq_line, &claimed), "irq_line", 0, 1);
+            note(&r, kos_irq_claim(want.irq_line, KOS_IRQ_EDGE, &claimed), "irq_line", 0, 1);
         }
         for (int i = 0; i < c; i++)
         {
@@ -341,22 +341,6 @@ namespace selftest
         }
         tap::skip("short of %s: %d of %d (%d)", r.pool, r.got, r.want, r.rc);
         return true;
-    }
-
-    int irq_claim_await(int line, kos_cap_t* out)
-    {
-        kos_monotonic_t const deadline = after_us(STALL_TOLERANT_US);
-        int rc = kos_irq_claim(line, KOS_IRQ_EDGE, out);
-        while (rc == -KOS_EAGAIN or rc == -KOS_ENOMEM)
-        {
-            if (kos_monotonic_now().ns > deadline.ns)
-            {
-                return rc;
-            }
-            kos_sleep_for(kos_ns(IRQ_EDGE_POLL_NS));
-            rc = kos_irq_claim(line, KOS_IRQ_EDGE, out);
-        }
-        return rc;
     }
 
     void* scratch_block()

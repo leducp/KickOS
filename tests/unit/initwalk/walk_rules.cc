@@ -803,14 +803,14 @@ namespace
         EXPECT_TRUE(fake::calls_of("kos_sleep_for").empty());
     }
 
-    TEST_F(Walk, a_claim_answered_eagain_waits_on_its_instance_watch)
+    TEST_F(Walk, a_start_waiting_on_its_instance_watch_keeps_no_line)
     {
         use("alarm");
         fake::retire("sensor");
         fake::script({[this]
                       {
                           EXPECT_EQ(harness::record(index("sensor")).phase, kickos::init::Phase::STARTWAIT);
-                          EXPECT_TRUE(creates_of("sensor").empty()) << "the claim comes first";
+                          EXPECT_EQ(creates_of("sensor").size(), 1u) << "its line claimed, its create refused";
                           EXPECT_EQ(harness::watches_held(), 1u);
                           for (fake::Cap const& c : fake::table())
                           {

@@ -398,7 +398,7 @@ namespace kickos::init
         int rc = attempt(i, &step, &handle);
         if (rc == -KOS_EAGAIN or rc == -KOS_EBUSY)
         {
-            // Its last incarnation may be in the way: members, bindings, retiring lines. Where nothing
+            // Its last incarnation may be in the way: members or bindings. Where nothing
             // is, one more try is final.
             step = "kos_watch";
             rc = park(i, copy);
