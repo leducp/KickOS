@@ -1097,6 +1097,16 @@ class Generated(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn(line, text)
 
+    def test_the_header_lists_the_devices_the_kernel_switches_through_its_own(self):
+        text = chip.generate(self.view(os.path.join(PLATFORM, "cv1800b", "milkv-duo.yaml"), "rv64imac"))["chip_limits.h"]
+        listed = text.split("#define KICKOS_CHIP_SWITCHED_DEVICES")[1].split("\n\n")[0].split("/* {the bits")[0]
+        self.assertEqual([int(row.split(",")[0], 16) for row in listed.split("\\\n")[1:]],
+                         [0x04000000, 0x04010000, 0x04020000, 0x04030000, 0x04040000, 0x04180000, 0x04190000, 0x041A0000,
+                          0x041B0000, 0x04340000, 0x04070000])
+        self.assertIn("0x4070000, /* eth0: clkgen, rstgen, ephy; 3.1.3 and 3.2.9", listed)
+        other = chip.generate(self.view(os.path.join(PLATFORM, "virt_rv64", "qemu-riscv64.yaml"), "rv64imac"))["chip_limits.h"]
+        self.assertNotIn("KICKOS_CHIP_SWITCHED_DEVICES", other)
+
     def test_the_milkv_duo_s_i2c_bus_pulls_its_own_lines_up(self):
         text = chip.generate(self.view(os.path.join(PLATFORM, "cv1800b", "milkv-duo.yaml"), "rv64imac"))["board_devices.h"]
         for line in ("{28u, 0x4014u, 0x3000u, INPUT_SELECT_NONE, \"scl\"}, /* IIC0_SCL f4: i2c0.scl, pull up */",

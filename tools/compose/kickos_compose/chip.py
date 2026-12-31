@@ -420,6 +420,17 @@ def emit_limits(view):
         lines.append("/* Bit n of word k: the chip has a pin 32k + n. */\n#define KICKOS_PIN_PRESENT%s\n"
                      % "".join(" 0x%08X," % word for word in words))
     lines.append(emit_pin_channels(view))
+    switched = [device for device in view.chip.devices.values() if device.switched_by and view.reaches(device)]
+    if switched:
+        lines.append("/* The devices arch_periph_enable switches through devices of the kernel's own, each by its base, */\n"
+                     "#define KICKOS_CHIP_SWITCHED_DEVICES")
+        for device in switched:
+            what = "%s: %s" % (device.name, ", ".join(device.switched_by))
+            if device.switched_ref is not None:
+                what = "%s; %s" % (what, device.switched_ref)
+            for k in range(device.count or 1):
+                lines.append(" \\\n    0x%X,%s" % (device.window[0] + k * (device.stride or 0), comment(what, "c")))
+        lines.append("\n")
     if view.chip.pinmux is not None and numbers:
         lines.append("/* {the bits that say the selector routes the pin, their value, shift, mask}, */\n"
                      "#define KICKOS_PINMUX_SELECTORS")

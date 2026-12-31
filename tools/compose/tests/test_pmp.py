@@ -16,7 +16,7 @@ import unittest
 from kickos_compose import emit, partition
 from test_arms import (
     DUO_CONSOLES, DUO_PADS_OPEN, DUO_PAIR, FAR_STDOUT, PLATFORM, RV64_AMP, RV64_CONSOLES, RV64_MANIFEST, RV64_PAIR,
-    RV64_SYSTEM, mutate, read, write,
+    RV64_SYSTEM, duo_unswitched, mutate, read, write,
 )
 
 MODES = ("supervisor", "machine")
@@ -98,6 +98,10 @@ class Pmp(unittest.TestCase):
         self.assertEqual("set(KICKOS_COMPOSE_GATE 1)\n" in made[2], made[3] is not None)
         return made[3]
 
+    def edit_chip(self, edit):
+        chip = os.path.join(self.scratch, "platform", edit[0])
+        write(chip, mutate(read(chip), edit[1])[0])
+
     def pair(self, texts, manifest, edits=None):
         return [Entries(self.emitted(texts, manifest, edits, node)) for node in range(2)]
 
@@ -166,6 +170,7 @@ class Pmp(unittest.TestCase):
     def test_the_second_core_of_the_cv1800b_reaches_no_block_that_is_node_0_s(self):
         held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/i2c2, /raw/i2c3, /raw/gpio1, /raw/spi0]\n"
                 "    accepts: [coarse_gate]\n")
+        self.edit_chip(duo_unswitched("i2c2", "i2c3", "spi0"))
         first, second = self.pair(DUO_PAIR, DUO_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [held]})
         self.assertEqual(second.used(), 8)
         own = [(0x04020000, 0x20000), (0x03021000, 0x1000), (0x04180000, 0x10000)]
@@ -182,8 +187,7 @@ class Pmp(unittest.TestCase):
     def test_the_port_of_a_pin_is_its_node_s_for_its_interrupt(self):
         pin = ("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [AUX0, SPINOR_SCK]\n"
                "    lines: { a: /pin/AUX0, b: /pin/SPINOR_SCK }\n")
-        chip = os.path.join(self.scratch, "platform", DUO_PADS_OPEN[0])
-        write(chip, mutate(read(chip), DUO_PADS_OPEN[1])[0])
+        self.edit_chip(DUO_PADS_OPEN)
         first, second = self.pair(DUO_PAIR, DUO_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [pin]})
         self.expect(second, [(0x03020000, 0x1000)], "rw")
         self.expect(first, [(0x03020000, 0x1000)], "")

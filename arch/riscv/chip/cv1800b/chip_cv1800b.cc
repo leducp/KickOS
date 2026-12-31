@@ -230,12 +230,42 @@ namespace
         __asm volatile("fence iorw, iorw" ::: "memory");
     }
 
-    // A block arch_periph_enable gates.
-    constexpr bool gated(uintptr_t base)
+    // The devices of the chip file's `switched_by`.
+    constexpr uintptr_t SWITCHED[] = {KICKOS_CHIP_SWITCHED_DEVICES};
+    constexpr uint32_t SWITCHED_COUNT = sizeof(SWITCHED) / sizeof(SWITCHED[0]);
+
+    constexpr bool switched(uintptr_t base)
     {
-        return i2c_gate::index_of(base) != i2c_gate::COUNT or spi_gate::index_of(base) != spi_gate::COUNT
-               or base == USB0_BASE or base == ETH0_BASE;
+        for (uintptr_t const device : SWITCHED)
+        {
+            if (device == base)
+            {
+                return true;
+            }
+        }
+        return false;
     }
+
+    constexpr bool all_switched()
+    {
+        for (uintptr_t const base : i2c_gate::BASES)
+        {
+            if (not switched(base))
+            {
+                return false;
+            }
+        }
+        for (uintptr_t const base : spi_gate::BASES)
+        {
+            if (not switched(base))
+            {
+                return false;
+            }
+        }
+        return switched(USB0_BASE) and switched(ETH0_BASE);
+    }
+    static_assert(all_switched() and SWITCHED_COUNT == i2c_gate::COUNT + spi_gate::COUNT + 2u,
+                  "the chip file's `switched_by` and what arch_periph_enable drives are not the same devices");
 
 #if KICKOS_AMP_NODE
     namespace mailbox = kickos::cv1800b::mailbox;
@@ -414,7 +444,7 @@ int arch_periph_enable(uintptr_t base)
     {
         return -KOS_EBUSY;
     }
-    if (not CV1800B_SYSTEM_BLOCKS and gated(base))
+    if (not CV1800B_SYSTEM_BLOCKS and switched(base))
     {
         return -KOS_EPERM;
     }
@@ -453,7 +483,7 @@ int arch_periph_enable(uintptr_t base)
 // left as it is: its DMA goes on when its driver dies.
 int arch_periph_disable(uintptr_t base)
 {
-    if (not CV1800B_SYSTEM_BLOCKS and gated(base))
+    if (not CV1800B_SYSTEM_BLOCKS and switched(base))
     {
         return -KOS_EPERM;
     }

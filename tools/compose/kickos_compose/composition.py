@@ -361,6 +361,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_kernel_console_line(f, tasks, chip, board)
         kernel_pins = check_pins(f, tasks, board, seat.console)
         check_pads(f, chip, tasks, seat)
+        check_switched(f, chip, tasks, dynamic, seat)
         check_pin_lines(f, chip, tasks, manifest, seat)
     if chip is not None and manifest is not None:
         check_encoding(f, tasks, dynamic, chip, cluster, manifest)
@@ -1602,6 +1603,23 @@ def node_0_holds(chip, device, seat):
     return not any(w.base <= base and base + size <= w.base + w.size for w in gate.every_node)
 
 
+def out_of_reach(chip, names, seat):
+    """Those of the kernel's devices `names` that the kernel of this node cannot reach, quoted for a refusal."""
+    return " and ".join("`%s`" % name for name in names if node_0_holds(chip, chip.devices[name], seat))
+
+
+def check_switched(f, chip, tasks, dynamic, seat):
+    """Refuses a device to a node whose kernel cannot reach what switches it on for its holder and off once the
+    holder is dead."""
+    for grant in [grant for task in tasks for grant in task.grants] + dynamic.grants:
+        closed = out_of_reach(chip, grant.device.switched_by, seat)
+        if closed:
+            f.refuse(grant.node, "ownership.kernel",
+                     "%s holds `%s` on node %d, and the kernel there can switch that device neither on nor off, so it would "
+                     "run on once its holder is dead: the locked PMP entries of the node leave out %s, which node 0's kernel "
+                     "alone reaches" % (grant.task.label(), grant.path, seat.node, closed))
+
+
 def name_tasks(f, tasks):
     named = {}
     for task in tasks:
@@ -2116,7 +2134,7 @@ def check_pads(f, chip, tasks, seat):
     """Refuses the pins of a task on a node whose kernel cannot reach the registers that set a pad."""
     if chip.pinmux is None:
         return
-    closed = ["`%s`" % name for name in chip.pinmux.devices if node_0_holds(chip, chip.devices[name], seat)]
+    closed = out_of_reach(chip, chip.pinmux.devices, seat)
     if not closed:
         return
     for task in tasks:
@@ -2127,7 +2145,7 @@ def check_pads(f, chip, tasks, seat):
             f.refuse(node, "ownership.pin",
                      "%s holds pin %s on node %d, and the kernel there cannot set a pad: the locked PMP entries of the node "
                      "leave out %s, which node 0's kernel alone reaches"
-                     % (task.label(), ", ".join(pins), seat.node, " and ".join(closed)))
+                     % (task.label(), ", ".join(pins), seat.node, closed))
 
 
 def console_device(board, manifest):

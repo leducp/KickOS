@@ -146,7 +146,9 @@ the chip's kernel drives the reset pin that a board names; `owner: kernel` when 
 which case its `window` or `ports` is required, so its reserved range is checked from this file,
 and a device reached through system registers alone, as the generic timer is, says so with
 `sysreg: true` instead; `when: partition` on a kernel-owned device that only a node of a partition has a use for, as
-a mailbox between two cores; `privileged_registers` for registers
+a mailbox between two cores; `switched_by`, on a device a task may hold, the kernel's devices, its clocks and its resets,
+that `kos_periph_enable` and `kos_periph_disable` write for the holder, a list or `{ value: <list>, ref: <ref> }`,
+generated as `KICKOS_CHIP_SWITCHED_DEVICES`; `privileged_registers` for registers
 inside a device window only privilege can write; `module_gate: true` when a register inside each
 channel's window reaches the whole module; `classes`, on a device a board may wire, a mapping
 from each class the device can run (`i2c`, `spi`, `uart`) to the roles of its pins, in the
@@ -631,7 +633,8 @@ devices its own composition names, its kernel's console and the port of a pin it
 included. The rest is closed to it. Node 0 reaches everything but the slices and the devices of the
 others, so a device that no node names is node 0's alone. The clocks, the resets and the pads are the
 kernel's of node 0 alone (`ownership.kernel`). `pinmux` names the pad blocks as its `devices`, and a node
-whose kernel cannot reach them has no pins (`ownership.pin`). The port of the board's diagnostic LED is node 0's,
+whose kernel cannot reach them has no pins (`ownership.pin`). Nor has it a device whose `switched_by` names a block it
+cannot reach, since nothing there would stop the device when its holder dies (`ownership.kernel`). The port of the board's diagnostic LED is node 0's,
 whose kernel drives it at its panic (`partition.led`). `tools/compose/kickos_compose/pmp.py` makes the entries,
 and the system target carries them to the start code (`<kickos/sys/partition_gate.h>`).
 

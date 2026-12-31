@@ -5,6 +5,7 @@ import ast
 import contextlib
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -314,6 +315,11 @@ ARMS = [
     ("form.missing", "virt_rv64/chip.yaml", [("kind: pmp, entries: 8,", "kind: pmp,")], False),
     ("form.missing", "cv1800b/chip.yaml", [("devices: [pinmux, rtc_io], ", "")], False),
     ("chip.device-unknown", "cv1800b/chip.yaml", [("devices: [pinmux, rtc_io], ", "devices: [pinmux, gpio0], ")], False),
+    ("chip.device-unknown", "cv1800b/chip.yaml", [("switched_by: { value: [clkgen, rstgen, ephy],",
+                                                   "switched_by: { value: [clkgen, rstgen, gpio0],")], False),
+    ("form.duplicate-entry", "cv1800b/chip.yaml", [("switched_by: { value: [clkgen, rstgen, ephy],",
+                                                    "switched_by: { value: [clkgen, rstgen, rstgen],")], False),
+    ("form.inapplicable", "cv1800b/chip.yaml", [("  wdt0: {", "  wdt0: { switched_by: [clkgen],")], False),
     ("form.missing", "virt_rv64/chip.yaml", [(", every_node: [clint, plic, test_finisher] }", " }")], False),
     ("form.inapplicable", "virt_rv64/chip.yaml", [("kind: pmp,", "kind: pmp, device: plic,")], False),
     ("form.inapplicable", "imx8mp/chip.yaml", [("kind: rdc, device: rdc }", "kind: rdc, device: rdc, entries: 8 }")], False),
@@ -2360,6 +2366,16 @@ DUO_PAIR = (PING % ("milkv-duo", "", 8192), PONG % ("milkv-duo", "", 8192))
 DUO_PADS_OPEN = ("cv1800b/chip.yaml", [("    - mailbox\n", "    - mailbox\n    - pinmux\n    - rtc_io\n")])
 
 
+def duo_unswitched(*names):
+    """The edit of the CV1800B's chip file that leaves out what switches the devices `names`, so that node 1 may
+    hold them."""
+    with open(os.path.join(PLATFORM, "cv1800b", "chip.yaml"), encoding="utf-8") as stream:
+        lines = [line for line in stream if line.split(":")[0].strip() in names and "switched_by" in line]
+    if len(lines) != len(names):
+        raise AssertionError("%d of %s state a `switched_by` on one line" % (len(lines), names))
+    return ("cv1800b/chip.yaml", [(line, re.sub(r" switched_by: \{[^}]*\},", "", line)) for line in lines])
+
+
 def on_duo(node0, node1, expect, names=None, platform_edits=(), manifest=DUO_CONSOLES, paths=None):
     """A pair on the CV1800B, each node's one task with the lines given after its crossing, node 1's
     standard output through node 0."""
@@ -3243,9 +3259,10 @@ SCENARIOS = [
                                        "the line reaches `main` alone")),
     (None, on_duo("    lines: { irq: /raw/spi2/irq }\n", None, [])),
     # A task may still poll the device.
-    (None, on_duo(None, "    devices: [/raw/spi3]\n", [])),
+    (None, on_duo(None, "    devices: [/raw/spi3]\n", [], platform_edits=[duo_unswitched("spi3")])),
     ("form.inapplicable", on_duo(None, "    devices: [/raw/spi3]\n    watches: [/raw/spi3]\n",
-                                 [(1, "    watches: ", "form.inapplicable")], names="reached from cluster `second`")),
+                                 [(1, "    watches: ", "form.inapplicable")], names="reached from cluster `second`",
+                                 platform_edits=[duo_unswitched("spi3")])),
     ("name.line-unknown", on_duo(None, "    pins: [PAD_MIPIRX4N]\n    lines: { irq: /pin/PAD_MIPIRX4N }\n",
                                  [(1, "    lines: ", "name.line-unknown")], names="its port `gpio2`, which has no line on cluster",
                                  platform_edits=[DUO_PADS_OPEN, ("cv1800b/chip.yaml", [("number: { main: 62, second: 43 }",
@@ -3271,15 +3288,32 @@ SCENARIOS = [
     ("ownership.kernel", on_duo(None, "    devices: [/raw/plic]\n", [(1, "    devices: ", "ownership.kernel")],
                                 names="`plic`, which the kernel holds for life")),
     # Three ranges of node 1's own fill what a C906 has. I2C2 and I2C3 make one block.
-    (None, on_duo(None, "    devices: [/raw/i2c2, /raw/i2c3, /raw/gpio1, /raw/spi0]\n    accepts: [coarse_gate]\n", [])),
+    (None, on_duo(None, "    devices: [/raw/i2c2, /raw/i2c3, /raw/gpio1, /raw/spi0]\n    accepts: [coarse_gate]\n", [],
+                  platform_edits=[duo_unswitched("i2c2", "i2c3", "spi0")])),
     ("partition.gate-budget", on_duo(None, "    devices: [/raw/i2c1, /raw/i2c3, /raw/gpio1, /raw/spi0]\n    accepts: [coarse_gate]\n",
                                      [(1, "    devices: ", "partition.gate-budget")],
                                      names="node 1 needs 9 locked PMP entries, and a core of chip `cv1800b` has 8: the "
-                                           "partition's window 1, its slice 1, `/raw/mailbox` 1, ")),
+                                           "partition's window 1, its slice 1, `/raw/mailbox` 1, ",
+                                     platform_edits=[duo_unswitched("i2c1", "i2c3", "spi0")])),
     # Six ranges node 0 is shut out of, one entry each, are more than it has beside its own three.
     ("partition.gate-budget", on_duo(None, "    devices: [/raw/i2c1, /raw/i2c3, /raw/gpio1, /raw/gpio3, /raw/spi0, /raw/spi3]\n"
                                      "    accepts: [coarse_gate]\n",
-                                     [(1, "    devices: ", "partition.gate-budget")] * 2)),
+                                     [(1, "    devices: ", "partition.gate-budget")] * 2,
+                                     platform_edits=[duo_unswitched("i2c1", "i2c3", "spi0", "spi3")])),
+    # A node whose kernel reaches neither the clocks nor the resets has no device they switch.
+    ("ownership.kernel", on_duo(None, "    devices: [/raw/i2c1]\n", [(1, "    devices: ", "ownership.kernel")],
+                                names="task `serve` holds `/raw/i2c1` on node 1, and the kernel there can switch that device neither "
+                                      "on nor off, so it would run on once its holder is dead: the locked PMP entries of the "
+                                      "node leave out `clkgen` and `rstgen`, which node 0's kernel alone reaches")),
+    ("ownership.kernel", partitioned("duo", DUO_PAIR, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/spi1]\n")]},
+                                     [(1, "dynamic_devices: ", "ownership.kernel")], DUO_CONSOLES,
+                                     names="the composition's `dynamic_devices` holds `/raw/spi1` on node 1")),
+    ("ownership.kernel", on_duo(None, "    devices: [/raw/i2c1]\n", [(1, "    devices: ", "ownership.kernel")],
+                                names="leave out `rstgen`, which",
+                                platform_edits=[("cv1800b/chip.yaml", [("    - mailbox\n", "    - mailbox\n    - clkgen\n")])])),
+    (None, on_duo(None, "    devices: [/raw/i2c1]\n", [],
+                  platform_edits=[("cv1800b/chip.yaml", [("    - mailbox\n", "    - mailbox\n    - clkgen\n    - rstgen\n")])])),
+    (None, on_duo("    devices: [/raw/i2c1]\n", None, [])),
     # Slices no power of two holds, over a chip whose cores have fewer entries: no device to name.
     ("partition.gate-budget", on_duo(None, None, [(1, "version: ", "partition.gate-budget")],
                                      platform_edits=[("cv1800b/chip.yaml", [("entries: { value: 8,", "entries: { value: 4,")])])),
@@ -3309,7 +3343,7 @@ SCENARIOS = [
     ("partition.gate-budget", on_duo(None, "    devices: [/raw/i2c1]\n    pins: [AUX0]\n"
                                      "    lines: { irq: /pin/AUX0 }\n",
                                      [(1, "    devices: ", "partition.gate-budget")], names="the port of `/pin/AUX0` 1",
-                                     platform_edits=[DUO_PADS_OPEN])),
+                                     platform_edits=[DUO_PADS_OPEN, duo_unswitched("i2c1")])),
     # The blue LED is on gpio2, which node 0's kernel drives at its panic.
     ("partition.led", on_duo(None, "    devices: [/raw/gpio2]\n    accepts: [coarse_gate]\n",
                              [(1, "    devices: ", "partition.led")], platform_edits=[DUO_PADS_OPEN],
