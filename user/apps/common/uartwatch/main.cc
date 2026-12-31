@@ -59,7 +59,7 @@ namespace
         cfg.data_bits = 8u;
         cfg.parity = KOS_UART_PARITY_NONE;
         cfg.stop_bits = 1u;
-        int32_t const rc = kos_uart_connect(&g_uart, NAME, &cfg);
+        int32_t const rc = kos_uart_connect(&g_uart, NAME, &cfg, kos::after(LONGEST));
         if (rc != 0)
         {
             return rc;

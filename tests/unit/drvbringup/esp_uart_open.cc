@@ -295,12 +295,10 @@ namespace
         u.stats = &stats_;
         reg(ru::OFF_STATUS) = 1u << ru::TXFIFO_CNT_S;
         g_part.shifts_after_a_read = true;
-        EXPECT_EQ(engine::drained(&u), -KOS_EBUSY);
-        EXPECT_EQ(engine::drained(&u), -KOS_EBUSY) << "the frame is on the pin";
-        EXPECT_EQ(engine::flush(&u), -KOS_EBUSY);
+        EXPECT_FALSE(engine::drained(&u));
+        EXPECT_FALSE(engine::drained(&u)) << "the frame is on the pin";
         reg(ru::OFF_TX_FSM) &= ~(ru::ST_UTX_OUT_MASK << ru::ST_UTX_OUT_S);
-        EXPECT_EQ(engine::drained(&u), 0);
-        EXPECT_EQ(engine::flush(&u), 0);
+        EXPECT_TRUE(engine::drained(&u));
     }
 
 #if KICKOS_TEST_ESP_C6

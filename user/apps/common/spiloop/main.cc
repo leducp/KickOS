@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // /dev/spi0 with MOSI wired to MISO: every transfer must read back what it sent, the longest one at
-// the fastest rate the controller has. SPILOOP_LOCAL says that the task drives the controller itself.
+// the fastest rate the controller has. SPILOOP_LOCAL says that the task drives the controller itself, and so
+// that the longest is more than a served bus takes, with no deadline.
 
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
@@ -12,11 +13,29 @@
 #include <kickos/driver/spi.h>
 
 #include <stdint.h>
+#include <string.h>
 
 namespace
 {
     constexpr uint32_t WORKING_HZ = 1000000u;
     constexpr uint32_t PAST_THE_FASTEST_HZ = 1000000000u;
+
+#if SPILOOP_LOCAL
+    constexpr uint32_t LONGEST = 4096u;
+#else
+    constexpr uint32_t LONGEST = KOS_SPI_SERVED_LEN_MAX;
+#endif
+    unsigned char g_sent[LONGEST];
+    unsigned char g_got[LONGEST];
+
+    kos_monotonic_t deadline()
+    {
+#if SPILOOP_LOCAL
+        return KOS_NEVER;
+#else
+        return kickos::apps::spi_loopback::soon();
+#endif
+    }
 
     int32_t open_at(struct kos_spi_device* dev, struct kos_spi_bus* bus, uint32_t hz)
     {
@@ -33,22 +52,13 @@ namespace
 
     void longest(kickos::apps::spi_loopback::Run* run, struct kos_spi_device* dev)
     {
-        unsigned char buf[KOS_SPI_XFER_MAX];
-        for (uint32_t i = 0u; i < sizeof(buf); i++)
+        for (uint32_t i = 0u; i < LONGEST; i++)
         {
-            buf[i] = static_cast<unsigned char>(i ^ 0x5Au);
+            g_sent[i] = static_cast<unsigned char>((i >> 8) ^ i ^ 0x5Au);
+            g_got[i] = 0u;
         }
-        struct kos_bus_seg const seg = {static_cast<uint16_t>(sizeof(buf)), 0u, 0u};
-        int32_t const n = kos_spi_transfer(dev, &seg, 1u, buf, sizeof(buf));
-        bool echoed = true;
-        for (uint32_t i = 0u; i < sizeof(buf); i++)
-        {
-            if (buf[i] != static_cast<unsigned char>(i ^ 0x5Au))
-            {
-                echoed = false;
-            }
-        }
-        run->report("longest transfer", kickos::apps::spi_loopback::xfer_rc(n, sizeof(buf)), echoed);
+        int32_t const rc = kos_spi_transfer(dev, g_sent, g_got, LONGEST, deadline());
+        run->report("longest transfer", rc, memcmp(g_sent, g_got, LONGEST) == 0);
     }
 }
 

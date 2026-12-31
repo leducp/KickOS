@@ -44,7 +44,8 @@ enum kos_errno
     KOS_EMSGSIZE = 122,  // message longer than the device or the protocol takes, e.g. an Ethernet frame
     KOS_ENOTSUP = 134,   // valid request unsupported by the device, e.g. frame format or rate
     KOS_EOVERFLOW = 139, // a count would exceed its field: a refcount or semaphore at its maximum
-    KOS_ECANCELED = 140, // wait cancelled; the thread is expected to exit
+    KOS_ECANCELED = 140, // operation cancelled before it completed: the wait of a killed thread, which is
+                         // expected to exit, or a request that a newer one of its client withdrew
     KOS_EOWNERDEAD = 142, // a mutex acquired after owner death
     KOS_ENOTIFY = 255    // IRQ notification without a message; service the notified lines
 };

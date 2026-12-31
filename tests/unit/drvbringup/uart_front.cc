@@ -9,7 +9,6 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
-
 #include "../../../system/driver/front/uart_engine.h"
 
 #include "window_fake.h"
@@ -49,6 +48,10 @@ namespace
     constexpr kos_cap_t NOTE = 0x51;
     int32_t g_read_rc = 1;
     int32_t g_write_rc = 2;
+    int64_t g_now = 0;
+    int64_t g_empty_at = 0; // when the engine's shifter empties
+    std::vector<int64_t> g_wakes; // the sleeps' ends
+    int64_t g_service_until = 0; // the deadline of the last call to the service
 
     class UartFront : public ::testing::Test
     {
@@ -60,6 +63,10 @@ namespace
             kickos::test::events_reset();
             g_read_rc = 1;
             g_write_rc = 2;
+            g_now = 1000;
+            g_empty_at = 0;
+            g_wakes.clear();
+            g_service_until = 0;
             g_used = nullptr;
             g_unused_rc = -KOS_ENOENT;
             g_calls.clear();
@@ -84,8 +91,7 @@ namespace
             unsigned char b[1] = {};
             EXPECT_EQ(kos_uart_read(&uart_, b, 1u), -KOS_EBADF);
             EXPECT_EQ(kos_uart_write(&uart_, b, 1u), -KOS_EBADF);
-            EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EBADF);
-            EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EBADF);
+            EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_EBADF);
             EXPECT_EQ(kos_uart_close(&uart_), 0);
             EXPECT_TRUE(g_calls.empty()) << "a closed handle reaches neither side";
         }
@@ -125,16 +131,10 @@ namespace kickos::uart::engine
         return g_write_rc;
     }
 
-    int32_t flush(struct kos_uart*)
-    {
-        g_calls.push_back("engine flush");
-        return 0;
-    }
-
-    int32_t drained(struct kos_uart*)
+    bool drained(struct kos_uart*)
     {
         g_calls.push_back("engine drained");
-        return -KOS_EBUSY;
+        return g_now >= g_empty_at;
     }
 
     int32_t close(struct kos_uart*)
@@ -155,10 +155,23 @@ extern "C" int kos_find_endpoint(char const* path, kos_cap_t* out)
     return g_unused_rc;
 }
 
+extern "C" int64_t kickos_monotonic_now(void)
+{
+    return g_now;
+}
+
+extern "C" void kos_sleep_until(kos_monotonic_t until)
+{
+    EXPECT_GT(until.ns, g_now) << "a sleep that ends before it starts";
+    g_wakes.push_back(until.ns);
+    g_now = until.ns;
+}
+
 // The service answers a CONFIGURE with g_service_rc and refuses every other request.
-extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monotonic_t)
+extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monotonic_t until)
 {
     EXPECT_EQ(ep, EP);
+    g_service_until = until.ns;
     struct kos_uart_req req;
     memcpy(&req, buf, sizeof(req));
     char const* const names[] = {"service configure", "service write", "service read", "service stats",
@@ -206,11 +219,11 @@ TEST_F(UartFront, an_open_never_reaches_a_service)
 TEST_F(UartFront, a_connect_never_reaches_a_window)
 {
     g_unused_rc = -KOS_EACCES;
-    EXPECT_EQ(kos_uart_connect(&uart_, "/dev/uart0", &cfg_), -KOS_EACCES) << "a UART the task drives itself";
+    EXPECT_EQ(kos_uart_connect(&uart_, "/dev/uart0", &cfg_, KOS_NEVER), -KOS_EACCES) << "a UART the task drives itself";
     EXPECT_TRUE(g_calls.empty());
     expect_closed();
     g_unused_rc = -KOS_ENOENT;
-    EXPECT_EQ(kos_uart_connect(&uart_, "/dev/uart0", &cfg_), -KOS_ENOENT);
+    EXPECT_EQ(kos_uart_connect(&uart_, "/dev/uart0", &cfg_, KOS_NEVER), -KOS_ENOENT);
     EXPECT_TRUE(g_calls.empty());
     expect_closed();
 }
@@ -218,7 +231,7 @@ TEST_F(UartFront, a_connect_never_reaches_a_window)
 TEST_F(UartFront, a_task_with_both_ways_to_one_name_gets_the_one_it_asks_for)
 {
     g_used = "/dev/uart0";
-    EXPECT_EQ(kos_uart_connect(&uart_, "/dev/uart0", &cfg_), 0);
+    EXPECT_EQ(kos_uart_connect(&uart_, "/dev/uart0", &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(uart_.baud, static_cast<uint32_t>(SERVICE_RATE));
     struct kos_uart own = {};
     EXPECT_EQ(kos_uart_open(&own, "/dev/uart0", &cfg_), 0);
@@ -233,7 +246,7 @@ TEST_F(UartFront, a_connect_asks_the_service_for_the_setting)
     cfg_.data_bits = 7u;
     cfg_.parity = KOS_UART_PARITY_EVEN;
     cfg_.stop_bits = 2u;
-    EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_), 0);
+    EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(uart_.baud, static_cast<uint32_t>(SERVICE_RATE));
     EXPECT_EQ(g_asked.baud, 57600u);
     EXPECT_EQ(g_asked.data_bits, 7u);
@@ -245,7 +258,7 @@ TEST_F(UartFront, a_refused_open_or_connect_leaves_the_handle_closed)
 {
     g_used = "/svc/gps";
     g_service_rc = -KOS_EACCES;
-    EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_), -KOS_EACCES);
+    EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_, KOS_NEVER), -KOS_EACCES);
     expect_closed();
     uart_.regs = 0xDEAD0000u;
     g_engine_rc = -KOS_EIO;
@@ -277,7 +290,7 @@ TEST_F(UartFront, a_malformed_config_is_refused_before_the_name_is_looked_up)
     cfg_.rsv = 1u;
     EXPECT_EQ(kos_uart_open(&uart_, "/dev/uart1", &cfg_), -KOS_EINVAL);
     expect_closed();
-    EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_), -KOS_EINVAL);
+    EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_, KOS_NEVER), -KOS_EINVAL);
     expect_closed();
 }
 
@@ -288,14 +301,13 @@ TEST_F(UartFront, a_null_argument_is_refused_before_anything_is_asked)
     EXPECT_EQ(kos_uart_open(&uart_, "/dev/uart0", nullptr), -KOS_EINVAL);
     EXPECT_EQ(kos_uart_open_window(nullptr, PLACE, "/raw/uart2", &cfg_), -KOS_EINVAL);
     EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, "/raw/uart2", nullptr), -KOS_EINVAL);
-    EXPECT_EQ(kos_uart_connect(nullptr, "/svc/gps", &cfg_), -KOS_EINVAL);
-    EXPECT_EQ(kos_uart_connect(&uart_, nullptr, &cfg_), -KOS_EINVAL);
-    EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", nullptr), -KOS_EINVAL);
+    EXPECT_EQ(kos_uart_connect(nullptr, "/svc/gps", &cfg_, KOS_NEVER), -KOS_EINVAL);
+    EXPECT_EQ(kos_uart_connect(&uart_, nullptr, &cfg_, KOS_NEVER), -KOS_EINVAL);
+    EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", nullptr, KOS_NEVER), -KOS_EINVAL);
     unsigned char b[1] = {};
     EXPECT_EQ(kos_uart_read(nullptr, b, 1u), -KOS_EINVAL);
     EXPECT_EQ(kos_uart_write(nullptr, b, 1u), -KOS_EINVAL);
-    EXPECT_EQ(kos_uart_flush(nullptr), -KOS_EINVAL);
-    EXPECT_EQ(kos_uart_drained(nullptr), -KOS_EINVAL);
+    EXPECT_EQ(kos_uart_flush(nullptr, KOS_NEVER), -KOS_EINVAL);
     EXPECT_EQ(kos_uart_close(nullptr), -KOS_EINVAL);
     EXPECT_TRUE(g_calls.empty());
 }
@@ -307,12 +319,50 @@ TEST_F(UartFront, an_own_uart_makes_every_call_on_the_engine)
     unsigned char b[4] = {};
     EXPECT_EQ(kos_uart_read(&uart_, b, sizeof(b)), 1);
     EXPECT_EQ(kos_uart_write(&uart_, b, sizeof(b)), 2);
-    EXPECT_EQ(kos_uart_flush(&uart_), 0);
-    EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EBUSY);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), 0);
+    EXPECT_TRUE(g_wakes.empty()) << "nothing to wait for";
     EXPECT_EQ(kos_uart_close(&uart_), 0);
-    EXPECT_EQ(g_calls, (Calls{"engine open", "engine read", "engine write", "engine flush", "engine drained",
-                              "engine close"}));
+    EXPECT_EQ(g_calls, (Calls{"engine open", "engine read", "engine write", "engine drained", "engine close"}));
     expect_closed();
+}
+
+// Twelve bits at 115200, rounded up.
+constexpr int64_t CHARACTER = 104167;
+
+TEST_F(UartFront, a_flush_looks_once_a_character_until_the_bytes_have_left)
+{
+    ASSERT_EQ(kos_uart_open(&uart_, "/dev/uart0", &cfg_), 0);
+    // Far past any bound of a FIFO's worth.
+    g_empty_at = 1000 + 900 * CHARACTER + 1;
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), 0);
+    EXPECT_EQ(g_now, 1000 + 901 * CHARACTER) << "within a character of the last bit";
+    EXPECT_EQ(g_wakes.size(), 901u);
+
+    // At the rate really set.
+    ASSERT_EQ(kos_uart_close(&uart_), 0);
+    g_engine_rc = 1200;
+    ASSERT_EQ(kos_uart_open(&uart_, "/dev/uart0", &cfg_), 0);
+    g_wakes.clear();
+    g_empty_at = g_now + 1;
+    int64_t const began = g_now;
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), 0);
+    EXPECT_EQ(g_now, began + 10000000);
+}
+
+TEST_F(UartFront, a_flush_ends_at_its_deadline)
+{
+    ASSERT_EQ(kos_uart_open(&uart_, "/dev/uart0", &cfg_), 0);
+    g_empty_at = INT64_MAX;
+    kos_monotonic_t const until = {g_now + 10 * CHARACTER + 7};
+    EXPECT_EQ(kos_uart_flush(&uart_, until), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_now, until.ns);
+    EXPECT_EQ(kos_uart_flush(&uart_, until), -KOS_ETIMEDOUT) << "passed already";
+    g_wakes.clear();
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_EAGAIN);
+    EXPECT_TRUE(g_wakes.empty()) << "a test alone waits for nothing";
+    g_empty_at = 0;
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), 0);
+    EXPECT_EQ(kos_uart_flush(&uart_, until), 0) << "a deadline that passed asks once too";
 }
 
 // What the open's early byte needs: the line armed ahead of the UART, and nothing taken.
@@ -367,7 +417,7 @@ TEST_F(UartFront, a_connect_carries_the_event_of_the_path_and_arms_nothing)
     g_used = "/svc/gps";
     kickos::test::g_events["/svc/gps"] = {NOTE, 4u};
     cfg_.event = {NOTE + 1u, 8u};
-    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_), 0);
+    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(uart_.event.notification, NOTE) << "the service's, whatever the config says";
     EXPECT_EQ(uart_.event.bits, 4u);
     EXPECT_TRUE(kickos::test::g_arms.empty());
@@ -402,13 +452,13 @@ TEST_F(UartFront, a_close_the_engine_refuses_leaves_the_handle_open)
 TEST_F(UartFront, a_served_uart_makes_every_call_on_the_service_and_its_close_none)
 {
     g_used = "/svc/gps";
-    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_), 0);
+    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(uart_.baud, static_cast<uint32_t>(SERVICE_RATE));
     unsigned char b[4] = {};
     EXPECT_EQ(kos_uart_read(&uart_, b, sizeof(b)), -KOS_EACCES);
     EXPECT_EQ(kos_uart_write(&uart_, b, sizeof(b)), -KOS_EACCES);
-    EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EACCES);
-    EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EACCES);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), -KOS_EACCES);
+    EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_EACCES);
     EXPECT_EQ(kos_uart_close(&uart_), 0);
     EXPECT_EQ(g_calls, (Calls{"service configure", "service read", "service write", "service drain",
                               "service drain"}));
@@ -428,7 +478,7 @@ TEST_F(UartFront, a_second_open_of_the_other_kind_leaves_the_first_handle_as_it_
     struct kos_uart own = {};
     ASSERT_EQ(kos_uart_open(&own, "/dev/uart0", &cfg_), 0);
     EXPECT_EQ(own.baud, static_cast<uint32_t>(ENGINE_RATE));
-    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_), 0);
+    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(uart_.baud, static_cast<uint32_t>(SERVICE_RATE));
     g_calls.clear();
     unsigned char b[1] = {};
@@ -440,12 +490,12 @@ TEST_F(UartFront, a_second_open_of_the_other_kind_leaves_the_first_handle_as_it_
 TEST_F(UartFront, a_handle_opened_again_keeps_nothing_of_the_first_open)
 {
     g_used = "/svc/gps";
-    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_), 0);
+    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(uart_.baud, static_cast<uint32_t>(SERVICE_RATE));
     ASSERT_EQ(kos_uart_open(&uart_, "/dev/uart0", &cfg_), 0);
     EXPECT_EQ(uart_.baud, static_cast<uint32_t>(ENGINE_RATE));
     EXPECT_EQ(uart_.ep, 0u);
-    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_), 0);
+    ASSERT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_, KOS_NEVER), 0);
     EXPECT_EQ(uart_.baud, static_cast<uint32_t>(SERVICE_RATE));
     EXPECT_EQ(uart_.regs, 0u);
 }

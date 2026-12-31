@@ -12,7 +12,7 @@
 namespace
 {
     // hz 0 asks for the rate the channel was brought up at, the only one it takes.
-    constexpr kickos::apps::spi_selects::Profile PROFILE = {"xmcselects", 0u};
+    constexpr kickos::apps::spi_selects::Profile PROFILE = {"xmcselects", 0u, "selo0"};
 }
 
 #endif

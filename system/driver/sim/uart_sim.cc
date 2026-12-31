@@ -78,9 +78,9 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
     {
         return -KOS_ENOTSUP;
     }
-    if (flush(&found) != 0)
+    if (not drained(&found))
     {
-        return -KOS_EBUSY;
+        kos_sleep_until({left_at(&found)});
     }
     r32(found.regs + TX_LOADED) = 0u;
     r32(found.regs + RX_IN) = 0u;
@@ -121,7 +121,7 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
         return static_cast<int32_t>(n);
     }
     uint32_t loaded = 0u;
-    if (drained(u) != 0)
+    if (not drained(u))
     {
         loaded = r32(u->regs + TX_LOADED);
     }
@@ -157,24 +157,9 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     return static_cast<int32_t>(took);
 }
 
-int32_t drained(struct kos_uart* u)
+bool drained(struct kos_uart* u)
 {
-    if (kos_monotonic_now().ns < left_at(u))
-    {
-        return -KOS_EBUSY;
-    }
-    return 0;
-}
-
-int32_t flush(struct kos_uart* u)
-{
-    int64_t left = left_at(u) - kos_monotonic_now().ns;
-    while (left > 0)
-    {
-        kos_sleep_for(kos_ns(left));
-        left = left_at(u) - kos_monotonic_now().ns;
-    }
-    return 0;
+    return kos_monotonic_now().ns >= left_at(u);
 }
 
 int32_t close(struct kos_uart*)

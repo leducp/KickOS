@@ -3,8 +3,6 @@
 //
 // The 16550 backend of <kickos/driver/uart.h>; see uart_ns16550.h.
 //
-// kos_uart.engine_word holds the divisor: a flush cannot ask the part for it, whose LCR may be closed.
-//
 // Nothing here reads IIR: that read drops a pending transmit-empty interrupt (Table 5), so one
 // taken between its raise and its service would lose the wake.
 
@@ -294,8 +292,10 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
     // What the open reads off LSR belongs to whoever ran before: counted nowhere.
     struct kos_uart_stats before = {};
     found.stats = &before;
-    found.engine_word = static_cast<uint16_t>(in_place);
-    if (flush(&found) != 0)
+    // Each sleep lasts a character at least, so the FIFO and the shifter have emptied by the last one unless
+    // the baud generator is stopped.
+    if (not kickos::driver::front::uart_idle_timed(
+            &found, kickos::driver::front::uart_char_time(16ull * in_place, clk), ns::TX_FIFO_DEPTH + 1u))
     {
         loopback_leave(regs, mcr);
         return -KOS_EBUSY;
@@ -328,7 +328,6 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
 
     u->regs = regs;
     u->window = static_cast<uint16_t>(window);
-    u->engine_word = static_cast<uint16_t>(divisor);
     u->stats = cfg->stats;
     kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
                                          | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY);
@@ -380,23 +379,10 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 }
 
 // Drained is the strong form here: TEMT is the FIFO and the shift register both empty (8.6.3).
-int32_t drained(struct kos_uart* u)
+bool drained(struct kos_uart* u)
 {
     bool dropped = false;
-    if ((line_status(u, &dropped) & ns::LSR_TEMT) != 0u)
-    {
-        return 0;
-    }
-    return -KOS_EBUSY;
-}
-
-// Each sleep lasts a character at least, so the FIFO and the shifter have emptied by the last one
-// unless the baud generator is stopped.
-int32_t flush(struct kos_uart* u)
-{
-    return kickos::driver::front::uart_flush_timed(
-        u, kickos::driver::front::uart_char_time(16ull * u->engine_word, ns::CLOCK_HZ),
-        ns::TX_FIFO_DEPTH + 1u);
+    return (line_status(u, &dropped) & ns::LSR_TEMT) != 0u;
 }
 
 // A 16550 has no transmit or receive enable: this only silences its interrupts.

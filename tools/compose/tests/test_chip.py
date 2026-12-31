@@ -661,7 +661,7 @@ class Generated(unittest.TestCase):
         board = chip.generate(self.view(os.path.join(PLATFORM, "mk64f", "frdmk64f.yaml")))["board_devices.h"]
         for line in ("{97u, 0x200u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTD1 alt2: dspi0.sck */",
                      "{99u, 0x200u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTD3 alt2: dspi0.sin */",
-                     "spi0_chip_selects[] = {\n        {68u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTC4 */",
+                     "spi0_chip_selects[] = {\n        {68u, 0x0u, 0x0u, INPUT_SELECT_NONE, \"PTC4\"}, /* PTC4 */",
                      '{"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},', "device_count = 4u;",
                      "{32u, 0x403u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTB0 alt4: enet.mdio, pull up */",
                      "gpio0_pins[] = {\n        {53u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTB21 */",
@@ -678,7 +678,7 @@ class Generated(unittest.TestCase):
         text = chip.generate(self.view(board))["board_devices.h"]
         self.assertIn('{"/dev/spi0", "/raw/usic/ch0", spi0_pins, 1u, spi0_chip_selects, 1u},', text)
         self.assertIn("{1u, 0x2u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PA1 alt2: usic.ch0.sclk */", text)
-        self.assertIn("        {2u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PA2 */", text)
+        self.assertIn("        {2u, 0x0u, 0x0u, INPUT_SELECT_NONE, \"PA2\"}, /* PA2 */", text)
 
     def test_a_controller_s_own_chip_select_line_takes_its_place_among_the_pins(self):
         board = self.small_board("PA1: { alt2: usic.ch0.sclk, gpio: port.0.1 }")
@@ -690,9 +690,9 @@ class Generated(unittest.TestCase):
         self.write(board, text.replace("chip_selects: [PA2]", "chip_selects: [selo1, PA2, selo0]"))
         text = chip.generate(self.view(board))["board_devices.h"]
         self.assertIn('{"/dev/spi0", "/raw/usic/ch0", spi0_pins, 1u, spi0_chip_selects, 3u},', text)
-        self.assertIn("        {PIN_NONE, 1u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* selo1 */\n"
-                      "        {2u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PA2 */\n"
-                      "        {PIN_NONE, 0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* selo0 */\n", text)
+        self.assertIn("        {PIN_NONE, 1u, 0x0u, INPUT_SELECT_NONE, \"selo1\"}, /* selo1 */\n"
+                      "        {2u, 0x0u, 0x0u, INPUT_SELECT_NONE, \"PA2\"}, /* PA2 */\n"
+                      "        {PIN_NONE, 0u, 0x0u, INPUT_SELECT_NONE, \"selo0\"}, /* selo0 */\n", text)
 
     def test_a_device_pin_carrying_its_device_twice_is_refused(self):
         board = self.small_board("PA1: { alt1: usic.ch0.dout0, alt2: usic.ch0.sclk, gpio: port.0.1 }")
@@ -1013,7 +1013,7 @@ class Generated(unittest.TestCase):
         self.write(board, rows.replace("[PA2]", "[{ pin: PA2, pull: up }]"))
         devices = chip.generate(self.view(board))["board_devices.h"]
         self.assertIn("{1u, 0x142u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PA1 alt2: usic.ch0.sclk */", devices)
-        self.assertIn("{2u, 0x50u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PA2, pull up */", devices)
+        self.assertIn("{2u, 0x50u, 0x0u, INPUT_SELECT_NONE, \"PA2\"}, /* PA2, pull up */", devices)
 
     def test_a_chip_select_s_word_arms_its_pad(self):
         # No RP chip file states an SPI device, so one of its UARTs is lent the class.
@@ -1026,8 +1026,8 @@ class Generated(unittest.TestCase):
         self.write(board, "version: 1\nboard: tiny\nchip: rp2040\nconsole: { device: /raw/uart0 }\ndevices:\n"
                           "  /dev/spi0: { device: /raw/uart1, chip_selects: [GPIO9, { pin: GPIO8, pull: up }] }\n")
         devices = chip.generate(self.view(board, "armv6m"))["board_devices.h"]
-        self.assertIn("{9u, 0x25800u, 0x1Fu, INPUT_SELECT_NONE, nullptr}, /* GPIO9 */", devices)
-        self.assertIn("{8u, 0x26800u, 0x1Fu, INPUT_SELECT_NONE, nullptr}, /* GPIO8, pull up */", devices)
+        self.assertIn("{9u, 0x25800u, 0x1Fu, INPUT_SELECT_NONE, \"GPIO9\"}, /* GPIO9 */", devices)
+        self.assertIn("{8u, 0x26800u, 0x1Fu, INPUT_SELECT_NONE, \"GPIO8\"}, /* GPIO8, pull up */", devices)
 
     def test_a_uart_row_names_the_role_of_each_pin_it_wires(self):
         tx = self.words("/dev/uart1", "{ tx: PTC4 }", "/raw/uart1", "mk64f", "armv7m")

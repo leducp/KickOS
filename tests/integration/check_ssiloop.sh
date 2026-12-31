@@ -28,10 +28,12 @@ if [ "$(printf '%s\n' "$OUT" | grep -c '^\[ssiloop\] [0-9]* PASS its bytes come 
 fi
 for _step in 'frames of 4 to 8 bits read back the bits they have' \
              'every length from 1 byte to the longest, past the FIFO' 'a read alone, zeros going out' \
-             'a write alone' 'a write then a read, two segments' 'a transaction of two transfers echoes' \
+             'a write alone' 'more bytes than a served bus takes, with no deadline' \
+             "the board's name of the chip select gives its number" 'a transaction of two transfers echoes' \
              'its chip select is held to the end, and then released' \
-             'a transfer running at the deadline of its transaction echoes' \
-             'the end answers that the deadline passed' 'the chip select is held to that end' 'a transaction past its deadline clocks nothing more' \
+             'a transfer running at the deadline of its transaction stops' 'within 5 ms of it' \
+             'the chip select is released there' 'the end answers that the deadline passed' \
+             'a transfer stops at a deadline of its own' 'a transaction past its deadline clocks nothing more' \
              'and the next transfer echoes' 'two devices of other modes and rates, in turn' \
              'a frame of 9 bits is refused' 'a rate under the slowest is refused' 'the bus opens again' 'and echoes'; do
     if ! has "^\\[ssiloop\\] [0-9]* PASS $_step\$"; then

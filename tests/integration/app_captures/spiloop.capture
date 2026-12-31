@@ -21,7 +21,7 @@
 [spiloop] single-byte loopback: PASS
 [spiloop] multi-byte loopback: PASS
 [spiloop] zero-tx loopback: PASS
-[spiloop] two-segment transaction (one CS bracket): PASS
+[spiloop] one buffer both ways: PASS
 [spiloop] two transfers in a transaction: PASS
 [spiloop] longest transfer: PASS
 [spiloop] bit clock 62500000 Hz

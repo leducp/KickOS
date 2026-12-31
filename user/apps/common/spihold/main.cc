@@ -142,15 +142,58 @@ namespace
         kos_monotonic_t const until = in_ms(50);
         equal("begin", kos_spi_begin(&g_device, until), 0);
         order(spihold::TAKE);
-        int64_t const its_end = in_ms(spihold::LONG_MS).ns;
         equal("a transfer that runs over the deadline", transfer(&g_device, spihold::LONG), -KOS_ETIMEDOUT);
         just_after("answered at the deadline", kos_monotonic_now().ns, until.ns);
         struct spihold::Outcome const rival = outcome();
         equal("the waiting client's transaction", rival.rc, 0);
-        just_after("it had the bus at the end of that transfer", rival.at, its_end);
+        just_after("it had the bus at the deadline", rival.at, until.ns);
         equal("the rest of the transaction", transfer(&g_device), -KOS_ETIMEDOUT);
         equal("its end", kos_spi_end(&g_device), -KOS_ETIMEDOUT);
         equal("a transfer after it", transfer(&g_device), ONE);
+    }
+
+    // The deadline is the transfer's own.
+    void deadline_of_a_transfer()
+    {
+        kos_monotonic_t until = in_ms(50);
+        equal("a long transfer alone", transfer(&g_device, spihold::LONG, until), -KOS_ETIMEDOUT);
+        just_after("answered at its deadline", kos_monotonic_now().ns, until.ns);
+        equal("the next one", transfer(&g_device), ONE);
+        just_after("had the bus at once", kos_monotonic_now().ns, until.ns);
+
+        kos_monotonic_t const whole = in_ms(500);
+        equal("begin", kos_spi_begin(&g_device, whole), 0);
+        order(spihold::TAKE);
+        until = in_ms(50);
+        equal("a long transfer inside", transfer(&g_device, spihold::LONG, until), -KOS_ETIMEDOUT);
+        struct spihold::Outcome const rival = outcome();
+        equal("the waiting client's transaction", rival.rc, 0);
+        just_after("it had the bus at the deadline of that transfer", rival.at, until.ns);
+        equal("the rest of the transaction", transfer(&g_device), -KOS_ETIMEDOUT);
+        equal("its end", kos_spi_end(&g_device), -KOS_ETIMEDOUT);
+    }
+
+    void limits()
+    {
+        static uint8_t big[KOS_SPI_SERVED_LEN_MAX + 1] = {};
+        equal("a transfer with no deadline", transfer(&g_device, 0u, KOS_NEVER), -KOS_EINVAL);
+        equal("one with a deadline too far out",
+              transfer(&g_device, 0u, in_ms(KOS_SPI_SERVED_DEADLINE_MAX_MS + 100)), -KOS_EINVAL);
+        equal("a byte too many", kos_spi_transfer(&g_device, big, big, sizeof(big), in_ms(900)), -KOS_EMSGSIZE);
+        equal("the longest", kos_spi_transfer(&g_device, big, big, sizeof(big) - 1u, in_ms(900)), 0);
+        equal("begin", kos_spi_begin(&g_device, in_ms(500)), 0);
+        equal("a transfer inside with no deadline of its own", transfer(&g_device, 0u, KOS_NEVER), ONE);
+        equal("end", kos_spi_end(&g_device), 0);
+    }
+
+    void names()
+    {
+        uint8_t cs = 0u;
+        equal("a chip select by its name", kos_spi_cs_find(&g_bus, "given", &cs), 0);
+        equal("its number", cs, KOS_SPI_CS_NONE);
+        equal("one not given to main", kos_spi_cs_find(&g_bus, "kept", &cs), -KOS_EACCES);
+        equal("a name the board does not have", kos_spi_cs_find(&g_bus, "lost", &cs), -KOS_ENOENT);
+        equal("no number", cs, KOS_SPI_CS_NONE);
     }
 
     void controller_stops_in_a_transfer()
@@ -309,7 +352,7 @@ namespace
         equal("end", kos_spi_end(&g_device), 0);
     }
 
-    // Outside a transaction no deadline ends the call. The second death is the last its restart policy allows.
+    // The second death is the last its restart policy allows.
     void service_dies_for_good()
     {
         equal("a transfer alone the service dies in", transfer(&g_device, spihold::CRASH), -KOS_EPIPE);
@@ -344,6 +387,9 @@ int main(int, char**)
     waits_for_the_end();
     deadline_between_transfers();
     deadline_in_a_transfer();
+    deadline_of_a_transfer();
+    limits();
+    names();
     controller_stops_in_a_transfer();
     intruder();
     two_handles();

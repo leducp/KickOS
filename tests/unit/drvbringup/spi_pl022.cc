@@ -186,7 +186,11 @@ namespace
         static constexpr uint32_t FAST_HZ = 62500000u;
         static constexpr uint32_t SLOW_HZ = 2000u;
         static constexpr int32_t MEGAHERTZ = 992063;
+        static constexpr int64_t STOP_NS = 1000000;
+        static constexpr uint8_t BITS_MIN = 4u;
+        static constexpr bool LSB_FIRST = false;
         static constexpr kos_pin_t PINS[] = {CS_PIN, 18u, 19u, 16u};
+        static constexpr char SELECT[] = "GPIO17";
 
         Pl022 part[2];
         Pico pico;
@@ -224,6 +228,7 @@ namespace
 namespace kickos::test::spi
 {
     INSTANTIATE_TYPED_TEST_SUITE_P(Pl022, SpiContract, PicoBench);
+    INSTANTIATE_TYPED_TEST_SUITE_P(Pl022, SpiPaced, PicoBench);
 }
 
 TEST_F(SpiPl022, the_rate_is_the_fastest_the_divider_reaches_at_or_under_the_request)

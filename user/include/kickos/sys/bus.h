@@ -26,14 +26,16 @@ enum kos_bus_proto
 
 // op (kos_bus_req.op). XFER clocks, CONFIG answers the rate the request's setting gives and keeps nothing.
 // BEGIN holds the bus for the caller until END or the deadline that follows its header: between the two the
-// service takes requests on its hold endpoint alone, XFER and END, and from the holder alone. I2C has XFER and
-// CONFIG only.
+// service takes requests on its hold endpoint alone, XFER and END, and from the holder alone. CS_FIND answers
+// the number of a chip select, one byte, for its name in the board file, which follows the header with its final
+// zero: the setting in the header says nothing. I2C has XFER and CONFIG only.
 enum kos_bus_op
 {
     KOS_BUS_OP_XFER = 0,
     KOS_BUS_OP_CONFIG = 1,
     KOS_BUS_OP_BEGIN = 2,
-    KOS_BUS_OP_END = 3
+    KOS_BUS_OP_END = 3,
+    KOS_BUS_OP_CS_FIND = 4
 };
 
 // Max segments in one request (bounds the inline framing arithmetic below).
@@ -42,8 +44,7 @@ enum
     KOS_BUS_SEG_MAX = 8
 };
 
-// kos_bus_seg.flags. SPI clocks full duplex both ways with CS spanning the whole
-// message, so no SPI flag is defined yet; these are the I2C phase controls.
+// kos_bus_seg.flags, the I2C phase controls. An SPI request has no segment.
 enum kos_bus_seg_flags
 {
     KOS_BUS_SEG_RD = 1 << 0,  // I2C: this segment reads (absent = writes)
@@ -59,16 +60,15 @@ enum kos_bus_mode
     KOS_BUS_ADDR_10BIT = 1 << 0      // I2C 10-bit addressing (overlaps CPOL: distinct protos)
 };
 
-// Every call to a bus service starts with this header. A kos_bus_deadline follows it in an SPI BEGIN and in
-// an I2C XFER, and in no other op. nseg kos_bus_seg follow,
-// then the inline payload bytes (SPI: tx bytes for every segment concatenated,
-// full duplex; I2C: wr-segment bytes only, rd segments carry no request bytes).
+// Every call to a bus service starts with this header. A kos_bus_deadline follows it in an XFER and in an SPI
+// BEGIN, and in no other op. Then, for I2C, nseg kos_bus_seg, then the payload bytes (SPI: the bytes to send, as
+// many as come back; I2C: wr-segment bytes only, rd segments carry no request bytes).
 struct kos_bus_req
 {
     uint8_t proto;  // enum kos_bus_proto
     uint8_t op;     // enum kos_bus_op
     uint8_t device; // SPI: the chip select, a place in the board's row or KOS_SPI_CS_NONE; I2C: 0
-    uint8_t nseg;   // 1 .. KOS_BUS_SEG_MAX, 0 where the op clocks nothing
+    uint8_t nseg;   // I2C XFER: 1 .. KOS_BUS_SEG_MAX; else 0
     // The setting of the device, which the service applies to this request alone.
     uint32_t hz;       // target clock, rounded down
     uint16_t addr;     // I2C 7/10-bit address (width flag in mode); SPI 0
@@ -76,7 +76,8 @@ struct kos_bus_req
     uint8_t word_bits; // SPI frame size, 0 for 8
 };
 
-// The kos_monotonic_t by which an SPI transaction or an I2C transfer is over, in two words so that every ABI lays the struct out alike.
+// The kos_monotonic_t by which a transfer or an SPI transaction is over, in two words so that every ABI lays the
+// struct out alike.
 struct kos_bus_deadline
 {
     uint32_t lo;
@@ -91,16 +92,16 @@ struct kos_bus_seg
 };
 
 // Reply payload: the SERVICE-level result. The kernel-level status is kos_call's
-// return; this status is the driver's own outcome. rx bytes follow (SPI: full-duplex
-// data for all segments concatenated; I2C: rd-segment data concatenated).
+// return; this status is the driver's own outcome. rx bytes follow (SPI: as many as were sent;
+// I2C: rd-segment data concatenated).
 struct kos_bus_rsp
 {
     int16_t status; // 0, or a negative KOS_E*-taxonomy service error
     uint16_t len;   // rx bytes following
 };
 
-// Inline budget under KOS_EP_MSG_MAX (256): 12 B header + 8 * 4 B segs leave an SPI transfer 212 B of data, and
-// the 8 B deadline leaves an I2C one 204 B.
+// Inline budget under KOS_EP_MSG_MAX (256): the 12 B header and the 8 B deadline leave an SPI transfer 236 B of
+// data, and 8 * 4 B segs an I2C one 204 B.
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_req) == 12, "kos_bus_req must stay 12 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_deadline) == 8, "kos_bus_deadline must stay 8 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_seg) == 4, "kos_bus_seg must stay 4 bytes (wire ABI)");

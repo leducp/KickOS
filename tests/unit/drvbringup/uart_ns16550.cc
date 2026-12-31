@@ -643,7 +643,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.overrun = true;
         g_part.rx = {{'a', LSR_FE}};
-        EXPECT_EQ(engine::drained(&uart_), 0);
+        EXPECT_TRUE(engine::drained(&uart_));
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_TRUE(g_part.rx.empty());
@@ -673,30 +673,15 @@ namespace
         }
     }
 
-    TEST_F(Ns16550, a_flush_waits_for_the_shifter_asleep)
+    TEST_F(Ns16550, drained_is_the_shifter_too_and_waits_for_nothing)
     {
         ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(engine::flush(&uart_), 0);
-        EXPECT_EQ(g_part.sleeps, 0u);
+        EXPECT_TRUE(engine::drained(&uart_));
         g_part.tx_shifting = true;
-        EXPECT_EQ(engine::drained(&uart_), -KOS_EBUSY) << "THRE is set and TEMT is not";
-        EXPECT_EQ(engine::flush(&uart_), 0);
-        EXPECT_EQ(g_part.sleeps, 1u);
-        EXPECT_FALSE(g_part.tx_shifting) << "the last stop bit is still on the pin";
-    }
-
-    TEST_F(Ns16550, a_flush_is_bounded_by_the_fifo_and_the_shifter)
-    {
-        ASSERT_GT(open(115200u), 0);
+        EXPECT_FALSE(engine::drained(&uart_)) << "THRE is set and TEMT is not";
         g_part.tx_fifo = TX_FIFO_DEPTH;
-        g_part.tx_shifting = true;
-        EXPECT_EQ(engine::flush(&uart_), 0);
-        EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u);
-        g_part.tx_fifo = 1u;
-        g_part.dll = 0u; // the baud generator is stopped
-        g_part.sleeps = 0u;
-        EXPECT_EQ(engine::flush(&uart_), -KOS_EBUSY);
-        EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u);
+        EXPECT_FALSE(engine::drained(&uart_));
+        EXPECT_EQ(g_part.sleeps, 0u);
     }
 
     TEST_F(Ns16550, a_close_silences_the_part_and_a_reopen_arms_it_again)
@@ -709,16 +694,16 @@ namespace
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
     }
 
-    TEST_F(Ns16550, a_flush_under_way_reads_no_divisor)
+    TEST_F(Ns16550, a_drained_test_writes_nothing_and_takes_no_received_byte)
     {
         ASSERT_GT(open(115200u), 0);
         ASSERT_EQ(engine::write(&uart_, src_, 10u), 10);
         g_part.rx = {{'a', 0u}};
         uint32_t const before = g_part.writes;
-        EXPECT_EQ(engine::flush(&uart_), 0);
+        EXPECT_FALSE(engine::drained(&uart_));
         EXPECT_EQ(g_part.writes, before);
         unsigned char dst[2] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, 2u), 1) << "the flush took a received byte";
+        EXPECT_EQ(engine::read(&uart_, dst, 2u), 1) << "the test took a received byte";
     }
 
 #if KICKOS_NS16550_LCR_NEEDS_IDLE

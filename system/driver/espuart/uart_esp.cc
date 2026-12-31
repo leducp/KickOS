@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The ESP UART family body: read, write, flush and close, shared by the ESP32 (Xtensa LX6)
+// The ESP UART family body: read, write, drained and close, shared by the ESP32 (Xtensa LX6)
 // and ESP32-C6 (RV32) backends of <kickos/driver/uart.h>. Which chip's registers these are
 // is decided by the include path; see uart_esp.h.
 //
@@ -132,12 +132,7 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     return static_cast<int32_t>(i);
 }
 
-int32_t flush(struct kos_uart* u)
-{
-    return kickos::driver::front::uart_flush_spin(u);
-}
-
-int32_t drained(struct kos_uart* u)
+bool drained(struct kos_uart* u)
 {
     // Drained means the last stop bit has left the pin: the FIFO is empty AND the transmitter's
     // state machine is idle, since an empty FIFO still leaves one frame in the shifter.
@@ -153,11 +148,7 @@ int32_t drained(struct kos_uart* u)
     }
     uint32_t const queued = (status >> ru::TXFIFO_CNT_S) & ru::TXFIFO_CNT_MASK;
     uint32_t const fsm = (fsm_word >> ru::ST_UTX_OUT_S) & ru::ST_UTX_OUT_MASK;
-    if (queued == 0u and fsm == ru::ST_UTX_OUT_IDLE)
-    {
-        return 0;
-    }
-    return -KOS_EBUSY;
+    return queued == 0u and fsm == ru::ST_UTX_OUT_IDLE;
 }
 
 int32_t close(struct kos_uart* u)

@@ -1215,7 +1215,7 @@ def find_buses(f, tasks, served):
 def check_uses(f, tasks, served, manifest, chip, board):
     """Each use of a bus (find_buses) names chip selects or I2C addresses of it, as the bus has. Chip selects are ones
     the board wires to it, and its server holds their ports. A use's badge is its chip selects or addresses, its
-    number among the uses of that bus and the rights it names."""
+    number among the uses of that path and the rights it names. One that names none of the three has no badge."""
     buses = find_buses(f, tasks, served)
     for server in tasks:
         if server.serves_hold:
@@ -1243,7 +1243,7 @@ def check_uses(f, tasks, served, manifest, chip, board):
                     f.refuse(node, "form.missing",
                              "%s uses `%s`, a bus: %s. So the use names the %s it reaches, `{ path: %s, %s: [...] }`"
                              % (task.label(), path, why, field.replace("_", " "), path, field))
-            elif field is not None:
+            elif field is not None or badge != 0:
                 clients[path] = clients.get(path, 0) + 1
                 if clients[path] >= 1 << manifest.client_bits:
                     f.refuse(node, "form.range",
@@ -1254,7 +1254,7 @@ def check_uses(f, tasks, served, manifest, chip, board):
                     if serves_i2c(server):
                         check_i2c_rights(f, task, path, node)
                     badge = badge | address_mask(f, task, path, server, manifest)
-                else:
+                elif field == "chip_selects":
                     badge = badge | select_mask(f, task, path, server, manifest, board)
                     task.hold_uses.append(path)
             task.use_badges[path] = badge

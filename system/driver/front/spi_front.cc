@@ -18,9 +18,24 @@
 namespace
 {
     namespace engine = kickos::spi::engine;
+    namespace board = KICKOS_CHIP_NAMESPACE::board;
 
-    int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const*, uint8_t, unsigned char* buf,
-                     uint32_t len)
+    int32_t cs_find(struct kos_spi_bus const* b, char const* name, uint8_t* cs)
+    {
+        auto const row = static_cast<board::device const*>(b->board);
+        for (uint32_t i = 0u; row != nullptr and i < row->chip_select_count; i++)
+        {
+            if (kickos::driver::board_text_equal(row->chip_selects[i].role, name))
+            {
+                *cs = static_cast<uint8_t>(i);
+                return 0;
+            }
+        }
+        return -KOS_ENOENT;
+    }
+
+    int32_t transfer(struct kos_spi_device* d, unsigned char const* tx, unsigned char* rx, uint32_t len,
+                     kos_monotonic_t until)
     {
         bool const alone = d->bus->held == nullptr;
         if (alone)
@@ -31,16 +46,12 @@ namespace
                 return rc;
             }
         }
-        int32_t const rc = engine::clock(d, buf, len, alone);
+        int32_t const rc = engine::clock(d, tx, rx, len, until, alone);
         if (alone or rc != 0)
         {
             engine::release(d);
         }
-        if (rc != 0)
-        {
-            return rc;
-        }
-        return static_cast<int32_t>(len);
+        return rc;
     }
 
     int32_t begin(struct kos_spi_device* d, kos_monotonic_t until)
@@ -66,7 +77,9 @@ namespace
     }
 
     constexpr struct kos_spi_calls ENGINE = {
+        .served = false,
         .device_open = engine::device_open,
+        .cs_find = cs_find,
         .transfer = transfer,
         .begin = begin,
         .end = end,

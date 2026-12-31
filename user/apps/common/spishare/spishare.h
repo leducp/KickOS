@@ -78,12 +78,12 @@ namespace spishare
             }
         }
 
-        bool piece(uint8_t* buf, uint16_t len)
+        bool piece(uint8_t* buf, uint32_t len)
         {
-            struct kos_bus_seg const seg = {len, 0u, 0u};
-            int32_t const rc = kos_spi_transfer(&device_, &seg, 1u, buf, len);
+            // The deadline of the transaction bounds it.
+            int32_t const rc = kos_spi_transfer(&device_, buf, buf, len, KOS_NEVER);
             note(rc);
-            return rc == len;
+            return rc == 0;
         }
 
         void identity(int64_t pause_ms)

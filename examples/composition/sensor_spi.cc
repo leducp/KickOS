@@ -19,19 +19,21 @@ namespace
 {
     // Mode 0, hardware chip select: the only profile the XMC SSC channel accepts, its rate
     // and clock phase being fixed when the service brings the channel up.
-    constexpr uint8_t SENSOR = 0u; // the first chip select of the board's /dev/spi0
+    constexpr char SENSOR[] = "selo0"; // the chip select, as the board file names it
 
     // The loopback returns what was sent, so a counter stands in for a changing reading.
     uint32_t measure(struct kos_spi_device* dev, uint32_t counter, bool* ok)
     {
-        unsigned char buf[4] = {
+        unsigned char const sent[4] = {
             static_cast<unsigned char>(counter >> 0),
             static_cast<unsigned char>(counter >> 8),
             static_cast<unsigned char>(counter >> 16),
             static_cast<unsigned char>(counter >> 24),
         };
-        struct kos_bus_seg seg = {sizeof(buf), 0u, 0u};
-        *ok = kos_spi_transfer(dev, &seg, 1u, buf, sizeof(buf)) == static_cast<int32_t>(sizeof(buf));
+        unsigned char buf[sizeof(sent)] = {};
+        // The bus serves other tasks too, so the deadline is mandatory: it covers the wait for our turn.
+        kos_monotonic_t const until = kos_after(kos_monotonic_now(), kos_ms(100));
+        *ok = kos_spi_transfer(dev, sent, buf, sizeof(buf), until) == 0;
         return (static_cast<uint32_t>(buf[0]) << 0) |
                (static_cast<uint32_t>(buf[1]) << 8) |
                (static_cast<uint32_t>(buf[2]) << 16) |
@@ -57,12 +59,15 @@ int main(int, char**)
     struct kos_spi_bus bus;
     struct kos_spi_device dev;
     struct kos_spi_device_config dcfg = {};
-    dcfg.cs = SENSOR;
     dcfg.mode = 0u;
     // Two levels: the bus, which another task serves here, then one device on it, with its own
     // chip select and profile. A failure is a dead sensor: returning ends the task, and
     // the restart policy in the composition decides what happens next.
     if (kos_spi_bus_connect(&bus, "/dev/spi0") != 0)
+    {
+        return 0;
+    }
+    if (kos_spi_cs_find(&bus, SENSOR, &dcfg.cs) != 0)
     {
         return 0;
     }

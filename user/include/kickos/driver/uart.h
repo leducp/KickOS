@@ -28,10 +28,11 @@
 //
 // READ AND WRITE NEVER WAIT FOR THE LINE AND OWN NO BUFFER. Each carries an explicit length and
 // returns what actually moved, so a short transfer is the ordinary case and the retry policy
-// is the caller's. flush is the ONE call that waits for the line. On a served UART every call but
-// close also waits for the service's reply, which the service sends without waiting for the line, once
-// it has queued another client's plain send, or within its own bound for a flush and for a connect that
-// changes the setting.
+// is the caller's. flush is the ONE call that waits for the line, to the caller's deadline. On a served UART
+// every call but close also waits for the service's reply. The service takes one request at a time: while a plain
+// send of another client waits for room in its queue, which the line makes, it answers nobody. For a flush, and for
+// a connect that changes the setting, it replies once the bytes it held have left, however long the line takes, so
+// both take a deadline.
 
 #ifndef KICKOS_DRIVER_UART_H
 #define KICKOS_DRIVER_UART_H
@@ -206,7 +207,16 @@ extern "C"
     // THE SETTING BELONGS TO THE SERVICE AND IS SHARED BY EVERY CLIENT. A connect that asks for the setting
     // in place (baud 0, the rate asked last or the rate the channel runs at, and the same frame) changes
     // nothing, drops no byte and needs no right. A connect that asks for another one sets it for every
-    // client and needs the `config` right (KOS_UART_CONFIGURE of <kickos/sys/uart.h>).
+    // client and needs the `config` right (KOS_UART_CONFIGURE of <kickos/sys/uart.h>). SO ANOTHER CLIENT WITH THAT
+    // RIGHT MAY CHANGE THE SETTING AT ANY TIME, right after this returned too: u->baud is what it was then.
+    //
+    // `until` bounds the whole call. A connect that asks for the setting in place waits only its turn, though a
+    // change of another client waits already. One that changes it also waits for the bytes the service holds to
+    // leave at the old setting, and behind the flushes and the changes other clients asked before. KOS_NEVER waits
+    // for good on a line that never moves.
+    //
+    // A TASK HAS ONE CHANGE WAITING AT MOST: a newer connect of it to the same path, unless refused at once, withdraws the
+    // older change, one whose deadline passed included.
     //
     // cfg->stats, null for no counters, counts this handle alone, and rx_bytes is the only counter
     // measured: the channel's own are the service's (KOS_UART_STATS).
@@ -218,15 +228,21 @@ extern "C"
     //   -KOS_EIO      a reply that is not one of the protocol's.
     //   What the service's engine answers for the setting, -KOS_ENOTSUP and -KOS_EBUSY among them, as for
     //   kos_uart_open. -KOS_ENOTSUP is also a line with no rate at all, a USB console's.
-    //   -KOS_EAGAIN   another setting asked while too many drains and settings wait in the service already.
+    //   -KOS_ETIMEDOUT  `until` passed. Whether the setting changes is then unknown: a service that has the
+    //                 request makes the change once its bytes have left, with the client gone or not. A connect
+    //                 with the setting wanted instead withdraws it.
+    //   -KOS_ECANCELED  another thread of the task connected to the same path meanwhile, and this change was not
+    //                 made.
+    //   -KOS_EAGAIN   KOS_POLL, always: no service answers that fast.
     //   What kos_call answers, -KOS_ECONNREFUSED for a dead service among them.
     //
     // A refusal but one for a null argument leaves the handle closed.
-    int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct kos_uart_config const* cfg);
+    int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct kos_uart_config const* cfg,
+                             kos_monotonic_t until);
 
     // Take up to n bytes from the receiver and return how many were delivered, or a negative
     // kos_errno where none was. -KOS_EAGAIN IS NOTHING TO READ NOW: wait on u->event and call again. It is the
-    // only refusal of an own UART. A closed handle answers -KOS_EBADF, here and in the three calls below, and a
+    // only refusal of an own UART. A closed handle answers -KOS_EBADF, here and in the two calls below, and a
     // null `u` -KOS_EINVAL.
     //
     // A RETURN BELOW n SAYS THERE IS NOTHING MORE NOW, so a caller woken by an event reads until one
@@ -287,25 +303,33 @@ extern "C"
     // first. stats.tx_bytes belongs to the producer that queued the bytes.
     int32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n);
 
-    // Wait until the transmit path has drained, then return 0. -KOS_EBUSY when the backend's
-    // own bound expired with bytes still in flight, and on a served UART -KOS_EAGAIN at once where too
-    // many drains and settings wait in the service already. On a served UART (KOS_UART_DRAIN) it covers every
-    // byte the service took before it, any client's, the service's queue included, and is refused
-    // as a write is. The USB console answers -KOS_EIO where the host never got a packet the drain waited for.
+    // Wait until every byte written has left, to `until` at most, on an own UART and on a served one alike:
     //
-    // "DRAINED" IS AS STRONG AS THE SILICON ALLOWS AND NO STRONGER. With a shifter or
+    //   0               the bytes have left.
+    //   -KOS_ETIMEDOUT  `until` passed with bytes still in flight. They still leave: a flush takes none back.
+    //   -KOS_EAGAIN     the same for KOS_POLL.
+    //
+    // KOS_POLL and a deadline already passed test once, and answer 0 too where the bytes have left.
+    //
+    // KOS_NEVER waits for good on a line that never moves.
+    //
+    // "LEFT" IS AS STRONG AS THE SILICON ALLOWS AND NO STRONGER. With a shifter or
     // frame-finished indication it means the last stop bit left the pin; with only FIFO
     // occupancy it means the FIFO emptied and a byte may still be shifting, so a consumer
     // that must not clip the final byte needs its own delay. Each backend states which it
     // is at its definition.
     //
-    // The scope on an own UART is the device's transmit path; a consumer holding bytes in a ring of
-    // its own drains that first.
-    int32_t kos_uart_flush(struct kos_uart* u);
-
-    // kos_uart_flush's test taken once: 0 where the transmit path has drained, -KOS_EBUSY with
-    // bytes still in flight, or a served UART's refusal. NEVER waits for the line.
-    int32_t kos_uart_drained(struct kos_uart* u);
+    // ON AN OWN UART it covers the device's transmit path: a consumer holding bytes in a ring of its own
+    // writes those first. No interrupt tells it, so the call looks once a character, and returns within one
+    // of the last bit.
+    //
+    // ON A SERVED UART (KOS_UART_DRAIN) it covers every byte the service took before it, any client's, the
+    // service's queue included, and is refused as a write is. A service holds only so many flushes and changes
+    // of setting at once: a call it has no place for is sent again until `until`. The one test of KOS_POLL or of a
+    // passed deadline is a round trip with no deadline: it does not wait for these bytes, but it does for a service
+    // that answers nobody while the line holds up a plain send.
+    // The USB console answers -KOS_EIO where the host never got a packet the flush waited for.
+    int32_t kos_uart_flush(struct kos_uart* u, kos_monotonic_t until);
 
     // Quiesce the channel: transmit and receive off, every interrupt source this backend
     // armed disarmed. Returns 0, or a negative kos_errno. Idempotent: a closed handle returns 0 and

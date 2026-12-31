@@ -9,7 +9,7 @@ endif()
 if(TARGET spihold)
   set(_arms_judge "${PROJECT_SOURCE_DIR}/tests/integration/check_app_arms.sh")
   if(KICKOS_ARCH STREQUAL "sim")
-    add_test(NAME sim_spihold COMMAND "${_arms_judge}" "$<TARGET_FILE:spihold>" spihold 119 "failed to start")
+    add_test(NAME sim_spihold COMMAND "${_arms_judge}" "$<TARGET_FILE:spihold>" spihold 141 "failed to start")
     kickos_boot_timeout(sim_spihold "${_arms_judge}")
   endif()
   # Its verdicts are times, and on the host's clock a busy host spends a whole deadline between two of them.
@@ -21,6 +21,6 @@ if(TARGET spihold)
      OR (KICKOS_ARCH MATCHES "^rv" AND KICKOS_NUM_CORES GREATER 1))
     set(_own_clock)
   endif()
-  kickos_add_qemu_test(TARGET spihold SCRIPT "${_arms_judge}" ARGS spihold 119 "failed to start"
+  kickos_add_qemu_test(TARGET spihold SCRIPT "${_arms_judge}" ARGS spihold 141 "failed to start"
                        ${_own_clock})
 endif()

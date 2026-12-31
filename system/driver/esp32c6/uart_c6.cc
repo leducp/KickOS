@@ -156,7 +156,7 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
     {
         // The divisor and the frame move only on a drained transmitter: a byte still queued
         // would be re-timed or re-framed on the wire.
-        if (flush(&found) != 0)
+        if (not kickos::driver::front::uart_idle_spin(&found))
         {
             return -KOS_EBUSY;
         }

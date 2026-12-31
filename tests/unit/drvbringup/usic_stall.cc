@@ -39,7 +39,7 @@ namespace
     constexpr uint32_t CCR_RUNNING = ru::CCR_MODE_SSC | ru::CCR_RIEN | ru::CCR_AIEN;
     constexpr uint32_t RX_FLAGS = ru::PSR_RIF | ru::PSR_AIF;
     constexpr uint32_t NEVER = UINT32_MAX;
-    // The fake clock, which only a stray bit moves.
+    // The fake clock, which the waits move.
     constexpr int64_t START_NS = 1000000;
     int64_t g_now = START_NS;
 
@@ -133,10 +133,10 @@ namespace
             return static_cast<int32_t>(d->hz); // the rate, for the cases to check
         }
 
-        int32_t transfer(struct kos_spi_device* d, unsigned char* buf, uint32_t len)
+        int32_t transfer(struct kos_spi_device* d, unsigned char* buf, uint32_t len,
+                         kos_monotonic_t until = KOS_NEVER)
         {
-            struct kos_bus_seg seg = {static_cast<uint16_t>(len), 0u, 0u};
-            return kos_spi_transfer(d, &seg, 1u, buf, len);
+            return kos_spi_transfer(d, buf, buf, len, until);
         }
 
         kos_monotonic_t in_ms(int64_t ms)
@@ -240,12 +240,15 @@ extern "C"
                 fflush(stderr);
                 _Exit(1);
             }
+            g_now = until.ns;
             return -KOS_ETIMEDOUT;
         }
         if (int64_t{g_word_us} * 1000 > until.ns - g_now)
         {
+            g_now = until.ns;
             return -KOS_ETIMEDOUT;
         }
+        g_now += int64_t{g_word_us} * 1000;
         if (g_rbuf.size() < RBUF_DEPTH)
         {
             g_rbuf.push_back(word(ru::off::TBUF0)); // the engine's internal loop-back
@@ -296,12 +299,51 @@ TEST_F(UsicStall, a_silent_line_ends_the_transfer_with_eio_and_the_channel_stopp
     EXPECT_EQ(word(ru::off::PSCR) & ru::PSCR_MSLS, ru::PSCR_MSLS) << "the chip select is idle";
 }
 
+TEST_F(UsicStall, a_transfer_running_at_its_deadline_stops_there)
+{
+    g_word_us = 300u;
+    unsigned char buf[100] = {};
+    kos_monotonic_t const until = in_ms(2);
+    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf), until), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_words, 7u) << "six words, and the one in the shifter";
+    EXPECT_EQ(g_now, until.ns);
+    EXPECT_EQ(word(ru::off::CCR), 0u) << "the shift clock and the receive sources are off";
+    EXPECT_EQ(word(ru::off::PSCR) & ru::PSCR_MSLS, ru::PSCR_MSLS) << "the chip select is idle";
+
+    g_word_us = 500u;
+    g_words = 0u;
+    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf), in_ms(2)), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_words, 4u) << "none starts at the deadline";
+    EXPECT_EQ(transfer(&dev_, buf, 4u, in_ms(3)), 0);
+}
+
+TEST_F(UsicStall, a_transfer_with_no_bytes_to_send_or_to_keep)
+{
+    unsigned char buf[2] = {0x11u, 0x22u};
+    ASSERT_EQ(kos_spi_transfer(&dev_, nullptr, buf, 2u, KOS_NEVER), 0);
+    EXPECT_EQ(buf[0], 0u);
+    EXPECT_EQ(buf[1], 0u);
+    unsigned char const sent[2] = {0x33u, 0x44u};
+    ASSERT_EQ(kos_spi_transfer(&dev_, sent, nullptr, 2u, KOS_NEVER), 0);
+    EXPECT_EQ(g_frames, (std::vector<std::vector<uint32_t>>{{0u, 0u}, {0x33u, 0x44u}}));
+    EXPECT_TRUE(g_rbuf.empty()) << "a byte dropped is read all the same";
+}
+
+TEST_F(UsicStall, a_chip_select_is_found_by_its_name_in_the_board_file)
+{
+    uint8_t cs = 0u;
+    ASSERT_EQ(kos_spi_cs_find(&bus_, "selo3", &cs), 0);
+    EXPECT_EQ(cs, 1u) << "its place in the row, not its line";
+    EXPECT_EQ(kos_spi_cs_find(&bus_, "selo1", &cs), -KOS_ENOENT);
+    EXPECT_EQ(cs, KOS_SPI_CS_NONE);
+}
+
 // Another line of the module, or whatever else the task watches.
 TEST_F(UsicStall, a_bit_that_is_no_word_s_ends_no_wait_and_puts_no_bound_off)
 {
     g_strays = 3u;
     unsigned char buf[2] = {0xA1u, 0xB2u};
-    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 2);
+    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 0);
     EXPECT_EQ(buf[0], 0xA1u);
     EXPECT_EQ(buf[1], 0xB2u);
 
@@ -315,13 +357,13 @@ TEST_F(UsicStall, a_transaction_is_one_frame_and_a_transfer_alone_another)
     unsigned char a[2] = {1u, 2u};
     unsigned char b[3] = {3u, 4u, 5u};
     ASSERT_EQ(kos_spi_begin(&dev_, in_ms(100)), 0);
-    ASSERT_EQ(transfer(&dev_, a, 2u), 2);
+    ASSERT_EQ(transfer(&dev_, a, 2u), 0);
     EXPECT_NE(word(ru::off::PSR) & ru::PSR_MSLS, 0u) << "held between two transfers";
-    ASSERT_EQ(transfer(&dev_, b, 3u), 3);
+    ASSERT_EQ(transfer(&dev_, b, 3u), 0);
     ASSERT_EQ(kos_spi_end(&dev_), 0);
     EXPECT_EQ(word(ru::off::PSR) & ru::PSR_MSLS, 0u);
-    ASSERT_EQ(transfer(&dev_, a, 1u), 1);
-    ASSERT_EQ(transfer(&dev_, a, 1u), 1);
+    ASSERT_EQ(transfer(&dev_, a, 1u), 0);
+    ASSERT_EQ(transfer(&dev_, a, 1u), 0);
     EXPECT_EQ(g_frames, (std::vector<std::vector<uint32_t>>{{1u, 2u, 3u, 4u, 5u}, {1u}, {1u}}));
 }
 
@@ -333,8 +375,8 @@ TEST_F(UsicStall, a_selected_transfer_after_one_with_no_chip_select_starts_its_o
     ASSERT_EQ(kos_spi_device_open(&none, &bus_, &cfg), 0);
     unsigned char a[2] = {1u, 2u};
     unsigned char b[2] = {3u, 4u};
-    ASSERT_EQ(transfer(&none, a, 2u), 2);
-    ASSERT_EQ(transfer(&dev_, b, 2u), 2);
+    ASSERT_EQ(transfer(&none, a, 2u), 0);
+    ASSERT_EQ(transfer(&dev_, b, 2u), 0);
     EXPECT_EQ(g_frames, (std::vector<std::vector<uint32_t>>{{1u}, {2u}, {3u, 4u}}));
 }
 
@@ -363,7 +405,7 @@ TEST_F(UsicStall, the_transfer_after_a_stall_restarts_the_channel)
 
     g_silent_from = NEVER;
     unsigned char buf[2] = {0xC3u, 0x3Cu};
-    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 2);
+    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 0);
     EXPECT_EQ(word(ru::off::CCR), CCR_RUNNING);
     EXPECT_EQ(buf[0], 0xC3u);
     EXPECT_EQ(buf[1], 0x3Cu);
@@ -381,7 +423,7 @@ TEST_F(UsicStall, a_driver_opened_after_one_that_died_inside_a_word_receives_its
     for (int round = 0; round < 2; round++)
     {
         unsigned char buf[3] = {0x11u, 0x22u, 0x33u};
-        EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 3);
+        EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 0);
         EXPECT_EQ(buf[0], 0x11u) << "round " << round;
         EXPECT_EQ(buf[1], 0x22u) << "round " << round;
         EXPECT_EQ(buf[2], 0x33u) << "round " << round;
@@ -393,14 +435,14 @@ TEST_F(UsicStall, a_word_whose_event_races_the_expiry_is_still_progress)
     g_lands_late = true;
     unsigned char buf[2] = {0xA1u, 0xB2u};
 
-    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 2);
+    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 0);
     EXPECT_EQ(word(ru::off::CCR), CCR_RUNNING);
     EXPECT_EQ(buf[0], 0xA1u);
     EXPECT_EQ(buf[1], 0xB2u) << "the second word is read after its own event, not the first's late bit";
     ASSERT_TRUE(g_banked) << "the second's late bit is left";
     g_lands_late = false;
     unsigned char next[1] = {0xC3u};
-    EXPECT_EQ(transfer(&dev_, next, sizeof(next)), 1);
+    EXPECT_EQ(transfer(&dev_, next, sizeof(next)), 0);
     EXPECT_EQ(next[0], 0xC3u) << "and no word of the next transfer";
 }
 
@@ -413,6 +455,6 @@ TEST_F(UsicStall, a_word_at_the_slowest_clock_and_the_longest_delays_still_compl
     g_word_us = static_cast<uint32_t>(SLOW_WORD_US);
     unsigned char buf[1] = {0x96u};
 
-    EXPECT_EQ(transfer(&slow, buf, sizeof(buf)), 1);
+    EXPECT_EQ(transfer(&slow, buf, sizeof(buf)), 0);
     EXPECT_EQ(buf[0], 0x96u);
 }

@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #if XMCSSC_LOCAL
 #include <thread>
@@ -29,7 +30,7 @@
 
 namespace
 {
-    // The client body, IDENTICAL in both builds past the bus.
+    // The client body, the same in both builds but for its last transfer.
     int run_client(kickos::apps::spi_loopback::Run& run, struct kos_spi_bus& bus)
     {
         // hz = 0 is the only rate this channel accepts: its baud profile is fixed at bring-up
@@ -52,19 +53,31 @@ namespace
         run.report("device open", open_rc, true);
         run.transfers(&dev);
 
-        // The API's own ceiling: refused, in every implementation, without clocking.
+#if XMCSSC_LOCAL
+        // More than a served bus takes, with no deadline.
         {
-            unsigned char buf[8] = {0};
-            struct kos_bus_seg seg = {static_cast<uint16_t>(KOS_SPI_XFER_MAX + 1), 0u, 0u};
-            int32_t const n =
-                kos_spi_transfer(&dev, &seg, 1u, buf, static_cast<uint32_t>(KOS_SPI_XFER_MAX) + 1u);
+            constexpr uint32_t LONG = 1000u;
+            static unsigned char sent[LONG];
+            static unsigned char got[LONG];
+            for (uint32_t i = 0u; i < LONG; i++)
+            {
+                sent[i] = static_cast<unsigned char>((i >> 8) ^ i);
+            }
+            int32_t const rc = kos_spi_transfer(&dev, sent, got, LONG, KOS_NEVER);
+            run.report("long transfer", rc, memcmp(sent, got, LONG) == 0);
+        }
+#else
+        // Refused without clocking.
+        {
+            static unsigned char const big[KOS_SPI_SERVED_LEN_MAX + 1] = {};
             int32_t rc = 0;
-            if (n != -KOS_EINVAL)
+            if (kos_spi_transfer(&dev, big, nullptr, sizeof(big), kickos::apps::spi_loopback::soon()) != -KOS_EMSGSIZE)
             {
                 rc = -1;
             }
             run.report("oversized transfer refused", rc, true);
         }
+#endif
         return run.verdict();
     }
 

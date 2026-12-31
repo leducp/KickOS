@@ -112,6 +112,22 @@ target_compile_options(drv_dspi_stall PRIVATE -include "${CMAKE_CURRENT_SOURCE_D
                        "SHELL:-include ${_k64_include}/kickos/chip_limits.h")
 target_compile_definitions(drv_dspi_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::mk64f)
 
+# The same engine over a model of two modules, with the FRDM-K64F's board rows and its chip select through the
+# real GPIO class. gpio/model/ and seam/ are searched first: their accessors call the model. HOST-ONLY:
+# spi_host.h, which spi_dspi.cc includes, defines public kos_* names.
+kickos_add_unit_test(NAME drv_spi_dspi
+  SOURCES spi_dspi.cc ${KICKOS_CHIP_HEADERS_frdmk64f}
+          "${PROJECT_SOURCE_DIR}/system/driver/front/gpio_front.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/mk64f/spi_dspi.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
+  INCLUDES "${_k64_generated}" "${PROJECT_SOURCE_DIR}/tests/unit/common"
+           "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/class" "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/include"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_spi_dspi BEFORE PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit/gpio/model"
+                           "${CMAKE_CURRENT_SOURCE_DIR}/seam" "${_k64_include}")
+target_compile_definitions(drv_spi_dspi PRIVATE KICKOS_CHIP_NAMESPACE=kickos::mk64f)
+
 # The PL022 engine over a model of two parts, with the Pico's board rows and its chip select through
 # the real GPIO class. gpio/model/ and seam/ are searched first: their accessors call the model. HOST-ONLY:
 # spi_host.h, which spi_pl022.cc includes, defines public kos_* names.
@@ -264,6 +280,7 @@ kickos_add_unit_test(NAME drv_uart_front
           "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_connect.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/console_flush.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/classfront"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
@@ -275,6 +292,7 @@ kickos_add_unit_test(NAME drv_uart_proxy
   SOURCES uart_proxy.cc
           "${PROJECT_SOURCE_DIR}/user/src/uart_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_connect.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/console_flush.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 

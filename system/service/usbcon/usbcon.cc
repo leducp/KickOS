@@ -21,7 +21,6 @@
 #include <kickos/sys/table.h>
 #include <kickos/sys/uart.h>
 
-#include <chrono>
 #include <new>
 
 #include <stdint.h>
@@ -38,7 +37,6 @@ namespace
     constexpr uint32_t TX_SIZE = 1024u;
     constexpr uint32_t SEGMENT = 64u;
     constexpr uint32_t REPLY_ROOM = KOS_EP_MSG_MAX - sizeof(struct kos_uart_rsp);
-    constexpr std::chrono::milliseconds DRAIN_BOUND{400};
 
     struct Watcher
     {
@@ -52,7 +50,6 @@ namespace
         kos_reply_t client;
         uint32_t sent; // stats.tx_bytes when it came
         uint32_t lost; // the class's count then
-        kos_monotonic_t until;
     };
     constexpr uint32_t KEPT_MAX = 4u;
 
@@ -132,7 +129,7 @@ namespace
             return took;
         }
 
-        // Answers each kept drain whose bytes the host has, or never will, or whose bound has passed.
+        // Answers each kept drain whose bytes the host has, or never will.
         void answer_kept()
         {
             while (kept_count_ != 0u)
@@ -145,11 +142,7 @@ namespace
                 }
                 else if (sendable() != 0u or not cdc_.all_acknowledged())
                 {
-                    if (kos_monotonic_now().ns < kept.until.ns)
-                    {
-                        return;
-                    }
-                    status = -KOS_EBUSY;
+                    return;
                 }
                 kept_count_--;
                 memmove(&kept_[0], &kept_[1], kept_count_ * sizeof(Kept));
@@ -172,7 +165,7 @@ namespace
                 (void)serve_device();
                 if (kos_byte_ring_used(&tx_) != 0u or not cdc_.all_acknowledged())
                 {
-                    return status_reply(msg, -KOS_EBUSY, 0u);
+                    return status_reply(msg, -KOS_EAGAIN, 0u);
                 }
                 return status_reply(msg, 0, 0u);
             }
@@ -180,8 +173,7 @@ namespace
             {
                 return status_reply(msg, -KOS_EAGAIN, 0u);
             }
-            kept_[kept_count_] = {from.reply_to, kos_counter_load(&stats_.tx_bytes), cdc_.lost(),
-                                  kos::after(DRAIN_BOUND)};
+            kept_[kept_count_] = {from.reply_to, kos_counter_load(&stats_.tx_bytes), cdc_.lost()};
             kept_count_++;
             return 0u;
         }
@@ -347,11 +339,6 @@ namespace
             size_t answer = 0u;
             while (true)
             {
-                opts.until = KOS_NEVER;
-                if (kept_count_ != 0u)
-                {
-                    opts.until = kept_[0].until;
-                }
                 opts.notify = event_.bits;
                 int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
                 client = KOS_REPLY_NONE;
@@ -376,7 +363,7 @@ namespace
                         send(msg, static_cast<uint32_t>(n));
                     }
                 }
-                else if (n != -KOS_ENOTIFY and n != -KOS_ETIMEDOUT and not kos::serve_transaction_failed(n))
+                else if (n != -KOS_ENOTIFY and not kos::serve_transaction_failed(n))
                 {
                     end(n);
                 }

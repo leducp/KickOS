@@ -11,7 +11,7 @@
 
 namespace
 {
-    constexpr kickos::apps::spi_selects::Profile PROFILE = {"k64selects", 1000000u};
+    constexpr kickos::apps::spi_selects::Profile PROFILE = {"k64selects", 1000000u, "PTC4"};
 }
 
 #endif

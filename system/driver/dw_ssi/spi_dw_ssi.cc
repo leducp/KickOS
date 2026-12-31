@@ -15,9 +15,9 @@
 // asserted. It stays enabled for as long as one is, so that nothing moves its clock output between two
 // transfers of a transaction. RXFTLR takes a write in either state (measured on the CV1800B).
 //
-// THE BOUND of a transfer: a wait of 96 bit clocks and SLACK_US in which no byte came, and two sleeps of
-// TAIL_CLOCKS for the last clock edge. A disable stops the block and drops what it still holds (DW 4.10.5),
-// so the transfer after one that failed waits for nothing.
+// THE BOUND of a controller that stopped: a wait of 96 bit clocks and SLACK_US in which no byte came, and two
+// sleeps of TAIL_CLOCKS for the last clock edge. A disable stops the block and drops what it still holds
+// (DW 4.10.5), so the transfer after one that failed waits for nothing.
 //
 // "DW" is the RP2040 datasheet, RP-008371-DS-1, for the same block.
 
@@ -145,7 +145,8 @@ namespace
     }
 
     // Clocks `len` frames, up to RX_LEVEL received ones to an interrupt.
-    int32_t clock_paced(struct kos_spi_bus const* b, uint32_t hz, unsigned char* buf, uint32_t len)
+    int32_t clock_paced(struct kos_spi_bus const* b, uint32_t hz, unsigned char const* tx, unsigned char* rx,
+                        uint32_t len, kos_monotonic_t until)
     {
         uintptr_t const regs = b->regs;
         kos_duration_t const bound = kos_us(static_cast<int64_t>(clocks_us(hz, reg::FIFO_DEPTH * FRAME_CLOCKS))
@@ -163,21 +164,31 @@ namespace
         bool moved = true;
         while (true)
         {
+            kos_monotonic_t const now = kos_monotonic_now();
+            if (until.ns <= now.ns)
+            {
+                return -KOS_ETIMEDOUT;
+            }
             // The receive FIFO has room for every frame in flight, so it cannot overrun.
             while (sent < len and sent - got < reg::FIFO_DEPTH)
             {
-                r32(regs + reg::REG_DR) = buf[sent];
+                r32(regs + reg::REG_DR) = kickos::spi::engine::byte_out(tx, sent);
                 sent++;
             }
             if (moved)
             {
-                stall = kos_after(kos_monotonic_now(), bound);
+                stall = kos_after(now, bound);
             }
-            int const waited = kos_event_wait(b->event, stall, nullptr);
+            kos_monotonic_t wake = until;
+            if (stall.ns < until.ns)
+            {
+                wake = stall;
+            }
+            int const waited = kos_event_wait(b->event, wake, nullptr);
             // The interrupt may have raced the expiry.
             if (waited != 0 and kos_event_wait(b->event, KOS_POLL, nullptr) != 0)
             {
-                if (waited == -KOS_ETIMEDOUT)
+                if (waited == -KOS_ETIMEDOUT and stall.ns < until.ns)
                 {
                     return -KOS_EIO;
                 }
@@ -191,7 +202,7 @@ namespace
             }
             for (uint32_t i = 0u; i < take; i++)
             {
-                buf[got] = static_cast<unsigned char>(r32(regs + reg::REG_DR));
+                kickos::spi::engine::byte_in(rx, got, r32(regs + reg::REG_DR));
                 got++;
             }
             if (got == len)
@@ -384,10 +395,11 @@ int32_t select(struct kos_spi_device* d)
     return 0;
 }
 
-int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool)
+int32_t clock(struct kos_spi_device* d, unsigned char const* tx, unsigned char* rx, uint32_t len,
+              kos_monotonic_t until, bool)
 {
     uintptr_t const regs = d->bus->regs;
-    int32_t rc = clock_paced(d->bus, d->hz, buf, len);
+    int32_t rc = clock_paced(d->bus, d->hz, tx, rx, len, until);
     // The last frame is received half a bit clock or more before its last edge (DW 4.10.10.1).
     if (rc == 0 and not goes_idle(regs, d->hz))
     {

@@ -83,9 +83,9 @@ namespace
     // Neither seat holds `config`: the rate in place is told to both, and no other one is taken.
     void t_configure_refused()
     {
-        TAP_CHECK(kos_uart_configure(CH_EP, 0u, 8u, KOS_UART_PARITY_NONE, 1u) == 115200);
-        TAP_CHECK(kos_uart_configure(STDOUT_SEAT, 115200u, 8u, KOS_UART_PARITY_NONE, 1u) == 115200);
-        TAP_CHECK(kos_uart_configure(CH_EP, 9600u, 8u, KOS_UART_PARITY_NONE, 1u) == -KOS_EACCES);
+        TAP_CHECK(kos_uart_configure(CH_EP, 0u, 8u, KOS_UART_PARITY_NONE, 1u, KOS_NEVER) == 115200);
+        TAP_CHECK(kos_uart_configure(STDOUT_SEAT, 115200u, 8u, KOS_UART_PARITY_NONE, 1u, KOS_NEVER) == 115200);
+        TAP_CHECK(kos_uart_configure(CH_EP, 9600u, 8u, KOS_UART_PARITY_NONE, 1u, KOS_NEVER) == -KOS_EACCES);
     }
 
     void t_bogus_op_refused()

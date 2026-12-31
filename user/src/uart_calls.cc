@@ -42,7 +42,7 @@ int32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     return took;
 }
 
-int32_t kos_uart_flush(struct kos_uart* u)
+int32_t kos_uart_flush(struct kos_uart* u, kos_monotonic_t until)
 {
     if (u == nullptr)
     {
@@ -52,20 +52,7 @@ int32_t kos_uart_flush(struct kos_uart* u)
     {
         return -KOS_EBADF;
     }
-    return u->calls->flush(u);
-}
-
-int32_t kos_uart_drained(struct kos_uart* u)
-{
-    if (u == nullptr)
-    {
-        return -KOS_EINVAL;
-    }
-    if (u->calls == nullptr)
-    {
-        return -KOS_EBADF;
-    }
-    return u->calls->drained(u);
+    return u->calls->flush(u, until);
 }
 
 int32_t kos_uart_close(struct kos_uart* u)

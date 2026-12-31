@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Two clients of one SPI bus service whose board wires one chip select. The composition gives it to the
-// owner alone, and the intruder a device nothing selects: the owner transfers on its chip select, the
-// intruder is refused it by a device open and by a transfer, then prints the verdict. Judged by
+// owner alone, and the intruder a device nothing selects: the owner finds its chip select by name and
+// transfers on it, the intruder is refused it by its name, by a device open and by a transfer, then prints the
+// verdict. Judged by
 // tests/integration/check_spi_selects.sh.
 
 #ifndef KICKOS_APPS_SPI_SELECTS_H
@@ -26,6 +27,7 @@ namespace kickos::apps::spi_selects
     {
         char const* tag;
         uint32_t hz;
+        char const* select; // the board file's name of that chip select
     };
 
     class Run
@@ -57,7 +59,12 @@ namespace kickos::apps::spi_selects
             return rc == 0;
         }
 
-        // The achieved clock, or a negative kos_errno.
+        int32_t find(uint8_t* cs)
+        {
+            return kos_spi_cs_find(&bus_, profile_.select, cs);
+        }
+
+        // 0, or a negative kos_errno.
         int32_t device_open(struct kos_spi_device* dev, uint8_t cs)
         {
             struct kos_spi_device_config dcfg = {};
@@ -70,9 +77,8 @@ namespace kickos::apps::spi_selects
 
         int32_t transfer(struct kos_spi_device* dev)
         {
-            unsigned char buf[1] = {0xA5u};
-            struct kos_bus_seg seg = {1u, 0u, 0u};
-            return kos_spi_transfer(dev, &seg, 1u, buf, 1u);
+            unsigned char const byte = 0xA5u;
+            return kos_spi_transfer(dev, &byte, nullptr, 1u, kos_after(kos_monotonic_now(), kos_ms(500)));
         }
 
         bool failed() const
@@ -105,13 +111,16 @@ namespace kickos::apps::spi_selects
         Run r(profile);
         if (r.bus_connect())
         {
+            uint8_t cs = KOS_SPI_CS_NONE;
+            int32_t const found = r.find(&cs);
+            r.report("owner finds its chip select by name", found == 0 and cs == OWNED, found);
             struct kos_spi_device dev = {};
-            int32_t const opened = r.device_open(&dev, OWNED);
+            int32_t const opened = r.device_open(&dev, cs);
             r.report("owner opens its chip select", opened == 0, opened);
             if (opened == 0)
             {
-                int32_t const n = r.transfer(&dev);
-                r.report("owner transfers on its chip select", n == 1, n);
+                int32_t const rc = r.transfer(&dev);
+                r.report("owner transfers on its chip select", rc == 0, rc);
             }
         }
         if (r.failed())
@@ -129,14 +138,18 @@ namespace kickos::apps::spi_selects
             struct kos_spi_device own = {};
             int32_t const opened = r.device_open(&own, KOS_SPI_CS_NONE);
             r.report("intruder opens a device with none", opened == 0, opened);
+            uint8_t cs = 0u;
+            int32_t const found = r.find(&cs);
+            r.report("intruder is refused the name of the owner's", found == -KOS_EACCES and cs == KOS_SPI_CS_NONE,
+                     found);
             struct kos_spi_device stolen = {};
             int32_t const taken = r.device_open(&stolen, OWNED);
             r.report("intruder is refused the owner's chip select", taken == -KOS_EACCES, taken);
             // A handle naming it, as a client that skips the open would send it.
             stolen = own;
             stolen.cs = OWNED;
-            int32_t const n = r.transfer(&stolen);
-            r.report("intruder is refused a transfer on it", n == -KOS_EACCES, n);
+            int32_t const rc = r.transfer(&stolen);
+            r.report("intruder is refused a transfer on it", rc == -KOS_EACCES, rc);
         }
         return r.verdict();
     }

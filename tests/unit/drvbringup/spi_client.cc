@@ -15,6 +15,7 @@
 
 #include <string.h>
 
+#include <string>
 #include <vector>
 
 namespace
@@ -100,9 +101,7 @@ namespace
         int32_t transfer(uint32_t len)
         {
             unsigned char buf[8] = {};
-            struct kos_bus_seg seg = {};
-            seg.len = static_cast<uint16_t>(len);
-            return kos_spi_transfer(&dev, &seg, 1u, buf, len);
+            return kos_spi_transfer(&dev, buf, buf, len, UNTIL);
         }
     };
 
@@ -159,20 +158,20 @@ namespace
         reply(5u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 5u));
         unsigned char buf[5] = {0x11u, 0x22u, 0x33u, 0x44u, 0x55u};
         std::vector<unsigned char> const payload(buf, buf + sizeof(buf));
-        struct kos_bus_seg const seg[] = {{3u, 0u, 0u}, {2u, 0u, 0u}};
-        ASSERT_EQ(kos_spi_transfer(&p.dev, seg, 2u, buf, sizeof(buf)), 5);
+        ASSERT_EQ(kos_spi_transfer(&p.dev, buf, buf, sizeof(buf), UNTIL), 0);
         EXPECT_EQ(g_ep, BUS_EP);
-        EXPECT_EQ(g_until, KOS_NEVER.ns) << "the call waits its turn, and a dead service ends it";
-        size_t const data = sizeof(struct kos_bus_req) + sizeof(seg);
+        EXPECT_EQ(g_until, UNTIL.ns);
+        size_t const data = sizeof(struct kos_bus_req) + sizeof(struct kos_bus_deadline);
         ASSERT_EQ(g_request.size(), data + sizeof(buf));
         req = sent<struct kos_bus_req>(0u);
         EXPECT_EQ(req.proto, KOS_BUS_SPI);
         EXPECT_EQ(req.op, KOS_BUS_OP_XFER);
         EXPECT_EQ(req.device, 3u);
-        EXPECT_EQ(req.nseg, 2u);
+        EXPECT_EQ(req.nseg, 0u);
         expect_setting(req);
-        EXPECT_EQ(sent<struct kos_bus_seg>(sizeof(req)).len, 3u);
-        EXPECT_EQ(sent<struct kos_bus_seg>(sizeof(req) + sizeof(seg[0])).len, 2u);
+        struct kos_bus_deadline const deadline = sent<struct kos_bus_deadline>(sizeof(req));
+        EXPECT_EQ(deadline.lo, static_cast<uint32_t>(UNTIL.ns));
+        EXPECT_EQ(deadline.hi, 5u);
         EXPECT_EQ(std::vector<unsigned char>(g_request.begin() + static_cast<long>(data), g_request.end()), payload);
     }
 
@@ -190,10 +189,10 @@ namespace
         EXPECT_EQ(deadline.hi, 5u);
 
         reply(4u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 4u));
-        EXPECT_EQ(p.transfer(4u), 4);
+        EXPECT_EQ(p.transfer(4u), 0);
         EXPECT_EQ(g_ep, HOLD_EP);
         EXPECT_EQ(g_until, UNTIL.ns) << "a service that died and was started again never answers there";
-        EXPECT_EQ(g_request.size(), sizeof(struct kos_bus_req) + sizeof(struct kos_bus_seg) + 4u);
+        EXPECT_EQ(g_request.size(), sizeof(struct kos_bus_req) + sizeof(struct kos_bus_deadline) + 4u);
 
         // The kernel ends the call at the deadline, whatever the service still clocks.
         g_reply_len = -KOS_ETIMEDOUT;
@@ -204,7 +203,7 @@ namespace
         EXPECT_EQ(g_calls, calls) << "the transaction is over, and nothing more is sent";
     }
 
-    TEST(SpiProxy, a_dead_service_ends_a_transfer_that_has_no_deadline)
+    TEST(SpiProxy, a_dead_service_ends_a_transfer)
     {
         Proxy p;
         for (int32_t const rc : {-KOS_ECONNREFUSED, -KOS_EPIPE})
@@ -238,8 +237,37 @@ namespace
         cfg.hz = 1000000u;
         cfg.rsv = 1u;
         EXPECT_EQ(kos_spi_device_open(&p.dev, &p.bus, &cfg), -KOS_EINVAL);
-        EXPECT_EQ(p.transfer(KOS_SPI_XFER_MAX + 1u), -KOS_EINVAL);
+        EXPECT_EQ(p.transfer(KOS_SPI_SERVED_LEN_MAX + 1u), -KOS_EMSGSIZE);
         EXPECT_EQ(g_calls, calls);
+    }
+
+    TEST(SpiProxy, a_chip_select_is_asked_for_by_its_name)
+    {
+        Proxy p;
+        reply(1u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 1u));
+        g_hz = 5u;
+        uint8_t cs = 0u;
+        ASSERT_EQ(kos_spi_cs_find(&p.bus, "selo5", &cs), 0);
+        EXPECT_EQ(cs, 5u);
+        EXPECT_EQ(g_ep, BUS_EP);
+        struct kos_bus_req const req = sent<struct kos_bus_req>(0u);
+        EXPECT_EQ(req.proto, KOS_BUS_SPI);
+        EXPECT_EQ(req.op, KOS_BUS_OP_CS_FIND);
+        EXPECT_EQ(std::string(g_request.begin() + sizeof(req), g_request.end()), std::string("selo5", 6u))
+            << "with its final zero";
+
+        g_rsp.status = -KOS_ENOENT;
+        EXPECT_EQ(kos_spi_cs_find(&p.bus, "selo5", &cs), -KOS_ENOENT);
+        EXPECT_EQ(cs, KOS_SPI_CS_NONE);
+        reply(0u, static_cast<int32_t>(sizeof(struct kos_bus_rsp)));
+        EXPECT_EQ(kos_spi_cs_find(&p.bus, "selo5", &cs), -KOS_EIO) << "an answer with no number";
+        reply(1u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 1u));
+        uint32_t const calls = g_calls;
+        std::string const longest(KOS_EP_MSG_MAX - sizeof(req) - 1u, 'a');
+        EXPECT_EQ(kos_spi_cs_find(&p.bus, (longest + "a").c_str(), &cs), -KOS_ENOENT);
+        EXPECT_EQ(g_calls, calls) << "no message holds it";
+        EXPECT_EQ(kos_spi_cs_find(&p.bus, longest.c_str(), &cs), 0);
+        EXPECT_EQ(g_request.size(), static_cast<size_t>(KOS_EP_MSG_MAX));
     }
 
     TEST(SpiProxy, a_reply_shorter_than_its_header_is_an_io_error)
@@ -273,7 +301,7 @@ namespace
         g_rsp.status = -KOS_EACCES;
         ASSERT_EQ(p.open(), -KOS_EACCES);
         g_rsp.status = 0;
-        EXPECT_EQ(p.transfer(4u), 4);
+        EXPECT_EQ(p.transfer(4u), 0);
         EXPECT_EQ(p.dev.hz, 1000000u);
         struct kos_spi_device_config const cfg = {};
         EXPECT_EQ(kos_spi_device_open(nullptr, &p.bus, &cfg), -KOS_EINVAL);
@@ -286,6 +314,6 @@ namespace
         reply(2u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 2u));
         EXPECT_EQ(p.transfer(4u), -KOS_EIO);
         reply(4u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 4u));
-        EXPECT_EQ(p.transfer(4u), 4);
+        EXPECT_EQ(p.transfer(4u), 0);
     }
 }

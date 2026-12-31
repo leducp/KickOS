@@ -31,8 +31,9 @@ namespace
     constexpr uint32_t READ = KOS_RIGHT_READ;
     constexpr uint32_t CONFIG = KOS_RIGHT_CONFIG;
     constexpr uint32_t ALL = WRITE | READ | CONFIG | KOS_RIGHT_CONTROL;
+    constexpr uint32_t OTHER = ALL | (2u << KOS_BADGE_SELECT_BITS); // another client with the same rights
     constexpr size_t QUEUE = 511u; // what the program's transmit queue holds
-    constexpr int64_t BOUND_NS = 400000000;
+    constexpr int64_t HOUR_NS = 3600000000000;
 
     struct Done
     {
@@ -77,6 +78,7 @@ namespace
         size_t empty_writes = 0u; // of nothing, which disarm
         uint32_t framing = 0u; // errors the next read clears
         bool shifting = false;
+        uint32_t flushes = 0u; // the looks at the shifter
         int64_t now = 1000;
         std::vector<int64_t> untils; // of every wait, -1 for none
         std::vector<uint32_t> masks; // of every receive
@@ -103,6 +105,16 @@ namespace
             at = -1;
         }
         g.untils.push_back(at);
+    }
+
+    void pass(kos_monotonic_t until)
+    {
+        if (until.ns == kos_monotonic_t(KOS_NEVER).ns)
+        {
+            g.now += HOUR_NS;
+            return;
+        }
+        g.now = until.ns;
     }
 
     void interrupted(Arrival const& a)
@@ -177,7 +189,7 @@ namespace
         return message;
     }
 
-    // A wait nothing ends but its deadline.
+    // A wait nothing ends but its deadline, or an hour where it has none.
     Arrival quiet(std::function<void()> then = {})
     {
         Arrival a;
@@ -342,7 +354,7 @@ extern "C"
                 interrupted(a);
                 return 0;
             }
-            g.now = until.ns;
+            pass(until);
             return -KOS_ETIMEDOUT;
         }
         throw Done{};
@@ -399,7 +411,7 @@ extern "C"
         {
             return -KOS_ENOTIFY;
         }
-        g.now = opts->until.ns;
+        pass(opts->until);
         return -KOS_ETIMEDOUT;
     }
 
@@ -485,11 +497,13 @@ extern "C"
         return static_cast<int32_t>(took);
     }
 
-    int32_t kos_uart_drained(struct kos_uart*)
+    int32_t kos_uart_flush(struct kos_uart*, kos_monotonic_t until)
     {
+        EXPECT_EQ(until.ns, kos_monotonic_t(KOS_POLL).ns) << "a wait here holds every client";
+        g.flushes++;
         if (g.shifting)
         {
-            return -KOS_EBUSY;
+            return -KOS_EAGAIN;
         }
         return 0;
     }
@@ -733,18 +747,22 @@ namespace
             ASSERT_EQ(g.untils.size(), 5u);
             EXPECT_EQ(g.untils[0], -1);
             EXPECT_EQ(g.untils[1], -1);
-            EXPECT_EQ(g.untils[2], 1000 + BOUND_NS);
+            EXPECT_EQ(g.untils[2], -1);
             EXPECT_EQ(g.untils[3], 1000 + 100000);
         });
     }
 
-    TEST(UartProgram, ADrainAnswersAtItsBound)
+    // However slow the line is: the deadline is the client's own.
+    TEST(UartProgram, ADrainIsKeptUntilTheBytesHaveLeft)
     {
         alone([] {
             g.shifting = true;
-            run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, request(KOS_UART_DRAIN)), quiet()});
-            EXPECT_EQ(status_of(2u), -KOS_EBUSY);
-            EXPECT_EQ(g.now, 1000 + BOUND_NS);
+            run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, request(KOS_UART_DRAIN)), quiet(),
+                 interrupt(2u), quiet(), interrupt(1u), quiet([] {
+                     EXPECT_EQ(status_of(2u), 1) << "answered with a byte in the shifter";
+                     g.shifting = false;
+                 })});
+            EXPECT_EQ(status_of(2u), 0);
         });
     }
 
@@ -772,7 +790,58 @@ namespace
         });
         alone([] {
             run({call(1u, request(KOS_UART_WRITE, "abc")), call(3u, request(KOS_UART_DRAIN, "", KOS_UART_F_NONBLOCK))});
-            EXPECT_EQ(status_of(3u), -KOS_EBUSY);
+            EXPECT_EQ(status_of(3u), -KOS_EAGAIN) << "bytes in the queue";
+        });
+        alone([] {
+            g.shifting = true;
+            run({call(3u, request(KOS_UART_DRAIN, "", KOS_UART_F_NONBLOCK))});
+            EXPECT_EQ(status_of(3u), -KOS_EAGAIN) << "a byte in the shifter";
+        });
+    }
+
+    // A client that gave up leaves its drain behind, and nothing says so before the answer.
+    TEST(UartProgram, AShifterThatNeverEmptiesIsLookedAtEverMoreRarely)
+    {
+        alone([] {
+            constexpr int64_t SECOND = 1000000000;
+            g.shifting = true;
+            g.room = 100u;
+            std::deque<Arrival> script = {call(1u, request(KOS_UART_WRITE, "a")), call(2u, request(KOS_UART_DRAIN))};
+            for (int i = 0; i < 105; i++)
+            {
+                script.push_back(quiet());
+            }
+            script.push_back(quiet([] { g.shifting = false; }));
+            script.push_back(call(3u, request(KOS_UART_WRITE, "b")));
+            script.push_back(call(4u, request(KOS_UART_DRAIN)));
+            script.push_back(call(5u, request(KOS_UART_STATS)));
+            script.back().then = [] { g.shifting = false; };
+            run(script);
+            EXPECT_GT(g.now, SECOND) << "a hundred looks last a second";
+            EXPECT_EQ(g.untils[2], 1000 + 100000) << "the first comes soon";
+            EXPECT_EQ(g.untils[3] - g.untils[2], 200000);
+            EXPECT_EQ(g.untils[100] - g.untils[99], 10000000) << "the pace of the later ones";
+            EXPECT_EQ(status_of(2u), 0);
+        });
+        // The next drain starts at the short pace again.
+        alone([] {
+            g.shifting = true;
+            g.room = 100u;
+            std::deque<Arrival> script = {call(1u, request(KOS_UART_WRITE, "a")), call(2u, request(KOS_UART_DRAIN))};
+            for (int i = 0; i < 20; i++)
+            {
+                script.push_back(quiet());
+            }
+            script.push_back(quiet([] { g.shifting = false; }));
+            Arrival next = call(4u, request(KOS_UART_DRAIN));
+            next.then = [] { g.shifting = true; };
+            script.push_back(next);
+            script.push_back(quiet());
+            run(script);
+            EXPECT_EQ(status_of(2u), 0);
+            EXPECT_EQ(status_of(4u), 1);
+            size_t const last = g.untils.size() - 2u;
+            EXPECT_EQ(g.untils[last] - g.untils[last - 2u], 100000) << "from the look that answered the first";
         });
     }
 
@@ -801,10 +870,13 @@ namespace
             g.rates = {115200, 9615};
             run({interrupt(0u, "old"), call(1u, request(KOS_UART_WRITE, "abc")),
                  call(2u, setting(9600u)), call(3u, request(KOS_UART_WRITE, "new")),
-                 quiet([] { EXPECT_EQ(g.asked.size(), 1u) << "opened again with bytes to send at the old rate"; }),
-                 call(9u, request(KOS_UART_STATS))});
-            EXPECT_EQ(status_of(2u), -KOS_EBUSY);
-            EXPECT_EQ(g.asked.size(), 1u);
+                 quiet(), quiet([] {
+                     EXPECT_EQ(g.asked.size(), 1u) << "opened again with bytes to send at the old rate";
+                     EXPECT_EQ(status_of(2u), 1);
+                 }),
+                 interrupt(3u)});
+            EXPECT_EQ(rate_of(2u), 9615);
+            EXPECT_EQ(g.asked.size(), 2u);
         });
         alone([] {
             g.rates = {115200, 9615};
@@ -842,36 +914,95 @@ namespace
         });
     }
 
-    // What is in place is not known before the change that waits is done.
-    TEST(UartProgram, ASettingBehindAChangeIsJudgedAtItsTurn)
+    TEST(UartProgram, TheSettingInPlaceIsAnsweredWhateverWaits)
     {
         alone([] {
-            g.rates = {115200, 9615, 115200};
-            Arrival then = interrupt(100u);
-            then.then = [] { EXPECT_EQ(status_of(3u), 1) << "told of a setting about to go"; };
-            run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, setting(9600u)), call(3u, setting(115200u)), then});
-            EXPECT_EQ(g.asked, (std::vector<uint32_t>{115200u, 9600u, 115200u}));
-            EXPECT_EQ(rate_of(2u), 9615);
-            EXPECT_EQ(rate_of(3u), 115200);
-        });
-        alone([] {
             g.rates = {115200, 9615};
             run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, setting(9600u)), call(3u, setting(0u), WRITE),
-                 call(4u, setting(9600u), WRITE), quiet([] {
-                     EXPECT_EQ(status_of(3u), 1) << "told of a rate about to go";
-                 })});
-            EXPECT_EQ(status_of(2u), -KOS_EBUSY);
-            EXPECT_EQ(rate_of(3u), 115200) << "the change before it came to nothing";
-            EXPECT_EQ(status_of(4u), -KOS_EACCES);
-        });
-        alone([] {
-            g.rates = {115200, 9615};
-            run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, setting(9600u)), call(3u, setting(0u), WRITE),
-                 call(4u, setting(9600u), WRITE), call(5u, setting(115200u), WRITE), interrupt(100u)});
+                 call(4u, setting(115200u), OTHER), call(5u, setting(9600u), WRITE), quiet([] {
+                     EXPECT_EQ(rate_of(3u), 115200);
+                     EXPECT_EQ(rate_of(4u), 115200);
+                     EXPECT_EQ(status_of(5u), -KOS_EACCES) << "the change of another is not its own";
+                     EXPECT_EQ(status_of(2u), 1);
+                 }),
+                 interrupt(100u), call(6u, setting(0u), WRITE)});
             EXPECT_EQ(g.asked, (std::vector<uint32_t>{115200u, 9600u}));
-            EXPECT_EQ(rate_of(3u), 9615);
-            EXPECT_EQ(rate_of(4u), 9615);
-            EXPECT_EQ(status_of(5u), -KOS_EACCES);
+            EXPECT_EQ(rate_of(2u), 9615);
+            EXPECT_EQ(rate_of(6u), 9615);
+        });
+    }
+
+    TEST(UartProgram, TheChangesOfTwoClientsKeepTheirOrder)
+    {
+        alone([] {
+            g.rates = {115200, 9615, 19230};
+            run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, setting(9600u)),
+                 call(3u, request(KOS_UART_WRITE, "slow")), call(4u, setting(19200u), OTHER), interrupt(3u),
+                 interrupt(100u)});
+            EXPECT_EQ(g.asked, (std::vector<uint32_t>{115200u, 9600u, 19200u}));
+            EXPECT_EQ(rate_of(2u), 9615);
+            EXPECT_EQ(rate_of(4u), 19230);
+            EXPECT_EQ(g.wire, "abcslow");
+        });
+    }
+
+    TEST(UartProgram, AClientsNewerSettingWithdrawsTheChangeItHasWaiting)
+    {
+        alone([] {
+            g.rates = {115200, 4808};
+            run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, setting(9600u)), call(3u, setting(4800u)),
+                 quiet([] {
+                     EXPECT_EQ(status_of(2u), -KOS_ECANCELED);
+                     EXPECT_EQ(status_of(3u), 1);
+                 }),
+                 interrupt(100u)});
+            EXPECT_EQ(g.asked, (std::vector<uint32_t>{115200u, 4800u}));
+            EXPECT_EQ(rate_of(3u), 4808);
+        });
+        for (uint32_t baud : {0u, 115200u})
+        {
+            // It gave up on the change and wants the old setting: what it wrote since leaves at once.
+            alone([baud] {
+                g.gone = {2u};
+                g.shifting = true;
+                run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, setting(9600u)),
+                     call(3u, request(KOS_UART_WRITE, "new")), interrupt(100u), quiet([] { EXPECT_EQ(g.wire, "abc"); }),
+                     call(4u, setting(baud)), quiet([] { EXPECT_EQ(g.wire, "abcnew"); }),
+                     quiet([] { g.shifting = false; })});
+                EXPECT_EQ(rate_of(4u), 115200);
+                EXPECT_EQ(g.asked, (std::vector<uint32_t>{115200u})) << "the abandoned change came later";
+            });
+        }
+        // From between others that wait, which keep their places.
+        alone([] {
+            g.rates = {115200, 19230, 4808};
+            run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, request(KOS_UART_DRAIN)), call(3u, setting(9600u)),
+                 call(4u, setting(19200u), OTHER), call(5u, request(KOS_UART_DRAIN)), call(6u, setting(4800u)),
+                 quiet([] {
+                     EXPECT_EQ(status_of(3u), -KOS_ECANCELED);
+                     EXPECT_EQ(status_of(6u), 1) << "the place it left is free";
+                 }),
+                 interrupt(100u)});
+            EXPECT_EQ(g.asked, (std::vector<uint32_t>{115200u, 19200u, 4800u}));
+            EXPECT_EQ(status_of(2u), 0);
+            EXPECT_EQ(rate_of(4u), 19230);
+            EXPECT_EQ(status_of(5u), 0);
+            EXPECT_EQ(rate_of(6u), 4808);
+        });
+    }
+
+    TEST(UartProgram, ARefusedSettingWithdrawsNothing)
+    {
+        alone([] {
+            g.rates = {115200, 9615};
+            std::string bad = setting(4800u);
+            struct kos_uart_req req;
+            memcpy(&req, bad.data(), sizeof(req));
+            req.rsv = 1u;
+            memcpy(bad.data(), &req, sizeof(req));
+            run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, setting(9600u)), call(3u, bad), interrupt(100u)});
+            EXPECT_EQ(status_of(3u), -KOS_EINVAL);
+            EXPECT_EQ(rate_of(2u), 9615);
         });
     }
 
@@ -883,17 +1014,17 @@ namespace
                  call(3u, setting(115200u)), quiet([] {
                      EXPECT_EQ(rate_of(3u), 115200) << "the setting in place waited for a drain";
                  })});
-            EXPECT_EQ(status_of(2u), -KOS_EBUSY);
+            EXPECT_EQ(status_of(2u), 1);
         });
         alone([] {
-            g.rates = {115200, 9615, 115200};
+            g.rates = {115200, 9615, 4808};
             run({call(1u, request(KOS_UART_WRITE, "abc")), call(2u, request(KOS_UART_DRAIN)), call(3u, setting(9600u)),
-                 call(4u, request(KOS_UART_WRITE, "slow")), call(5u, setting(115200u)), interrupt(3u),
+                 call(4u, request(KOS_UART_WRITE, "slow")), call(5u, setting(4800u), OTHER), interrupt(3u),
                  interrupt(100u)});
             EXPECT_EQ(status_of(2u), 0);
-            EXPECT_EQ(g.asked, (std::vector<uint32_t>{115200u, 9600u, 115200u}));
+            EXPECT_EQ(g.asked, (std::vector<uint32_t>{115200u, 9600u, 4800u}));
             EXPECT_EQ(rate_of(3u), 9615);
-            EXPECT_EQ(rate_of(5u), 115200);
+            EXPECT_EQ(rate_of(5u), 4808);
             EXPECT_EQ(g.wire, "abcslow");
         });
     }

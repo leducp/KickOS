@@ -100,8 +100,7 @@ namespace
 
         int32_t transfer(uint8_t* buf, uint32_t len)
         {
-            struct kos_bus_seg const seg = {static_cast<uint16_t>(len), 0u, 0u};
-            return kos_spi_transfer(&device, &seg, 1u, buf, len);
+            return kos_spi_transfer(&device, buf, buf, len, kos_after(kos_monotonic_now(), kos_ms(500)));
         }
     };
 
@@ -118,12 +117,12 @@ namespace
     // What the bus with no device answers to `len` bytes that are not zero.
     bool zeros(Bus& nothing, uint32_t len)
     {
-        uint8_t buf[KOS_SPI_XFER_MAX];
+        uint8_t buf[KOS_SPI_SERVED_LEN_MAX];
         for (uint32_t i = 0u; i < len; i++)
         {
             buf[i] = static_cast<uint8_t>(READ_IDENTITY + i % 16u);
         }
-        if (nothing.transfer(buf, len) != static_cast<int32_t>(len))
+        if (nothing.transfer(buf, len) != 0)
         {
             return false;
         }
@@ -143,11 +142,11 @@ namespace
         uint8_t command[1] = {READ_IDENTITY};
         uint8_t head[2] = {};
         uint8_t tail[4] = {};
-        bool ok = flash.transfer(command, sizeof(command)) == 1;
+        bool ok = flash.transfer(command, sizeof(command)) == 0;
         ok = zeros(nothing, 5u) and ok;
-        ok = flash.transfer(head, sizeof(head)) == 2 and ok;
+        ok = flash.transfer(head, sizeof(head)) == 0 and ok;
         ok = zeros(nothing, 1u) and ok;
-        ok = flash.transfer(tail, sizeof(tail)) == 4 and ok;
+        ok = flash.transfer(tail, sizeof(tail)) == 0 and ok;
         verdict("identity, the buses in turn", ok, 0);
         uint8_t const id[3] = {head[0], head[1], tail[0]};
         hex("identity", id, sizeof(id));
@@ -157,13 +156,13 @@ namespace
     void data(Bus& flash, Bus& nothing)
     {
         uint8_t command[4] = {READ_DATA, 0x00u, 0x01u, 0xF3u};
-        bool ok = flash.transfer(command, sizeof(command)) == 4;
-        constexpr uint32_t BETWEEN[] = {1u, 3u, 8u, 20u, KOS_SPI_XFER_MAX, 4u, 7u, 64u};
+        bool ok = flash.transfer(command, sizeof(command)) == 0;
+        constexpr uint32_t BETWEEN[] = {1u, 3u, 8u, 20u, KOS_SPI_SERVED_LEN_MAX, 4u, 7u, 64u};
         for (uint32_t const len : BETWEEN)
         {
             ok = zeros(nothing, len) and ok;
             uint8_t line[LINE_BYTES] = {};
-            ok = flash.transfer(line, sizeof(line)) == static_cast<int32_t>(sizeof(line)) and ok;
+            ok = flash.transfer(line, sizeof(line)) == 0 and ok;
             hex("data", line, sizeof(line));
         }
         verdict("data, the buses in turn", ok, 0);
@@ -178,7 +177,7 @@ namespace
         rc = first.transfer(buf, sizeof(buf));
         verdict("a transfer on the closed bus refused", rc == -KOS_EBADF, rc);
         rc = second.transfer(buf, sizeof(buf));
-        verdict("a transfer on the other bus", rc == static_cast<int32_t>(sizeof(buf)), rc);
+        verdict("a transfer on the other bus", rc == 0, rc);
         rc = kos_spi_bus_close(&second.bus);
         verdict("second close", rc == 0, rc);
     }

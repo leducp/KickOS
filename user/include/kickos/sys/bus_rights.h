@@ -20,7 +20,7 @@ namespace kickos::bus
 // refused as unknown.
 inline uint32_t request_rights(struct kos_bus_req const& req, struct kos_bus_seg const* seg, unsigned nseg)
 {
-    if (req.proto == KOS_BUS_SPI and req.op <= KOS_BUS_OP_END)
+    if (req.proto == KOS_BUS_SPI and req.op <= KOS_BUS_OP_CS_FIND)
     {
         return KOS_RIGHT_TRANSFER;
     }

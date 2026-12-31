@@ -16,10 +16,12 @@
    kstack  1008 B x 9 = 9072 B
 
 [xmcselects] bus open: PASS (rc=0)
+[xmcselects] owner finds its chip select by name: PASS (rc=0)
 [xmcselects] owner opens its chip select: PASS (rc=57599)
-[xmcselects] owner transfers on its chip select: PASS (rc=1)
+[xmcselects] owner transfers on its chip select: PASS (rc=0)
 [xmcselects] bus open: PASS (rc=0)
 [xmcselects] intruder opens a device with none: PASS (rc=57599)
+[xmcselects] intruder is refused the name of the owner's: PASS (rc=-13)
 [xmcselects] intruder is refused the owner's chip select: PASS (rc=-13)
 [xmcselects] intruder is refused a transfer on it: PASS (rc=-13)
 [xmcselects] PASS

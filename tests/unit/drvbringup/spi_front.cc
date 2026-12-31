@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <stdint.h>
 #include <map>
 #include <string>
@@ -48,11 +49,17 @@ namespace
     int32_t g_clock_rc = 0;
     int64_t g_select_ns = 0; // how long the engine's select takes
     int64_t g_clock_ns = 0;  // and its clock
-    // What the service answers, the deadline of the last call and the one the last BEGIN carried.
+    // What the service answers, the deadline of the last call and the one the last BEGIN or XFER carried.
     int32_t g_service_rc = 0;
     int64_t g_answer_ns = 0; // how long it takes
     int64_t g_call_until = 0;
     int64_t g_wire_until = 0;
+    // What the engine was told last to clock, and what a transfer carried to the service.
+    unsigned char const* g_tx = nullptr;
+    unsigned char* g_rx = nullptr;
+    uint32_t g_len = 0u;
+    int64_t g_until = 0;
+    std::vector<unsigned char> g_payload;
     bool g_last = false;
     kos_cap_t g_hold = HOLD_EP;
     int64_t g_now = 0;
@@ -108,20 +115,28 @@ namespace
             for (struct kos_spi_device* const d : {&on_closed, &on_none})
             {
                 EXPECT_EQ(transfer(d), -KOS_EBADF);
-                EXPECT_EQ(kos_spi_transfer(d, nullptr, 0u, nullptr, 0u), -KOS_EBADF) << "ahead of its arguments";
+                EXPECT_EQ(kos_spi_transfer(d, nullptr, nullptr, 0u, KOS_POLL), -KOS_EBADF)
+                    << "ahead of its arguments";
                 EXPECT_EQ(kos_spi_begin(d, in_ms(100)), -KOS_EBADF);
                 EXPECT_EQ(kos_spi_end(d), -KOS_EBADF);
             }
             EXPECT_EQ(kos_spi_device_open(&on_closed, &bus_, &device_cfg_), -KOS_EBADF);
+            uint8_t cs = 0u;
+            EXPECT_EQ(kos_spi_cs_find(&bus_, "selo0", &cs), -KOS_EBADF);
+            EXPECT_EQ(cs, KOS_SPI_CS_NONE);
             EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
             EXPECT_TRUE(g_calls.empty()) << "a closed handle reaches neither side";
         }
 
         int32_t transfer(struct kos_spi_device* d)
         {
+            return transfer(d, in_ms(900));
+        }
+
+        int32_t transfer(struct kos_spi_device* d, kos_monotonic_t until)
+        {
             unsigned char buf[3] = {};
-            struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
-            return kos_spi_transfer(d, &seg, 1u, buf, sizeof(buf));
+            return kos_spi_transfer(d, buf, buf, sizeof(buf), until);
         }
 
         struct kos_spi_bus bus_ = {};
@@ -163,11 +178,22 @@ namespace kickos::spi::engine
         return 0;
     }
 
-    int32_t clock(struct kos_spi_device*, unsigned char*, uint32_t, bool last)
+    // Stops at the deadline, as an engine does.
+    int32_t clock(struct kos_spi_device*, unsigned char const* tx, unsigned char* rx, uint32_t len,
+                  kos_monotonic_t until, bool last)
     {
         g_calls.push_back("engine clock");
-        g_now += g_clock_ns;
+        g_tx = tx;
+        g_rx = rx;
+        g_len = len;
+        g_until = until.ns;
         g_last = last;
+        if (until.ns != KOS_NEVER.ns and until.ns <= g_now + g_clock_ns)
+        {
+            g_now = std::max(g_now, until.ns);
+            return -KOS_ETIMEDOUT;
+        }
+        g_now += g_clock_ns;
         return g_clock_rc;
     }
 
@@ -208,7 +234,7 @@ extern "C" int64_t kickos_monotonic_now(void)
 
 // The service: a rate for a CONFIG, g_service_rc for any other op, the bytes it was sent for a transfer. A
 // call whose deadline passed is the kernel's to refuse.
-extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monotonic_t until)
+extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t sent, size_t, kos_monotonic_t until)
 {
     if (until.ns <= g_now)
     {
@@ -219,11 +245,14 @@ extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monoton
     g_now += g_answer_ns;
     struct kos_bus_req req;
     memcpy(&req, buf, sizeof(req));
-    if (req.op == KOS_BUS_OP_BEGIN)
+    unsigned char const* const bytes = static_cast<unsigned char const*>(buf);
+    g_payload.clear();
+    if (req.op == KOS_BUS_OP_BEGIN or req.op == KOS_BUS_OP_XFER)
     {
         struct kos_bus_deadline deadline;
-        memcpy(&deadline, static_cast<unsigned char*>(buf) + sizeof(req), sizeof(deadline));
+        memcpy(&deadline, bytes + sizeof(req), sizeof(deadline));
         g_wire_until = static_cast<int64_t>((uint64_t{deadline.hi} << 32) | deadline.lo);
+        g_payload.assign(bytes + sizeof(req) + sizeof(deadline), bytes + sent);
     }
     if (req.op != KOS_BUS_OP_CONFIG)
     {
@@ -238,8 +267,10 @@ extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monoton
         }
         if (req.op == KOS_BUS_OP_XFER and g_service_rc == 0)
         {
-            rsp.len = 3u;
+            rsp.len = static_cast<uint16_t>(g_payload.size());
         }
+        // The bytes come back as they were sent.
+        memmove(static_cast<unsigned char*>(buf) + sizeof(rsp), g_payload.data(), rsp.len);
         memcpy(buf, &rsp, sizeof(rsp));
         return static_cast<int32_t>(sizeof(rsp) + rsp.len);
     }
@@ -389,7 +420,7 @@ TEST_F(SpiFront, an_own_bus_makes_every_call_on_the_engine)
     ASSERT_EQ(kos_spi_bus_open_window(&bus_, PLACE, "/raw/spi0", &cfg_), 0);
     EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
     EXPECT_EQ(dev_.hz, static_cast<uint32_t>(ENGINE_RATE));
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
     EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
     EXPECT_EQ(g_calls, (Calls{"engine open", "engine device", "engine select", "engine clock", "engine release",
                              "engine close"}));
@@ -414,9 +445,10 @@ TEST_F(SpiFront, a_served_bus_makes_every_call_on_the_service_and_its_close_none
     ASSERT_EQ(kos_spi_bus_connect(&bus_, "/svc/sensors"), 0);
     EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
     EXPECT_EQ(dev_.hz, static_cast<uint32_t>(SERVICE_RATE));
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
     EXPECT_EQ(g_called_ep, EP);
-    EXPECT_EQ(g_call_until, KOS_NEVER.ns) << "the call waits its turn";
+    EXPECT_EQ(g_call_until, in_ms(900).ns) << "the deadline bounds the wait for its turn";
+    EXPECT_EQ(g_wire_until, in_ms(900).ns) << "and the service has it too";
     for (int32_t const rc : {-KOS_ECONNREFUSED, -KOS_EPIPE})
     {
         g_service_rc = rc;
@@ -444,8 +476,14 @@ TEST_F(SpiFront, a_null_argument_is_einval)
     EXPECT_EQ(kos_spi_device_open(&dev_, nullptr, &device_cfg_), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, nullptr), -KOS_EINVAL);
     EXPECT_EQ(transfer(nullptr), -KOS_EINVAL);
-    struct kos_bus_seg const seg = {1u, 0u, 0u};
-    EXPECT_EQ(kos_spi_transfer(&dev_, &seg, 1u, nullptr, 1u), -KOS_EINVAL);
+    EXPECT_EQ(kos_spi_transfer(&dev_, nullptr, nullptr, 1u, KOS_NEVER), -KOS_EINVAL);
+    unsigned char byte = 0u;
+    EXPECT_EQ(kos_spi_transfer(&dev_, &byte, &byte, 0u, KOS_NEVER), -KOS_EINVAL);
+    uint8_t cs = 0u;
+    EXPECT_EQ(kos_spi_cs_find(nullptr, "selo0", &cs), -KOS_EINVAL);
+    EXPECT_EQ(cs, KOS_SPI_CS_NONE);
+    EXPECT_EQ(kos_spi_cs_find(&bus_, nullptr, &cs), -KOS_EINVAL);
+    EXPECT_EQ(kos_spi_cs_find(&bus_, "selo0", nullptr), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_begin(nullptr, in_ms(100)), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_end(nullptr), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_bus_close(nullptr), -KOS_EINVAL);
@@ -465,11 +503,11 @@ TEST_F(SpiFront, two_buses_of_both_kinds_are_used_in_turn)
     ASSERT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
     EXPECT_EQ(dev_.hz, static_cast<uint32_t>(SERVICE_RATE));
     g_calls.clear();
-    EXPECT_EQ(transfer(&on_own), 3);
-    EXPECT_EQ(transfer(&dev_), 3);
-    EXPECT_EQ(transfer(&on_own), 3);
+    EXPECT_EQ(transfer(&on_own), 0);
+    EXPECT_EQ(transfer(&dev_), 0);
+    EXPECT_EQ(transfer(&on_own), 0);
     EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
-    EXPECT_EQ(transfer(&on_own), 3) << "the close of one leaves the other open";
+    EXPECT_EQ(transfer(&on_own), 0) << "the close of one leaves the other open";
     Calls const alone = {"engine select", "engine clock", "engine release"};
     Calls want = alone;
     want.push_back("service transfer");
@@ -551,7 +589,7 @@ namespace
 TEST_P(SpiTransactions, the_chip_select_is_asserted_once_and_released_once)
 {
     ASSERT_EQ(kos_spi_begin(&dev_, in_ms(500)), 0);
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
     if (own())
     {
         EXPECT_FALSE(g_last);
@@ -559,15 +597,15 @@ TEST_P(SpiTransactions, the_chip_select_is_asserted_once_and_released_once)
     else
     {
         EXPECT_EQ(g_called_ep, HOLD_EP) << "a transfer inside goes to the hold endpoint";
-        EXPECT_EQ(g_wire_until, in_ms(500).ns) << "the service has the deadline";
+        EXPECT_EQ(g_wire_until, in_ms(500).ns) << "the service has the deadline of the transaction";
         EXPECT_EQ(g_call_until, in_ms(500).ns) << "and it bounds the call";
     }
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
     EXPECT_EQ(kos_spi_end(&dev_), 0);
     EXPECT_EQ(g_calls, of({"engine select", "engine clock", "engine clock", "engine release"},
                           {"service begin", "service transfer", "service transfer", "service end"}));
     g_calls.clear();
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
     EXPECT_EQ(g_calls, of({"engine select", "engine clock", "engine release"}, {"service transfer"}));
 }
 
@@ -578,7 +616,7 @@ TEST_P(SpiTransactions, a_second_begin_is_edeadlk_and_the_first_goes_on)
     EXPECT_EQ(kos_spi_begin(&dev_, in_ms(500)), -KOS_EDEADLK);
     EXPECT_EQ(kos_spi_begin(&other_, in_ms(500)), -KOS_EDEADLK);
     EXPECT_TRUE(g_calls.empty());
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
     EXPECT_EQ(kos_spi_end(&dev_), 0);
 }
 
@@ -601,17 +639,19 @@ TEST_P(SpiTransactions, nothing_but_its_own_transfers_goes_through_meanwhile)
     struct kos_spi_device d = {};
     EXPECT_EQ(kos_spi_device_open(&d, &bus_, &device_cfg_), -KOS_EBUSY);
     EXPECT_EQ(kos_spi_bus_close(&bus_), -KOS_EBUSY);
+    uint8_t cs = 0u;
+    EXPECT_EQ(kos_spi_cs_find(&bus_, "selo0", &cs), -KOS_EBUSY);
     EXPECT_TRUE(g_calls.empty());
-    EXPECT_EQ(transfer(&dev_), 3) << "and none of them ended it";
+    EXPECT_EQ(transfer(&dev_), 0) << "and none of them ended it";
     EXPECT_EQ(kos_spi_end(&dev_), 0);
-    EXPECT_EQ(transfer(&other_), 3);
+    EXPECT_EQ(transfer(&other_), 0);
     EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
 }
 
 TEST_P(SpiTransactions, a_deadline_between_two_transfers_is_etimedout_to_the_end)
 {
     ASSERT_EQ(kos_spi_begin(&dev_, in_ms(500)), 0);
-    ASSERT_EQ(transfer(&dev_), 3);
+    ASSERT_EQ(transfer(&dev_), 0);
     g_calls.clear();
     g_now = in_ms(500).ns;
     EXPECT_EQ(transfer(&dev_), -KOS_ETIMEDOUT);
@@ -629,7 +669,7 @@ TEST_P(SpiTransactions, an_end_past_the_deadline_is_etimedout)
     g_now = in_ms(500).ns;
     EXPECT_EQ(kos_spi_end(&dev_), -KOS_ETIMEDOUT);
     EXPECT_EQ(g_calls, of({"engine release"}, {}));
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
 }
 
 TEST_P(SpiTransactions, a_failed_transfer_ends_it_and_its_code_answers_the_rest)
@@ -643,56 +683,153 @@ TEST_P(SpiTransactions, a_failed_transfer_ends_it_and_its_code_answers_the_rest)
     EXPECT_EQ(transfer(&dev_), -KOS_EIO);
     EXPECT_EQ(kos_spi_end(&dev_), -KOS_EIO);
     EXPECT_TRUE(g_calls.empty()) << "nothing is sent for a bus that is free already";
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
 }
 
 TEST_P(SpiTransactions, a_transfer_refused_for_its_arguments_ends_nothing)
 {
     ASSERT_EQ(kos_spi_begin(&dev_, in_ms(500)), 0);
     g_calls.clear();
-    unsigned char byte = 0u;
-    struct kos_bus_seg const seg = {2u, 0u, 0u};
-    EXPECT_EQ(kos_spi_transfer(&dev_, &seg, 1u, &byte, 1u), -KOS_EINVAL);
+    static unsigned char big[KOS_SPI_SERVED_LEN_MAX + 1] = {};
+    EXPECT_EQ(kos_spi_transfer(&dev_, nullptr, nullptr, 1u, in_ms(100)), -KOS_EINVAL);
+    EXPECT_EQ(kos_spi_transfer(&dev_, big, big, 0u, in_ms(100)), -KOS_EINVAL);
+    if (not own())
+    {
+        EXPECT_EQ(kos_spi_transfer(&dev_, big, big, sizeof(big), in_ms(100)), -KOS_EMSGSIZE);
+    }
     EXPECT_TRUE(g_calls.empty());
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
     EXPECT_EQ(kos_spi_end(&dev_), 0);
 }
 
-TEST_P(SpiTransactions, a_transfer_that_runs_over_the_deadline)
+TEST_P(SpiTransactions, a_transfer_running_at_the_deadline_of_the_transaction_ends_there)
 {
     kos_monotonic_t const until = in_ms(50);
     ASSERT_EQ(kos_spi_begin(&dev_, until), 0);
     g_calls.clear();
     g_clock_ns = 60000000;
     g_answer_ns = 60000000;
-    if (own())
-    {
-        EXPECT_EQ(transfer(&dev_), 3) << "it goes on to its end";
-        EXPECT_EQ(g_now, until.ns + 10000000);
-    }
-    else
-    {
-        EXPECT_EQ(transfer(&dev_), -KOS_ETIMEDOUT) << "the call ends at the deadline, the service goes on";
-        EXPECT_EQ(g_now, until.ns);
-    }
+    EXPECT_EQ(transfer(&dev_), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_now, until.ns);
     g_clock_ns = 0;
     g_answer_ns = 0;
     EXPECT_EQ(transfer(&dev_), -KOS_ETIMEDOUT);
     EXPECT_EQ(kos_spi_end(&dev_), -KOS_ETIMEDOUT);
     EXPECT_EQ(g_calls, of({"engine clock", "engine release"}, {"service transfer"}));
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
 }
 
-TEST_P(SpiTransactions, the_deadline_of_a_begin_is_mandatory_and_bounded)
+TEST_P(SpiTransactions, the_earlier_deadline_of_a_transfer_and_its_transaction_holds)
+{
+    ASSERT_EQ(kos_spi_begin(&dev_, in_ms(100)), 0);
+    for (kos_monotonic_t const own_one : {in_ms(40), in_ms(100), in_ms(900), kos_monotonic_t(KOS_NEVER)})
+    {
+        EXPECT_EQ(transfer(&dev_, own_one), 0);
+        int64_t const want = std::min(own_one.ns, in_ms(100).ns);
+        if (own())
+        {
+            EXPECT_EQ(g_until, want);
+        }
+        else
+        {
+            EXPECT_EQ(g_wire_until, want);
+            EXPECT_EQ(g_call_until, in_ms(100).ns) << "the service ends the transaction for both sides";
+        }
+    }
+    EXPECT_EQ(kos_spi_end(&dev_), 0);
+}
+
+TEST_P(SpiTransactions, a_transfer_past_its_own_deadline_clocks_nothing_and_ends_the_transaction)
+{
+    EXPECT_EQ(transfer(&dev_, in_ms(0)), -KOS_ETIMEDOUT);
+    EXPECT_EQ(transfer(&dev_, KOS_POLL), -KOS_ETIMEDOUT);
+    EXPECT_TRUE(g_calls.empty()) << "alone, there is nothing to end";
+    ASSERT_EQ(kos_spi_begin(&dev_, in_ms(500)), 0);
+    g_calls.clear();
+    EXPECT_EQ(transfer(&dev_, in_ms(0)), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_calls, of({"engine release"}, {"service end"})) << "the next client has the bus at once";
+    EXPECT_EQ(transfer(&dev_), -KOS_ETIMEDOUT);
+    EXPECT_EQ(kos_spi_end(&dev_), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_calls.size(), 1u);
+}
+
+TEST_P(SpiTransactions, a_served_bus_alone_bounds_a_deadline)
 {
     g_calls.clear();
-    EXPECT_EQ(kos_spi_begin(&dev_, KOS_NEVER), -KOS_EINVAL);
-    EXPECT_EQ(kos_spi_begin(&dev_, in_ms(KOS_SPI_DEADLINE_MAX_MS + 1)), -KOS_EINVAL);
+    int32_t far = 0;
+    if (not own())
+    {
+        far = -KOS_EINVAL;
+    }
+    for (int64_t const ns : {KOS_NEVER.ns, int64_t{KOS_SPI_SERVED_DEADLINE_MAX_MS + 1} * 1000000})
+    {
+        kos_monotonic_t const until = kos_after(kos_monotonic_now(), kos_ns(ns));
+        EXPECT_EQ(transfer(&dev_, until), far);
+        EXPECT_EQ(kos_spi_begin(&dev_, until), far);
+        if (own())
+        {
+            EXPECT_EQ(g_until, until.ns);
+            g_now += 3600000000000;
+            if (until.ns == KOS_NEVER.ns)
+            {
+                EXPECT_EQ(transfer(&dev_, KOS_NEVER), 0) << "an hour later";
+                EXPECT_EQ(kos_spi_end(&dev_), 0);
+            }
+            else
+            {
+                EXPECT_EQ(kos_spi_end(&dev_), -KOS_ETIMEDOUT);
+            }
+        }
+    }
+    if (not own())
+    {
+        EXPECT_TRUE(g_calls.empty()) << "refused with nothing sent";
+    }
     EXPECT_EQ(kos_spi_begin(&dev_, in_ms(0)), -KOS_ETIMEDOUT);
     EXPECT_EQ(kos_spi_begin(&dev_, KOS_POLL), -KOS_ETIMEDOUT);
-    EXPECT_TRUE(g_calls.empty());
-    EXPECT_EQ(kos_spi_begin(&dev_, in_ms(KOS_SPI_DEADLINE_MAX_MS)), 0);
+    EXPECT_EQ(transfer(&dev_, in_ms(KOS_SPI_SERVED_DEADLINE_MAX_MS)), 0);
+    EXPECT_EQ(kos_spi_begin(&dev_, in_ms(KOS_SPI_SERVED_DEADLINE_MAX_MS)), 0);
     EXPECT_EQ(kos_spi_end(&dev_), 0);
+}
+
+TEST_P(SpiTransactions, a_served_bus_alone_bounds_a_length)
+{
+    static unsigned char bytes[KOS_SPI_SERVED_LEN_MAX + 1] = {};
+    EXPECT_EQ(kos_spi_transfer(&dev_, bytes, bytes, sizeof(bytes) - 1u, in_ms(100)), 0);
+    g_calls.clear();
+    if (not own())
+    {
+        EXPECT_EQ(kos_spi_transfer(&dev_, bytes, bytes, sizeof(bytes), in_ms(100)), -KOS_EMSGSIZE);
+        EXPECT_EQ(kos_spi_transfer(&dev_, bytes, bytes, UINT32_MAX, in_ms(100)), -KOS_EMSGSIZE);
+        EXPECT_TRUE(g_calls.empty());
+        return;
+    }
+    // The engine below only records the length.
+    EXPECT_EQ(kos_spi_transfer(&dev_, bytes, bytes, UINT32_MAX, in_ms(100)), 0) << "success at every length";
+    EXPECT_EQ(g_len, UINT32_MAX);
+}
+
+TEST_P(SpiTransactions, each_buffer_goes_its_own_way_and_may_be_missing)
+{
+    unsigned char const out[4] = {1u, 2u, 3u, 4u};
+    unsigned char in[4] = {9u, 9u, 9u, 9u};
+    ASSERT_EQ(kos_spi_transfer(&dev_, out, in, 4u, in_ms(100)), 0);
+    if (own())
+    {
+        EXPECT_EQ(g_tx, out);
+        EXPECT_EQ(g_rx, in);
+        ASSERT_EQ(kos_spi_transfer(&dev_, nullptr, in, 4u, in_ms(100)), 0);
+        EXPECT_EQ(g_tx, nullptr);
+        ASSERT_EQ(kos_spi_transfer(&dev_, out, nullptr, 4u, in_ms(100)), 0);
+        EXPECT_EQ(g_rx, nullptr);
+        return;
+    }
+    EXPECT_EQ(std::vector<unsigned char>(in, in + 4), std::vector<unsigned char>(out, out + 4));
+    ASSERT_EQ(kos_spi_transfer(&dev_, nullptr, in, 4u, in_ms(100)), 0);
+    EXPECT_EQ(g_payload, std::vector<unsigned char>(4u)) << "zeros go out, and nothing the stack held";
+    EXPECT_EQ(std::vector<unsigned char>(in, in + 4), std::vector<unsigned char>(4u));
+    ASSERT_EQ(kos_spi_transfer(&dev_, out, nullptr, 4u, in_ms(100)), 0);
+    EXPECT_EQ(g_payload, std::vector<unsigned char>(out, out + 4));
 }
 
 // The select waits for what an earlier transfer left in the controller.
@@ -743,7 +880,7 @@ TEST_F(SpiFront, a_refused_begin_holds_nothing)
     g_service_rc = -KOS_EACCES;
     EXPECT_EQ(kos_spi_begin(&dev_, in_ms(500)), -KOS_EACCES);
     g_service_rc = 0;
-    EXPECT_EQ(transfer(&dev_), 3);
+    EXPECT_EQ(transfer(&dev_), 0);
     EXPECT_EQ(g_called_ep, EP);
 
     g_hold = KOS_CAP_NONE;

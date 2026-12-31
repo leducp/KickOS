@@ -27,13 +27,12 @@ int main(int, char**)
     }
     uint32_t cycles = 0u;
     int64_t longest = 0;
-    while (rc >= 0 and cycles < 100u)
+    while (rc == 0 and cycles < 100u)
     {
         uint8_t buf[32] = {0xFFu};
-        struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
         kos_monotonic_t const began = kos_monotonic_now();
         kos::SpiTransaction const held(device, spishare::in_ms(20));
-        rc = kos_spi_transfer(&device, &seg, 1u, buf, sizeof(buf));
+        rc = kos_spi_transfer(&device, buf, buf, sizeof(buf), KOS_NEVER);
         int64_t const took = kos_monotonic_now().ns - began.ns;
         if (took > longest)
         {
@@ -47,7 +46,7 @@ int main(int, char**)
         kos_sleep_for(kos_ms(1));
     }
     char const* word = "PASS";
-    if (rc <= 0)
+    if (rc != 0)
     {
         word = "FAIL";
     }

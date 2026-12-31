@@ -98,14 +98,14 @@ int main(int, char** argv)
             else if (n == 0)
             {
                 put_text(&dev, "[testusic] scrambling the channel, its clock gated last\n");
-                (void)kos_uart_flush(&dev);
+                (void)kos_uart_flush(&dev, KOS_NEVER);
                 scramble(dev.regs);
                 put_text(&dev, "[testusic] past the scramble (must NOT reach the wire)\n");
                 rsp.status = 0;
             }
             else if (static_cast<size_t>(n) >= sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
             {
-                rsp.status = kos_uart_flush(&dev);
+                rsp.status = kos_uart_flush(&dev, KOS_NEVER); // the deadline is its client's
             }
             (void)kos_reply(opts.info.reply_to, &rsp, sizeof(rsp));
         }

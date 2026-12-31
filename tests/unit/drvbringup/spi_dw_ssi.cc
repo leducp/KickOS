@@ -267,7 +267,11 @@ namespace
         static constexpr uint32_t FAST_HZ = 46875000u;
         static constexpr uint32_t SLOW_HZ = 2861u;
         static constexpr int32_t MEGAHERTZ = 997340;
+        static constexpr int64_t STOP_NS = 1000000;
+        static constexpr uint8_t BITS_MIN = 4u;
+        static constexpr bool LSB_FIRST = false;
         static constexpr kos_pin_t PINS[] = {CS_PIN, KICKOS_PIN_SD1_CLK, KICKOS_PIN_SD1_CMD, KICKOS_PIN_SD1_D0};
+        static constexpr char SELECT[] = "SD1_D3";
 
         DwSsi part[2];
         Duo duo;
@@ -312,6 +316,7 @@ namespace
 namespace kickos::test::spi
 {
     INSTANTIATE_TYPED_TEST_SUITE_P(DwSsi, SpiContract, DuoBench);
+    INSTANTIATE_TYPED_TEST_SUITE_P(DwSsi, SpiPaced, DuoBench);
 }
 
 TEST_F(SpiDwSsi, the_rate_is_the_fastest_the_divider_reaches_at_or_under_the_request)
@@ -391,7 +396,7 @@ TEST_F(SpiDwSsi, the_loop_bit_set_in_a_device_s_word_reaches_the_block)
     device.prog[0] |= LOOP;
     std::vector<uint8_t> buf = spi::pattern(30u, 0x77u);
     std::vector<uint8_t> const sent = buf;
-    ASSERT_EQ(spi::send(&device, buf), 30);
+    ASSERT_EQ(spi::send(&device, buf), 0);
     EXPECT_EQ(buf, sent);
 }
 

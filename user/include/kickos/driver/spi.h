@@ -6,8 +6,12 @@
 // THE CALLER SAYS WHO DRIVES THE CONTROLLER. kos_spi_bus_open opens the task's OWN bus: the chip's engine
 // runs in the calling thread, on a register window the task holds. kos_spi_bus_connect reaches a SERVED
 // bus: another task drives it, and each call is a message (<kickos/sys/bus.h>) to that task's endpoint.
-// Neither tries the other. The calls after them are the same, so code handed an open bus runs on either
-// kind. Where the two differ, the call below says so: "an own bus", "a served bus".
+// Neither tries the other. The calls after them are the same. Where the two differ, the call below says so:
+// "an own bus", "a served bus".
+//
+// CODE HANDED AN OPEN BUS RUNS ON EITHER KIND WITHIN THE LIMITS OF A SERVED ONE: at most
+// KOS_SPI_SERVED_LEN_MAX bytes in a transfer, and a deadline at most KOS_SPI_SERVED_DEADLINE_MAX_MS out, so
+// KOS_NEVER for a transfer inside a transaction alone. An own bus has neither limit.
 //
 // A task may hold several buses open at once, of both kinds, each through its own kos_spi_bus: no state
 // is kept outside that object and the devices opened on it.
@@ -20,7 +24,7 @@
 #define KICKOS_DRIVER_SPI_H
 
 #include <kickos/sys/abi.h> // kos_cap_t, KOS_EP_MSG_MAX
-#include <kickos/sys/bus.h> // kos_bus_seg / kos_bus_mode
+#include <kickos/sys/bus.h> // kos_bus_mode, and the messages for the size of one
 
 #include <stdint.h>
 
@@ -31,18 +35,15 @@ extern "C"
 
     enum
     {
-        KOS_SPI_SEG_MAX = KOS_BUS_SEG_MAX,
-
         // Controller words one device's configuration folds down to, kept in the handle.
         KOS_SPI_PROG_WORDS = 2,
 
-        // The LARGEST transfer this API accepts, in bytes: the inline endpoint budget, not
-        // a property of any controller.
-        KOS_SPI_XFER_MAX = KOS_EP_MSG_MAX - (int)sizeof(struct kos_bus_req)
-                           - KOS_SPI_SEG_MAX * (int)sizeof(struct kos_bus_seg),
-
-        // How far out the deadline of a transaction may lie, in milliseconds.
-        KOS_SPI_DEADLINE_MAX_MS = 1000,
+        // THE LIMITS OF A SERVED BUS, whose other clients wait meanwhile. The bytes of one transfer, which is
+        // what one message holds:
+        KOS_SPI_SERVED_LEN_MAX = KOS_EP_MSG_MAX - (int)sizeof(struct kos_bus_req)
+                                 - (int)sizeof(struct kos_bus_deadline),
+        // and how far out a deadline may lie, in milliseconds.
+        KOS_SPI_SERVED_DEADLINE_MAX_MS = 1000,
 
         // kos_spi_device_config.cs of a device nothing selects: one that is selected for good.
         KOS_SPI_CS_NONE = 15
@@ -71,7 +72,7 @@ extern "C"
         uint16_t window; // that window's place in the task's window list, for an own bus
         kos_cap_t ep;    // the endpoint of the service, for a served bus
         kos_cap_t hold;  // the one it takes a transaction's transfers on, KOS_CAP_NONE for none
-        void const* board; // IMPLEMENTATION-PRIVATE: the engine's board device row, or null
+        void const* board; // IMPLEMENTATION-PRIVATE: the board device row of an own bus, or null
         struct kos_event event; // what a transfer waits for, all zero where the engine polls or the bus is served
         // IMPLEMENTATION-PRIVATE: the open transaction. Its device, null for none, its deadline, and the
         // error that ended it before its kos_spi_end, 0 while it runs.
@@ -83,7 +84,8 @@ extern "C"
     struct kos_spi_device_config
     {
         uint32_t hz;       // 0 only where the engine fixes one rate for the whole bus
-        uint8_t cs;        // the chip select: its place in the board row's `chip_selects`, or KOS_SPI_CS_NONE
+        uint8_t cs;        // the chip select: its place in the board row's `chip_selects`, which
+                           // kos_spi_cs_find gives for its name, or KOS_SPI_CS_NONE
         uint8_t mode;      // enum kos_bus_mode
         uint8_t word_bits; // 0 = the 8-bit default
         uint8_t rsv;       // reserved zero
@@ -145,16 +147,17 @@ extern "C"
     // caller holds is never tried. Any thread of the task may connect.
     //
     // WHAT A SERVED BUS COSTS:
-    //   - Every kos_spi_device_open, kos_spi_transfer, kos_spi_begin and kos_spi_end is one IPC round trip,
-    //     and the bytes are copied both ways.
+    //   - Every kos_spi_cs_find, kos_spi_device_open, kos_spi_transfer, kos_spi_begin and kos_spi_end is one
+    //     IPC round trip, and the bytes are copied both ways.
+    //   - A transfer and a transaction keep to the limits of a served bus (KOS_SPI_SERVED_LEN_MAX,
+    //     KOS_SPI_SERVED_DEADLINE_MAX_MS).
     //   - Each request carries the setting of its device, which the service turns into controller words
     //     again. Outside a transaction it does so for every transfer. It keeps nothing of a client, so
     //     one that restarted needs no new kos_spi_device_open.
     //   - Other tasks may use the same service, and the same device of it, each with its own speed and mode.
     //     It takes one call at a time, by the priority of the callers. A call waits for the one it is
-    //     running, or for the whole transaction another client holds: KOS_SPI_DEADLINE_MAX_MS at most, plus
-    //     one transfer (kos_spi_begin). Then it waits for those of higher priority, and those of its own that came
-    //     before it.
+    //     running, or for the whole transaction another client holds: KOS_SPI_SERVED_DEADLINE_MAX_MS at most.
+    //     Then it waits for those of higher priority, and those of its own that came before it.
     //   - The clients that wait do not raise the priority of the one that holds the bus.
     //   - The controller, its interrupt and its bring-up are the service's: there is no config here.
     //   - A call may fail for the service: -KOS_ECONNREFUSED for a dead one, -KOS_EPIPE for one that died
@@ -168,6 +171,18 @@ extern "C"
     //
     // A refusal but one for a null argument leaves the handle closed.
     int32_t kos_spi_bus_connect(struct kos_spi_bus* b, char const* path);
+
+    // The number of the chip select the board file calls `name` ("selo0", "PTC4"), for
+    // kos_spi_device_config.cs. Returns 0 with it in *cs, or a negative kos_errno with *cs KOS_SPI_CS_NONE.
+    //
+    //   -KOS_EINVAL   a null argument.
+    //   -KOS_ENOENT   a name the board file does not give to a chip select of this bus.
+    //   -KOS_EACCES   on a served bus, a chip select the composition did not give the caller.
+    //   -KOS_EBADF    a closed bus.
+    //   -KOS_EBUSY    a bus in a transaction.
+    //
+    // A SERVED BUS asks its service, as kos_spi_device_open does, with the same refusals.
+    int32_t kos_spi_cs_find(struct kos_spi_bus const* b, char const* name, uint8_t* cs);
 
     // Issue a device handle against an open bus. Returns 0, or a negative kos_errno. d->hz is then THE BIT
     // CLOCK THE DEVICE WILL ACTUALLY BE CLOCKED AT, rounded DOWN, never an echo of cfg->hz: an engine that
@@ -195,86 +210,49 @@ extern "C"
     int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
                                 struct kos_spi_device_config const* cfg);
 
-    // The segment arithmetic both kinds of bus apply. Returns 0, or the negative kos_errno
-    // kos_spi_transfer owes its caller.
-    static inline int32_t kos_spi_seg_check(struct kos_bus_seg const* seg, uint8_t nseg,
-                                           uint32_t len)
-    {
-        uint32_t sum = 0u;
-
-        if (seg == 0)
-        {
-            return -KOS_EINVAL;
-        }
-        if (nseg < 1u)
-        {
-            return -KOS_EINVAL;
-        }
-        if (nseg > (uint8_t)KOS_SPI_SEG_MAX)
-        {
-            return -KOS_EINVAL;
-        }
-        if (len == 0u)
-        {
-            return -KOS_EINVAL;
-        }
-        if (len > (uint32_t)KOS_SPI_XFER_MAX)
-        {
-            return -KOS_EINVAL;
-        }
-        for (unsigned i = 0u; i < nseg; i++)
-        {
-            if (seg[i].flags != 0u)
-            {
-                return -KOS_EINVAL;
-            }
-            if (seg[i].rsv != 0u)
-            {
-                return -KOS_EINVAL;
-            }
-            sum += seg[i].len;
-        }
-        if (sum != len)
-        {
-            return -KOS_EINVAL;
-        }
-        return 0;
-    }
-
-    // Clock `len` bytes full duplex across `nseg` segments to `d`, with its own setting. Returns `len`, or a
-    // negative kos_errno. Outside a transaction the call is one chip-select period: it asserts the chip
-    // select, clocks and releases it. Inside one (kos_spi_begin) it only clocks.
+    // Clock `len` bytes full duplex to `d`, with its own setting: those of `tx` go out, one byte per frame, and
+    // those that come in go to `rx`. Returns 0 once all of them went through, or a negative kos_errno: THERE IS
+    // NO SHORT TRANSFER.
     //
-    // `buf` IS IN PLACE AND FULL DUPLEX: it holds the bytes to send on entry and the bytes
-    // received on return, one byte per frame. A caller that wants its outgoing bytes back
-    // must keep its own copy.
+    // A null `tx` sends zeros, and a null `rx` drops what comes in. Not both. THE TWO MAY BE THE SAME BUFFER,
+    // and else must not overlap.
     //
-    // ONE CHIP-SELECT BRACKET SPANS ALL SEGMENTS: nothing deasserts between them. `len` must
-    // equal the sum of the segment lengths, or -KOS_EINVAL.
+    // Outside a transaction the call is one chip-select period: it asserts the chip select, clocks and
+    // releases it. Inside one (kos_spi_begin) it only clocks.
     //
-    // kos_bus_seg.flags are the I2C phase controls; a non-zero flags or rsv here is
-    // -KOS_EINVAL rather than something quietly dropped.
+    // `until` bounds the whole call: the wait for the bus, then the bytes. One already passed clocks nothing.
+    // Inside a transaction the deadline of the transaction bounds the call too, whichever comes first, so `until`
+    // may be KOS_NEVER there on both kinds of bus.
     //
-    // THERE IS NO SHORT TRANSFER. `len` above KOS_SPI_XFER_MAX is -KOS_EINVAL on both kinds of
-    // bus. A consumer moving more under one chip-select period uses a transaction.
+    // AT THE DEADLINE THE CONTROLLER STOPS, in the middle of a word or at its end, and the chip select is released:
+    // the device takes nothing of what is left. A controller that cannot drop the words it holds clocks them out
+    // ahead of the next transfer, with no chip select asserted. SO A DEVICE WITH NONE (KOS_SPI_CS_NONE) may be left
+    // in the middle of a word after -KOS_ETIMEDOUT or -KOS_EIO, and take such words later: its user must bring it
+    // back in step.
     //
-    // IT TAKES NO DEADLINE. The controller makes the clock, so a transfer lasts as long as its bytes, and the
-    // engine ends one whose controller stopped moving them after a bound it states at its definition. On a
-    // served bus the call also waits its turn, however long that is, and a service that stops answering
-    // without dying is waited for as long as it lives. Inside a transaction the deadline of the transaction
-    // ends the call (kos_spi_begin).
+    // ON AN OWN BUS any `len` and any `until` goes, KOS_NEVER included. A controller that stops moving
+    // bytes ends the call, whatever `until` is, after a bound its engine states at its definition.
+    //
+    // ON A SERVED BUS `len` is KOS_SPI_SERVED_LEN_MAX at most, and `until` KOS_SPI_SERVED_DEADLINE_MAX_MS out at
+    // most. More bytes under one chip-select period are several transfers in a transaction. The deadline goes
+    // with the request, so the service gives up on the bytes when the caller does. Inside a transaction the
+    // service alone applies `until`, and the call may answer later, at the deadline of the transaction at most.
     //
     // Errors:
-    //   -KOS_EINVAL       a null argument, or what kos_spi_seg_check refuses.
+    //   -KOS_EINVAL       a null `d`, two null buffers, a `len` of 0, or on a served bus a deadline too far
+    //                     out, KOS_NEVER included.
+    //   -KOS_EMSGSIZE     on a served bus, a `len` over KOS_SPI_SERVED_LEN_MAX.
     //   -KOS_EBADF        a closed handle: zeroed, or on a bus that is closed.
-    //   -KOS_ETIMEDOUT    the deadline of the transaction passed. Never outside one.
-    //   -KOS_EIO          the controller no longer moves bytes. It is stopped and the chip select released;
-    //                     `buf` is unspecified.
+    //   -KOS_ETIMEDOUT    the deadline passed. The device may have seen some of the bytes, and on a served bus
+    //                     all of them. The controller is stopped and the chip select released.
+    //   -KOS_EIO          the controller no longer moves bytes. It is stopped and the chip select released.
     //   -KOS_EBUSY        this handle's bus is in a transaction with another device.
     //   -KOS_EPIPE        a service that died with the request in hand, which says nothing of what reached
     //                     the device. A served bus also adds what kos_spi_device_open says of it.
-    int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg,
-                             unsigned char* buf, uint32_t len);
+    //
+    // After a failure what `rx` holds is unspecified.
+    int32_t kos_spi_transfer(struct kos_spi_device* d, void const* tx, void* rx, uint32_t len,
+                             kos_monotonic_t until);
 
     // Open a transaction: hold the bus and the chip select of `d` across several transfers, to the
     // kos_spi_end or to `until`. Returns 0, or a negative kos_errno with nothing held.
@@ -284,39 +262,33 @@ extern "C"
     //     kos_spi_transfer(&flash, ...);
     //     kos_spi_end(&flash);
     //
-    // `until` is a mandatory deadline on the WHOLE transaction, the wait for the bus included: the caller's
-    // own code runs between the transfers, and nothing else bounds it. One more than KOS_SPI_DEADLINE_MAX_MS
-    // out, KOS_NEVER included, is -KOS_EINVAL, and one already passed is -KOS_ETIMEDOUT. When it passes, the
-    // service of a served bus releases the chip select and gives the bus to the next client, whatever the
-    // holder is doing, dead or not. ON AN OWN BUS NOTHING RUNS BETWEEN TWO CALLS: a chip select held past
-    // the deadline is released by the next transfer or the kos_spi_end.
+    // `until` is the deadline of the WHOLE transaction, the wait for the bus included. An own bus takes any,
+    // KOS_NEVER included. On a served bus one more than KOS_SPI_SERVED_DEADLINE_MAX_MS out, KOS_NEVER included, is
+    // -KOS_EINVAL: the caller's own code runs between the transfers, and nothing else bounds it. One already
+    // passed is -KOS_ETIMEDOUT. When it passes, the service of a served bus releases the chip select and gives
+    // the bus to the next client, whatever the holder is doing, dead or not. ON AN OWN BUS NOTHING RUNS BETWEEN
+    // TWO CALLS: a chip select held past the deadline is released by the next transfer or the kos_spi_end.
     //
-    // A TRANSFER RUNNING WHEN IT PASSES GOES ON TO ITS END, and the bus is freed after it. On a served bus the
-    // holder's kos_spi_transfer answers -KOS_ETIMEDOUT at the deadline, though the device may see all the bytes;
-    // what it answered is lost. On an own bus it returns `len` at the end of the transfer, and the next
-    // kos_spi_transfer to `d`, or the kos_spi_end, answers -KOS_ETIMEDOUT. A transfer that has not started
-    // by the deadline is never clocked.
+    // A TRANSFER RUNNING WHEN IT PASSES STOPS THERE, with -KOS_ETIMEDOUT, though the device may have seen some of
+    // the bytes. A transfer that has not started by the deadline is never clocked.
     //
-    // THE OTHER CLIENTS WAIT, whatever their priority. The worst wait a transaction costs them is its deadline
-    // plus ONE transfer. The longest one, KOS_SPI_XFER_MAX bytes, is 1696 bit clocks and what the controller
-    // leaves between two bytes: about 2 ms at 1 MHz, 20 ms at 100 kHz, 2 s at 1 kHz. A CLIENT THAT ASKS FOR A
-    // SLOW CLOCK MAKES THE OTHERS WAIT, in a transaction or not: at the slowest one of its controller, about
-    // 6.5 s on the K64F. A controller that stops in it adds the bound of its engine.
+    // THE OTHER CLIENTS WAIT, whatever their priority. The worst wait a transaction or a transfer costs them
+    // is its deadline, KOS_SPI_SERVED_DEADLINE_MAX_MS at most, and what the engine takes to stop.
     //
-    // A TRANSACTION ENDS AT ITS FIRST FAILURE, a transfer that failed on the bus or the deadline. The chip
-    // select is released and the bus is free: at once after a failed transfer, and at the deadline as above.
-    // Each later transfer, and the kos_spi_end, then answers that same code and clocks nothing, so a device never takes the rest of a
-    // command as a new one. A transfer that the call itself refuses for its arguments clocks nothing and ends
-    // nothing.
+    // A TRANSACTION ENDS AT ITS FIRST FAILURE: a transfer that failed on the bus, a transfer that ran into its own
+    // deadline, or the deadline of the transaction. The chip select is released and the bus is free: at once
+    // after a failed transfer, and at the deadline as above. Each later transfer, and the kos_spi_end, then
+    // answers that same code and clocks nothing, so a device never takes the rest of a command as a new one. A
+    // transfer that the call itself refuses for its arguments clocks nothing and ends nothing.
     //
     // A SERVICE THAT DIED LOST THE TRANSACTION, though it restarted: the next transfer or the kos_spi_end answers
     // -KOS_EPIPE when it died with the request in hand or another client holds the bus by then, and else
     // -KOS_ETIMEDOUT at the deadline of the transaction.
     //
     // Only kos_spi_transfer to `d` and kos_spi_end go through meanwhile. Another device of this handle's bus,
-    // kos_spi_device_open and kos_spi_bus_close are -KOS_EBUSY to the kos_spi_end. A second handle connected to
-    // the same path is another client: a call on it waits for this transaction, to its deadline if the same
-    // thread made both.
+    // kos_spi_cs_find, kos_spi_device_open and kos_spi_bus_close are -KOS_EBUSY to the kos_spi_end. A second
+    // handle connected to the same path is another client: a call on it waits for this transaction, to its
+    // deadline if the same thread made both.
     //
     // The chip select falls at the first clock at the latest: an engine that drives it as a GPIO asserts it
     // here, and the XMC USIC with the first word. With KOS_SPI_CS_NONE the transaction holds the bus alone.

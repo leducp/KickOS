@@ -23,8 +23,8 @@ namespace kickos::uart::engine
     int32_t open_window(struct kos_uart* u, uint32_t window, char const* device, struct kos_uart_config const* cfg);
     int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n);
     int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n);
-    int32_t flush(struct kos_uart* u);
-    int32_t drained(struct kos_uart* u);
+    // Whether the transmit path is empty, as strong as kos_uart_flush says of it. It waits for nothing.
+    bool drained(struct kos_uart* u);
     int32_t close(struct kos_uart* u);
 }
 
@@ -71,17 +71,18 @@ namespace kickos::driver::front
         return enabled;
     }
 
-    // An engine's flush by polling, KICKOS_POLL_SPIN_MAX tests at most.
-    inline int32_t uart_flush_spin(struct kos_uart* u)
+    // The wait of an engine's open for the transmitter it finds to go idle, by KICKOS_POLL_SPIN_MAX tests at
+    // most: whether it did.
+    inline bool uart_idle_spin(struct kos_uart* u)
     {
         for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
         {
-            if (kickos::uart::engine::drained(u) == 0)
+            if (kickos::uart::engine::drained(u))
             {
-                return 0;
+                return true;
             }
         }
-        return -KOS_EBUSY;
+        return false;
     }
 
     // One character of the longest frame the class opens (start, 8 data, parity, 2 stop), rounded
@@ -91,23 +92,18 @@ namespace kickos::driver::front
         return kos_ns(static_cast<int64_t>((12u * bit_clocks * 1000000000ull + hz - 1u) / hz));
     }
 
-    // An engine's flush for a part that raises nothing when its shifter empties: test, then sleep
-    // one `step` and test again, `sleeps` times at most.
-    inline int32_t uart_flush_timed(struct kos_uart* u, kos_duration_t step, uint32_t sleeps)
+    // The same with a sleep of one `step` between two tests, `sleeps` times at most.
+    inline bool uart_idle_timed(struct kos_uart* u, kos_duration_t step, uint32_t sleeps)
     {
-        if (kickos::uart::engine::drained(u) == 0)
-        {
-            return 0;
-        }
         for (uint32_t i = 0; i < sleeps; i++)
         {
-            kos_sleep_for(step);
-            if (kickos::uart::engine::drained(u) == 0)
+            if (kickos::uart::engine::drained(u))
             {
-                return 0;
+                return true;
             }
+            kos_sleep_for(step);
         }
-        return -KOS_EBUSY;
+        return kickos::uart::engine::drained(u);
     }
 }
 

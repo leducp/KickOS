@@ -6,6 +6,7 @@
 // client's badge grants. It ends, with the errno as its status, where it cannot start.
 
 #include <kickos/driver/spi.h>
+#include <kickos/driver/spi_calls.h> // served_deadline_too_far
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
@@ -49,32 +50,8 @@ namespace
             return kos_spi_end(&held_);
         }
 
-        // Returns the bytes that follow the reply header.
-        int32_t transfer(struct kos_spi_device* dev, uint8_t nseg, unsigned char* msg, size_t n)
-        {
-            size_t const framing = sizeof(struct kos_bus_req) + nseg * sizeof(struct kos_bus_seg);
-            if (nseg > KOS_BUS_SEG_MAX or n < framing)
-            {
-                return -KOS_EINVAL;
-            }
-            struct kos_bus_seg seg[KOS_BUS_SEG_MAX];
-            memcpy(seg, msg + sizeof(struct kos_bus_req), framing - sizeof(struct kos_bus_req));
-            uint32_t total = 0u;
-            for (uint8_t i = 0u; i < nseg; i++)
-            {
-                total += seg[i].len;
-            }
-            // Past the message is what the buffer still holds of another client.
-            if (total > n - framing)
-            {
-                return -KOS_EINVAL;
-            }
-            unsigned char* const data = msg + sizeof(struct kos_bus_rsp);
-            memmove(data, msg + framing, total);
-            return kos_spi_transfer(dev, seg, nseg, data, total);
-        }
-
-        int32_t begin(struct kos_spi_device const& dev, uint32_t badge, unsigned char const* msg, size_t n)
+        // The deadline behind the header of a request: 0 with it in `until`, or the refusal.
+        static int32_t deadline_of(unsigned char const* msg, size_t n, kos_monotonic_t* until)
         {
             struct kos_bus_deadline deadline;
             if (n < sizeof(struct kos_bus_req) + sizeof(deadline))
@@ -82,9 +59,44 @@ namespace
                 return -KOS_EINVAL;
             }
             memcpy(&deadline, msg + sizeof(struct kos_bus_req), sizeof(deadline));
-            until_.ns = static_cast<int64_t>((static_cast<uint64_t>(deadline.hi) << 32) | deadline.lo);
+            until->ns = static_cast<int64_t>((static_cast<uint64_t>(deadline.hi) << 32) | deadline.lo);
+            if (kickos::spi::served_deadline_too_far(*until))
+            {
+                return -KOS_EINVAL;
+            }
+            return 0;
+        }
+
+        // Returns the bytes that follow the reply header. The message bounds their number.
+        int32_t transfer(struct kos_spi_device* dev, unsigned char* msg, size_t n)
+        {
+            kos_monotonic_t until;
+            int32_t rc = deadline_of(msg, n, &until);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            size_t const framing = sizeof(struct kos_bus_req) + sizeof(struct kos_bus_deadline);
+            uint32_t const len = static_cast<uint32_t>(n - framing);
+            unsigned char* const data = msg + sizeof(struct kos_bus_rsp);
+            memmove(data, msg + framing, len);
+            rc = kos_spi_transfer(dev, data, data, len, until);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            return static_cast<int32_t>(len);
+        }
+
+        int32_t begin(struct kos_spi_device const& dev, uint32_t badge, unsigned char const* msg, size_t n)
+        {
+            int32_t rc = deadline_of(msg, n, &until_);
+            if (rc != 0)
+            {
+                return rc;
+            }
             held_ = dev;
-            int32_t const rc = kos_spi_begin(&held_, until_);
+            rc = kos_spi_begin(&held_, until_);
             if (rc == 0)
             {
                 holder_ = badge;
@@ -92,12 +104,33 @@ namespace
             return rc;
         }
 
+        int32_t cs_find(uint32_t badge, unsigned char* msg, size_t n)
+        {
+            if (n == sizeof(struct kos_bus_req) or msg[n - 1u] != 0u)
+            {
+                return -KOS_EINVAL;
+            }
+            uint8_t cs = KOS_SPI_CS_NONE;
+            int32_t const rc =
+                kos_spi_cs_find(&bus_, reinterpret_cast<char const*>(msg + sizeof(struct kos_bus_req)), &cs);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            if (not select_granted(badge, cs))
+            {
+                return -KOS_EACCES;
+            }
+            msg[sizeof(struct kos_bus_rsp)] = cs;
+            return sizeof(cs);
+        }
+
         // A request of the client that holds the bus, on the device of its BEGIN whatever setting it names.
         int32_t serve_holder(struct kos_bus_req const& req, unsigned char* msg, size_t n)
         {
             if (req.op == KOS_BUS_OP_XFER)
             {
-                return transfer(&held_, req.nseg, msg, n);
+                return transfer(&held_, msg, n);
             }
             if (req.op == KOS_BUS_OP_END)
             {
@@ -108,6 +141,10 @@ namespace
 
         int32_t serve_any(struct kos_bus_req const& req, uint32_t badge, unsigned char* msg, size_t n)
         {
+            if (req.op == KOS_BUS_OP_CS_FIND)
+            {
+                return cs_find(badge, msg, n);
+            }
             struct kos_spi_device_config cfg = {};
             cfg.hz = req.hz;
             cfg.cs = req.device;
@@ -123,7 +160,7 @@ namespace
             {
                 case KOS_BUS_OP_XFER:
                 {
-                    return transfer(&dev, req.nseg, msg, n);
+                    return transfer(&dev, msg, n);
                 }
                 case KOS_BUS_OP_CONFIG:
                 {
@@ -149,11 +186,12 @@ namespace
                 return -KOS_EINVAL;
             }
             memcpy(req, msg, sizeof(*req));
-            if (req->proto != KOS_BUS_SPI or req->op > KOS_BUS_OP_END or req->addr != 0u)
+            if (req->proto != KOS_BUS_SPI or req->op > KOS_BUS_OP_CS_FIND or req->addr != 0u or req->nseg != 0u)
             {
                 return -KOS_EINVAL;
             }
-            if (not select_granted(badge, req->device)
+            bool const by_name = req->op == KOS_BUS_OP_CS_FIND;
+            if ((not by_name and not select_granted(badge, req->device))
                 or not kos_badge_grants(badge, kickos::bus::request_rights(*req, nullptr, 0u)))
             {
                 return -KOS_EACCES;

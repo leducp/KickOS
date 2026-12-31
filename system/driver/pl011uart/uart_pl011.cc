@@ -10,8 +10,8 @@
 //
 // The open routes the pins of the channel's board row, where the chip has pins to route.
 //
-// flush() polls FR.BUSY, sleeping between reads: the part raises no interrupt when the
-// shifter empties (2.8). Its bound is FIFO_DEPTH + 1 characters at the divisor in place.
+// The open's wait for an idle transmitter polls FR.BUSY, sleeping between reads: the part raises no
+// interrupt when the shifter empties (2.8). Its bound is FIFO_DEPTH + 1 characters at the divisor in place.
 
 #include <kickos/driver/uart.h>
 
@@ -202,7 +202,8 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
         return rate;
     }
 
-    if (flush(&found) != 0)
+    // With no divisor in place nothing shifts (3.3.6), so no sleep of length zero empties it.
+    if (not kickos::driver::front::uart_idle_timed(&found, char_time(&found), FIFO_DEPTH + 1u))
     {
         return -KOS_EBUSY;
     }
@@ -321,29 +322,9 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 }
 
 // BUSY covers the FIFO and the shifter, stop bits included (Table 3-4).
-int32_t drained(struct kos_uart* u)
+bool drained(struct kos_uart* u)
 {
-    if ((r32(u->regs + pl011::FR) & pl011::FR_BUSY) == 0u)
-    {
-        return 0;
-    }
-    return -KOS_EBUSY;
-}
-
-// Each sleep is one character, so FIFO_DEPTH + 1 sleeps empty the FIFO and the shifter.
-int32_t flush(struct kos_uart* u)
-{
-    if (drained(u) == 0)
-    {
-        return 0;
-    }
-    kos_duration_t const step = char_time(u);
-    // With no divisor nothing shifts (3.3.6).
-    if (step.ns == 0)
-    {
-        return -KOS_EBUSY;
-    }
-    return kickos::driver::front::uart_flush_timed(u, step, FIFO_DEPTH + 1u);
+    return (r32(u->regs + pl011::FR) & pl011::FR_BUSY) == 0u;
 }
 
 // The shifter's character completes after the disable; the FIFO behind it stays (Table 3-12).

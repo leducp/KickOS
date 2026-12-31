@@ -23,9 +23,9 @@ distinct:
 
 - **`kos_call`'s return** -- the kernel-level outcome (delivery, `ECONNREFUSED`,
   `EPIPE`, `ENOTSUP`, ...),
-  per `ipc-call-reply.md`. A call of the SPI class outside a transaction waits its turn, however long, a
-  restartable driver being away included. In a transaction, and in its begin, the kernel ends the wait at the
-  deadline with `-KOS_ETIMEDOUT`. The call is refused `-KOS_ECONNREFUSED` once no receiver can come. A
+  per `ipc-call-reply.md`. A transfer and a begin of the SPI class wait their turn, a restartable driver being
+  away included, until their deadline, when the kernel ends the call with `-KOS_ETIMEDOUT`. A device open and
+  the search for a chip select wait however long that takes. The call is refused `-KOS_ECONNREFUSED` once no receiver can come. A
   driver that dies holding the request answers `-KOS_EPIPE`, and the client cannot tell whether the
   transfer clocked.
 - **`kos_bus_rsp.status`** -- the SERVICE-level outcome (the driver's own result), only
@@ -40,22 +40,22 @@ kernel-copied within one machine and never crosses a link). Sizes are locked by
     struct kos_bus_req            // 12 bytes -- every request starts here
     {
         uint8_t  proto;           // enum kos_bus_proto: KOS_BUS_SPI=0 / KOS_BUS_I2C=1
-        uint8_t  op;              // enum kos_bus_op: XFER=0 / CONFIG=1 / BEGIN=2 / END=3, the last two SPI's
+        uint8_t  op;              // enum kos_bus_op: XFER=0 / CONFIG=1 / BEGIN=2 / END=3 / CS_FIND=4, the last three SPI's
         uint8_t  device;          // SPI: the chip select, or KOS_SPI_CS_NONE (15); I2C: 0
-        uint8_t  nseg;            // 1 .. KOS_BUS_SEG_MAX (8), 0 where the op clocks nothing
+        uint8_t  nseg;            // I2C XFER: 1 .. KOS_BUS_SEG_MAX (8); else 0
         uint32_t hz;              // the device's setting: target clock, rounded DOWN
         uint16_t addr;            // I2C 7/10-bit address (width in mode); SPI 0
         uint8_t  mode;            // enum kos_bus_mode
         uint8_t  word_bits;       // SPI frame size, 0 for 8
     };
 
-    struct kos_bus_deadline       // 8 bytes -- follows the header of an SPI BEGIN and of an I2C XFER, and of no other op
+    struct kos_bus_deadline       // 8 bytes -- follows the header of an XFER and of an SPI BEGIN, and of no other op
     {
         uint32_t lo;              // a kos_monotonic_t in two words
         uint32_t hi;
     };
 
-    struct kos_bus_seg            // 4 bytes -- nseg of these follow the header
+    struct kos_bus_seg            // 4 bytes -- nseg of these follow the deadline of an I2C XFER
     {
         uint16_t len;             // bytes clocked in this segment
         uint8_t  flags;           // enum kos_bus_seg_flags (I2C phase controls)
@@ -74,24 +74,21 @@ distinct protos). `proto` is a sanity tag: a driver rejects a mismatch with `sta
 
 ## Framing and the inline budget
 
-A request is `kos_bus_req` (12 B) + `nseg * kos_bus_seg` (4 B each) + the payload bytes, all in one message
-capped by `KOS_EP_MSG_MAX` (256). Worst-case framing is 12 + 8*4 = 44 B, leaving 212 B of data. The SPI
-service and the class both cap a transfer at that 212 B (`KOS_SPI_XFER_MAX`) whatever its segment count, and
-refuse a longer one with `-KOS_EINVAL`. A longer exchange under one chip select is a transaction of several
-transfers. There is no shared-buffer path. An I2C transfer carries its deadline too, 8 B, so it is 204 B at most
+A transfer is `kos_bus_req` (12 B) + `kos_bus_deadline` (8 B) + the payload bytes, all in one message capped by
+`KOS_EP_MSG_MAX` (256). For SPI that leaves 236 B of data, `KOS_SPI_SERVED_LEN_MAX`. The class refuses a longer
+transfer on a served bus with `-KOS_EMSGSIZE`, before it sends anything. A longer exchange under one chip select is a
+transaction of several transfers. A bus the task drives itself has no limit: its bytes go in no message. There is
+no shared-buffer path. An I2C transfer has its segments too, 8 * 4 B at most, so it is 204 B at most
 (`KOS_I2C_XFER_MAX`), on an own bus as on a served one.
 
 A client must size `recv_cap` (its `kos_call` reply capacity) at least
 `sizeof(kos_bus_rsp) + expected_rx`.
 
-## The segment model
+## The payload
 
-`nseg` segments follow the header, then the inline payload:
-
-- **SPI** clocks full duplex, so every segment shifts `len` bytes in BOTH directions and
-  CS spans the whole message (no per-segment SPI flag is defined). The inline request
-  bytes are the tx bytes for every segment concatenated; the reply rx bytes are the
-  full-duplex data for all segments concatenated (same total length).
+- **SPI** clocks full duplex: the payload is the bytes to send, and the reply carries as many that came in. There are no
+  segments. A caller with nothing to send, `tx` null, has zeros in the message, and one that wants nothing
+  back, `rx` null, drops the bytes of the reply.
 - **I2C** treats each segment as one addressed phase: START + the request's
   address + direction (`KOS_BUS_SEG_RD` set = read, absent = write) + `len`
   bytes. `KOS_BUS_SEG_STOP` closes the transaction after that segment; its absence means a
@@ -100,10 +97,9 @@ A client must size `recv_cap` (its `kos_call` reply capacity) at least
 
 ## SPI
 
-Full-duplex `transfer(tx, rx, len)` is `nseg = 1`. The coherent command+payload shape a
-length-sensitive target needs (e.g. LAN9252) is `nseg = 2` under ONE CS bracket: a write
-phase then a read phase. `word_bits > 8` frames require each `seg.len` to be a whole-word
-multiple (native word layout).
+One transfer is one chip-select period, unless it is inside a transaction. A command followed by its answer, as a
+LAN9252 wants it, is one transfer of both lengths: the command, then as many bytes of any value as the answer has.
+Or it is two transfers in a transaction, the first with no `rx` and the second with no `tx`.
 
 ## I2C
 
@@ -158,19 +154,19 @@ write is the address-only presence probe: the address byte is clocked and its ac
 is the whole result, which is the acknowledge-polling idiom a part needs to report the end of
 an internal write cycle. A zero-length read has no meaning, there being no way to address a
 device for reading and then clock nothing, and `kos_i2c_seg_check` refuses it. **The SPI side
-points the other way**, so this section is the authority for I2C: `kos_spi_seg_check` refuses
-a whole zero-length transfer (`len == 0`), and a service written from the SPI template will
+points the other way**, so this section is the authority for I2C: `kos_spi_transfer` refuses
+a zero-length transfer (`len == 0`), and a service written from the SPI template will
 refuse the probe unless it reads this.
 
 > **An address NACK is `-KOS_ENXIO` and a data NACK is `-KOS_EIO`.** `kos_i2c_transfer` in
 > `user/include/kickos/driver/i2c.h` lists every code. A bus service serialising this contract
 > puts the same code in `kos_bus_rsp.status`.
 >
-> **An SPI controller that stops moving bytes is `-KOS_EIO`**, and `-KOS_ETIMEDOUT` is the deadline of
-> a transaction alone. The K64F DSPI engine ends a
+> **An SPI controller that stops moving bytes is `-KOS_EIO`**, and `-KOS_ETIMEDOUT` is the caller's deadline
+> alone: the answer says which of the two came first. The K64F DSPI engine ends a
 > transfer once `KICKOS_POLL_SPIN_MAX` (1,000,000) polls plus one frame's bus clocks, its CTAR
-> delays included, have moved no byte, with the module halted, both FIFOs flushed and the chip
-> select released, and the next transfer starts the module again. The XMC USIC engine waits for
+> delays included, have moved no byte. It halts the module, waits as many polls at most for it to stop, flushes both
+> FIFOs and releases the chip select, and the next transfer starts the module again. The XMC USIC engine waits for
 > each word's receive event at most one worst-case frame at the device's achieved rate plus
 > 10 ms; past that it stops the channel, puts the chip select idle and answers `-KOS_EIO`. The PL022 and
 > DW_apb_ssi engines wait at most the time of eight frames plus 10 ms for the next bytes, counted from the last
@@ -191,6 +187,10 @@ pointer or a command between transactions writes it again on every access.
 `chip_selects` of the bus's row in the board file, 0 for the first, or `KOS_SPI_CS_NONE` for a device that
 nothing selects. Whether that line is a GPIO or the controller's own is a fact of the board file, so no client
 says it. An engine refuses `-KOS_ENOTSUP` one the board does not wire to its bus.
+
+`kos_spi_cs_find(&bus, "PTC4", &cs)` gives that place for the name the board file has. It answers 0, or `-KOS_ENOENT`
+for a name that is not among the chip selects of the bus. On a served bus the service answers, from the board row of the
+bus it opened, and says `-KOS_EACCES` for a chip select the caller's use does not name.
 
 - **A GPIO**, on the K64F DSPI, the PL022 and the DW_apb_ssi. The board file names the pin, `chip_selects:
   [PTC4]`. The task that serves the bus holds the window of each port a chip select is on, beside its
@@ -299,18 +299,21 @@ What is per device depends on where the controller keeps each field, because the
 
 ## Deadlines
 
-A deadline is where nothing else bounds the wait.
+**Every SPI transfer and every transaction takes a deadline**, an instant of the one monotonic clock. It covers the wait
+for the bus, then the bytes.
 
-**`kos_spi_begin` takes one**, because the holder's own code runs between its transfers. It is absolute, at most
-`KOS_SPI_DEADLINE_MAX_MS` (1000) out. A further one, `KOS_NEVER` included, is `-KOS_EINVAL`, and one already
-passed `-KOS_ETIMEDOUT`.
+**On an own bus it is the caller's alone.** Any deadline goes, `KOS_NEVER` included, and any length. Nobody else waits
+for that bus. An engine still ends a transfer whose controller stopped (`-KOS_EIO`, above).
 
-**`kos_spi_transfer` takes none.** The controller makes the clock, so a transfer lasts as long as its bytes, and
-each engine ends one whose controller stopped (`-KOS_EIO`, above). On a served bus the call waits its turn, and a
-dead service ends it: `-KOS_ECONNREFUSED`, or `-KOS_EPIPE` with the request in hand. A service that stops
-answering without dying is waited for as long as it lives. In a transaction the
-deadline of the transaction bounds the call. Without that, a client whose service died and was started again
-would wait for good on an endpoint the new service does not receive on.
+**On a served bus it is mandatory**, because the other clients wait meanwhile. One more than
+`KOS_SPI_SERVED_DEADLINE_MAX_MS` (1000) out, `KOS_NEVER` included, is `-KOS_EINVAL`, for a transfer of one byte as for the
+longest. The class checks it, and the service again, since a client may write its messages itself. The service runs its
+bus as an own one, where nothing else would refuse it. The deadline travels with the request: a service gives up on
+the bytes when its client does.
+
+**Inside a transaction the earlier deadline holds**, the transfer's or the transaction's. So a transfer there may take
+`KOS_NEVER` on both kinds of bus. On a served bus the service alone applies the transfer's own, and the call
+itself waits to the deadline of the transaction: both sides then agree on whether the transaction goes on.
 
 **`kos_i2c_transfer` takes one**, `KOS_I2C_DEADLINE_MAX_MS` (1000) out at most, because a device can hold the clock.
 It travels with the request, as an instant of the one monotonic clock, and covers the wait for a turn too. The
@@ -319,16 +322,21 @@ waiting on that device. A request whose deadline passed in the queue is answered
 the longest a client keeps the others waiting is its deadline, plus the engine's cleanup (the table above), and
 the recovery of a held bus.
 
-The deadline of an SPI transaction meets a transfer in one of two ways:
+An SPI deadline meets a transfer in one of two ways, and the answer is `-KOS_ETIMEDOUT` in both:
 
 - **Before it starts.** The transfer is never clocked. A begin is refused in the same way, its wait for an
   earlier transfer's frames included.
-- **While it runs.** The transfer goes on to its end, then the bus is freed. On a served bus the holder's call
-  answers `-KOS_ETIMEDOUT` at the deadline, and what the device sent is lost. On an own bus the call returns
-  the length, and the next transfer to that device, or the end, answers `-KOS_ETIMEDOUT` and frees the bus.
+- **While it runs.** The controller is stopped, the chip select released and the bus freed. The device has seen a part
+  of the bytes, and what it sent is lost. The engines that wait for an interrupt stop at the deadline itself. The K64F
+  one polls, and reads the clock once in 256 polls. Its module then ends the frame in its shifter, so it stops
+  that much later. A module that never ends it, its clock gone, is given up after the bound that answers `-KOS_EIO`
+  elsewhere.
 
 The PL022 keeps up to eight frames of a transfer that failed, which it cannot drop: the next transfer or begin
 clocks them out first, with no chip select asserted. The DW_apb_ssi drops its own when it is disabled.
+
+**A device with no chip select** (`KOS_SPI_CS_NONE`) sees every clock. After `-KOS_ETIMEDOUT` or `-KOS_EIO` it may be in
+the middle of a word, and on a PL022 it takes the frames left over too. Its user must bring it back in step.
 
 ## A transaction of several transfers
 
@@ -349,20 +357,22 @@ requests of the other clients stay in the kernel's queue on the first endpoint, 
 copied nor answered. A call on the hold endpoint always has a deadline, so nobody waits there for good.
 
 **What it costs the others.** A client waits, whatever its priority, for the longest transaction of any other
-client: its deadline plus ONE transfer. The longest is 212 bytes, 1696 bit clocks and what the controller leaves
-between two bytes: about 2 ms at 1 MHz, 20 ms at 100 kHz, 2 s at 1 kHz. **A client that asks for a slow clock makes
-the others wait**, in a transaction or not. At the slowest clock of the controller that is about 6.5 s on the K64F
-(262 Hz), 0.9 s on the PL022 of the RP2040 (1922 Hz) and 0.6 s on the CV1800B (2861 Hz). A controller that stops
-in it adds the bound of its engine. The priority of a waiting client is lent to the service, never to
+client: its deadline, 1000 ms at most, and what the engine takes to stop. A transfer alone costs them its bytes, and
+its deadline at most. The longest is 236 bytes, 1888 bit clocks and what the controller leaves between two bytes:
+about 2 ms at 1 MHz and 20 ms at 100 kHz. **A client that asks for a slow clock makes the others wait** longer, to its
+deadline. After a transfer that stopped on a PL022, the next one also waits for the eight frames the block keeps, 50 ms at
+its slowest clock. The priority of a waiting client is lent to the service, never to
 the holder, so a task between the two in priority can use up the holder's time. The deadline bounds that too.
 
 | Case | Answer |
 |---|---|
 | a second begin on the same bus handle | `-KOS_EDEADLK` |
 | an end with no begin | `-KOS_EPERM` |
-| a transfer to another device, a device open or a bus close meanwhile | `-KOS_EBUSY` |
-| a transfer or the end past the deadline | `-KOS_ETIMEDOUT`; the bus is free, once a transfer that still runs ends |
-| a transfer running at the deadline | `-KOS_ETIMEDOUT` at the deadline, and the bus is free when it ends; on an own bus the length |
+| a transfer to another device, a search for a chip select, a device open or a bus close meanwhile | `-KOS_EBUSY` |
+| a transfer or the end past the deadline | `-KOS_ETIMEDOUT`; the bus is free |
+| a transfer running at the deadline | `-KOS_ETIMEDOUT` at the deadline, and the bus is free |
+| a transfer that runs into a deadline of its own | `-KOS_ETIMEDOUT`, and the transaction is over |
+| a transfer refused for its arguments | that refusal, and the transaction goes on |
 | a transfer after one that failed | the code of the one that failed, nothing clocked |
 | a request on the hold endpoint by a client that does not hold the bus | `-KOS_EPERM`, and the holder goes on |
 | a holder that dies | the others get the bus at its deadline |
@@ -391,7 +401,8 @@ falls with the first word, not at the begin.
 ## Service-side discipline (invariant)
 
 **Every call is answered on EVERY loop path.** A malformed request (bad `proto` / `op`
-/ `nseg`, segment lengths exceeding the message, a reply that would not fit the wire) gets an immediate
+/ `nseg`, segment lengths exceeding the message, a deadline cut short or too far out, a reply that would not fit the
+wire) gets an immediate
 `kos_reply` carrying `status = -KOS_EINVAL`, and a chip select or an address outside the caller's badge, or a right the op
 needs that its badge lacks, one carrying `-KOS_EACCES`. A call left unanswered parks the client forever (until the
 driver dies). The service loop is: `kos_reply_recv` a request, reading the `kos_recv_info`
@@ -532,7 +543,7 @@ error at its first call, and never a bus that works in a way it did not ask for:
 with an IPC round trip in each call, or with an interrupt line nobody bound.
 
 One program may hold both kinds at once, and the calls after the open or the connect are the same. A
-function that is handed an open bus works on either:
+function that is handed an open bus works on either, within the limits of a served one:
 
 ```c
 struct kos_spi_bus flash = {0};
@@ -565,17 +576,19 @@ On a served bus the calls and the messages are 1:1:
 | class call | request |
 |---|---|
 | `kos_spi_bus_connect` / `kos_spi_bus_close` | nothing on the wire: the controller's bring-up belongs to the task that holds its window, before it serves |
+| `kos_spi_cs_find` | `KOS_BUS_OP_CS_FIND`, with the name and its final zero behind the header, replying one byte, the number |
 | `kos_spi_device_open` | `KOS_BUS_OP_CONFIG`, replying the achieved bit clock |
 | `kos_spi_transfer` | `KOS_BUS_OP_XFER`, in a transaction on the hold endpoint |
 | `kos_spi_begin` / `kos_spi_end` | `KOS_BUS_OP_BEGIN` / `KOS_BUS_OP_END`, the second on the hold endpoint |
 
 The wire has exactly those ops and the class exactly those calls on a served bus, so neither side can
-express something the other cannot. A client holds a `SIGNAL`-bearing cap on each endpoint. Outside a
-transaction a call has the deadline `KOS_NEVER`, and inside one that of the transaction.
+express something the other cannot. A client holds a `SIGNAL`-bearing cap on each endpoint. A transfer alone and a
+begin make their call with their own deadline, a transfer and an end inside a transaction with that of the
+transaction, and a device open and a search with `KOS_NEVER`.
 
-`KOS_SPI_XFER_MAX` (212 B) is this protocol's inline budget stated in the class header, and a longer
-transfer is refused on both kinds of bus. That is what keeps an API written
-against the class serialisable.
+**Code handed an open bus runs on either kind within the limits of a served one**, which the class header names:
+`KOS_SPI_SERVED_LEN_MAX` bytes in a transfer (236) and a deadline at most `KOS_SPI_SERVED_DEADLINE_MAX_MS` out. Code for a
+bus of its own needs neither.
 
 `spishare` has four tasks read one flash on a served bus while one of them drives another bus itself, and
 `spihold` runs the cases of the table above on the `spi` program over an engine in software, on every emulated board.
@@ -599,10 +612,15 @@ what a read-back is compared against.
 | `TXFR0..3` | `0x3C..0x48` | `0000_0000h` | TX FIFO shadow, read-only (debug visibility) |
 | `RXFR0..3` | `0x7C..0x88` | `0000_0000h` | RX FIFO shadow, read-only (debug visibility) |
 
-**`MCR` resets to `MDIS = 1, HALT = 1`**: the module boots DISABLED and HALTED. The open must clear
-`MDIS`, flush both FIFOs (`CLR_TXF | CLR_RXF`) and only then release `HALT`. `PCSIS` bit 16 set
+**`MCR` resets to `MDIS = 1, HALT = 1`**: the module boots DISABLED and HALTED. The open clears
+`MDIS`, stops the module if a driver that died left it running, and clears both FIFOs (`CLR_TXF | CLR_RXF`).
+`HALT` is released by a transfer alone. `PCSIS` bit 16 set
 makes `PCS0` inactive-HIGH, which is what a CS-idle-high target wants. Both FIFOs are 4 entries
 deep on SPI0, so `SR.TXCTR`/`SR.RXCTR` are how the engine paces a multi-word transfer.
+
+**`HALT` stops the module at the end of the frame in its shifter**, whose byte still goes to the RX FIFO, and `SR.TXRXS`
+reads 0 once it has stopped (RM Rev. 4, 50.4.1). While it runs, no other bit of `MCR` but `MDIS` may change (50.3.1). So
+the engine sets `HALT`, waits for `TXRXS`, and only then clears the FIFOs, writes `CTAR0` or releases a chip select.
 
 **`SR` flags are w1c and must be cleared BEFORE a line is re-armed.** An uncleared level
 re-asserts on unmask and STORMS the line -- the same hazard the PIT `TIF` case teaches. `TXRXS` is

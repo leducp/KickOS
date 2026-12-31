@@ -33,9 +33,9 @@ namespace
     constexpr uint32_t RX_SIZE = 256u;
     constexpr uint32_t SEGMENT = 64u;
     constexpr uint32_t REPLY_ROOM = KOS_EP_MSG_MAX - sizeof(struct kos_uart_rsp);
-    // The queue and the device: 512 bytes at 19200 baud take 270 ms.
-    constexpr std::chrono::milliseconds SEND_BOUND{400};
+    // The first look at a shifter with nothing behind it, and the longest pace of the later ones.
     constexpr std::chrono::microseconds SHIFTER_STEP{100};
+    constexpr std::chrono::microseconds SHIFTER_STEP_MAX{10000};
 
     struct Watcher
     {
@@ -48,7 +48,6 @@ namespace
     {
         kos_reply_t client;
         uint32_t sent; // stats.tx_bytes when it came
-        kos_monotonic_t until;
         uint32_t badge;
         struct kos_uart_req req;
     };
@@ -234,8 +233,18 @@ namespace
             return 0;
         }
 
-        // Answers each kept request that needs nothing of the UART, whose bytes have left or whose bound
-        // has passed.
+        // Takes the kept request at `i` out, and returns its client. What waited behind it alone may leave then,
+        // with the next send_queued.
+        kos_reply_t forget(uint32_t i)
+        {
+            kos_reply_t const client = kept_[i].client;
+            shifter_step_ = SHIFTER_STEP;
+            kept_count_--;
+            memmove(&kept_[i], &kept_[i + 1u], (kept_count_ - i) * sizeof(Kept));
+            return client;
+        }
+
+        // Answers each kept request that needs nothing of the UART or whose bytes have left.
         void answer_kept()
         {
             while (kept_count_ != 0u)
@@ -251,18 +260,17 @@ namespace
                 int32_t status = 0;
                 if (rate == 0)
                 {
-                    status = -KOS_EBUSY;
-                    if (sendable() == 0u)
+                    if (sendable() != 0u)
                     {
-                        status = kos_uart_drained(&uart_);
+                        return;
                     }
-                    if (status != 0 and kos_monotonic_now().ns < kept.until.ns)
+                    status = kos_uart_flush(&uart_, KOS_POLL);
+                    if (status == -KOS_EAGAIN)
                     {
                         return;
                     }
                 }
-                kept_count_--;
-                memmove(&kept_[0], &kept_[1], kept_count_ * sizeof(Kept));
+                (void)forget(0u);
                 unsigned char msg[sizeof(struct kos_uart_rsp) + sizeof(int32_t)];
                 size_t len = 0u;
                 if (status != 0 or not configures)
@@ -285,19 +293,17 @@ namespace
 
         kos_monotonic_t kept_until()
         {
-            if (kept_count_ == 0u)
+            if (kept_count_ == 0u or sendable() != 0u)
             {
                 return KOS_NEVER;
             }
-            kos_monotonic_t until = kept_[0].until;
-            if (sendable() == 0u)
+            // No interrupt says that the last byte left the shifter. A line held up may never let it go, with a
+            // client that gave up: each wait is twice the one before.
+            kos_monotonic_t const until = kos::after(shifter_step_);
+            shifter_step_ = shifter_step_ * 2;
+            if (shifter_step_ > SHIFTER_STEP_MAX)
             {
-                // No interrupt says that the last byte left the shifter.
-                kos_monotonic_t const step = kos::after(SHIFTER_STEP);
-                if (step.ns < until.ns)
-                {
-                    until = step;
-                }
+                shifter_step_ = SHIFTER_STEP_MAX;
             }
             return until;
         }
@@ -312,29 +318,42 @@ namespace
             Kept& kept = kept_[kept_count_];
             kept.client = from.reply_to;
             kept.sent = kos_counter_load(&stats_.tx_bytes);
-            kept.until = kos::after(SEND_BOUND);
             kept.badge = from.badge;
             kept.req = req;
             kept_count_++;
             return 0u;
         }
 
-        size_t configure(unsigned char* msg, struct kos_recv_info const& from, struct kos_uart_req const& req)
+        // The change `badge` still has waiting is not made.
+        void withdraw(uint32_t badge)
         {
-            bool changing = false;
             for (uint32_t i = 0u; i < kept_count_; i++)
             {
-                changing = changing or kept_[i].req.op == KOS_UART_CONFIGURE;
-            }
-            // Behind a change to come, which setting is in place is known at this one's turn.
-            if (not changing)
-            {
-                struct kos_uart_config ask = {};
-                int32_t const rate = settled(req, from.badge, &ask);
-                if (rate != 0)
+                if (kept_[i].req.op != KOS_UART_CONFIGURE or kept_[i].badge != badge)
                 {
-                    return rate_reply(msg, rate);
+                    continue;
                 }
+                unsigned char answer[sizeof(struct kos_uart_rsp)];
+                size_t const len = status_reply(answer, -KOS_ECANCELED, 0u);
+                // -KOS_ESRCH where the client gave up.
+                (void)kos_reply(forget(i), answer, len);
+                send_queued();
+                return;
+            }
+        }
+
+        size_t configure(unsigned char* msg, struct kos_recv_info const& from, struct kos_uart_req const& req)
+        {
+            struct kos_uart_config ask = {};
+            int32_t const rate = settled(req, from.badge, &ask);
+            if (rate < 0)
+            {
+                return rate_reply(msg, rate);
+            }
+            withdraw(from.badge);
+            if (rate != 0)
+            {
+                return rate_reply(msg, rate);
             }
             return keep(msg, from, req);
         }
@@ -351,9 +370,9 @@ namespace
             }
             if (kos_byte_ring_used(&tx_) != 0u)
             {
-                return status_reply(msg, -KOS_EBUSY, 0u);
+                return status_reply(msg, -KOS_EAGAIN, 0u);
             }
-            return status_reply(msg, kos_uart_drained(&uart_), 0u);
+            return status_reply(msg, kos_uart_flush(&uart_, KOS_POLL), 0u);
         }
 
         // Answers the request in `msg` in place. Returns the reply's length, or 0 for a client kept.
@@ -582,6 +601,7 @@ namespace
         uint32_t watcher_count_ = 0u;
         Kept kept_[KEPT_MAX]; // the oldest first
         uint32_t kept_count_ = 0u;
+        std::chrono::microseconds shifter_step_ = SHIFTER_STEP;
     };
 }
 

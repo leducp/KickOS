@@ -200,12 +200,7 @@ int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     return static_cast<int32_t>(i);
 }
 
-int32_t flush(struct kos_uart* u)
-{
-    return kickos::driver::front::uart_flush_spin(u);
-}
-
-int32_t drained(struct kos_uart* u)
+bool drained(struct kos_uart* u)
 {
     // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
     // PSR.BUSY is set from the start-of-frame bit to the end of the last stop bit (RM
@@ -215,11 +210,7 @@ int32_t drained(struct kos_uart* u)
     // TBUF that has not begun shifting reads BUSY=0 while TCSR.TDV=1.
     uint32_t const tcsr = r32(u->regs + ru::off::TCSR);
     uint32_t const psr = r32(u->regs + ru::off::PSR);
-    if ((tcsr & ru::TCSR_TDV) == 0u and (psr & ru::PSR_BUSY) == 0u)
-    {
-        return 0;
-    }
-    return -KOS_EBUSY;
+    return (tcsr & ru::TCSR_TDV) == 0u and (psr & ru::PSR_BUSY) == 0u;
 }
 
 int32_t close(struct kos_uart* u)

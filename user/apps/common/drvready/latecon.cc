@@ -46,7 +46,7 @@ namespace
     void say(struct kos_uart* uart, char const* line)
     {
         put(uart, line, strlen(line));
-        (void)kos_uart_flush(uart);
+        (void)kos_uart_flush(uart, KOS_NEVER);
     }
 }
 
@@ -98,7 +98,7 @@ int main(int, char** argv)
             }
             else if (static_cast<size_t>(n) >= sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
             {
-                rsp.status = kos_uart_flush(&uart);
+                rsp.status = kos_uart_flush(&uart, KOS_NEVER); // the deadline is its client's
             }
             (void)kos_reply(opts.info.reply_to, &rsp, sizeof(rsp));
         }

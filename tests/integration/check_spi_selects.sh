@@ -25,9 +25,11 @@ judge_capture "$TAG"
 if has_e "^\[$TAG\] .*FAIL"; then
     jfail error "the witness reported a failure"
 fi
-for _case in 'owner opens its chip select' 'owner transfers on its chip select' 'intruder opens a device with none'; do
+for _case in 'owner finds its chip select by name' 'owner opens its chip select' 'owner transfers on its chip select' 'intruder opens a device with none'; do
     jafter case 1 "[$TAG] $_case: PASS (rc=" "case $_case" part
 done
+jafter refused-name 1 "[$TAG] intruder is refused the name of the owner's: PASS (rc=-13)" \
+    "the intruder's search for the owner's chip select refused -KOS_EACCES"
 jafter refused 1 "[$TAG] intruder is refused the owner's chip select: PASS (rc=-13)" \
     "the intruder's CONFIG of the owner's chip select refused -KOS_EACCES"
 jafter refused-xfer "$AT" "[$TAG] intruder is refused a transfer on it: PASS (rc=-13)" \
