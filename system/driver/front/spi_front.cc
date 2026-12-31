@@ -79,7 +79,7 @@ extern "C"
 
 int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name, struct kos_spi_bus_config const* cfg)
 {
-    if (b == nullptr or name == nullptr or cfg == nullptr)
+    if (b == nullptr or name == nullptr)
     {
         return -KOS_EINVAL;
     }
@@ -96,21 +96,22 @@ int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name, struct kos_spi
 int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                                 struct kos_spi_bus_config const* cfg)
 {
-    if (b == nullptr or cfg == nullptr)
+    if (b == nullptr)
     {
         return -KOS_EINVAL;
     }
     *b = {};
-    // The first wait forgets what an edge line raised before it, so it comes ahead of the open.
-    if (cfg->events != 0u)
+    struct kos_spi_bus_config used = {};
+    if (cfg != nullptr)
     {
-        int const armed = kos_notify_wait(cfg->notify, cfg->events, KOS_POLL, nullptr);
-        if (armed != 0 and armed != -KOS_EAGAIN)
-        {
-            return armed;
-        }
+        used = *cfg;
     }
-    int32_t const rc = engine::bus_open_window(b, window, device, cfg);
+    int32_t const armed = kickos::driver::front::event_arm(used.event, device, &used.event);
+    if (armed != 0)
+    {
+        return armed;
+    }
+    int32_t const rc = engine::bus_open_window(b, window, device, &used);
     if (rc == 0)
     {
         b->calls = &ENGINE;

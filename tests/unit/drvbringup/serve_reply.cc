@@ -28,6 +28,13 @@ namespace
 
 extern "C"
 {
+    int kos_find_served(char const* path, kos_cap_t* out)
+    {
+        EXPECT_STREQ(path, "/svc/thing");
+        *out = 7u;
+        return 0;
+    }
+
     int kos_reply_recv(kos_reply_t, void*, uintptr_t, struct kos_reply_recv_opts* opts)
     {
         g_receives++;
@@ -67,7 +74,7 @@ namespace
     TEST(DriverWitnessServe, a_caller_gone_before_its_reply_does_not_end_the_instance)
     {
         g_gone = 2u;
-        EXPECT_EQ(driver_witness::serve(7u), 0);
+        EXPECT_EQ(driver_witness::serve("/svc/thing"), 0);
         ASSERT_EQ(g_answer_count, driver_witness::SERVED);
         for (uint32_t i = 0; i < driver_witness::SERVED; i++)
         {
@@ -81,7 +88,7 @@ namespace
         g_receives = 0u;
         g_answer_count = 0u;
         g_sends = 2u;
-        EXPECT_EQ(driver_witness::serve(7u), 0);
+        EXPECT_EQ(driver_witness::serve("/svc/thing"), 0);
         EXPECT_EQ(g_answer_count, driver_witness::SERVED);
         EXPECT_EQ(g_receives, driver_witness::SERVED + 2u);
     }

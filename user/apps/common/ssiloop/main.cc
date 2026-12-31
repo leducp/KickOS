@@ -8,7 +8,7 @@
 //
 // A transfer is in place, so an echo alone does not show that anything was received: steps 3 and 9 do.
 
-#include <kickos/apps/spi_own_bus.h>
+#include <kickos/apps/given.h>
 #include <kickos/chip_limits.h> // KICKOS_PIN_*
 #include <kickos/driver/gpio.h>
 #include <kickos/driver/spi.h>
@@ -62,12 +62,13 @@ namespace
     // The rate, or the refusal.
     int32_t open_looped(struct kos_spi_device* d, struct kos_spi_device_config const& cfg)
     {
-        int32_t const rate = kos_spi_device_open(d, &g_bus, &cfg);
-        if (rate > 0)
+        int32_t const rc = kos_spi_device_open(d, &g_bus, &cfg);
+        if (rc != 0)
         {
-            d->prog[0] |= SHIFT_REGISTER_LOOP;
+            return rc;
         }
-        return rate;
+        d->prog[0] |= SHIFT_REGISTER_LOOP;
+        return static_cast<int32_t>(d->hz);
     }
 
     int32_t refusal(struct kos_spi_device_config const& cfg)
@@ -136,7 +137,7 @@ namespace
         uint8_t buf[2u * FIFO_DEPTH];
         pattern(buf, sizeof(buf), 0x11u);
         struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
-        if (rc > 0)
+        if (rc == 0)
         {
             rc = kos_spi_transfer(&d, &seg, 1u, buf, sizeof(buf));
         }
@@ -233,7 +234,7 @@ namespace
     bool selected()
     {
         struct kos_gpio cs = {};
-        cs.regs = reinterpret_cast<uintptr_t>(kos_window_addr(kos_grant_mmio("/raw/gpio4")));
+        cs.regs = reinterpret_cast<uintptr_t>(kickos::apps::device("/raw/gpio4").address);
         cs.mask = 1u << (KICKOS_PIN_SD1_D3 % KICKOS_CHIP_PORT_PINS);
         return kos_gpio_read(&cs) == 0u;
     }
@@ -360,6 +361,12 @@ namespace
         step("two devices of other modes and rates, in turn", rc, 1);
     }
 
+    int32_t rate_for(uint32_t hz)
+    {
+        struct kos_spi_device d;
+        return open_looped(&d, config_of(hz, 0u));
+    }
+
     void refusals()
     {
         struct kos_spi_device_config cfg = config_of(WORKING_HZ, 0u);
@@ -368,7 +375,7 @@ namespace
         cfg.word_bits = 3u;
         step("a frame of 3 bits is refused", refusal(cfg), -KOS_ENOTSUP);
         step("a rate under the slowest is refused", refusal(config_of(2000u, 0u)), -KOS_ENOTSUP);
-        step("a rate past the fastest runs at the fastest", refusal(config_of(100000000u, 0u)), 46875000);
+        step("a rate past the fastest runs at the fastest", rate_for(100000000u), 46875000);
         step("the least significant bit first is refused", refusal(config_of(WORKING_HZ, KOS_BUS_MODE_LSB_FIRST)),
              -KOS_ENOTSUP);
         cfg = config_of(WORKING_HZ, 0u);
@@ -380,7 +387,7 @@ namespace
     {
         step("the bus closes", kos_spi_bus_close(&g_bus), 0);
         step("a transfer on the closed bus is refused", echoes_whole(d, 4u, 0u), -KOS_EBADF);
-        step("the bus opens again", kickos::apps::spi_own_bus(&g_bus, BUS), 0);
+        step("the bus opens again", kos_spi_bus_open(&g_bus, BUS, nullptr), 0);
         int32_t rc = open_looped(d, config_of(WORKING_HZ, 0u));
         if (rc > 0)
         {
@@ -397,7 +404,7 @@ namespace
         {
             return g_fails;
         }
-        step("the bus opens", kickos::apps::spi_own_bus(&g_bus, BUS), 0);
+        step("the bus opens", kos_spi_bus_open(&g_bus, BUS, nullptr), 0);
         if (g_fails != 0)
         {
             return g_fails;

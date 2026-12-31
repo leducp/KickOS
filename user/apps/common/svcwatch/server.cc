@@ -4,6 +4,7 @@
 // A server a program writes. It answers each request at once with how many events it has told, then, for a
 // request that asks for one, tells its watchers a while later.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 
@@ -11,7 +12,7 @@
 
 int main(int, char**)
 {
-    kos_cap_t const ep = kos_grant_endpoint("/svc/note");
+    kos_cap_t const ep = kickos::apps::served("/svc/note");
     struct kos_reply_recv_opts opts;
     kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
     uint32_t told = 0u;
@@ -33,9 +34,10 @@ int main(int, char**)
         }
         kos::sleep_for(std::chrono::milliseconds{20});
         told++;
-        for (uint32_t i = 0; kos_grant_watcher(i, nullptr) != KOS_CAP_NONE; i++)
+        kos_cap_t watcher = KOS_CAP_NONE;
+        for (uint32_t i = 0; kos_find_watcher(i, &watcher, nullptr) == 0; i++)
         {
-            (void)kos_notify(kos_grant_watcher(i, nullptr));
+            (void)kos_notify(watcher);
         }
     }
 }

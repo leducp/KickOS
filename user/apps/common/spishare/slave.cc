@@ -6,7 +6,7 @@
 
 #include "spishare.h"
 
-#include <kickos/apps/spi_own_bus.h>
+#include <kickos/driver/spi.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 
@@ -20,14 +20,14 @@ int main(int, char**)
     struct kos_spi_device_config device_cfg = {};
     device_cfg.hz = 5000000u;
     device_cfg.cs = KOS_SPI_CS_NONE;
-    int32_t rc = kickos::apps::spi_own_bus(&own, "/dev/spi1");
+    int32_t rc = kos_spi_bus_open(&own, "/dev/spi1", nullptr);
     if (rc == 0)
     {
         rc = kos_spi_device_open(&device, &own, &device_cfg);
     }
     uint32_t cycles = 0u;
     int64_t longest = 0;
-    while (rc > 0 and cycles < 100u)
+    while (rc >= 0 and cycles < 100u)
     {
         uint8_t buf[32] = {0xFFu};
         struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};

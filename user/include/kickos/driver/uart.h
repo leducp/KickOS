@@ -60,6 +60,10 @@ extern "C"
         uint16_t window;              // that window's place in the task's window list
         uint16_t engine_word;         // the engine's own, 0 where it keeps nothing here
         struct kos_uart_stats* stats; // where it counts: null on a served UART whose caller wants no counters
+        uint32_t baud;                // THE RATE THE CHANNEL REALLY RUNS AT
+        // What to wait for (kos_event_wait) after a -KOS_EAGAIN. All zero where nothing tells the task of this
+        // UART: it does not watch it.
+        struct kos_event event;
     };
 
     // What a channel is opened WITH. UART vocabulary only: a device class must not be able
@@ -76,6 +80,10 @@ extern "C"
         // Which of its device's lines the engine routes its events onto, for an engine that can (the
         // XMC4800's). 0: the first of them the task holds. Not used on a served UART.
         uint16_t line_index;
+        // What the interrupt of an own UART raises. ALL ZERO, WHAT MOST PROGRAMS WANT: what its
+        // lines raise in the composition, which the open finds. Else yours, for a line you attached
+        // with kos_watch. Not used on a served UART.
+        struct kos_event event;
     };
 
     // The cfg clauses every open refuses IDENTICALLY, stated once in the contract's own
@@ -97,33 +105,28 @@ extern "C"
     // and any thread of the task may open it.
     //
     // The board device of that name gives the raw device, and the caller's grant of that device the window
-    // (kos_grant_mmio). NOTHING ELSE IS TRIED: a UART of that name another task serves is
+    // (kos_find_device). NOTHING ELSE IS TRIED: a UART of that name another task serves is
     // kos_uart_connect's.
     //
-    // OPEN THE INTERRUPT FIRST, THEN THE UART. A line the composition gives the task is claimed and not yet
-    // armed: the first wait arms it, and drops what an edge line raised before. So a program that waits
-    // for its UART waits once on its notification with KOS_POLL, which returns at once, and then calls
-    // kos_uart_open, which enables the UART. From there the kernel keeps every interrupt until a wait takes
-    // it. In the other order a byte that came between the two raises an interrupt the first wait drops.
+    // THE INTERRUPT OF THE UART IS ARMED BEFORE THE UART IS ENABLED, so a program calls this first and waits
+    // on u->event after: the kernel keeps every interrupt from here until a wait takes it. The open arms the
+    // lines of the UART the composition gives the task and takes no bit: what another source of the
+    // notification raised is still there after it. A line the task claimed itself (kos_irq_claim) is armed by its
+    // kos_irq_ack, before the open. A task that does not watch the UART opens it all the same, and polls.
     //
-    // Returns THE BAUD THE CHANNEL IS ACTUALLY RUNNING AT as a STRICTLY POSITIVE value, or a
-    // negative kos_errno. 0 IS NEITHER: a divisor whose achieved rate truncates to zero is
-    // refused rather than reported, or a consumer testing the return for failure reads a dead
-    // line as a live one.
+    // Returns 0, or a negative kos_errno. u->baud is then THE BAUD THE CHANNEL IS ACTUALLY RUNNING AT, never an
+    // echo of cfg->baud and never 0: a backend that can neither program the rate nor read it back
+    // REFUSES, for a consumer that cannot tell "programmed" from "ignored" has no way to learn its bytes
+    // are leaving at the wrong rate.
     //
-    // THE RETURN IS NEVER AN ECHO OF cfg->baud. A backend that can neither program the
-    // rate nor read it back REFUSES: a consumer that cannot tell "programmed" from
-    // "ignored" has no way to learn its bytes are leaving at the wrong rate.
-    //
-    // cfg->baud IS ANY RATE THE CHANNEL'S DIVIDER CAN REACH: the open programs the nearest
-    // setting the divider has and returns the rate that gives, rounded down. THE RETURN IS WHAT
-    // TELLS THE CALLER HOW CLOSE IT GOT, and whether that is close enough is the caller's to
-    // judge. -KOS_ENOTSUP only where the hardware cannot: a request that rounds to no setting
-    // of the divider, or past a maximum the part's manual states. A channel whose divider the
-    // backend cannot write has the one setting it runs at.
+    // cfg->baud IS ANY RATE THE CHANNEL'S DIVIDER CAN REACH: the open programs the nearest setting the
+    // divider has, and u->baud is the rate that gives, rounded down. IT TELLS THE CALLER HOW CLOSE THE
+    // OPEN GOT, and whether that is close enough is the caller's to judge. -KOS_ENOTSUP only where the
+    // hardware cannot: a request that rounds to no setting of the divider, or past a maximum the part's
+    // manual states. A channel whose divider the backend cannot write has the one setting it runs at.
     //
     // cfg->baud == 0 asks for no rate change: the channel keeps whatever divisor it already
-    // has and open reports that rate. It is not a licence to return an unknown rate; a
+    // has and u->baud is that rate. It is not a licence to return an unknown rate; a
     // backend that cannot read its divisor back still refuses.
     //
     // A BACKEND THAT DOES REPROGRAM WAITS FOR ITS TRANSMIT PATH TO GO IDLE FIRST, and refuses
@@ -134,13 +137,13 @@ extern "C"
     // open found it and a caller may retry.
     //
     // Errors, one meaning each; every open runs kos_uart_cfg_check first:
-    //   -KOS_EINVAL   a null argument, or a malformed cfg: what kos_uart_cfg_check rejects, or a line_index the
-    //                 engine's device has no line for.
+    //   -KOS_EINVAL   a null argument, or a malformed cfg: what kos_uart_cfg_check rejects, a line_index the
+    //                 engine's device has no line for, or an event with only one of its two fields set.
     //   -KOS_ENOENT   a name no UART row of the board carries.
     //   -KOS_EACCES   a row whose raw device the caller does not hold, or a pin of it the caller's task
     //                 does not hold.
     //   -KOS_EBADF    a place that holds no device window.
-    //   -KOS_EPERM    a register store the platform refused.
+    //   -KOS_EPERM    a register store the platform refused, or a thread whose core mask is not the line's core.
     //   -KOS_EBUSY    a transmit path still busy at the bound.
     //   -KOS_EIO      a block that does not answer: one that never left reset, or whose register
     //                 update never completes.
@@ -162,14 +165,14 @@ extern "C"
     // A BOARD DEVICE MAY WIRE TX ALONE OR RX ALONE, and the open runs both directions all the same.
     // No call has an error for the side with no pin. With no TX pin, kos_uart_write takes its
     // bytes and counts them as sent, and they reach no wire. With no RX pin, kos_uart_read answers
-    // for the level the chip gives an unconnected input: high is an idle line and returns 0; low
+    // for the level the chip gives an unconnected input: high is an idle line, with nothing to read; low
     // is a break, counted in stats.rx_framing where the engine measures it.
     //
     // cfg->stats is null where the caller wants no counters, and else outlives the handle. AN ACCEPTED
     // OPEN ADDS TO stats->measured THE RECEIVE COUNTERS ITS CONTROLLER CAN MEASURE
     // (kos_uart_stats_measure); a refused one adds none.
     //
-    // Nothing may transfer before open returns non-negative. Several parts also make the
+    // Nothing may transfer before open returns 0. Several parts also make the
     // divisor unwritable while the transmitter is enabled.
     //
     // A refusal but one for a null argument leaves the handle closed, whatever a close made on the way
@@ -186,8 +189,9 @@ extern "C"
                                  struct kos_uart_config const* cfg);
 
     // Bind the object to the UART ANOTHER TASK SERVES under `path`, any path the composition gives the
-    // caller a use of ("/dev/uart1", "/svc/gps"). Returns the baud the channel is actually running at, as
-    // kos_uart_open does, or a negative kos_errno. A window the caller holds is never tried. Any
+    // caller a use of ("/dev/uart1", "/svc/gps"). Returns 0, with the baud the channel is actually running at in
+    // u->baud as kos_uart_open leaves it, or a negative kos_errno. u->event is what the service raises to a
+    // task that watches `path`, and all zero in another. A window the caller holds is never tried. Any
     // thread of the task may connect.
     //
     // WHAT A SERVED UART COSTS:
@@ -195,7 +199,7 @@ extern "C"
     //     bytes are copied both ways.
     //   - Other tasks may use the same service. They share its line, its receive queue and its transmit
     //     queue: a byte one client reads is gone for the others, and bytes of several writers mix.
-    //   - The block, its pins and its interrupt are the service's: cfg->line_index is not used.
+    //   - The block, its pins and its interrupt are the service's: cfg->line_index and cfg->event are not used.
     //   - A call may fail for the service: -KOS_ECONNREFUSED for a dead one, -KOS_EPIPE for one that died
     //     with the request in hand, -KOS_EACCES for a right the composition did not give.
     //
@@ -221,8 +225,9 @@ extern "C"
     int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct kos_uart_config const* cfg);
 
     // Take up to n bytes from the receiver and return how many were delivered, or a negative
-    // kos_errno where none was and the call was refused. AN OWN UART REFUSES NO READ. A closed handle
-    // answers -KOS_EBADF, here and in the three calls below, and a null `u` -KOS_EINVAL.
+    // kos_errno where none was. -KOS_EAGAIN IS NOTHING TO READ NOW: wait on u->event and call again. It is the
+    // only refusal of an own UART. A closed handle answers -KOS_EBADF, here and in the three calls below, and a
+    // null `u` -KOS_EINVAL.
     //
     // A RETURN BELOW n SAYS THERE IS NOTHING MORE NOW, so a caller woken by an event reads until one
     // and then waits. On an own UART that holds unless the call dropped a byte (below). On a served
@@ -243,9 +248,9 @@ extern "C"
     // A BYTE RECEIVED WITH A FRAMING OR PARITY ERROR IS DROPPED: counted in stats.rx_framing or
     // rx_parity, not delivered, not counted in rx_bytes, and the call returns no error for it.
     // A controller that does not tag the byte the error belongs to delivers it and counts the
-    // error. The call examines at most n received words, dropped ones included, SO A RETURN OF
-    // 0 DOES NOT SAY THE RECEIVER IS EMPTY: n words all dropped return 0 with more behind them.
-    // Only a return below n with nothing dropped by the call does.
+    // error. The call examines at most n received words, dropped ones included, SO 0 DOES NOT SAY THE
+    // RECEIVER IS EMPTY: it is n words all dropped, with perhaps more behind them. Read again: only
+    // -KOS_EAGAIN, or a return below n with nothing dropped by the call, says to wait.
     //
     // A BYTE THE RECEIVER FLAGGED AS NOISY IS COUNTED IN stats.rx_noise AND DELIVERED, unless a
     // framing or parity error drops it: the flag warns about the line and condemns no byte.
@@ -260,10 +265,9 @@ extern "C"
     // Counts stats.rx_bytes: the bytes delivered.
     int32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n);
 
-    // Hand up to n bytes to the transmitter and return how many it took, 0 when the
-    // transmit buffer or FIFO is full, or a negative kos_errno where it took none and the call was
-    // refused: never on an own UART, and on a served one as for kos_uart_read, with `write` for the
-    // right. NEVER spins waiting for room.
+    // Hand up to n bytes to the transmitter and return how many it took, or a negative kos_errno where it
+    // took none: -KOS_EAGAIN when the transmit buffer or FIFO is full, and on a served UART the refusals of
+    // kos_uart_read, with `write` for the right. NEVER spins waiting for room. An `n` of 0 returns 0.
     //
     // A RETURN BELOW n SAYS THERE IS NO MORE ROOM NOW. A served UART takes the bytes into its
     // service's queue, in as many requests as n takes, stopping at the first one taken short. One

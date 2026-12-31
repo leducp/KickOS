@@ -13,6 +13,7 @@
 
 #include "c6blink.h"
 
+#include <kickos/apps/given.h>
 #include <kickos/apps/peer_run.h>
 #include <kickos/chip_limits.h>
 #include <kickos/driver/gpio.h>
@@ -81,9 +82,9 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const window = kos_grant_mmio("/raw/gpio");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < WINDOW_BYTES)
+    struct kos_window const window = kickos::apps::device("/raw/gpio");
+    uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
+    if (window.size < WINDOW_BYTES)
     {
         kos::print("[c6blink] ERROR: no /raw/gpio window\n");
         exit(1);
@@ -101,7 +102,7 @@ int main(int, char**)
     }
 
     // The holder passes possession and reaches arch_periph_enable: nothing to gate on GPIO.
-    verdict("periph_enable holder", kos_periph_enable(kos_window_index(window)), 0);
+    verdict("periph_enable holder", kos_periph_enable(window.place), 0);
 
     kos::print("[c6blink] blinking GPIO10 via the 64 B pin bank\n");
 
@@ -166,7 +167,7 @@ int main(int, char**)
     char out_sel[24];
     ksnprintf(out_sel, sizeof(out_sel), "%lx", static_cast<unsigned long>(win + OUT_SEL_OFFSET));
     char place[12];
-    ksnprintf(place, sizeof(place), "%x", static_cast<unsigned>(kos_window_index(window)));
+    ksnprintf(place, sizeof(place), "%x", static_cast<unsigned>(window.place));
     char const* const argv[] = {"c6poke", out_sel, place, nullptr};
     kos_task_params params = {};
     params.argv = argv;

@@ -62,19 +62,31 @@ namespace seam
 
     // The table record named `name`, which must exist.
     kos_self_t const* task(char const* name);
-    // The lookups of <kickos/sys.h>, <kickos/driver/served.h> and <kickos/driver/held_line.h> as the task `self` runs them, none for a null `self`.
-    kos_cap_t grant_endpoint(kos_self_t const* self, char const* name);
-    kos_cap_t grant_notify(kos_self_t const* self, char const* name);
-    uint32_t grant_watch(kos_self_t const* self, char const* name);
-    int32_t served_endpoint(kos_self_t const* self, char const* path);
-    kos_cap_t grant_hold(kos_self_t const* self, char const* path);
-    uint16_t const* grant_addresses(kos_self_t const* self, char const* path, uint32_t* count);
+    // What a lookup answered and wrote, over an `out` that held no zero.
+    template <typename T>
+    struct Found
+    {
+        int rc;
+        T out;
+    };
+
+    // The lookups of <kickos/sys.h>, <kickos/driver/held_line.h> and <kickos/driver/line_arm.h> as the task `self`
+    // runs them, none for a null `self`.
+    Found<kos_cap_t> endpoint(kos_self_t const* self, char const* name);
+    Found<kos_cap_t> served(kos_self_t const* self, char const* name);
+    Found<kos_cap_t> hold(kos_self_t const* self, char const* path);
+    Found<struct kos_event> event(kos_self_t const* self, char const* name);
+    Found<uint16_t const*> addresses(kos_self_t const* self, char const* path, uint32_t* count);
+    Found<kos_cap_t> watcher(kos_self_t const* self, uint32_t i, uint32_t* badge);
+    Found<struct kos_window> device(kos_self_t const* self, char const* name);
+    Found<struct kos_window> memory(kos_self_t const* self, char const* name);
+    Found<struct kos_window> ports(kos_self_t const* self, char const* name);
+    Found<kos_line_t> irq(kos_self_t const* self, char const* name);
     uint16_t held_line(kos_self_t const* self, char const* device);
-    kos_cap_t grant_watcher(kos_self_t const* self, uint32_t i, uint32_t* badge);
-    kos_window_t grant_mmio(kos_self_t const* self, char const* name);
-    kos_window_t grant_mem(kos_self_t const* self, char const* name);
-    kos_window_t grant_ports(kos_self_t const* self, char const* name);
-    kos_line_t grant_irq(kos_self_t const* self, char const* name);
+    Found<struct kos_event> lines_arm(kos_self_t const* self, char const* device, struct kos_event given);
+    // The lines kos_irq_ack was called with, and what it answers.
+    extern std::vector<kos_cap_t> acked;
+    extern int ack_rc;
     int task_status(kos_self_t const* self, uint32_t i, struct kos_task_status* out);
     // A task's place in the table.
     uint32_t index_of(char const* name);

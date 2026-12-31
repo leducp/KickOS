@@ -96,8 +96,8 @@ namespace kickos
 
             TEST_F(WindowFlat, a_tasks_device_window_is_recorded_at_its_place_for_each_thread)
             {
-                g_block.windows[0] = {STUB_WIDE_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
-                g_block.windows[PLACE] = {STUB_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
+                g_block.windows[0] = {reinterpret_cast<void*>(STUB_WIDE_DEVICE_BASE), 0x100u, 0u, KOS_WINDOW_DEVICE, 0u};
+                g_block.windows[PLACE] = {reinterpret_cast<void*>(STUB_DEVICE_BASE), 0x100u, 0u, KOS_WINDOW_DEVICE, 0u};
                 g_block.p.windows = g_block.windows;
                 g_block.p.window_count = 2;
                 char const* const argv[] = {"d", nullptr};
@@ -126,7 +126,7 @@ namespace kickos
                     g_periph = {};
                     ASSERT_EQ(call(KOS_SYS_WINDOW_GET, PLACE, got), 0);
                     EXPECT_EQ(g_block.got.kind, KOS_WINDOW_DEVICE);
-                    EXPECT_EQ(g_block.got.base, STUB_DEVICE_BASE);
+                    EXPECT_EQ(reinterpret_cast<uintptr_t>(g_block.got.address), STUB_DEVICE_BASE);
                     EXPECT_EQ(g_block.got.size, 0x100u);
 
                     EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, PLACE), 0);
@@ -150,7 +150,7 @@ namespace kickos
 
             TEST_F(WindowFlat, a_window_is_taken_and_given_back_on_its_record_alone)
             {
-                g_block.windows[0] = {STUB_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
+                g_block.windows[0] = {reinterpret_cast<void*>(STUB_DEVICE_BASE), 0x100u, 0u, KOS_WINDOW_DEVICE, 0u};
                 uintptr_t const from = reinterpret_cast<uintptr_t>(&g_block.windows[0]);
                 for (uint32_t round = 1; round < 20; round++)
                 {

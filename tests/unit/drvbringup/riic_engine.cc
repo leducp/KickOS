@@ -110,8 +110,8 @@ namespace
     struct kos_i2c_bus_config lines()
     {
         struct kos_i2c_bus_config cfg = {};
-        cfg.notify = NOTE;
-        cfg.events = 1u << NOTE_BIT;
+        cfg.event.notification = NOTE;
+        cfg.event.bits = 1u << NOTE_BIT;
         return cfg;
     }
 
@@ -184,7 +184,12 @@ namespace
             struct kos_i2c_device_config cfg = {};
             cfg.hz = hz;
             cfg.addr = addr;
-            return kos_i2c_device_open(d, &bus, &cfg);
+            int32_t const rc = kos_i2c_device_open(d, &bus, &cfg);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            return static_cast<int32_t>(d->hz); // the rate, for the cases to check
         }
 
         int32_t write(struct kos_i2c_device* d, uint32_t n, uint8_t flags = KOS_BUS_SEG_STOP)
@@ -368,7 +373,6 @@ TEST_F(Riic, open_refuses_what_it_was_not_handed)
     bus.regs = 1u;
     EXPECT_EQ(kos_i2c_bus_open(&bus, nullptr, &cfg), -KOS_EINVAL);
     EXPECT_EQ(bus.regs, 0u) << "the handle is written on every return";
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, nullptr), -KOS_EINVAL);
     EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/i2c9", &cfg), -KOS_ENOENT) << "no board device of that name";
     EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/spi0", &cfg), -KOS_ENOENT) << "a name of another class";
     g_held.granted = "/raw/sci2";
@@ -376,7 +380,8 @@ TEST_F(Riic, open_refuses_what_it_was_not_handed)
     g_held.granted = DEVICE;
 
     struct kos_i2c_bus_config const none = {};
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &none), -KOS_EINVAL) << "it waits on its lines";
+    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &none), -KOS_EACCES) << "it waits on its lines";
+    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, nullptr), -KOS_EACCES) << "the same, unsaid";
     EXPECT_EQ(g_host->enables, 0u) << "nothing above reached the block";
 
     g_held.granted = nullptr;
@@ -422,7 +427,7 @@ TEST_F(Riic, two_buses_held_by_one_task_each_reach_only_their_own_registers)
     far.addr = 0x51u;
     second.wire.targets.push_back(far);
     struct kos_i2c_bus_config cfg = lines();
-    cfg.events = 1u << SECOND_NOTE_BIT;
+    cfg.event.bits = 1u << SECOND_NOTE_BIT;
     struct kos_i2c_bus other = {};
     ASSERT_EQ(kos_i2c_bus_open(&other, "/dev/i2c2", &cfg), 0);
     EXPECT_EQ(bus.regs, Model::BASE) << "opening the second bus moved the first";
@@ -431,7 +436,7 @@ TEST_F(Riic, two_buses_held_by_one_task_each_reach_only_their_own_registers)
     dcfg.hz = 400000u;
     dcfg.addr = 0x51u;
     struct kos_i2c_device other_device = {};
-    ASSERT_GT(kos_i2c_device_open(&other_device, &other, &dcfg), 0);
+    ASSERT_EQ(kos_i2c_device_open(&other_device, &other, &dcfg), 0);
 
     for (unsigned char round = 0u; round < 3u; round++)
     {

@@ -7,7 +7,6 @@
 // A new call on the class is a new op here and a new op in the service, together or not at all.
 
 #include <kickos/driver/i2c_calls.h>
-#include <kickos/driver/served.h>
 
 #include <kickos/sys.h>       // kos_call, KOS_EP_MSG_MAX
 #include <kickos/sys/bus.h>   // the messages
@@ -183,12 +182,11 @@ extern "C" int32_t kos_i2c_bus_connect(struct kos_i2c_bus* b, char const* path)
         return -KOS_EINVAL;
     }
     *b = {};
-    int32_t const ep = kickos::driver::served_endpoint(path);
-    if (ep < 0)
+    int const found = kos_find_endpoint(path, &b->ep);
+    if (found != 0)
     {
-        return ep;
+        return found;
     }
-    b->ep = static_cast<kos_cap_t>(ep);
     b->calls = &kickos::i2c::proxy::SERVICE;
     return 0;
 }

@@ -6,7 +6,6 @@
 // service malformed is the peer's failure, never the caller's argument.
 
 #include <kickos/driver/i2c.h>
-#include <kickos/driver/served.h>
 
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
@@ -83,7 +82,12 @@ namespace
             cfg.hz = 100000u;
             cfg.addr = 0x268u;
             cfg.mode = KOS_BUS_ADDR_10BIT;
-            return kos_i2c_device_open(&dev, &bus, &cfg);
+            int32_t const rc = kos_i2c_device_open(&dev, &bus, &cfg);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            return static_cast<int32_t>(dev.hz); // the rate, for the cases to check
         }
 
         // Two bytes written, three read, one written.
@@ -125,11 +129,13 @@ extern "C"
     }
 }
 
-int32_t kickos::driver::served_endpoint(char const* path)
+extern "C" int kos_find_endpoint(char const* path, kos_cap_t* out)
 {
+    *out = 0u;
     if (strcmp(path, BUS) == 0)
     {
-        return static_cast<int32_t>(BUS_EP);
+        *out = BUS_EP;
+        return 0;
     }
     if (strcmp(path, "/svc/other") == 0)
     {

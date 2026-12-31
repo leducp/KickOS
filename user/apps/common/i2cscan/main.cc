@@ -6,7 +6,6 @@
 //
 // It drives the bus itself: a scan reaches addresses that no composition names to a service.
 
-#include <kickos/apps/i2c_own_bus.h>
 #include <kickos/driver/i2c.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
@@ -34,7 +33,7 @@ int main(int, char**)
 {
     char m[96];
     struct kos_i2c_bus bus;
-    int32_t const opened = kickos::apps::i2c_own_bus(&bus, BUS);
+    int32_t const opened = kos_i2c_bus_open(&bus, BUS, nullptr);
     ksnprintf(m, sizeof(m), "[i2cscan] %s: open rc %d\n", BUS, static_cast<int>(opened));
     say(m);
     if (opened != 0)
@@ -52,7 +51,7 @@ int main(int, char**)
         where.addr = addr;
         struct kos_i2c_device device;
         int32_t answer = kos_i2c_device_open(&device, &bus, &where);
-        if (answer > 0)
+        if (answer == 0)
         {
             answer = kos_i2c_probe(&device, kos_after(kos_monotonic_now(), kos_ms(PROBE_MS)));
         }

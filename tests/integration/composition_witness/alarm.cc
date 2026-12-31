@@ -28,14 +28,15 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const rtc_window = kos_grant_mmio("/raw/rtc");
-    kos_line_t const line = kos_grant_irq("alarm");
-    auto const rtc = static_cast<uint32_t volatile*>(kos_window_addr(rtc_window));
-    if (rtc == nullptr or kos_window_size(rtc_window) < WINDOW_BYTES or line.cap == KOS_CAP_NONE)
+    struct kos_window rtc_window;
+    kos_line_t line;
+    if (kos_find_device("/raw/rtc", &rtc_window) != 0 or kos_find_irq("alarm", &line) != 0
+        or rtc_window.size < WINDOW_BYTES)
     {
         printf("alarm: no /raw/rtc window or alarm line\n");
         exit(1);
     }
+    auto const rtc = static_cast<uint32_t volatile*>(rtc_window.address);
 
     kos_cap_t notify = KOS_CAP_NONE;
     kos_cap_t badged = KOS_CAP_NONE;

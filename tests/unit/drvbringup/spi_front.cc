@@ -9,7 +9,6 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
-#include <kickos/driver/served.h>
 #include <kickos/sys/bus.h>
 
 #include "../../../system/driver/front/spi_engine.h"
@@ -42,10 +41,9 @@ namespace
     std::vector<std::string> g_calls;
     uint32_t g_opened_place = 0;
     std::string g_opened_device;
-    struct kos_spi_bus_config const* g_opened_cfg = nullptr;
+    struct kos_event g_opened_event = {};
     kos_cap_t g_called_ep = 0u;
     int32_t g_engine_rc = 0;
-    int g_arm_rc = -KOS_EAGAIN;
     int32_t g_close_rc = 0;
     int32_t g_clock_rc = 0;
     int64_t g_select_ns = 0; // how long the engine's select takes
@@ -73,15 +71,15 @@ namespace
         {
             kickos::test::g_window = {PLACE, reinterpret_cast<uintptr_t>(g_window), sizeof(g_window),
                                       KOS_WINDOW_DEVICE, "/raw/spi0"};
+            kickos::test::events_reset();
             g_used = nullptr;
             g_unused_rc = -KOS_ENOENT;
             g_calls.clear();
             g_opened_place = 0;
             g_opened_device.clear();
-            g_opened_cfg = nullptr;
+            g_opened_event = {};
             g_called_ep = 0u;
             g_engine_rc = 0;
-            g_arm_rc = -KOS_EAGAIN;
             g_close_rc = 0;
             g_clock_rc = 0;
             g_select_ns = 0;
@@ -141,7 +139,7 @@ namespace kickos::spi::engine
         g_calls.push_back("engine open");
         g_opened_place = window;
         g_opened_device = device;
-        g_opened_cfg = cfg;
+        g_opened_event = cfg->event;
         if (g_engine_rc == 0)
         {
             b->regs = 1u;
@@ -154,6 +152,7 @@ namespace kickos::spi::engine
     {
         g_calls.push_back("engine device");
         d->bus = b;
+        d->hz = static_cast<uint32_t>(ENGINE_RATE);
         return ENGINE_RATE;
     }
 
@@ -184,31 +183,23 @@ namespace kickos::spi::engine
     }
 }
 
-namespace kickos::driver
+extern "C" int kos_find_endpoint(char const* path, kos_cap_t* out)
 {
-    int32_t served_endpoint(char const* path)
+    *out = 0u;
+    if (g_used != nullptr and strcmp(path, g_used) == 0)
     {
-        if (g_used != nullptr and strcmp(path, g_used) == 0)
-        {
-            return static_cast<int32_t>(EP);
-        }
-        return g_unused_rc;
+        *out = EP;
+        return 0;
     }
+    return g_unused_rc;
 }
 
-extern "C" kos_cap_t kos_grant_hold(char const*)
+extern "C" int kos_find_hold(char const*, kos_cap_t* out)
 {
-    return g_hold;
+    *out = g_hold;
+    return 0;
 }
 
-// The arming wait alone: the engine here never waits.
-extern "C" int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
-{
-    EXPECT_EQ(notify, NOTE);
-    EXPECT_EQ(until.ns, kos_monotonic_t(KOS_POLL).ns);
-    g_calls.push_back("arm " + std::to_string(mask));
-    return g_arm_rc;
-}
 
 extern "C" int64_t kickos_monotonic_now(void)
 {
@@ -264,7 +255,7 @@ TEST_F(SpiFront, a_name_opens_the_window_its_raw_device_is_granted_as)
     EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), 0);
     EXPECT_EQ(g_opened_place, PLACE) << "the engine is handed the grant's place, never its address";
     EXPECT_EQ(g_opened_device, "/raw/spi0");
-    EXPECT_EQ(g_opened_cfg, &cfg_);
+    EXPECT_EQ(g_opened_event.bits, 0u) << "an engine that polls opens in a task that watches nothing";
 }
 
 TEST_F(SpiFront, an_open_never_reaches_a_service)
@@ -297,11 +288,13 @@ TEST_F(SpiFront, a_task_with_both_ways_to_one_name_gets_the_one_it_asks_for)
     g_used = "/dev/spi0";
     ASSERT_EQ(kos_spi_bus_connect(&bus_, "/dev/spi0"), 0);
     EXPECT_TRUE(g_calls.empty()) << "the connect sends nothing";
-    EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), SERVICE_RATE);
+    EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+    EXPECT_EQ(dev_.hz, static_cast<uint32_t>(SERVICE_RATE));
     struct kos_spi_bus own = {};
     struct kos_spi_device on_own = {};
     ASSERT_EQ(kos_spi_bus_open(&own, "/dev/spi0", &cfg_), 0);
-    EXPECT_EQ(kos_spi_device_open(&on_own, &own, &device_cfg_), ENGINE_RATE);
+    EXPECT_EQ(kos_spi_device_open(&on_own, &own, &device_cfg_), 0);
+    EXPECT_EQ(on_own.hz, static_cast<uint32_t>(ENGINE_RATE));
     EXPECT_EQ(g_calls, (Calls{"service device", "engine open", "engine device"}));
 }
 
@@ -318,19 +311,57 @@ TEST_F(SpiFront, an_open_the_engine_refuses_leaves_the_handle_closed)
 }
 
 // An event of the controller the open starts could come before its line is armed.
-TEST_F(SpiFront, the_open_arms_the_lines_before_the_engine_starts_the_controller)
+TEST_F(SpiFront, the_open_takes_the_event_of_the_bus_s_lines_and_arms_them_first)
 {
-    cfg_.notify = NOTE;
-    cfg_.events = 6u;
+    kickos::test::g_events["/raw/spi0"] = {NOTE, 6u};
+    kickos::test::g_on_arm = [] { g_calls.push_back("arm"); };
+    ASSERT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", nullptr), 0);
+    EXPECT_EQ(g_calls, (Calls{"arm", "engine open"}));
+    ASSERT_EQ(kickos::test::g_arms.size(), 1u);
+    EXPECT_EQ(kickos::test::g_arms[0].device, "/raw/spi0");
+    EXPECT_EQ(kickos::test::g_arms[0].bits, 6u);
+    EXPECT_EQ(g_opened_event.notification, NOTE);
+    EXPECT_EQ(g_opened_event.bits, 6u);
+}
+
+TEST_F(SpiFront, a_bus_opened_by_its_window_takes_the_event_of_its_lines_too)
+{
+    kickos::test::g_events["/raw/spi0"] = {NOTE, 4u};
+    ASSERT_EQ(kos_spi_bus_open_window(&bus_, PLACE, "/raw/spi0", nullptr), 0);
+    EXPECT_EQ(g_opened_event.bits, 4u);
+}
+
+TEST_F(SpiFront, a_bus_whose_lines_raise_nothing_opens_to_be_polled)
+{
+    ASSERT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", nullptr), 0);
+    EXPECT_EQ(g_opened_event.bits, 0u);
+    EXPECT_TRUE(kickos::test::g_arms.empty());
+}
+
+TEST_F(SpiFront, an_event_the_caller_gives_is_the_one_used)
+{
+    kickos::test::g_events["/raw/spi0"] = {NOTE, 1u};
+    cfg_.event = {NOTE + 1u, 8u};
     ASSERT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), 0);
-    EXPECT_EQ(g_calls, (Calls{"arm 6", "engine open"}));
-    g_calls.clear();
-    g_arm_rc = 0;
-    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), 0) << "a bit was up";
-    g_calls.clear();
-    g_arm_rc = -KOS_EBADF;
-    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), -KOS_EBADF) << "no notification named";
-    EXPECT_EQ(g_calls, (Calls{"arm 6"}));
+    EXPECT_EQ(g_opened_event.notification, NOTE + 1u);
+    EXPECT_EQ(g_opened_event.bits, 8u);
+    ASSERT_EQ(kickos::test::g_arms.size(), 1u);
+    EXPECT_EQ(kickos::test::g_arms[0].bits, 8u);
+}
+
+TEST_F(SpiFront, half_an_event_or_a_line_not_armed_opens_nothing)
+{
+    for (struct kos_event const half : {kos_event{NOTE, 0u}, kos_event{0u, 1u}})
+    {
+        cfg_.event = half;
+        EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), -KOS_EINVAL);
+        EXPECT_TRUE(g_calls.empty());
+        expect_closed();
+    }
+    cfg_.event = {NOTE, 1u};
+    kickos::test::g_arm_rc = -KOS_EPERM;
+    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), -KOS_EPERM) << "a thread off the line's core";
+    EXPECT_TRUE(g_calls.empty());
     expect_closed();
 }
 
@@ -347,9 +378,7 @@ TEST_F(SpiFront, a_null_argument_is_refused_before_anything_is_asked)
 {
     EXPECT_EQ(kos_spi_bus_open(nullptr, "/dev/spi0", &cfg_), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_bus_open(&bus_, nullptr, &cfg_), -KOS_EINVAL);
-    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", nullptr), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_bus_open_window(nullptr, PLACE, "/raw/spi0", &cfg_), -KOS_EINVAL);
-    EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, "/raw/spi0", nullptr), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_bus_connect(nullptr, "/dev/spi0"), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_bus_connect(&bus_, nullptr), -KOS_EINVAL);
     EXPECT_TRUE(g_calls.empty());
@@ -358,7 +387,8 @@ TEST_F(SpiFront, a_null_argument_is_refused_before_anything_is_asked)
 TEST_F(SpiFront, an_own_bus_makes_every_call_on_the_engine)
 {
     ASSERT_EQ(kos_spi_bus_open_window(&bus_, PLACE, "/raw/spi0", &cfg_), 0);
-    EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), ENGINE_RATE);
+    EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+    EXPECT_EQ(dev_.hz, static_cast<uint32_t>(ENGINE_RATE));
     EXPECT_EQ(transfer(&dev_), 3);
     EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
     EXPECT_EQ(g_calls, (Calls{"engine open", "engine device", "engine select", "engine clock", "engine release",
@@ -382,7 +412,8 @@ TEST_F(SpiFront, a_served_bus_makes_every_call_on_the_service_and_its_close_none
 {
     g_used = "/svc/sensors";
     ASSERT_EQ(kos_spi_bus_connect(&bus_, "/svc/sensors"), 0);
-    EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), SERVICE_RATE);
+    EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+    EXPECT_EQ(dev_.hz, static_cast<uint32_t>(SERVICE_RATE));
     EXPECT_EQ(transfer(&dev_), 3);
     EXPECT_EQ(g_called_ep, EP);
     EXPECT_EQ(g_call_until, KOS_NEVER.ns) << "the call waits its turn";
@@ -407,7 +438,7 @@ TEST_F(SpiFront, a_zeroed_handle_is_closed)
 TEST_F(SpiFront, a_null_argument_is_einval)
 {
     ASSERT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), 0);
-    ASSERT_GT(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+    ASSERT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
     g_calls.clear();
     EXPECT_EQ(kos_spi_device_open(nullptr, &bus_, &device_cfg_), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_device_open(&dev_, nullptr, &device_cfg_), -KOS_EINVAL);
@@ -429,8 +460,10 @@ TEST_F(SpiFront, two_buses_of_both_kinds_are_used_in_turn)
     struct kos_spi_device on_own = {};
     ASSERT_EQ(kos_spi_bus_open(&own, "/dev/spi0", &cfg_), 0);
     ASSERT_EQ(kos_spi_bus_connect(&bus_, "/svc/sensors"), 0);
-    ASSERT_EQ(kos_spi_device_open(&on_own, &own, &device_cfg_), ENGINE_RATE);
-    ASSERT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), SERVICE_RATE);
+    ASSERT_EQ(kos_spi_device_open(&on_own, &own, &device_cfg_), 0);
+    EXPECT_EQ(on_own.hz, static_cast<uint32_t>(ENGINE_RATE));
+    ASSERT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+    EXPECT_EQ(dev_.hz, static_cast<uint32_t>(SERVICE_RATE));
     g_calls.clear();
     EXPECT_EQ(transfer(&on_own), 3);
     EXPECT_EQ(transfer(&dev_), 3);
@@ -453,7 +486,8 @@ TEST_F(SpiFront, a_handle_opened_again_keeps_nothing_of_the_first_open)
     EXPECT_EQ(bus_.ep, 0u);
     ASSERT_EQ(kos_spi_bus_connect(&bus_, "/svc/sensors"), 0);
     EXPECT_EQ(bus_.regs, 0u);
-    EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), SERVICE_RATE);
+    EXPECT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+    EXPECT_EQ(dev_.hz, static_cast<uint32_t>(SERVICE_RATE));
 }
 
 namespace
@@ -474,8 +508,8 @@ namespace
             {
                 ASSERT_EQ(kos_spi_bus_connect(&bus_, "/dev/spi0"), 0);
             }
-            ASSERT_GT(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
-            ASSERT_GT(kos_spi_device_open(&other_, &bus_, &device_cfg_), 0);
+            ASSERT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+            ASSERT_EQ(kos_spi_device_open(&other_, &bus_, &device_cfg_), 0);
             g_calls.clear();
         }
 
@@ -665,7 +699,7 @@ TEST_P(SpiTransactions, the_deadline_of_a_begin_is_mandatory_and_bounded)
 TEST_F(SpiFront, a_deadline_that_passes_in_the_select_clocks_nothing)
 {
     ASSERT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), 0);
-    ASSERT_GT(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+    ASSERT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
     g_select_ns = 20000000;
     Calls const refused = {"engine select", "engine release"};
     g_calls.clear();
@@ -681,7 +715,7 @@ TEST_F(SpiFront, a_transaction_a_restarted_service_does_not_know_is_epipe)
 {
     g_used = "/dev/spi0";
     ASSERT_EQ(kos_spi_bus_connect(&bus_, "/dev/spi0"), 0);
-    ASSERT_GT(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+    ASSERT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
     ASSERT_EQ(kos_spi_begin(&dev_, in_ms(500)), 0);
     g_service_rc = -KOS_EPERM;
     EXPECT_EQ(transfer(&dev_), -KOS_EPIPE);
@@ -705,7 +739,7 @@ TEST_F(SpiFront, a_refused_begin_holds_nothing)
 {
     g_used = "/svc/sensors";
     ASSERT_EQ(kos_spi_bus_connect(&bus_, "/svc/sensors"), 0);
-    ASSERT_GT(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
+    ASSERT_EQ(kos_spi_device_open(&dev_, &bus_, &device_cfg_), 0);
     g_service_rc = -KOS_EACCES;
     EXPECT_EQ(kos_spi_begin(&dev_, in_ms(500)), -KOS_EACCES);
     g_service_rc = 0;

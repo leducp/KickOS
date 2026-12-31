@@ -18,9 +18,13 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/self/events");
+    struct kos_event deaths;
+    if (kos_find_event("/self/events", &deaths) != 0)
+    {
+        return 1;
+    }
     uint32_t bits = 0;
-    while (kos_notify_wait(events, ~0u, KOS_NEVER, &bits) == 0)
+    while (kos_event_wait(deaths, KOS_NEVER, &bits) == 0)
     {
         for (uint32_t i = 0; i < WATCH_BITS; i++)
         {

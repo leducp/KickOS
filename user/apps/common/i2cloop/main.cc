@@ -9,8 +9,8 @@
 #include "loop.h"
 
 #if I2CLOOP_LOCAL
-#include <kickos/apps/i2c_own_bus.h>
 #endif
+#include <kickos/apps/given.h>
 #include <kickos/driver/i2c.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -54,7 +54,7 @@ namespace
     void open_bus()
     {
 #if I2CLOOP_LOCAL
-        check("the bus opens", kickos::apps::i2c_own_bus(&g_bus, "/dev/i2c0"), 0);
+        check("the bus opens", kos_i2c_bus_open(&g_bus, "/dev/i2c0", nullptr), 0);
 #else
         check("the bus connects", kos_i2c_bus_connect(&g_bus, "/svc/i2c"), 0);
 #endif
@@ -140,9 +140,9 @@ namespace
         struct kos_i2c_device_config cfg = {};
         cfg.addr = addr;
         cfg.hz = hz;
-        int32_t const rate = kos_i2c_device_open(d, &g_bus, &cfg);
-        check_that("a device opens", rate > 0);
-        return rate > 0;
+        int32_t const rc = kos_i2c_device_open(d, &g_bus, &cfg);
+        check_that("a device opens", rc == 0);
+        return rc == 0;
     }
 
     void write_of(struct kos_i2c_device* d, uint32_t len, char const* name)
@@ -291,7 +291,7 @@ namespace
 
 int main(int, char**)
 {
-    g_target = kos_grant_endpoint("/svc/target");
+    g_target = kickos::apps::endpoint("/svc/target");
     check("the target is on the bus", ask(loop::ARM, nullptr, 0u).rc, 0);
     open_bus();
     if (g_errors != 0)

@@ -37,12 +37,12 @@ static uint32_t volatile ampping_gate_word = AMPPING_GATE_WORD;
 
 static uint32_t ampping_date(char const* device)
 {
-    kos_window_t const window = kos_grant_mmio(device);
-    if (kos_window_addr(window) == NULL or kos_window_size(window) <= AMPPING_TIMG_DATE)
+    struct kos_window window;
+    if (kos_find_device(device, &window) != 0 or window.size <= AMPPING_TIMG_DATE)
     {
         return AMPBOOK_UNSET;
     }
-    return *(uint32_t const volatile*)((uintptr_t)kos_window_addr(window) + AMPPING_TIMG_DATE);
+    return *(uint32_t const volatile*)((uintptr_t)window.address + AMPPING_TIMG_DATE);
 }
 
 void ampping_gate_arm(struct ampbook_row* book)

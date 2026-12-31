@@ -45,8 +45,8 @@ namespace kickos::test::spi
     inline struct kos_spi_bus_config bus_config(uint32_t bit)
     {
         struct kos_spi_bus_config cfg = {};
-        cfg.notify = NOTE;
-        cfg.events = 1u << bit;
+        cfg.event.notification = NOTE;
+        cfg.event.bits = 1u << bit;
         return cfg;
     }
 
@@ -121,13 +121,23 @@ namespace kickos::test::spi
         int32_t open_device(uint32_t hz, uint8_t mode = 0u)
         {
             struct kos_spi_device_config const cfg = config_of(hz, mode);
-            return kos_spi_device_open(&device, &bus, &cfg);
+            int32_t const rc = kos_spi_device_open(&device, &bus, &cfg);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            return static_cast<int32_t>(device.hz); // the rate, for the cases to check
         }
 
         int32_t device_rc(struct kos_spi_device_config const& cfg)
         {
             struct kos_spi_device d;
-            return kos_spi_device_open(&d, &bus, &cfg);
+            int32_t const rc = kos_spi_device_open(&d, &bus, &cfg);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            return static_cast<int32_t>(d.hz);
         }
 
         // A transfer of `n` bytes that must succeed, whole and in order.
@@ -190,7 +200,7 @@ namespace kickos::test::spi
                 EXPECT_EQ(rc, -KOS_ENOTSUP) << int{bits};
                 continue;
             }
-            ASSERT_GT(rc, 0) << int{bits};
+            ASSERT_EQ(rc, 0) << int{bits};
             uint32_t width = 8u;
             if (bits != 0u)
             {
@@ -473,7 +483,8 @@ namespace kickos::test::spi
         ASSERT_EQ(kos_spi_bus_open_window(&second, TypeParam::OTHER_PLACE, nullptr, &cfg), 0);
         struct kos_spi_device_config const dcfg = config_of(4000000u, MODE_CPOL | MODE_CPHA, KOS_SPI_CS_NONE);
         struct kos_spi_device other;
-        ASSERT_GT(kos_spi_device_open(&other, &second, &dcfg), 3000000);
+        ASSERT_EQ(kos_spi_device_open(&other, &second, &dcfg), 0);
+        ASSERT_GT(other.hz, 3000000u);
 
         std::vector<uint8_t> inner = pattern(50u, 0xA0u);
         std::vector<uint8_t> const inner_sent = inner;
@@ -535,7 +546,7 @@ namespace kickos::test::spi
     {
         struct kos_spi_bus_config const good = bus_config(0u);
         struct kos_spi_bus_config const deaf = {};
-        EXPECT_EQ(kos_spi_bus_open(&this->bus, "/dev/spi0", &deaf), -KOS_EINVAL) << "no event to wait for";
+        EXPECT_EQ(kos_spi_bus_open(&this->bus, "/dev/spi0", &deaf), -KOS_EACCES) << "no event to wait for";
         EXPECT_EQ(this->bus.regs, 0u);
 
         EXPECT_EQ(kos_spi_bus_open(&this->bus, "/dev/spi1", &good), -KOS_ENOENT) << "no such row";

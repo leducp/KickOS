@@ -268,6 +268,7 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
 int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     uint32_t got = 0;
+    bool empty = false;
     // Bounded by n, so a permanently-set status flag costs one pass rather than a hang.
     // Exiting with RDRF asserted loses nothing: RXI is EDGE, so the next byte re-raises.
     for (uint32_t i = 0; i < n; i++)
@@ -308,6 +309,7 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         }
         if ((ssr & rs::SSR_RDRF) == 0u)
         {
+            empty = true;
             break;
         }
         // Reading RDR is what clears RDRF, so the loop makes its own progress.
@@ -315,7 +317,7 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         got++;
         kos_counter_increment(&u->stats->rx_bytes, 1u);
     }
-    return static_cast<int32_t>(got);
+    return kickos::driver::front::read_count(got, empty);
 }
 
 int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)

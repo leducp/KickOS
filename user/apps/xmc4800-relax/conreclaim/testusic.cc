@@ -6,6 +6,7 @@
 // channel, answered 0 once the clock is gated, so nothing reaches the wire after it unless the kernel
 // reclaims the console.
 
+#include <kickos/apps/given.h>
 #include <kickos/driver/uart.h>
 #include <kickos/io/mmio.h> // r32
 #include <kickos/sys.h>
@@ -68,15 +69,15 @@ int main(int, char** argv)
     cfg.parity = KOS_UART_PARITY_NONE;
     cfg.stop_bits = 1;
     struct kos_uart dev = {};
-    int32_t const rate = kos_uart_open(&dev, argv[1], &cfg);
-    if (rate < 0)
+    int32_t const opened = kos_uart_open(&dev, argv[1], &cfg);
+    if (opened != 0)
     {
-        return -rate;
+        return -opened;
     }
     put_text(&dev, "[testusic] driver up (polled TX)\n");
 
     struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kos_grant_endpoint(argv[2]), 0u, KOS_NEVER);
+    kos_reply_recv_opts_init(&opts, kickos::apps::served(argv[2]), 0u, KOS_NEVER);
     char msg[KOS_EP_MSG_MAX];
     while (true)
     {

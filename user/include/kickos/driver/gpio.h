@@ -15,7 +15,7 @@
 // what else its holder can drive is the chip's, docs/reference/gpio.md, and the composition states
 // it with `accepts: [coarse_gate]`.
 //
-// An interrupt on a pin is not part of this class.
+// kos_gpio_watch has a pin raise an event of the program's.
 
 #ifndef KICKOS_DRIVER_GPIO_H
 #define KICKOS_DRIVER_GPIO_H
@@ -110,7 +110,7 @@ extern "C"
     // with the pull and the open drain the board file states. Returns 0 or a negative kos_errno. `*g`
     // is written on every return and is a closed handle on a failure.
     //
-    // Any thread of the task the window is granted to may open it (kos_grant_mmio).
+    // Any thread of the task the window is granted to may open it (kos_find_device).
     //
     // From reset to the open a pin is what the chip leaves it: an input, pulled down on the RP2040 and
     // the RP2350, pulled up on the SAM3X8E, weakly held on the i.MX RT1062, floating on the others. A
@@ -178,11 +178,11 @@ extern "C"
     // handle is 0.
     int32_t kos_gpio_close(struct kos_gpio* g);
 
-    // Have pin `pin` of the handle raise `line` on `trigger`, an enum kos_pin_trigger, into the
-    // notification capability `notify`, which carries the one bit it raises (kos_notify_badge). `line`
-    // is the pin's own line, `kos_grant_irq("sync").cap` for one the composition binds as
-    // `lines: { sync: /pin/PTC3 }`. The caller waits with kos_notify_wait and hands the line back with
-    // kos_gpio_watch_ack. That `line` is this pin's is not checked: another's would be waited on.
+    // Have pin `pin` of the handle raise `event`, a notification the task made and one bit of it, on `trigger`, an
+    // enum kos_pin_trigger. `line` is the pin's own line, `cap` of what kos_find_irq("sync", &line) finds for one the
+    // composition binds as `lines: { sync: /pin/PTC3 }`. The caller waits with kos_event_wait and hands the line
+    // back with kos_gpio_watch_ack. That `line` is this pin's is not checked: another's would be waited on.
+    // No composition says what a pin raises, so an `event` of zero finds none.
     //
     // An edge after a success is never lost, and several before an ack come as one. A level that still
     // stands at the ack comes again. The pin may be an output: whether its own edges are seen is in
@@ -191,11 +191,12 @@ extern "C"
     // A line is watched once. kos_pin_trigger_set changes the trigger of a watched pin, and
     // KOS_PIN_TRIGGER_NONE silences it, as closing its handle does.
     //
-    // Errors: -KOS_EINVAL for a null pointer or a pin that is not the handle's, -KOS_EBADF for a closed
-    // handle, then those of kos_watch, then those of kos_pin_trigger_set. After one of the last the line is watched
+    // Errors: -KOS_EINVAL for a null pointer, a pin that is not the handle's or an event that is not
+    // one bit of a notification, -KOS_EBADF for a closed handle, then those of kos_notify_badge, then
+    // those of kos_watch, then those of kos_pin_trigger_set. After one of the last the line is watched
     // and silent: kos_pin_trigger_set can still give the pin a trigger it has.
     int32_t kos_gpio_watch(struct kos_gpio const* g, kos_pin_t pin, uint32_t trigger, kos_cap_t line,
-                           kos_cap_t notify);
+                           struct kos_event event);
 
     // Hand a watched line back once what raised it is dealt with, so that it can raise again. A wait
     // that covers the line's bit does it too, so the call is for a holder that works before it waits.

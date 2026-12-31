@@ -4,7 +4,6 @@
 // The connect of <kickos/driver/uart.h> and the calls of a UART another task serves, as messages of
 // <kickos/sys/uart.h> to its endpoint, the `ep` of the handle.
 
-#include <kickos/driver/served.h>
 #include <kickos/driver/uart_calls.h>
 
 #include <kickos/sys.h>       // KOS_EP_MSG_MAX
@@ -82,6 +81,10 @@ namespace
         {
             kos_counter_increment(&u->stats->rx_bytes, done);
         }
+        if (got == 0 and n != 0u)
+        {
+            got = -KOS_EAGAIN;
+        }
         return count_or(done, got);
     }
 
@@ -149,12 +152,13 @@ extern "C" int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct
     {
         return bad;
     }
-    int32_t const ep = kickos::driver::served_endpoint(path);
-    if (ep < 0)
+    kos_cap_t ep = KOS_CAP_NONE;
+    int const found = kos_find_endpoint(path, &ep);
+    if (found != 0)
     {
-        return ep;
+        return found;
     }
-    int32_t const rate = kos_uart_configure(static_cast<kos_cap_t>(ep), cfg->baud, cfg->data_bits,
+    int32_t const rate = kos_uart_configure(ep, cfg->baud, cfg->data_bits,
                                             cfg->parity, cfg->stop_bits);
     if (rate == 0)
     {
@@ -164,12 +168,14 @@ extern "C" int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct
     {
         return rate;
     }
-    u->ep = static_cast<kos_cap_t>(ep);
+    u->ep = ep;
+    u->baud = static_cast<uint32_t>(rate);
+    (void)kos_find_event(path, &u->event); // all zero in a task that does not watch the path
     u->stats = cfg->stats;
     u->calls = &kickos::uart::proxy::SERVICE;
     if (u->stats != nullptr)
     {
         kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES);
     }
-    return rate;
+    return 0;
 }

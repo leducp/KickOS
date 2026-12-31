@@ -89,7 +89,21 @@ namespace selftest
         }
         char name[16];
         (void)ksnprintf(name, sizeof(name), "/amp/%u", static_cast<unsigned>(port));
-        return kos_grant_endpoint(name);
+        kos_cap_t cap = KOS_CAP_NONE;
+        int rc = 0;
+        if (node == KOS_AMP_SELF_NODE)
+        {
+            rc = kos_find_served(name, &cap);
+        }
+        else
+        {
+            rc = kos_find_endpoint(name, &cap);
+        }
+        if (rc != 0)
+        {
+            return KOS_CAP_NONE;
+        }
+        return cap;
     }
 
     // The port this image serves and its local endpoint's capability. KOS_AMP_NO_ENTRY /
@@ -504,7 +518,7 @@ namespace selftest
         {
             return 1;
         }
-        volatile int64_t* const out = reinterpret_cast<volatile int64_t*>(at.base);
+        volatile int64_t* const out = static_cast<volatile int64_t*>(at.address);
         char body[4] = {};
         out[AG_SEND] = kos_send(static_cast<kos_cap_t>(out[AG_CROSSING]), body,
                                       sizeof(body), KOS_POLL);
@@ -533,7 +547,7 @@ namespace selftest
         // carries WAIT and no SIGNAL.
         char body[4] = {};
         int32_t const mine = kos_send(crossing, body, sizeof(body), KOS_POLL);
-        kos_window const w = {reinterpret_cast<uintptr_t>(blk), SCRATCH_BLK, KOS_WINDOW_MEMORY, 0};
+        kos_window const w = {blk, SCRATCH_BLK, 0u, KOS_WINDOW_MEMORY, 0};
         TAP_CHECK(PeerRun("ampgat").windows(&w, 1).start(&t) == 0);
         TAP_CHECK(peer_dead_status(t) == 0);
         int64_t const ran = out[AG_RAN];
@@ -560,9 +574,10 @@ namespace selftest
     // at the share's base. 0 where its composition maps none.
     uintptr_t amp_share_view(size_t* size)
     {
-        kos_window_t const region = kos_grant_mem("/shm/share");
-        *size = kos_window_size(region);
-        return reinterpret_cast<uintptr_t>(kos_window_addr(region));
+        struct kos_window region;
+        (void)kos_find_memory("/shm/share", &region); // all zero in a task that does not map it
+        *size = region.size;
+        return reinterpret_cast<uintptr_t>(region.address);
     }
 
 #if KICKOS_MEMORY_ENFORCED && KICKOS_AMP_USER_SHARE_SIZE != 0
@@ -587,9 +602,10 @@ namespace selftest
 #if KICKOS_HAVE_ASPACE
         // A window over a part of the share, which no pool frame backs, where the composition gives
         // main one: the spawn that seated main admitted it.
-        kos_window_t const wide = kos_grant_mem("/shm/wide");
-        uintptr_t const wide_view = reinterpret_cast<uintptr_t>(kos_window_addr(wide));
-        size_t const wide_size = kos_window_size(wide);
+        struct kos_window wide;
+        (void)kos_find_memory("/shm/wide", &wide); // all zero where the composition has none
+        uintptr_t const wide_view = reinterpret_cast<uintptr_t>(wide.address);
+        size_t const wide_size = wide.size;
         tap::diag("share part window: 0x%lx bytes at 0x%lx", static_cast<unsigned long>(wide_size),
                   static_cast<unsigned long>(wide_view));
         if (wide_view != 0)
@@ -601,8 +617,7 @@ namespace selftest
         void* const mine = scratch_block();
         TAP_CHECK(mine != nullptr);
         uintptr_t const part = KOS_AMP_SHARE_BASE + amp_share_lines(g);
-        kos_window const w = {part, static_cast<uint32_t>(g), KOS_WINDOW_MEMORY,
-                              KOS_AMP_SHARE_WINDOW_FLAGS};
+        kos_window const w = {reinterpret_cast<void*>(part), static_cast<uint32_t>(g), 0u, KOS_WINDOW_MEMORY, KOS_AMP_SHARE_WINDOW_FLAGS};
         kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
         TAP_HOLD(hold.task(&t));

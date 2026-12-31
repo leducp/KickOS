@@ -29,7 +29,6 @@ int i2c_main(int argc, char** argv);
 namespace
 {
     constexpr kos_cap_t SERVED = 0x41;
-    constexpr kos_cap_t EVENTS = 0x43;
     constexpr int64_t MS = 1000000;
     constexpr int64_t START = 0x300000000; // past 32 bits, as a deadline crosses in two words
     constexpr int32_t HEADER = sizeof(struct kos_bus_rsp);
@@ -100,8 +99,6 @@ namespace
         uint32_t counted = 0u; // what a failed transfer counts
         Bytes written;         // by the last transfer
         kos_monotonic_t until = {};
-        kos_cap_t events = EVENTS;
-        uint32_t armed = 0u; // the events the last open was given
         size_t refused_receive = 0u; // the receive, from 1, that answers `refusal`, 0 for none
         int32_t refusal = 0;
         int status = -1; // of its exit
@@ -199,23 +196,19 @@ extern "C"
         throw Exited{status};
     }
 
-    kos_cap_t kos_grant_endpoint(char const* name)
+    int kos_find_served(char const* name, kos_cap_t* out)
     {
         EXPECT_STREQ(name, "/svc/i2c");
-        return SERVED;
+        *out = SERVED;
+        return 0;
     }
 
-    uint16_t const* kos_grant_addresses(char const* name, uint32_t* count)
+    int kos_find_addresses(char const* name, uint16_t const** out, uint32_t* count)
     {
         EXPECT_STREQ(name, "/svc/i2c");
+        *out = ADDRESSES;
         *count = 3u;
-        return ADDRESSES;
-    }
-
-    kos_cap_t kos_grant_notify(char const* name)
-    {
-        EXPECT_STREQ(name, "/self/events");
-        return g.events;
+        return 0;
     }
 
     int32_t kos_i2c_bus_open(struct kos_i2c_bus* b, char const* name, struct kos_i2c_bus_config const* cfg)
@@ -223,8 +216,7 @@ extern "C"
         EXPECT_STREQ(name, "/dev/i2c1");
         EXPECT_EQ(b->calls, nullptr) << "a bus opened over an open handle";
         g.calls.push_back("open");
-        g.armed = cfg->events;
-        EXPECT_TRUE(cfg->events == 0u or cfg->notify == EVENTS) << "its events are of no notification";
+        EXPECT_EQ(cfg, nullptr) << "the open finds the event of the bus itself";
         *b = {};
         int32_t const rc = next(g.open_rcs);
         if (rc == 0)
@@ -592,16 +584,6 @@ namespace
         send.plain = true;
         EXPECT_EQ(run({send, writes(A)}), -1);
         EXPECT_EQ(g.replies.size(), 1u);
-    }
-
-    TEST_F(I2cProgram, it_opens_with_every_event_it_watches_or_with_none)
-    {
-        EXPECT_EQ(run({}), -1);
-        EXPECT_EQ(g.armed, 0xFFFFFFFFu);
-        g = Model();
-        g.events = KOS_CAP_NONE;
-        EXPECT_EQ(run({}), -1);
-        EXPECT_EQ(g.armed, 0u);
     }
 
     TEST_F(I2cProgram, what_it_cannot_start_with_is_its_exit_status)

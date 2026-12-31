@@ -287,8 +287,8 @@ namespace kickos
         {
 #if KICKOS_ARCH_HAS_PORTS
             struct arch_port_set& p = t->ports;
-            p.range[p.count].base = static_cast<uint16_t>(w.base);
-            p.range[p.count].last = static_cast<uint16_t>(w.base + w.size - 1u);
+            p.range[p.count].base = static_cast<uint16_t>(window_base(w));
+            p.range[p.count].last = static_cast<uint16_t>(window_base(w) + w.size - 1u);
             p.places = static_cast<uint8_t>(p.places | ((place & 3u) << (2u * p.count)));
             p.count++;
 #endif
@@ -305,10 +305,10 @@ namespace kickos
 #else
             size = ram_grant_extent(w.size);
             rights = window_memory_attr(w.flags);
-            grant_sync(nullptr, w.base, size, rights);
+            grant_sync(nullptr, window_base(w), size, rights);
 #endif
         }
-        bool const seated = t->set.add_window(w.base, size, rights, place, w.flags);
+        bool const seated = t->set.add_window(window_base(w), size, rights, place, w.flags);
         KICKOS_ASSERT(seated);
     }
 

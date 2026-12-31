@@ -8,20 +8,13 @@
 #define KICKOS_SYSTEM_DRIVER_FRONT_ETH_ENGINE_H
 
 #include <kickos/driver/eth.h>
-#include <kickos/sys/cap_index.h>
 
 #include <stdint.h>
-
-namespace kickos::eth
-{
-    // The notification of a zeroed configuration: the standard output's place, where none can be.
-    constexpr kos_cap_t NOT_NAMED = KOS_CAP_STDOUT;
-}
 
 namespace kickos::eth::engine
 {
     // `window` is the place of the port's registers in the task's window list, `name` its board row's.
-    // `e` is all zero, and the front zeroes it again after a refusal.
+    // `e` is all zero but its `event`, one bit, whose lines are armed, and the front zeroes it again after a refusal.
     int32_t open(struct kos_eth* e, uint32_t window, char const* name, struct kos_eth_config* cfg);
 
     int32_t rx_take(struct kos_eth* e, void const** frame);

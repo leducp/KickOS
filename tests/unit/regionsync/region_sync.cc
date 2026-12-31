@@ -229,7 +229,7 @@ namespace
 
         static void seat_window(uintptr_t base, uint8_t flags, uint8_t place)
         {
-            kos_window const w = {base, BLOCK, KOS_WINDOW_MEMORY, flags};
+            kos_window const w = {reinterpret_cast<void*>(base), BLOCK, 0u, KOS_WINDOW_MEMORY, flags};
             kickos::task_window_seat(task(), w, place);
         }
 

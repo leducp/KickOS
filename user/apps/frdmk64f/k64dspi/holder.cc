@@ -15,6 +15,7 @@
 
 #include "witness.h"
 
+#include <kickos/apps/given.h>
 #include <kickos/driver/spi.h>
 
 #include <stddef.h>
@@ -64,8 +65,7 @@ namespace
 
     int32_t open_bus(struct kos_spi_bus* b)
     {
-        struct kos_spi_bus_config const cfg = {};
-        return kos_spi_bus_open(b, "/dev/spi0", &cfg);
+        return kos_spi_bus_open(b, "/dev/spi0", nullptr);
     }
 
     void halter(void* arg)
@@ -78,10 +78,10 @@ namespace
     void halted_transfer(struct kos_spi_bus* bus, uintptr_t win)
     {
         struct kos_spi_device slow;
-        int32_t const hz = open_device(&slow, bus, SLOW_HZ);
-        if (hz <= 0)
+        int32_t const rc = open_device(&slow, bus, SLOW_HZ);
+        if (rc != 0)
         {
-            give_up("slow device open", hz);
+            give_up("slow device open", rc);
         }
         int const lowered = kos_thread_set_priority(HOLDER_RUN_PRIO);
         if (lowered != 0)
@@ -101,9 +101,9 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const window = kos_grant_mmio("/raw/dspi0");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < mmap::DSPI0_SIZE)
+    struct kos_window const window = kickos::apps::device("/raw/dspi0");
+    uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
+    if (window.size < mmap::DSPI0_SIZE)
     {
         give_up("no /raw/dspi0 window", -1);
     }
@@ -116,7 +116,7 @@ int main(int, char**)
     }
     struct kos_spi_device fast;
     rc = open_device(&fast, &bus, FAST_HZ);
-    if (rc <= 0)
+    if (rc != 0)
     {
         give_up("device open", rc);
     }
@@ -127,13 +127,13 @@ int main(int, char**)
         transfer(&fast, SHORT_LEN));
 
     struct kos_spi_device slowest;
-    uint32_t const f = kos_periph_clock_hz(kos_window_index(window));
+    uint32_t const f = kos_periph_clock_hz(window.place);
     rc = open_device(&slowest, &bus, f / SLOWEST_DIV);
-    if (rc <= 0)
+    if (rc != 0)
     {
         give_up("slowest device open", rc);
     }
-    say("[k64dspi] slowest pair at %d Hz\n", rc);
+    say("[k64dspi] slowest pair at %d Hz\n", static_cast<int32_t>(slowest.hz));
     say("[k64dspi] slowest-pair transfer rc=%d (want 2)\n", transfer(&slowest, 2u));
 
     say("[k64dspi] bus close rc=%d (want 0)\n", kos_spi_bus_close(&bus));
@@ -154,7 +154,7 @@ int main(int, char**)
         give_up("bus reopen", rc);
     }
     rc = open_device(&fast, &bus, FAST_HZ);
-    if (rc <= 0)
+    if (rc != 0)
     {
         give_up("device reopen", rc);
     }

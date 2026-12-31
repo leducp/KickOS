@@ -31,7 +31,7 @@ extern "C"
         {
             return 0u;
         }
-        return at.base;
+        return (uintptr_t)at.address;
     }
 
     // kos_device_block_regs for an engine that states no extent.
@@ -49,7 +49,7 @@ extern "C"
         {
             // A place given back leaves a hole below the others.
             if (kos_window_get(k, &held) == 0 and held.kind == KOS_WINDOW_DEVICE
-                and held.base == base)
+                and (uintptr_t)held.address == base)
             {
                 return k;
             }

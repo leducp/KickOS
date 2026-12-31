@@ -77,8 +77,8 @@ namespace
     struct kos_i2c_bus_config lines()
     {
         struct kos_i2c_bus_config cfg = {};
-        cfg.notify = NOTE;
-        cfg.events = 1u << NOTE_BIT;
+        cfg.event.notification = NOTE;
+        cfg.event.bits = 1u << NOTE_BIT;
         return cfg;
     }
 
@@ -141,7 +141,12 @@ namespace
             struct kos_i2c_device_config cfg = {};
             cfg.hz = hz;
             cfg.addr = addr;
-            return kos_i2c_device_open(d, &bus, &cfg);
+            int32_t const rc = kos_i2c_device_open(d, &bus, &cfg);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            return static_cast<int32_t>(d->hz); // the rate, for the cases to check
         }
 
         int32_t write_until(uint32_t n, int64_t until)
@@ -324,7 +329,7 @@ TEST_F(DwI2c, open_refuses_what_it_was_not_handed)
     EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/i2c9", &cfg), -KOS_ENOENT);
     EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/gpio0", &cfg), -KOS_ENOENT) << "a name of another class";
     struct kos_i2c_bus_config const none = {};
-    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &none), -KOS_EINVAL) << "it waits on its line";
+    EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &none), -KOS_EACCES) << "it waits on its line";
     g_held.size = reg::SPAN - 4u;
     EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EBADF) << "a window short of the block";
     g_held.size = WINDOW_SIZE;
@@ -333,12 +338,24 @@ TEST_F(DwI2c, open_refuses_what_it_was_not_handed)
     EXPECT_EQ(g_host->enables + g_host->disables, 0u) << "nothing above reached the block";
 }
 
-TEST_F(DwI2c, open_in_a_thread_that_bound_no_notification_is_eperm_with_the_block_untouched)
+TEST_F(DwI2c, the_open_takes_the_event_of_the_bus_s_lines)
+{
+    kickos::test::g_events["/raw/i2c0"] = {NOTE, 1u << NOTE_BIT};
+    ASSERT_EQ(kos_i2c_bus_open(&bus, BUS, nullptr), 0);
+    EXPECT_EQ(bus.event.notification, NOTE);
+    EXPECT_EQ(bus.event.bits, 1u << NOTE_BIT);
+    ASSERT_FALSE(kickos::test::g_arms.empty());
+    EXPECT_EQ(kickos::test::g_arms.back().bits, 1u << NOTE_BIT);
+    EXPECT_EQ(kos_i2c_bus_close(&bus), 0);
+    kickos::test::events_reset();
+}
+
+TEST_F(DwI2c, open_in_a_thread_off_the_line_s_core_is_eperm_with_the_block_untouched)
 {
     struct kos_i2c_bus_config const cfg = lines();
-    g_host->waits_left = 0u;
-    g_host->wait_rc = -KOS_EPERM;
+    kickos::test::g_arm_rc = -KOS_EPERM;
     EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_EPERM);
+    kickos::test::events_reset();
     EXPECT_EQ(bus.calls, nullptr);
     EXPECT_EQ(g_host->enables + g_host->disables, 0u);
 }

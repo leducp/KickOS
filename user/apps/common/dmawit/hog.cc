@@ -37,7 +37,7 @@ int main(int, char**)
     {
         return 2;
     }
-    dmawit::Report* const report = dmawit::report_of(reinterpret_cast<void*>(w.base));
+    dmawit::Report* const report = dmawit::report_of(w.address);
 
     uint32_t n = 0;
     for (size_t size = LARGEST; size >= PAGE; size = size / 2u)

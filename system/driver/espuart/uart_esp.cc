@@ -110,7 +110,7 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     kos_counter_increment(&u->stats->rx_bytes, cnt);
     // AFTER the drain: refused while the threshold still holds.
     r32(u->regs + ru::OFF_INT_CLR) = ru::RXFIFO_FULL_INT;
-    return static_cast<int32_t>(cnt);
+    return kickos::driver::front::read_count(cnt, cnt < n);
 }
 
 int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)

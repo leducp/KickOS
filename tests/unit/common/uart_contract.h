@@ -188,17 +188,6 @@ namespace kickos::test::uart
         EXPECT_EQ(this->uart.ep, 0u);
     }
 
-    // The first check of every open: nothing of the part is read or written yet.
-    TYPED_TEST_P(UartContract, a_malformed_request_is_refused_unbound_before_any_write)
-    {
-        this->uart.regs = 0xDEAD0000u;
-        this->cfg.rsv = 1u;
-        uint32_t const writes = this->bench.writes();
-        EXPECT_EQ(this->bench.open(&this->uart, &this->cfg), -KOS_EINVAL);
-        EXPECT_EQ(this->uart.regs, 0u);
-        EXPECT_EQ(this->bench.writes(), writes);
-    }
-
     TYPED_TEST_P(UartContract, a_place_with_no_device_window_is_refused_unbound_before_any_write)
     {
         this->uart.regs = 0xDEAD0000u;
@@ -365,7 +354,6 @@ namespace kickos::test::uart
     }
 
     REGISTER_TYPED_TEST_SUITE_P(UartContract, a_refused_open_leaves_the_object_unbound,
-                                a_malformed_request_is_refused_unbound_before_any_write,
                                 a_place_with_no_device_window_is_refused_unbound_before_any_write,
                                 a_close_reaches_the_channel_and_answers_0,
                                 stick_parity_is_framed_or_refused_with_nothing_written,

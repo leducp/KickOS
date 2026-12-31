@@ -18,13 +18,13 @@
 
 void ampping_gate_serve(struct ampbook_row* book)
 {
-    kos_window_t const rtc = kos_grant_mmio("/raw/rtc");
-    if (kos_window_addr(rtc) == NULL)
+    struct kos_window rtc;
+    if (kos_find_device("/raw/rtc", &rtc) != 0)
     {
         return;
     }
     uint32_t const volatile* const low
-        = (uint32_t const volatile*)((uintptr_t)kos_window_addr(rtc) + GATE_RTC_TIME_LOW);
+        = (uint32_t const volatile*)((uintptr_t)rtc.address + GATE_RTC_TIME_LOW);
     uint32_t const before = *low;
     kos_sleep_for(kos_us(100u));
     atomic_store_explicit(&book[KOS_AMP_SELF_NODE].gate_clock, *low - before, memory_order_release);

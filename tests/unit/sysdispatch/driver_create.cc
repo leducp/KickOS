@@ -341,7 +341,7 @@ namespace kickos
             ASSERT_EQ(watch_call(c, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, bit, nullptr), 0);
             g_block.caps[1] = {line, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER};
             g_block.p.cap_count = 2;
-            g_block.window = {STUB_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
+            g_block.window = {reinterpret_cast<void*>(STUB_DEVICE_BASE), 0x100u, 0u, KOS_WINDOW_DEVICE, 0u};
             g_block.p.windows = &g_block.window;
             g_block.p.window_count = 1;
             kos_task_t h = KOS_TASK_NONE;
@@ -460,7 +460,7 @@ namespace kickos
             root(AUTH_TASKS | AUTH_CONSOLE);
             console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
             ASSERT_EQ(publish(), 0);
-            g_block.window = {STUB_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
+            g_block.window = {reinterpret_cast<void*>(STUB_DEVICE_BASE), 0x100u, 0u, KOS_WINDOW_DEVICE, 0u};
             g_block.p.windows = &g_block.window;
             g_block.p.window_count = 1;
             refused("con", -KOS_EPERM, "a window without the memory authority");
@@ -479,7 +479,7 @@ namespace kickos
             root(AUTH_TASKS | AUTH_CONSOLE);
             console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
             ASSERT_EQ(publish(), 0);
-            g_block.window = {STUB_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
+            g_block.window = {reinterpret_cast<void*>(STUB_DEVICE_BASE), 0x100u, 0u, KOS_WINDOW_DEVICE, 0u};
             g_block.p.windows = &g_block.window;
             g_block.p.window_count = 1;
             refused("peer", -KOS_EPERM, "a window without the memory authority");

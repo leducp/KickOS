@@ -173,11 +173,10 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
     return running;
 }
 
-int32_t read(struct kos_uart*, unsigned char*, uint32_t)
+int32_t read(struct kos_uart*, unsigned char*, uint32_t n)
 {
-    // TX-only channel: CCR_WORD arms MODE_ASC and TBIEN alone, so nothing latches a received
-    // byte and 0 is the true count.
-    return 0;
+    // TX-only channel: CCR_WORD arms MODE_ASC and TBIEN alone, so nothing latches a received byte.
+    return kickos::driver::front::read_count(0u, n != 0u);
 }
 
 int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)

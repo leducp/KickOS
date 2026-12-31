@@ -15,7 +15,12 @@ namespace
 
 int main(int, char** argv)
 {
-    kos_cap_t const ep = kos_grant_endpoint(argv[1]);
+    kos_cap_t ep = KOS_CAP_NONE;
+    kos_line_t line;
+    if (kos_find_served(argv[1], &ep) != 0 or kos_find_irq("irq", &line) != 0)
+    {
+        return KOS_EACCES;
+    }
     while (true)
     {
         struct kos_reply_recv_opts opts;
@@ -30,7 +35,7 @@ int main(int, char** argv)
         {
             continue;
         }
-        driver_witness::TwinAnswer const answer = {kos_grant_irq("irq").index, g_answered + 1u};
+        driver_witness::TwinAnswer const answer = {line.index, g_answered + 1u};
         int const rc = kos_reply(opts.info.reply_to, &answer, sizeof(answer));
         if (rc == 0)
         {

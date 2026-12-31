@@ -6,6 +6,7 @@
 // output for as long as it takes to set its level, then an input that keeps it (GPIOWATCH_THROUGH_INPUT),
 // or an input its own pull moves (GPIOWATCH_BY_PULL).
 
+#include <kickos/apps/given.h>
 #include <kickos/driver/gpio.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -161,12 +162,12 @@ namespace
         check("it left before the ack", (go(g_a, not active), heard(QUIET_MS)), 0);
     }
 
-    void both_pins(kos_cap_t line, kos_cap_t note)
+    void both_pins(kos_cap_t line)
     {
         check("no trigger while the pins are placed", kos_pin_trigger_set(GPIOWATCH_A, KOS_PIN_TRIGGER_NONE), 0);
         go(g_a | g_b, false);
         check("the first pin rises", kos_pin_trigger_set(GPIOWATCH_A, KOS_PIN_TRIGGER_RISE), 0);
-        check("the second pin rises", kos_gpio_watch(&g_pins, GPIOWATCH_B, KOS_PIN_TRIGGER_RISE, line, note), 0);
+        check("the second pin rises", kos_gpio_watch(&g_pins, GPIOWATCH_B, KOS_PIN_TRIGGER_RISE, line, {g_note, BIT_B}), 0);
         check("neither moved", heard(QUIET_MS), 0);
         check("the second alone", (go(g_b, true), heard(WAKE_MS)), BIT_B);
         go(g_b, false);
@@ -192,27 +193,26 @@ int main(int, char**)
     g_b = kos_gpio_bit(&g_pins, GPIOWATCH_B);
     go(g_a | g_b, false);
 
-    kos_cap_t note_b = KOS_CAP_NONE;
-    if (kos_notify_create(&g_note) != 0 or kos_notify_badge(g_note, 1u, &note_b) != 0)
+    if (kos_notify_create(&g_note) != 0)
     {
         printf("[gpiowatch] ERROR: no notification\n");
         return 1;
     }
-    kos_cap_t const line_a = kos_grant_irq("a").cap;
-    kos_cap_t const line_b = kos_grant_irq("b").cap;
-    check("a pin with no trigger", kos_gpio_watch(&g_pins, GPIOWATCH_A, 7u, line_a, g_note),
+    kos_cap_t const line_a = kickos::apps::line("a").cap;
+    kos_cap_t const line_b = kickos::apps::line("b").cap;
+    check("a pin with no trigger", kos_gpio_watch(&g_pins, GPIOWATCH_A, 7u, line_a, {g_note, BIT_A}),
           -KOS_EINVAL);
     check("is watched and quiet", (go(g_a, true), heard(QUIET_MS)), 0);
     go(g_a, false);
     check("until it has one", kos_pin_trigger_set(GPIOWATCH_A, KOS_PIN_TRIGGER_RISE), 0);
     check("a pin of nobody's", kos_pin_trigger_set(GPIOWATCH_OTHER, KOS_PIN_TRIGGER_RISE), -KOS_EACCES);
     check("a line watched already",
-          kos_gpio_watch(&g_pins, GPIOWATCH_A, KOS_PIN_TRIGGER_FALL, line_a, g_note), -KOS_EBUSY);
+          kos_gpio_watch(&g_pins, GPIOWATCH_A, KOS_PIN_TRIGGER_FALL, line_a, {g_note, BIT_A}), -KOS_EBUSY);
 
     edges();
     level(KOS_PIN_TRIGGER_HIGH, true, "the high level");
     level(KOS_PIN_TRIGGER_LOW, false, "the low level");
-    both_pins(line_b, note_b);
+    both_pins(line_b);
 
     check("the pins close", kos_gpio_close(&g_pins), 0);
     if (not g_ok)

@@ -283,6 +283,7 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
 int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     uint32_t got = 0;
+    bool empty = false;
     for (uint32_t i = 0; i < n; i++)
     {
         // SR is the FIRST HALF of every clear sequence on this part (RM0383 sec.19.6.1), so
@@ -292,6 +293,7 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         {
             if (parity_early(sr))
             {
+                empty = true;
                 break;
             }
             unsigned char byte = 0;
@@ -304,13 +306,14 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         }
         if ((sr & ru::SR_RXNE) == 0u)
         {
+            empty = true;
             break;
         }
         dst[got] = static_cast<unsigned char>(r32(u->regs + ru::DR_OFFSET) & 0xFFu);
         got++;
         kos_counter_increment(&u->stats->rx_bytes, 1u);
     }
-    return static_cast<int32_t>(got);
+    return kickos::driver::front::read_count(got, empty);
 }
 
 int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)

@@ -57,7 +57,7 @@ namespace kickos::usb::dw
         // The UsbDev interface. bring_up sleeps through the core's change to device mode, and answers
         // kos_periph_enable's refusal, -KOS_EIO for a core that does not end its reset or a flush of its
         // FIFOs, or -KOS_ETIMEDOUT for one that stays a host.
-        int32_t bring_up(kos_window_t window, struct kos_uart_stats* stats);
+        int32_t bring_up(struct kos_window const& window, struct kos_uart_stats* stats);
         void attach();
         uint32_t take_events();
         uint32_t take_buff_status();

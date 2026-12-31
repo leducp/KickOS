@@ -10,6 +10,7 @@
 #include "usbcon_engine.h"
 
 #include <kickos/config/system.h> // KICKOS_MAX_SPAWN_GRANTS
+#include <kickos/driver/line_arm.h>
 #include <kickos/driver/usb_cdc_device.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -33,8 +34,6 @@ namespace
     namespace usb = kickos::usb;
     namespace engine = kickos::usbcon;
 
-    // Whatever its task watches: a bit that is not the controller's costs one pass that finds nothing.
-    constexpr uint32_t ANY_EVENT = 0xFFFFFFFFu;
     // A boot's output waits here until a host reads it.
     constexpr uint32_t TX_SIZE = 1024u;
     constexpr uint32_t SEGMENT = 64u;
@@ -297,28 +296,29 @@ namespace
             {
                 end(-KOS_ENOENT);
             }
-            kos_window_t const window = kos_grant_mmio(device);
-            if (kos_window_addr(window) == nullptr)
+            struct kos_window window;
+            if (kos_find_device(device, &window) != 0)
             {
                 end(-KOS_EACCES);
             }
             console_ = (kos_self()->flags & KOS_TABLE_TASK_CONSOLE) != 0u;
             kos_byte_ring_init(&tx_, tx_bytes_, TX_SIZE);
             kos_byte_ring_init(&rx_, rx_bytes_, engine::RX_SIZE);
-            uint32_t badge = KOS_BADGE_NONE;
-            for (kos_cap_t cap = kos_grant_watcher(0u, &badge); cap != KOS_CAP_NONE;
-                 cap = kos_grant_watcher(watcher_count_, &badge))
+            Watcher found = {};
+            while (kos_find_watcher(watcher_count_, &found.cap, &found.badge) == 0)
             {
-                watchers_[watcher_count_] = {cap, badge};
+                watchers_[watcher_count_] = found;
                 watcher_count_++;
             }
-            events_ = kos_grant_notify("/self/events");
-            // The first wait forgets what an edge line raised before it, so it comes ahead of the
-            // bring-up.
-            int const armed = kos_notify_wait(events_, ANY_EVENT, KOS_POLL, nullptr);
-            if (armed != 0 and armed != -KOS_EAGAIN)
+            // Arming drops what an edge line raised before, so it comes ahead of the bring-up.
+            int32_t const armed = kickos::driver::lines_arm(device, {}, &event_);
+            if (armed != 0)
             {
                 end(armed);
+            }
+            if (event_.bits == 0u)
+            {
+                end(-KOS_EACCES);
             }
             // A USB error of any controller counts as framing. A packet has no parity and no noise flag.
             kos_uart_stats_measure(&stats_, KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED | KOS_UART_STAT_RX_BYTES
@@ -333,9 +333,15 @@ namespace
 
         [[noreturn]] void run(char const* path)
         {
+            kos_cap_t ep = KOS_CAP_NONE;
+            int const served = kos_find_served(path, &ep);
+            if (served != 0)
+            {
+                end(served);
+            }
             struct kos_reply_recv_opts opts;
-            kos_reply_recv_opts_init(&opts, kos_grant_endpoint(path), 0u, KOS_NEVER);
-            opts.notify_cap = events_;
+            kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
+            opts.notify_cap = event_.notification;
             unsigned char msg[KOS_EP_MSG_MAX];
             kos_reply_t client = KOS_REPLY_NONE;
             size_t answer = 0u;
@@ -346,7 +352,7 @@ namespace
                 {
                     opts.until = kept_[0].until;
                 }
-                opts.notify = ANY_EVENT;
+                opts.notify = event_.bits;
                 int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
                 client = KOS_REPLY_NONE;
                 answer = 0u;
@@ -385,7 +391,7 @@ namespace
         engine::Controller controller_;
         usb::Cdc<engine::Controller, engine::Speed> cdc_{controller_, &tx_, &rx_, &stats_};
         bool console_ = false;
-        kos_cap_t events_ = KOS_CAP_NONE;
+        struct kos_event event_ = {};
         bool tx_short_ = false;
         Watcher watchers_[KICKOS_MAX_SPAWN_GRANTS];
         uint32_t watcher_count_ = 0u;

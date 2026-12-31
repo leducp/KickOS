@@ -34,7 +34,12 @@ int32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     {
         return -KOS_EBADF;
     }
-    return u->calls->write(u, src, n);
+    int32_t const took = u->calls->write(u, src, n);
+    if (took == 0 and n != 0u)
+    {
+        return -KOS_EAGAIN;
+    }
+    return took;
 }
 
 int32_t kos_uart_flush(struct kos_uart* u)

@@ -77,11 +77,11 @@ namespace kickos::rpusb
             }
         }
 
-        int32_t bring_up(kos_window_t window, struct kos_uart_stats* counters)
+        int32_t bring_up(struct kos_window const& window, struct kos_uart_stats* counters)
         {
             stats = counters;
             // One window: the DPRAM, and the register block above it.
-            dpram = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+            dpram = reinterpret_cast<uintptr_t>(window.address);
             regs = dpram + (reg::REGS_BASE - reg::DPRAM_BASE);
             // RESETS and CLOCKS are the kernel's. If chip init refused (the crystal did not
             // come up) the block is still in reset, and the first access below faults this thread.

@@ -5,6 +5,7 @@
 // instance gives up on its device and ends before its first receive. The next one serves, long after the
 // init started it.
 
+#include <kickos/apps/given.h>
 #include <kickos/driver/uart.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -31,11 +32,14 @@ namespace
         {
             int32_t const took = kos_uart_write(uart, reinterpret_cast<unsigned char const*>(bytes) + done,
                                                 static_cast<uint32_t>(n - done));
-            if (took < 0)
+            if (took > 0)
+            {
+                done += static_cast<size_t>(took);
+            }
+            else if (took != -KOS_EAGAIN)
             {
                 return;
             }
-            done += static_cast<size_t>(took);
         }
     }
 
@@ -55,12 +59,12 @@ int main(int, char** argv)
     cfg.parity = KOS_UART_PARITY_NONE;
     cfg.stop_bits = 1;
     struct kos_uart uart = {};
-    int32_t const rate = kos_uart_open(&uart, argv[1], &cfg);
-    if (rate < 0)
+    int32_t const opened = kos_uart_open(&uart, argv[1], &cfg);
+    if (opened != 0)
     {
-        return -rate;
+        return -opened;
     }
-    auto const starts = static_cast<drvready::Starts volatile*>(kos_window_addr(kos_grant_mem("/shm/starts")));
+    auto const starts = kickos::apps::memory<drvready::Starts volatile>("/shm/starts");
     uint32_t const start = starts->count + 1u;
     starts->count = start;
     if (start == 1u)
@@ -73,7 +77,7 @@ int main(int, char** argv)
     say(&uart, "[latecon] ready late\r\n");
 
     struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kos_grant_endpoint(argv[2]), 0u, KOS_NEVER);
+    kos_reply_recv_opts_init(&opts, kickos::apps::served(argv[2]), 0u, KOS_NEVER);
     char msg[KOS_EP_MSG_MAX];
     starts->ready = 1u;
     while (true)

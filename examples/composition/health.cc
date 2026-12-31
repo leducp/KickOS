@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The health checker, the same on every board. The composition lists what it `watches`; the
-// init raises bit i of /self/events each time the i-th of those dies, after applying its
-// restart counter, and kos_task_status answers that task's state. It maps /shm/history
+// The health checker, the same on every board. The composition lists what it `watches`: the init
+// raises the event of a task each time that task dies, after applying its restart counter.
+// "/self/events" is all of them at once, bit i for the i-th of the list, whose state
+// kos_task_status answers. It maps /shm/history
 // read-only, so a death is logged with the last reading the sensor wrote. What to do about a
 // death is this task's decision: this one reports it.
 
@@ -16,16 +17,17 @@
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/self/events");
-    kos_window_t const history_window = kos_grant_mem("/shm/history");
-    auto const hist = static_cast<history const*>(kos_window_addr(history_window));
-    if (hist == nullptr or kos_window_size(history_window) < sizeof(history))
+    struct kos_event deaths;
+    struct kos_window shared;
+    if (kos_find_event("/self/events", &deaths) != 0 or kos_find_memory("/shm/history", &shared) != 0
+        or shared.size < sizeof(history))
     {
         return 0;
     }
+    auto const hist = static_cast<history const*>(shared.address);
 
     uint32_t bits = 0;
-    while (kos_notify_wait(events, ~0u, KOS_NEVER, &bits) == 0)
+    while (kos_event_wait(deaths, KOS_NEVER, &bits) == 0)
     {
         uint32_t last = 0;
         bool const have_last = history_latest(hist, &last);

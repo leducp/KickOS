@@ -5,6 +5,7 @@
 // sends, answers a one-byte call `Q` with the count and any other call with success, and ends when its
 // endpoint dies.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -22,7 +23,7 @@ int main(int, char**)
         int32_t count;
     } msg;
     struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kos_grant_endpoint("/svc/console"), 0u, KOS_NEVER);
+    kos_reply_recv_opts_init(&opts, kickos::apps::served("/svc/console"), 0u, KOS_NEVER);
     kos_reply_t reply_to = KOS_REPLY_NONE;
     size_t reply_len = 0;
     int32_t total = 0;

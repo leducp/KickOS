@@ -21,19 +21,20 @@
 // reads a whole frame more than once may gain by copying it first.
 //
 // NO CALL WAITS FOR A FRAME, and the class has no wait of its own. Where there is nothing to do a call
-// answers -KOS_EAGAIN, and the port then raises one bit of a notification of the caller:
+// answers -KOS_EAGAIN, and the port then raises its event, `port.event`:
 //   - for a frame received since kos_eth_rx_take or kos_eth_receive last answered -KOS_EAGAIN;
 //   - for room in the transmit ring since kos_eth_tx_take or kos_eth_send last did.
-// The bit does not say which. The loop is:
+// The event does not say which, so ONE THREAD WAITS FOR A PORT: two that waited, a reader and a writer, would
+// take each other's wake. The loop is:
 //
 //     while (true)
 //     {
 //         while (kos_eth_receive(&port, frame, sizeof(frame)) != -KOS_EAGAIN) { ... }
-//         kos_notify_wait(notification, BIT, until, &bits);
+//         kos_event_wait(port.event, until, NULL);
 //     }
 //
 // NO WAKE IS LOST between the -KOS_EAGAIN and the wait: a frame that comes there leaves the interrupt line
-// up, and kos_notify_wait hands the line back on entry, so it raises the bit at once.
+// up, and the wait hands the line back on entry, so it raises the bit at once.
 // ONLY A CALL THAT ANSWERS -KOS_EAGAIN LOWERS THE LINE. A program that waits again without one, with a
 // frame not taken, is woken at once, again and again. One that only sends is woken by received frames too,
 // until the ring is full of them. A wait may also return with nothing to do.
@@ -96,11 +97,10 @@ extern "C"
 
     struct kos_eth_config
     {
-        // Both zero: the task watches the port under the name it opens, and the open finds its bit of
-        // /self/events (kos_grant_watch). For a line the task bound with kos_watch: the notification it signals, unbadged,
-        // and the bit it raises there.
-        kos_cap_t notify;
-        uint32_t notify_bit;
+        // What the port raises, one bit. ALL ZERO, WHAT MOST PROGRAMS WANT: what its lines raise in the
+        // composition, which the open finds. Else yours, for a line you attached with kos_watch: the
+        // notification it signals, unbadged, and the bit it raises there. The port raises it too.
+        struct kos_event event;
         uint16_t rx_count; // the depth of each ring in frames, 1 at least; some controllers receive into 2
         uint16_t tx_count;
         // All zero: the address the controller holds, where a boot loader or its last user left one. The XMC4800's loses
@@ -129,9 +129,10 @@ extern "C"
 
     // `regs` is 0 in a CLOSED HANDLE, a zero-initialised one included. A HANDLE IS THE TASK'S, as the window,
     // the capability and the memory of the rings are: any thread of it may use one, ONE THREAD AT A TIME.
-    // Read the two counters, and leave the rest.
+    // Wait on `event`, read the two counters, and leave the rest.
     struct kos_eth
     {
+        struct kos_event event; // what the port raises
         uintptr_t regs;
         unsigned char* memory; // the port's DMA memory, where the task reaches it
         uint32_t device;       // and as the controller does
@@ -143,7 +144,7 @@ extern "C"
         struct kos_eth_coalesce coalesce;
         struct kos_eth_link_state link; // as kos_eth_link last found it
         struct kos_eth_link_state run;  // what the controller moves frames at, all zero until it does
-        kos_cap_t notify;               // the caller's notification, badged with its bit
+        kos_cap_t raise;                // the notification of `event`, badged with its bit
         uint8_t mac[KOS_ETH_ADDR_LEN];
         uint8_t promiscuous;
         uint8_t loopback;
@@ -172,18 +173,19 @@ extern "C"
     // The port receives what is sent to its address, to every station, and to any group. Pause frames are
     // neither obeyed nor given.
     //
-    // It raises the caller's bit once.
+    // The open arms the lines of the port the composition gives the task and raises the event once. It takes no bit.
     //
     // THE DMA MEMORY IS SIZED BY THE COMPOSITION, `dma: { /raw/enet1: 32768 }`: at most 1568 bytes for each frame of
     // either ring, and 64 more (docs/reference/ethernet.md has each chip's).
     //
     // An open takes up to a second where the PHY is slow to come out of a power on, or absent.
     //
-    //   -KOS_EINVAL   a null argument, a port the task does not watch where `notify` is 0, a bit past 31, a ring
-    //                 of no frame, a group address as `mac`, no address at all, or a field with a value it does not have.
+    //   -KOS_EINVAL   a null argument, a cfg->event that is not a notification and one bit of it, a ring of no frame,
+    //                 a group address as `mac`, no address at all, or a field with a value it does not have.
     //   -KOS_ENOENT   a name no Ethernet row of the board carries.
-    //   -KOS_EACCES   a row whose raw device the caller does not hold, or one of its pins, or a notification
-    //                 it may not signal.
+    //   -KOS_EACCES   a row whose raw device the caller does not hold, or one of its pins, a port it does not watch
+    //                 where cfg->event is zero, or a notification it may not signal.
+    //   -KOS_EPERM    a thread whose core mask is not the line's core.
     //   -KOS_EBADF    a notification that names none, or a window shorter than the registers.
     //   -KOS_EMFILE   no room for one more capability, which the open mints from the notification.
     //   -KOS_ENOMEM   the composition gives the port less DMA memory than the rings need, or none.

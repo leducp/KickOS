@@ -76,12 +76,10 @@ extern "C"
     // The bus's identity is an argument of the open, never a field here.
     struct kos_i2c_bus_config
     {
-        // The notification the lines of the bus raise in, needing KOS_CAP_WAIT, and their bits
-        // there: kos_grant_watch(name) for a bus the task watches. A transfer waits for any of
-        // them and takes it. An engine that polls needs neither: leave them 0. WITH `events`,
-        // FILL `notify`: left at 0, the open answers -KOS_EBADF.
-        kos_cap_t notify;
-        uint32_t events;
+        // What the lines of the bus raise. All zero, what most programs want: what they raise in the
+        // composition, which the open finds. Else yours, for a line you attached with
+        // kos_watch. A transfer waits for any bit of it and takes it.
+        struct kos_event event;
     };
 
     // Private to the implementation: what the bus runs its calls on.
@@ -96,8 +94,7 @@ extern "C"
         uintptr_t regs;    // where the task reaches the register window, for an own bus
         uint16_t window;   // that window's place in the task's window list, for an own bus
         kos_cap_t ep;      // the endpoint of the service, for a served bus
-        kos_cap_t notify;  // kos_i2c_bus_config.notify, for an own bus
-        uint32_t events;   // kos_i2c_bus_config.events, for an own bus
+        struct kos_event event; // what a transfer waits for, all zero where the engine polls or the bus is served
         void const* board; // private to the engine: the board device row
     };
 
@@ -112,7 +109,7 @@ extern "C"
     struct kos_i2c_device
     {
         struct kos_i2c_bus* bus;           // the bus this handle was issued against
-        uint32_t hz;                       // the rate kos_i2c_device_open reported
+        uint32_t hz;                       // the SCL frequency the device is clocked under
         uint32_t prog[KOS_I2C_PROG_WORDS]; // private to the implementation: controller words
         uint16_t addr;
         uint8_t mode;
@@ -123,13 +120,15 @@ extern "C"
     // Nothing may transfer before it returns 0. A failure leaves the handle closed.
     //
     // The board device of that name gives the raw device, and the caller's grant of that device the window
-    // (kos_grant_mmio). Nothing else is tried: a bus of that name another task serves is
+    // (kos_find_device). Nothing else is tried: a bus of that name another task serves is
     // kos_i2c_bus_connect's. Any thread of the task may open it.
     //
-    // The engine does its whole bring-up here, pins included, so the caller already holds the window grant,
-    // with it the row's pins, and has attached the bus's lines to the notification. The open arms
-    // those lines first, so no event of the controller comes before its line is armed, and takes
-    // the bits of `events` that are up. The engine routes the row's pins itself: pins[0] is SCL,
+    // The engine does its whole bring-up here, pins included. The open first arms the lines of the bus the
+    // composition gives the task, so no event of the controller comes before its line is armed. It takes no
+    // bit: what another source of the notification raised is still there after it. A line the task claimed
+    // itself (kos_irq_claim) is armed by its kos_irq_ack, before the open. `cfg` may be null, for what a
+    // zeroed one says. An event of the caller's is checked by the first transfer that waits for it, not
+    // here. The engine routes the row's pins itself: pins[0] is SCL,
     // pins[1] is SDA, and each `select` is the whole word kos_pinmux_set takes. A caller never
     // routes a bus pin.
     //
@@ -144,11 +143,11 @@ extern "C"
     // sequence, and each engine states its worst case for both, in time, at its definition.
     //
     // Errors:
-    //   -KOS_EINVAL   a null argument, or no `events` for an engine that waits on them.
+    //   -KOS_EINVAL   a null argument but `cfg`, or a cfg->event with only one of its two fields set.
     //   -KOS_ENOENT   no I2C bus of the board carries that name on a block this engine drives.
-    //   -KOS_EACCES   the task lacks the grant of the bus's device or one of its pins, or `notify`
-    //                 has no KOS_CAP_WAIT.
-    //   -KOS_EBADF    `events` with a `notify` that names no notification.
+    //   -KOS_EACCES   the task lacks the grant of the bus's device or one of its pins, or does not watch
+    //                 the bus, for an engine that waits for its line.
+    //   -KOS_EBADF    a device window shorter than the controller's registers.
     //   -KOS_EPERM    a thread whose core mask is not the lines' core.
     //   -KOS_EBUSY    a line is still held after the recovery.
     //   -KOS_EIO      the controller did not take its bring-up.
@@ -215,8 +214,8 @@ extern "C"
         return 0;
     }
 
-    // Issue a device handle against an open bus. Returns the SCL frequency this device is
-    // clocked under, in hertz, or a negative kos_errno; never an echo of cfg->hz. `*d` is
+    // Issue a device handle against an open bus. Returns 0 or a negative kos_errno. d->hz is then the SCL
+    // frequency this device is clocked under, in hertz, never an echo of cfg->hz. `*d` is
     // written on every return and is all zero on a failure.
     //
     // `cfg->hz` is a ceiling: the engine takes the fastest setting that does not exceed it. A

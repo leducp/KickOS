@@ -8,6 +8,7 @@
 #define KICKOS_SYSTEM_DRIVER_FRONT_CLASS_NAME_H
 
 #include <kickos/driver/board_lookup.h>
+#include <kickos/driver/line_arm.h>
 
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -33,8 +34,8 @@ namespace kickos::driver::front
         for (uint32_t row = 0u; row < board::device_count; row++)
         {
             board::device const& device = board::devices[row];
-            if (not board_text_starts(device.name, prefix)
-                or kos_window_addr(kos_grant_mmio(device.device)) == nullptr)
+            struct kos_window held;
+            if (not board_text_starts(device.name, prefix) or kos_find_device(device.device, &held) != 0)
             {
                 continue;
             }
@@ -63,14 +64,36 @@ namespace kickos::driver::front
         {
             return -KOS_ENOENT;
         }
-        kos_window_t const granted = kos_grant_mmio(row->device);
-        if (kos_window_addr(granted) == nullptr)
+        struct kos_window granted;
+        if (kos_find_device(row->device, &granted) != 0)
         {
             return -KOS_EACCES;
         }
         out->device = row->device;
-        out->window = kos_window_index(granted);
+        out->window = granted.place;
         return 0;
+    }
+
+    // The event an open uses, its lines armed ahead of the controller: `given`, or for a zeroed one what the
+    // lines of `device` raise, a /raw path or a board device's name. 0 with *out set, all zero where they raise
+    // none, -KOS_EINVAL for half an event, or what kos_irq_ack refused.
+    inline int32_t event_arm(struct kos_event const& given, char const* device, struct kos_event* out)
+    {
+        *out = given;
+        if ((given.notification == 0u) != (given.bits == 0u))
+        {
+            return -KOS_EINVAL;
+        }
+        if (device == nullptr)
+        {
+            return 0;
+        }
+        board::device const* const row = board_device_named(board::devices, board::device_count, device);
+        if (row != nullptr)
+        {
+            device = row->device;
+        }
+        return lines_arm(device, given, out);
     }
 }
 

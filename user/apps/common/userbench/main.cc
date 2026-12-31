@@ -506,8 +506,7 @@ namespace
         }
         (void)kos_sem_init(&words->leader, 0);
         (void)kos_sem_init(&words->follower, 0);
-        kos_window const win = {reinterpret_cast<uintptr_t>(words), XT_WORDS_BYTES,
-                                KOS_WINDOW_MEMORY, 0};
+        kos_window const win = {words, XT_WORDS_BYTES, 0u, KOS_WINDOW_MEMORY, 0};
         // The follower first, so the leader's first post finds it parked or about to park.
         char const* const follow_argv[] = {"xt_b", "follow", nullptr};
         char const* const lead_argv[] = {"xt_a", "lead", nullptr};

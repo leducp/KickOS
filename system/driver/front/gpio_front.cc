@@ -368,13 +368,13 @@ namespace
             *g = {};
             return -KOS_EINVAL;
         }
-        void* const window = kos_window_addr(kos_grant_mmio(path));
-        if (window == nullptr)
+        struct kos_window window;
+        if (kos_find_device(path, &window) != 0)
         {
             *g = {};
             return -KOS_EACCES;
         }
-        return open_at(g, reinterpret_cast<uintptr_t>(window), mode);
+        return open_at(g, reinterpret_cast<uintptr_t>(window.address), mode);
     }
 }
 
@@ -451,7 +451,7 @@ int32_t kos_gpio_open_window(struct kos_gpio* g, uint32_t window, kos_pin_t cons
 }
 
 int32_t kos_gpio_watch(struct kos_gpio const* g, kos_pin_t pin, uint32_t trigger, kos_cap_t line,
-                       kos_cap_t notify)
+                       struct kos_event event)
 {
     if (g == nullptr)
     {
@@ -461,11 +461,18 @@ int32_t kos_gpio_watch(struct kos_gpio const* g, kos_pin_t pin, uint32_t trigger
     {
         return -KOS_EBADF;
     }
-    if (kos_gpio_bit(g, pin) == 0u)
+    if (kos_gpio_bit(g, pin) == 0u or __builtin_popcount(event.bits) != 1)
     {
         return -KOS_EINVAL;
     }
-    int const rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, notify, nullptr);
+    kos_cap_t bit = KOS_CAP_NONE;
+    int rc = kos_notify_badge(event.notification, static_cast<uint32_t>(__builtin_ctz(event.bits)), &bit);
+    if (rc != 0)
+    {
+        return rc;
+    }
+    rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, bit, nullptr);
+    (void)kos_handle_close(bit); // the watch holds its own reference
     if (rc != 0)
     {
         return rc;

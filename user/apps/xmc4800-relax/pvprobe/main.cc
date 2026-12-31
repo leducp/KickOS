@@ -23,6 +23,7 @@
 // Register addresses / bit fields are clean-room from the Reference Manual; no
 // XMCLib/DAVE/CMSIS vendor source.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/libc/fmt.h>
@@ -85,9 +86,9 @@ namespace
 
     // KSCFG is U,PV: with MODEN=0 the channel is inaccessible for read AND write except through
     // KSCFG, so a dropped write measured before this would be a confound, not a result.
-    uint32_t kernel_clock_on(kos_window_t window)
+    uint32_t kernel_clock_on(struct kos_window const& window)
     {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+        uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
         r32(win + off::KSCFG) = KSCFG_MODEN | KSCFG_BPMODEN;
         // RM p.18-165: read KSCFG back before touching other USIC registers to flush the
         // control-block pipeline; the barrier keeps the volatile read from being elided.
@@ -100,10 +101,10 @@ namespace
     // that DID land looks like, reserved and read-only bits included. The errno is reported
     // so a refusal (-KOS_EBADF no window at the place, -KOS_EPERM off the allowlist, -KOS_ENOSYS no
     // backend) is never read as a discarded store.
-    void seam_write(char const* reg, kos_window_t window, uintptr_t off_reg, uint32_t val)
+    void seam_write(char const* reg, struct kos_window const& window, uintptr_t off_reg, uint32_t val)
     {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-        int const rc = kos_periph_reg_write(kos_window_index(window), off_reg, val);
+        uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
+        int const rc = kos_periph_reg_write(window.place, off_reg, val);
         uint32_t const got = r32(win + off_reg);
         char const* v = "DIFF (reserved/read-only bits)";
         if (got == val)
@@ -148,15 +149,15 @@ namespace
 int main(int, char**)
 {
     kos::print("[pvprobe] XMC4800 U0C1 PV-write probe (RM V1.3 Table 18-20)\n");
-    kos_window_t const window = kos_grant_mmio("/raw/usic0/ch1");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < WINDOW_BYTES)
+    struct kos_window const window = kickos::apps::device("/raw/usic0/ch1");
+    uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
+    if (window.size < WINDOW_BYTES)
     {
         kos::print("[pvprobe] ERROR: no /raw/usic0/ch1 window\n");
         exit(1);
     }
-    kos_window_t const reset_window = kos_grant_mmio("/raw/usic1/ch0");
-    if (kos_window_addr(reset_window) == nullptr or kos_window_size(reset_window) < WINDOW_BYTES)
+    struct kos_window const reset_window = kickos::apps::device("/raw/usic1/ch0");
+    if (reset_window.address == nullptr or reset_window.size < WINDOW_BYTES)
     {
         kos::print("[pvprobe] ERROR: no /raw/usic1/ch0 window\n");
         exit(1);
@@ -193,7 +194,7 @@ int main(int, char**)
     // identically to a refusal without this read-back.
     uint32_t const ccr_pre = r32(win + off::CCR);
     int const off_mask =
-        kos_periph_reg_write(kos_window_index(window), off::CCR, CCR_MODE_SSC | CCR_TBIEN);
+        kos_periph_reg_write(window.place, off::CCR, CCR_MODE_SSC | CCR_TBIEN);
     uint32_t const ccr_post = r32(win + off::CCR);
     char const* mask_v = "CHANGED (value was not refused whole)";
     if (ccr_post == ccr_pre)
@@ -209,10 +210,10 @@ int main(int, char**)
 
     // Off the allowlist: same held window, an offset the chip does not table. SCTR is
     // U,PV, so it is writable directly and the seam tables it nowhere.
-    int const off_list = kos_periph_reg_write(kos_window_index(window), off::SCTR, SCTR_B);
+    int const off_list = kos_periph_reg_write(window.place, off::SCTR, SCTR_B);
     // The place after the last window this thread holds: the possession gate must refuse before
     // the chip table is consulted.
-    int const unheld = kos_periph_reg_write(kos_window_index(reset_window) + 1u, off::FDR, FDR_B);
+    int const unheld = kos_periph_reg_write(reset_window.place + 1u, off::FDR, FDR_B);
     char s2[120];
     ksnprintf(s2, sizeof(s2),
               "[pvprobe] refusals: off-allowlist rc=%d (want -%d), unheld-window rc=%d (want -%d)\n",
@@ -220,8 +221,8 @@ int main(int, char**)
     kos::print(s2);
 
     // The module discards this store with no fault, so the seam's answer alone tells.
-    int const in_reset = kos_periph_reg_write(kos_window_index(reset_window), off::FDR, FDR_A);
-    int const enabled = kos_periph_enable(kos_window_index(reset_window));
+    int const in_reset = kos_periph_reg_write(reset_window.place, off::FDR, FDR_A);
+    int const enabled = kos_periph_enable(reset_window.place);
     char s3[112];
     ksnprintf(s3, sizeof(s3), "[pvprobe] U1C0 in reset: rc=%d (want -%d), enable rc=%d (want 0)\n",
               in_reset, KOS_EIO, enabled);

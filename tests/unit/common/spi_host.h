@@ -495,6 +495,18 @@ extern "C"
         return -KOS_ENXIO;
     }
 
+    int kos_notify_badge(kos_cap_t, uint32_t, kos_cap_t*)
+    {
+        ADD_FAILURE() << "no engine watches a pin";
+        return -KOS_ENOSYS;
+    }
+
+    int kos_handle_close(kos_cap_t)
+    {
+        ADD_FAILURE() << "no engine watches a pin";
+        return -KOS_ENOSYS;
+    }
+
     int kos_watch(enum kos_watch_kind, uint32_t, uintptr_t, kos_cap_t, kos_cap_t*)
     {
         ADD_FAILURE() << "a chip select is not watched";

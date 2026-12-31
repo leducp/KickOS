@@ -7,5 +7,5 @@
 
 int main(int, char** argv)
 {
-    return driver_witness::serve(kos_grant_endpoint(argv[1]));
+    return driver_witness::serve(argv[1]);
 }

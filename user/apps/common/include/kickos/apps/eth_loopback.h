@@ -46,8 +46,6 @@ namespace kickos::apps
         uint32_t pace = 1u; // turns of spin() to a point of POINTS: more on a faster core
 
         struct kos_eth port = {};
-        kos_cap_t notify = KOS_CAP_NONE;
-        uint32_t event = 0; // what the port raises
         uint8_t* block = nullptr; // the controller's memory, the same at every open
         alignas(8) uint8_t out[KOS_ETH_FRAME_MAX + 1u] = {};
         alignas(8) uint8_t in[KOS_ETH_FRAME_MAX + 1u] = {};
@@ -60,7 +58,7 @@ namespace kickos::apps
         bool told(int64_t usecs)
         {
             kos_monotonic_t const until = kos_after(kos_monotonic_now(), kos_us(usecs));
-            return kos_notify_wait(notify, event, until, nullptr) == 0;
+            return kos_event_wait(port.event, until, nullptr) == 0;
         }
 
         // Takes every frame there is until nothing more is raised for a while. How many frames, or a refusal.
@@ -94,8 +92,6 @@ namespace kickos::apps
 
         int32_t open(struct kos_eth_config cfg)
         {
-            notify = kos_grant_notify("/self/events");
-            event = kos_grant_watch("/dev/eth0");
             memcpy(cfg.mac, address, sizeof(address));
             int32_t const rc = kos_eth_open(&port, "/dev/eth0", &cfg);
             if (rc != 0)
@@ -667,7 +663,7 @@ namespace kickos::apps
                 (void)kos_eth_tx_give(&port, room, SHORTEST);
                 if (by_wait)
                 {
-                    (void)kos_notify_wait(notify, event, KOS_NEVER, nullptr);
+                    (void)kos_event_wait(port.event, KOS_NEVER, nullptr);
                     woken.add(now() - from - clock);
                 }
                 else

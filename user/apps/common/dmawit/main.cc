@@ -35,8 +35,8 @@ namespace
         memset(g_page, 0, sizeof(dmawit::Report));
         char const* const argv[] = {instance, what, nullptr};
         kos_window windows[2] = {
-            {DMAWIT_DEVICE_BASE, DMAWIT_DEVICE_BYTES, KOS_WINDOW_DEVICE, 0},
-            {reinterpret_cast<uintptr_t>(g_page), PAGE, KOS_WINDOW_MEMORY, 0},
+            {reinterpret_cast<void*>(DMAWIT_DEVICE_BASE), DMAWIT_DEVICE_BYTES, 0u, KOS_WINDOW_DEVICE, 0},
+            {g_page, PAGE, 0u, KOS_WINDOW_MEMORY, 0},
         };
         kos_task_params p = {};
         p.argv = argv;

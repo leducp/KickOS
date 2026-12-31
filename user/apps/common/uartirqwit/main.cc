@@ -8,6 +8,7 @@
 // with no interrupt. The host then sends one byte alone, which no receive level
 // reaches. Last, the driver must not wake while nothing moves.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/uart.h>
@@ -77,7 +78,7 @@ namespace
 
 int main(int, char**)
 {
-    g_ep = kos_grant_endpoint("/svc/console");
+    g_ep = kickos::apps::endpoint("/svc/console");
     say("[uartirqwit] start\n");
     // The start line has left the ring and the driver has disarmed its transmit interrupt.
     kos_sleep_for(kos_ms(50));

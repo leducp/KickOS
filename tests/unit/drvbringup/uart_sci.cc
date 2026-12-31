@@ -182,7 +182,8 @@ namespace
                                        .parity = KOS_UART_PARITY_NONE,
                                        .stop_bits = 1u,
                                        .rsv = 0u,
-                                       .line_index = 0u};
+                                       .line_index = 0u,
+                                       .event = {}};
         unsigned char dst_[4] = {};
         char const* device_ = "/raw/sci6";
     };
@@ -341,7 +342,7 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_ORER);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0) << "RDR holds a byte already delivered";
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), -KOS_EAGAIN) << "RDR holds a byte already delivered";
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 0u);
     }
@@ -350,15 +351,19 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_RDRF | rs::SSR_FER);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), -KOS_EAGAIN);
         receive(0x42u, rs::SSR_RDRF | rs::SSR_PER);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), -KOS_EAGAIN);
         receive(0x43u, rs::SSR_RDRF);
         EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1);
         EXPECT_EQ(dst_[0], 0x43u);
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 1u);
+        // One word looked at and dropped is not an empty receiver: 0 says to read again.
+        receive(0x44u, rs::SSR_RDRF | rs::SSR_FER);
+        EXPECT_EQ(engine::read(&uart_, dst_, 1u), 0);
+        EXPECT_EQ(engine::read(&uart_, dst_, 1u), -KOS_EAGAIN);
     }
 }
 

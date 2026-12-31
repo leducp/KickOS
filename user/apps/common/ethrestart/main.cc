@@ -4,6 +4,7 @@
 // Watches ethecho through its crashes, each one asked for by the far end of the wire
 // (tests/integration/ethecho_peer.py), until it has no restart left.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 
@@ -12,7 +13,7 @@
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/self/events");
+    struct kos_event const events = kickos::apps::event("/self/events");
     int32_t rc = 0;
     struct kos_task_status echo = {};
     while (rc == 0)
@@ -22,7 +23,7 @@ int main(int, char**)
         {
             break;
         }
-        rc = kos_notify_wait(events, 1u << 0, KOS_NEVER, nullptr);
+        rc = kos_event_wait(events, KOS_NEVER, nullptr);
     }
     if (rc != 0 or echo.deaths != ETHRESTART_LIVES)
     {

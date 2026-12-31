@@ -47,12 +47,12 @@ namespace
             {
                 if (kos_window_get(0, &g_seen) == 0)
                 {
-                    *reinterpret_cast<unsigned char volatile*>(g_seen.base) = CXXTEST_WINDOW_BYTE;
+                    *static_cast<unsigned char volatile*>(g_seen.address) = CXXTEST_WINDOW_BYTE;
                 }
             });
         worker.join();
-        if (g_seen.base != mine.base or g_seen.size != mine.size
-            or *reinterpret_cast<unsigned char volatile*>(mine.base) != CXXTEST_WINDOW_BYTE)
+        if (g_seen.address != mine.address or g_seen.size != mine.size
+            or *static_cast<unsigned char volatile*>(mine.address) != CXXTEST_WINDOW_BYTE)
         {
             return CXXTEST_PEER_WINDOW_BAD;
         }

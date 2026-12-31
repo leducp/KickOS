@@ -44,9 +44,8 @@ namespace kickos
                 {
                     // Main's user pages handed over: the entry's calls write them.
                     kos_task_params* const p = task_params(MAIN_PARAMS, user_, USER_PAGES * G, 0);
-                    *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) = {
-                        STUB_DEVICE_BASE, static_cast<uint32_t>(STUB_DEVICE_SIZE),
-                        KOS_WINDOW_DEVICE, 0u};
+                    *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) = {reinterpret_cast<void*>(
+                        STUB_DEVICE_BASE), static_cast<uint32_t>(STUB_DEVICE_SIZE), 0u, KOS_WINDOW_DEVICE, 0u};
                     p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
                     p->window_count = 1;
                     kos_task_t t = KOS_TASK_NONE;
@@ -100,11 +99,10 @@ namespace kickos
                 ASSERT_NE(blk, 0u);
                 Domain* const own = thread_domain(main_);
                 uint16_t const refs = domain_refcount(own);
-                kos_window const device = {STUB_DEVICE_BASE, static_cast<uint32_t>(STUB_DEVICE_SIZE),
-                                           KOS_WINDOW_DEVICE, 0u};
+                kos_window const device = {reinterpret_cast<void*>(STUB_DEVICE_BASE), static_cast<uint32_t>(STUB_DEVICE_SIZE), 0u, KOS_WINDOW_DEVICE, 0u};
                 kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
                 kos_window* const list = host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT));
-                list[0] = {blk, static_cast<uint32_t>(G), KOS_WINDOW_MEMORY, 0u};
+                list[0] = {reinterpret_cast<void*>(blk), static_cast<uint32_t>(G), 0u, KOS_WINDOW_MEMORY, 0u};
                 list[1] = device;
                 list[2] = device;
                 p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
@@ -144,7 +142,7 @@ namespace kickos
                 ASSERT_EQ(create_with_device(&child), 0);
                 ASSERT_NE(child, nullptr);
                 ASSERT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, uva(EDIT_OUT))), 0);
-                uintptr_t const win = host<kos_window>(uva(EDIT_OUT))->base;
+                uintptr_t const win = reinterpret_cast<uintptr_t>(host<kos_window>(uva(EDIT_OUT))->address);
                 ASSERT_NE(win, STUB_DEVICE_BASE) << "the fixture stopped translating the window";
 
                 g_periph = {};
@@ -204,7 +202,7 @@ namespace kickos
                 ASSERT_EQ(create_with_device(&child), 0);
                 ASSERT_NE(child, nullptr);
                 ASSERT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, uva(EDIT_OUT))), 0);
-                uintptr_t const win = host<kos_window>(uva(EDIT_OUT))->base;
+                uintptr_t const win = reinterpret_cast<uintptr_t>(host<kos_window>(uva(EDIT_OUT))->address);
                 ASSERT_NE(win, 0u);
                 EXPECT_EQ(err(call_as(child, KOS_SYS_KCONSOLE_WRITE, win, 4)), -KOS_EFAULT)
                     << "a console write read the device";

@@ -106,7 +106,7 @@ namespace kickos::eth
 
     inline void raise(struct kos_eth const* e)
     {
-        (void)kos_notify(e->notify);
+        (void)kos_notify(e->raise);
     }
 
     // How long a block may take over a register access of its own. passed() is asked after a look that found
@@ -199,21 +199,6 @@ namespace kickos::eth
         return 0;
     }
 
-    // A capability on the bit the line of the port raises (struct kos_eth_config), which the handle owns.
-    inline int32_t bit_mint(char const* name, struct kos_eth_config const* cfg, kos_cap_t* out)
-    {
-        if (cfg->notify != NOT_NAMED)
-        {
-            return kos_notify_badge(cfg->notify, cfg->notify_bit, out);
-        }
-        uint32_t const watched = kos_grant_watch(name);
-        if (watched == 0u)
-        {
-            return -KOS_EINVAL;
-        }
-        return kos_notify_badge(kos_grant_notify("/self/events"), static_cast<uint32_t>(__builtin_ctz(watched)), out);
-    }
-
     // What an open does around the block. `bring_up` goes from a block that is on to a port that waits for its link,
     // and `stop` stops its DMA after a refusal of that.
     inline int32_t port_open(struct kos_eth* e, uintptr_t regs, uint32_t window, char const* name,
@@ -235,12 +220,12 @@ namespace kickos::eth
         e->loopback = cfg->loopback;
 
         kos_cap_t bit = KOS_CAP_NONE;
-        int32_t rc = bit_mint(name, cfg, &bit);
+        int32_t rc = kos_notify_badge(e->event.notification, static_cast<uint32_t>(__builtin_ctz(e->event.bits)), &bit);
         if (rc != 0)
         {
             return rc;
         }
-        e->notify = bit;
+        e->raise = bit;
         // A capability that may not signal is refused here, not at the first wake it owes.
         rc = kos_notify(bit);
         if (rc == 0)
@@ -275,7 +260,7 @@ namespace kickos::eth
         {
             return rc;
         }
-        (void)kos_handle_close(e->notify);
+        (void)kos_handle_close(e->raise);
         return 0;
     }
 }

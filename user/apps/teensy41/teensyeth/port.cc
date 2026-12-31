@@ -5,6 +5,7 @@
 // through its arms and says what is on the cable, if there is one. Each life then dies with a ring of the longest frames
 // to send, by a fault or by its return: the return has no fault to print, so the next life comes while they are sent.
 
+#include <kickos/apps/given.h>
 #include <kickos/apps/eth_loopback.h>
 
 #include "lives.h"
@@ -45,7 +46,7 @@ namespace
 
     uint32_t volatile& enet(uintptr_t offset)
     {
-        uint8_t volatile* const regs = static_cast<uint8_t volatile*>(kos_window_addr(kos_grant_mmio("/raw/enet")));
+        uint8_t volatile* const regs = static_cast<uint8_t volatile*>(kickos::apps::device("/raw/enet").address);
         return *reinterpret_cast<uint32_t volatile*>(regs + offset);
     }
 
@@ -285,7 +286,7 @@ namespace
 int main(int, char**)
 {
     struct kickos::apps::Lives volatile* const lives
-        = static_cast<struct kickos::apps::Lives volatile*>(kos_window_addr(kos_grant_mem("/shm/lives")));
+        = kickos::apps::memory<struct kickos::apps::Lives volatile>("/shm/lives");
     uint32_t const life = lives->started;
     lives->started = life + 1u;
 

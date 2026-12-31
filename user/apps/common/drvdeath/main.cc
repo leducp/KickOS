@@ -29,6 +29,7 @@
 // held for that driver. The release then ends the task while the window is still held: a writer parked
 // across that end is refused, and the reclaim writes the record.
 
+#include <kickos/apps/given.h>
 #include <kickos/apps/peer_run.h>
 #include <kickos/config/priorities.h> // KICKOS_PRIO_MIN
 #include <kickos/kos.h>
@@ -67,10 +68,10 @@ namespace
 
     // Blocks until the init reports the driver's death: bit 0, the console being the one task main
     // watches.
-    bool wait_driver_death(kos_cap_t events)
+    bool wait_driver_death(struct kos_event const& events)
     {
         uint32_t bits = 0;
-        return kos_notify_wait(events, 1u, KOS_NEVER, &bits) == 0 and (bits & 1u) != 0;
+        return kos_event_wait(events, KOS_NEVER, &bits) == 0 and (bits & 1u) != 0;
     }
 }
 
@@ -199,7 +200,7 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/self/events");
+    struct kos_event const events = kickos::apps::event("/self/events");
     int32_t const before_rc =
         kconsole_raw("[drvdeath] kernel console BEFORE death (must NOT reach the wire)\n");
 
@@ -235,7 +236,7 @@ int main(int, char**)
                                          "(must NOT reach the wire)\n");
     // Its second thread ends the driver's task while the entry thread still holds the
     // registers: the reclaim lands at that thread's exit.
-    *static_cast<uint32_t volatile*>(kos_window_addr(kos_grant_mem("/shm/release"))) = 1u;
+    *kickos::apps::memory<uint32_t volatile>("/shm/release") = 1u;
 #endif
 
     if (not wait_driver_death(events))

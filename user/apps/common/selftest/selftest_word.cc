@@ -643,9 +643,9 @@ namespace selftest
         kos_window at = {};
         if (kos_window_get(0, &at) != 0)
         {
-            at.base = 0;
+            at.address = nullptr;
         }
-        word_take_at(ep, at.base, until, forge);
+        word_take_at(ep, reinterpret_cast<uintptr_t>(at.address), until, forge);
     }
 
     // --- One word through a parent's reservation and a child's window ------------------------
@@ -676,8 +676,7 @@ namespace selftest
         TAP_HOLD(hold.owned(m) and hold.cap(&ep) and hold.task(&t));
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
         TAP_CHECK(kos_mutex_lock(m, KOS_POLL) == 0);
-        kos_window const w = {reinterpret_cast<uintptr_t>(blk), static_cast<uint32_t>(g),
-                              KOS_WINDOW_MEMORY, 0};
+        kos_window const w = {blk, static_cast<uint32_t>(g), 0u, KOS_WINDOW_MEMORY, 0};
         kos_cap_grant const caps[1] = {{ep, KOS_CAP_SIGNAL}};
         TAP_CHECK(PeerRun("wwi").caps(caps, 1).windows(&w, 1).start(&t) == 0);
         uint32_t seated = 0;
@@ -789,24 +788,24 @@ namespace selftest
         kos_window at = {};
         if (kos_window_get(0, &at) == 0)
         {
-            rep.base = at.base;
-            rep.rc = kos_mutex_lock(word_at(at.base), KOS_POLL);
+            rep.base = reinterpret_cast<uintptr_t>(at.address);
+            rep.rc = kos_mutex_lock(word_at(reinterpret_cast<uintptr_t>(at.address)), KOS_POLL);
         }
         // Parks on the held word once this thread waits on main's receive.
         kos::thread::Handle const w =
-            word_spawn(wtw_waiter, reinterpret_cast<void*>(at.base), "wtwW", TAP_PRIO_PARKS);
+            word_spawn(wtw_waiter, at.address, "wtwW", TAP_PRIO_PARKS);
         if (not w.valid())
         {
             rep.rc = w.error();
         }
         (void)kos_send(child_cap(0), &rep, sizeof(rep), KOS_NEVER);
-        (void)kos_sem_wait(wtw_release(at.base), KOS_NEVER);
+        (void)kos_sem_wait(wtw_release(reinterpret_cast<uintptr_t>(at.address)), KOS_NEVER);
         if (rep.rc == 0)
         {
-            (void)kos_mutex_unlock(word_at(at.base));
+            (void)kos_mutex_unlock(word_at(reinterpret_cast<uintptr_t>(at.address)));
         }
         // The task's entry: its end would slay the waiter before that reports.
-        (void)kos_sem_wait(wtw_release(at.base), KOS_NEVER);
+        (void)kos_sem_wait(wtw_release(reinterpret_cast<uintptr_t>(at.address)), KOS_NEVER);
         return 0;
     }
     int wtw_forger(char const* id) // caps: E(SIGNAL)@0
@@ -833,10 +832,8 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.cap(&ep) and hold.task(&victim) and hold.task(&forger));
         TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_sem_init(release, 0) == 0);
-        kos_window const vwin = {reinterpret_cast<uintptr_t>(vblk), static_cast<uint32_t>(g),
-                                 KOS_WINDOW_MEMORY, 0};
-        kos_window const fwin = {reinterpret_cast<uintptr_t>(fblk), static_cast<uint32_t>(g),
-                                 KOS_WINDOW_MEMORY, 0};
+        kos_window const vwin = {vblk, static_cast<uint32_t>(g), 0u, KOS_WINDOW_MEMORY, 0};
+        kos_window const fwin = {fblk, static_cast<uint32_t>(g), 0u, KOS_WINDOW_MEMORY, 0};
         kos_cap_grant const caps[1] = {{ep, KOS_CAP_SIGNAL}};
         // The holder passes the endpoint on to its waiter.
         kos_cap_grant const holder_caps[1] = {{ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER}};

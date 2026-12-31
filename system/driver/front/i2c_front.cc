@@ -50,7 +50,7 @@ extern "C" int32_t kos_i2c_bus_open(struct kos_i2c_bus* b, char const* name, str
         return -KOS_EINVAL;
     }
     *b = {};
-    if (name == nullptr or cfg == nullptr)
+    if (name == nullptr)
     {
         return -KOS_EINVAL;
     }
@@ -60,16 +60,17 @@ extern "C" int32_t kos_i2c_bus_open(struct kos_i2c_bus* b, char const* name, str
     {
         return found;
     }
-    // The first wait forgets what an edge line raised before it, so it comes ahead of the open.
-    if (cfg->events != 0u)
+    struct kos_i2c_bus_config used = {};
+    if (cfg != nullptr)
     {
-        int const armed = kos_notify_wait(cfg->notify, cfg->events, KOS_POLL, nullptr);
-        if (armed != 0 and armed != -KOS_EAGAIN)
-        {
-            return armed;
-        }
+        used = *cfg;
     }
-    int32_t const rc = engine::bus_open_window(b, bus.window, bus.device, cfg);
+    int32_t const armed = kickos::driver::front::event_arm(used.event, bus.device, &used.event);
+    if (armed != 0)
+    {
+        return armed;
+    }
+    int32_t const rc = engine::bus_open_window(b, bus.window, bus.device, &used);
     if (rc != 0)
     {
         *b = {};

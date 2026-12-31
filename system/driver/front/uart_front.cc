@@ -68,12 +68,27 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
         counted.stats = &uncounted;
         cfg = &counted;
     }
-    int32_t const rate = engine::open_window(u, window, device, cfg);
-    if (rate > 0)
+    *u = {};
+    int32_t const bad = kos_uart_cfg_check(cfg);
+    if (bad != 0)
     {
-        u->calls = &ENGINE;
+        return bad;
     }
-    return rate;
+    struct kos_event event;
+    int32_t const armed = kickos::driver::front::event_arm(cfg->event, device, &event);
+    if (armed != 0)
+    {
+        return armed;
+    }
+    int32_t const rate = engine::open_window(u, window, device, cfg);
+    if (rate < 0)
+    {
+        return rate;
+    }
+    u->baud = static_cast<uint32_t>(rate);
+    u->event = event;
+    u->calls = &ENGINE;
+    return 0;
 }
 
 }

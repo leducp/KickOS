@@ -27,9 +27,13 @@ namespace kickos
     {
         namespace
         {
-            constexpr kos_window ONE = {STUB_DEVICE_BASE, STUB_DEVICE_SIZE, KOS_WINDOW_DEVICE, 0};
-            constexpr kos_window WIDE = {STUB_WIDE_DEVICE_BASE, STUB_WIDE_DEVICE_SIZE,
-                                         KOS_WINDOW_DEVICE, 0};
+            kos_window const ONE = {reinterpret_cast<void*>(STUB_DEVICE_BASE), STUB_DEVICE_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
+            kos_window const WIDE = {reinterpret_cast<void*>(STUB_WIDE_DEVICE_BASE), STUB_WIDE_DEVICE_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
+
+            uintptr_t base_of(kos_window const& w)
+            {
+                return reinterpret_cast<uintptr_t>(w.address);
+            }
             constexpr uint32_t WIDE_PAGES = STUB_WIDE_DEVICE_SIZE / SYS_GRANULE;
             static_assert(WIDE_PAGES > ASPACE_MAP_PASS_PAGES, "a wide window takes passes");
 
@@ -152,7 +156,7 @@ namespace kickos
 
                 static bool free_now(kos_window const& w)
                 {
-                    return dev_window_free(w.base, w.size);
+                    return dev_window_free(base_of(w), w.size);
                 }
 
                 // `t` slain at its `at`-th gap inside `call`, then run to its end: false where the
@@ -202,17 +206,17 @@ namespace kickos
                 EXPECT_EQ(place, 0u);
                 EXPECT_EQ(take(ONE, &place), 0);
                 EXPECT_EQ(place, 1u);
-                EXPECT_EQ(mapped(mate_, WIDE.base, WIDE_PAGES), WIDE_PAGES);
+                EXPECT_EQ(mapped(mate_, base_of(WIDE), WIDE_PAGES), WIDE_PAGES);
 
                 EXPECT_EQ(release(mate_, 0), 0) << "a sibling gives back what another took";
-                EXPECT_EQ(mapped(main_, WIDE.base, WIDE_PAGES), 0u);
+                EXPECT_EQ(mapped(main_, base_of(WIDE), WIDE_PAGES), 0u);
                 kos_window w = {};
                 EXPECT_EQ(get(main_, 0, &w), -KOS_EBADF);
                 ASSERT_EQ(get(mate_, 1, &w), 0) << "the other place keeps its number";
-                EXPECT_EQ(arch_aspace_frame_at(domain_space(thread_domain(main_)), w.base),
-                          ONE.base);
+                EXPECT_EQ(arch_aspace_frame_at(domain_space(thread_domain(main_)), base_of(w)),
+                          base_of(ONE));
                 EXPECT_EQ(clock_gate(mate_, 1), 0);
-                EXPECT_EQ(g_periph.base, ONE.base);
+                EXPECT_EQ(g_periph.base, base_of(ONE));
                 EXPECT_EQ(clock_gate(mate_, 0), -KOS_EBADF);
 
                 EXPECT_EQ(take(WIDE, &place), 0);
@@ -223,7 +227,7 @@ namespace kickos
 
             void count_mapped()
             {
-                g_left += WindowSpace::mapped(running(), WIDE.base, WIDE_PAGES);
+                g_left += WindowSpace::mapped(running(), base_of(WIDE), WIDE_PAGES);
             }
 
             TEST_F(WindowSpace, the_device_goes_off_once_no_page_of_it_is_mapped)
@@ -265,7 +269,7 @@ namespace kickos
 
                 EXPECT_EQ(release(main_, 0), 0);
                 ASSERT_EQ(g_periph_disables, 1u);
-                EXPECT_EQ(g_periph_disabled[0], ONE.base);
+                EXPECT_EQ(g_periph_disabled[0], base_of(ONE));
                 EXPECT_EQ(g_periph_disables_held, 1u) << "shut while no other may hold it";
                 EXPECT_EQ(take_at(other, page, ONE, &place), 0);
                 EXPECT_EQ(place, 0u);
@@ -290,15 +294,15 @@ namespace kickos
                 };
                 EXPECT_EQ(from(0), -KOS_EINVAL);
                 EXPECT_EQ(from(uva(0) + 1u), -KOS_EINVAL);
-                EXPECT_EQ(from(ONE.base), -KOS_EFAULT);
+                EXPECT_EQ(from(base_of(ONE)), -KOS_EFAULT);
                 uint32_t const all = KOS_AUTH_ALL;
-                EXPECT_EQ(refused({block, G, KOS_WINDOW_MEMORY, 0}, all), -KOS_EINVAL);
-                EXPECT_EQ(refused({ONE.base, G, 7, 0}, all), -KOS_EINVAL);
-                EXPECT_EQ(refused({ONE.base, 0, KOS_WINDOW_DEVICE, 0}, all), -KOS_EINVAL);
-                EXPECT_EQ(refused({ONE.base, G, KOS_WINDOW_DEVICE, KOS_WINDOW_RO}, all),
+                EXPECT_EQ(refused({reinterpret_cast<void*>(block), G, 0u, KOS_WINDOW_MEMORY, 0}, all), -KOS_EINVAL);
+                EXPECT_EQ(refused({ONE.address, G, 0u, 7, 0}, all), -KOS_EINVAL);
+                EXPECT_EQ(refused({ONE.address, 0, 0u, KOS_WINDOW_DEVICE, 0}, all), -KOS_EINVAL);
+                EXPECT_EQ(refused({ONE.address, G, 0u, KOS_WINDOW_DEVICE, KOS_WINDOW_RO}, all),
                           -KOS_EINVAL);
-                EXPECT_EQ(refused({ONE.base + G, G, KOS_WINDOW_DEVICE, 0}, all), -KOS_EINVAL);
-                EXPECT_EQ(refused({0x3F8u, 8, KOS_WINDOW_PORTS, 0}, all), -KOS_ENOTSUP);
+                EXPECT_EQ(refused({reinterpret_cast<void*>(base_of(ONE) + G), G, 0u, KOS_WINDOW_DEVICE, 0}, all), -KOS_EINVAL);
+                EXPECT_EQ(refused({reinterpret_cast<void*>(0x3F8u), 8, 0u, KOS_WINDOW_PORTS, 0}, all), -KOS_ENOTSUP);
                 EXPECT_EQ(refused(ONE, all & ~KOS_AUTH_MEMORY), -KOS_EPERM);
                 g_device_masters_bus = true;
                 EXPECT_EQ(refused(ONE, all & ~KOS_AUTH_BUS_MASTER), -KOS_EPERM);
@@ -315,7 +319,7 @@ namespace kickos
                 for (uint32_t i = 0; i < KICKOS_MAX_THREAD_WINDOWS; i++)
                 {
                     uint32_t place = 9;
-                    ASSERT_EQ(take({WIDE.base + i * G, G, KOS_WINDOW_DEVICE, 0}, &place), 0);
+                    ASSERT_EQ(take({reinterpret_cast<void*>(base_of(WIDE) + i * G), G, 0u, KOS_WINDOW_DEVICE, 0}, &place), 0);
                     EXPECT_EQ(place, i);
                 }
                 EXPECT_EQ(take(WIDE), -KOS_EBUSY);
@@ -337,7 +341,7 @@ namespace kickos
                 EXPECT_EQ(g_test->get(mate, 0, &w), -KOS_EBADF);
                 EXPECT_EQ(g_test->clock_gate(mate, 0), -KOS_EBADF);
                 EXPECT_EQ(g_test->release(mate, 0), -KOS_EBADF);
-                if (g_test->mapped(mate, WIDE.base, WIDE_PAGES) == 0)
+                if (g_test->mapped(mate, base_of(WIDE), WIDE_PAGES) == 0)
                 {
                     return; // given back, the call not returned yet
                 }
@@ -360,14 +364,14 @@ namespace kickos
                 (void)gaps(nobody_has_it, [&] { EXPECT_EQ(take(WIDE, &place), 0); });
                 EXPECT_EQ(g_part_way, 1u);
                 EXPECT_EQ(place, 0u);
-                EXPECT_EQ(mapped(mate_, WIDE.base, WIDE_PAGES), WIDE_PAGES);
+                EXPECT_EQ(mapped(mate_, base_of(WIDE), WIDE_PAGES), WIDE_PAGES);
                 kos_window w = {};
                 EXPECT_EQ(get(mate_, 0, &w), 0);
                 EXPECT_EQ(w.size, WIDE.size);
                 (void)gaps(nobody_has_it, [&] { EXPECT_EQ(release(main_, 0), 0); });
                 EXPECT_EQ(g_part_way, 2u);
                 EXPECT_TRUE(free_now(WIDE));
-                EXPECT_EQ(mapped(mate_, WIDE.base, WIDE_PAGES), 0u);
+                EXPECT_EQ(mapped(mate_, base_of(WIDE), WIDE_PAGES), 0u);
             }
 
             // A slain thread leaves its task as before its take, or as after its release: a fresh
@@ -398,7 +402,7 @@ namespace kickos
                         break;
                     }
                     slain++;
-                    EXPECT_EQ(mapped(mate_, WIDE.base, WIDE_PAGES), 0u) << "gap " << at;
+                    EXPECT_EQ(mapped(mate_, base_of(WIDE), WIDE_PAGES), 0u) << "gap " << at;
                     EXPECT_TRUE(free_now(WIDE)) << "gap " << at;
                     EXPECT_EQ(ranges_of(mate_), before) << "gap " << at;
                     EXPECT_EQ(take(WIDE, &place), 0) << "the task goes on";
@@ -454,7 +458,7 @@ namespace kickos
                 uintptr_t const block = reserve_only(G);
                 kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
                 kos_window* const list = host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT));
-                list[0] = {block, G, KOS_WINDOW_MEMORY, 0};
+                list[0] = {reinterpret_cast<void*>(block), G, 0u, KOS_WINDOW_MEMORY, 0};
                 list[1] = ONE;
                 p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
                 p->window_count = 2;

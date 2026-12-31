@@ -567,6 +567,11 @@ namespace kos
         {
             return kos_notify(handle());
         }
+        // `bits` of it, for a driver's open or kos_event_wait.
+        struct kos_event event(uint32_t bits) const
+        {
+            return {handle(), bits};
+        }
         int wait(uint32_t mask, uint32_t* out_bits = nullptr)
         {
             return kos_notify_wait(handle(), mask, KOS_NEVER, out_bits);

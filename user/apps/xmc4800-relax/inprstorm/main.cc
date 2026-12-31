@@ -37,6 +37,7 @@
 // console driver's handover would deinit it. The heartbeat is a raw kernel console write, which waits for
 // ring room, so no beat is lost and a slowed drain stretches the beat's dt instead.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/libc/fmt.h>
@@ -90,11 +91,11 @@ namespace
     // FDR.RESULT[25:16] is driven by the fractional divider, so `care` excludes it.
     constexpr uint32_t FDR_RESULT_MASK = 0x03FF0000u;
 
-    bool seam_write(char const* reg, kos_window_t window, uintptr_t off_reg, uint32_t val,
+    bool seam_write(char const* reg, struct kos_window const& window, uintptr_t off_reg, uint32_t val,
                     uint32_t care)
     {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-        int const rc = kos_periph_reg_write(kos_window_index(window), off_reg, val);
+        uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
+        int const rc = kos_periph_reg_write(window.place, off_reg, val);
         uint32_t const got = r32(win + off_reg);
         bool const ok = (rc == 0) and ((got & care) == (val & care));
         char const* verdict = "DISCARDED/REFUSED";
@@ -110,9 +111,9 @@ namespace
         return ok;
     }
 
-    void storm(kos_window_t window)
+    void storm(struct kos_window const& window)
     {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+        uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
 
         kos::print("[inprstorm] unpriv up (granted U0C1 window 0x200)\n");
 
@@ -123,7 +124,7 @@ namespace
             char s[80];
             ksnprintf(s, sizeof(s), "[inprstorm] dividers: STEP=%u, BRG=%u, fPERIPH=%u Hz\n",
                       static_cast<unsigned>(FDR_STEP_MASK), static_cast<unsigned>(BRG_WORD),
-                      static_cast<unsigned>(kos_periph_clock_hz(kos_window_index(window))));
+                      static_cast<unsigned>(kos_periph_clock_hz(window.place)));
             kos::print(s);
         }
 
@@ -262,9 +263,8 @@ int main(int, char**)
     kos::print("[inprstorm] XMC4800 console DoS probe via U0C1 INPR reroute onto SR0\n");
     kos::print("[inprstorm] MARKER: root up, starting the heartbeat\n");
 
-    kos_window_t const window = kos_grant_mmio("/raw/usic0/ch1");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < U0C1_WINDOW)
+    struct kos_window const window = kickos::apps::device("/raw/usic0/ch1");
+    if (window.size < U0C1_WINDOW)
     {
         kos_panic("[inprstorm] no /raw/usic0/ch1 window");
     }

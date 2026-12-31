@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include <kickos/apps/given.h>
 #include <kickos/amp.h>
 #include <kickos/sys.h>
 
@@ -48,12 +49,12 @@ namespace ampstop
 
     inline Row* rows()
     {
-        kos_window_t const region = kos_grant_mem("/shm/ampstop");
-        if (kos_window_size(region) < NODES * sizeof(Row))
+        struct kos_window region;
+        if (kos_find_memory("/shm/ampstop", &region) != 0 or region.size < NODES * sizeof(Row))
         {
             return nullptr;
         }
-        return static_cast<Row*>(kos_window_addr(region));
+        return static_cast<Row*>(region.address);
     }
 
     inline void set(uint32_t* word, uint32_t v)
@@ -75,7 +76,11 @@ namespace ampstop
             {
                 char name[16];
                 (void)snprintf(name, sizeof(name), "/amp/%u", static_cast<unsigned>(kos_amp_entry_port(i)));
-                return kos_grant_endpoint(name);
+                if (node == SELF)
+                {
+                    return kickos::apps::served(name);
+                }
+                return kickos::apps::endpoint(name);
             }
         }
         return KOS_CAP_NONE;

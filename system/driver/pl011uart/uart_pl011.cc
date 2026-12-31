@@ -269,7 +269,8 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     }
 
     uint32_t got = 0;
-    for (uint32_t seen = 0; seen < n and (r32(u->regs + pl011::FR) & pl011::FR_RXFE) == 0u; seen++)
+    uint32_t seen = 0;
+    for (; seen < n and (r32(u->regs + pl011::FR) & pl011::FR_RXFE) == 0u; seen++)
     {
         uint32_t const dr = r32(u->regs + pl011::DR);
         // A break is one zero character tagged BE (Table 3-2).
@@ -296,7 +297,7 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     }
     kos_counter_increment(&u->stats->rx_dropped, lost);
     kos_counter_increment(&u->stats->rx_bytes, got);
-    return static_cast<int32_t>(got);
+    return kickos::driver::front::read_count(got, seen < n);
 }
 
 int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)

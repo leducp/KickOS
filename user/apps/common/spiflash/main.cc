@@ -13,7 +13,6 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
-#include <kickos/apps/spi_own_bus.h>
 #include <kickos/driver/spi.h>
 
 #include <stdint.h>
@@ -133,9 +132,9 @@ namespace
     {
         struct kos_spi_device dev = {};
         struct kos_spi_device_config cfg = device_at(WORKING_HZ);
-        int32_t hz = kos_spi_device_open(&dev, bus, &cfg);
-        verdict("device open at 1000000 Hz", hz > 0 and hz <= static_cast<int32_t>(WORKING_HZ), hz);
-        if (hz <= 0)
+        int32_t rc = kos_spi_device_open(&dev, bus, &cfg);
+        verdict("device open at 1000000 Hz", rc == 0 and dev.hz <= WORKING_HZ, static_cast<int>(dev.hz));
+        if (rc != 0)
         {
             return;
         }
@@ -153,7 +152,7 @@ namespace
 
         // 20 bytes: past the FIFO, twice.
         uint8_t id[ID_BYTES] = {};
-        int32_t rc = identity(&dev, 20u, id);
+        rc = identity(&dev, 20u, id);
         verdict("identity in 20 bytes", rc == 20, rc);
         hex("identity", id, sizeof(id));
 
@@ -170,8 +169,8 @@ namespace
 
         cfg = device_at(PAST_THE_FASTEST_HZ);
         cfg.mode = KOS_BUS_MODE_CPOL | KOS_BUS_MODE_CPHA; // a serial flash takes mode 3 as mode 0
-        hz = kos_spi_device_open(&dev, bus, &cfg);
-        verdict("device open at the fastest", hz > static_cast<int32_t>(WORKING_HZ), hz);
+        rc = kos_spi_device_open(&dev, bus, &cfg);
+        verdict("device open at the fastest", rc == 0 and dev.hz > WORKING_HZ, static_cast<int>(dev.hz));
         uint8_t again[ID_BYTES] = {};
         rc = identity(&dev, 8u, again);
         verdict("the same identity at the fastest", rc == 8 and same(id, again, sizeof(id)), rc);
@@ -183,7 +182,7 @@ int main(int, char**)
 {
     struct kos_spi_bus bus = {};
 #if SPIFLASH_LOCAL
-    int32_t rc = kickos::apps::spi_own_bus(&bus, "/dev/spi0");
+    int32_t rc = kos_spi_bus_open(&bus, "/dev/spi0", nullptr);
     verdict("bus open", rc == 0, rc);
 #else
     int32_t rc = kos_spi_bus_connect(&bus, "/dev/spi0");

@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 namespace driver_witness
 {
@@ -22,7 +23,13 @@ namespace driver_witness
 
     [[noreturn]] inline void call_while_served(char const* path, char const* who)
     {
-        kos_cap_t const ep = kos_grant_endpoint(path);
+        kos_cap_t ep = KOS_CAP_NONE;
+        int const found = kos_find_endpoint(path, &ep);
+        if (found != 0)
+        {
+            printf("%s: no use of %s, error %d\n", who, path, -found);
+            exit(-found);
+        }
         bool refused = false;
         while (true)
         {

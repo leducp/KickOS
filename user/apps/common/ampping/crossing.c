@@ -25,7 +25,14 @@ uint32_t ampping_crossing(uint8_t right, uint32_t node, kos_cap_t* cap)
         }
         char name[16];
         (void)snprintf(name, sizeof(name), "/amp/%u", (unsigned)g->base);
-        *cap = kos_grant_endpoint(name);
+        if (right == KOS_CAP_WAIT)
+        {
+            (void)kos_find_served(name, cap);
+        }
+        else
+        {
+            (void)kos_find_endpoint(name, cap);
+        }
         return (uint32_t)g->base;
     }
     *cap = KOS_CAP_NONE;

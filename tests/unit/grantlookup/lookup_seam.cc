@@ -4,7 +4,7 @@
 #include "lookup_seam.h"
 
 #include <kickos/driver/held_line.h>
-#include <kickos/driver/served.h>
+#include <kickos/driver/line_arm.h>
 
 #include <kickos/sys/errno.h>
 #include <kickos/sys/init.h>
@@ -21,6 +21,8 @@ namespace seam
     std::vector<kos_window> windows;
     kos_window stale = {};
     std::vector<uint32_t> asked;
+    std::vector<kos_cap_t> acked;
+    int ack_rc = 0;
     std::vector<int64_t> sleeps;
     std::function<void()> on_sleep;
     kos_self_t const* entered = nullptr;
@@ -34,6 +36,8 @@ namespace seam
         windows.clear();
         stale = kos_window{};
         asked.clear();
+        acked.clear();
+        ack_rc = 0;
         sleeps.clear();
         on_sleep = nullptr;
         entered = nullptr;
@@ -46,7 +50,7 @@ namespace seam
     kos_window window(uintptr_t base, uint32_t size, uint8_t kind, uint8_t flags)
     {
         kos_window w = {};
-        w.base = base;
+        w.address = reinterpret_cast<void*>(base);
         w.size = size;
         w.kind = kind;
         w.flags = flags;
@@ -113,28 +117,76 @@ namespace seam
         }
     }
 
-    kos_cap_t grant_endpoint(kos_self_t const* self, char const* name)
+    namespace
     {
-        run_as(self);
-        return kos_grant_endpoint(name);
+        template <typename T, typename Call>
+        Found<T> found(Call call)
+        {
+            Found<T> f = {};
+            memset(&f.out, 0xA5, sizeof(f.out));
+            f.rc = call(&f.out);
+            return f;
+        }
     }
 
-    int32_t served_endpoint(kos_self_t const* self, char const* path)
+    Found<kos_cap_t> endpoint(kos_self_t const* self, char const* name)
     {
         run_as(self);
-        return kickos::driver::served_endpoint(path);
+        return found<kos_cap_t>([&](kos_cap_t* out) { return kos_find_endpoint(name, out); });
     }
 
-    kos_cap_t grant_hold(kos_self_t const* self, char const* path)
+    Found<kos_cap_t> served(kos_self_t const* self, char const* name)
     {
         run_as(self);
-        return kos_grant_hold(path);
+        return found<kos_cap_t>([&](kos_cap_t* out) { return kos_find_served(name, out); });
     }
 
-    uint16_t const* grant_addresses(kos_self_t const* self, char const* path, uint32_t* count)
+    Found<kos_cap_t> hold(kos_self_t const* self, char const* name)
     {
         run_as(self);
-        return kos_grant_addresses(path, count);
+        return found<kos_cap_t>([&](kos_cap_t* out) { return kos_find_hold(name, out); });
+    }
+
+    Found<struct kos_event> event(kos_self_t const* self, char const* name)
+    {
+        run_as(self);
+        return found<struct kos_event>([&](struct kos_event* out) { return kos_find_event(name, out); });
+    }
+
+    Found<struct kos_window> device(kos_self_t const* self, char const* name)
+    {
+        run_as(self);
+        return found<struct kos_window>([&](struct kos_window* out) { return kos_find_device(name, out); });
+    }
+
+    Found<struct kos_window> memory(kos_self_t const* self, char const* name)
+    {
+        run_as(self);
+        return found<struct kos_window>([&](struct kos_window* out) { return kos_find_memory(name, out); });
+    }
+
+    Found<struct kos_window> ports(kos_self_t const* self, char const* name)
+    {
+        run_as(self);
+        return found<struct kos_window>([&](struct kos_window* out) { return kos_find_ports(name, out); });
+    }
+
+    Found<kos_line_t> irq(kos_self_t const* self, char const* name)
+    {
+        run_as(self);
+        return found<kos_line_t>([&](kos_line_t* out) { return kos_find_irq(name, out); });
+    }
+
+    Found<uint16_t const*> addresses(kos_self_t const* self, char const* path, uint32_t* count)
+    {
+        run_as(self);
+        return found<uint16_t const*>([&](uint16_t const** out) { return kos_find_addresses(path, out, count); });
+    }
+
+    Found<kos_cap_t> watcher(kos_self_t const* self, uint32_t i, uint32_t* badge)
+    {
+        run_as(self);
+        return found<kos_cap_t>([&](kos_cap_t* out) { return kos_find_watcher(i, out, badge); });
     }
 
     uint16_t held_line(kos_self_t const* self, char const* device)
@@ -143,46 +195,10 @@ namespace seam
         return kickos::driver::held_line(device);
     }
 
-    kos_cap_t grant_notify(kos_self_t const* self, char const* name)
+    Found<struct kos_event> lines_arm(kos_self_t const* self, char const* device, struct kos_event given)
     {
         run_as(self);
-        return kos_grant_notify(name);
-    }
-
-    uint32_t grant_watch(kos_self_t const* self, char const* name)
-    {
-        run_as(self);
-        return kos_grant_watch(name);
-    }
-
-    kos_cap_t grant_watcher(kos_self_t const* self, uint32_t i, uint32_t* badge)
-    {
-        run_as(self);
-        return kos_grant_watcher(i, badge);
-    }
-
-    kos_window_t grant_mmio(kos_self_t const* self, char const* name)
-    {
-        run_as(self);
-        return kos_grant_mmio(name);
-    }
-
-    kos_window_t grant_mem(kos_self_t const* self, char const* name)
-    {
-        run_as(self);
-        return kos_grant_mem(name);
-    }
-
-    kos_window_t grant_ports(kos_self_t const* self, char const* name)
-    {
-        run_as(self);
-        return kos_grant_ports(name);
-    }
-
-    kos_line_t grant_irq(kos_self_t const* self, char const* name)
-    {
-        run_as(self);
-        return kos_grant_irq(name);
+        return found<struct kos_event>([&](struct kos_event* out) { return kickos::driver::lines_arm(device, given, out); });
     }
 
     int task_status(kos_self_t const* self, uint32_t i, struct kos_task_status* out)
@@ -263,7 +279,14 @@ int kos_window_get(uint32_t index, struct kos_window* out)
         return -KOS_EINVAL;
     }
     *out = seam::windows[index];
+    out->place = static_cast<uint16_t>(index);
     return 0;
+}
+
+int kos_irq_ack(kos_cap_t irq_cap)
+{
+    seam::acked.push_back(irq_cap);
+    return seam::ack_rc;
 }
 
 void kos_sleep_for(kos_duration_t d)

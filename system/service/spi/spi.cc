@@ -20,9 +20,6 @@
 
 namespace
 {
-    // Whatever its task watches: a bit that is not the bus's costs a transfer one look at its controller.
-    constexpr uint32_t ANY_EVENT = 0xFFFFFFFFu;
-
     static_assert(KOS_SPI_CS_NONE == KOS_BADGE_SELECT_BITS - 1u,
                   "the last of a badge's chip selects stands for none");
 
@@ -117,10 +114,10 @@ namespace
             cfg.mode = req.mode;
             cfg.word_bits = req.word_bits;
             struct kos_spi_device dev = {};
-            int32_t const hz = kos_spi_device_open(&dev, &bus_, &cfg);
-            if (hz < 0)
+            int32_t const rc = kos_spi_device_open(&dev, &bus_, &cfg);
+            if (rc != 0)
             {
-                return hz;
+                return rc;
             }
             switch (req.op)
             {
@@ -130,8 +127,8 @@ namespace
                 }
                 case KOS_BUS_OP_CONFIG:
                 {
-                    memcpy(msg + sizeof(struct kos_bus_rsp), &hz, sizeof(hz));
-                    return sizeof(hz);
+                    memcpy(msg + sizeof(struct kos_bus_rsp), &dev.hz, sizeof(dev.hz));
+                    return sizeof(dev.hz);
                 }
                 case KOS_BUS_OP_BEGIN:
                 {
@@ -200,15 +197,7 @@ namespace
     public:
         void start(char const* name)
         {
-            struct kos_spi_bus_config cfg = {};
-            kos_cap_t const events = kos_grant_notify("/self/events");
-            // An engine that polls needs no line.
-            if (events != KOS_CAP_NONE)
-            {
-                cfg.notify = events;
-                cfg.events = ANY_EVENT;
-            }
-            int32_t const opened = kos_spi_bus_open(&bus_, name, &cfg);
+            int32_t const opened = kos_spi_bus_open(&bus_, name, nullptr);
             if (opened != 0)
             {
                 end(opened);
@@ -217,8 +206,14 @@ namespace
 
         [[noreturn]] void run(char const* path)
         {
-            kos_cap_t const every = kos_grant_endpoint(path);
-            kos_cap_t const hold = kos_grant_hold(path);
+            kos_cap_t every = KOS_CAP_NONE;
+            int const served = kos_find_served(path, &every);
+            if (served != 0)
+            {
+                end(served);
+            }
+            kos_cap_t hold = KOS_CAP_NONE;
+            (void)kos_find_hold(path, &hold); // there is one where a use names a chip select, and only it holds the bus
             unsigned char msg[KOS_EP_MSG_MAX];
             kos_reply_t client = KOS_REPLY_NONE;
             size_t answer = 0u;

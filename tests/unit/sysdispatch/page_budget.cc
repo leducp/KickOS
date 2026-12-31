@@ -191,9 +191,8 @@ namespace kickos
                     << "fixture: one pass maps the whole window";
                 declare(WIDE_DRIVER.decl, 1);
                 kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
-                *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) = {
-                    STUB_WIDE_DEVICE_BASE, static_cast<uint32_t>(STUB_WIDE_DEVICE_SIZE),
-                    KOS_WINDOW_DEVICE, 0};
+                *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) = {reinterpret_cast<void*>(
+                    STUB_WIDE_DEVICE_BASE), static_cast<uint32_t>(STUB_WIDE_DEVICE_SIZE), 0u, KOS_WINDOW_DEVICE, 0};
                 p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
                 p->window_count = 1;
                 kos_task_t h = KOS_TASK_NONE;

@@ -7,6 +7,7 @@
 
 #include "i2cshare.h"
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 
@@ -50,7 +51,7 @@ namespace
             uint32_t ask;
             Tally tally;
         } msg = {};
-        int32_t const rc = kos_call(kos_grant_endpoint("/svc/peer"), &msg, sizeof(msg.ask), sizeof(msg),
+        int32_t const rc = kos_call(kickos::apps::endpoint("/svc/peer"), &msg, sizeof(msg.ask), sizeof(msg),
                                     i2cshare::in_ms(2000));
         if (rc != static_cast<int32_t>(sizeof(msg.tally)))
         {

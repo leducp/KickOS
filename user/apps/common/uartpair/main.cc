@@ -5,6 +5,7 @@
 // whose bits say which one to serve. Each UART sends back what it is sent, so each must return its own
 // bytes, in order, and nothing of the other's.
 
+#include <kickos/apps/given.h>
 #include <kickos/driver/uart.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
@@ -19,12 +20,12 @@
 namespace
 {
     constexpr std::chrono::seconds LONGEST{10};
+    constexpr uint32_t OTHER = 9u; // a bit of the notification no UART raises
 
-    // A UART and the run of letters it carries. `event` is its place in the composition's `watches`.
+    // A UART and the run of letters it carries.
     struct Port
     {
         char const* name;
-        uint32_t event;
         char first;
         uint32_t total;
         struct kos_uart uart;
@@ -32,11 +33,15 @@ namespace
         uint32_t sent;
         uint32_t back;
         uint32_t wakes;
+
+        uint32_t bit() const
+        {
+            return uart.event.bits;
+        }
     };
-    kos_cap_t g_events = KOS_CAP_NONE;
     constexpr int32_t RECEIVE_FIFO = 256; // of the sim's loopback UARTs
-    Port g_one = {"/dev/uart1", 1u << 0, 'a', 1000u, {}, {}, 0u, 0u, 0u};
-    Port g_two = {"/dev/uart2", 1u << 1, 'A', 1500u, {}, {}, 0u, 0u, 0u};
+    Port g_one = {"/dev/uart1", 'a', 1000u, {}, {}, 0u, 0u, 0u};
+    Port g_two = {"/dev/uart2", 'A', 1500u, {}, {}, 0u, 0u, 0u};
 
     void verdict(char const* what, bool ok, int got)
     {
@@ -94,9 +99,20 @@ namespace
                 bytes[have] = byte_at(p, p.sent + have);
                 have++;
             }
-            took = static_cast<uint32_t>(kos_uart_write(&p.uart, bytes, have));
+            took = 0u;
+            int32_t const rc = kos_uart_write(&p.uart, bytes, have);
+            if (rc > 0)
+            {
+                took = static_cast<uint32_t>(rc);
+            }
             p.sent += took;
         } while (took != 0u and took == have);
+    }
+
+    // What either UART raises: one wait for both.
+    struct kos_event both()
+    {
+        return {g_one.uart.event.notification, g_one.bit() | g_two.bit()};
     }
 
     // Serves the UARTs `events` names until each has all its bytes back. `before_wait` past the time they
@@ -106,7 +122,7 @@ namespace
         Port* const ports[] = {&g_one, &g_two};
         for (Port* p : ports)
         {
-            if ((events & p->event) != 0u)
+            if ((events & p->bit()) != 0u)
             {
                 p->sent = 0u;
                 p->back = 0u;
@@ -114,20 +130,20 @@ namespace
                 serve(*p);
             }
         }
-        while (((events & g_one.event) != 0u and g_one.back < g_one.total)
-               or ((events & g_two.event) != 0u and g_two.back < g_two.total))
+        while (((events & g_one.bit()) != 0u and g_one.back < g_one.total)
+               or ((events & g_two.bit()) != 0u and g_two.back < g_two.total))
         {
             kos::sleep_for(before_wait);
             uint32_t bits = 0u;
             int const rc =
-                kos_notify_wait(g_events, g_one.event | g_two.event, kos::after(LONGEST), &bits);
+                kos_event_wait(both(), kos::after(LONGEST), &bits);
             if (rc != 0 or (bits & ~events) != 0u)
             {
                 verdict("a wait ended by a UART in use", false, rc);
             }
             for (Port* p : ports)
             {
-                if ((bits & p->event) != 0u)
+                if ((bits & p->bit()) != 0u)
                 {
                     p->wakes++;
                     serve(*p);
@@ -149,10 +165,13 @@ namespace
                 n = sizeof(bytes);
             }
             int32_t const took = kos_uart_write(&p.uart, bytes, static_cast<uint32_t>(n));
-            sent += took;
+            if (took > 0)
+            {
+                sent += took;
+            }
             if (took < n)
             {
-                int const rc = kos_notify_wait(g_events, p.event, kos::after(LONGEST), nullptr);
+                int const rc = kos_event_wait(p.uart.event, kos::after(LONGEST), nullptr);
                 if (rc != 0)
                 {
                     return rc;
@@ -170,7 +189,10 @@ namespace
         do
         {
             n = kos_uart_read(&p.uart, bytes, sizeof(bytes));
-            back += n;
+            if (n > 0)
+            {
+                back += n;
+            }
         } while (n == static_cast<int32_t>(sizeof(bytes)));
         return back;
     }
@@ -178,14 +200,30 @@ namespace
 
 int main(int, char**)
 {
-    g_events = kos_grant_notify("/self/events");
-    // The first wait forgets what an edge line raised before it, so it comes ahead of the opens.
-    int32_t rc = kos_notify_wait(g_events, g_one.event | g_two.event, KOS_POLL, nullptr);
-    verdict("nothing raised yet", rc == -KOS_EAGAIN, rc);
-    rc = open(g_one);
-    verdict("the first UART open", rc == 115200, rc);
+    int32_t rc = open(g_one);
+    verdict("the first UART open", rc == 0 and g_one.uart.baud == 115200u, rc);
+    (void)send_only(g_one, 1);
+    kos::sleep_for(std::chrono::milliseconds{20}); // the byte is back ahead of the first wait
+    rc = kos_event_wait(g_one.uart.event, kos::after(std::chrono::seconds{1}), nullptr);
+    verdict("told of a byte that came before the first wait", rc == 0 and read_all(g_one) == 1, rc);
+
+    struct kos_event const second = kickos::apps::event("/dev/uart2");
+    kos_cap_t other = KOS_CAP_NONE;
+    kos_cap_t own = KOS_CAP_NONE;
+    rc = kos_notify_badge(second.notification, OTHER, &other);
+    if (rc == 0)
+    {
+        rc = kos_notify_badge(second.notification, static_cast<uint32_t>(__builtin_ctz(second.bits)), &own);
+    }
+    verdict("two bits raised", rc == 0 and kos_notify(other) == 0 and kos_notify(own) == 0, rc);
     rc = open(g_two);
-    verdict("the second UART open", rc == 115200, rc);
+    verdict("the second UART open", rc == 0 and g_two.uart.baud == 115200u, rc);
+    uint32_t const raised = second.bits | 1u << OTHER;
+    uint32_t bits = 0u;
+    rc = kos_notify_wait(second.notification, raised, KOS_POLL, &bits);
+    verdict("the open took neither", rc == 0 and bits == raised, static_cast<int>(bits));
+    rc = kos_event_wait(both(), KOS_POLL, nullptr);
+    verdict("nothing raised yet", rc == -KOS_EAGAIN, rc);
     struct kos_uart console = {};
     struct kos_uart_config cfg = {};
     cfg.stats = &g_one.stats;
@@ -194,15 +232,14 @@ int main(int, char**)
 
     // Both hold more than one interrupt's worth, so both raise their bits while the other works.
     constexpr std::chrono::milliseconds NONE{0};
-    run(g_one.event | g_two.event, NONE);
+    run(both().bits, NONE);
     verdict("both at once", g_one.wakes > 1u and g_two.wakes > 1u, static_cast<int>(g_one.wakes));
-    rc = kos_notify_wait(g_events, g_one.event | g_two.event,
-                         kos::after(std::chrono::milliseconds{3}), nullptr);
+    rc = kos_event_wait(both(), kos::after(std::chrono::milliseconds{3}), nullptr);
     verdict("nothing from idle UARTs", rc == -KOS_ETIMEDOUT, rc);
-    run(g_one.event | g_two.event, std::chrono::milliseconds{3});
+    run(both().bits, std::chrono::milliseconds{3});
     verdict("both before each wait", g_one.wakes > 1u and g_two.wakes > 1u, static_cast<int>(g_one.wakes));
     // A bit of the idle one would end the run.
-    run(g_two.event, NONE);
+    run(g_two.bit(), NONE);
     verdict("the second alone", g_two.back == g_two.total, static_cast<int>(g_two.back));
     constexpr int32_t LOST = 44;
     rc = send_only(g_one, RECEIVE_FIFO + LOST);

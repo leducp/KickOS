@@ -10,6 +10,7 @@
 //
 // P07 is not connected on the CPU card (board UM r12uz0098ej0110 Table 6-1, pin E5).
 
+#include <kickos/apps/given.h>
 #include <kickos/chip_limits.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -53,9 +54,9 @@ namespace
 int main(int, char**)
 {
     char m[112];
-    kos_window_t const window = kos_grant_mmio("/raw/port");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < WINDOW_BYTES)
+    struct kos_window const window = kickos::apps::device("/raw/port");
+    uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
+    if (window.size < WINDOW_BYTES)
     {
         say("[rxirq] ERROR: no /raw/port window\n");
         exit(1);
@@ -72,7 +73,7 @@ int main(int, char**)
     say(m);
     kos_cap_t note = KOS_CAP_NONE;
     if (mux != 0 or kos_notify_create(&note) != 0
-        or kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, kos_grant_irq("irq15").cap, note, nullptr) != 0)
+        or kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, kickos::apps::line("irq15").cap, note, nullptr) != 0)
     {
         say("[rxirq] ERROR: the line could not be bound to a notification\n");
         exit(1);

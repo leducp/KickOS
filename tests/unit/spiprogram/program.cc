@@ -28,7 +28,6 @@ namespace
 {
     constexpr kos_cap_t SERVED = 0x41;
     constexpr kos_cap_t HOLD = 0x42;
-    constexpr kos_cap_t EVENTS = 0x43;
     constexpr int64_t MS = 1000000;
     constexpr int64_t START = 0x300000000; // past 32 bits, as the deadline of a BEGIN crosses in two words
     constexpr int32_t BYTES = sizeof(struct kos_bus_rsp);
@@ -81,8 +80,6 @@ namespace
         int32_t transfer_rc = 0;
         int32_t begin_rc = 0;
         int32_t open_rc = 0;
-        kos_cap_t events = EVENTS;
-        uint32_t armed = 0u; // the events the open was given
         // The pass, from 1, that answers `refusal`, 0 for none.
         size_t refused_pass = 0u;
         int32_t refusal = 0;
@@ -163,29 +160,24 @@ extern "C"
         throw Exited{status};
     }
 
-    kos_cap_t kos_grant_endpoint(char const* name)
+    int kos_find_served(char const* name, kos_cap_t* out)
     {
         EXPECT_STREQ(name, "/svc/flash");
-        return SERVED;
+        *out = SERVED;
+        return 0;
     }
 
-    kos_cap_t kos_grant_hold(char const* name)
+    int kos_find_hold(char const* name, kos_cap_t* out)
     {
         EXPECT_STREQ(name, "/svc/flash");
-        return HOLD;
-    }
-
-    kos_cap_t kos_grant_notify(char const* name)
-    {
-        EXPECT_STREQ(name, "/self/events");
-        return g.events;
+        *out = HOLD;
+        return 0;
     }
 
     int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name, struct kos_spi_bus_config const* cfg)
     {
         EXPECT_STREQ(name, "/dev/spi1");
-        g.armed = cfg->events;
-        EXPECT_TRUE(cfg->events == 0u or cfg->notify == EVENTS) << "its events are of no notification";
+        EXPECT_EQ(cfg, nullptr) << "the open finds the event of the bus itself";
         *b = {};
         if (g.open_rc == 0)
         {
@@ -369,19 +361,11 @@ namespace
         }
     };
 
-    TEST_F(SpiProgram, it_opens_its_bus_with_what_its_task_watches)
+    TEST_F(SpiProgram, it_serves_once_its_bus_is_open)
     {
         EXPECT_EQ(run({}), Statuses{});
-        EXPECT_EQ(g.armed, 0xFFFFFFFFu);
         ASSERT_EQ(g.passes.size(), 1u);
         EXPECT_EQ(g.passes[0].ep, SERVED);
-    }
-
-    TEST_F(SpiProgram, a_task_that_watches_nothing_opens_a_bus_whose_engine_polls)
-    {
-        g.events = KOS_CAP_NONE;
-        EXPECT_EQ(run({}), Statuses{});
-        EXPECT_EQ(g.armed, 0u);
     }
 
     TEST_F(SpiProgram, it_ends_with_the_errno_of_what_it_cannot_start_with)

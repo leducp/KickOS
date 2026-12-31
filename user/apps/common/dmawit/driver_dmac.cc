@@ -90,7 +90,7 @@ namespace
         {
             return rc;
         }
-        volatile uint32_t* const r = reinterpret_cast<volatile uint32_t*>(w.base);
+        volatile uint32_t* const r = static_cast<volatile uint32_t*>(w.address);
         report->late = r[REG_CH_EN] & CH1_EN;
         if (not stop(r))
         {
@@ -157,7 +157,7 @@ int main(int argc, char** argv)
     {
         return 2;
     }
-    dmawit::Report* const report = dmawit::report_of(reinterpret_cast<void*>(w.base));
+    dmawit::Report* const report = dmawit::report_of(w.address);
     report->rc = run(report, argc > 1 and argv[1][0] == 'a');
     dmawit::finish(report);
     while (true)

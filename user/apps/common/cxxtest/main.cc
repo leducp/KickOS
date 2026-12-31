@@ -276,7 +276,7 @@ namespace
         constexpr uint32_t WINDOW = 4096;
         void* const blk = kos_ram_alloc(WINDOW);
         static char const* const window_argv[] = {"peer", "window", nullptr};
-        kos_window const w = {reinterpret_cast<uintptr_t>(blk), WINDOW, KOS_WINDOW_MEMORY, 0};
+        kos_window const w = {blk, WINDOW, 0u, KOS_WINDOW_MEMORY, 0};
         kos_task_params p = {};
         p.argv = window_argv;
         p.windows = &w;

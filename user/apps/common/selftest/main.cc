@@ -3021,7 +3021,7 @@ namespace
         TAP_CHECK(kos_endpoint_create(&g_cstk_ep) == 0);
         kos_cap_grant caps[] = {{g_cstk_ep, KOS_CAP_SIGNAL}};
         // The stack inside its task's block, under a window of its task, and half out of its block.
-        kos_window const w = {reinterpret_cast<uintptr_t>(stk), size, KOS_WINDOW_MEMORY, 0};
+        kos_window const w = {stk, size, 0u, KOS_WINDOW_MEMORY, 0};
         int drc = 0;
         int wrc = 0;
         int prc = want;
@@ -3793,7 +3793,7 @@ namespace
     struct DeviceWindow
     {
         kos_window w;
-        DeviceWindow(uintptr_t base, uint32_t size) : w{base, size, KOS_WINDOW_DEVICE, 0} {}
+        DeviceWindow(uintptr_t base, uint32_t size) : w{reinterpret_cast<void*>(base), size, 0u, KOS_WINDOW_DEVICE, 0} {}
         kos_window const* list() const
         {
             return &w;
@@ -3833,18 +3833,18 @@ namespace
         if (kos_window_get(0, &w) == 0)
         {
             seen.moved = 0;
-            if (w.base != peer_word(block))
+            if (reinterpret_cast<uintptr_t>(w.address) != peer_word(block))
             {
                 seen.moved = 1;
             }
-            seen.read = *reinterpret_cast<volatile unsigned char*>(w.base);
+            seen.read = *static_cast<volatile unsigned char*>(w.address);
         }
         (void)kos_send(child_cap(0), &seen, sizeof(seen), KOS_NEVER);
         if (seen.read < 0 or peer_is(put, "-1"))
         {
             return 0;
         }
-        *reinterpret_cast<volatile unsigned char*>(w.base) =
+        *static_cast<volatile unsigned char*>(w.address) =
             static_cast<unsigned char>(peer_word(put));
         return WRO_WROTE;
     }
@@ -3897,9 +3897,8 @@ namespace
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}};
         PeerHex const at = peer_hex(reinterpret_cast<uintptr_t>(blk));
         PeerHex const put = peer_hex(WRO_BYTE);
-        kos_window const rw = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, 0};
-        kos_window const ro = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY,
-                               KOS_WINDOW_RO};
+        kos_window const rw = {blk, size, 0u, KOS_WINDOW_MEMORY, 0};
+        kos_window const ro = {blk, size, 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_RO};
         WroSeen seen = {-1, -1};
         PeerRun writer("wro", at.s, put.s);
         TAP_CHECK(wro_run(writer.caps(caps, 1).windows(&rw, 1), ep, &seen, &t) == WRO_WROTE);
@@ -3938,8 +3937,7 @@ namespace
         // A block held uncached keeps that type: a cacheable window over it, and the owner's
         // own cacheable grant, are both refused while the uncached window lives.
         void* const other = st_ram<WRO_RAM, 1>();
-        kos_window const nc = {reinterpret_cast<uintptr_t>(other), size, KOS_WINDOW_MEMORY,
-                               KOS_WINDOW_UNCACHED};
+        kos_window const nc = {other, size, 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_UNCACHED};
         int const uncached = PeerRun("hold").windows(&nc, 1).start(&nc_task);
         if (uncached == -KOS_ENOTSUP)
         {
@@ -3947,8 +3945,7 @@ namespace
             return;
         }
         TAP_CHECK(uncached == 0);
-        kos_window const cached = {reinterpret_cast<uintptr_t>(other), size, KOS_WINDOW_MEMORY,
-                                   0};
+        kos_window const cached = {other, size, 0u, KOS_WINDOW_MEMORY, 0};
         TAP_CHECK(PeerRun("nop").windows(&cached, 1).start(&t) == -KOS_EBUSY);
         TAP_CHECK(st_self_grant(other, g, 0) == -KOS_EBUSY);
         // Nor may a new task take the block as its cacheable block.
@@ -3957,8 +3954,7 @@ namespace
         // One create asking for a block as cacheable task block and through an uncached window
         // is refused too, though neither mapping exists when its windows are admitted.
         void* const both = st_ram<WRO_RAM, 2>();
-        kos_window const nc_both = {reinterpret_cast<uintptr_t>(both), size, KOS_WINDOW_MEMORY,
-                                    KOS_WINDOW_UNCACHED};
+        kos_window const nc_both = {both, size, 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_UNCACHED};
         TAP_CHECK(PeerRun("nop").block(both, size).windows(&nc_both, 1).start(&t) == -KOS_EBUSY);
         // A task holds its block: a second task taking the same block with another memory type
         // is refused.
@@ -4031,7 +4027,7 @@ namespace
         {
             return 0;
         }
-        return w.base;
+        return reinterpret_cast<uintptr_t>(w.address);
     }
     // A receiver parks above main; a sender or a caller runs below it.
     int rs_receiver() // caps: E(WAIT)@0, R(SIGNAL)@1
@@ -4183,9 +4179,8 @@ namespace
         RsRep const& taker = heard[RS_TAKER];
         RsRep const& giver = heard[RS_GIVER];
         uint32_t const size = static_cast<uint32_t>(arena_granule()) * RS_GRANULES;
-        kos_window const rw = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY, 0};
-        kos_window const ro = {reinterpret_cast<uintptr_t>(blk), size, KOS_WINDOW_MEMORY,
-                               KOS_WINDOW_RO};
+        kos_window const rw = {blk, size, 0u, KOS_WINDOW_MEMORY, 0};
+        kos_window const ro = {blk, size, 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_RO};
         PeerRun receiver("rsr");
         PeerRun sender("rss");
         TAP_CHECK(rs_pair(receiver.caps(takes, 2).windows(&rw, 1),
@@ -4201,7 +4196,7 @@ namespace
         void* const box = st_ram<RS_RAM, 2>();
         TAP_CHECK(box != nullptr);
         uint32_t const box_size = static_cast<uint32_t>(arena_granule());
-        kos_window const rw_box = {reinterpret_cast<uintptr_t>(box), box_size, KOS_WINDOW_MEMORY, 0};
+        kos_window const rw_box = {box, box_size, 0u, KOS_WINDOW_MEMORY, 0};
         kos_window const rw_info[] = {rw, rw_box};
         kos_window const ro_info[] = {ro, rw_box};
         PeerRun info("rsi");
@@ -4236,8 +4231,7 @@ namespace
 #endif
         g_rs_stack = st_ram<RS_RAM, 1>();
         TAP_CHECK(g_rs_stack != nullptr);
-        kos_window const ro_stack = {reinterpret_cast<uintptr_t>(g_rs_stack), RS_STACK,
-                                     KOS_WINDOW_MEMORY, KOS_WINDOW_RO};
+        kos_window const ro_stack = {g_rs_stack, RS_STACK, 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_RO};
         // The server parks, then a caller on the stack the server holds read-only calls it.
         RsRep served = {-1, 1, 1, 0};
         g_rs_call = 1;
@@ -4308,9 +4302,9 @@ namespace
         kos_window const over[1] = {};
         TAP_CHECK(PeerRun("nop").windows(over, UINT16_MAX).start(&t) == -KOS_EINVAL);
         TAP_CHECK(PeerRun("nop").windows(nullptr, 1).start(&t) == -KOS_EINVAL);
-        kos_window const odd[] = {{0x1000u, 8u, KOS_WINDOW_PORTS, 0},
-                                  {0x1000u, 0x1000u, 3u, 0},
-                                  {0x1000u, 0x1000u, KOS_WINDOW_DEVICE, KOS_WINDOW_RO}};
+        kos_window const odd[] = {{reinterpret_cast<void*>(0x1000u), 8u, 0u, KOS_WINDOW_PORTS, 0},
+                                  {reinterpret_cast<void*>(0x1000u), 0x1000u, 0u, 3u, 0},
+                                  {reinterpret_cast<void*>(0x1000u), 0x1000u, 0u, KOS_WINDOW_DEVICE, KOS_WINDOW_RO}};
         // Ports are x86's alone, where 0x1000 is in no aperture q35 states. The sim runs on an
         // x86 host but grants no ports.
 #if defined(__x86_64__) and not KICKOS_ARCH_SIM
@@ -4325,7 +4319,7 @@ namespace
         }
 #if KICKOS_HAVE_ASPACE
         // A memory window must name one of the creator's own reservations, whole.
-        kos_window const mem = {0x1000u, 0x1000u, KOS_WINDOW_MEMORY, 0};
+        kos_window const mem = {reinterpret_cast<void*>(0x1000u), 0x1000u, 0u, KOS_WINDOW_MEMORY, 0};
         TAP_CHECK(PeerRun("nop").windows(&mem, 1).start(&t) == -KOS_EPERM);
 #endif
     }
@@ -4654,11 +4648,11 @@ namespace
         {
             return 1;
         }
-        if (kos_window_get(0, reinterpret_cast<kos_window*>(w.base)) != -KOS_EFAULT)
+        if (kos_window_get(0, static_cast<kos_window*>(w.address)) != -KOS_EFAULT)
         {
             return 2;
         }
-        if (kos_call_generic(KOS_CAP_NONE, reinterpret_cast<void*>(w.base), 0, sizeof(kos_window),
+        if (kos_call_generic(KOS_CAP_NONE, w.address, 0, sizeof(kos_window),
                              KOS_POLL)
             != -KOS_EFAULT)
         {
@@ -8181,8 +8175,7 @@ namespace
         kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
         TAP_HOLD(hold.task(&t));
-        kos_window const mem = {reinterpret_cast<uintptr_t>(blk),
-                                static_cast<uint32_t>(arena_granule()), KOS_WINDOW_MEMORY, 0};
+        kos_window const mem = {blk, static_cast<uint32_t>(arena_granule()), 0u, KOS_WINDOW_MEMORY, 0};
         TAP_CHECK(PeerRun("pe").windows(&mem, 1).start(&t) == 0);
         int const seen = peer_dead_status(t);
         tap::diag("answered as stated: 0x%x", static_cast<unsigned>(seen));
@@ -8369,8 +8362,8 @@ namespace
             return 0;
         }
         unsigned seen = PVS_RAN;
-        volatile uint32_t* const reg = reinterpret_cast<volatile uint32_t*>(held.base + PVS_REG);
-        volatile uint32_t* const unlisted = reinterpret_cast<volatile uint32_t*>(held.base + PVS_UNLISTED);
+        volatile uint32_t* const reg = reinterpret_cast<volatile uint32_t*>(reinterpret_cast<uintptr_t>(held.address) + PVS_REG);
+        volatile uint32_t* const unlisted = reinterpret_cast<volatile uint32_t*>(reinterpret_cast<uintptr_t>(held.address) + PVS_UNLISTED);
         if (kos_periph_reg_write(0, PVS_REG, PVS_IN) == 0)
         {
             seen |= PVS_STORE_OK;
@@ -8414,7 +8407,7 @@ namespace
     {
         kos_window held = {};
         (void)kos_window_get(0, &held);
-        uintptr_t const at = held.base;
+        uintptr_t const at = reinterpret_cast<uintptr_t>(held.address);
         return kos_send(child_cap(0), &at, sizeof(at), KOS_NEVER);
     }
 #endif
@@ -8466,8 +8459,8 @@ namespace
         kos_window first = {};
         kos_window second = {};
         kos_window none = {};
-        if (kos_window_get(0, &first) == 0 and first.base != 0u and first.size == PVS_WIN
-            and kos_window_get(1, &second) == 0 and second.base == first.base + PVS_WIN
+        if (kos_window_get(0, &first) == 0 and first.address != nullptr and first.size == PVS_WIN
+            and kos_window_get(1, &second) == 0 and reinterpret_cast<uintptr_t>(second.address) == reinterpret_cast<uintptr_t>(first.address) + PVS_WIN
             and kos_window_get(2, &none) == -KOS_EBADF)
         {
             seen |= WL_ADDR_OK;
@@ -9859,11 +9852,11 @@ namespace
             if (seen.rc[i] == 0 and seen.got[i].kind == KOS_WINDOW_MEMORY
                 and (seen.got[i].flags & KOS_WINDOW_RO) == 0)
             {
-                *reinterpret_cast<volatile unsigned char*>(seen.got[i].base) = WG_BYTE;
+                *static_cast<volatile unsigned char*>(seen.got[i].address) = WG_BYTE;
             }
             else if (seen.rc[i] == 0 and seen.got[i].kind == KOS_WINDOW_MEMORY)
             {
-                seen.read = *reinterpret_cast<volatile unsigned char*>(seen.got[i].base);
+                seen.read = *static_cast<volatile unsigned char*>(seen.got[i].address);
             }
         }
         kos_window past = {};
@@ -9899,16 +9892,16 @@ namespace
         {
             kos_window const& got = seen.got[i];
             ok = ok and seen.rc[i] == 0 and got.kind == list[i].kind
-                 and got.size == list[i].size and got.flags == list[i].flags and got.base != 0;
+                 and got.size == list[i].size and got.flags == list[i].flags and got.address != nullptr;
             if (list[i].kind == KOS_WINDOW_PORTS)
             {
-                ok = ok and got.base == list[i].base;
+                ok = ok and got.address == list[i].address;
             }
             else
             {
                 // The sim's host places the device's registers.
                 bool const moved = KICKOS_HAVE_ASPACE or (KICKOS_ARCH_SIM and list[i].kind == KOS_WINDOW_DEVICE);
-                ok = ok and (got.base != list[i].base) == moved;
+                ok = ok and (got.address != list[i].address) == moved;
             }
         }
         return ok;
@@ -9919,18 +9912,18 @@ namespace
     {
 #if defined(KICKOS_SELFTEST_SPARE_DEV)
         (void)t;
-        *dev = {KICKOS_SELFTEST_SPARE_DEV, 0x1000u, KOS_WINDOW_DEVICE, 0};
+        *dev = {reinterpret_cast<void*>(KICKOS_SELFTEST_SPARE_DEV), 0x1000u, 0u, KOS_WINDOW_DEVICE, 0};
         return 0;
 #elif KICKOS_ARCH_SIM
         (void)t;
-        *dev = {PVS_BASE, PVS_WIN, KOS_WINDOW_DEVICE, 0};
+        *dev = {reinterpret_cast<void*>(PVS_BASE), PVS_WIN, 0u, KOS_WINDOW_DEVICE, 0};
         return 0;
 #else
         constexpr uint32_t WIN = 0x100u;
         int rc = -KOS_EINVAL;
         for (uintptr_t b = ST_DEV_BASE; b < ST_DEV_BASE + ST_DEV_SPAN; b += 2u * WIN)
         {
-            *dev = {b, WIN, KOS_WINDOW_DEVICE, 0};
+            *dev = {reinterpret_cast<void*>(b), WIN, 0u, KOS_WINDOW_DEVICE, 0};
             rc = PeerRun("nop").windows(dev, 1).start(t);
             if (rc == 0)
             {
@@ -9957,8 +9950,7 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.cap(&ep) and hold.task(&t) and hold.task(&other));
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
-        kos_window const mem = {reinterpret_cast<uintptr_t>(blk), static_cast<uint32_t>(g),
-                                KOS_WINDOW_MEMORY, 0};
+        kos_window const mem = {blk, static_cast<uint32_t>(g), 0u, KOS_WINDOW_MEMORY, 0};
         kos_window dev = {};
         int const found = device_find(&dev, &t);
         if (found != 0)
@@ -9972,7 +9964,7 @@ namespace
         kos_window const second[] = {mem, dev};
         TAP_CHECK(wg_run(second, 2, ep, &t, &seen) == 0 and wg_answered(second, 2, seen));
 #if KICKOS_HAVE_ASPACE && defined(__x86_64__)
-        kos_window const com = {selftest::other_com(), 8u, KOS_WINDOW_PORTS, 0};
+        kos_window const com = {reinterpret_cast<void*>(selftest::other_com()), 8u, 0u, KOS_WINDOW_PORTS, 0};
         kos_window const ports_first[] = {com, mem};
         TAP_CHECK(wg_run(ports_first, 2, ep, &t, &seen) == 0 and wg_answered(ports_first, 2, seen));
         kos_window const mem_first[] = {mem, com};
@@ -9980,12 +9972,12 @@ namespace
         kos_window const all[] = {dev, com, mem};
         TAP_CHECK(wg_run(all, 3, ep, &t, &seen) == 0 and wg_answered(all, 3, seen));
 #endif
-        kos_window const ro = {mem.base, mem.size, KOS_WINDOW_MEMORY, KOS_WINDOW_RO};
+        kos_window const ro = {mem.address, mem.size, 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_RO};
         TAP_CHECK(wg_run(&ro, 1, ep, &t, &seen) == 0 and wg_answered(&ro, 1, seen));
         TAP_CHECK(seen.read == WG_BYTE);
         // Two holders alive at once, each answered its own place 0.
         kos_window const lists[2] = {
-            mem, {reinterpret_cast<uintptr_t>(wide), 2u * mem.size, KOS_WINDOW_MEMORY, 0}};
+            mem, {wide, 2u * mem.size, 0u, KOS_WINDOW_MEMORY, 0}};
         kos_task_t* const holder[2] = {&t, &other};
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}};
         WgSeen both[2] = {};
@@ -10021,15 +10013,15 @@ namespace
             return;
         }
 #if KICKOS_ARCH_SIM
-        *reinterpret_cast<volatile uint32_t*>(g_wt_got[0].base + PVS_REG) = PVS_IN;
+        *reinterpret_cast<volatile uint32_t*>(reinterpret_cast<uintptr_t>(g_wt_got[0].address) + PVS_REG) = PVS_IN;
 #elif defined(KICKOS_SELFTEST_SPARE_DEV)
-        (void)*reinterpret_cast<volatile uint32_t*>(g_wt_got[0].base);
+        (void)*static_cast<volatile uint32_t*>(g_wt_got[0].address);
 #endif
-        *reinterpret_cast<volatile unsigned char*>(g_wt_got[1].base) = WG_BYTE;
+        *static_cast<volatile unsigned char*>(g_wt_got[1].address) = WG_BYTE;
     }
     bool wt_same(kos_window const& a, kos_window const& b)
     {
-        return a.base == b.base and a.size == b.size and a.kind == b.kind and a.flags == b.flags;
+        return a.address == b.address and a.size == b.size and a.kind == b.kind and a.flags == b.flags;
     }
     int wt_peer() // caps: E(SIGNAL)@0, its release N(WAIT)@1
     {
@@ -10040,9 +10032,9 @@ namespace
             return 1;
         }
         // An earlier arm may have left the worker's own values in both.
-        *reinterpret_cast<unsigned char volatile*>(mine[1].base) = static_cast<unsigned char>(~WG_BYTE);
+        *static_cast<unsigned char volatile*>(mine[1].address) = static_cast<unsigned char>(~WG_BYTE);
 #if KICKOS_ARCH_SIM
-        *reinterpret_cast<uint32_t volatile*>(mine[0].base + PVS_REG) = PVS_IN ^ 1u;
+        *reinterpret_cast<uint32_t volatile*>(reinterpret_cast<uintptr_t>(mine[0].address) + PVS_REG) = PVS_IN ^ 1u;
 #endif
         auto const w = kos::thread::create(wt_worker, nullptr, "wtW", 10);
         if (not w.valid() or w.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) != 0)
@@ -10055,12 +10047,12 @@ namespace
         {
             seen |= WT_GOT_OK;
         }
-        if (*reinterpret_cast<volatile unsigned char*>(mine[1].base) == WG_BYTE)
+        if (*static_cast<volatile unsigned char*>(mine[1].address) == WG_BYTE)
         {
             seen |= WT_BYTE_OK;
         }
 #if KICKOS_ARCH_SIM
-        if (*reinterpret_cast<volatile uint32_t*>(mine[0].base + PVS_REG) == PVS_IN)
+        if (*reinterpret_cast<volatile uint32_t*>(reinterpret_cast<uintptr_t>(mine[0].address) + PVS_REG) == PVS_IN)
         {
             seen |= WT_REG_OK;
         }
@@ -10100,8 +10092,7 @@ namespace
         TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_notify_create(&release) == 0
                   and kos_notify_create(&note) == 0);
         kos_window const list[] = {
-            dev, {reinterpret_cast<uintptr_t>(blk), static_cast<uint32_t>(arena_granule()),
-                  KOS_WINDOW_MEMORY, 0}};
+            dev, {blk, static_cast<uint32_t>(arena_granule()), 0u, KOS_WINDOW_MEMORY, 0}};
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}, {release, KOS_CAP_WAIT}};
         TAP_CHECK(PeerRun("wt").notify(note).caps(caps, 2).windows(list, 2).start(&t) == 0);
         uint32_t seen = 0;
@@ -10218,8 +10209,7 @@ namespace
         g_ug_nocache = KICKOS_HAVE_MPU != 0;
         if (g_ug_nocache)
         {
-            kos_window const w = {reinterpret_cast<uintptr_t>(win), UG_BLK, KOS_WINDOW_MEMORY,
-                                  KOS_WINDOW_UNCACHED};
+            kos_window const w = {win, UG_BLK, 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_UNCACHED};
             int const held = PeerRun("hold").windows(&w, 1).start(&t);
             bool const gone = held == 0 and task_end(&t) == 0;
             int const trc = PeerRun("hold").block(hand, UG_BLK, KOS_MEM_NOCACHE).start(&t);
@@ -10289,8 +10279,7 @@ namespace
         // An entry's stack inside its task's own uncached window, then over its task's
         // non-cacheable block.
         void* const lent = st_ram<UG_RAM, 2>();
-        kos_window const uw = {reinterpret_cast<uintptr_t>(lent), UG_STACK, KOS_WINDOW_MEMORY,
-                               KOS_WINDOW_UNCACHED};
+        kos_window const uw = {lent, UG_STACK, 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_UNCACHED};
         int32_t const over_window =
             PeerRun("nop").windows(&uw, 1).stack(lent, UG_STACK).start(&t);
         tap::diag("inside its own uncached window: %ld", static_cast<long>(over_window));

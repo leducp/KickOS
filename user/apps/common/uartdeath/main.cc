@@ -5,6 +5,7 @@
 // starts the program again, and what is printed then comes out. What was queued is lost. Its verdict is its
 // exit status too, for a console that never comes back.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 #include <kickos/sys.h>
@@ -20,7 +21,6 @@
 
 namespace
 {
-    constexpr uint32_t CONSOLE_EVENT = 1u << 0;
     constexpr std::chrono::seconds LONGEST{10};
     constexpr char STOP[] = "\x13"; // mortal.cc
     constexpr char END[] = "\x18";
@@ -44,7 +44,7 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/self/events");
+    struct kos_event const events = kickos::apps::event("/self/events");
     kos::print("[uartdeath] served by the first\n");
     int rc = kos_console_flush(kos::after(LONGEST));
     need("the first drained", rc == 0, rc);
@@ -64,7 +64,7 @@ int main(int, char**)
     rc = 0;
     while (rc == 0 and st.deaths == 0u)
     {
-        rc = kos_notify_wait(events, CONSOLE_EVENT, kos::after(LONGEST), nullptr);
+        rc = kos_event_wait(events, kos::after(LONGEST), nullptr);
         (void)kos_task_status(0, &st);
     }
     need("told of its end", rc == 0 and st.deaths == 1u, rc);

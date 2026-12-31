@@ -685,12 +685,24 @@ enum
     KOS_WINDOW_PLACES = 4
 };
 
+// A window of a task: what kos_window_get and the lookups by name answer, and an entry of a create's
+// window list, which states no place.
 struct kos_window
 {
-    uintptr_t base;
+    // Where the task reaches it. A port window's first port. In a create's list and in kos_window_take,
+    // the physical address.
+    void* address;
     uint32_t size;
-    uint8_t kind;  // enum kos_window_kind
-    uint8_t flags; // enum kos_window_flags
+    uint16_t place; // in the task's window list, which kos_window_get and the kos_periph_* calls take
+    uint8_t kind;   // enum kos_window_kind
+    uint8_t flags;  // enum kos_window_flags
+};
+
+// Where a task is told something: a notification, and bits of it as a mask. All zero is none.
+struct kos_event
+{
+    kos_cap_t notification;
+    uint32_t bits;
 };
 
 // The DMA memory of a device, as kos_dma_get answers it.

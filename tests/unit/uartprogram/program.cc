@@ -81,13 +81,12 @@ namespace
         std::vector<int64_t> untils; // of every wait, -1 for none
         std::vector<uint32_t> masks; // of every receive
         size_t line_waits = 0u;      // waits for the interrupt alone, the poll that arms it apart
-        bool armed = false;
         std::vector<uint32_t> asked;     // the baud of every open
         std::vector<std::string> frames; // and its frame, as 8N1
         std::vector<int32_t> rates;  // what the opens answer, 115200 past the last
         bool open = false;
         uint32_t engine_counts = 0u; // enum kos_uart_stat, what the engine measures
-        int arming = -KOS_EAGAIN; // what the wait that arms the line answers
+        struct kos_event event = {EVENTS, LINE}; // what the open finds
         std::vector<uint32_t> watchers;
         std::vector<uint32_t> told; // the watchers told, by place
         uint16_t flags = 0u;
@@ -293,27 +292,24 @@ extern "C"
         return &g_self;
     }
 
-    kos_cap_t kos_grant_endpoint(char const* name)
+    int kos_find_served(char const* name, kos_cap_t* out)
     {
         EXPECT_STREQ(name, "/svc/gps");
-        return SERVED;
+        *out = SERVED;
+        return 0;
     }
 
-    kos_cap_t kos_grant_notify(char const* name)
+    int kos_find_watcher(uint32_t i, kos_cap_t* out, uint32_t* badge)
     {
-        EXPECT_STREQ(name, "/self/events");
-        return EVENTS;
-    }
-
-    kos_cap_t kos_grant_watcher(uint32_t i, uint32_t* badge)
-    {
+        *out = 0u;
+        *badge = KOS_BADGE_NONE;
         if (i >= g.watchers.size())
         {
-            *badge = KOS_BADGE_NONE;
-            return KOS_CAP_NONE;
+            return -KOS_ENOENT;
         }
+        *out = static_cast<kos_cap_t>(100u + i);
         *badge = g.watchers[i];
-        return static_cast<kos_cap_t>(100u + i);
+        return 0;
     }
 
     int kos_notify(kos_cap_t cap)
@@ -325,12 +321,7 @@ extern "C"
     int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
     {
         EXPECT_EQ(notify, EVENTS);
-        EXPECT_EQ(mask & LINE, LINE);
-        if (until.ns == kos_monotonic_t(KOS_POLL).ns)
-        {
-            g.armed = true;
-            return g.arming;
-        }
+        EXPECT_EQ(mask, LINE);
         log_until(until);
         g.line_waits++;
         // What came as a message waits in the endpoint's queue.
@@ -426,7 +417,6 @@ extern "C"
     int32_t kos_uart_open(struct kos_uart* u, char const* name, struct kos_uart_config const* cfg)
     {
         EXPECT_STREQ(name, "/dev/uart1");
-        EXPECT_TRUE(g.armed) << "opened ahead of the wait that forgets an edge";
         g.asked.push_back(cfg->baud);
         char parity = 'N';
         if (cfg->parity == KOS_UART_PARITY_EVEN)
@@ -448,13 +438,17 @@ extern "C"
             rate = g.rates.front();
             g.rates.erase(g.rates.begin());
         }
-        u->stats = cfg->stats;
-        g.open = rate > 0;
-        if (g.open)
+        *u = {};
+        if (rate < 0)
         {
-            kos_uart_stats_measure(cfg->stats, g.engine_counts);
+            return rate;
         }
-        return rate;
+        u->stats = cfg->stats;
+        u->baud = static_cast<uint32_t>(rate);
+        u->event = g.event;
+        g.open = true;
+        kos_uart_stats_measure(cfg->stats, g.engine_counts);
+        return 0;
     }
 
     int32_t kos_uart_close(struct kos_uart*)
@@ -471,6 +465,10 @@ extern "C"
         memcpy(dst, g.rx.data(), got);
         g.rx.erase(0, got);
         kos_counter_increment(&u->stats->rx_bytes, static_cast<uint32_t>(got));
+        if (got == 0u and n != 0u)
+        {
+            return -KOS_EAGAIN;
+        }
         return static_cast<int32_t>(got);
     }
 
@@ -513,24 +511,13 @@ namespace
         });
     }
 
-    TEST(UartProgram, WithNoNotificationItEndsBeforeItOpens)
+    TEST(UartProgram, WhereItDoesNotWatchItsUartItEndsAndServesNothing)
     {
         alone([] {
-            g.arming = -KOS_EBADF;
+            g.event = {};
             run({});
-            EXPECT_EQ(g.status, KOS_EBADF);
-            EXPECT_TRUE(g.asked.empty());
-        });
-    }
-
-    TEST(UartProgram, ABitAlreadyUpDoesNotKeepItFromOpening)
-    {
-        alone([] {
-            g.arming = 0;
-            run({call(1u, request(KOS_UART_STATS))});
-            EXPECT_EQ(g.status, -1);
-            EXPECT_FALSE(g.asked.empty());
-            EXPECT_EQ(status_of(1u), 0);
+            EXPECT_EQ(g.status, KOS_EACCES);
+            EXPECT_TRUE(g.masks.empty()) << "it never received";
         });
     }
 
@@ -616,7 +603,7 @@ namespace
             ASSERT_EQ(g.masks.size(), 4u);
             for (uint32_t mask : g.masks)
             {
-                EXPECT_EQ(mask & LINE, LINE);
+                EXPECT_EQ(mask, LINE) << "a wide mask takes the wake of another driver of the task";
             }
         });
     }

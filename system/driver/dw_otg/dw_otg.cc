@@ -167,11 +167,11 @@ bool Otg::fifos_lay_out()
            and fifo_flush(reg::GRSTCTL_RXF_FLSH);
 }
 
-int32_t Otg::bring_up(kos_window_t window, struct kos_uart_stats* stats)
+int32_t Otg::bring_up(struct kos_window const& window, struct kos_uart_stats* stats)
 {
-    regs_ = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+    regs_ = reinterpret_cast<uintptr_t>(window.address);
     stats_ = stats;
-    int32_t const rc = kos_periph_enable(kos_window_index(window));
+    int32_t const rc = kos_periph_enable(window.place);
     if (rc != 0)
     {
         return rc;

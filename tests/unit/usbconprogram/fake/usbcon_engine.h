@@ -14,7 +14,7 @@ namespace kickos::usbcon
 {
     struct Fake
     {
-        int32_t bring_up(kos_window_t window, struct kos_uart_stats* stats);
+        int32_t bring_up(struct kos_window const& window, struct kos_uart_stats* stats);
         void attach();
         uint32_t take_events();
         uint32_t take_buff_status();

@@ -24,18 +24,14 @@ int main()
         }
         char name[16];
         (void)snprintf(name, sizeof(name), "/amp/node%u", static_cast<unsigned>(node));
-        stop_of[node] = kos_grant_watch(name);
-        if (stop_of[node] == 0u)
-        {
-            return 1;
-        }
+        stop_of[node] = kickos::apps::event(name).bits;
     }
-    kos_cap_t const events = kos_grant_notify("/self/events");
+    struct kos_event const events = kickos::apps::event("/self/events");
     set(&region[SELF].watching, 1u);
     while (true)
     {
         uint32_t bits = 0;
-        if (kos_notify_wait(events, ~0u, KOS_NEVER, &bits) != 0)
+        if (kos_event_wait(events, KOS_NEVER, &bits) != 0)
         {
             return 1;
         }

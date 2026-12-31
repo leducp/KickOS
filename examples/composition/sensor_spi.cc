@@ -42,15 +42,17 @@ namespace
 int main(int, char**)
 {
     // Delegated by the init before this task ran; the name is the path the composition
-    // declares. A name this task was not given answers KOS_CAP_NONE.
-    kos_cap_t const served = kos_grant_endpoint("/svc/sensor");
+    // declares. A name this task was not given is refused with -KOS_EACCES, and one the composition
+    // does not have with -KOS_ENOENT.
+    kos_cap_t served = KOS_CAP_NONE;
     // Declared shared memory, mapped by the init before this task ran, never by hand.
-    kos_window_t const history_window = kos_grant_mem("/shm/history");
-    auto const hist = static_cast<history*>(kos_window_addr(history_window));
-    if (hist == nullptr or kos_window_size(history_window) < sizeof(history))
+    struct kos_window shared;
+    if (kos_find_served("/svc/sensor", &served) != 0 or kos_find_memory("/shm/history", &shared) != 0
+        or shared.size < sizeof(history))
     {
         return 0;
     }
+    auto const hist = static_cast<history*>(shared.address);
 
     struct kos_spi_bus bus;
     struct kos_spi_device dev;
@@ -64,8 +66,8 @@ int main(int, char**)
     {
         return 0;
     }
-    // Answers the clock rate the device will actually run at, so success is a positive rate.
-    if (kos_spi_device_open(&dev, &bus, &dcfg) <= 0)
+    // dev.hz is then the clock rate the device will actually run at.
+    if (kos_spi_device_open(&dev, &bus, &dcfg) != 0)
     {
         return 0;
     }

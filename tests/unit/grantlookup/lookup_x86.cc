@@ -19,11 +19,14 @@ namespace
 
     alignas(4096) unsigned char g_history[PAGE];
 
-    void expect_no_window(kos_window_t w)
+    void expect_no_window(seam::Found<struct kos_window> const& w, int rc)
     {
-        EXPECT_EQ(kos_window_addr(w), nullptr);
-        EXPECT_EQ(kos_window_size(w), 0u);
-        EXPECT_EQ(kos_window_index(w), KOS_TABLE_NONE);
+        EXPECT_EQ(w.rc, rc);
+        EXPECT_EQ(w.out.address, nullptr);
+        EXPECT_EQ(w.out.size, 0u);
+        EXPECT_EQ(w.out.place, 0u);
+        EXPECT_EQ(w.out.kind, 0u);
+        EXPECT_EQ(w.out.flags, 0u);
     }
 
     class Lookup : public ::testing::Test
@@ -40,37 +43,37 @@ namespace
 
     TEST_F(Lookup, a_port_range_answers_its_first_port_and_count)
     {
-        kos_window_t const cmos = seam::grant_ports(seam::task("sensor"), "/raw/cmos_rtc");
-        EXPECT_EQ(reinterpret_cast<uintptr_t>(kos_window_addr(cmos)), CMOS_FIRST_PORT);
-        EXPECT_EQ(kos_window_size(cmos), CMOS_PORTS);
-        EXPECT_EQ(kos_window_index(cmos), 1u);
+        auto const cmos = seam::ports(seam::task("sensor"), "/raw/cmos_rtc");
+        EXPECT_EQ(reinterpret_cast<uintptr_t>(cmos.out.address), CMOS_FIRST_PORT);
+        EXPECT_EQ(cmos.out.size, CMOS_PORTS);
+        EXPECT_EQ(cmos.out.place, 1u);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{1u});
     }
 
     TEST_F(Lookup, each_window_kind_is_asked_at_its_own_place)
     {
         kos_self_t const* const sensor = seam::task("sensor");
-        EXPECT_EQ(reinterpret_cast<uintptr_t>(kos_window_addr(seam::grant_mmio(sensor, "/raw/hpet"))), HPET_MAPPED);
-        EXPECT_EQ(kos_window_addr(seam::grant_mem(sensor, "/shm/history")), g_history);
-        EXPECT_EQ(kos_window_index(seam::grant_mmio(sensor, "/raw/hpet")), 0u);
-        EXPECT_EQ(kos_window_index(seam::grant_mem(sensor, "/shm/history")), 2u);
+        EXPECT_EQ(reinterpret_cast<uintptr_t>(seam::device(sensor, "/raw/hpet").out.address), HPET_MAPPED);
+        EXPECT_EQ(seam::memory(sensor, "/shm/history").out.address, g_history);
+        EXPECT_EQ(seam::device(sensor, "/raw/hpet").out.place, 0u);
+        EXPECT_EQ(seam::memory(sensor, "/shm/history").out.place, 2u);
         EXPECT_EQ(seam::asked, (std::vector<uint32_t>{0u, 2u, 0u, 2u}));
     }
 
     TEST_F(Lookup, a_port_range_and_a_device_window_are_not_each_other)
     {
         kos_self_t const* const sensor = seam::task("sensor");
-        expect_no_window(seam::grant_mmio(sensor, "/raw/cmos_rtc"));
-        expect_no_window(seam::grant_ports(sensor, "/raw/hpet"));
-        expect_no_window(seam::grant_mem(sensor, "/raw/cmos_rtc"));
+        expect_no_window(seam::device(sensor, "/raw/cmos_rtc"), -KOS_ENOENT);
+        expect_no_window(seam::ports(sensor, "/raw/hpet"), -KOS_ENOENT);
+        expect_no_window(seam::memory(sensor, "/raw/cmos_rtc"), -KOS_ENOENT);
     }
 
     TEST_F(Lookup, a_port_window_of_another_kind_or_count_answers_invalid)
     {
         seam::windows[1].kind = KOS_WINDOW_DEVICE;
-        expect_no_window(seam::grant_ports(seam::task("sensor"), "/raw/cmos_rtc"));
+        expect_no_window(seam::ports(seam::task("sensor"), "/raw/cmos_rtc"), -KOS_EACCES);
         seam::windows[1].kind = KOS_WINDOW_PORTS;
         seam::windows[1].size = CMOS_PORTS + 1u;
-        expect_no_window(seam::grant_ports(seam::task("sensor"), "/raw/cmos_rtc"));
+        expect_no_window(seam::ports(seam::task("sensor"), "/raw/cmos_rtc"), -KOS_EACCES);
     }
 }

@@ -41,6 +41,7 @@ namespace i2cshare
         return kos_after(kos_monotonic_now(), kos_ms(ms));
     }
 
+    // The rate, or the refusal.
     inline int32_t open(struct kos_i2c_bus* bus, struct kos_i2c_device* device, uint16_t addr, uint32_t hz)
     {
         struct kos_i2c_device_config cfg = {};
@@ -50,7 +51,12 @@ namespace i2cshare
         {
             cfg.mode = KOS_BUS_ADDR_10BIT;
         }
-        return kos_i2c_device_open(device, bus, &cfg);
+        int32_t const rc = kos_i2c_device_open(device, bus, &cfg);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        return static_cast<int32_t>(device->hz);
     }
 
     // Writes `value` to `reg` and reads it back, with no other client's transfer in between. Returns the byte

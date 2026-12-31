@@ -72,12 +72,12 @@ namespace kickos
     bool amp_share_window(VirtualRanges const* own, kos_window const& w, int* rc)
     {
         size_t const g = arch_aspace_granule();
-        if (own == nullptr or (w.base % g) != 0 or w.size > SIZE_MAX - (g - 1u))
+        if (own == nullptr or (window_base(w) % g) != 0 or w.size > SIZE_MAX - (g - 1u))
         {
             return false;
         }
         size_t const pages = (w.size + g - 1u) / g;
-        VirtualRange const* const e = own->find(w.base, pages * g);
+        VirtualRange const* const e = own->find(window_base(w), pages * g);
         if (e == nullptr or (e->flags & VR_SHARE) == 0)
         {
             return false;
@@ -85,7 +85,7 @@ namespace kickos
         uint8_t type = ARCH_MAP_NORMAL;
         if ((w.flags & KOS_WINDOW_UNCACHED) != 0)
         {
-            if (not grant_memtype_at(ARCH_MAP_NOCACHE, aspace_frame_of(w.base), pages * g))
+            if (not grant_memtype_at(ARCH_MAP_NOCACHE, aspace_frame_of(window_base(w)), pages * g))
             {
                 *rc = -KOS_ENOTSUP;
                 return true;
@@ -97,7 +97,7 @@ namespace kickos
         {
             *rc = -KOS_EINVAL;
         }
-        else if (not aspace_frames_type_ok(aspace_frame_of(w.base), pages, type, nullptr))
+        else if (not aspace_frames_type_ok(aspace_frame_of(window_base(w)), pages, type, nullptr))
         {
             *rc = -KOS_EBUSY;
         }

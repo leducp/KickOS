@@ -2953,8 +2953,7 @@ namespace kickos
                 uintptr_t const block = reserve_only(G);
                 ASSERT_NE(block, 0u);
                 kos_task_params* const tp = task_params(MAIN_PARAMS, block, G, KOS_MEM_NOCACHE);
-                kos_window const stale = {block, static_cast<uint32_t>(G), KOS_WINDOW_MEMORY,
-                                          KOS_WINDOW_UNCACHED};
+                kos_window const stale = {reinterpret_cast<void*>(block), static_cast<uint32_t>(G), 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_UNCACHED};
                 constexpr size_t past = offsetof(PresyncRecord, windows)
                                         + (2u * KICKOS_MAX_THREAD_WINDOWS - 1u) * sizeof(kos_window)
                                         - offsetof(PresyncRecord, task_params);

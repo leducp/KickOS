@@ -212,7 +212,8 @@ namespace
                                        .parity = KOS_UART_PARITY_NONE,
                                        .stop_bits = 1u,
                                        .rsv = 0u,
-                                       .line_index = 0u};
+                                       .line_index = 0u,
+                                       .event = {}};
     };
 
     TEST_F(EspUartOpen, an_open_that_cannot_read_the_rate_it_adopts_is_refused_unwritten)
@@ -282,7 +283,7 @@ namespace
         ASSERT_GT(open(0u), 0) << "the frame moves and the rate does not";
         EXPECT_EQ(g_part.fifo_reads, 5u);
         unsigned char got[4] = {};
-        EXPECT_EQ(engine::read(&uart_, got, sizeof(got)), 0);
+        EXPECT_EQ(engine::read(&uart_, got, sizeof(got)), -KOS_EAGAIN);
         EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 0u);
     }
 
