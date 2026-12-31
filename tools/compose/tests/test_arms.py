@@ -301,6 +301,25 @@ ARMS = [
     ("form.missing", "imx8mp/chip.yaml", [("ocram: { size: 0x90000, at:", "ocram: { at:")], False),
     ("form.missing", "virt_rv64/chip.yaml", [("unit: mmu, page: 0x1000,", "unit: mmu,")], False),
     ("form.missing", "imx8mp/chip.yaml", [("    line_offset: 32\n", "")], True),
+    ("form.missing", "cv1800b/chip.yaml", [("number: { main: 56 }", "number: {}")], False),
+    ("chip.cluster-unknown", "cv1800b/chip.yaml", [("number: { main: 56 }", "number: { big: 56 }")], False),
+    ("chip.line-range", "cv1800b/chip.yaml", [("number: { main: 49, second: 32 }", "number: { main: 49, second: 128 }")], False),
+    ("form.inapplicable", "cv1800b/chip.yaml",
+     [("bus_master: true, lines: { irq: { number: { main: 29, second: 25 }",
+       "bus_master: true, cluster: main, lines: { irq: { number: { main: 29, second: 25 }")], False),
+    ("form.inapplicable", "cv1800b/chip.yaml", [("  dma: { window: [0x04330000, 0x10000],",
+                                                 "  dma: { window: [0x04330000, 0x10000], when: partition,")], False),
+    ("form.enum", "cv1800b/chip.yaml", [("    when: partition\n", "    when: doorbell\n")], False),
+    ("form.range", "cv1800b/chip.yaml", [("entries: { value: 8,", "entries: { value: 9,")], False),
+    ("form.missing", "virt_rv64/chip.yaml", [("kind: pmp, entries: 8,", "kind: pmp,")], False),
+    ("form.missing", "cv1800b/chip.yaml", [("devices: [pinmux, rtc_io], ", "")], False),
+    ("chip.device-unknown", "cv1800b/chip.yaml", [("devices: [pinmux, rtc_io], ", "devices: [pinmux, gpio0], ")], False),
+    ("form.missing", "virt_rv64/chip.yaml", [(", every_node: [clint, plic, test_finisher] }", " }")], False),
+    ("form.inapplicable", "virt_rv64/chip.yaml", [("kind: pmp,", "kind: pmp, device: plic,")], False),
+    ("form.inapplicable", "imx8mp/chip.yaml", [("kind: rdc, device: rdc }", "kind: rdc, device: rdc, entries: 8 }")], False),
+    ("chip.device-unknown", "virt_rv64/chip.yaml", [("[clint, plic,", "[clint, gic,")], False),
+    ("chip.gate-shared", "virt_rv64/chip.yaml", [("[clint, plic,", "[clint, rtc, plic,")], False),
+    ("chip.gate-shared", "cv1800b/chip.yaml", [("window: [0x70000000, 0x8000000]", "window: [0x70000000, 0x18000000]")], False),
     ("form.version", "stm32f411/chip.yaml", [("version: 1\n", "version: 2\n")], False),
     ("form.version", "stm32f411/f411disco.yaml", [("version: 1\n", "version: 0\n")], False),
     ("form.exclusive", "q35/chip.yaml", [("com1: { ports:", "com1: { window: [0x1000, 8], ports:")], False),
@@ -2309,6 +2328,46 @@ ARM64_MASTER = [("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n
                  "    accepts: [bus_master]\n")]
 ARM64_DMA_CHIP = [("virt_arm64/chip.yaml", ARM64_DMA)]
 ARM64_ACCEPT = ("shared:\n", "accepts: [cached_incoherent]\nshared:\n")
+
+
+def accepting(*names):
+    return ("shared:\n", "accepts: [%s]\nshared:\n" % ", ".join(names))
+
+
+def with_authority(names):
+    return ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    authority: [%s]\n" % names)
+
+
+RUN_TIME_MASTER = with_authority("memory, tasks, bus_master")
+MEMORY_ALONE = with_authority("memory, tasks")
+MASTER_ALONE = with_authority("tasks, bus_master")
+# The emulated RV64 pair, and a pair of the CV1800B's two cores, whose locked PMP entries hold each node.
+RV64_AMP = amp_of(RV64_MANIFEST, 1, "[[0, 2], [1, 3]]", "0x200000", "cached",
+                  "[[0x80000000, 0x2000000], [0x82000000, 0x1C00000]]", "[0x83C00000, 0x400000]")
+RV64_CONSOLES = mutate(RV64_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart0, none]\n")])[0]
+RV64_PAIR = (PING % ("qemu-riscv64", "", 8192), PONG % ("qemu-riscv64", "", 8192))
+DUO_AMP = amp_of(manifest_of("milkv-duo", "cv1800b", "rv64imac",
+                             TRANSLATING.replace("thread_windows: 4", "thread_windows: 8"), 1, ARM64_POOLS, (2304, 12288, 4096, 20480)),
+                 1, "[[0, 2], [1, 3]]", "0x100000", "uncached",
+                 "[[0x80000000, 0x2000000], [0x82000000, 0x1E00000]]", "[0x83E00000, 0x200000]")
+DUO_CONSOLES = mutate(DUO_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart0, none]\n")])[0]
+DUO_THREE = mutate(DUO_CONSOLES, [("    nodes: 2\n    consoles: [/raw/uart0, none]\n", "    nodes: 3\n    consoles: [/raw/uart0, none, none]\n"),
+                                  ("[0x82000000, 0x1E00000]]", "[0x82000000, 0x1000000], [0x83000000, 0xE00000]]")])[0]
+DUO_PAIR = (PING % ("milkv-duo", "", 8192), PONG % ("milkv-duo", "", 8192))
+
+
+# The pads open to every node, as no chip file states them, so that node 1 may hold pins.
+DUO_PADS_OPEN = ("cv1800b/chip.yaml", [("    - mailbox\n", "    - mailbox\n    - pinmux\n    - rtc_io\n")])
+
+
+def on_duo(node0, node1, expect, names=None, platform_edits=(), manifest=DUO_CONSOLES, paths=None):
+    """A pair on the CV1800B, each node's one task with the lines given after its crossing, node 1's
+    standard output through node 0."""
+    edits = {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n" + (node0 or ""))],
+             1: [("stdout: kernel", "stdout: /amp/2"), ("    serves: /amp/3\n", "    serves: /amp/3\n" + (node1 or ""))]}
+    return partitioned("duo", DUO_PAIR, edits, expect, manifest, platform_edits, names=names, paths=paths)
+
+
 FAR_STDOUT = {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n")],
               1: [("stdout: kernel", "stdout: /amp/2")]}
 SPARE = ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n  - name: spare\n    program: spare_main\n"
@@ -3127,9 +3186,155 @@ SCENARIOS = [
                                             [(None, None, "partition.window-cached")],
                                             ARM64_CACHED_AMP,
                                             [("virt_arm64/chip.yaml", [("smp: true", "smp: false")])])),
-    (None, partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT], 1: [ARM64_ACCEPT]}, [],
+    (None, partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT],
+                                             1: [accepting("cached_incoherent", "peer_bus_master")]}, [],
                        ARM64_CACHED_AMP, ARM64_DMA_CHIP)),
-    ("partition.cached-incoherent", partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
+    # The node whose memory the device can write is the one that accepts it, by its own composition.
+    (None, partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER, 1: [accepting("peer_bus_master")]}, [],
+                       ARM64_AMP, ARM64_DMA_CHIP)),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [accepting("peer_bus_master")]},
+                                         [(0, "    devices: ", "partition.bus-master")], ARM64_AMP, ARM64_DMA_CHIP,
+                                         names="so it can write to the memory of node(s) 1: each needs `peer_bus_master`")),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR,
+                                         {1: [("    serves: /amp/3\n",
+                                               "    serves: /amp/3\n    devices: [/raw/dma]\n    accepts: [bus_master]\n")]},
+                                         [(1, "    devices: ", "partition.bus-master")], ARM64_AMP, ARM64_DMA_CHIP,
+                                         names="memory of node(s) 0:")),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR + ARM64_PAIR[:1],
+                                         {0: ARM64_MASTER, 1: [accepting("peer_bus_master")]},
+                                         [(0, "    devices: ", "partition.bus-master")], ARM64_AMP3, ARM64_DMA_CHIP,
+                                         names="memory of node(s) 2:")),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR,
+                                         {0: [("heap: 0\n", "heap: 0\naccepts: [bus_master]\ndynamic_devices: [/raw/dma]\n")]},
+                                         [(0, "dynamic_devices: ", "partition.bus-master")], ARM64_AMP, ARM64_DMA_CHIP)),
+    # A task that may take one at run time counts as holding one: `memory` alone takes none, nor does `bus_master` alone.
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR, {0: [RUN_TIME_MASTER]}, [(0, "    authority: ", "partition.bus-master")],
+                                         ARM64_AMP, names="so it may take `/raw/virtio/0` at run time, a bus master")),
+    ("partition.bus-master", partitioned("arm64", ARM64_PAIR, {1: [RUN_TIME_MASTER]}, [(1, "    authority: ", "partition.bus-master")],
+                                         ARM64_AMP)),
+    (None, partitioned("arm64", ARM64_PAIR, {0: [RUN_TIME_MASTER], 1: [accepting("peer_bus_master")]}, [], ARM64_AMP)),
+    (None, partitioned("arm64", ARM64_PAIR, {0: [MEMORY_ALONE]}, [], ARM64_AMP)),
+    (None, partitioned("arm64", ARM64_PAIR, {0: [MASTER_ALONE]}, [], ARM64_AMP)),
+    ("partition.bus-master", partitioned("imx", IMX_PAIR, {0: [RUN_TIME_MASTER]}, [(0, "    authority: ", "partition.bus-master")],
+                                         IMX_AMP)),
+    # The locked entries of node 1 close what its composition does not name. Node 0's leave the rest open.
+    ("partition.bus-master", partitioned("rv64", RV64_PAIR, {0: [RUN_TIME_MASTER]}, [(0, "    authority: ", "partition.bus-master")],
+                                         RV64_AMP)),
+    (None, partitioned("rv64", RV64_PAIR, {1: [RUN_TIME_MASTER]}, [], RV64_AMP)),
+    # No task can start the RP2350's, and the ESP32-C6's kernel gives none.
+    (None, partitioned("rp", RP_PAIR, {0: [RUN_TIME_MASTER], 1: [RUN_TIME_MASTER]}, [], RP_AMP)),
+    (None, partitioned("c6", C6_PAIR, {0: [RUN_TIME_MASTER], 1: [RUN_TIME_MASTER]}, [], C6_AMP)),
+    # The RP2350's gate gives its DMA controller to no node, whatever a peer accepts.
+    ("partition.gate-budget", partitioned("rp", RP_PAIR,
+                                          {0: [("    uses: [/amp/3]\n",
+                                                "    uses: [/amp/3]\n    devices: [/raw/dma]\n    accepts: [bus_master]\n")]},
+                                          [(0, "    devices: ", "partition.gate-budget")], RP_AMP)),
+    ("encoding.bus-master", partitioned("c6", C6_PAIR,
+                                        {0: [("    uses: [/amp/3]\n",
+                                              "    uses: [/amp/3]\n    devices: [/raw/gdma]\n    accepts: [bus_master]\n")]},
+                                        [(0, "    devices: ", "encoding.bus-master")], C6_AMP)),
+    (None, on_duo(None, None, [])),
+    # The number of a line is its cluster's: 30 is USB0 on the main core and UART0 on the second.
+    (None, on_duo("    lines: { irq: /raw/usb0/irq }\n", "    lines: { irq: /raw/uart0/irq }\n", [])),
+    ("partition.line", on_duo("    lines: { irq: /raw/gpio0/irq }\n", "    lines: { irq: /raw/gpio0/irq }\n",
+                              [(1, "    lines: ", "partition.line")], names="takes as `/raw/gpio0/irq` on node 0")),
+    ("name.line-unknown", on_duo(None, "    lines: { irq: /raw/spi2/irq }\n", [(1, "    lines: ", "name.line-unknown")],
+                                 names="does not exist on cluster `second` of chip `cv1800b`, where this composition runs: "
+                                       "the line reaches `main` alone")),
+    (None, on_duo("    lines: { irq: /raw/spi2/irq }\n", None, [])),
+    # A task may still poll the device.
+    (None, on_duo(None, "    devices: [/raw/spi3]\n", [])),
+    ("form.inapplicable", on_duo(None, "    devices: [/raw/spi3]\n    watches: [/raw/spi3]\n",
+                                 [(1, "    watches: ", "form.inapplicable")], names="reached from cluster `second`")),
+    ("name.line-unknown", on_duo(None, "    pins: [PAD_MIPIRX4N]\n    lines: { irq: /pin/PAD_MIPIRX4N }\n",
+                                 [(1, "    lines: ", "name.line-unknown")], names="its port `gpio2`, which has no line on cluster",
+                                 platform_edits=[DUO_PADS_OPEN, ("cv1800b/chip.yaml", [("number: { main: 62, second: 43 }",
+                                                                         "number: { main: 62 }")])])),
+    # Its own number, on the cluster it runs on, is one the kernel's mailbox raises.
+    ("ownership.kernel", on_duo(None, "    lines: { irq: /raw/gpio1/irq }\n", [(1, "    lines: ", "ownership.kernel")],
+                                names="is interrupt line 61, which kernel-owned device `mailbox` raises too",
+                                platform_edits=[("cv1800b/chip.yaml", [("number: { main: 61, second: 42 }",
+                                                                        "number: { main: 61, second: 61 }")])])),
+    # The clocks, the resets and the pads are node 0's alone.
+    ("ownership.kernel", on_duo(None, "    devices: [/raw/clkgen]\n", [(1, "    devices: ", "ownership.kernel")],
+                                names="`clkgen`, which node 0's kernel alone reaches: the locked PMP entries of node 1")),
+    ("ownership.kernel", on_duo(None, "    devices: [/raw/rstgen]\n", [(1, "    devices: ", "ownership.kernel")],
+                                names="`rstgen`, which node 0's kernel alone reaches: the locked PMP entries of node 1")),
+    ("ownership.kernel", on_duo(None, "    devices: [/raw/pinmux]\n", [(1, "    devices: ", "ownership.kernel")],
+                                names="`pinmux`, which node 0's kernel alone reaches: the locked PMP entries of node 1")),
+    ("ownership.kernel", on_duo(None, "    devices: [/raw/rtc_io]\n", [(1, "    devices: ", "ownership.kernel")],
+                                names="`rtc_io`, which node 0's kernel alone reaches: the locked PMP entries of node 1")),
+    ("ownership.kernel", on_duo(None, "    devices: [/raw/wdt0]\n", [(1, "    devices: ", "ownership.kernel")],
+                                names="`wdt0`, which node 0's kernel alone reaches: the locked PMP entries of node 1")),
+    ("ownership.kernel", on_duo("    devices: [/raw/rstgen]\n", None, [(0, "    devices: ", "ownership.kernel")],
+                                names="`rstgen`, which the kernel holds for life")),
+    ("ownership.kernel", on_duo(None, "    devices: [/raw/plic]\n", [(1, "    devices: ", "ownership.kernel")],
+                                names="`plic`, which the kernel holds for life")),
+    # Three ranges of node 1's own fill what a C906 has. I2C2 and I2C3 make one block.
+    (None, on_duo(None, "    devices: [/raw/i2c2, /raw/i2c3, /raw/gpio1, /raw/spi0]\n    accepts: [coarse_gate]\n", [])),
+    ("partition.gate-budget", on_duo(None, "    devices: [/raw/i2c1, /raw/i2c3, /raw/gpio1, /raw/spi0]\n    accepts: [coarse_gate]\n",
+                                     [(1, "    devices: ", "partition.gate-budget")],
+                                     names="node 1 needs 9 locked PMP entries, and a core of chip `cv1800b` has 8: the "
+                                           "partition's window 1, its slice 1, `/raw/mailbox` 1, ")),
+    # Six ranges node 0 is shut out of, one entry each, are more than it has beside its own three.
+    ("partition.gate-budget", on_duo(None, "    devices: [/raw/i2c1, /raw/i2c3, /raw/gpio1, /raw/gpio3, /raw/spi0, /raw/spi3]\n"
+                                     "    accepts: [coarse_gate]\n",
+                                     [(1, "    devices: ", "partition.gate-budget")] * 2)),
+    # Slices no power of two holds, over a chip whose cores have fewer entries: no device to name.
+    ("partition.gate-budget", on_duo(None, None, [(1, "version: ", "partition.gate-budget")],
+                                     platform_edits=[("cv1800b/chip.yaml", [("entries: { value: 8,", "entries: { value: 4,")])])),
+    # A node whose kernel cannot set a pad has no pins: named, for their interrupt, or of a board device.
+    ("ownership.pin", on_duo(None, "    pins: [AUX0, SPINOR_SCK]\n", [(1, "    pins: ", "ownership.pin")] * 2,
+                             names="on node 1, and the kernel there cannot set a pad: the locked PMP entries of the node "
+                                   "leave out `pinmux` and `rtc_io`, which node 0's kernel alone reaches")),
+    ("ownership.pin", on_duo(None, "    pins: [AUX0]\n    lines: { irq: /pin/AUX0 }\n", [(1, "    pins: ", "ownership.pin")])),
+    ("ownership.pin", on_duo(None, "    devices: [/raw/gpio0]\n    accepts: [coarse_gate]\n", [(1, "    devices: ", "ownership.pin")],
+                             names="holds pin `SD0_PWR_EN`, `SPK_EN` on node 1")),
+    (None, on_duo("    pins: [AUX0]\n    lines: { irq: /pin/AUX0 }\n", None, [])),
+    # Its port, with the port's own line, is still one it may have, where the board wires no device to it.
+    (None, on_duo(None, "    devices: [/raw/gpio1]\n    lines: { irq: /raw/gpio1/irq }\n    accepts: [coarse_gate]\n", [])),
+    ("ownership.pin", on_duo(None, "    pins: [AUX0]\n", [(1, "    pins: ", "ownership.pin")],
+                             names="leave out `rtc_io`, which",
+                             platform_edits=[("cv1800b/chip.yaml", [("    - mailbox\n", "    - mailbox\n    - pinmux\n")])])),
+    # The kernel drives the port of a pin its task takes interrupts from, on either node.
+    ("partition.gate-budget", on_duo("    devices: [/raw/gpio0]\n    accepts: [coarse_gate]\n",
+                                     "    pins: [AUX0]\n    lines: { irq: /pin/AUX0 }\n",
+                                     [(1, "    lines: ", "partition.gate-budget")], names="and node 0 has them, for `/raw/gpio0`",
+                                     platform_edits=[DUO_PADS_OPEN])),
+    ("partition.gate-budget", on_duo("    pins: [ADC1]\n    lines: { irq: /pin/ADC1 }\n",
+                                     "    devices: [/raw/gpio1]\n    accepts: [coarse_gate]\n",
+                                     [(0, "    lines: ", "partition.gate-budget")], names="and node 1 has them, for `/raw/gpio1`")),
+    (None, on_duo(None, "    pins: [AUX0, SPINOR_SCK]\n    lines: { a: /pin/AUX0, b: /pin/SPINOR_SCK }\n", [],
+                  platform_edits=[DUO_PADS_OPEN])),
+    ("partition.gate-budget", on_duo(None, "    devices: [/raw/i2c1]\n    pins: [AUX0]\n"
+                                     "    lines: { irq: /pin/AUX0 }\n",
+                                     [(1, "    devices: ", "partition.gate-budget")], names="the port of `/pin/AUX0` 1",
+                                     platform_edits=[DUO_PADS_OPEN])),
+    # The blue LED is on gpio2, which node 0's kernel drives at its panic.
+    ("partition.led", on_duo(None, "    devices: [/raw/gpio2]\n    accepts: [coarse_gate]\n",
+                             [(1, "    devices: ", "partition.led")], platform_edits=[DUO_PADS_OPEN],
+                             names="holds `/raw/gpio2` on node 1, and node 0's kernel drives the board's diagnostic LED "
+                                   "through `gpio2` at its terminal panic")),
+    ("partition.led", on_duo(None, "    pins: [PAD_MIPIRX3N]\n    lines: { irq: /pin/PAD_MIPIRX3N }\n",
+                             [(1, "    lines: ", "partition.led")], platform_edits=[DUO_PADS_OPEN],
+                             names="takes `/pin/PAD_MIPIRX3N` on node 1")),
+    (None, on_duo("    devices: [/raw/gpio2]\n    accepts: [coarse_gate]\n", None, [])),
+    # Where no entry closes it, node 0's kernel reaches the port whoever holds it.
+    (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/gpio]\n")]},
+                       [], C6_AMP, [("esp32c6/esp32c6-wroom.yaml", [("kind: addressable,", "active: high,")])])),
+    ("partition.core", partitioned("duo", DUO_PAIR + DUO_PAIR[1:], {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n")],
+                                                                     1: FAR_STDOUT[1], 2: [("stdout: kernel", "stdout: /amp/2"), ("    serves: /amp/3\n", "")]},
+                                   [(2, "version: ", "partition.core")], DUO_THREE,
+                                   names="node 2 has no core of its own: cluster `second` of chip `cv1800b` has 1, and node(s) 1 run")),
+    (None, partitioned("rv64", RV64_PAIR, {0: FAR_STDOUT[0],
+                                           1: FAR_STDOUT[1] + [("    serves: /amp/3\n",
+                                                                "    serves: /amp/3\n    devices: [/raw/rtc]\n")]},
+                       [], RV64_CONSOLES)),
+    ("ownership.console", partitioned("rv64", RV64_PAIR,
+                                      {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/uart0]\n")]},
+                                      [(1, "    devices: ", "ownership.console")], RV64_CONSOLES)),
+    ("partition.cached-incoherent", partitioned("arm64", ARM64_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT],
+                                                                       1: [accepting("peer_bus_master")]},
                                                 [(1, "  - name: /shm/book", "partition.cached-incoherent")], ARM64_CACHED_AMP,
                                                 ARM64_DMA_CHIP, names="`/raw/dma` on node 0")),
     # The chip starts its A53 cores itself, so two A53 nodes and two A53 cores stand on `none`.

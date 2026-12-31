@@ -33,7 +33,7 @@ struct ampbook_row
     // The serving node's count, moved after each answer and, from its refused access on, about
     // every millisecond for as long as it runs.
     _Atomic uint32_t gate_beat;
-    // The core clock the node's kernel states, in Hz.
+    // The core clock the node's kernel states, in Hz, or how far the RTC a node holds moved.
     _Atomic uint32_t gate_clock;
     uint32_t rsv[9];
 };

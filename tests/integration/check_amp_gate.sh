@@ -11,6 +11,8 @@
 # THE FIRST STORE IS THE CONTROL. One leaf maps both words, so once it has landed, a second store that
 # does not is refused by the locked PMP entries and by nothing else.
 #
+# Before that, node 1's task reads the device its composition names, which the same entries open to it.
+#
 # What must follow each end: node 0's word is the one it booted with, node 1's kernel has stopped and said so,
 # so the parked call and a later one end with -KOS_EPIPE, and node 0 goes on to its end.
 #
@@ -69,6 +71,7 @@ for END in KOS_WITNESS_GATE_STORE KOS_WITNESS_GATE_NESTED KOS_WITNESS_GATE_MACHI
 
     poll_image "$SCRATCH/kickos-partition.elf" '^ampping: node 0 done' || :
 
+    said "ampping: gate: node 1's own RTC moved: 1" "node 1 did not read the device its composition names"
     said "ampping: gate: node 1's kernel stored $STORED to a word of its own, which reads $STORED" \
         "node 1's kernel did not store through its own mapping, so its store to node 0 proves nothing"
     _second="$(printf '%s\n' "$OUT" | tr -d '\r' \

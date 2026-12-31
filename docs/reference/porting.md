@@ -2989,7 +2989,8 @@ abandoned (the system never returns to boot).
   answers 0.
   Every chip answers `arch_window_gate_open`, asked on every device window of a task
   create: 0 refuses it `-KOS_EPERM`. The generated chip tables answer it for a chip with no silent bus gate, opening
-  everything. A chip whose bus gate refuses an access without a fault states
+  everything, but on rv64imac on a node of an own-image AMP partition, where the arch refuses what the node's
+  locked PMP entries close (`arch/riscv/rv64imac/node_rows.h`, `KICKOS_ARCH_NODE_GATE`). A chip whose bus gate refuses an access without a fault states
   `bus_gate: { traps: false }` in its chip file, which sets `KICKOS_CHIP_SILENT_BUS_GATE` to 1 in
   its `chip_limits.h`; the generated tables then leave the seam to the chip, so a port that declares
   its silent gate and forgets the seam fails to link, and one that does not declare it gets the

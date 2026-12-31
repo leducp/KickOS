@@ -328,8 +328,9 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   are system registers, so no grant can name either. `EXPECT_SKIPS` is empty on this board, so any provisioning skip at all
   is a failure rather than a posture. A vacuity skip (`# SKIP VACUOUS`) is permitted here as it
   is everywhere, sits in no list, and is reported by name in the gate's own output.
-- **`milkv-duo` runs on the CV1800B's main C906 alone.** The second one shares no cache with it and has no
-  MMU documented. What its silicon needs that QEMU's `virt` does not:
+- **`milkv-duo` runs on the CV1800B's main C906 alone.** The second one has an MMU and a PMP too, and its data
+  cache is not coherent with the main one's. It has an interrupt controller of its own, where most devices have
+  another line number and some have none (`platform/cv1800b/chip.yaml`). No image runs on it yet. What its silicon needs that QEMU's `virt` does not:
   - The loader must enter in machine mode, so its U-Boot is not the stock one (`docs/flashing.md`).
   - A page entry's memory type is the vendor's extension (`mxstatus.MAEE`), which gives this board uncached memory.
     A leaf with those bits zero is uncached; a table entry needs none.

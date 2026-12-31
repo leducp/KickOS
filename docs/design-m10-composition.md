@@ -93,8 +93,8 @@ the paths it needs in its `args`, and the name of a line from the entry, as `lin
 | `manual` | string | yes | the document the values come from, with its version, which opens every header generated from the file |
 | `arch` | string | unless `cores` gives one per cluster | the kernel architecture |
 | `protection` | mapping | unless per cluster | see below |
-| `cores` | mapping | no | a core count range, `smp`, whether the cores of one cluster see one memory coherently, absent being read as `false`, and, on an armv8a view of several cores and on no other, `release`, what starts a core other than the first where no firmware answers PSCI: `chip` for a mechanism of the chip's own, or `psci` for none, PSCI alone starting one; on a part whose cores are protected differently, one entry per cluster, each with its `protection`, and on a multi-architecture part also its `arch`, count range, `smp` and `line_offset`, the number its controller adds to a source number |
-| `partition_gate` | mapping | no | a bus-enforced assignment of devices to nodes: its `kind` (`apm`, `accessctrl`, `rdc`), and either the `device` it is programmed through, a per-peripheral gate each device names its register in by `gate_register` with the registers no node is assigned `never_assigned` (each a name and its offset), or its `gates`, each a device of the chip with the `regions` it holds (its catch-all among them), the device `ranges` it fronts, the `memory` it fronts for every other node, and the ranges every other node's `kernel` holds through it, each a `window` and its `access` |
+| `cores` | mapping | no | a core count range, `smp`, whether the cores of one cluster see one memory coherently, absent being read as `false`, and, on an armv8a view of several cores and on no other, `release`, what starts a core other than the first where no firmware answers PSCI: `chip` for a mechanism of the chip's own, or `psci` for none, PSCI alone starting one; on a part whose cores are protected differently, one entry per cluster, each with its `protection`, node `n` of a partition running on the `n`th where they share one `arch` and a node past the last refused, and on a multi-architecture part also its `arch`, count range, `smp` and `line_offset`, the number its controller adds to a source number |
+| `partition_gate` | mapping | no | a bus-enforced assignment of devices to nodes: its `kind` (`apm`, `accessctrl`, `rdc`, `pmp`), and either the `device` it is programmed through, a per-peripheral gate each device names its register in by `gate_register` with the registers no node is assigned `never_assigned` (each a name and its offset), or its `gates`, each a device of the chip with the `regions` it holds (its catch-all among them), the device `ranges` it fronts, the `memory` it fronts for every other node, and the ranges every other node's `kernel` holds through it, each a `window` and its `access`. A `pmp` gate is the locked PMP entries of each core, which its own start code seats: `entries`, how many a core has, 8 at most, and `every_node`, what the kernel of every node reaches, each a kernel-owned device or a `window` |
 | `data_cache` | boolean | no | whether a data cache sits over the part's RAM; absent is read as `true` |
 | `esptool_image` | list | no | where the ROM boots only esptool's image format, the `elf2image` options of that image, each a word |
 | `family` | mapping or `none` | yes | translation units several chips share, compiled into this chip's archive against its own headers: `dir`, the family directory put on its include path, and `sources`, each a path below `arch/` |
@@ -106,7 +106,7 @@ the paths it needs in its `args`, and the name of a line from the entry, as `lin
 | `memory` | mapping | on a part with a core that does not translate | ordinary memory windows -- on-chip RAM, flash, apertures -- each a `size` and either a `base` or, where clusters' maps differ, `at`, one base per cluster, or neither for the arena of a part the host runs, which the host places and the link has no region for, and `cluster` on an entry one cluster alone reaches; for the part, or each of its clusters, that does not translate, exactly one entry it reaches is marked `arena: true`, the RAM its user arena is carved from |
 | `pins` | mapping | no | the functions of each pin that has one beside its GPIO |
 | `pad` | mapping | where a board device names pins | what the word `kos_pinmux_set` takes sets of a pad beside its function, and the words a board device's pins are given: see *The pad word* below |
-| `pinmux` | mapping | no | where the word `kos_pinmux_set` takes carries a pin's function: the selector's `shift` and `mask`, `when`, the `mask` and `value` under which the selector routes the pin at all, `gpio`, the selectors that route it to no device, `matrix` where the word carries a second selector, the output signal of a matrix that reaches every pin, with the same fields, `signals`, each `<device>.<signal>` and its number, and `lacks`, the pins it does not reach, `inputs`, stated as `matrix` is, where it carries a third, the input signal the pin's level reaches, and a `ref`. Required where a pin has a function beside its GPIO. The kernel judges each selector: a function of a device the caller's task does not hold is refused, and so is one neither `pins` nor `signals` states |
+| `pinmux` | mapping | no | where the word `kos_pinmux_set` takes carries a pin's function: the selector's `shift` and `mask`, `when`, the `mask` and `value` under which the selector routes the pin at all, `gpio`, the selectors that route it to no device, `matrix` where the word carries a second selector, the output signal of a matrix that reaches every pin, with the same fields, `signals`, each `<device>.<signal>` and its number, and `lacks`, the pins it does not reach, `inputs`, stated as `matrix` is, where it carries a third, the input signal the pin's level reaches, `devices`, the kernel's devices that hold the pads, required beside a `pmp` partition gate, and a `ref`. Required where a pin has a function beside its GPIO. The kernel judges each selector: a function of a device the caller's task does not hold is refused, and so is one neither `pins` nor `signals` states |
 | `gpio` | mapping | no | what the GPIO class needs of the chip, which has no backend without it: for `input` and `output`, the `word` that makes a pin one, the pad's settings aside, and `without`, the settings that direction leaves out; for `output`, `low` and `high`, the bits that start it at a level, on a chip whose word carries the direction; `input_only`, the pins with no output; and a `ref` |
 | `interrupts` | mapping | yes | `count`, the controller's line count; `soft_only_from`, the first line no hardware raises; `free_from`, the first of the lines left to an application, eleven of them, or eight where `soft_only_from` gives the rest, none a stated device's; `vectors`, the RX's INTB table size; each a number or `{ value: <number>, ref: <ref> }`. On a multi-architecture part the lines are source numbers, and the generator adds the built cluster's `line_offset` to each; every device's line is below `count` |
 | `timebase` | mapping | no | `hz`, the rate of the counter the kernel's clock and a user-mode read both count, a value or `{ value: <value>, ref: <ref> }`; generated as `KICKOS_CHIP_TIMEBASE_HZ` |
@@ -136,6 +136,8 @@ whose entries carry none.
 A device entry has a `window` (`[base, size]`), or `ports` for port I/O, or `channels` each with
 its own window; `count` and `stride` for a device repeated at a fixed step, instance k being
 `/raw/<device>/<k>` at the base plus k times the stride and raising each line plus k; `lines`, a mapping from a line's name to the source number the kernel takes,
+or, where each cluster has an interrupt controller of its own, `number`, a mapping from a cluster to its number there, each with a `ref`
+of its own if it needs one, a cluster left out having no such line,
 listed in the device's order so a line's index within its device is its position, and always a
 number (a line private to each core, as the GIC's below 32, is still one), with its `trigger` below; `bus_master`
 when it writes memory by physical address; `usb_device: true` on the USB device controller, whose clocks the chip's
@@ -143,7 +145,8 @@ init starts only in an image where a task may hold it; `phy_reset: true` on an E
 the chip's kernel drives the reset pin that a board names; `owner: kernel` when the kernel holds it for life, in
 which case its `window` or `ports` is required, so its reserved range is checked from this file,
 and a device reached through system registers alone, as the generic timer is, says so with
-`sysreg: true` instead; `privileged_registers` for registers
+`sysreg: true` instead; `when: partition` on a kernel-owned device that only a node of a partition has a use for, as
+a mailbox between two cores; `privileged_registers` for registers
 inside a device window only privilege can write; `module_gate: true` when a register inside each
 channel's window reaches the whole module; `classes`, on a device a board may wire, a mapping
 from each class the device can run (`i2c`, `spi`, `uart`) to the roles of its pins, in the
@@ -494,6 +497,13 @@ file states what the part is, never a verdict -- and each name says where it may
 | `coarse_gate` | task | a gate wider than the window, so the neighbours come along | a `device_gate` wider than the window, a whole-port register bank, or the channels of a `module_gate` module held by different tasks, the kernel's console counting as one |
 | `bus_master` | task | a device that writes memory by physical address | `bus_master: true` (DMA engines, virtio, Ethernet and USB controllers) |
 | `cached_incoherent` | composition | a `cached` region a bus master reaches past the data cache | `data_cache` and a `bus_master` reaching the region |
+| `peer_bus_master` | composition | another node of the partition holds a device that can write to this node's memory | a `bus_master` in another node's composition |
+
+`peer_bus_master` is needed too where a task of another node holds the authorities `memory` and `bus_master`, which let it take such a
+device at run time, unless nothing there would let it reach one. It is written by the node that loses the promise, not by the one that holds the device.
+No protection unit and no PMP entry stops such a device, so the partition build refuses it unless every other
+node accepts it. A partition gate that can give the device to no node, as the RP2350's and the ESP32-C6's,
+refuses it whatever the others accept.
 
 A platform-wide limitation is accepted once, at the top of the composition; one that belongs to
 a grant is accepted on the task holding it, so the risk sits beside the grant that takes it, and
@@ -609,11 +619,21 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Partition**: the node compositions admitted together by the partition build
   (`kickos_compose(<system> PARTITION <node0.yaml>...)`, `kickos_compose partition`): `partition.device`, `partition.line`, `partition.pin`, `partition.port`,
   `partition.unserved`, `partition.region`, `partition.cached-incoherent`, `partition.window-cached`,
-  `partition.gate-budget`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a window mapped cached
+  `partition.gate-budget`, `partition.bus-master`, `partition.core`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a window mapped cached
   over nodes the chip file does not declare coherent. One composition's admission
   cannot see either: the partition build admits the node compositions together. A node composition
   admitted alone passes unless it names a crossing or a partition region, and the tool prints what
   it did not check against the other nodes.
+
+On a chip whose `partition_gate` is `pmp`, `partition.gate-budget` counts the locked PMP entries of each
+node. A node other than node 0 reaches its slice, the region every node writes, `every_node`, and the
+devices its own composition names, its kernel's console and the port of a pin it takes an interrupt from
+included. The rest is closed to it. Node 0 reaches everything but the slices and the devices of the
+others, so a device that no node names is node 0's alone. The clocks, the resets and the pads are the
+kernel's of node 0 alone (`ownership.kernel`). `pinmux` names the pad blocks as its `devices`, and a node
+whose kernel cannot reach them has no pins (`ownership.pin`). The port of the board's diagnostic LED is node 0's,
+whose kernel drives it at its panic (`partition.led`). `tools/compose/kickos_compose/pmp.py` makes the entries,
+and the system target carries them to the start code (`<kickos/sys/partition_gate.h>`).
 
 The descriptions' own rules are `chip.*` and `board.*`, a name that resolves to nothing or to two
 things is `name.*`, a use of a bus naming a chip select the board does not wire

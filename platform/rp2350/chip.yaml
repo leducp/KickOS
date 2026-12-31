@@ -103,7 +103,8 @@ devices:
     blocks: { regs: { offset: 0x10000, symbol: USBCTRL_REGS_BASE, ref: "Table 14 Address map, p.33" } }
 
   # The one manager beside the cores (2.1 Bus fabric, p.24). Its whole AHB slot, the registers'
-  # atomic aliases inside it.
+  # atomic aliases inside it. No task can start it: every channel resets privileged and refuses an
+  # unprivileged access (Table 1184, p.1138), and the kernel changes none.
   dma: { window: [0x50000000, 0x100000], bus_master: true, ref: "Table 14 Address map, p.33" }
 
   clocks: { window: [0x40010000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }

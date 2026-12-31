@@ -46,9 +46,9 @@ NOCACHE_PROGRAMMED = "programmed"
 NOCACHE_ALREADY = "already"
 LIMITATIONS = (
     "no_protection", "no_privilege_split", "device_not_isolated", "coarse_gate", "bus_master",
-    "cached_incoherent",
+    "cached_incoherent", "peer_bus_master",
 )
-COMPOSITION_LIMITATIONS = ("no_protection", "no_privilege_split", "cached_incoherent")
+COMPOSITION_LIMITATIONS = ("no_protection", "no_privilege_split", "cached_incoherent", "peer_bus_master")
 TASK_LIMITATIONS = ("device_not_isolated", "coarse_gate", "bus_master")
 # The bits of a watcher's notification, the i-th task it watches raising bit i.
 WATCH_BITS = 32
@@ -75,11 +75,27 @@ class Grant:
         return self.base + self.size
 
 
+class Seat:
+    """Where a composition's image runs: its node of the partition, or None outside one, the cluster whose
+    interrupt lines it takes, or None on a part of one, and the device its kernel drives as the console."""
+
+    def __init__(self, chip, cluster, board, manifest):
+        self.node = None
+        if manifest is not None:
+            self.node = manifest.amp_node
+        self.cluster = cluster
+        if chip is not None:
+            self.cluster = node_cluster(chip, cluster, self.node)
+        self.console = console_device(board, manifest)
+
+
 class Line:
     def __init__(self, task, line, index, path, node):
         self.task = task
         # As the cluster numbers it: the chip file's source plus the cluster's line_offset.
         self.line = line
+        # {cluster: the chip file's source number there}, the cluster None for every one.
+        self.sources = {}
         # The line's position among its device's lines, and their names in that order.
         self.index = index
         self.device_lines = []
@@ -307,6 +323,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         chip = board.chip
     cluster = check_cluster(f, top, root, chip, base, manifest)
     psci = check_psci_el1(f, top, root, chip, cluster, board)
+    seat = Seat(chip, cluster, board, manifest)
     accepts = []
     if "accepts" in top:
         accepts = check_accepts(f, top["accepts"], "the composition's `accepts`", composition_scope(top))
@@ -332,24 +349,24 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     if "tasks" in top:
         items = f.sequence(top["tasks"], "`tasks`")
         for index, item in enumerate(items or ()):
-            tasks.append(check_task(f, item, index, chip, cluster, board_less, stack,
-                                    console=console_device(board, manifest)))
-    dynamic = check_dynamic_devices(f, top, root, chip, cluster, console_device(board, manifest))
+            tasks.append(check_task(f, item, index, chip, cluster, board_less, stack, seat))
+    dynamic = check_dynamic_devices(f, top, root, chip, cluster, seat)
     named = name_tasks(f, tasks)
     served = serve_endpoints(f, tasks)
     stdout = check_order(f, top, tasks, named, served, shared, manifest)
-    check_watched_paths(f, tasks, served, chip, cluster, board, manifest)
+    check_watched_paths(f, tasks, served, chip, board, manifest, seat)
     check_restart(f, top, named)
     if chip is not None:
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
         check_kernel_console_line(f, tasks, chip, board)
-        kernel_pins = check_pins(f, tasks, board, console_device(board, manifest))
-        check_pin_lines(f, chip, tasks, cluster, manifest)
+        kernel_pins = check_pins(f, tasks, board, seat.console)
+        check_pads(f, chip, tasks, seat)
+        check_pin_lines(f, chip, tasks, manifest, seat)
     if chip is not None and manifest is not None:
         check_encoding(f, tasks, dynamic, chip, cluster, manifest)
         check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
         check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts)
-        dma = check_dma(f, top, tasks, dynamic, chip, cluster, console_device(board, manifest), manifest)
+        dma = check_dma(f, top, tasks, dynamic, chip, cluster, seat.console, manifest)
         check_uses(f, tasks, served, manifest, chip, board)
         check_priorities(f, tasks, manifest)
         check_scheduling(f, tasks, stdout, manifest)
@@ -745,9 +762,8 @@ def check_shared(f, top, manifest):
     return shared
 
 
-def check_task(f, item, index, chip, cluster, board_less, base_stack, console=None):
-    """The Task `item` declares; where `board_less`, one stating no `stack` takes `base_stack`. `console` is
-    the device path `/raw/console` stands for."""
+def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
+    """The Task `item` declares; where `board_less`, one stating no `stack` takes `base_stack`."""
     task = Task(index, item)
     values = f.fields(item, "task %d" % (index + 1), TASK_FIELDS, ("name", "program", "priority"))
     if values is None:
@@ -791,7 +807,7 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, console=No
     if "devices" in values:
         items = f.sequence(values["devices"], "%s devices" % what)
         for node in items or ():
-            grant = resolve_grant(f, chip, cluster, task, node, "%s device" % what, console)
+            grant = resolve_grant(f, chip, cluster, task, node, "%s device" % what, seat)
             if grant is None:
                 task.unresolved = True
             if grant is not None:
@@ -801,7 +817,7 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, console=No
         lines = f.mapping(values["lines"], "%s lines" % what)
         for name, (key, value) in (lines or {}).items():
             f.name(key, "%s line name" % what, IDENTIFIER)
-            line = resolve_line(f, chip, cluster, task, value, "%s line `%s`" % (what, name), console)
+            line = resolve_line(f, chip, task, value, "%s line `%s`" % (what, name), seat)
             if line is not None:
                 line.name = name
                 task.lines.append(line)
@@ -1255,13 +1271,13 @@ def console_line_path(chip, path, console):
     return resolved
 
 
-def check_dynamic_devices(f, top, root, chip, cluster, console):
+def check_dynamic_devices(f, top, root, chip, cluster, seat):
     dynamic = DynamicDevices(top.get("dynamic_devices", root))
     if "dynamic_devices" not in top:
         return dynamic
     items = f.sequence(top["dynamic_devices"], "`dynamic_devices`")
     for node in items or ():
-        grant = resolve_grant(f, chip, cluster, dynamic, node, "dynamic device", console)
+        grant = resolve_grant(f, chip, cluster, dynamic, node, "dynamic device", seat)
         if grant is not None:
             dynamic.grants.append(grant)
     unique(f, [(g.path, g.node) for g in dynamic.grants], "`dynamic_devices`")
@@ -1322,11 +1338,11 @@ def raw_hint(path):
     return ""
 
 
-def resolve_grant(f, chip, cluster, task, node, what, console=None):
+def resolve_grant(f, chip, cluster, task, node, what, seat):
     path = f.path(node, what)
     if path is None or chip is None:
         return None
-    path = console_path(chip, path, console)
+    path = console_path(chip, path, seat.console)
     parts = path.split("/")
     device = chip_device(chip, parts, (3, 4))
     if device is None or not reaches(device, cluster):
@@ -1335,7 +1351,7 @@ def resolve_grant(f, chip, cluster, task, node, what, console=None):
                  % (what, path, chip.name, from_cluster(cluster), raw_hint(path)))
         return None
     if device.owner == "kernel":
-        kernel_owned(f, node, "%s `%s`" % (what, path), device, chip.driving(device.name, parts[3:]))
+        kernel_owned(f, node, "%s `%s`" % (what, path), chip, device, seat, chip.driving(device.name, parts[3:]))
         return None
     window = device_window(device, parts)
     if window is None:
@@ -1376,33 +1392,41 @@ def grantable(device):
     return "it has none to grant"
 
 
-def resolve_line(f, chip, cluster, task, node, what, console=None):
+def resolve_line(f, chip, task, node, what, seat):
     path = f.path(node, what)
     if path is None or chip is None:
         return None
-    path = console_line_path(chip, path, console)
+    path = console_line_path(chip, path, seat.console)
     if path.split("/")[1] == "pin":
-        return resolve_pin_line(f, chip, cluster, task, node, what, path)
-    return device_line(f, chip, cluster, task, node, what, path)
+        return resolve_pin_line(f, chip, task, node, what, path, seat)
+    return device_line(f, chip, task, node, what, path, seat)
 
 
-def device_line(f, chip, cluster, task, node, what, path):
+def device_line(f, chip, task, node, what, path, seat):
     """The Line of a device's line `path`, or None once refused at `node`."""
     parts = path.split("/")
     device = chip_device(chip, parts, (4, 5))
-    source = None
-    if device is not None and reaches(device, cluster):
-        source = line_source(device, parts)
-    if source is None:
+    instance = None
+    if device is not None and reaches(device, seat.cluster):
+        instance = line_instance(device, parts)
+    if instance is None:
         f.refuse(node, "name.line-unknown",
-                 "%s, `%s`, is no line path of chip `%s`%s%s" % (what, path, chip.name, from_cluster(cluster),
+                 "%s, `%s`, is no line path of chip `%s`%s%s" % (what, path, chip.name, from_cluster(seat.cluster),
                                                                 line_hint(device)))
         return None
     if device.owner == "kernel":
-        kernel_owned(f, node, "%s, `%s`," % (what, path), device)
+        kernel_owned(f, node, "%s, `%s`," % (what, path), chip, device, seat)
         return None
-    number = source + chip.line_offsets.get(cluster, 0)
-    raiser = kernel_line(chip, cluster, number)
+    name = parts[-1]
+    source = device.source(name, seat.cluster)
+    if source is None:
+        f.refuse(node, "name.line-unknown",
+                 "%s, `%s`, does not exist on cluster `%s` of chip `%s`, where this composition runs: the line reaches %s "
+                 "alone, so nothing would raise it here"
+                 % (what, path, seat.cluster, chip.name, ", ".join("`%s`" % one for one in device.sources[name])))
+        return None
+    number = source + instance + chip.line_offsets.get(seat.cluster, 0)
+    raiser = kernel_line(chip, seat.cluster, number)
     if raiser is not None:
         f.refuse(node, "ownership.kernel",
                  "%s, `%s`, is interrupt line %d, which kernel-owned device `%s` raises too"
@@ -1413,13 +1437,14 @@ def device_line(f, chip, cluster, task, node, what, path):
                  "%s, `%s`, is interrupt line %d, past the %d the table carries a line as, %d meaning none"
                  % (what, path, number, LINE_NONE - 1, LINE_NONE))
         return None
-    line = Line(task, number, list(device.sources).index(parts[-1]), path, node)
+    line = Line(task, number, list(device.sources).index(name), path, node)
+    line.sources = {one: first + instance for one, first in device.sources[name].items()}
     line.device_lines = list(device.sources)
-    line.trigger = device.triggers.get(parts[-1])
+    line.trigger = device.triggers.get(name)
     return line
 
 
-def resolve_pin_line(f, chip, cluster, task, node, what, path):
+def resolve_pin_line(f, chip, task, node, what, path, seat):
     """The Line of `/pin/<pin>`, numbered past the lines of the interrupt controller by the pin's number."""
     pin = path[len("/pin/"):]
     if "gpio" not in (chip.pins or {}).get(pin, ()):
@@ -1433,14 +1458,21 @@ def resolve_pin_line(f, chip, cluster, task, node, what, path):
         f.refuse(node, "name.line-unknown", "%s, `%s`: chip `%s` takes interrupts from %s, not from this pin"
                  % (what, path, chip.name, ", ".join("`%s`" % one for one in chip.pin_interrupts.channel)))
         return None
-    number = chip.interrupts["count"] + chip.line_offsets.get(cluster, 0) + pin_id(chip, pin)
-    line = Line(task, number, 0, path, node)
+    port = chip.devices[chip.pins[pin]["gpio"].split(".")[0]]
+    if port.sources and not port.sources_on(seat.cluster):
+        f.refuse(node, "name.line-unknown",
+                 "%s, `%s`: the pin interrupts through its port `%s`, which has no line on cluster `%s` of chip `%s`, "
+                 "where this composition runs" % (what, path, port.name, seat.cluster, chip.name))
+        return None
+    source = chip.interrupts["count"] + pin_id(chip, pin)
+    line = Line(task, source + chip.line_offsets.get(seat.cluster, 0), 0, path, node)
+    line.sources = {None: source}
     line.device_lines = [pin]
     line.pin = pin
     return line
 
 
-def check_pin_lines(f, chip, tasks, cluster, manifest):
+def check_pin_lines(f, chip, tasks, manifest, seat):
     """Refuses a line of a pin on a node no pin interrupts, one of a pin its task does not hold, two
     pins on one of the chip's detectors, and a pin of a GPIO device whose every line is taken."""
     taken = {}
@@ -1451,7 +1483,7 @@ def check_pin_lines(f, chip, tasks, cluster, manifest):
         ports.setdefault(stem, {})[name] = line
     here = None
     if manifest is not None:
-        here = node_cluster(chip, cluster, manifest.amp_node)
+        here = seat.cluster
     for task in tasks:
         for line in task.lines:
             if line.pin is None:
@@ -1493,7 +1525,7 @@ def kernel_line(chip, cluster, line):
         count = 1
         if device.count is not None:
             count = device.count
-        for number in device.sources.values():
+        for number in device.sources_on(cluster).values():
             if number + offset <= line < number + offset + count:
                 return device
     return None
@@ -1522,19 +1554,18 @@ def device_windows(chip, cluster):
     return windows
 
 
-def line_source(device, parts):
-    """The source number a line path names, an instance's being its device's line plus k."""
-    if len(parts) == 4:
-        if device.count is not None:
-            return None
-        return device.sources.get(parts[3])
+def line_instance(device, parts):
+    """The k a line path adds to its device's source number, an instance's place and 0 on a device of
+    one, or None where the path names no line of the device."""
+    if parts[-1] not in device.sources:
+        return None
     if device.count is None:
+        if len(parts) == 4:
+            return 0
         return None
-    k = index_below(parts[3], device.count)
-    number = device.sources.get(parts[4])
-    if k is None or number is None:
+    if len(parts) == 4:
         return None
-    return number + k
+    return index_below(parts[3], device.count)
 
 
 def line_hint(device):
@@ -1546,13 +1577,29 @@ def line_hint(device):
     return "; device `%s` has lines %s" % (device.name, names)
 
 
-def kernel_owned(f, node, subject, device, driving=None):
+def kernel_owned(f, node, subject, chip, device, seat, driving=None):
     """`driving` is the window a task drives the device's pins through, where it has one."""
+    if node_0_holds(chip, device, seat):
+        f.refuse(node, "ownership.kernel",
+                 "%s is of device `%s`, which node 0's kernel alone reaches: the locked PMP entries of node %d leave it "
+                 "out, for what is set there can reach the devices of every node. What node %d's own devices need of "
+                 "it, a clock, a reset or a pad, node 0 does before it starts node %d"
+                 % (subject, device.name, seat.node, seat.node, seat.node))
+        return
     instead = ""
     if driving is not None:
         instead = ": its pins are driven through `%s`" % driving
     f.refuse(node, "ownership.kernel",
              "%s is of device `%s`, which the kernel holds for life%s" % (subject, device.name, instead))
+
+
+def node_0_holds(chip, device, seat):
+    """Whether locked PMP entries keep the kernel of this node, not node 0, from the kernel's own `device`."""
+    gate = chip.partition_gate
+    if gate is None or gate.kind != "pmp" or seat.node in (None, 0) or device.window is None:
+        return False
+    base, size = device.window
+    return not any(w.base <= base and base + size <= w.base + w.size for w in gate.every_node)
 
 
 def name_tasks(f, tasks):
@@ -1593,10 +1640,9 @@ def check_watched_node(f, task, path, node, manifest):
                  "nothing tells when it stops" % (task.label(), path))
 
 
-def check_watched_paths(f, tasks, served, chip, cluster, board, manifest):
+def check_watched_paths(f, tasks, served, chip, board, manifest, seat):
     """Each path a task watches: another AMP node, a device it drives itself, whose lines raise the bit, or
     the endpoint of a server that signals its watchers."""
-    console = console_device(board, manifest)
     rows = {}
     if board is not None:
         rows = {row.name: row.path for row in board.devices}
@@ -1609,11 +1655,11 @@ def check_watched_paths(f, tasks, served, chip, cluster, board, manifest):
                 continue
             raw = rows.get(path)
             if path.startswith("/raw/"):
-                raw = console_path(chip, path, console)
+                raw = console_path(chip, path, seat.console)
             held = [grant for grant in task.grants if grant.path == raw]
             if held:
                 task.watched[path] = task
-                watch_device(f, task, path, node, held[0], chip, cluster, board, tasks)
+                watch_device(f, task, path, node, held[0], chip, board, tasks, seat)
                 continue
             # A device it holds and the tool refused is refused on its own.
             if raw is not None and task.unresolved:
@@ -1648,7 +1694,7 @@ def check_watched_paths(f, tasks, served, chip, cluster, board, manifest):
                 server.watchers.append((task, bit))
 
 
-def watch_device(f, task, path, node, grant, chip, cluster, board, tasks):
+def watch_device(f, task, path, node, grant, chip, board, tasks, seat):
     """The lines that raise the bit of watched device `grant`: those of it the task's `lines` name, else every
     line the chip file states for it, which the watch gives the task."""
     stem = "/raw/%s" % grant.device.name
@@ -1658,7 +1704,7 @@ def watch_device(f, task, path, node, grant, chip, cluster, board, tasks):
     task.watched_lines[path] = lines
     given = not lines
     if given:
-        lines = every_line(f, task, path, node, grant, stem, chip, cluster, board, tasks)
+        lines = every_line(f, task, path, node, grant, stem, chip, board, tasks, seat)
         task.watched_lines[path] = lines
     for other, held in task.watched_lines.items():
         if other != path and any(line.line == mine.line for line in held for mine in lines):
@@ -1670,13 +1716,14 @@ def watch_device(f, task, path, node, grant, chip, cluster, board, tasks):
         task.lines.extend(lines)
 
 
-def every_line(f, task, path, node, grant, stem, chip, cluster, board, tasks):
+def every_line(f, task, path, node, grant, stem, chip, board, tasks, seat):
     """Every line of the device `grant` holds, given by the watch of `path`, or [] once refused."""
     what = "%s watches `%s`" % (task.label(), path)
-    if not grant.device.sources:
+    names = grant.device.sources_on(seat.cluster)
+    if not names:
         f.refuse(node, "form.inapplicable",
-                 "%s, which it drives itself, and chip `%s` states no line for `%s`, so nothing would raise the bit"
-                 % (what, chip.name, grant.path))
+                 "%s, which it drives itself, and chip `%s` states no line for `%s`%s, so nothing would raise the bit"
+                 % (what, chip.name, grant.path, from_cluster(seat.cluster)))
         return []
     kernel = kernel_console_channel(chip, board, tasks)
     if kernel is not None and kernel[0] == grant.device.name:
@@ -1685,9 +1732,9 @@ def every_line(f, task, path, node, grant, stem, chip, cluster, board, tasks):
                  "others it takes in its `lines`" % (what, stem, stem, next(iter(grant.device.sources)), kernel[1]))
         return []
     lines = []
-    for name in grant.device.sources:
-        line = device_line(f, chip, cluster, task, node, "a line %s takes by its watch of `%s`" % (task.label(), path),
-                           "%s/%s" % (stem, name))
+    for name in names:
+        line = device_line(f, chip, task, node, "a line %s takes by its watch of `%s`" % (task.label(), path),
+                           "%s/%s" % (stem, name), seat)
         if line is not None:
             line.name = line.path
             line.watch = path
@@ -1885,7 +1932,7 @@ def check_partitioned(f, tasks, shared, manifest, partition):
                          "admitted apart from its partition: admit every node's with `kickos_compose partition`, or "
                          "kickos_compose(... PARTITION ...) in CMake" % (task.label(), path))
     f.note("node %s of %d is admitted apart from its partition: its devices, interrupt lines, pins, `bootloader` "
-           "authority, `boot` and far `stdout` were not checked against the other nodes"
+           "authority, bus masters, `boot` and far `stdout` were not checked against the other nodes"
            % (manifest.amp_node, manifest.amp_nodes))
 
 
@@ -2063,6 +2110,24 @@ def check_pins(f, tasks, board, console):
             else:
                 task.pins.setdefault(pin, node)
     return kernel
+
+
+def check_pads(f, chip, tasks, seat):
+    """Refuses the pins of a task on a node whose kernel cannot reach the registers that set a pad."""
+    if chip.pinmux is None:
+        return
+    closed = ["`%s`" % name for name in chip.pinmux.devices if node_0_holds(chip, chip.devices[name], seat)]
+    if not closed:
+        return
+    for task in tasks:
+        named = {}
+        for pin, node in task.pins.items():
+            named.setdefault(id(node), (node, []))[1].append("`%s`" % pin)
+        for node, pins in named.values():
+            f.refuse(node, "ownership.pin",
+                     "%s holds pin %s on node %d, and the kernel there cannot set a pad: the locked PMP entries of the node "
+                     "leave out %s, which node 0's kernel alone reaches"
+                     % (task.label(), ", ".join(pins), seat.node, " and ".join(closed)))
 
 
 def console_device(board, manifest):

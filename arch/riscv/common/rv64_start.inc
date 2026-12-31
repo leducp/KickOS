@@ -292,9 +292,9 @@ _start:
 #endif
 
 #if KICKOS_AMP_OWN_IMAGE
-    /* The node's own entries (rv64_pmp.h, kickos_rv64_pmp_rows). The addresses go in first: a
-       locked configuration freezes the address beside it. All of them stand, or the node does not
-       run: every field is WARL (Privileged ISA 3.7.1), and a hart may have no entry at all. */
+    /* The node's own entries (<kickos/sys/partition_gate.h>). The addresses go in first: a locked
+       configuration freezes the address beside it. All of them stand, or the node does not run:
+       every field is WARL (Privileged ISA 3.7.1), and a hart may have no entry at all. */
     la      t3, kickos_rv64_pmp_rows
     .set    _row, 0
     .rept   8

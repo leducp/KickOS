@@ -9,6 +9,7 @@ import re
 
 from ruamel.yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
+from . import pmp
 from .subset import (
     ACCESS, C_IDENTIFIER, FILE_NAME, FUNCTION, GPIO_FUNCTION, IDENTIFIER, LINE_ENUM, NAMESPACE, PIN, REGION,
     SELECTOR, File, Report, index_below, line_of, read_utf8,
@@ -48,7 +49,7 @@ CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
     "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "usb_device", "owner", "sysreg",
     "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "select_lines", "pins",
-    "pin_names", "group", "drives", "phy_reset",
+    "pin_names", "group", "drives", "phy_reset", "when",
 )
 PIN_NAMES_FIELDS = ("format", "ports", "first", "bits", "ref")
 MEMORY_FIELDS = ("size", "base", "at", "cluster", "arena", "bank_line", "link", "ref", "symbol")
@@ -57,11 +58,13 @@ LINE_TRIGGERS = ("edge", "level")
 # What a line's `when` may state: `doorbell`, a line the kernel takes only where a doorbell rings,
 # above one core or on a node of a partition.
 LINE_CONDITIONS = ("doorbell",)
+# What a device's `when` may state: `partition`, one the kernel holds on a node of a partition alone.
+DEVICE_CONDITIONS = ("partition",)
 INTERRUPT_FIELDS = ("count", "soft_only_from", "free_from", "vectors")
 TIMEBASE_FIELDS = ("hz",)
-# The kinds of `partition_gate`: a region gate per security mode, a register per peripheral, and
-# one the tree programs nowhere.
-GATE_KINDS = ("apm", "accessctrl", "rdc")
+# The kinds of `partition_gate`: a region gate per security mode, a register per peripheral, one the
+# tree programs nowhere, and the locked PMP entries of each core, which its own start code seats.
+GATE_KINDS = ("apm", "accessctrl", "rdc", "pmp")
 GATE_FIELDS = ("regions", "ranges", "memory", "kernel")
 # The width of each architecture's addresses, which a window the generated headers name must fit.
 ADDRESS_BITS = {
@@ -109,7 +112,7 @@ PAD_FIELDS = (
 PAD_LEVELS = ("drive", "slew", "speed")
 PAD_SETTINGS = ("pull", "open_drain") + PAD_LEVELS
 PULL = re.compile(r"none|keeper|(up|down)(_[0-9]+k)?")
-PINMUX_FIELDS = ("shift", "mask", "when", "gpio", "matrix", "inputs", "ref")
+PINMUX_FIELDS = ("shift", "mask", "when", "gpio", "matrix", "inputs", "devices", "ref")
 # How a word makes a pin a GPIO, in each direction. `without` lists the settings a direction has no use
 # for, on a chip where their bits would mean something else there.
 GPIO_FIELDS = ("input", "output", "input_only", "ref")
@@ -174,10 +177,13 @@ class Device:
         self.drives = None
         self.drives_node = None
         self.lines = {}
+        # {line: {cluster: its source number there}}, the cluster None for every one.
         self.sources = {}
         # {line: its trigger}, for each line that states one.
         self.triggers = {}
         self.owner = None
+        # The builds it exists on, one of DEVICE_CONDITIONS, or None for every one.
+        self.when = None
         self.sysreg = False
         self.bus_master = False
         self.usb_device = False
@@ -202,6 +208,17 @@ class Device:
         # {channel or line: Named}
         self.channel_names = {}
         self.line_names = {}
+        # {line: {cluster: the ref of its number there}}, for each number that states its own.
+        self.number_refs = {}
+
+    def source(self, line, cluster):
+        """The source number of `line` on `cluster`, or None where that cluster has no such line."""
+        numbers = self.sources.get(line, {})
+        return numbers.get(cluster, numbers.get(None))
+
+    def sources_on(self, cluster):
+        """{line: its source number} of the lines `cluster` has, in the chip file's order."""
+        return {line: self.source(line, cluster) for line in self.sources if self.source(line, cluster) is not None}
 
 
 class Gate:
@@ -228,6 +245,9 @@ class PartitionGate:
         self.gates = {}
         # {register offset: name} of a per-peripheral gate's registers no node is ever assigned.
         self.never_assigned = {}
+        # Of a `pmp` gate, the entries a core has, and a Window over each range every node's kernel reaches.
+        self.entries = None
+        self.every_node = []
 
 
 class Named:
@@ -372,6 +392,8 @@ class PinMux:
         self.signals = {}
         # The pins such a matrix does not reach.
         self.lacks = ()
+        # The kernel's devices kos_pinmux_set writes, by name, stated beside a `pmp` partition gate.
+        self.devices = []
         self.ref = None
 
 
@@ -588,6 +610,11 @@ def check_chip(path, text, report):
         chip.pad = check_pad(f, top["pad"])
     if "pinmux" in top:
         chip.pinmux = check_pinmux(f, chip, top["pinmux"], "`pinmux`", PINMUX_FIELDS)
+        gated = chip.partition_gate is not None and chip.partition_gate.kind == "pmp"
+        if gated and chip.pinmux is not None and not chip.pinmux.devices:
+            f.refuse(top["pinmux"], "form.missing",
+                     "`pinmux` needs `devices`, what kos_pinmux_set writes: the `partition_gate` of kind `pmp` may close "
+                     "them to a node")
     if "gpio" in top:
         chip.gpio = check_gpio(f, chip, top["gpio"])
     for device in chip.devices.values():
@@ -611,6 +638,7 @@ def check_chip(path, text, report):
     check_overlaps(f, chip, windows)
     check_apertures(f, top, root, chip, windows)
     check_gate_edges(f, chip, windows)
+    check_shared_ranges(f, chip, windows)
     chip.windows = windows
     if "interrupts" in top:
         check_interrupts(f, top["interrupts"], chip)
@@ -685,13 +713,23 @@ def check_apertures(f, top, root, chip, windows):
 
 
 def check_partition_gate(f, node, chip, devices):
-    gate = f.fields(node, "`partition_gate`", ("kind", "device", "gates", "never_assigned"), ("kind",))
+    gate = f.fields(node, "`partition_gate`",
+                    ("kind", "device", "gates", "never_assigned", "entries", "every_node"), ("kind",))
     if gate is None or "kind" not in gate:
         return None
     kind = f.enum(gate["kind"], "`partition_gate` kind", GATE_KINDS)
     if kind is None:
         return None
     found = PartitionGate(kind)
+    check_gate_shape(f, node, gate, kind)
+    if "entries" in gate:
+        found.entries, _ = check_valued(f, gate["entries"], "`partition_gate` entries",
+                                        lambda item, label: check_size(f, item, label, 8))
+        if found.entries is not None and found.entries > pmp.SEATED:
+            f.refuse(gate["entries"], "form.range",
+                     "`partition_gate` entries is %d, and the start code seats %d" % (found.entries, pmp.SEATED))
+    if "every_node" in gate:
+        found.every_node = check_every_node(f, gate["every_node"], chip, devices)
     named = []
     if "device" in gate:
         found.device = f.name(gate["device"], "`partition_gate` device", IDENTIFIER)
@@ -754,6 +792,62 @@ def check_partition_gate(f, node, chip, devices):
         else:
             claimed[register] = name
     return found
+
+
+def check_gate_shape(f, node, gate, kind):
+    """A `pmp` gate states its `entries` and what `every_node` reaches, and no other kind does."""
+    own = ("entries", "every_node")
+    for field in own:
+        if kind == "pmp" and field not in gate:
+            f.refuse(node, "form.missing", "`partition_gate` of kind `pmp` needs `%s`" % field)
+    for field, value in gate.items():
+        if field != "kind" and (field in own) != (kind == "pmp"):
+            f.refuse(value, "form.inapplicable", "`partition_gate` of kind `%s` has no `%s`" % (kind, field))
+
+
+def check_every_node(f, node, chip, devices):
+    """A Window over each device or window every node's kernel reaches."""
+    ranges = []
+    for item in f.sequence(node, "`partition_gate` every_node") or ():
+        what = "`partition_gate` every_node window"
+        if isinstance(item, MappingNode):
+            values = f.fields(item, what, ("window", "ref"), ("window",))
+            if values is None or "window" not in values:
+                continue
+            check_ref(f, values)
+            window = check_range(f, values["window"], what, "size")
+            if window is not None:
+                what = "the window at 0x%X" % window[0]
+        else:
+            name = f.name(item, "`partition_gate` every_node", IDENTIFIER)
+            if name is None or devices is None:
+                continue
+            what = "`/raw/%s`" % name
+            window = None
+            if name in chip.devices:
+                window = chip.devices[name].window
+            if window is None:
+                f.refuse(item, "chip.device-unknown",
+                         "`partition_gate` every_node names `%s`, which is no device of this chip with a `window`"
+                         % name)
+        if window is not None:
+            ranges.append(Window("mem", what, window[0], window[1], cluster_views(chip, None), item))
+    return ranges
+
+
+def check_shared_ranges(f, chip, windows):
+    """chip.gate-shared: memory, or a device a task may hold, in what a `pmp` gate opens to every node."""
+    if chip.partition_gate is None:
+        return
+    for shared in chip.partition_gate.every_node:
+        for w in windows:
+            if w.space != "mem" or overlap(shared, w) is None:
+                continue
+            if w.label.startswith("/raw/") and chip.devices[w.label.split("/")[2]].owner == "kernel":
+                continue
+            f.refuse(shared.node, "chip.gate-shared",
+                     "`partition_gate` every_node opens %s, 0x%X bytes, to every node, and %s is there, which one node "
+                     "holds" % (shared.label, shared.size, w.label))
 
 
 def check_valued(f, node, what, read):
@@ -884,12 +978,14 @@ def memory_symbol(entry):
     return entry.symbol or entry.name.upper() + "_BASE"
 
 
-def line_symbols(device):
-    """[(symbol, source number, ref)] of the device's lines, in the chip file's order."""
+def line_symbols(device, cluster=PART):
+    """[(symbol, line, ref)] of the device's lines, in the chip file's order, the ref being that of the
+    number `cluster` has where that states one."""
     symbols = []
-    for line, number in device.sources.items():
+    for line in device.sources:
         named = device.line_names[line]
-        symbols.append((named.symbol or "%s_%s" % (device.name.upper(), line.upper()), number, named.ref))
+        symbols.append((named.symbol or "%s_%s" % (device.name.upper(), line.upper()), line,
+                        device.number_refs.get(line, {}).get(cluster, named.ref)))
     return symbols
 
 
@@ -901,7 +997,7 @@ def check_symbols(f, chip):
     for device in chip.devices.values():
         for symbol, value, ref in device_symbols(device):
             refuse_collision(f, names, symbol, device.node, "/raw/%s" % device.name)
-        for symbol, value, ref in line_symbols(device):
+        for symbol, line, ref in line_symbols(device):
             fresh = symbol not in lines
             refuse_collision(f, lines, symbol, device.node, "/raw/%s" % device.name)
             if fresh:
@@ -983,7 +1079,8 @@ def check_interrupts(f, node, chip):
         last = 0
         if device.count is not None:
             last = device.count - 1
-        for line, number in device.sources.items():
+        for line, numbers in device.sources.items():
+            number = max(numbers.values())
             if number + last >= count:
                 f.refuse(device.lines[line], "chip.line-range",
                          "line `/raw/%s/%s` %d is past the %d lines `interrupts` count gives"
@@ -1378,10 +1475,11 @@ def check_device(f, chip, key, value, windows):
                     if line is not None and "trigger" in lvalues:
                         device.triggers[line] = f.enum(lvalues["trigger"], "%s `trigger`" % lwhat, LINE_TRIGGERS)
                     lvalue = lvalues["number"]
-                number = f.integer(lvalue, lwhat, 16)
-                if line is not None and number is not None:
+                numbers, refs = check_line_number(f, chip, device, lvalue, lwhat)
+                if line is not None and numbers:
                     device.lines[line] = lkey
-                    device.sources[line] = number
+                    device.sources[line] = numbers
+                    device.number_refs[line] = refs
                     device.line_names[line] = named
     check_line_order(f, device.lines, name)
     for line, lkey in device.lines.items():
@@ -1401,6 +1499,11 @@ def check_device(f, chip, key, value, windows):
                  "%s is reached through system registers alone, so it has no `%s`" % (what, shapes[0]))
     if "owner" in values:
         device.owner = f.enum(values["owner"], "%s owner" % what, ("kernel",))
+    if "when" in values:
+        device.when = f.enum(values["when"], "%s `when`" % what, DEVICE_CONDITIONS)
+        if device.owner != "kernel":
+            f.refuse(values["when"], "form.inapplicable",
+                     "%s has a `when`, the builds the kernel holds it on, and the kernel does not hold it" % what)
     if device.owner == "kernel" and "window" not in values and "ports" not in values and not device.sysreg:
         f.refuse(key, "chip.kernel-window",
                  "%s is kernel-owned, so it states its `window` or `ports`, or `sysreg: true`" % what)
@@ -1443,6 +1546,34 @@ def check_device(f, chip, key, value, windows):
             elif line is not None:
                 device.select_lines.append(line)
     return device
+
+
+def check_line_number(f, chip, device, node, what):
+    """({cluster: source number}, {cluster: its own `ref`}) of a line, the cluster None where one number is
+    every cluster's. A cluster the mapping leaves out has no such line."""
+    if not isinstance(node, MappingNode):
+        number = f.integer(node, what, 16)
+        if number is None:
+            return {}, {}
+        return {None: number}, {}
+    numbers = {}
+    refs = {}
+    pairs = f.mapping(node, "%s number" % what)
+    if not pairs:
+        f.refuse(node, "form.missing", "%s number names no cluster, so the line exists on none" % what)
+    for name, (key, value) in pairs.items():
+        cluster = check_cluster_ref(f, chip, key, "%s cluster" % what)
+        number, ref = check_valued(f, value, "%s on cluster `%s`" % (what, name), lambda n, label: f.integer(n, label, 16))
+        if cluster is not None and not reaches(device, cluster):
+            f.refuse(key, "form.inapplicable",
+                     "%s is numbered on cluster `%s`, and device `%s` is cluster `%s`'s alone"
+                     % (what, cluster, device.name, device.cluster))
+            continue
+        if cluster is not None and number is not None:
+            numbers[cluster] = number
+            if ref is not None:
+                refs[cluster] = ref
+    return numbers, refs
 
 
 def value_pairs(f, node, what):
@@ -1665,6 +1796,16 @@ def check_pinmux(f, chip, node, what, allowed):
             mux.signals[function] = f.integer(value, "%s signal `%s`" % (what, function), 8)
     if "lacks" in values:
         mux.lacks = [f.name(item, "%s lacks" % what, PIN) for item in f.sequence(values["lacks"], "%s lacks" % what) or ()]
+    items = ()
+    if "devices" in values:
+        items = f.sequence(values["devices"], "%s devices" % what) or ()
+    for item in items:
+        name = f.name(item, "%s devices" % what, IDENTIFIER)
+        if name is not None and (name not in chip.devices or chip.devices[name].owner != "kernel"):
+            f.refuse(item, "chip.device-unknown", "%s devices names `%s`, which is no kernel-owned device of this chip"
+                     % (what, name))
+        elif name is not None:
+            mux.devices.append(name)
     mux.ref = check_ref(f, values)
     if None in (mux.shift, mux.mask, *mux.signals.values(), *mux.gpio, *mux.when) or len(mux.when) != 2:
         return None

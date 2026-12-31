@@ -8,7 +8,8 @@
 # python -m kickos_compose emit <composition> | --partition <composition>... --manifest <manifest> -o <file.c>
 #                               [--asserts <file.ld>] [--fragment <file.cmake>] [--gate <file.c>] [--name <name>]
 # python -m kickos_compose cost <composition> --manifest <manifest>
-# python -m kickos_compose chip <chip or board file> --arch <arch> --include-dir <dir> --chip-dir <dir>
+# python -m kickos_compose chip <chip or board file> --arch <arch> [--node <n>] --include-dir <dir>
+#                               --chip-dir <dir>
 # python -m kickos_compose region --min-region <n> --pow2 <0|1> --word-bits <n> <want>...
 #
 # Against a manifest, the chip and board files are the ones its `descriptions` names. A run that
@@ -85,6 +86,8 @@ def main(argv):
     headers.add_argument("description", help="the chip file, or a board file naming it")
     headers.add_argument("--arch", required=True,
                          help="the kernel architecture of the build, which picks its cluster")
+    headers.add_argument("--node", type=int,
+                         help="the build's node of an AMP partition, which picks its cluster where several share an arch")
     headers.add_argument("--include-dir", required=True,
                          help="where kickos/chip_mmap.h and kickos/chip_limits.h go")
     headers.add_argument("--chip-dir", required=True,
@@ -189,7 +192,7 @@ def run_chip(arguments):
         return 1
     try:
         report = chip_headers.run(arguments.description, arguments.arch, arguments.include_dir,
-                                  arguments.chip_dir)
+                                  arguments.chip_dir, arguments.node)
     except chip_headers.Failure as failure:
         print("kickos_compose: %s" % failure, file=sys.stderr)
         return UNSERVED

@@ -4,7 +4,9 @@
 // The gate assignment a partition's node 0 programs,
 // derived from every node's composition and emitted beside the table of each system target that
 // carries one. A row gives one node one region of a region gate, or one peripheral of a
-// per-peripheral gate.
+// per-peripheral gate. Where the gate is the locked PMP entries of each core, an image carries
+// the rows of its own node, in the order a core checks them, and a row of no access closes its
+// range to the node.
 
 #ifndef KICKOS_SYS_PARTITION_GATE_H
 #define KICKOS_SYS_PARTITION_GATE_H
@@ -30,6 +32,16 @@ struct kickos_gate_row
     uint8_t access; // KICKOS_GATE_R, KICKOS_GATE_W and KICKOS_GATE_X
     uint16_t rsv0;
 };
+
+// The entries those rows make, on a chip whose partition gate is `pmp`. Its start
+// code reads them by position, before the kernel runs (arch/riscv/common/rv64_start.inc).
+struct kickos_pmp_entries
+{
+    uint64_t cfg; // pmpcfg0
+    uint64_t addr[8];
+};
+
+extern struct kickos_pmp_entries const kickos_rv64_pmp_rows;
 
 extern struct kickos_gate_row const kickos_gate_rows[];
 extern uint16_t const kickos_gate_row_count;

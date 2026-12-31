@@ -493,6 +493,37 @@ class Generated(unittest.TestCase):
         with self.assertRaises(chip.Failure):
             self.view(imx, "rv32imac")
 
+    def test_a_node_s_headers_number_the_lines_of_its_own_core(self):
+        path = os.path.join(PLATFORM, "cv1800b", "milkv-duo.yaml")
+
+        def lines(node):
+            report = Report()
+            made, board = chip.read(path, report)
+            self.assertEqual([str(r) for r in report.refusals], [])
+            outputs = chip.generate(chip.view_of(made, "rv64imac", board, node))
+            return outputs, dict(re.findall(r"^        (\w+) = (\d+),", outputs["irq.h"], re.M))
+        alone, whole = lines(None)
+        first, main = lines(0)
+        other, second = lines(1)
+        self.assertEqual((whole["UART0_IRQ"], whole["SPI2_IRQ"], whole["USB0_IRQ"]), ("44", "56", "30"))
+        # The mailbox is the kernel's on a node of a partition, and no build of one core has it.
+        self.assertEqual((main.pop("MAILBOX_IRQ"), second["MAILBOX_IRQ"]), ("101", "61"))
+        self.assertEqual(main, whole)
+        for name in ("chip_mmap.h", "chip_tables.h", "chip_layout.h"):
+            self.assertNotIn("0x1900000", alone[name])
+            self.assertIn("0x1900000", first[name])
+        self.assertEqual((second["UART0_IRQ"], second["GPIO0_IRQ"], second["DMA_IRQ"]), ("30", "41", "25"))
+        self.assertEqual(set(main) - set(second), {"SPI2_IRQ", "SPI3_IRQ", "USB0_IRQ", "ETH0_SBD"})
+        self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_IRQ 44 /* Table 3-5", first["board_pins.h"])
+        self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_IRQ 30 /* C906L_intr_num", other["board_pins.h"])
+        self.assertIn("set(KICKOS_CHIP_DOORBELL_KERNEL_LINES \"MAILBOX_IRQ=61\")", other["chip.cmake"])
+
+    def test_a_node_past_the_last_core_gets_no_headers(self):
+        report = Report()
+        made, board = chip.read(os.path.join(PLATFORM, "cv1800b", "chip.yaml"), report)
+        with self.assertRaisesRegex(chip.Failure, "has no core for node 2: node n runs on the nth of its clusters"):
+            chip.view_of(made, "rv64imac", None, 2)
+
     def test_every_described_chip_generates(self):
         for name, arch in sorted(ARCHES.items()):
             with self.subTest(chip=name):
@@ -608,7 +639,8 @@ class Generated(unittest.TestCase):
             kernel = [line for when in (None, "doorbell") for line in chip.kernel_lines(view, when)
                       if first <= int(line.split("=")[1]) <= last]
             taken = ["%s.%s=%d" % (device.name, line, number + k) for device in view.chip.devices.values()
-                     for line, number in device.sources.items() for k in range(device.count or 1)
+                     for line, numbers in device.sources.items() for number in numbers.values()
+                     for k in range(device.count or 1)
                      if first <= number + k <= last or stated.get("soft_only_from", stated["count"]) <= number + k]
             with self.subTest(chip=name):
                 self.assertEqual(kernel, [])

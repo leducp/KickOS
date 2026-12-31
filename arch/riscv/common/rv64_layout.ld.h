@@ -17,8 +17,9 @@
  *                                   where the physical address alone gives the type
  *   KICKOS_RV64_TEST_FINISHER_PA    the test finisher, left undefined on a part with none
  *
- * A chip of an own-image AMP partition also defines kickos_rv64_pmp_rows, the PMP entries its nodes
- * are held by (rv64_pmp.h).
+ * An own-image AMP partition needs a `pmp` partition gate in the chip file: the composition's system
+ * target then carries kickos_rv64_pmp_rows, the PMP entries that hold the node
+ * (<kickos/sys/partition_gate.h>).
  */
 #ifndef KICKOS_ARCH_RISCV_COMMON_RV64_LAYOUT_LD_H
 #define KICKOS_ARCH_RISCV_COMMON_RV64_LAYOUT_LD_H

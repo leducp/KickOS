@@ -9,7 +9,7 @@ import re
 
 from .descriptions import (
     APERTURE_UNITS, POW2_UNITS, check_board, check_chip, cluster_views, coherent, device_layout, device_symbols, line_macro, line_symbols, memory_layout,
-    memory_symbol, reaches, setting_text, unit_views, PHY_MODES, PHY_PARTS, PIN_TRIGGERS,
+    memory_symbol, node_cluster, reaches, setting_text, unit_views, PHY_MODES, PHY_PARTS, PIN_TRIGGERS,
 )
 from .subset import Report, index_below, read_utf8
 
@@ -37,11 +37,15 @@ class Failure(Exception):
 
 
 class View:
-    """The chip as one build sees it: the cluster it runs on, or None for the whole part."""
+    """The chip as one build sees it: the cluster it runs on, or None for the whole part, and its node of
+    a partition, or None outside one."""
 
-    def __init__(self, chip, cluster, board=None):
+    def __init__(self, chip, cluster, board=None, node=None):
         self.chip = chip
         self.cluster = cluster
+        # The cluster whose interrupt lines it takes, which `cluster` leaves out where several share an arch.
+        self.here = node_cluster(chip, cluster, node)
+        self.node = node
         self.offset = chip.line_offsets.get(cluster, 0)
         self.board = board
 
@@ -54,7 +58,8 @@ class View:
         return reaches(device, self.cluster)
 
     def devices(self):
-        return [device for device in self.chip.devices.values() if self.reaches(device)]
+        return [device for device in self.chip.devices.values()
+                if self.reaches(device) and (device.when is None or self.node is not None)]
 
     def base(self, entry):
         """The memory entry's base in this view, or None where the view does not reach it."""
@@ -84,18 +89,21 @@ def read(path, report):
     return board.chip, board
 
 
-def view_of(chip, arch, board=None):
+def view_of(chip, arch, board=None, node=None):
     if arch not in FAMILIES:
         raise Failure("`%s` is no architecture the kernel builds; they are %s" % (arch, ", ".join(FAMILIES)))
     if not chip.multi_arch:
         if chip.arch != arch:
             raise Failure("chip `%s` is `%s`, not `%s`" % (chip.name, chip.arch, arch))
-        return View(chip, None, board)
+        if chip.clusters and node is not None and node >= len(chip.clusters):
+            raise Failure("chip `%s` has no core for node %d: node n runs on the nth of its clusters, %s"
+                          % (chip.name, node, ", ".join(chip.clusters)))
+        return View(chip, None, board, node)
     clusters = [cluster for cluster, cluster_arch in chip.cluster_arch.items() if cluster_arch == arch]
     if len(clusters) != 1:
         raise Failure("chip `%s` has no one cluster of arch `%s`; its clusters are %s"
                       % (chip.name, arch, ", ".join("%s (%s)" % item for item in chip.cluster_arch.items())))
-    return View(chip, clusters[0], board)
+    return View(chip, clusters[0], board, node)
 
 
 def namespace(chip):
@@ -137,11 +145,14 @@ def mmap_symbols(view):
 
 
 def device_lines(view):
-    """[(device, symbol, line, ref, when)] of every line, each moved by the cluster's offset."""
+    """[(device, symbol, line, ref, when)] of every line this build's cluster has, each moved by the
+    cluster's offset."""
     lines = []
     for device in view.devices():
-        for (symbol, number, ref), line in zip(line_symbols(device), device.sources):
-            lines.append((device, symbol, number + view.offset, ref, device.line_names[line].when))
+        numbers = device.sources_on(view.here)
+        for symbol, line, ref in line_symbols(device, view.here):
+            if line in numbers:
+                lines.append((device, symbol, numbers[line] + view.offset, ref, device.line_names[line].when))
     return lines
 
 
@@ -1161,9 +1172,10 @@ def board_values(view):
                 k = index_below(parts[3], device.count)
             if k is not None:
                 first = first + k
-            for line, number in device.sources.items():
-                values.append(("KICKOS_BOARD_CONSOLE_LINE_%s" % line.upper(), number + first,
-                               device.line_names[line].ref))
+            for symbol, line, ref in line_symbols(device, view.here):
+                number = device.source(line, view.here)
+                if number is not None:
+                    values.append(("KICKOS_BOARD_CONSOLE_LINE_%s" % line.upper(), number + first, ref))
             if device.gate_register is not None:
                 values.append(("KICKOS_BOARD_CONSOLE_GATE_REGISTER", device.gate_register, None))
     for role, pin, selector in board.console_pins:
@@ -1243,10 +1255,10 @@ def write(outputs, include_dir, chip_dir):
         write_if_changed(os.path.join(chip_dir, name), outputs[name])
 
 
-def run(path, arch, include_dir, chip_dir):
+def run(path, arch, include_dir, chip_dir, node=None):
     """The Report, the headers written unless it holds a refusal."""
     report = Report()
     chip, board = read(path, report)
     if chip is not None and not report.refusals:
-        write(generate(view_of(chip, arch, board)), include_dir, chip_dir)
+        write(generate(view_of(chip, arch, board, node)), include_dir, chip_dir)
     return report

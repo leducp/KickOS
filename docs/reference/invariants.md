@@ -253,13 +253,14 @@
   - *applies:* AMP partitions, memory ownership; every own-image AMP build
   - *source:* kernel/amp/ampshare.cc (amp_share_seat); arch/common/amp_partition.ld.h; cmake/amp_share.cmake; tests/static/check_amp_share.sh; tests/unit/ampshare (the `amp_share_*` units)
 
-- **`rv64-amp-node-is-held-to-its-own-memory`** -- In an own-image AMP partition on rv64imac, a node other than node 0 cannot read or write the memory of another node, nor the console of another node. This holds for its tasks, its kernel and its machine-mode code, from before its kernel starts until its core resets.
+- **`rv64-amp-node-is-held-to-its-own-memory`** -- In an own-image AMP partition on rv64imac, a node other than node 0 cannot read or write the memory of another node, nor a device that only another node may reach. This holds for its tasks, its kernel and its machine-mode code, from before its kernel starts until its core resets.
   - Such an access faults. A fault of its kernel stops that node alone, and the other nodes are told.
   - Node 0 is trusted: it starts the other nodes. Its own stray access to another node's memory faults too.
-  - The region every node writes is open to every node, and so is every device that the partition gives to no single node.
+  - A device belongs to the node whose composition names it or one of its pins, or whose kernel has it as its console. A device that no node names belongs to node 0 alone.
+  - The region every node writes is open to every node, and so is what the chip file says every node needs.
   - A device that writes memory by physical address (a bus master) is not held by this.
   - *applies:* AMP partitions, memory ownership; rv64imac, every own-image AMP build
-  - *source:* arch/riscv/common/rv64_pmp.h (rows_of); arch/riscv/common/rv64_start.inc (_start); arch/riscv/chip/virt_rv64/amp_virt_rv64.cc; tests/unit/rv64pmp; tests/integration/check_amp_gate.sh
+  - *source:* tools/compose/kickos_compose/partition.py (pmp_rows), pmp.py; arch/riscv/common/rv64_start.inc (_start); tools/compose/tests/test_pmp.py; tests/integration/check_amp_gate.sh
 
 - **`task-data-starts-from-its-image`** -- The static data of every task starts from the original data of its image, never from the data of a running task. A create is not a fork, and a restart is a create. On a translating board, a write in one space never reaches the copy of another space. The image's startup (constructors, unwind tables) runs exactly once per space, before any thread of that space enters its entry. If the thread that runs the startup dies inside it, the task ends. A declaration with neither `restart` nor `start: on_request` starts once, and a later create answers -KOS_EPERM.
   - *applies:* address spaces, task creation, restart, thread creation; every backend
@@ -473,6 +474,12 @@
 - **`amp-hold-landed-by-its-holder-or-given-back-at-exit`** (`KICKOS_AMP_NODE`) -- Only the thread that receives a far message copies its payload. It does so inside its own system call, with interrupts open. If the thread never makes this copy, its hold on the message is given back when the thread exits. So no far slot is lost or handed to a stranger. A copy that a resynchronisation made stale discloses nothing.
   - *applies:* AMP far IPC; every AMP node
   - *source:* kernel/syscall/syscall_ipc.cc (far_call_land, far_reply_land); kernel/syscall/cap.cc (cap_teardown); kernel/amp/ampwindow.cc; tests/unit/amphold/hold.cc; tests/unit/ampwindow/window.cc; ipc-call-reply.md "A FAR call"
+
+- **`amp-nodes-map-their-shared-memory-alike`** (`KICKOS_AMP_NODE`) -- All nodes of an AMP partition map their shared memory the same way. It is cached only when the chip file says that their caches stay in step.
+  - This holds for the kernels' part and for the tasks' part.
+  - A build that cannot map it this way is refused. So are two images that map it differently, when they are put together.
+  - *applies:* AMP partitions, memory type; every AMP build
+  - *source:* cmake/amp_share.cmake; tools/compose/kickos_compose/partition.py; tools/amp/build-partition.sh; kernel/amp/ampshare.cc; tests/static/check_amp_share.sh; tests/static/check_image_rules.sh; tests/unit/ampshare
 
 - **`amp-a-stopped-node-holds-nobody`** (`KICKOS_AMP_NODE`) -- When the kernel of an AMP node stops, by a panic, a terminal fault or an ordered shutdown, no thread of another node stays parked on it. Its peers run on.
   - Each call or send parked on that node ends with -KOS_EPIPE, whatever its deadline. A reply that the node published before it stopped is still delivered.
