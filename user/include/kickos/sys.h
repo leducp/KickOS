@@ -814,11 +814,12 @@ int kos_thread_join(kos_thread_t thread, int* status, kos_monotonic_t until);
 // Bytes a console driver still holds are not drained: kos_console_flush first.
 int kos_shutdown(int status, enum kos_shutdown_outcome outcome);
 
-// Set, once per boot, what a panic or a fault the system does not survive does: halt (the
-// default), reset, or enter the chip's bootloader. An outcome the chip lacks halts; an ordered
+// Set what a panic or a fault the system does not survive does: halt (the default), reset, or
+// enter the chip's bootloader. The last call stands. An outcome the chip lacks halts; an ordered
 // end (kos_shutdown, a returning main, the last thread) does what it asks and reads none of it.
-// -> 0, -KOS_EPERM (needs KOS_AUTH_SYSTEM and KOS_AUTH_BOOTLOADER, and for a reset the AMP
-// partition's reset owner), -KOS_EINVAL (unknown outcome), -KOS_EALREADY (already set this boot).
+// -> 0, or as kos_shutdown by that outcome: -KOS_EPERM (no KOS_AUTH_SYSTEM, no
+// KOS_AUTH_BOOTLOADER for the bootloader, or a reset on an AMP node other than the partition's
+// reset owner), -KOS_EINVAL (unknown outcome).
 int kos_terminal_outcome(enum kos_shutdown_outcome outcome);
 
 // Panic with `msg`. Does not return. From root, or from a thread holding KOS_AUTH_SYSTEM, it ends
@@ -900,8 +901,8 @@ int kos_notify_create(kos_cap_t* out_cap);
 // misaligned), -KOS_EMFILE (the task's cap table) or -KOS_EOVERFLOW.
 int kos_notify_badge(kos_cap_t source_cap, uint32_t bit, kos_cap_t* out_cap);
 // Raise this capability's badge bit. Needs KOS_CAP_SIGNAL; touches no controller, so the
-// waiter must be idempotent about finding no work. -KOS_EALREADY where the bit was already
-// pending: it stays so and retrying is unnecessary. Also -KOS_EBADF or -KOS_EACCES.
+// waiter must be idempotent about finding no work. 0, also where the bit was already pending:
+// it stays so, and the next wait takes one bit for both raises. Else -KOS_EBADF or -KOS_EACCES.
 int kos_notify(kos_cap_t notify_cap);
 // Wait on the notification `notify_cap` names (needs KOS_CAP_WAIT) for any bit of `mask`,
 // consuming them and returning them in *out_bits where it is not NULL. Every attached line whose

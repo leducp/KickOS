@@ -240,6 +240,15 @@ TEST_F(UartProxy, a_read_past_one_message_asks_again_until_the_service_has_no_mo
     EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), RX_ROOM);
 }
 
+TEST_F(UartProxy, a_handle_with_no_counters_reads)
+{
+    struct kos_uart u = {};
+    cfg_.stats = nullptr;
+    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_), 115199);
+    received(1u);
+    EXPECT_EQ(kos_uart_read(&u, dst_, sizeof(dst_)), 1);
+}
+
 TEST_F(UartProxy, a_read_stops_at_n)
 {
     received(RX_ROOM);

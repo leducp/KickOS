@@ -308,9 +308,10 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.9.1 | Rights belong to the task | planned |
 | M11.9.2 | One event says that a task is fully gone | planned |
 | M11.9.3 | A creator gives a new task its budgets out of its own | planned |
+| M11.9.4 | The user API gets simpler, and rules that are not the kernel's to set leave it | planned |
 | M11.10 | Raw Ethernet frames, copied or lent, on the NXP ENET | landed |
 
-**After M11.9.3, one pull request per chip**, one at a time. Each moves its engines onto M11.4 to M11.9: the
+**After M11.9.4, one pull request per chip**, one at a time. Each moves its engines onto M11.4 to M11.9: the
 K64F, the XMC4800, the STM32F411, the RP2040 and RP2350, the ESP32, the ESP32-C6, the i.MX RT1062, the RX72M
 and the i.MX 8M Plus. Each gets its number here when it opens. The silicon runs `TODO.md` lists go on beside
 them and do not hold M11 open.
@@ -339,6 +340,13 @@ start one program is then an endpoint to the service that starts it. Each step i
   the sums fit. A user notices that each page of memory is given once, so a composition with
   many tasks may have to state smaller figures. It costs a little RAM
   per task. Depends on M11.8.6, M11.9.1 and M11.9.2.
+
+**M11.9.4, a simpler API with less policy.** An audit of the kernel, the init and the user API found sixteen
+places with a rule nobody needs or several ways to do one thing. What a user notices: a task uses its RAM
+budget without asking a right, starts in any order the file states, and restarts for as long as the system
+runs; error codes are the C library's; every driver opens in one form and reports through one kind of event; an
+SPI transfer has no size limit and takes a deadline; a receive fills one struct; a thread may change its
+siblings' priority; stdout belongs to the task. It goes on beside M11.9.2 and M11.9.3.
 
 `TODO.md` (*Creating a task*) holds what each step still has to settle.
 

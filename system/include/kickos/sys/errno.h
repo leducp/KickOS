@@ -40,7 +40,7 @@ enum kos_errno
     KOS_ECONNREFUSED = 111, // endpoint has no receiver and no holder able to seat one
     KOS_ENETDOWN = 115,  // the network interface is down: no link
     KOS_ETIMEDOUT = 116, // deadline expired before completion; effects depend on the operation
-    KOS_EALREADY = 120,  // requested state already present, e.g. an IRQ notification is pending
+    KOS_EALREADY = 120,  // requested state already present, and the call changed nothing
     KOS_EMSGSIZE = 122,  // message longer than the device or the protocol takes, e.g. an Ethernet frame
     KOS_ENOTSUP = 134,   // valid request unsupported by the device, e.g. frame format or rate
     KOS_EOVERFLOW = 139, // a count would exceed its field: a refcount or semaphore at its maximum

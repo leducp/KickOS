@@ -367,10 +367,8 @@ no line attached is a complete notification.
 - **The last capability to wait ends every wait.** Once the last one with `KOS_CAP_WAIT` is closed or
   narrowed, each thread parked on the notification answers `-KOS_EBADF`. A wait holds no reference of
   its own.
-- **A raise onto a bit already pending answers `-KOS_EALREADY`.** The raise is absorbed, as it must
-  be, one bit carrying no count; the code says the doorbell is working and the consumer has not
-  drained it yet, never that the ring was lost. A signaller that treats it as a failure and
-  retries is reading it backwards.
+- **A raise onto a bit already pending answers 0.** The bit stays pending and carries no count, so
+  the next wait takes it once for both raises.
 - **A pending cancel answers `-KOS_ECANCELED` first**: a killed thread is owed that code from every
   later wait.
 - **A `kos_notify_wait` under `KOS_POLL` with no bit of its mask pending answers

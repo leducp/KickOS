@@ -286,10 +286,7 @@ namespace kickos
         uint32_t const bit = 1u << notify_cap_bit(*e);
         // No controller access here: a signal must never unmask an unserviced line, and a
         // waiter must be idempotent about finding no work.
-        if (not raise_one(n, bit, lock))
-        {
-            return -KOS_EALREADY;
-        }
+        (void)raise_one(n, bit, lock);
         return 0;
     }
 

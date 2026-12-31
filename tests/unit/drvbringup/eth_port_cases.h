@@ -193,10 +193,6 @@ extern "C"
             return g_notify_rc;
         }
         g_raises++;
-        if (g_raised)
-        {
-            return -KOS_EALREADY;
-        }
         g_raised = true;
         return 0;
     }

@@ -102,9 +102,8 @@ namespace kickos
     // cap table), EOVERFLOW (the object's reference count is at its ceiling).
     int notify_badge(Thread* c, uint32_t src_cap, uint32_t bit, uint32_t* out_cap);
 
-    // Raise this capability's badge bit. Requires CAP_SIGNAL. 0, -KOS_EALREADY where the bit
-    // was already set (the raise had no effect and the notification stays pending), or
-    // -KOS_EBADF / -KOS_EACCES. An unbadged capability raises bit 0.
+    // Raise this capability's badge bit. Requires CAP_SIGNAL. 0, also where the bit was already
+    // set, or -KOS_EBADF / -KOS_EACCES. An unbadged capability raises bit 0.
     int notify_signal(Thread* c, uint32_t cap_handle);
 
     // The notification `cap_handle` names, for a wait. Requires CAP_WAIT. Null with *err a

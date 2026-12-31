@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Built twice, as node 0 (the reset owner) and as node 1. A case setting the terminal outcome
-// runs in a child process: it is set once per process.
+// Built twice, as node 0 (the reset owner) and as node 1.
 
 #include <gtest/gtest.h>
 

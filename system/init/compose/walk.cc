@@ -998,13 +998,7 @@ namespace kickos::init
                 }
                 kos_cap_t copy = KOS_CAP_NONE;
                 check(kos_notify_badge(record(w).notify, k, &copy), "kos_notify_badge", w);
-                int const rc = kos_notify(copy);
-                // A watcher that has not taken the bit yet reads every record when it does.
-                if (rc != 0 and rc != -KOS_EALREADY)
-                {
-                    Message answer;
-                    refused("kos_notify", w, answer.add(rc).text());
-                }
+                check(kos_notify(copy), "kos_notify", w);
                 close(copy, "kos_handle_close of a watcher's copy", w);
             }
         }

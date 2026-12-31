@@ -106,7 +106,7 @@ namespace kickos::eth
 
     inline void raise(struct kos_eth const* e)
     {
-        (void)kos_notify(e->notify); // -KOS_EALREADY is a bit still raised
+        (void)kos_notify(e->notify);
     }
 
     // How long a block may take over a register access of its own. passed() is asked after a look that found
@@ -243,7 +243,7 @@ namespace kickos::eth
         e->notify = bit;
         // A capability that may not signal is refused here, not at the first wake it owes.
         rc = kos_notify(bit);
-        if (rc == 0 or rc == -KOS_EALREADY)
+        if (rc == 0)
         {
             rc = pins_route(name);
         }

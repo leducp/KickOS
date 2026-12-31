@@ -59,7 +59,7 @@ extern "C"
         kos_cap_t ep;                 // the endpoint of the service, for a served UART
         uint16_t window;              // that window's place in the task's window list
         uint16_t engine_word;         // the engine's own, 0 where it keeps nothing here
-        struct kos_uart_stats* stats; // never null after open; see kos_uart_config
+        struct kos_uart_stats* stats; // where it counts: null on a served UART whose caller wants no counters
     };
 
     // What a channel is opened WITH. UART vocabulary only: a device class must not be able
@@ -67,7 +67,7 @@ extern "C"
     // of the open, never a field here.
     struct kos_uart_config
     {
-        struct kos_uart_stats* stats; // NOT optional; see kos_uart_open
+        struct kos_uart_stats* stats; // the caller's counters; null: it wants none
         uint32_t baud;                // 0 = adopt the rate the channel is already running at
         uint8_t data_bits;
         uint8_t parity; // enum kos_uart_parity
@@ -82,14 +82,9 @@ extern "C"
     // header so an engine cannot grow its own dialect of them. Returns 0, or -KOS_EINVAL.
     //
     // EVERY OPEN CALLS THIS FIRST, before it looks a name up, touches a register, sends a message or
-    // binds the object. stats is dereferenced on every read, so an open that took it as absent
-    // would fault on its first byte.
+    // binds the object.
     static inline int32_t kos_uart_cfg_check(struct kos_uart_config const* cfg)
     {
-        if (cfg->stats == 0)
-        {
-            return -KOS_EINVAL;
-        }
         if (cfg->rsv != 0u or cfg->parity > KOS_UART_PARITY_SPACE)
         {
             return -KOS_EINVAL;
@@ -170,9 +165,8 @@ extern "C"
     // for the level the chip gives an unconnected input: high is an idle line and returns 0; low
     // is a break, counted in stats.rx_framing where the engine measures it.
     //
-    // cfg->stats is validated ONCE here and never again: a consumer that wants no counters
-    // supplies a private struct rather than a null pointer. AN ACCEPTED OPEN
-    // ADDS TO stats->measured THE RECEIVE COUNTERS ITS CONTROLLER CAN MEASURE
+    // cfg->stats is null where the caller wants no counters, and else outlives the handle. AN ACCEPTED
+    // OPEN ADDS TO stats->measured THE RECEIVE COUNTERS ITS CONTROLLER CAN MEASURE
     // (kos_uart_stats_measure); a refused one adds none.
     //
     // Nothing may transfer before open returns non-negative. Several parts also make the
@@ -210,8 +204,8 @@ extern "C"
     // nothing, drops no byte and needs no right. A connect that asks for another one sets it for every
     // client and needs the `config` right (KOS_UART_CONFIGURE of <kickos/sys/uart.h>).
     //
-    // cfg->stats counts this handle alone, and rx_bytes is the only counter measured: the channel's own are
-    // the service's (KOS_UART_STATS).
+    // cfg->stats, null for no counters, counts this handle alone, and rx_bytes is the only counter
+    // measured: the channel's own are the service's (KOS_UART_STATS).
     //
     //   -KOS_EINVAL   a null argument, or what kos_uart_cfg_check rejects.
     //   -KOS_ENOENT   a path no task of the composition serves.

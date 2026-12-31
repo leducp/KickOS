@@ -84,7 +84,6 @@ namespace
     // On main's stack, not in globals: on the sim several kernels share one copy of a program's globals.
     class Service
     {
-        // -KOS_EALREADY where a watcher has not taken the last one yet.
         void tell(uint32_t right)
         {
             for (uint32_t i = 0u; i < watcher_count_; i++)

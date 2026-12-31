@@ -1227,10 +1227,6 @@ int kos_notify(kos_cap_t notify_cap)
         bit = 1u << c->badge;
     }
     Object& o = g_objects[c->object];
-    if ((o.pending & bit) != 0u)
-    {
-        return finish(call, -KOS_EALREADY);
-    }
     o.pending = o.pending | bit;
     return finish(call, 0);
 }

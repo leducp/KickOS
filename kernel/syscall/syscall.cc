@@ -1060,21 +1060,10 @@ uint64_t syscall_body(uintptr_t nr,
         {
             Thread* c = sched::current();
             uint32_t const outcome = static_cast<uint32_t>(a1);
-            if (not cap_check_authority(c, AUTH_SYSTEM))
+            int const admitted = outcome_admit(c, outcome);
+            if (admitted != 0)
             {
-                return static_cast<uint64_t>(-KOS_EPERM);
-            }
-            if (outcome > KOS_SHUTDOWN_BOOTLOADER)
-            {
-                return static_cast<uint64_t>(-KOS_EINVAL);
-            }
-            if (outcome == KOS_SHUTDOWN_BOOTLOADER and not cap_check_authority(c, AUTH_BOOTLOADER))
-            {
-                return static_cast<uint64_t>(-KOS_EPERM);
-            }
-            if (outcome != KOS_SHUTDOWN_HALT and not reset_owned_here())
-            {
-                return static_cast<uint64_t>(-KOS_EPERM);
+                return static_cast<uint64_t>(admitted);
             }
             if (outcome == KOS_SHUTDOWN_HALT)
             {

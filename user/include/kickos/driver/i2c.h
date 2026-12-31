@@ -258,8 +258,9 @@ extern "C"
     // device on it.
     //
     // A zero-length write segment is legal: it is the address-only presence probe, where the
-    // address byte's acknowledgement is the whole result. A zero-length read segment is never
-    // legal.
+    // address byte's acknowledgement is the whole result. A controller that cannot send an address
+    // alone reads one byte instead and drops it (kos_i2c_probe). A zero-length read segment is
+    // never legal.
     static inline int32_t kos_i2c_seg_check(struct kos_bus_seg const* seg, uint8_t nseg,
                                             uint32_t len)
     {
@@ -416,8 +417,13 @@ extern "C"
                              unsigned char* buf, uint32_t len, kos_monotonic_t until,
                              uint32_t* xferred);
 
-    // Whether a device answers at `d`'s address, by one address-only write: 1 for present, 0
-    // for kos_i2c_transfer's -KOS_ENXIO, or any other negative kos_errno of kos_i2c_transfer.
+    // Whether a device answers at `d`'s address: 1 for present, 0 for kos_i2c_transfer's -KOS_ENXIO,
+    // or any other negative kos_errno of kos_i2c_transfer.
+    //
+    // It writes the address alone, and nothing else, WHERE THE CONTROLLER CAN. The DesignWare one
+    // (the Milk-V Duo's) cannot: there the probe READS ONE BYTE and drops it. A read can change a
+    // device: it may take a byte out of a queue, move an address pointer or clear a status. So probe
+    // there only addresses where a lost byte does no harm.
     static inline int32_t kos_i2c_probe(struct kos_i2c_device* d, kos_monotonic_t until)
     {
         struct kos_bus_seg seg;

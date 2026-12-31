@@ -25,6 +25,9 @@ namespace
         .drained = engine::drained,
         .close = engine::close,
     };
+
+    // What an engine counts in for a caller that wants no counters. Nothing reads it.
+    struct kos_uart_stats uncounted = {};
 }
 
 extern "C"
@@ -57,6 +60,13 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     if (u == nullptr or cfg == nullptr)
     {
         return -KOS_EINVAL;
+    }
+    struct kos_uart_config counted;
+    if (cfg->stats == nullptr)
+    {
+        counted = *cfg;
+        counted.stats = &uncounted;
+        cfg = &counted;
     }
     int32_t const rate = engine::open_window(u, window, device, cfg);
     if (rate > 0)

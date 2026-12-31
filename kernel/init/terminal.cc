@@ -6,7 +6,6 @@
 #include <kickos/console_tx.h>
 #include <kickos/cap.h>
 #include <kickos/instance_local.h>
-#include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 
 #include <kickos/sys/abi.h>
@@ -34,9 +33,9 @@ namespace kickos
 #endif
     }
 
-    int terminal_outcome_set(Thread* caller, uint32_t outcome)
+    int outcome_admit(Thread* caller, uint32_t outcome)
     {
-        if (not cap_check_authority(caller, AUTH_SYSTEM | AUTH_BOOTLOADER))
+        if (not cap_check_authority(caller, AUTH_SYSTEM))
         {
             return -KOS_EPERM;
         }
@@ -44,14 +43,23 @@ namespace kickos
         {
             return -KOS_EINVAL;
         }
+        if (outcome == KOS_SHUTDOWN_BOOTLOADER and not cap_check_authority(caller, AUTH_BOOTLOADER))
+        {
+            return -KOS_EPERM;
+        }
         if (outcome != KOS_SHUTDOWN_HALT and not reset_owned_here())
         {
             return -KOS_EPERM;
         }
-        IrqLock lock;
-        if (g_terminal_outcome.get().load() != 0u)
+        return 0;
+    }
+
+    int terminal_outcome_set(Thread* caller, uint32_t outcome)
+    {
+        int const rc = outcome_admit(caller, outcome);
+        if (rc != 0)
         {
-            return -KOS_EALREADY;
+            return rc;
         }
         g_terminal_outcome.get().store(terminal_word(outcome));
         return 0;
