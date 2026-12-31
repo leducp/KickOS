@@ -111,10 +111,12 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   design. It keeps one free range, the largest alignment run-up a block skipped, for a later
   block that fits it, and frees no block (`arch/common/ram_arena.h`). Each task has one range of it,
   set aside at boot, which is reset whole when the task starts again (*A task's RAM on a region
-  board*, below). Accountability for who may
-  obtain memory comes from Rule 7 grant admission plus the ways memory reaches a thread -- a spawn
-  or task grant, a self-grant, `kos_ram_alloc`, and on a translating board a frame run's create
-  and map -- each gated on `AUTH_MEMORY`.
+  board*, below). How much memory a task may
+  obtain is its budget, stated by its composition or else the board's default
+  (`KICKOS_BUDGET_RAM_BYTES`, `KICKOS_BUDGET_PAGES`); no authority is asked. Grant admission (Rule 7)
+  then checks each way memory reaches a thread: a spawn or task grant, a self-grant,
+  `kos_ram_alloc`, and on a translating board a frame run's create and map, which also needs a
+  capability on the address space.
   Untyped/Retype answers "which memory may this task obtain and from whose budget", and a
   single-owner static arena answers it already, without a derivation object per allocation.
 - **No CNodes and no hierarchical CSpace.** A capability handle is one flat unsigned 32-bit word

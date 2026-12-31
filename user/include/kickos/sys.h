@@ -814,11 +814,12 @@ int kos_thread_join(kos_thread_t thread, int* status, kos_monotonic_t until);
 // Bytes a console driver still holds are not drained: kos_console_flush first.
 int kos_shutdown(int status, enum kos_shutdown_outcome outcome);
 
-// Set, once per boot, what a panic or a fault the system does not survive does: halt (the
-// default), reset, or enter the chip's bootloader. An outcome the chip lacks halts; an ordered
+// Set what a panic or a fault the system does not survive does: halt (the default), reset, or
+// enter the chip's bootloader. The last call stands. An outcome the chip lacks halts; an ordered
 // end (kos_shutdown, a returning main, the last thread) does what it asks and reads none of it.
-// -> 0, -KOS_EPERM (needs KOS_AUTH_SYSTEM and KOS_AUTH_BOOTLOADER, and for a reset the AMP
-// partition's reset owner), -KOS_EINVAL (unknown outcome), -KOS_EALREADY (already set this boot).
+// -> 0, or as kos_shutdown by that outcome: -KOS_EPERM (no KOS_AUTH_SYSTEM, no
+// KOS_AUTH_BOOTLOADER for the bootloader, or a reset on an AMP node other than the partition's
+// reset owner), -KOS_EINVAL (unknown outcome).
 int kos_terminal_outcome(enum kos_shutdown_outcome outcome);
 
 // Panic with `msg`. Does not return. From root, or from a thread holding KOS_AUTH_SYSTEM, it ends
@@ -900,8 +901,8 @@ int kos_notify_create(kos_cap_t* out_cap);
 // misaligned), -KOS_EMFILE (the task's cap table) or -KOS_EOVERFLOW.
 int kos_notify_badge(kos_cap_t source_cap, uint32_t bit, kos_cap_t* out_cap);
 // Raise this capability's badge bit. Needs KOS_CAP_SIGNAL; touches no controller, so the
-// waiter must be idempotent about finding no work. -KOS_EALREADY where the bit was already
-// pending: it stays so and retrying is unnecessary. Also -KOS_EBADF or -KOS_EACCES.
+// waiter must be idempotent about finding no work. 0, also where the bit was already pending:
+// it stays so, and the next wait takes one bit for both raises. Else -KOS_EBADF or -KOS_EACCES.
 int kos_notify(kos_cap_t notify_cap);
 // Wait on the notification `notify_cap` names (needs KOS_CAP_WAIT) for any bit of `mask`,
 // consuming them and returning them in *out_bits where it is not NULL. Every attached line whose
@@ -1025,7 +1026,8 @@ int kos_pin_trigger_set(kos_pin_t pin, uint32_t trigger);
 // garble a baud the kernel cannot relocate).
 uint64_t kos_cpu_clock_set(kos_pstate_t pstate);
 
-// Reserve page-aligned user RAM for this task; returns NULL on exhaustion.
+// Reserve page-aligned user RAM for this task; returns NULL on exhaustion. The task's budget is the
+// whole permission: no authority is needed.
 // Reservation alone grants no access. Pass it to spawn/task creation or
 // use kos_mem_self_grant. Other tasks cannot name this reservation directly.
 // On MMU systems the result is an unmapped task address; elsewhere it is
@@ -1045,7 +1047,7 @@ uint64_t kos_cpu_clock_set(kos_pstate_t pstate);
 void* kos_ram_alloc(size_t size);
 
 // Grant access to RAM reserved by the caller's task, to every thread of it before the call returns.
-// Requires AUTH_MEMORY. Without an MMU, add a region to the task, rounded to arch_ram_region_size
+// Without an MMU, add a region to the task, rounded to arch_ram_region_size
 // on MPU systems; the range so committed must fit one owned reservation. On MMU systems, map
 // the whole reservation into the task's shared address space.
 // flags selects memory type. A type change must update the descriptor even
@@ -1056,7 +1058,7 @@ void* kos_ram_alloc(size_t size);
 // call, and a grant left unfinished (its caller refused part way or killed) is finished by
 // the next one asking for its type. Meanwhile its frames take no mapping of another type.
 // Returns 0 or -KOS_E*:
-//   EPERM: missing authority, or an unowned/invalid range.
+//   EPERM: an unowned/invalid range.
 //   ENOTSUP: a memory type this chip cannot honour.
 //   EBUSY: the range is mapped elsewhere, a window over it included, or holds a thread's stack, with
 //          another type, or a grant of it with another type is unfinished.
@@ -1072,21 +1074,20 @@ int kos_mem_self_grant(void* base, size_t size, uint32_t flags);
 // capability naming it, carrying KOS_CAP_TRANSFER. The run is charged to the caller's
 // declaration, one of its FRAME_RUNS budget and its pages of its PAGES budget, for the run's
 // whole life, wherever it is mapped and whoever holds it. 0, or in this order -KOS_E*: EINVAL (a
-// null or misaligned out_frame), EPERM (no KOS_AUTH_MEMORY), EINVAL (a caller with no address
-// space, bytes 0, or more pages than a run can name), EAGAIN (the task's FRAME_RUNS or PAGES
-// budget), ENOMEM (the run pool), EMFILE (the task's cap table), ENOMEM (no free run that long in
-// the pool, or one the kernel could not clear).
+// null or misaligned out_frame, a caller with no address space, bytes 0, or more pages than a run
+// can name), EAGAIN (the task's FRAME_RUNS or PAGES budget), ENOMEM (the run pool), EMFILE (the
+// task's cap table), ENOMEM (no free run that long in the pool, or one the kernel could not clear).
 int kos_frame_create(size_t bytes, kos_cap_t* out_frame);
 // A capability naming the calling task's address space, carrying KOS_CAP_TRANSFER, for
-// kos_frame_map and kos_frame_unmap. Needs no authority: those calls need KOS_AUTH_MEMORY. The
-// capability holds no reference: from the instant the task ends it names nothing, and every call
-// that names it answers -KOS_EBADF. 0, or -KOS_E*: EINVAL (a null or misaligned out_space), EMFILE.
+// kos_frame_map and kos_frame_unmap, which need it and no authority. The capability holds no
+// reference: from the instant the task ends it names nothing, and every call that names it answers
+// -KOS_EBADF. 0, or -KOS_E*: EINVAL (a null or misaligned out_space), EMFILE.
 int kos_aspace_self(kos_cap_t* out_space);
 // Map the frame RUN `frame` names into the address space `space` names. *va is where, on a page
 // boundary, or 0 for the kernel to choose: the run's own address, which no range the kernel
-// placed in any space can hold. On 0, *va is where the run was mapped. Needs KOS_AUTH_MEMORY.
-// `flags` is KOS_MEM_*. 0, or -KOS_E*: EPERM (no KOS_AUTH_MEMORY), EINVAL (a null or misaligned
-// va, an address off a page boundary, an undefined flag), EFAULT (va), EBADF (a capability that
+// placed in any space can hold. On 0, *va is where the run was mapped.
+// `flags` is KOS_MEM_*. 0, or -KOS_E*: EINVAL (a null or misaligned va, an address off a page
+// boundary, an undefined flag), EFAULT (va), EBADF (a capability that
 // does not resolve, a stale space capability, an unfilled run), ENOMEM (the space cannot take the
 // range there, the run's own address included), EBUSY (another mapping of the run carries
 // another memory type, or a map of it there with another type, or an unmap of it there, is
@@ -1105,7 +1106,7 @@ int kos_frame_map(kos_cap_t frame, kos_cap_t space, uintptr_t* va, uint32_t flag
 // interrupts open between. A receive using that range fails with -KOS_EFAULT, as does its sender.
 // An unmap that has started finishes, whatever another thread closes and also where its caller is
 // killed.
-// 0, or -KOS_E*: EPERM (no KOS_AUTH_MEMORY), EBADF (an invalid cap), EINVAL (a space that does not
+// 0, or -KOS_E*: EBADF (an invalid cap), EINVAL (a space that does not
 // translate), EPERM (a range not mapped through kos_frame_map), or EBUSY while a map or another
 // unmap of it is unfinished.
 int kos_frame_unmap(kos_cap_t frame, kos_cap_t space, uintptr_t va);

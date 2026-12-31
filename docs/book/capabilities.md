@@ -83,7 +83,7 @@ the caller's own task. The rights are few:
 (`system/include/kickos/sys/cap_rights.h`).
 
 **The authority word, for acts that name no object.** Each task carries a set
-of bits in its record: `KOS_AUTH_MEMORY` (reserve RAM), `KOS_AUTH_PINS`
+of bits in its record: `KOS_AUTH_MEMORY` (take a device window), `KOS_AUTH_PINS`
 (give a new task its pins), `KOS_AUTH_PSTATE` (set the CPU clock),
 `KOS_AUTH_IRQ` (claim an interrupt line), `KOS_AUTH_SYSTEM` (shut down, or
 reboot), `KOS_AUTH_CONSOLE` (hand the console to a driver), `KOS_AUTH_TASKS`
@@ -247,7 +247,7 @@ tasks:
     stack: 4096
     priority: 2
     ceiling: 31
-    authority: [memory, system, tasks]
+    authority: [system, tasks]
 ```
 
 So the task that runs `main` holds:
@@ -257,9 +257,9 @@ So the task that runs `main` holds:
   library's two locks are not in the table at all; they belong to whatever owns
   the heap (Chapter 0.6,
   *[What's under #include](whats-under-include-libc-and-the-cxx-runtime.md)*).
-- **The authority word: `memory`, `system`, `tasks`.** `hello` uses none of
-  them; the board's default grants them so a plain `main` can reserve RAM, start
-  tasks, and shut down without a manifest.
+- **The authority word: `system`, `tasks`.** `hello` uses neither; the board's
+  default grants them so a plain `main` can start tasks and shut down without a
+  manifest. Reserving RAM needs no authority: the task's budget bounds it.
 - **Windows over its code, its data and its stack.** None covers USART2's
   registers at `0x40004400`, so a store there faults.
 

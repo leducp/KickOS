@@ -35,8 +35,12 @@ namespace kickos
     // reads it only when the halves agree, and halts otherwise.
     extern InstanceLocal<Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE>> g_terminal_outcome;
 
-    // KOS_SYS_TERMINAL_OUTCOME for `caller`.
+    // KOS_SYS_TERMINAL_OUTCOME for `caller`: the last one set stands.
     int terminal_outcome_set(Thread* caller, uint32_t outcome);
+    // Whether `caller` may end the system by `outcome`, now or at a panic: 0, -KOS_EPERM (no
+    // AUTH_SYSTEM), -KOS_EINVAL (an unknown outcome), or -KOS_EPERM (the bootloader without
+    // AUTH_BOOTLOADER, a reset on a node that does not own it).
+    int outcome_admit(Thread* caller, uint32_t outcome);
     // False on an AMP node other than the partition's KICKOS_AMP_RESET_OWNER: a reset there
     // would end every node.
     bool reset_owned_here(void);

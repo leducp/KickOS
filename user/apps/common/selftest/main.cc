@@ -2370,7 +2370,7 @@ namespace
         uint32_t bits = NOTE_ALL;
         TAP_CHECK(kos_notify_wait(note, NOTE_ALL, KOS_POLL, &bits) == -KOS_EBADF and bits == 0u);
         TAP_CHECK(kos_notify_create(&note) == 0);
-        TAP_CHECK(kos_notify(note) == 0 and kos_notify(note) == -KOS_EALREADY);
+        TAP_CHECK(kos_notify(note) == 0 and kos_notify(note) == 0);
         bits = NOTE_ALL;
         TAP_CHECK(kos_notify_wait(note, 0u, KOS_POLL, &bits) == -KOS_EINVAL and bits == 0u);
         TAP_CHECK(kos_notify_wait(note, NOTE_ALL, KOS_POLL, &bits) == 0 and bits == 1u);
@@ -5192,8 +5192,8 @@ namespace
     }
 
     // --- One table for every thread of the task ---------------------------------------------
-    // A worker mints a notification and ends; main raises it. A second worker, which finds main's
-    // bit still set, closes it, and the handle is dead in main too, which still gives up the
+    // A worker mints a notification and ends; main raises it. A second worker, which raises the
+    // same bit again, closes it, and the handle is dead in main too, which still gives up the
     // binding it made through it and takes another.
     void ht_minter(void*)
     {
@@ -5225,7 +5225,7 @@ namespace
         w = kos::thread::create(ht_closer, nullptr, "htC", 10);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
-        TAP_CHECK(g_ht_seen == -KOS_EALREADY);
+        TAP_CHECK(g_ht_seen == 0);
         TAP_CHECK(g_ht_closed == 0);
         TAP_CHECK(g_ht_stale == -KOS_EBADF);
         TAP_CHECK(kos_notify(handed(0)) == -KOS_EBADF);
@@ -7933,13 +7933,9 @@ namespace
                   == -KOS_EINVAL);
         if (SELFTEST_OWNS_RESET)
         {
-#if KICKOS_BOOTLOADER_ENTRY
-            // The image's init set it before main (user/apps/ending).
-            TAP_CHECK(kos_terminal_outcome(KOS_SHUTDOWN_BOOTLOADER) == -KOS_EALREADY);
-#else
+            TAP_CHECK(kos_terminal_outcome(KOS_SHUTDOWN_HALT) == 0);
+            // The last call stands: a board with a bootloader goes back to it if an arm below panics.
             TAP_CHECK(kos_terminal_outcome(KOS_SHUTDOWN_BOOTLOADER) == 0);
-#endif
-            TAP_CHECK(kos_terminal_outcome(KOS_SHUTDOWN_HALT) == -KOS_EALREADY);
         }
         else
         {
@@ -7962,6 +7958,8 @@ namespace
     // the call through returns its own answer, -KOS_EINVAL for a line no chip has.
     constexpr int NO_LINE = 0xFFFF;
 #if KICKOS_SELFTEST_PEER
+    // Past the RAM budget of any peer.
+    constexpr int RAM_ASKS_MAX = 300;
     bool auth_claims()
     {
         kos_cap_t line = KOS_CAP_NONE;
@@ -7979,7 +7977,6 @@ namespace
     // 0, or the step that answered wrong.
     int auth_peer() // caps: note@0
     {
-        // Its own, so that the grant below is refused for the authority and nothing else.
         size_t const own = arena_granule();
         void* const block = st_ram_own(own);
         if (block == nullptr)
@@ -7997,12 +7994,10 @@ namespace
         {
             return 2;
         }
-        // Two of KOS_AUTH_MEMORY's gates and KOS_AUTH_TASKS's, each refused on the word alone.
         kos_task_params p{};
         p.instance = "peer0";
         kos_task_t t = KOS_TASK_NONE;
-        if (st_ram_own(own) != nullptr or st_self_grant(block, own, 0) != -KOS_EPERM
-            or kos_task_create(PEER_PROGRAM, &p, &t) != -KOS_EPERM)
+        if (kos_task_create(PEER_PROGRAM, &p, &t) != -KOS_EPERM)
         {
             return 9;
         }
@@ -8040,6 +8035,21 @@ namespace
         if (kos_cap_narrow(KOS_CAP_AUTHORITY, 0u) != -KOS_EBADF)
         {
             return 8;
+        }
+        // RAM asks for no authority: the budget admits a block and then refuses one. Last, as it
+        // leaves nothing for a thread's stack.
+        if (st_self_grant(block, own, 0) != 0 or st_ram_own(own) == nullptr)
+        {
+            return 11;
+        }
+        int more = 0;
+        while (more < RAM_ASKS_MAX and st_ram_own(own) != nullptr)
+        {
+            more = more + 1;
+        }
+        if (more == RAM_ASKS_MAX)
+        {
+            return 12;
         }
         return 0;
     }
@@ -11129,7 +11139,7 @@ namespace
         size_t const g = arena_granule();
         void* const one = st_ram<SG_RAM, 0>();
         TAP_CHECK(sgnp_pick() != nullptr and one != nullptr);
-        // Unprivileged with AUTH_MEMORY: a privileged caller is answered "already reachable".
+        // Unprivileged: a privileged caller is answered "already reachable".
         TAP_ASK(.workers = 1);
         kos::thread::Handle w;
         ArmHold hold;
@@ -11176,7 +11186,7 @@ namespace
 
     void t_selfgrant_nonpow2()
     {
-        // Unprivileged + AUTH_MEMORY, like t_selfgrant: a privileged caller is
+        // Unprivileged, like t_selfgrant: a privileged caller is
         // answered "already reachable" before the geometry is ever examined.
 #if KICKOS_HAVE_ASPACE
         // From main, which is unprivileged here: a worker's transient stack can share the

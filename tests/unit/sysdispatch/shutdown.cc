@@ -3,8 +3,7 @@
 //
 // KOS_SYS_SHUTDOWN, KOS_SYS_TERMINAL_OUTCOME and the system end of KOS_SYS_PANIC over the REAL
 // kernel/syscall/syscall.cc: each outcome is admitted only to a caller holding its authority, and
-// a refusal changes nothing. A case that sets the terminal outcome runs in a child process: it is
-// set once per process. A panic that ends only its task is panicgate's case 6.
+// a refusal changes nothing. A panic that ends only its task is panicgate's case 6.
 
 #include <kickos/cap.h>
 #include <kickos/instance.h>
@@ -213,22 +212,30 @@ namespace kickos
                 EXPECT_EQ(terminal(CAP_AUTH_ALL, KOS_SHUTDOWN_BOOTLOADER + 1), -KOS_EINVAL);
             }
 
-            TEST_F(SysShutdown, a_terminal_outcome_without_either_authority_is_refused_eperm)
+            TEST_F(SysShutdown, a_terminal_outcome_needs_what_a_shutdown_by_it_needs)
             {
+                EXPECT_EQ(terminal(AUTH_SYSTEM, KOS_SHUTDOWN_HALT), 0);
+                EXPECT_EQ(terminal(AUTH_SYSTEM, KOS_SHUTDOWN_REBOOT), 0);
+                EXPECT_EQ(terminal(NO_SYSTEM, KOS_SHUTDOWN_HALT), -KOS_EPERM);
                 EXPECT_EQ(terminal(NO_BOOTLOADER, KOS_SHUTDOWN_BOOTLOADER), -KOS_EPERM);
                 EXPECT_EQ(terminal(AUTH_BOOTLOADER, KOS_SHUTDOWN_BOOTLOADER), -KOS_EPERM);
             }
 
-            TEST_F(SysShutdown, a_terminal_outcome_is_set_once)
+            TEST_F(SysShutdown, the_last_terminal_outcome_set_wins)
             {
                 EXPECT_EXIT(
                     {
-                        int32_t const first = terminal(BOTH, KOS_SHUTDOWN_HALT);
-                        int32_t const second = terminal(BOTH, KOS_SHUTDOWN_BOOTLOADER);
-                        fprintf(stderr, "first %d second %d\n", first, second);
-                        exit(0);
+                        dup2(STDERR_FILENO, STDOUT_FILENO);
+                        if (terminal(BOTH, KOS_SHUTDOWN_BOOTLOADER) != 0
+                            or terminal(AUTH_SYSTEM, KOS_SHUTDOWN_REBOOT) != 0
+                            or terminal(AUTH_SYSTEM, KOS_SHUTDOWN_BOOTLOADER) != -KOS_EPERM)
+                        {
+                            exit(3);
+                        }
+                        kfault_terminate();
                     },
-                    ::testing::ExitedWithCode(0), "first 0 second -120");
+                    ::testing::ExitedWithCode(0),
+                    "^SEAM: arch_reboot\\(1\\)\nSEAM: arch_shutdown\\(132\\)");
             }
 
             // Root's end is the system's end, so root panics it holding nothing.

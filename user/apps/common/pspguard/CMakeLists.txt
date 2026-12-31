@@ -50,10 +50,10 @@ function(pspguard_image target mode)
   endif()
   kickos_app_ram(PG_MAIN_RAM ${_pg_ram} ", ")
   set(PG_APP ${target})
-  set(PG_AUTHORITY "memory, system, tasks")
+  set(PG_AUTHORITY "system, tasks")
   if(mode EQUAL 8)
     # For the line the waker parks on.
-    set(PG_AUTHORITY "memory, system, tasks, irq")
+    set(PG_AUTHORITY "system, tasks, irq")
   endif()
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/system.yaml.in"
                  "${CMAKE_CURRENT_BINARY_DIR}/${target}.yaml" @ONLY)

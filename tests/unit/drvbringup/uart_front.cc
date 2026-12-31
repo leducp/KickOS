@@ -39,6 +39,7 @@ namespace
     uint32_t g_opened_place = 0;
     std::string g_opened_device;
     struct kos_uart_config const* g_opened_cfg = nullptr;
+    struct kos_uart_config g_opened_with = {};
     struct kos_uart_req g_asked = {};
     int32_t g_service_rc = SERVICE_RATE;
     int32_t g_close_rc = 0;
@@ -97,6 +98,7 @@ namespace kickos::uart::engine
         g_opened_place = window;
         g_opened_device = device;
         g_opened_cfg = cfg;
+        g_opened_with = *cfg;
         *u = {};
         if (g_engine_rc > 0)
         {
@@ -250,9 +252,19 @@ TEST_F(UartFront, a_name_no_row_of_the_class_carries_is_refused)
     expect_closed();
 }
 
-TEST_F(UartFront, a_malformed_config_is_refused_before_the_name_is_looked_up)
+TEST_F(UartFront, an_open_with_no_counters_gives_the_engine_a_place_to_count)
 {
     cfg_.stats = nullptr;
+    cfg_.baud = 57600u;
+    ASSERT_EQ(kos_uart_open(&uart_, "/dev/uart0", &cfg_), ENGINE_RATE);
+    EXPECT_NE(g_opened_with.stats, nullptr);
+    EXPECT_EQ(g_opened_with.baud, 57600u);
+    EXPECT_EQ(cfg_.stats, nullptr) << "the caller's own config was written";
+}
+
+TEST_F(UartFront, a_malformed_config_is_refused_before_the_name_is_looked_up)
+{
+    cfg_.rsv = 1u;
     EXPECT_EQ(kos_uart_open(&uart_, "/dev/uart1", &cfg_), -KOS_EINVAL);
     expect_closed();
     EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", &cfg_), -KOS_EINVAL);

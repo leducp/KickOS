@@ -1283,8 +1283,8 @@ unless stated) admits a reset, a bootloader entry or a terminal outcome other th
 other node refuses them `-KOS_EPERM` and halts on its own, and the partition build refuses
 `bootloader` granted on it (`partition.bootloader`).
 
-**The terminal outcome.** `kos_terminal_outcome` sets, once per boot, what a panic or a fault the
-system does not survive does; an ordered end does what it asks and reads none of it.
+**The terminal outcome.** `kos_terminal_outcome` sets what a panic or a fault the
+system does not survive does, and the last call stands; an ordered end does what it asks and reads none of it.
 `kickos_terminal_outcome_apply` (kernel.h) hands the chip to it and returns where it is unset,
 halt, a word whose two halves disagree, or an outcome the chip lacks. Every `kfault_terminate` a
 port defines calls it after its own drain and before it stops the core; the software fault reporter

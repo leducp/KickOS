@@ -252,7 +252,8 @@ endif()
 # the arms it cannot hold, or refuses the build of an emulator's image and says how much it needs.
 set(_selftest_ram_bytes "")
 set(_selftest_life_ram 1024)
-# Two arena granules for authority_cap's peer: the block it owns, and the one it is refused.
+# Two arena granules for authority_cap's peer: the block it owns, and one it reserves with no
+# authority. A third is past its budget.
 set(_selftest_auth_ram 512)
 if(KICKOS_ARCH STREQUAL "sim")
   # A region is a host page.

@@ -646,7 +646,6 @@ namespace selftest
         // Only TRANSFER is valid; neither capability type carries access rights.
         kos_cap_grant caps[] = {{s.frame, KOS_CAP_TRANSFER}};
         PeerHex const at = peer_hex(reinterpret_cast<uintptr_t>(theirs_at));
-        // The negative control below omits this authority.
         TAP_CHECK(PeerRun("shr", at.s).caps(caps, 1).start(&t) == 0);
         TAP_CHECK(peer_dead_status(t) == 0);
         uintptr_t const theirs = static_cast<uintptr_t>(mine[2])
@@ -666,13 +665,9 @@ namespace selftest
         mine[0] = SHARE_A + 1u;
         TAP_CHECK(mine[0] == SHARE_A + 1u);
 
-        // An identical child with NO authority cannot map the same delegated capability:
-        // possession of the frame is not permission to map it.
-        mine[2] = 0;
-        mine[3] = 0;
+        // The frame alone does not map: the child names it as the space too, and is refused.
         TAP_CHECK(PeerRun("shrN", at.s).caps(caps, 1).start(&t2) == 0);
         TAP_CHECK(peer_dead_status(t2) == 0);
-        TAP_CHECK(mine[2] == 0); // it reached the map and was refused
         TAP_CHECK(task_end(&t2) == 0);
         TAP_CHECK(mem_count(KOS_MEM_SPACES_HELD) == spaces0);
 
@@ -3687,17 +3682,21 @@ namespace selftest
 #endif
         if (arg != nullptr and peer_is(role, "shr"))
         {
-            share_child(peer_ptr(arg));
-            return 0;
-        }
-        if (arg != nullptr and peer_is(role, "shrN"))
-        {
-            // The same child holding no authority.
+            // The two capabilities are the whole permission.
             if (kos_cap_narrow(KOS_CAP_AUTHORITY, 0u) != 0)
             {
                 return 1;
             }
             share_child(peer_ptr(arg));
+            return 0;
+        }
+        if (arg != nullptr and peer_is(role, "shrN"))
+        {
+            uintptr_t at = reinterpret_cast<uintptr_t>(peer_ptr(arg));
+            if (kos_frame_map(CH_SHARE_FRAME, CH_SHARE_FRAME, &at, 0) != -KOS_EBADF)
+            {
+                return 1;
+            }
             return 0;
         }
         if (arg == nullptr and peer_is(role, "sdc"))

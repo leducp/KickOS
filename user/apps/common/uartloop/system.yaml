@@ -20,4 +20,4 @@ tasks:
     program: uartloop
     priority: 10
     uses: [{ path: /svc/loop, rights: [write, read] }]
-    authority: [memory, system]
+    authority: [system]

@@ -249,8 +249,8 @@ than the property is worth here.
 What KickOS leaves out of seL4's capability model follows from the same small, static
 tables. seL4 hands out free memory as **untyped** capabilities that a holder **retypes**
 into kernel objects, so every byte of kernel memory is accounted to some capability;
-KickOS's kernel owns its memory and allocates objects itself, and who may obtain memory
-is decided by grants and an authority bit. seL4 arranges capabilities in **capability
+KickOS's kernel owns its memory and allocates objects itself, and how much memory a task
+may obtain is decided by grants and by its budget. seL4 arranges capabilities in **capability
 spaces**, trees of tables that can address a very large number of them; a KickOS table
 is one flat array, small and reserved at build time. seL4 keeps the derivation tree
 above to revoke transitively; a KickOS entry has nowhere to put a parent link. seL4 can

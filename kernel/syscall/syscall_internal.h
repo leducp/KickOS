@@ -125,9 +125,8 @@ namespace kickos
     // --- Frame runs and address spaces (syscall_mem.cc) ------------------------
     // A run of fresh, zeroed frames covering `bytes` in whole pages, charged to the caller's
     // task for its whole life, and a capability naming it in *out_cap. 0, or in this order:
-    // -KOS_EPERM (no AUTH_MEMORY), -KOS_EINVAL (no space, `bytes` 0 or past a run), -KOS_EAGAIN
-    // (the task's run budget), -KOS_ENOMEM (the run pool), -KOS_EMFILE, -KOS_ENOMEM (no run that
-    // long, or one not cleared).
+    // -KOS_EINVAL (no space, `bytes` 0 or past a run), -KOS_EAGAIN (the task's run budget),
+    // -KOS_ENOMEM (the run pool), -KOS_EMFILE, -KOS_ENOMEM (no run that long, or one not cleared).
     int frame_create_call(uintptr_t bytes, uint32_t* out_cap);
 
     // A capability naming the caller's own space and holding no reference on it, in *out_cap. 0,

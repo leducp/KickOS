@@ -73,7 +73,6 @@ namespace
 
     class Service
     {
-        // -KOS_EALREADY where a watcher has not taken the last one yet.
         void tell(uint32_t right)
         {
             for (uint32_t i = 0u; i < watcher_count_; i++)

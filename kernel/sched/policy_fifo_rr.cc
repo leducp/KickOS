@@ -326,8 +326,9 @@ namespace kickos
 
     // Placement invariant: a READY thread never waits behind equal or higher priority while
     // a started core in its mask has a strictly lower level, including equal priority when
-    // the mask is wide (a same-core handoff is had by pinning instead). Of the cores
-    // strictly below, the lowest level takes it, ties going to the lowest index.
+    // the mask is wide (a same-core handoff is had by pinning instead). The home core takes
+    // it wherever it is strictly below, even with a lower core elsewhere; else the lowest
+    // level of the others does, ties going to the lowest index.
     SchedPlacement policy_place(Thread const* t, uint32_t home, Held held)
     {
         int const prio = t->prio;

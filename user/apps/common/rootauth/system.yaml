@@ -12,5 +12,5 @@ tasks:
   - name: main
     program: main
     priority: 2
-    authority: [memory, system, irq]
+    authority: [system, irq]
     budgets: { ram_bytes: 4096 }

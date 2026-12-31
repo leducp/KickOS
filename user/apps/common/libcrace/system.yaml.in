@@ -13,7 +13,7 @@ tasks:
     program: @LIBCRACE_APP@
     priority: 2
     ceiling: 31
-    authority: [memory, system, tasks]
+    authority: [system, tasks]
     budgets: { threads: 3 }
 
   - name: peer

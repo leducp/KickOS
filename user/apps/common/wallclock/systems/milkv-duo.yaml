@@ -27,4 +27,4 @@ tasks:
     program: main
     stack: 8192
     priority: 2
-    authority: [memory, system, tasks, realtime]
+    authority: [system, tasks, realtime]

@@ -688,7 +688,7 @@ int main(int, char**)
     void* const st = kos_ram_alloc(STACK_BYTES);
     if (st == nullptr)
     {
-        kos::print("[pspguard] ERROR: arena ram_alloc refused (main AUTH_MEMORY seat?)\n");
+        kos::print("[pspguard] ERROR: arena ram_alloc refused (main's RAM budget?)\n");
         return 1;
     }
     void* const mem = nullptr;
@@ -787,7 +787,7 @@ int main(int, char**)
 #endif
     if (st == nullptr)
     {
-        kos::print("[pspguard] ERROR: arena ram_alloc refused (main AUTH_MEMORY seat?)\n");
+        kos::print("[pspguard] ERROR: arena ram_alloc refused (main's RAM budget?)\n");
         return 1;
     }
     g_arm.stack_lo =

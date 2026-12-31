@@ -871,15 +871,6 @@ namespace
         EXPECT_EQ(starts("health"), 1u);
     }
 
-    TEST_F(Walk, a_watcher_that_has_not_taken_its_bit_yet_is_no_refusal)
-    {
-        use("golden_arm64");
-        fake::refuse("kos_notify", -KOS_EALREADY);
-        fake::script({step::ready_all(), step::die("sensor")});
-        expect_idle(run());
-        EXPECT_EQ(starts("sensor"), 2u);
-    }
-
     // --- a past incarnation in the way of a start --------------------------------------------
 
     TEST_F(Walk, a_create_answered_eagain_waits_on_its_instance_watch_then_starts_at_its_bit)

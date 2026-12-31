@@ -153,7 +153,7 @@ of gates in the syscall surface, each guarding an act with fleet-wide consequenc
 
 | Authority | Guards |
 |---|---|
-| `AUTH_MEMORY` | carving RAM from the shared arena; giving a new task an MMIO window; granting a carved range to the caller's own task |
+| `AUTH_MEMORY` | taking an MMIO window, or giving one to a new task (RAM asks for no authority: a task's budget bounds it) |
 | `AUTH_PINS` | giving a new task its pins, which the init alone does |
 | `AUTH_PSTATE` | retuning the core clock, which retimes every thread's deadlines |
 | `AUTH_IRQ` | binding an interrupt line's dispatch, and arming a controller line |

@@ -186,8 +186,8 @@ TEST_F(CapBadge, two_badged_copies_raise_two_different_bits)
     EXPECT_EQ(pending_of(t, src), 1u << 5);
     EXPECT_EQ(notify_signal(t, b), 0);
     EXPECT_EQ(pending_of(t, src), (1u << 5) | (1u << 9));
-    // A second raise of a bit already set had no effect, and says so.
-    EXPECT_EQ(notify_signal(t, a), -KOS_EALREADY);
+    // A raise of a bit already set is one raise more, which the bit holds already.
+    EXPECT_EQ(notify_signal(t, a), 0);
     EXPECT_EQ(pending_of(t, src), (1u << 5) | (1u << 9));
     // The UNBADGED source is the unconfined name, and it raises bit 0.
     EXPECT_EQ(notify_signal(t, src), 0);

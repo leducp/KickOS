@@ -41,7 +41,7 @@ namespace
 
 int main(int, char**)
 {
-    // A refusal here means main's AUTH_MEMORY seat is missing, a different bug, so it
+    // A refusal here means main has no RAM budget, a different bug, so it
     // is reported distinctly.
     void* rA = kos_ram_alloc(4096);
     kos_cap_t done = KOS_CAP_NONE;

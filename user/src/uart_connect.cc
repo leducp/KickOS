@@ -78,7 +78,10 @@ namespace
                 break;
             }
         }
-        kos_counter_increment(&u->stats->rx_bytes, done);
+        if (u->stats != nullptr)
+        {
+            kos_counter_increment(&u->stats->rx_bytes, done);
+        }
         return count_or(done, got);
     }
 
@@ -164,6 +167,9 @@ extern "C" int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct
     u->ep = static_cast<kos_cap_t>(ep);
     u->stats = cfg->stats;
     u->calls = &kickos::uart::proxy::SERVICE;
-    kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES);
+    if (u->stats != nullptr)
+    {
+        kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES);
+    }
     return rate;
 }

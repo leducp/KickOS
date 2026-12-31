@@ -29,7 +29,7 @@ namespace kickos::uart::engine
 
 namespace kickos::driver::front
 {
-    // The start of an engine's open_window: `u` closed, the config checked, the window found.
+    // The start of an engine's open_window, whose cfg->stats is never null: `u` closed, the config checked, the window found.
     // 0 with `*found` naming the channel, for the engine to copy into `u` once it accepted the
     // open, or the refusal.
     inline int32_t uart_open_begin(struct kos_uart* u, uint32_t window,

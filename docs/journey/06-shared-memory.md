@@ -86,10 +86,6 @@ compiled here, is this:
             {
                 IrqLock lock;
                 Thread* const c = sched::current();
-                if (not cap_check_authority(c, AUTH_MEMORY))
-                {
-                    return 0;
-                }
                 // The block AND the record of who reserved it (ramown.h).
                 block = ram_owner_alloc(c->task, static_cast<size_t>(a0));
             }
@@ -103,8 +99,8 @@ compiled here, is this:
             return reinterpret_cast<uintptr_t>(block);
 ```
 
-Three things to notice. Reserving memory is an **authority** (`AUTH_MEMORY`), a power the task
-was given at spawn, checked on the calling thread. The return value is a pointer, so there is no
+Three things to notice. Reserving memory asks for no authority: `ram_owner_alloc` refuses a
+block past the task's budget, and that is the whole check. The return value is a pointer, so there is no
 room for an error code: every failure returns `NULL`. And the block is zeroed after the lock is
 dropped, so a large clear does not hold off interrupts. Nobody can name the block before it is
 clean: `ram_owner_open` marks it usable only then.
@@ -244,7 +240,7 @@ clear has not run.
 `grant_region_admissible`
 
 `kos_mem_self_grant` asks the kernel to let the caller's task use a range it reserved. The syscall
-checks the authority and the arguments, and answers 0 at once if the whole task already reaches the
+checks the arguments, and answers 0 at once if the whole task already reaches the
 range. Otherwise it calls `task_self_grant`, whose first step is `ram_region_admit`:
 
 ```

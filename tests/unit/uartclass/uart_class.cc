@@ -34,7 +34,7 @@ TEST(UartClass, open_refuses_a_malformed_config)
 
     struct kos_uart_config nostats = cfg;
     nostats.stats = nullptr;
-    EXPECT_EQ(kos_uart_cfg_check(&nostats), -KOS_EINVAL) << "a null stats block is refused";
+    EXPECT_EQ(kos_uart_cfg_check(&nostats), 0) << "a caller that wants no counters";
 
     struct kos_uart_config dirty_rsv = cfg;
     dirty_rsv.rsv = 1u;

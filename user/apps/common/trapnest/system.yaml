@@ -14,5 +14,5 @@ tasks:
     program: main
     priority: 2
     ceiling: 20
-    authority: [memory, system, irq, tasks]
+    authority: [system, irq, tasks]
     budgets: { ram_bytes: 4096 }

@@ -1057,7 +1057,7 @@ tasks:
     stack: 8192
     priority: 2
     ceiling: 31
-    authority: [memory, system, tasks]
+    authority: [system, tasks]
 ```
 
 `Walk::boot` first lowers root to the init's priority (2). `Walk::start` then reaches
