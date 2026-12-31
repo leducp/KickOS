@@ -7,6 +7,7 @@
 // until /shm/release is set. A second thread then ends the task, whose entry thread, below every other
 // thread, still holds the console's registers.
 
+#include <kickos/apps/given.h>
 #include <kickos/config/priorities.h> // KICKOS_PRIO_MIN
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -44,7 +45,7 @@ namespace
         kos_handle_close(endpoint);
         say("[testcon] the entry thread holds the console registers\n");
         (void)kos_thread_set_priority(KICKOS_PRIO_MIN);
-        auto const release = static_cast<uint32_t volatile*>(kos_window_addr(kos_grant_mem("/shm/release")));
+        auto const release = kickos::apps::memory<uint32_t volatile>("/shm/release");
         while (*release == 0u)
         {
             kos::sleep_for(STEP);
@@ -72,7 +73,7 @@ int main(int argc, char** argv)
         return 1;
     }
     say("[testcon] up\n");
-    kos_cap_t const endpoint = kos_grant_endpoint(argv[1]);
+    kos_cap_t const endpoint = kickos::apps::served(argv[1]);
     if (testcon::serve(endpoint, lines) < 0)
     {
         return 2;

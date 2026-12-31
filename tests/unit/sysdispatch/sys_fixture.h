@@ -441,8 +441,8 @@ namespace kickos
                 p->flags = static_cast<uint32_t>(flags);
                 if (w.bytes != 0)
                 {
-                    *host<kos_window>(uva(page, WINDOWS_AT)) = {
-                        w.base, static_cast<uint32_t>(w.bytes), KOS_WINDOW_MEMORY, w.flags};
+                    *host<kos_window>(uva(page, WINDOWS_AT)) = {reinterpret_cast<void*>(
+                        w.base), static_cast<uint32_t>(w.bytes), 0u, KOS_WINDOW_MEMORY, w.flags};
                     p->windows = reinterpret_cast<kos_window const*>(uva(page, WINDOWS_AT));
                     p->window_count = 1;
                 }

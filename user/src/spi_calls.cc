@@ -49,7 +49,12 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
     {
         return -KOS_EBUSY;
     }
-    return b->calls->device_open(d, b, cfg);
+    int32_t const rate = b->calls->device_open(d, b, cfg);
+    if (rate < 0)
+    {
+        return rate;
+    }
+    return 0;
 }
 
 int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg,

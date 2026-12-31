@@ -3,7 +3,8 @@
 //
 // The image's one UART engine, and what every engine does the same way. Each function owes what
 // <kickos/driver/uart.h> states of the kos_uart_* call of its name on an own UART, and all but the open
-// are reached with an open handle alone (<kickos/driver/uart_calls.h>). A read or a write has no refusal.
+// are reached with an open handle alone (<kickos/driver/uart_calls.h>). open_window answers the rate, for the front
+// to keep. A read ends in read_count, and a write answers how many bytes it took, 0 included.
 
 #ifndef KICKOS_SYSTEM_DRIVER_FRONT_UART_ENGINE_H
 #define KICKOS_SYSTEM_DRIVER_FRONT_UART_ENGINE_H
@@ -29,18 +30,24 @@ namespace kickos::uart::engine
 
 namespace kickos::driver::front
 {
-    // The start of an engine's open_window, whose cfg->stats is never null: `u` closed, the config checked, the window found.
+    // What a read of `n` answers that delivered `got` and found the receiver empty, or not, before its n-th word.
+    inline int32_t read_count(uint32_t got, bool empty)
+    {
+        if (got == 0u and empty)
+        {
+            return -KOS_EAGAIN;
+        }
+        return static_cast<int32_t>(got);
+    }
+
+    // The start of an engine's open_window, whose `cfg` is checked and whose cfg->stats is never null:
+    // `u` closed, the window found.
     // 0 with `*found` naming the channel, for the engine to copy into `u` once it accepted the
     // open, or the refusal.
     inline int32_t uart_open_begin(struct kos_uart* u, uint32_t window,
                                    struct kos_uart_config const* cfg, struct kos_uart* found)
     {
         *u = {};
-        int32_t const bad = kos_uart_cfg_check(cfg);
-        if (bad != 0)
-        {
-            return bad;
-        }
         *found = {};
         found->regs = kos_device_window_regs(window);
         found->window = static_cast<uint16_t>(window);

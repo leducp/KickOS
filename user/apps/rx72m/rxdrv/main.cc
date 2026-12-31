@@ -13,6 +13,7 @@
 
 #include "rxdrv.h"
 
+#include <kickos/apps/given.h>
 #include <kickos/apps/peer_run.h>
 #include <kickos/chip_limits.h>
 #include <kickos/driver/gpio.h>
@@ -67,9 +68,8 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const window = kos_grant_mmio("/raw/port");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < WINDOW_BYTES)
+    struct kos_window const window = kickos::apps::device("/raw/port");
+    if (window.size < WINDOW_BYTES)
     {
         kos::print("[rxdrv] ERROR: no /raw/port window\n");
         exit(1);
@@ -113,7 +113,7 @@ int main(int, char**)
     verdict("pinmux P80 ASEL", kos_pinmux_set(KICKOS_PIN_P80, PINMUX_PFS_EN | PFS_ASEL), -KOS_EINVAL);
 
     // The holder reaches arch_periph_enable, which has nothing to gate on the port block.
-    verdict("periph_enable holder", kos_periph_enable(kos_window_index(window)), 0);
+    verdict("periph_enable holder", kos_periph_enable(window.place), 0);
 
     // The same again, on a pin that already drives.
     verdict("gpio config", kos_gpio_config(&g_led6, g_led6.mask, &mode), 0);
@@ -152,7 +152,7 @@ int main(int, char**)
     verdict("std::thread drives the pad", g_sibling_pad, 2);
 
     char place[12];
-    ksnprintf(place, sizeof(place), "%x", static_cast<unsigned>(kos_window_index(window)));
+    ksnprintf(place, sizeof(place), "%x", static_cast<unsigned>(window.place));
     char const* const argv[] = {"rxpoke", place, nullptr};
     kos_task_params params = {};
     params.argv = argv;

@@ -41,11 +41,40 @@ namespace
         return reinterpret_cast<uintptr_t>(g_history);
     }
 
-    void expect_no_window(kos_window_t w)
+    void expect_no_window(seam::Found<struct kos_window> const& w, int rc)
     {
-        EXPECT_EQ(kos_window_addr(w), nullptr);
-        EXPECT_EQ(kos_window_size(w), 0u);
-        EXPECT_EQ(kos_window_index(w), KOS_TABLE_NONE);
+        EXPECT_EQ(w.rc, rc);
+        EXPECT_EQ(w.out.address, nullptr);
+        EXPECT_EQ(w.out.size, 0u);
+        EXPECT_EQ(w.out.place, 0u);
+        EXPECT_EQ(w.out.kind, 0u);
+        EXPECT_EQ(w.out.flags, 0u);
+    }
+
+    void expect_cap(seam::Found<kos_cap_t> const& cap, kos_cap_t want)
+    {
+        EXPECT_EQ(cap.rc, 0);
+        EXPECT_EQ(cap.out, want);
+    }
+
+    void expect_no_cap(seam::Found<kos_cap_t> const& cap, int rc)
+    {
+        EXPECT_EQ(cap.rc, rc);
+        EXPECT_EQ(cap.out, 0u);
+    }
+
+    void expect_event(seam::Found<struct kos_event> const& e, uint32_t bits, kos_cap_t notification = CAP0)
+    {
+        EXPECT_EQ(e.rc, 0);
+        EXPECT_EQ(e.out.notification, notification);
+        EXPECT_EQ(e.out.bits, bits);
+    }
+
+    void expect_no_event(seam::Found<struct kos_event> const& e, int rc)
+    {
+        EXPECT_EQ(e.rc, rc);
+        EXPECT_EQ(e.out.notification, 0u);
+        EXPECT_EQ(e.out.bits, 0u);
     }
 
     class Lookup : public ::testing::Test
@@ -70,211 +99,230 @@ namespace
         }
     };
 
-    TEST_F(Lookup, a_watch_is_found_by_the_name_its_task_gives_it)
+    TEST_F(Lookup, an_event_is_found_by_the_name_its_task_watches)
     {
         kos_self_t const* const health = seam::task("health");
-        EXPECT_EQ(seam::grant_watch(health, "app"), 1u << 0);
-        EXPECT_EQ(seam::grant_watch(health, "sensor"), 1u << 1);
-        EXPECT_EQ(seam::grant_watch(health, "/svc/sensor"), 1u << 2) << "the endpoint of a task it watches too";
-        EXPECT_EQ(seam::grant_watch(seam::task("app"), "/svc/sensor"), 1u << 0);
-        EXPECT_EQ(seam::grant_watch(seam::task("app"), "sensor"), 0u) << "the server of a path it watches";
-        EXPECT_EQ(seam::grant_watch(health, "health"), 0u);
-        EXPECT_EQ(seam::grant_watch(health, nullptr), 0u);
-        EXPECT_EQ(seam::grant_watch(seam::task("sensor"), "app"), 0u) << "it watches nothing";
+        expect_event(seam::event(health, "app"), 1u << 0);
+        expect_event(seam::event(health, "sensor"), 1u << 1);
+        expect_event(seam::event(health, "/svc/sensor"), 1u << 2); // the endpoint of a task it watches too
+        expect_event(seam::event(seam::task("app"), "/svc/sensor"), 1u << 0, CAP0 + 1u);
+        expect_event(seam::event(health, "/self/events"), 7u); // all three at once
+        expect_event(seam::event(seam::task("app"), "/self/events"), 1u, CAP0 + 1u);
     }
 
-    TEST_F(Lookup, a_server_finds_the_signal_of_each_watcher_and_none_past_the_last)
+    TEST_F(Lookup, an_event_not_given_says_why)
     {
-        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 0u, nullptr), CAP0 + 2u);
-        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 1u, nullptr), CAP0 + 3u);
-        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 2u, nullptr), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_watcher(seam::task("health"), 0u, nullptr), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_watcher(nullptr, 0u, nullptr), KOS_CAP_NONE);
+        // The server of a path it watches, and what a task that watches nothing asks for.
+        expect_no_event(seam::event(seam::task("app"), "sensor"), -KOS_EACCES);
+        expect_no_event(seam::event(seam::task("sensor"), "app"), -KOS_EACCES);
+        expect_no_event(seam::event(seam::task("sensor"), "/self/events"), -KOS_EACCES);
+        expect_no_event(seam::event(nullptr, "sensor"), -KOS_EACCES);
+        // A task nobody watches, a device nobody watches, no name at all.
+        expect_no_event(seam::event(seam::task("health"), "health"), -KOS_ENOENT);
+        expect_no_event(seam::event(seam::task("sensor"), "/raw/rtc"), -KOS_ENOENT);
+        expect_no_event(seam::event(seam::task("health"), "app2"), -KOS_ENOENT);
+        expect_no_event(seam::event(seam::task("health"), nullptr), -KOS_EINVAL);
+        EXPECT_EQ(kos_find_event("app", nullptr), -KOS_EINVAL);
+    }
+
+    TEST_F(Lookup, a_server_finds_each_task_that_watches_it)
+    {
+        expect_cap(seam::watcher(seam::task("sensor"), 0u, nullptr), CAP0 + 2u);
+        expect_cap(seam::watcher(seam::task("sensor"), 1u, nullptr), CAP0 + 3u);
+        expect_no_cap(seam::watcher(seam::task("sensor"), 2u, nullptr), -KOS_ENOENT);
+        expect_no_cap(seam::watcher(seam::task("health"), 0u, nullptr), -KOS_ENOENT);
+        expect_no_cap(seam::watcher(nullptr, 0u, nullptr), -KOS_ENOENT);
     }
 
     TEST_F(Lookup, a_server_learns_each_watcher_s_rights_as_its_requests_carry_them)
     {
         uint32_t badge = ~0u;
-        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 0u, &badge), CAP0 + 2u);
+        expect_cap(seam::watcher(seam::task("sensor"), 0u, &badge), CAP0 + 2u);
         EXPECT_EQ(badge, static_cast<uint32_t>(KOS_RIGHT_WRITE)) << "app's";
-        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 1u, &badge), CAP0 + 3u);
+        expect_cap(seam::watcher(seam::task("sensor"), 1u, &badge), CAP0 + 3u);
         EXPECT_EQ(badge, static_cast<uint32_t>(KOS_RIGHT_READ)) << "health's";
-        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 2u, &badge), KOS_CAP_NONE);
+        expect_no_cap(seam::watcher(seam::task("sensor"), 2u, &badge), -KOS_ENOENT);
         EXPECT_EQ(badge, KOS_BADGE_NONE) << "past the last";
         badge = ~0u;
-        EXPECT_EQ(seam::grant_watcher(nullptr, 0u, &badge), KOS_CAP_NONE);
+        expect_no_cap(seam::watcher(nullptr, 0u, &badge), -KOS_ENOENT);
         EXPECT_EQ(badge, KOS_BADGE_NONE);
     }
 
-    TEST_F(Lookup, an_endpoint_is_found_served_and_used_at_its_slot)
+    TEST_F(Lookup, a_used_endpoint_and_a_served_one_are_two_lookups)
     {
-        EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/svc/sensor"), CAP0 + 1u);
-        EXPECT_EQ(seam::grant_endpoint(seam::task("app"), "/svc/sensor"), CAP0 + 0u);
+        kos_self_t const* const app = seam::task("app");
+        kos_self_t const* const sensor = seam::task("sensor");
+        expect_cap(seam::endpoint(app, "/svc/sensor"), CAP0 + 0u);
+        expect_cap(seam::served(sensor, "/svc/sensor"), CAP0 + 1u);
+        expect_no_cap(seam::endpoint(sensor, "/svc/sensor"), -KOS_EACCES);
+        expect_no_cap(seam::served(app, "/svc/sensor"), -KOS_EACCES);
+        expect_no_cap(seam::endpoint(nullptr, "/svc/sensor"), -KOS_EACCES);
+        for (char const* const none : {"/svc/sensors", "/svc/sens", "", "/raw/rtc", "/shm/history", "alarm"})
+        {
+            expect_no_cap(seam::endpoint(app, none), -KOS_ENOENT);
+            expect_no_cap(seam::served(sensor, none), -KOS_ENOENT);
+        }
+        expect_no_cap(seam::endpoint(app, nullptr), -KOS_EINVAL);
+        expect_no_cap(seam::served(sensor, nullptr), -KOS_EINVAL);
+        EXPECT_EQ(kos_find_endpoint("/svc/sensor", nullptr), -KOS_EINVAL);
         EXPECT_TRUE(seam::asked.empty());
-    }
-
-    TEST_F(Lookup, a_use_of_a_path_is_told_from_a_path_not_granted_and_from_one_nobody_serves)
-    {
-        EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/svc/sensor"), static_cast<int32_t>(CAP0));
-        EXPECT_EQ(seam::served_endpoint(seam::task("sensor"), "/svc/sensor"), -KOS_EACCES) << "its own";
-        EXPECT_EQ(seam::served_endpoint(nullptr, "/svc/sensor"), -KOS_EACCES);
-        EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/svc/sensors"), -KOS_ENOENT);
-        EXPECT_EQ(seam::served_endpoint(seam::task("app"), ""), -KOS_ENOENT);
-        EXPECT_EQ(seam::served_endpoint(seam::task("sensor"), "/raw/rtc"), -KOS_ENOENT) << "a device, not a service";
-        EXPECT_EQ(seam::served_endpoint(seam::task("sensor"), "/shm/history"), -KOS_ENOENT);
-    }
-
-    TEST_F(Lookup, a_notification_is_found_at_its_slot)
-    {
-        EXPECT_EQ(seam::grant_notify(seam::task("health"), "/self/events"), CAP0 + 0u);
     }
 
     TEST_F(Lookup, a_device_window_is_where_the_kernel_answers_it)
     {
         as_sensor();
-        kos_window_t const rtc = seam::grant_mmio(seam::task("sensor"), "/raw/rtc");
-        EXPECT_EQ(kos_window_addr(rtc), reinterpret_cast<void*>(RTC_MAPPED));
-        EXPECT_EQ(kos_window_size(rtc), PAGE);
-        EXPECT_EQ(kos_window_index(rtc), 0u);
+        auto const rtc = seam::device(seam::task("sensor"), "/raw/rtc");
+        EXPECT_EQ(rtc.rc, 0);
+        EXPECT_EQ(rtc.out.address, reinterpret_cast<void*>(RTC_MAPPED));
+        EXPECT_EQ(rtc.out.size, PAGE);
+        EXPECT_EQ(rtc.out.place, 0u);
+        EXPECT_EQ(rtc.out.kind, KOS_WINDOW_DEVICE);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{0u});
     }
 
-    TEST_F(Lookup, a_region_is_asked_at_its_window_place)
+    TEST_F(Lookup, a_region_is_asked_once_at_its_window_place)
     {
         as_sensor();
-        kos_window_t const mine = seam::grant_mem(seam::task("sensor"), "/shm/history");
-        EXPECT_EQ(kos_window_addr(mine), g_history);
-        EXPECT_EQ(kos_window_size(mine), PAGE);
-        EXPECT_EQ(kos_window_index(mine), 1u);
+        auto const mine = seam::memory(seam::task("sensor"), "/shm/history");
+        EXPECT_EQ(mine.rc, 0);
+        EXPECT_EQ(mine.out.address, g_history);
+        EXPECT_EQ(mine.out.size, PAGE);
+        EXPECT_EQ(mine.out.place, 1u);
+        EXPECT_EQ(mine.out.kind, KOS_WINDOW_MEMORY);
+        EXPECT_EQ(mine.out.flags, 0u);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{1u});
     }
 
     TEST_F(Lookup, each_region_is_its_own_size)
     {
         as_sensor();
-        kos_window_t const log = seam::grant_mem(seam::task("sensor"), "/shm/log");
-        EXPECT_EQ(kos_window_addr(log), g_log);
-        EXPECT_EQ(kos_window_size(log), 2u * PAGE);
-        EXPECT_EQ(kos_window_index(log), 2u);
-        EXPECT_EQ(kos_window_size(seam::grant_mem(seam::task("sensor"), "/shm/history")), PAGE);
+        auto const log = seam::memory(seam::task("sensor"), "/shm/log");
+        EXPECT_EQ(log.out.address, g_log);
+        EXPECT_EQ(log.out.size, 2u * PAGE);
+        EXPECT_EQ(log.out.place, 2u);
+        EXPECT_EQ(seam::memory(seam::task("sensor"), "/shm/history").out.size, PAGE);
         EXPECT_EQ(seam::asked, (std::vector<uint32_t>{2u, 1u}));
     }
 
-    TEST_F(Lookup, a_watchers_region_sits_after_its_status_block)
+    TEST_F(Lookup, a_reader_s_region_sits_after_its_status_block_and_says_it_is_read_only)
     {
         seam::StatusBlock block(PAGE);
         as_health(block);
-        kos_window_t const theirs = seam::grant_mem(seam::task("health"), "/shm/history");
-        EXPECT_EQ(kos_window_addr(theirs), g_history);
-        EXPECT_EQ(kos_window_index(theirs), 1u);
+        auto const theirs = seam::memory(seam::task("health"), "/shm/history");
+        EXPECT_EQ(theirs.rc, 0);
+        EXPECT_EQ(theirs.out.address, g_history);
+        EXPECT_EQ(theirs.out.place, 1u);
+        EXPECT_EQ(theirs.out.flags, KOS_WINDOW_RO);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{1u});
+    }
+
+    TEST_F(Lookup, a_region_goes_by_the_name_the_composition_writes_and_no_part_of_it)
+    {
+        as_sensor();
+        EXPECT_EQ(seam::memory(seam::task("sensor"), "/shm/history").rc, 0);
+        expect_no_window(seam::memory(seam::task("sensor"), "history"), -KOS_ENOENT);
+        expect_no_window(seam::memory(seam::task("sensor"), "/history"), -KOS_ENOENT);
+        expect_no_window(seam::memory(seam::task("sensor"), "/shm/histories"), -KOS_ENOENT);
     }
 
     TEST_F(Lookup, a_line_is_found_by_the_role_its_entry_renamed_it_to)
     {
-        kos_line_t const alarm = seam::grant_irq(seam::task("sensor"), "alarm");
-        EXPECT_EQ(alarm.cap, CAP0 + 0u);
-        EXPECT_EQ(alarm.index, 0u);
-        kos_line_t const by_path = seam::grant_irq(seam::task("sensor"), "/raw/rtc/alarm");
-        EXPECT_EQ(by_path.cap, KOS_CAP_NONE);
-        EXPECT_EQ(by_path.index, KOS_TABLE_NONE);
+        auto const alarm = seam::irq(seam::task("sensor"), "alarm");
+        EXPECT_EQ(alarm.rc, 0);
+        EXPECT_EQ(alarm.out.cap, CAP0 + 0u);
+        EXPECT_EQ(alarm.out.index, 0u);
+        EXPECT_EQ(seam::irq(seam::task("sensor"), "/raw/rtc/alarm").rc, -KOS_ENOENT);
+        auto const theirs = seam::irq(seam::task("app"), "alarm");
+        EXPECT_EQ(theirs.rc, -KOS_ENOENT) << "a name of the sensor's own";
+        EXPECT_EQ(theirs.out.cap, 0u);
+        EXPECT_EQ(theirs.out.index, 0u);
+        EXPECT_EQ(seam::irq(seam::task("sensor"), "/svc/sensor").rc, -KOS_ENOENT);
+        EXPECT_EQ(seam::irq(seam::task("sensor"), nullptr).rc, -KOS_EINVAL);
+        EXPECT_EQ(kos_find_irq("alarm", nullptr), -KOS_EINVAL);
     }
 
-    TEST_F(Lookup, a_name_of_another_kind_answers_invalid)
+    TEST_F(Lookup, a_window_not_given_says_why)
     {
-        as_sensor();
-        kos_self_t const* const sensor = seam::task("sensor");
-        EXPECT_EQ(seam::grant_endpoint(sensor, "/shm/history"), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_endpoint(sensor, "alarm"), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_notify(sensor, "/svc/sensor"), KOS_CAP_NONE);
-        expect_no_window(seam::grant_mmio(sensor, "/shm/history"));
-        expect_no_window(seam::grant_mem(sensor, "/raw/rtc"));
-        expect_no_window(seam::grant_ports(sensor, "/raw/rtc"));
-        EXPECT_EQ(seam::grant_irq(sensor, "/svc/sensor").cap, KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_irq(sensor, "/svc/sensor").index, KOS_TABLE_NONE);
-
-        seam::StatusBlock block(PAGE);
-        as_health(block);
-        expect_no_window(seam::grant_mem(seam::task("health"), "/self/status"));
-        EXPECT_EQ(seam::grant_endpoint(seam::task("health"), "/self/events"), KOS_CAP_NONE);
-    }
-
-    TEST_F(Lookup, an_absent_name_answers_invalid)
-    {
-        as_sensor();
         kos_self_t const* const app = seam::task("app");
-        EXPECT_EQ(seam::grant_endpoint(app, "/svc/sensors"), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_endpoint(app, "/svc/sens"), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_endpoint(app, ""), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_endpoint(app, nullptr), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_notify(seam::task("sensor"), "/self/events"), KOS_CAP_NONE);
-        expect_no_window(seam::grant_mmio(app, "/raw/rtc"));
-        expect_no_window(seam::grant_mem(app, "/shm/history"));
-        EXPECT_EQ(seam::grant_irq(app, "alarm").cap, KOS_CAP_NONE);
+        expect_no_window(seam::device(app, "/raw/rtc"), -KOS_EACCES);
+        expect_no_window(seam::memory(app, "/shm/history"), -KOS_EACCES);
+        expect_no_window(seam::device(nullptr, "/raw/rtc"), -KOS_EACCES);
+        expect_no_window(seam::memory(nullptr, "/shm/history"), -KOS_EACCES);
+        expect_no_window(seam::device(app, "/raw/rtc2"), -KOS_ENOENT);
+        // A name of another kind.
+        kos_self_t const* const sensor = seam::task("sensor");
+        expect_no_window(seam::device(sensor, "/shm/history"), -KOS_ENOENT);
+        expect_no_window(seam::memory(sensor, "/raw/rtc"), -KOS_ENOENT);
+        expect_no_window(seam::ports(sensor, "/raw/rtc"), -KOS_ENOENT);
+        expect_no_window(seam::memory(seam::task("health"), "/self/status"), -KOS_ENOENT);
+        expect_no_window(seam::device(sensor, nullptr), -KOS_EINVAL);
+        expect_no_window(seam::memory(sensor, nullptr), -KOS_EINVAL);
+        EXPECT_EQ(kos_find_device("/raw/rtc", nullptr), -KOS_EINVAL);
+        EXPECT_EQ(kos_find_memory("/shm/history", nullptr), -KOS_EINVAL);
         EXPECT_TRUE(seam::asked.empty());
-    }
-
-    TEST_F(Lookup, a_null_self_answers_invalid)
-    {
-        as_sensor();
-        EXPECT_EQ(seam::grant_endpoint(nullptr, "/svc/sensor"), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_notify(nullptr, "/self/events"), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_watch(nullptr, "sensor"), 0u);
-        expect_no_window(seam::grant_mmio(nullptr, "/raw/rtc"));
-        expect_no_window(seam::grant_mem(nullptr, "/shm/history"));
-        expect_no_window(seam::grant_ports(nullptr, "/raw/rtc"));
-        kos_line_t const line = seam::grant_irq(nullptr, "alarm");
-        EXPECT_EQ(line.cap, KOS_CAP_NONE);
-        EXPECT_EQ(line.index, KOS_TABLE_NONE);
         struct kos_task_status st;
         EXPECT_EQ(seam::task_status(nullptr, 0, &st), -KOS_EINVAL);
-        EXPECT_TRUE(seam::asked.empty());
     }
 
-    TEST_F(Lookup, a_window_the_thread_does_not_hold_answers_invalid)
+    TEST_F(Lookup, a_window_the_task_gave_back_is_refused)
     {
         seam::windows = {seam::window(RTC_MAPPED, PAGE, KOS_WINDOW_DEVICE, 0)};
         seam::stale = seam::window(history(), PAGE, KOS_WINDOW_MEMORY, 0);
-        expect_no_window(seam::grant_mem(seam::task("sensor"), "/shm/history"));
+        expect_no_window(seam::memory(seam::task("sensor"), "/shm/history"), -KOS_EACCES);
         seam::windows.clear();
         seam::stale = seam::window(RTC_MAPPED, PAGE, KOS_WINDOW_DEVICE, 0);
-        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/raw/rtc"));
+        expect_no_window(seam::device(seam::task("sensor"), "/raw/rtc"), -KOS_EACCES);
     }
 
-    TEST_F(Lookup, a_window_of_another_kind_answers_invalid)
+    TEST_F(Lookup, a_window_of_another_kind_size_or_flags_at_the_place_is_refused)
     {
+        kos_self_t const* const sensor = seam::task("sensor");
         as_sensor();
         seam::windows[0].kind = KOS_WINDOW_MEMORY;
         seam::windows[1].kind = KOS_WINDOW_DEVICE;
-        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/raw/rtc"));
-        expect_no_window(seam::grant_mem(seam::task("sensor"), "/shm/history"));
+        expect_no_window(seam::device(sensor, "/raw/rtc"), -KOS_EACCES);
+        expect_no_window(seam::memory(sensor, "/shm/history"), -KOS_EACCES);
+        as_sensor();
+        seam::windows[0].flags = KOS_WINDOW_UNCACHED;
+        seam::windows[1].flags = KOS_WINDOW_RO;
+        expect_no_window(seam::device(sensor, "/raw/rtc"), -KOS_EACCES);
+        expect_no_window(seam::memory(sensor, "/shm/history"), -KOS_EACCES);
+        as_sensor();
+        seam::windows[0].size = 2u * PAGE;
+        seam::windows[1].size = PAGE / 2u;
+        expect_no_window(seam::device(sensor, "/raw/rtc"), -KOS_EACCES);
+        expect_no_window(seam::memory(sensor, "/shm/history"), -KOS_EACCES);
     }
 
-    TEST_F(Lookup, a_window_with_other_flags_answers_invalid)
+    TEST_F(Lookup, a_status_window_of_other_flags_gives_no_status)
     {
-        as_sensor();
-        seam::windows[1].flags = KOS_WINDOW_RO;
-        expect_no_window(seam::grant_mem(seam::task("sensor"), "/shm/history"));
-        seam::windows[0].flags = KOS_WINDOW_UNCACHED;
-        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/raw/rtc"));
-
         seam::StatusBlock block(PAGE);
-        as_health(block);
-        seam::windows[1].flags = 0;
-        expect_no_window(seam::grant_mem(seam::task("health"), "/shm/history"));
         as_health(block);
         seam::windows[0].flags = 0;
         struct kos_task_status st;
         EXPECT_EQ(seam::task_status(seam::task("health"), 0, &st), -KOS_EINVAL);
     }
 
-    TEST_F(Lookup, a_window_of_another_size_answers_invalid)
+    TEST_F(Lookup, an_open_arms_the_line_its_caller_attached_where_the_caller_gives_the_event)
     {
-        as_sensor();
-        seam::windows[0].size = 2u * PAGE;
-        seam::windows[1].size = PAGE / 2u;
-        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/raw/rtc"));
-        expect_no_window(seam::grant_mem(seam::task("sensor"), "/shm/history"));
+        // The sensor's line is one it attaches itself: no watch gives it a bit.
+        constexpr struct kos_event OWN = {0x77u, 1u};
+        kos_self_t const* const sensor = seam::task("sensor");
+        auto const armed = seam::lines_arm(sensor, "/raw/rtc", OWN);
+        EXPECT_EQ(armed.rc, 0);
+        EXPECT_EQ(armed.out.notification, OWN.notification);
+        EXPECT_EQ(armed.out.bits, OWN.bits);
+        EXPECT_EQ(seam::acked, (std::vector<kos_cap_t>{CAP0}));
+        seam::ack_rc = -KOS_EINVAL; // attached to nothing
+        EXPECT_EQ(seam::lines_arm(sensor, "/raw/rtc", OWN).rc, 0);
+        seam::ack_rc = -KOS_EPERM;
+        EXPECT_EQ(seam::lines_arm(sensor, "/raw/rtc", OWN).rc, -KOS_EPERM);
+        seam::acked.clear();
+        EXPECT_EQ(seam::lines_arm(sensor, "/raw/rtc2", OWN).rc, 0);
+        EXPECT_EQ(seam::lines_arm(sensor, nullptr, OWN).rc, 0);
+        EXPECT_EQ(seam::lines_arm(nullptr, "/raw/rtc", OWN).rc, 0);
+        EXPECT_EQ(seam::lines_arm(sensor, "/raw/rtc", {}).out.bits, 0u) << "the composition attached none";
+        EXPECT_TRUE(seam::acked.empty());
     }
 
     // ---------------------------------------------------------------------------------------
@@ -491,7 +539,7 @@ namespace
         seam::entry_seen = [&](kos_self_t const*)
         {
             seen = kos_self();
-            cap = kos_grant_endpoint("/svc/sensor");
+            EXPECT_EQ(kos_find_endpoint("/svc/sensor", &cap), 0);
         };
         try
         {
@@ -502,7 +550,7 @@ namespace
         }
         EXPECT_EQ(seen, seam::task("app"));
         EXPECT_NE(cap, KOS_CAP_NONE);
-        EXPECT_EQ(cap, seam::grant_endpoint(seam::task("app"), "/svc/sensor"));
+        EXPECT_EQ(cap, seam::endpoint(seam::task("app"), "/svc/sensor").out);
     }
 
     TEST_F(Lookup, the_entry_flushes_what_a_returning_entry_printed)

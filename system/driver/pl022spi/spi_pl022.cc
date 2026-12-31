@@ -263,9 +263,9 @@ namespace
             {
                 stall = kos_after(kos_monotonic_now(), bound);
             }
-            int const waited = kos_notify_wait(b->notify, b->events, stall, nullptr);
+            int const waited = kos_event_wait(b->event, stall, nullptr);
             // The interrupt may have raced the expiry.
-            if (waited != 0 and kos_notify_wait(b->notify, b->events, KOS_POLL, nullptr) != 0)
+            if (waited != 0 and kos_event_wait(b->event, KOS_POLL, nullptr) != 0)
             {
                 if (waited == -KOS_ETIMEDOUT)
                 {
@@ -332,9 +332,9 @@ namespace kickos::spi::engine
 int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                         struct kos_spi_bus_config const* cfg)
 {
-    if (cfg->events == 0u)
+    if (cfg->event.bits == 0u)
     {
-        return -KOS_EINVAL;
+        return -KOS_EACCES;
     }
     uintptr_t const regs = kos_device_block_regs(window, pl022::EXTENT);
     if (regs == 0u)
@@ -365,8 +365,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     found.regs = regs;
     found.window = static_cast<uint16_t>(window);
     found.board = row;
-    found.notify = cfg->notify;
-    found.events = cfg->events;
+    found.event = cfg->event;
     if (not settle(&found))
     {
         return -KOS_EIO;

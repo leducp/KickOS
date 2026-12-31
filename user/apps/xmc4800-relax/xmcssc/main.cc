@@ -8,12 +8,12 @@
 // device on the bench. In `xmcssc_own` a std::thread, passed nothing, reads the channel's
 // configuration register through the task's window, as main does.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/libc/fmt.h>
 
 #include <kickos/apps/spi_loopback.h>
-#include <kickos/apps/spi_own_bus.h>
 #include <kickos/driver/spi.h>
 
 #include <stdint.h>
@@ -42,17 +42,12 @@ namespace
         dcfg.word_bits = 8u;
 
         struct kos_spi_device dev;
-        int32_t const hz = kos_spi_device_open(&dev, &bus, &dcfg);
+        int32_t const open_rc = kos_spi_device_open(&dev, &bus, &dcfg);
         {
             char s[80];
             ksnprintf(s, sizeof(s), "[xmcssc] device open rc=%d achieved=%lu Hz\n",
-                      static_cast<int>(hz), static_cast<unsigned long>(dev.hz));
+                      static_cast<int>(open_rc), static_cast<unsigned long>(dev.hz));
             kos::print(s);
-        }
-        int32_t open_rc = 0;
-        if (hz <= 0)
-        {
-            open_rc = -1;
         }
         run.report("device open", open_rc, true);
         run.transfers(&dev);
@@ -78,7 +73,7 @@ namespace
 
     uint32_t ccfg()
     {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(kos_grant_mmio("/raw/usic0/ch1")));
+        uintptr_t const win = reinterpret_cast<uintptr_t>(kickos::apps::device("/raw/usic0/ch1").address);
         if (win == 0u)
         {
             return 0u;
@@ -104,7 +99,7 @@ int main(int, char**)
     kickos::apps::spi_loopback::Run run("xmcssc");
     struct kos_spi_bus bus = {};
 #if XMCSSC_LOCAL
-    run.report("bus open", kickos::apps::spi_own_bus(&bus, "/dev/spi0"), true);
+    run.report("bus open", kos_spi_bus_open(&bus, "/dev/spi0", nullptr), true);
     sibling_read(run);
 #else
     run.report("bus connect", kos_spi_bus_connect(&bus, "/dev/spi0"), true);

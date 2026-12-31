@@ -22,6 +22,7 @@ namespace
     constexpr char NAME[] = "/svc/loop";
     constexpr int32_t RATE = 115200; // the one rate of the sim's UARTs
     struct kos_uart_stats g_stats = {};
+    kos_cap_t g_ep = KOS_CAP_NONE; // the same service, for the messages the class does not send
     struct kos_uart g_uart = {};
     int g_wrote = -99;
     int g_read = -99;
@@ -74,14 +75,14 @@ namespace
                 want = SUSTAIN_CHUNK;
             }
             int const took = kos_uart_write(&g_uart, chunk, want);
-            if (took < 0)
+            if (took < 0 and took != -KOS_EAGAIN)
             {
                 g_sustained = took;
                 return;
             }
-            sent += static_cast<uint32_t>(took);
             if (took > 0)
             {
+                sent += static_cast<uint32_t>(took);
                 zeros = 0;
                 // Drain the loopback's RX ring so that IT is never what saturates.
                 unsigned char sink[240];
@@ -102,7 +103,7 @@ namespace
     bool service_stats(struct kos_uart_stats* out)
     {
         unsigned char st[sizeof(struct kos_uart_stats)];
-        if (kos_uart_call(kos_grant_endpoint(NAME), KOS_UART_STATS, 0, 0, nullptr, st, sizeof(st))
+        if (kos_uart_call(g_ep, KOS_UART_STATS, 0, 0, nullptr, st, sizeof(st))
             != static_cast<int>(sizeof(st)))
         {
             return false;
@@ -147,7 +148,7 @@ namespace
         }
         for (uint32_t i = 0; i < RAW_SENDS; i++)
         {
-            int32_t const rc = kos_send(kos_grant_endpoint(NAME), bytes, sizeof(bytes), KOS_NEVER);
+            int32_t const rc = kos_send(g_ep, bytes, sizeof(bytes), KOS_NEVER);
             if (rc < 0)
             {
                 return rc;
@@ -178,16 +179,17 @@ namespace
         for (int spin = 0; spin < 100 and got < n; spin++)
         {
             int const r = kos_uart_read(&g_uart, back + got, static_cast<uint32_t>(n - got));
+            if (r == -KOS_EAGAIN)
+            {
+                kos_sleep_for(kos_ms(1));
+                continue;
+            }
             if (r < 0)
             {
                 got = r;
                 break;
             }
             got += r;
-            if (got < n)
-            {
-                kos_sleep_for(kos_ms(1));
-            }
         }
         g_read = got;
 
@@ -231,10 +233,15 @@ int main(int, char**)
     cfg.data_bits = 8u;
     cfg.parity = KOS_UART_PARITY_NONE;
     cfg.stop_bits = 1u;
-    int32_t const rate = kos_uart_connect(&g_uart, NAME, &cfg);
-    if (rate != RATE)
+    if (kos_find_endpoint(NAME, &g_ep) != 0)
     {
-        ksnprintf(line, sizeof(line), "[uartloop] ERROR: connect to the served UART rc %d\n", static_cast<int>(rate));
+        kos_print("[uartloop] ERROR: no use of the served UART\n");
+        exit(1);
+    }
+    int32_t const reached = kos_uart_connect(&g_uart, NAME, &cfg);
+    if (reached != 0 or g_uart.baud != RATE)
+    {
+        ksnprintf(line, sizeof(line), "[uartloop] ERROR: connect to the served UART rc %d\n", static_cast<int>(reached));
         kos_print(line);
         exit(1);
     }

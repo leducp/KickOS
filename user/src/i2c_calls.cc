@@ -34,8 +34,9 @@ int32_t kos_i2c_device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b,
     if (rate < 0)
     {
         *d = {};
+        return rate;
     }
-    return rate;
+    return 0;
 }
 
 int32_t kos_i2c_transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_t nseg,

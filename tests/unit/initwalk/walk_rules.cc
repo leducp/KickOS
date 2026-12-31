@@ -325,7 +325,7 @@ namespace
             ASSERT_EQ(t->windows.size(), sensor[0]->windows.size());
             for (size_t w = 0; w < t->windows.size(); w++)
             {
-                EXPECT_EQ(t->windows[w].base, sensor[0]->windows[w].base);
+                EXPECT_EQ(t->windows[w].address, sensor[0]->windows[w].address);
                 EXPECT_EQ(t->windows[w].size, sensor[0]->windows[w].size);
             }
             ASSERT_EQ(t->caps.size(), sensor[0]->caps.size());
@@ -1198,26 +1198,26 @@ namespace
                 if (g.kind == KOS_GRANT_STATUS)
                 {
                     EXPECT_EQ(w.kind, KOS_WINDOW_MEMORY);
-                    EXPECT_EQ(w.base, reinterpret_cast<uintptr_t>(harness::record(harness::index_of(system, task)).status));
+                    EXPECT_EQ(w.address, harness::record(harness::index_of(system, task)).status);
                     EXPECT_EQ(w.size, g.size);
                 }
                 else if (g.kind == KOS_GRANT_REGION)
                 {
                     EXPECT_EQ(w.kind, KOS_WINDOW_MEMORY);
                     auto const kept = static_cast<kickos::init::PrivateRecord const*>(fake::reservations()[0].base);
-                    EXPECT_EQ(w.base, reinterpret_cast<uintptr_t>(kept[v.header->task_count + g.target].region));
+                    EXPECT_EQ(w.address, kept[v.header->task_count + g.target].region);
                     EXPECT_EQ(w.size, v.regions[g.target].size);
                 }
                 else if (g.kind == KOS_GRANT_PORTS)
                 {
                     EXPECT_EQ(w.kind, KOS_WINDOW_PORTS);
-                    EXPECT_EQ(w.base, g.base);
+                    EXPECT_EQ(reinterpret_cast<uintptr_t>(w.address), g.base);
                     EXPECT_EQ(w.size, g.size);
                 }
                 else
                 {
                     EXPECT_EQ(w.kind, KOS_WINDOW_DEVICE);
-                    EXPECT_EQ(w.base, g.base);
+                    EXPECT_EQ(reinterpret_cast<uintptr_t>(w.address), g.base);
                     EXPECT_EQ(w.size, g.size);
                 }
             }
@@ -1284,9 +1284,9 @@ namespace
         expect_idle(run());
         fake::Thread const* const health = fake::spawned("health").at(0);
         ASSERT_EQ(health->windows.size(), 2u);
-        EXPECT_EQ(health->windows[0].base, reinterpret_cast<uintptr_t>(fake::reservations()[1].base));
+        EXPECT_EQ(health->windows[0].address, fake::reservations()[1].base);
         EXPECT_EQ(health->windows[0].flags, KOS_WINDOW_RO);
-        EXPECT_EQ(health->windows[1].base, reinterpret_cast<uintptr_t>(fake::reservations()[2].base));
+        EXPECT_EQ(health->windows[1].address, fake::reservations()[2].base);
     }
 
     // The capability a spawn of `task` was handed for its use of `path`, or for the hold endpoint of it.
@@ -1609,7 +1609,7 @@ namespace
         EXPECT_EQ(mid.deaths, 1u);
         fake::Thread const* const spawned = fake::spawned("watcher").at(0);
         ASSERT_FALSE(spawned->windows.empty());
-        EXPECT_EQ(spawned->windows[0].base, reinterpret_cast<uintptr_t>(watcher.status));
+        EXPECT_EQ(spawned->windows[0].address, watcher.status);
     }
 
     // The fake hands each block out dirty, every count odd, so a record boot did not clear

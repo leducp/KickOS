@@ -110,7 +110,7 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     kos_counter_increment(&u->stats->rx_dropped, r32(u->regs + RX_LOST));
     r32(u->regs + RX_LOST) = 0u;
     kos_counter_increment(&u->stats->rx_bytes, got);
-    return static_cast<int32_t>(got);
+    return kickos::driver::front::read_count(got, got < n);
 }
 
 int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)

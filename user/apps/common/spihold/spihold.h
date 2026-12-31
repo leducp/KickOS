@@ -4,6 +4,7 @@
 #ifndef KICKOS_USER_APPS_COMMON_SPIHOLD_SPIHOLD_H
 #define KICKOS_USER_APPS_COMMON_SPIHOLD_SPIHOLD_H
 
+#include <kickos/apps/given.h>
 #include <kickos/driver/spi.h>
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
@@ -71,6 +72,7 @@ namespace spihold
         return kos_after(kos_monotonic_now(), kos_ms(ms));
     }
 
+    // The rate, or the refusal.
     inline int32_t open(struct kos_spi_bus* bus, struct kos_spi_device* device, uint32_t hz)
     {
         struct kos_spi_device_config cfg = {};
@@ -84,7 +86,12 @@ namespace spihold
                 return rc;
             }
         }
-        return kos_spi_device_open(device, bus, &cfg);
+        int32_t const rc = kos_spi_device_open(device, bus, &cfg);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        return static_cast<int32_t>(device->hz);
     }
 
     // The bytes the device has seen since its chip select fell, once it was clocked at the rate of `device`, or
@@ -114,7 +121,7 @@ namespace spihold
     inline int32_t take(char const* path, uint32_t* order, kos_reply_t* reply)
     {
         struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, kos_grant_endpoint(path), 0u, KOS_NEVER);
+        kos_reply_recv_opts_init(&opts, kickos::apps::served(path), 0u, KOS_NEVER);
         int32_t const n =
             kos_reply_recv(KOS_REPLY_NONE, order, kos_call_lens_pack(0u, sizeof(*order)), &opts);
         *reply = opts.info.reply_to;

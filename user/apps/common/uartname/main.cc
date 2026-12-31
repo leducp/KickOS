@@ -30,7 +30,7 @@ int main(int, char**)
     struct kos_uart uart = {};
 
     int32_t const opened = kos_uart_open(&uart, "/dev/uart1", &cfg);
-    if (opened <= 0)
+    if (opened != 0)
     {
         ksnprintf(m, sizeof(m), "[uartname] FAIL: open rc %d\n", static_cast<int>(opened));
         kos::print(m);

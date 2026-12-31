@@ -71,15 +71,16 @@ namespace
 
 int main(int, char** argv)
 {
-    void* const window = kos_window_addr(kos_grant_mmio(argv[1]));
-    if (window == nullptr)
+    struct kos_window window;
+    kos_cap_t ep = KOS_CAP_NONE;
+    if (kos_find_device(argv[1], &window) != 0 or kos_find_served(argv[2], &ep) != 0)
     {
         return KOS_EACCES;
     }
-    uintptr_t const base = reinterpret_cast<uintptr_t>(window);
+    uintptr_t const base = reinterpret_cast<uintptr_t>(window.address);
     write_text(base, "pl011: serving\n");
     struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kos_grant_endpoint(argv[2]), 0u, KOS_NEVER);
+    kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
     char msg[KOS_EP_MSG_MAX];
     uint32_t served = 0;
     while (served < WRITES)

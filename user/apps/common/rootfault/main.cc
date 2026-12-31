@@ -55,7 +55,7 @@ int main(int, char**)
     // Hand A to a child task as its window: A becomes a live foreign task's region, not a stray
     // arena page. Main has not touched A at this point.
     kos_window win = {};
-    win.base = reinterpret_cast<uintptr_t>(rA);
+    win.address = rA;
     win.size = 4096;
     win.kind = KOS_WINDOW_MEMORY;
     kos_cap_grant const report = {done, KOS_CAP_SIGNAL};

@@ -725,7 +725,7 @@ namespace selftest
     {
         kos_window w = {};
 #if KICKOS_HAVE_ASPACE
-        w.base = g_xsem_page;
+        w.address = reinterpret_cast<void*>(g_xsem_page);
         w.size = static_cast<uint32_t>(ASPACE_GRANULE);
         w.kind = KOS_WINDOW_MEMORY;
 #endif
@@ -740,7 +740,7 @@ namespace selftest
         {
             return nullptr;
         }
-        return reinterpret_cast<kos_sem_t*>(at.base) + i;
+        return static_cast<kos_sem_t*>(at.address) + i;
 #else
         (void)window;
         return &g_xsem[i];

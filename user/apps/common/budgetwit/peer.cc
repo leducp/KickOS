@@ -5,6 +5,7 @@
 // argv names, or its instance's name where the init starts it. A role reports to main down the
 // endpoint main delegated at KOS_SPAWN_DELEGATED_CAP0, or the server's through /svc/report.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/atomic.h>
@@ -248,7 +249,7 @@ namespace
         }
         kos_cap_t own = KOS_CAP_NONE;
         r.rc = kos_endpoint_create(&own);
-        (void)kos_call(kos_grant_endpoint("/svc/report"), &r, sizeof(r), sizeof(r), KOS_NEVER);
+        (void)kos_call(kickos::apps::endpoint("/svc/report"), &r, sizeof(r), sizeof(r), KOS_NEVER);
         return 0;
     }
 

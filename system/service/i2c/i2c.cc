@@ -20,9 +20,6 @@
 
 namespace
 {
-    // Whatever its task watches: a bit that is not the bus's costs a transfer one look at its controller.
-    constexpr uint32_t ANY_EVENT = 0xFFFFFFFFu;
-
     constexpr uint16_t ADDRESS_7BIT_MAX = 0x7Fu;
 
     // Where a transfer's bytes lie in the message while the bus runs it: past the longest framing, so that
@@ -45,7 +42,7 @@ namespace
         // Until this returns 0 the bus is closed, and each request that needs it calls this once more.
         int32_t open()
         {
-            int32_t const rc = kos_i2c_bus_open(&bus_, name_, &cfg_);
+            int32_t const rc = kos_i2c_bus_open(&bus_, name_, nullptr);
             open_ = rc == 0;
             return rc;
         }
@@ -86,13 +83,13 @@ namespace
         int32_t rate(struct kos_bus_req const& req, unsigned char* msg)
         {
             struct kos_i2c_device dev;
-            int32_t const hz = device(&dev, req);
-            if (hz < 0)
+            int32_t const rc = device(&dev, req);
+            if (rc != 0)
             {
-                return hz;
+                return rc;
             }
-            memcpy(msg + sizeof(struct kos_bus_rsp), &hz, sizeof(hz));
-            return sizeof(hz);
+            memcpy(msg + sizeof(struct kos_bus_rsp), &dev.hz, sizeof(dev.hz));
+            return sizeof(dev.hz);
         }
 
         // Returns the bytes that follow the reply header, or a refusal with the bytes that went through in `moved`.
@@ -230,13 +227,10 @@ namespace
         void start(char const* name, char const* path)
         {
             name_ = name;
-            addresses_ = kos_grant_addresses(path, &address_count_);
-            kos_cap_t const events = kos_grant_notify("/self/events");
-            // An engine that polls needs no line.
-            if (events != KOS_CAP_NONE)
+            int const served = kos_find_addresses(path, &addresses_, &address_count_);
+            if (served != 0)
             {
-                cfg_.notify = events;
-                cfg_.events = ANY_EVENT;
+                end(served);
             }
             int32_t const opened = open();
             if (opened != 0 and opened != -KOS_EBUSY)
@@ -247,8 +241,14 @@ namespace
 
         [[noreturn]] void run(char const* path)
         {
+            kos_cap_t ep = KOS_CAP_NONE;
+            int const served = kos_find_served(path, &ep);
+            if (served != 0)
+            {
+                end(served);
+            }
             struct kos_reply_recv_opts opts;
-            kos_reply_recv_opts_init(&opts, kos_grant_endpoint(path), 0u, KOS_NEVER);
+            kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
             unsigned char msg[KOS_EP_MSG_MAX];
             kos_reply_t client = KOS_REPLY_NONE;
             size_t answer = 0u;
@@ -285,7 +285,6 @@ namespace
 
     private:
         struct kos_i2c_bus bus_ = {};
-        struct kos_i2c_bus_config cfg_ = {};
         char const* name_ = nullptr;
         uint16_t const* addresses_ = nullptr;
         uint32_t address_count_ = 0u;

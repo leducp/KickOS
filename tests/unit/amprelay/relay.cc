@@ -97,10 +97,11 @@ extern "C"
         return &g_table.task;
     }
 
-    kos_cap_t kos_grant_endpoint(char const* name)
+    int kos_find_served(char const* name, kos_cap_t* out)
     {
         g_endpoint_name = name;
-        return EP;
+        *out = EP;
+        return 0;
     }
 
     int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens, struct kos_reply_recv_opts* opts)

@@ -678,7 +678,7 @@ namespace kickos::init
             if (g.window != KOS_TABLE_NONE)
             {
                 kos_window& w = windows[g.window];
-                w.base = static_cast<uintptr_t>(g.base);
+                w.address = reinterpret_cast<void*>(static_cast<uintptr_t>(g.base));
                 w.size = g.size;
                 w.kind = KOS_WINDOW_DEVICE;
                 w.flags = g.flags;
@@ -688,13 +688,13 @@ namespace kickos::init
                 }
                 else if (g.kind == KOS_GRANT_REGION)
                 {
-                    w.base = reinterpret_cast<uintptr_t>(private_[header_->task_count + g.target].region);
+                    w.address = private_[header_->task_count + g.target].region;
                     w.size = regions_[g.target].size;
                     w.kind = KOS_WINDOW_MEMORY;
                 }
                 else if (g.kind == KOS_GRANT_STATUS)
                 {
-                    w.base = reinterpret_cast<uintptr_t>(r.status);
+                    w.address = r.status;
                     w.kind = KOS_WINDOW_MEMORY;
                 }
                 window_count++;

@@ -6,6 +6,7 @@
 // `write` of room after a short write. The writer waits for the reader's end, so a bit raised for a byte
 // received would be there by then. A UART that takes a whole write at once never cuts one short.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 #include <kickos/sys.h>
@@ -20,15 +21,13 @@
 
 namespace
 {
-    constexpr uint32_t CONSOLE_EVENT = 1u << 0;
-    constexpr uint32_t READER_ENDED = 1u << 1;
     constexpr std::chrono::seconds WAIT{20};
     constexpr uint8_t TYPED = 'K'; // what the gate types, or a loopback UART brings back
     constexpr uint16_t LONG = 200u;
     constexpr int WRITES = 8; // more than the server queues
 
     char const* g_role = "";
-    kos_cap_t g_events = KOS_CAP_NONE;
+    struct kos_event g_console = {};
 
     void arm(char const* what, bool ok, int got)
     {
@@ -51,7 +50,7 @@ namespace
         rc = kos_uart_call(console, KOS_UART_READ, 0u, 1u, nullptr, &byte, 1u);
         arm("a read taken", rc == 0, rc);
         // Told of room, it would find nothing to read.
-        rc = kos_notify_wait(g_events, CONSOLE_EVENT, kos::after(WAIT), nullptr);
+        rc = kos_event_wait(g_console, kos::after(WAIT), nullptr);
         arm("told", rc == 0, rc);
         rc = kos_uart_call(console, KOS_UART_READ, 0u, 1u, nullptr, &byte, 1u);
         arm("of a byte received", rc == 1 and byte == TYPED, rc);
@@ -73,13 +72,14 @@ namespace
         arm("written", rc >= 0, rc);
         if (cut)
         {
-            rc = kos_notify_wait(g_events, CONSOLE_EVENT, kos::after(WAIT), nullptr);
+            rc = kos_event_wait(g_console, kos::after(WAIT), nullptr);
             arm("a long write cut short, then told of room", rc == 0, rc);
         }
         kos::print("[progconsole] type now\n");
+        uint32_t const ended = kickos::apps::event("reader").bits;
         uint32_t bits = 0u;
-        rc = kos_notify_wait(g_events, CONSOLE_EVENT | READER_ENDED, kos::after(WAIT), &bits);
-        arm("told of no byte received", rc == 0 and bits == READER_ENDED, static_cast<int>(bits));
+        rc = kos_notify_wait(g_console.notification, g_console.bits | ended, kos::after(WAIT), &bits);
+        arm("told of no byte received", rc == 0 and bits == ended, static_cast<int>(bits));
         // A loopback UART shares the wire, and what it still sends could land in the last line.
         rc = kos_uart_call(console, KOS_UART_DRAIN, 0u, 0u, nullptr, nullptr, 0u);
         arm("drained", rc == 0, rc);
@@ -94,8 +94,8 @@ int main(int argc, char** argv)
         exit(1);
     }
     g_role = argv[2];
-    g_events = kos_grant_notify("/self/events");
-    kos_cap_t const console = kos_grant_endpoint(argv[1]);
+    g_console = kickos::apps::event(argv[1]);
+    kos_cap_t const console = kickos::apps::endpoint(argv[1]);
     if (strcmp(g_role, "read") == 0)
     {
         read_only(console);

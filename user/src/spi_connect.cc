@@ -10,7 +10,6 @@
 // kos_call is IN-PLACE, the reply overwriting the request buffer, so recv_cap is the full
 // buffer size and the reply is read back from the same buffer.
 
-#include <kickos/driver/served.h>
 #include <kickos/driver/spi_calls.h>
 
 #include <kickos/sys.h>       // kos_call, KOS_EP_MSG_MAX
@@ -219,13 +218,15 @@ extern "C" int32_t kos_spi_bus_connect(struct kos_spi_bus* b, char const* path)
         return -KOS_EINVAL;
     }
     *b = {};
-    int32_t const ep = kickos::driver::served_endpoint(path);
-    if (ep < 0)
+    int const found = kos_find_endpoint(path, &b->ep);
+    if (found != 0)
     {
-        return ep;
+        return found;
     }
-    b->ep = static_cast<kos_cap_t>(ep);
-    b->hold = kos_grant_hold(path);
+    if (kos_find_hold(path, &b->hold) != 0)
+    {
+        b->hold = KOS_CAP_NONE;
+    }
     b->calls = &kickos::spi::proxy::SERVICE;
     return 0;
 }

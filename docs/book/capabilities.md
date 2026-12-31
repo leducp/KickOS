@@ -224,7 +224,7 @@ the device windows it holds (`devices:`), those whose interrupts it waits for
 the chip can enforce. The init creates the endpoints, keeps only the rights it needs on its
 own copies, and spawns each task's first thread with exactly the grants its
 entry lists. A task finds a granted endpoint by the name the composition gave it
-(`kos_grant_endpoint`), not by a number.
+(`kos_find_endpoint`), not by a number.
 
 A plain application writes no composition. Each board has a default one,
 `boards/<board>/composition.yaml`, with a single task named `main`; the app

@@ -136,7 +136,7 @@ namespace kickos
                     g_params = {};
                     if (lent != 0)
                     {
-                        g_params.window = {lent, BLOCK, KOS_WINDOW_MEMORY, 0};
+                        g_params.window = {reinterpret_cast<void*>(lent), BLOCK, 0u, KOS_WINDOW_MEMORY, 0};
                         g_params.p.windows = &g_params.window;
                         g_params.p.window_count = 1;
                     }

@@ -4,6 +4,7 @@
 // An SPI bus with no controller behind it, served with nothing but the messages of <kickos/sys/bus.h>: it
 // answers each byte with its complement, at half the rate asked, and takes no transaction.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
@@ -51,7 +52,7 @@ namespace
 int main(int, char**)
 {
     struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kos_grant_endpoint("/svc/spi"), 0u, KOS_NEVER);
+    kos_reply_recv_opts_init(&opts, kickos::apps::served("/svc/spi"), 0u, KOS_NEVER);
     unsigned char msg[KOS_EP_MSG_MAX];
     kos_reply_t client = KOS_REPLY_NONE;
     size_t answer = 0u;

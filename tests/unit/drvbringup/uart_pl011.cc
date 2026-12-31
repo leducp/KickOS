@@ -504,7 +504,8 @@ namespace
                                        .parity = KOS_UART_PARITY_NONE,
                                        .stop_bits = 1u,
                                        .rsv = 0u,
-                                       .line_index = 0u};
+                                       .line_index = 0u,
+                                       .event = {}};
         unsigned char src_[80] = {};
     };
 
@@ -762,7 +763,7 @@ namespace
         EXPECT_TRUE(g_part.rx.empty());
         EXPECT_FALSE(g_part.interrupt());
         unsigned char dst[4] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), -KOS_EAGAIN);
         EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 0u);
         EXPECT_EQ(kos_counter_load(&stats_.rx_framing), 0u);
         EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 0u);
@@ -810,7 +811,7 @@ namespace
         EXPECT_EQ(g_part.ris & INT_OE, 0u);
         EXPECT_FALSE(g_part.interrupt());
         unsigned char dst[4] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), -KOS_EAGAIN);
         EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 0u);
     }
 
@@ -970,7 +971,7 @@ namespace
             }
         };
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), -KOS_EAGAIN);
         ASSERT_TRUE(again);
         EXPECT_EQ(g_part.ris & INT_RT, 0u);
         EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 1u) << "a latch the driver never saw was cleared";

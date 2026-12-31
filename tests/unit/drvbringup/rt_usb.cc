@@ -28,7 +28,7 @@ namespace
 
     constexpr uintptr_t REGS = 0x402E0000u;
     constexpr uint16_t PLACE = 1u;
-    kos_window_t const WINDOW = {reinterpret_cast<void*>(REGS), 0x200u, PLACE};
+    struct kos_window const WINDOW = {reinterpret_cast<void*>(REGS), 0x200u, PLACE, KOS_WINDOW_DEVICE, 0u};
     // Where the controller reaches the block, nowhere the driver does.
     constexpr uint32_t AT_DEVICE = 0x20200800u;
     constexpr uint8_t LEFT = 0xA5u; // what a dead driver left in the block

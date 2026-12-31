@@ -118,6 +118,12 @@ namespace kickos
     // in one map and not in another is incoherent. Caller holds IrqLock.
     bool memory_type_free(uintptr_t base, size_t size, uint32_t attr, Task const* except);
 
+    // The window's address as a number, the physical one of a create's list.
+    inline uintptr_t window_base(kos_window const& w)
+    {
+        return reinterpret_cast<uintptr_t>(w.address);
+    }
+
     // Records the admitted window `w` at `place` of `t`, which its create has not started yet.
     // Caller holds IrqLock.
     void task_window_seat(Task* t, kos_window const& w, uint8_t place);

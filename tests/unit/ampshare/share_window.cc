@@ -115,7 +115,7 @@ namespace
 
     kos_window window(uintptr_t base, size_t size, uint8_t flags = 0)
     {
-        return kos_window{base, static_cast<uint32_t>(size), KOS_WINDOW_MEMORY, flags};
+        return kos_window{reinterpret_cast<void*>(base), static_cast<uint32_t>(size), 0u, KOS_WINDOW_MEMORY, flags};
     }
 
     TEST(AmpShareWindow, the_seat_reserves_the_whole_share)

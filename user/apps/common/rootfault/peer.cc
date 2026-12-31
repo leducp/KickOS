@@ -15,7 +15,7 @@ int main(int, char**)
         kos::print("[rootfault] ERROR: the child's window is unreadable\n");
         return 1;
     }
-    volatile int* const own = reinterpret_cast<volatile int*>(w.base); // region A
+    volatile int* const own = static_cast<volatile int*>(w.address); // region A
     *own = 0x1111;                                                     // granted -> must succeed
     // The marker below is the gate's CONTROL, so it must witness the write's EFFECT
     // and not merely its position in program order: read the cell back first.

@@ -17,7 +17,7 @@
 
 [xmcssc] bus open: PASS
 [xmcssc] std::thread reads the channel: PASS
-[xmcssc] device open rc=57599 achieved=57599 Hz
+[xmcssc] device open rc=0 achieved=57599 Hz
 [xmcssc] device open: PASS
 [xmcssc] single-byte loopback: PASS
 [xmcssc] multi-byte loopback: PASS

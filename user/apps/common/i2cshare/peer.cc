@@ -6,6 +6,7 @@
 
 #include "i2cshare.h"
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 
 namespace
@@ -50,7 +51,7 @@ int main(int, char**)
     while (true)
     {
         struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, kos_grant_endpoint("/svc/peer"), 0u, i2cshare::in_ms(1));
+        kos_reply_recv_opts_init(&opts, kickos::apps::served("/svc/peer"), 0u, i2cshare::in_ms(1));
         uint32_t asked = 0u;
         int32_t const n = kos_reply_recv(KOS_REPLY_NONE, &asked, kos_call_lens_pack(0u, sizeof(asked)), &opts);
         if (n >= 0 and opts.info.reply_to != KOS_REPLY_NONE)

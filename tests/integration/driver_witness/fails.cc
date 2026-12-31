@@ -10,10 +10,11 @@
 
 int main(int, char** argv)
 {
-    if (kos_window_addr(kos_grant_mmio(argv[1])) == nullptr)
+    struct kos_window window;
+    if (kos_find_device(argv[1], &window) != 0)
     {
         printf("fails: no device %s, ending with %d\n", argv[1], KOS_EACCES);
         return KOS_EACCES;
     }
-    return driver_witness::serve(kos_grant_endpoint(argv[2]));
+    return driver_witness::serve(argv[2]);
 }

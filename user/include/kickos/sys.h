@@ -644,7 +644,7 @@ int kos_task_state(kos_task_t task, int* status);
 // The window at place `index` of the calling task: the index-th of the list it was created with, or
 // one it took (kos_window_take), its size, kind and flags as given, the same in each of its
 // threads. A memory window's size is its block's extent: rounded up to the region unit on a region
-// board and to whole pages on a translating one. Its base is where the task reaches it: the
+// board and to whole pages on a translating one. Its address is where the task reaches it: the
 // physical base on a region board, the address the kernel chose on a translating one, the first
 // port of a port window. Returns 0 with *out set, or -KOS_EFAULT for a null, misaligned or
 // unwritable `out`, -KOS_EBADF for an index that holds no window.
@@ -677,7 +677,7 @@ int kos_window_take(struct kos_window const* window, uint32_t* out_index);
 // place is free; the other places keep their numbers. STOP THE DEVICE FIRST: the kernel does not.
 // Its interrupt line is a capability of its own: close it too (kos_handle_close), or the next
 // holder cannot claim it. A call of another thread that names the place meanwhile finds no window
-// there. A lookup by name (kos_grant_mmio) names a place: do not use it once a window taken
+// there. A lookup by name (kos_find_device) names a place: do not use it once a window taken
 // since may sit there.
 // Returns 0, or the first refusal in this order:
 //   -KOS_EBADF   the place holds no window, or a thread of the task is taking it or giving it back.
@@ -688,25 +688,54 @@ int kos_window_take(struct kos_window const* window, uint32_t* out_index);
 int kos_window_release(uint32_t index);
 
 // --- Lookups ------------------------------------------------------------------------------
-// What the init gave a task, found by name among the grants of the caller's declaration (kos_self):
-// the path, or the name its program renamed it to. Capabilities and windows are the task's, so a lookup
-// answers the same in every thread. An absent grant, a grant of another kind, a
-// caller outside a declared task, or a window the task does not hold with the grant's kind, size and flags
-// answers an invalid handle: KOS_CAP_NONE, a window of null address and size 0 at KOS_TABLE_NONE,
-// a line of KOS_CAP_NONE at KOS_TABLE_NONE.
-
-typedef struct
-{
-    void* addr;
-    uint32_t size;
-    uint16_t index; // its place in the task's window list, KOS_TABLE_NONE for none
-} kos_window_t; // read through kos_window_addr, kos_window_size and kos_window_index
+// What the composition gave the calling task, found by the name the composition writes: "/raw/rtc",
+// "/shm/history", "/svc/sensor", or the name the task's `lines` give a line. The whole name: no part of it is
+// added or guessed. What a task was given is the task's, so a lookup answers the same in every thread.
+//
+// Each answers 0 with *out set, or, with *out all zero:
+//   -KOS_EINVAL  a null pointer.
+//   -KOS_ENOENT  the composition has no such name of that kind.
+//   -KOS_EACCES  it has, and this task was not given it, or no longer has a window like it at that place
+//                (kos_window_release). A name a task's `lines` give is that task's: -KOS_ENOENT for another.
 
 typedef struct
 {
     kos_cap_t cap;
     uint16_t index; // the line within its device
 } kos_line_t;
+
+// The declaration of the task the caller runs in, or NULL outside a declared task.
+kos_self_t const* kos_self(void);
+
+// Memory of `shared`, as kos_window_get answers it: `flags` says whether the task may write it.
+int kos_find_memory(char const* name, struct kos_window* out);
+// The registers of a device.
+int kos_find_device(char const* name, struct kos_window* out);
+// The ports of a device: `address` is the first one's number.
+int kos_find_ports(char const* name, struct kos_window* out);
+int kos_find_irq(char const* name, kos_line_t* out);
+// The endpoint of a path the task uses, to call.
+int kos_find_endpoint(char const* path, kos_cap_t* out);
+// The endpoint of the path the task serves, to receive on.
+int kos_find_served(char const* path, kos_cap_t* out);
+// What tells the task of `name`, which its `watches` lists: a task, a path, a device or an AMP node, written as
+// `watches` writes it. The event has one bit, for kos_event_wait. "/self/events" is all of them at once.
+// -KOS_ENOENT is a name no task watches.
+int kos_find_event(char const* name, struct kos_event* out);
+
+// For the program that serves a bus or a device to others:
+// The second endpoint of a bus the task serves or uses, on which a transaction runs (<kickos/sys/bus.h>). It exists
+// where a use of the path names `chip_selects`.
+int kos_find_hold(char const* path, kos_cap_t* out);
+// The I2C addresses that the uses of `path`, which the task serves, name between them, *count of them: a
+// client's badge has bit d for the d-th (<kickos/sys/rights.h>). One up to 0x7F is a 7-bit address and one past it
+// a 10-bit address. 0 with a count of 0 where no use names any.
+int kos_find_addresses(char const* path, uint16_t const** out, uint32_t* count);
+// The i-th task that watches the endpoint the task serves, for kos_notify: it raises that task's
+// bit of /self/events. -KOS_ENOENT past the last. *badge, where `badge` is not NULL, takes the badge that
+// task's requests carry, KOS_BADGE_NONE where its use names no right, so the test a server puts to a
+// request, kos_badge_grants (<kickos/sys/rights.h>), also says what it may tell the task.
+int kos_find_watcher(uint32_t i, kos_cap_t* out, uint32_t* badge);
 
 struct kos_task_status
 {
@@ -717,46 +746,6 @@ struct kos_task_status
     bool dependency_down; // never started: a server it uses is dead for good
 };
 
-// The declaration of the task the caller runs in, or NULL outside a declared task.
-kos_self_t const* kos_self(void);
-kos_cap_t kos_grant_endpoint(char const* name); // served or used
-// The second endpoint of a bus that is served or used, on which a transaction runs (<kickos/sys/bus.h>).
-// KOS_CAP_NONE for a path whose uses name no `chip_selects`.
-kos_cap_t kos_grant_hold(char const* name);
-// The I2C addresses that the uses of `name`, a path the caller serves, name between them, *count of them: a
-// client's badge has bit d for the d-th (<kickos/sys/rights.h>). One up to 0x7F is a 7-bit address and one past it
-// a 10-bit address. NULL and 0 where no use names any.
-uint16_t const* kos_grant_addresses(char const* name, uint32_t* count);
-kos_cap_t kos_grant_notify(char const* name);
-// The bit of /self/events that what the caller watches as `name` raises, as a mask for kos_notify_wait: a task,
-// a path or an AMP node, written as its `watches` writes it. 0 for a name it does not watch.
-uint32_t kos_grant_watch(char const* name);
-// The i-th task that watches the endpoint the caller serves, for kos_notify: it raises that task's
-// bit of /self/events. KOS_CAP_NONE past the last. *badge, where `badge` is not NULL, takes the badge that
-// task's requests carry, KOS_BADGE_NONE where its use names no right, so the test a server puts to a
-// request, kos_badge_grants (<kickos/sys/rights.h>), also says what it may tell the task.
-kos_cap_t kos_grant_watcher(uint32_t i, uint32_t* badge);
-kos_window_t kos_grant_mmio(char const* name);  // a device window
-kos_window_t kos_grant_mem(char const* name);   // a shared region
-kos_window_t kos_grant_ports(char const* name); // address: the first port
-kos_line_t kos_grant_irq(char const* name);
-// Where the task reaches the window: the physical base on a region board, where the kernel
-// mapped it on a translating one.
-static inline void* kos_window_addr(kos_window_t window)
-{
-    return window.addr;
-}
-// The declared size, a region's rounded as admission rounds it.
-static inline uint32_t kos_window_size(kos_window_t window)
-{
-    return window.size;
-}
-// Its place in the task's window list, which kos_window_get and the peripheral calls take. A place,
-// like the address it answers for, is the task's: the same window in each of its threads.
-static inline uint32_t kos_window_index(kos_window_t window)
-{
-    return window.index;
-}
 // The i-th task the caller's declaration watches, the one bit i of /self/events stands for, or the
 // task that serves the i-th path it watches, itself for a device it drives, read from record i of its own /self/status. 0, or -KOS_EINVAL (a null `out`, i past the last, or no status window
 // held), or -KOS_ENOTSUP where the i-th entry is an AMP node, which is no task, `out` then untouched. A record the init is writing is slept on until the write ends.
@@ -855,6 +844,8 @@ void kos_panic(char const* msg) __attribute__((noreturn));
 int kos_irq_claim(int line, unsigned int flags, kos_cap_t* out_cap);
 // Rearm early after servicing the device, allowing IRQs during later work.
 // Optional: kos_notify_wait rearms on entry. Repeated acks have no effect.
+// The first one arms a line just claimed and watched, as the first wait does, and like it drops what an
+// edge line raised before. It takes no bit, so it is how to arm a line ahead of its device.
 // -KOS_EINVAL for a line attached to no notification: arming it would open a source whose
 // raise lands nowhere. -KOS_EPERM also for a caller not pinned to the line's claim core.
 // Unmask the line: 0, -KOS_EBADF/-KOS_EACCES (no KOS_CAP_WAIT)/-KOS_EPERM/-KOS_EINVAL.
@@ -913,6 +904,12 @@ int kos_notify(kos_cap_t notify_cap);
 // exactly the core the attached lines were claimed on), EAGAIN (KOS_POLL with no bit of `mask`
 // pending), ETIMEDOUT, ECANCELED. *out_bits reads 0 on every error.
 int kos_notify_wait(kos_cap_t notify_cap, uint32_t mask, kos_monotonic_t until, uint32_t* out_bits);
+// kos_notify_wait for an event a lookup or a driver handle gave. WAIT ONLY ON BITS YOU WERE GIVEN: a raised bit
+// goes to one waiter, so a wide mask takes the wake of a driver that waits in another thread.
+static inline int kos_event_wait(struct kos_event event, kos_monotonic_t until, uint32_t* out_bits)
+{
+    return kos_notify_wait(event.notification, event.bits, until, out_bits);
+}
 
 // Running core clock in Hz. 0 if the backend has no silicon core clock (host sim, QEMU virt).
 // On x86_64, the timestamp counter's rate.

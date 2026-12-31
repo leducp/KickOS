@@ -39,13 +39,12 @@ namespace
         kos::print(s);
     }
 
-    // Open the bus and issue the one device handle this app uses. Returns the achieved bit
-    // clock, or a negative kos_errno; *dev is valid on success only.
+    // Open the bus and issue the one device handle this app uses. Returns 0, or a negative
+    // kos_errno; *dev is valid on success only.
     int32_t open_device(struct kos_spi_bus* bus, struct kos_spi_device* dev, uint32_t hz, uint8_t cs)
     {
 #if K64DSPI_LOCAL
-        struct kos_spi_bus_config const bcfg = {}; // the engine polls its FIFOs
-        int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", &bcfg);
+        int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", nullptr);
         reached("bus open", brc);
 #else
         int32_t const brc = kos_spi_bus_connect(bus, "/dev/spi0");
@@ -64,22 +63,12 @@ namespace
         return kos_spi_device_open(dev, bus, &dcfg);
     }
 
-    // Returns 0, or the open's negative kos_errno.
-    int32_t print_open(int32_t hz, struct kos_spi_device const* dev)
+    int32_t print_open(int32_t rc, struct kos_spi_device const* dev)
     {
-        int32_t rc = 0;
         unsigned long achieved = 0ul;
-        if (hz > 0)
+        if (rc == 0)
         {
             achieved = static_cast<unsigned long>(dev->hz);
-        }
-        else
-        {
-            rc = hz;
-            if (rc == 0)
-            {
-                rc = -1;
-            }
         }
         char s[80];
         ksnprintf(s, sizeof(s), "[k64dspi] device open rc=%d achieved=%lu Hz\n", static_cast<int>(rc),
@@ -95,9 +84,9 @@ namespace
     {
         struct kos_spi_bus bus;
         struct kos_spi_device dev;
-        int32_t const hz = open_device(&bus, &dev, /*hz=*/1000000u, KOS_SPI_CS_NONE);
+        int32_t const opened = open_device(&bus, &dev, /*hz=*/1000000u, KOS_SPI_CS_NONE);
         kickos::apps::spi_loopback::Run run("k64dspi");
-        run.report("device open", print_open(hz, &dev), true);
+        run.report("device open", print_open(opened, &dev), true);
         run.transfers(&dev);
         return run.verdict();
     }
@@ -140,8 +129,8 @@ namespace
     {
         struct kos_spi_bus bus;
         struct kos_spi_device dev;
-        int32_t const hz = open_device(&bus, &dev, /*hz=*/10000000u, D9);
-        print_open(hz, &dev);
+        int32_t const opened = open_device(&bus, &dev, /*hz=*/10000000u, D9);
+        print_open(opened, &dev);
 
         bool pass = false;
         int32_t rc = 0;

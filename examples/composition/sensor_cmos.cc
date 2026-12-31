@@ -29,29 +29,30 @@ namespace
         return v;
     }
 
-    bool read_register(kos_window_t ports, uint32_t reg, uint8_t* out)
+    bool read_register(struct kos_window const& ports, uint32_t reg, uint8_t* out)
     {
-        if (kos_port_reg_write(kos_window_index(ports), INDEX, reg) != 0)
+        if (kos_port_reg_write(ports.place, INDEX, reg) != 0)
         {
             return false;
         }
-        *out = inb(static_cast<uint16_t>(reinterpret_cast<uintptr_t>(kos_window_addr(ports)) + DATA_OFFSET));
+        *out = inb(static_cast<uint16_t>(reinterpret_cast<uintptr_t>(ports.address) + DATA_OFFSET));
         return true;
     }
 }
 
 int main(int, char**)
 {
-    // A port lookup answers the same handle as a memory one; its address is the first port.
-    kos_window_t const rtc_ports = kos_grant_ports("/raw/cmos_rtc");
-    kos_window_t const history_window = kos_grant_mem("/shm/history");
-    auto const hist = static_cast<history*>(kos_window_addr(history_window));
-    kos_cap_t const served = kos_grant_endpoint("/svc/sensor");
-    if (kos_window_size(rtc_ports) <= DATA_OFFSET or hist == nullptr
-        or kos_window_size(history_window) < sizeof(history))
+    // A port lookup answers the same struct as a memory one; its address is the first port.
+    struct kos_window rtc_ports;
+    struct kos_window shared;
+    kos_cap_t served = KOS_CAP_NONE;
+    if (kos_find_ports("/raw/cmos_rtc", &rtc_ports) != 0 or kos_find_memory("/shm/history", &shared) != 0
+        or kos_find_served("/svc/sensor", &served) != 0 or rtc_ports.size <= DATA_OFFSET
+        or shared.size < sizeof(history))
     {
         return 0;
     }
+    auto const hist = static_cast<history*>(shared.address);
 
     struct kos_reply_recv_opts opts;
     kos_reply_t reply = KOS_REPLY_NONE;

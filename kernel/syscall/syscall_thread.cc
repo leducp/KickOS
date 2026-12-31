@@ -81,13 +81,13 @@ namespace kickos
             {
                 return 0; // the switch loads a port window; nothing is mapped
             }
-            arch_phys_addr_t pa = w.base;
+            arch_phys_addr_t pa = window_base(w);
             uint32_t rights = ARCH_MAP_R | ARCH_MAP_W;
             enum arch_map_memtype type = ARCH_MAP_DEVICE;
             Domain* donor = nullptr;
             if (w.kind == KOS_WINDOW_MEMORY)
             {
-                pa = aspace_frame_of(w.base);
+                pa = aspace_frame_of(window_base(w));
                 type = ARCH_MAP_NORMAL;
                 donor = thread_domain(sched::current());
                 if ((w.flags & KOS_WINDOW_RO) != 0)
@@ -118,7 +118,7 @@ namespace kickos
         {
             kos_window const& w = list[i];
             Thread* const c = sched::current();
-            if (w.size == 0 or w.base + w.size < w.base)
+            if (w.size == 0 or window_base(w) + w.size < window_base(w))
             {
                 return -KOS_EINVAL;
             }
@@ -127,7 +127,7 @@ namespace kickos
 #if KICKOS_ARCH_HAS_PORTS
                 // Exclusive as a device window is, and inside an aperture the chip states, which
                 // holds none of the kernel's ports and nothing that writes memory.
-                if (w.flags != 0 or w.base + w.size > 0x10000u)
+                if (w.flags != 0 or window_base(w) + w.size > 0x10000u)
                 {
                     return -KOS_EINVAL;
                 }
@@ -135,11 +135,11 @@ namespace kickos
                 {
                     return -KOS_EPERM;
                 }
-                if (not port_aperture_ok(w.base, w.size))
+                if (not port_aperture_ok(window_base(w), w.size))
                 {
                     return -KOS_EINVAL;
                 }
-                if (not port_window_free(w.base, w.size))
+                if (not port_window_free(window_base(w), w.size))
                 {
                     return -KOS_EBUSY;
                 }
@@ -157,7 +157,7 @@ namespace kickos
                 // One window per source base: a list names a block once.
                 for (uint16_t j = 0; j < i; j++)
                 {
-                    if (list[j].kind == KOS_WINDOW_MEMORY and list[j].base == w.base)
+                    if (list[j].kind == KOS_WINDOW_MEMORY and window_base(list[j]) == window_base(w))
                     {
                         return -KOS_EINVAL;
                     }
@@ -177,7 +177,7 @@ namespace kickos
                 VirtualRange const* e = nullptr;
                 if (own != nullptr)
                 {
-                    e = own->at_base(w.base);
+                    e = own->at_base(window_base(w));
                 }
                 if (e == nullptr or not vr_caller_nameable(e) or (e->flags & VR_BORROWED) != 0
                     or e->pages != (w.size + g - 1u) / g)
@@ -187,20 +187,20 @@ namespace kickos
                 uint8_t type = ARCH_MAP_NORMAL;
                 if ((w.flags & KOS_WINDOW_UNCACHED) != 0)
                 {
-                    if (not grant_memtype_at(ARCH_MAP_NOCACHE, aspace_frame_of(w.base),
+                    if (not grant_memtype_at(ARCH_MAP_NOCACHE, aspace_frame_of(window_base(w)),
                                              static_cast<size_t>(e->pages) * g))
                     {
                         return -KOS_ENOTSUP;
                     }
                     type = ARCH_MAP_NOCACHE;
                 }
-                if (not aspace_frames_type_ok(aspace_frame_of(w.base), e->pages, type, nullptr))
+                if (not aspace_frames_type_ok(aspace_frame_of(window_base(w)), e->pages, type, nullptr))
                 {
                     return -KOS_EBUSY; // mapped elsewhere with another memory type
                 }
                 return 0;
 #else
-                return ram_region_admit(c, w.base, w.size, window_memory_attr(w.flags),
+                return ram_region_admit(c, window_base(w), w.size, window_memory_attr(w.flags),
                                         RAM_ADMIT_GRANT);
 #endif
             }
@@ -212,22 +212,22 @@ namespace kickos
             {
                 return -KOS_EPERM;
             }
-            int const drc = grant_device_window_admit(w.base, w.size);
+            int const drc = grant_device_window_admit(window_base(w), w.size);
             if (drc != 0)
             {
                 return drc;
             }
             // A bus master reaches memory by physical address past every unit.
-            if (grant_window_bus_master(w.base, w.size)
+            if (grant_window_bus_master(window_base(w), w.size)
                 and not cap_check_authority(c, AUTH_BUS_MASTER))
             {
                 return -KOS_EPERM;
             }
-            if (not dev_window_free(w.base, w.size))
+            if (not dev_window_free(window_base(w), w.size))
             {
                 return -KOS_EBUSY; // already held: no stealing
             }
-            if (console_window_withheld(w.base, w.size, into))
+            if (console_window_withheld(window_base(w), w.size, into))
             {
                 return -KOS_EBUSY;
             }
@@ -249,7 +249,7 @@ namespace kickos
                 return rc;
             }
             if (place >= KICKOS_MAX_THREAD_WINDOWS
-                or (w.kind == KOS_WINDOW_DEVICE and not t->set.has_room(w.base, w.size)))
+                or (w.kind == KOS_WINDOW_DEVICE and not t->set.has_room(window_base(w), w.size)))
             {
                 return -KOS_ENOMEM;
             }
@@ -626,7 +626,7 @@ namespace kickos
                 {
                     type = ARCH_MAP_NOCACHE;
                 }
-                aspace_reservation_note(own, w.base, w.size, type);
+                aspace_reservation_note(own, window_base(w), w.size, type);
             }
         }
 #endif
@@ -1916,7 +1916,7 @@ namespace kickos
 #if KICKOS_ARCH_HAS_PORTS
             if (w.kind == KOS_WINDOW_PORTS)
             {
-                if (console_window_served(w.base, w.size, c->task))
+                if (console_window_served(window_base(w), w.size, c->task))
                 {
                     return -KOS_EBUSY;
                 }
@@ -1933,12 +1933,12 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
             Domain* const d = thread_domain(c);
             VirtualRanges* const ranges = domain_ranges_mut(d);
-            bool const taken = ranges->unwind(w.base, ranges->at_base(w.base)->pages,
+            bool const taken = ranges->unwind(window_base(w), ranges->at_base(window_base(w))->pages,
                                               window_holder(c));
             KICKOS_ASSERT(taken);
             PresyncRecord* const record = presync_record();
             record->map_into = d;
-            record->map_at = w.base;
+            record->map_at = window_base(w);
             (void)presync_map_unwind_pass(lock);
 #else
             task_device_drop(c->task, r->base);

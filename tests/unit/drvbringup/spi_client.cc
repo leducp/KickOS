@@ -5,7 +5,6 @@
 // what the caller asked, and a reply the service malformed is the peer's failure, never the caller's
 // argument.
 
-#include <kickos/driver/served.h>
 #include <kickos/driver/spi.h>
 
 #include <kickos/sys.h>
@@ -56,18 +55,21 @@ extern "C"
     }
 }
 
-int32_t kickos::driver::served_endpoint(char const* path)
+extern "C" int kos_find_endpoint(char const* path, kos_cap_t* out)
 {
+    *out = 0u;
     if (strcmp(path, BUS) == 0)
     {
-        return static_cast<int32_t>(BUS_EP);
+        *out = BUS_EP;
+        return 0;
     }
     return -KOS_ENOENT;
 }
 
-extern "C" kos_cap_t kos_grant_hold(char const*)
+extern "C" int kos_find_hold(char const*, kos_cap_t* out)
 {
-    return HOLD_EP;
+    *out = HOLD_EP;
+    return 0;
 }
 
 namespace
@@ -87,7 +89,12 @@ namespace
         {
             struct kos_spi_device_config cfg = {};
             cfg.hz = 1000000u;
-            return kos_spi_device_open(&dev, &bus, &cfg);
+            int32_t const rc = kos_spi_device_open(&dev, &bus, &cfg);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            return static_cast<int32_t>(dev.hz); // the rate, for the cases to check
         }
 
         int32_t transfer(uint32_t len)
@@ -138,7 +145,8 @@ namespace
         cfg.cs = 3u;
         cfg.mode = KOS_BUS_MODE_CPHA | KOS_BUS_MODE_LSB_FIRST;
         cfg.word_bits = 7u;
-        ASSERT_EQ(kos_spi_device_open(&p.dev, &p.bus, &cfg), 1000000);
+        ASSERT_EQ(kos_spi_device_open(&p.dev, &p.bus, &cfg), 0);
+        ASSERT_EQ(p.dev.hz, 1000000u);
         EXPECT_EQ(g_ep, BUS_EP);
         ASSERT_EQ(g_request.size(), sizeof(struct kos_bus_req));
         struct kos_bus_req req = sent<struct kos_bus_req>(0u);

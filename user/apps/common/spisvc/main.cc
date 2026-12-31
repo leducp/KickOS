@@ -65,7 +65,7 @@ int main(int, char**)
     struct kos_spi_device_config device_cfg = {};
     device_cfg.hz = 1000000u;
     rc = kos_spi_device_open(&device, &bus, &device_cfg);
-    arm("the rate is the server's answer", rc == 500000, rc);
+    arm("the rate is the server's answer", rc == 0 and device.hz == 500000u, static_cast<int>(device.hz));
     arm("one byte", complemented(&device, 1u), 0);
     arm("the longest transfer", complemented(&device, KOS_SPI_XFER_MAX), 0);
 

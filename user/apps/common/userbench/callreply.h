@@ -183,7 +183,7 @@ namespace bench
         {
             return nullptr;
         }
-        return reinterpret_cast<XtWords*>(w.base);
+        return static_cast<XtWords*>(w.address);
     }
 
     // The leader posts first and times the whole run.

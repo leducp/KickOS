@@ -26,8 +26,6 @@ namespace
 {
     namespace console = kickos::console;
 
-    // Whatever its task watches: a bit that is not the UART's costs one pass that finds nothing.
-    constexpr uint32_t ANY_EVENT = 0xFFFFFFFFu;
     constexpr uint32_t BAUD = 115200u;
     // 3 %, how far from BAUD the nearest rate of a divider may be.
     constexpr uint32_t BAUD_SLACK = BAUD * 3u / 100u;
@@ -59,6 +57,16 @@ namespace
     [[noreturn]] void end(int32_t error)
     {
         exit(-error);
+    }
+
+    // The bytes a read or a write moved: none is the only refusal of an own UART.
+    uint32_t moved(int32_t count)
+    {
+        if (count < 0)
+        {
+            return 0u;
+        }
+        return static_cast<uint32_t>(count);
     }
 
     size_t status_reply(unsigned char* msg, int32_t status, uint32_t len)
@@ -119,7 +127,7 @@ namespace
                     have = may_leave;
                 }
                 // Called with nothing to send too, which is what disarms the transmit interrupt.
-                took = static_cast<uint32_t>(kos_uart_write(&uart_, oldest, have));
+                took = moved(kos_uart_write(&uart_, oldest, have));
                 kos_byte_ring_drop(&tx_, took);
                 may_leave -= took;
             } while (took == have and may_leave != 0u);
@@ -142,7 +150,7 @@ namespace
             uint32_t const lost = rx_lost();
             bool const sending = kos_byte_ring_used(&tx_) != 0u;
             unsigned char seg[SEGMENT];
-            uint32_t const got = static_cast<uint32_t>(kos_uart_read(&uart_, seg, SEGMENT));
+            uint32_t const got = moved(kos_uart_read(&uart_, seg, SEGMENT));
             uint32_t const queued = kos_byte_ring_push(&rx_, seg, got);
             kos_counter_increment(&stats_.rx_dropped, got - queued);
             send_queued();
@@ -164,31 +172,34 @@ namespace
             return took;
         }
 
+        int32_t rate() const
+        {
+            return static_cast<int32_t>(uart_.baud);
+        }
+
         // Returns the rate, or the refusal with the setting before it running again.
         int32_t reopen(struct kos_uart_config const& cfg)
         {
             (void)kos_uart_close(&uart_);
-            int32_t const rate = kos_uart_open(&uart_, device_, &cfg);
-            if (rate > 0)
+            int32_t const rc = kos_uart_open(&uart_, device_, &cfg);
+            if (rc == 0)
             {
                 cfg_ = cfg;
-                rate_ = rate;
                 kos_byte_ring_drop(&rx_, kos_byte_ring_used(&rx_));
-                return rate;
+                return rate();
             }
-            rate_ = kos_uart_open(&uart_, device_, &cfg_);
-            if (rate_ <= 0)
+            int32_t const back = kos_uart_open(&uart_, device_, &cfg_);
+            if (back != 0)
             {
-                end(rate_);
+                end(back);
             }
-            return rate;
+            return rc;
         }
 
         // Whether BAUD names the rate a console adopted, which is the nearest its divider has.
         bool adopted_baud() const
         {
-            uint32_t const rate = static_cast<uint32_t>(rate_);
-            return cfg_.baud == 0u and rate >= BAUD - BAUD_SLACK and rate <= BAUD + BAUD_SLACK;
+            return cfg_.baud == 0u and uart_.baud >= BAUD - BAUD_SLACK and uart_.baud <= BAUD + BAUD_SLACK;
         }
 
         // What a KOS_UART_CONFIGURE is answered without the UART: the rate in place, or a refusal. 0 where
@@ -209,12 +220,12 @@ namespace
             {
                 return bad;
             }
-            bool const same_rate = ask->baud == cfg_.baud or ask->baud == static_cast<uint32_t>(rate_)
+            bool const same_rate = ask->baud == cfg_.baud or ask->baud == uart_.baud
                                    or (ask->baud == BAUD and adopted_baud());
             if (same_rate and ask->data_bits == cfg_.data_bits and ask->parity == cfg_.parity
                 and ask->stop_bits == cfg_.stop_bits)
             {
-                return rate_;
+                return rate();
             }
             if (not kos_badge_grants(badge, KOS_RIGHT_CONFIG))
             {
@@ -423,7 +434,7 @@ namespace
             {
                 if (kos_byte_ring_space(&tx_) == 0u)
                 {
-                    int const rc = kos_notify_wait(events_, ANY_EVENT, kept_until(), nullptr);
+                    int const rc = kos_event_wait(uart_.event, kept_until(), nullptr);
                     if (rc == 0)
                     {
                         serve_interrupt();
@@ -473,20 +484,11 @@ namespace
             console_ = (kos_self()->flags & KOS_TABLE_TASK_CONSOLE) != 0u;
             kos_byte_ring_init(&tx_, tx_bytes_, TX_SIZE);
             kos_byte_ring_init(&rx_, rx_bytes_, RX_SIZE);
-            uint32_t badge = KOS_BADGE_NONE;
-            for (kos_cap_t cap = kos_grant_watcher(0u, &badge); cap != KOS_CAP_NONE;
-                 cap = kos_grant_watcher(watcher_count_, &badge))
+            Watcher found = {};
+            while (kos_find_watcher(watcher_count_, &found.cap, &found.badge) == 0)
             {
-                watchers_[watcher_count_] = {cap, badge};
+                watchers_[watcher_count_] = found;
                 watcher_count_++;
-            }
-            events_ = kos_grant_notify("/self/events");
-            // The first wait forgets what an edge line raised before it, so it comes ahead of the
-            // open.
-            int const armed = kos_notify_wait(events_, ANY_EVENT, KOS_POLL, nullptr);
-            if (armed != 0 and armed != -KOS_EAGAIN)
-            {
-                end(armed);
             }
             kos_uart_stats_measure(&stats_, KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED | KOS_UART_STAT_RX_DROPPED
                                                  | KOS_UART_STAT_IRQ_WAKES | KOS_UART_STAT_IRQ_SPURIOUS);
@@ -494,34 +496,45 @@ namespace
             cfg_.data_bits = 8u;
             cfg_.parity = KOS_UART_PARITY_NONE;
             cfg_.stop_bits = 1u;
+            int32_t opened = -KOS_ENOTSUP;
             if (console_)
             {
                 // The rate the kernel left, which a board may boot without.
-                rate_ = kos_uart_open(&uart_, device, &cfg_);
+                opened = kos_uart_open(&uart_, device, &cfg_);
             }
-            if (rate_ == 0 or rate_ == -KOS_ENOTSUP)
+            if (opened == -KOS_ENOTSUP)
             {
                 cfg_.baud = BAUD;
-                rate_ = kos_uart_open(&uart_, device, &cfg_);
+                opened = kos_uart_open(&uart_, device, &cfg_);
             }
-            if (rate_ <= 0)
+            if (opened == 0 and uart_.event.bits == 0u)
             {
-                end(rate_);
+                opened = -KOS_EACCES; // it does not watch its UART, and this program does not poll
+            }
+            if (opened != 0)
+            {
+                end(opened);
             }
         }
 
         [[noreturn]] void run(char const* path)
         {
+            kos_cap_t ep = KOS_CAP_NONE;
+            int const served = kos_find_served(path, &ep);
+            if (served != 0)
+            {
+                end(served);
+            }
             struct kos_reply_recv_opts opts;
-            kos_reply_recv_opts_init(&opts, kos_grant_endpoint(path), 0u, KOS_NEVER);
-            opts.notify_cap = events_;
+            kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
+            opts.notify_cap = uart_.event.notification;
             unsigned char msg[KOS_EP_MSG_MAX];
             kos_reply_t client = KOS_REPLY_NONE;
             size_t answer = 0u;
             while (true)
             {
                 opts.until = kept_until();
-                opts.notify = ANY_EVENT;
+                opts.notify = uart_.event.bits;
                 int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
                 client = KOS_REPLY_NONE;
                 answer = 0u;
@@ -555,11 +568,9 @@ namespace
 
     private:
         char const* device_ = nullptr;
-        kos_cap_t events_ = KOS_CAP_NONE;
         struct kos_uart uart_ = {};
         struct kos_uart_config cfg_ = {};
         struct kos_uart_stats stats_ = {};
-        int32_t rate_ = 0;
         bool console_ = false;
         kickos::Atomic<uint32_t, kickos::Order::RELAXED> mode_{0u};
         struct kos_byte_ring tx_ = {};

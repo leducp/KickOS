@@ -10,6 +10,7 @@
 // ended too, the init is out of restarts and drops the endpoint, so a line is refused. Every
 // verdict is main's exit status.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/emit.h>
@@ -30,16 +31,16 @@ namespace
     }
 
     // One death of the driver, as the init reports it on bit 0.
-    bool death_seen(kos_cap_t events)
+    bool death_seen(struct kos_event const& events)
     {
         uint32_t bits = 0;
-        return kos_notify_wait(events, 1u, KOS_NEVER, &bits) == 0 and (bits & 1u) != 0;
+        return kos_event_wait(events, KOS_NEVER, &bits) == 0 and (bits & 1u) != 0;
     }
 }
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/self/events");
+    struct kos_event const events = kickos::apps::event("/self/events");
     if (kos_thread_set_priority(ABOVE_DRIVER) != 0)
     {
         exit(4);

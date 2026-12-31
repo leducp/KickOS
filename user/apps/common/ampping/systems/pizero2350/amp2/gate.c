@@ -34,20 +34,19 @@ void ampping_gate_serve(struct ampbook_row* book)
 
 void ampping_gate_report(struct ampbook_row* book)
 {
-    kos_window_t const uart0 = kos_grant_mmio("/raw/uart0");
-    uintptr_t const base = (uintptr_t)kos_window_addr(uart0);
-    if (base == 0u)
+    struct kos_window uart0;
+    if (kos_find_device("/raw/uart0", &uart0) != 0)
     {
         printf("ampping: gate: node %u holds no uart0\n", (unsigned)KOS_AMP_SELF_NODE);
         return;
     }
-    int const rc = kos_periph_enable(kos_window_index(uart0));
+    int const rc = kos_periph_enable(uart0.place);
     if (rc != 0)
     {
         printf("ampping: gate: node %u could not enable its uart0, rc %d\n", (unsigned)KOS_AMP_SELF_NODE, rc);
         return;
     }
-    uint32_t const held = gate_read32(base + GATE_PERIPHID0);
+    uint32_t const held = gate_read32((uintptr_t)uart0.address + GATE_PERIPHID0);
     (void)book;
     printf("ampping: gate: node %u read 0x%x from its uart0\n", (unsigned)KOS_AMP_SELF_NODE, (unsigned)held);
 }

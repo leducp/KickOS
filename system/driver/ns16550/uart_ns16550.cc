@@ -339,6 +339,7 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
 int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     uint32_t got = 0;
+    bool empty = false;
     for (uint32_t seen = 0; seen < n; seen++)
     {
         bool dropped = false;
@@ -349,13 +350,14 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         }
         if ((lsr & ns::LSR_DR) == 0u)
         {
+            empty = true;
             break;
         }
         dst[got] = static_cast<unsigned char>(ns::rd(u->regs, ns::REG_RBR));
         got++;
     }
     kos_counter_increment(&u->stats->rx_bytes, got);
-    return static_cast<int32_t>(got);
+    return kickos::driver::front::read_count(got, empty);
 }
 
 int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)

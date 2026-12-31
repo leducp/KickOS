@@ -134,7 +134,12 @@ namespace
         dcfg.hz = hz;
         dcfg.word_bits = 8u;
         dcfg.cs = 0u;
-        return kos_spi_device_open(d, b, &dcfg);
+        int32_t const rc = kos_spi_device_open(d, b, &dcfg);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        return static_cast<int32_t>(d->hz); // the rate, for the cases to check
     }
 
     class DspiStall : public ::testing::Test
@@ -222,6 +227,18 @@ extern "C"
     int kos_pin_trigger_set(kos_pin_t, uint32_t)
     {
         return -KOS_ENXIO;
+    }
+
+    int kos_notify_badge(kos_cap_t, uint32_t, kos_cap_t*)
+    {
+        ADD_FAILURE() << "no engine watches a pin";
+        return -KOS_ENOSYS;
+    }
+
+    int kos_handle_close(kos_cap_t)
+    {
+        ADD_FAILURE() << "no engine watches a pin";
+        return -KOS_ENOSYS;
     }
 
     int kos_watch(enum kos_watch_kind, uint32_t, uintptr_t, kos_cap_t, kos_cap_t*)
@@ -598,7 +615,6 @@ TEST_F(DspiStall, an_open_by_name_answers_for_the_name_and_for_the_grant)
     EXPECT_EQ(kos_spi_bus_open(&other, BUS, &cfg), -KOS_EACCES) << "the device's grant is not held";
     EXPECT_EQ(other.regs, 0u);
     EXPECT_EQ(kos_spi_bus_open(&other, nullptr, &cfg), -KOS_EINVAL);
-    EXPECT_EQ(kos_spi_bus_open(&other, BUS, nullptr), -KOS_EINVAL);
     EXPECT_EQ(kos_spi_bus_open(nullptr, BUS, &cfg), -KOS_EINVAL);
     EXPECT_EQ(g_enables, 0u);
 }

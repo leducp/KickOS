@@ -17,8 +17,14 @@ namespace driver_witness
     constexpr uint32_t SERVED = 5u;
 
     // Answers SERVED requests on `ep`, then returns 0, or the errno of the call that failed.
-    inline int serve(kos_cap_t ep)
+    inline int serve(char const* path)
     {
+        kos_cap_t ep = KOS_CAP_NONE;
+        int const found = kos_find_served(path, &ep);
+        if (found != 0)
+        {
+            return -found;
+        }
         uint32_t served = 0u;
         while (served < SERVED)
         {

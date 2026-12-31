@@ -112,13 +112,12 @@ namespace
 
     // One transaction's view of the channel. `issued` counts the bytes handed to ICDRT since the
     // last START or restart, `address` how many of them are address bytes. `parks` falls when
-    // kos_notify_wait refuses this thread, and every later wait polls the clock; `settling` is
+    // kos_event_wait refuses this thread, and every later wait polls the clock; `settling` is
     // the cleanup, which outlives that refusal.
     struct Run
     {
         uintptr_t win;
-        kos_cap_t notify;
-        uint32_t events;
+        struct kos_event event;
         kos_monotonic_t until;
         uint32_t issued;
         uint32_t address;
@@ -455,7 +454,7 @@ namespace
             int waited = 0;
             if ((r8(win + rr::ICSR2) & (want | fail)) == 0u)
             {
-                waited = kos_notify_wait(run.notify, run.events, until, nullptr);
+                waited = kos_event_wait(run.event, until, nullptr);
             }
             r8(win + rr::ICIER) = rr::ICIER_NONE;
             if (waited == -KOS_ETIMEDOUT)
@@ -912,9 +911,9 @@ namespace
 int32_t bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* device,
                         struct kos_i2c_bus_config const* cfg)
 {
-    if (cfg->events == 0u)
+    if (cfg->event.bits == 0u)
     {
-        return -KOS_EINVAL;
+        return -KOS_EACCES;
     }
     board::device const* const row =
         kickos::driver::board_device_over(board::devices, board::device_count, device);
@@ -944,8 +943,7 @@ int32_t bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* devi
 
     b->regs = win;
     b->window = static_cast<uint16_t>(window);
-    b->notify = cfg->notify;
-    b->events = cfg->events;
+    b->event = cfg->event;
     b->board = row;
     return 0;
 }
@@ -988,7 +986,7 @@ int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_
                  unsigned char* buf, uint32_t len, kos_monotonic_t until, uint32_t* xferred)
 {
     uintptr_t const win = d->bus->regs;
-    Run run = {win, d->bus->notify, d->bus->events, until, 0u, 0u, 0u, true, false};
+    Run run = {win, d->bus->event, until, 0u, 0u, 0u, true, false};
     int64_t const period_ns = period_max_ns(d->hz);
 
     int32_t rc = apply_rate(win, d->prog[PROG_RATE]);

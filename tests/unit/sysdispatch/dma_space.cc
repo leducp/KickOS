@@ -188,7 +188,7 @@ namespace kickos
             {
                 kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
                 *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) =
-                    {STUB_DEVICE_BASE, STUB_DEVICE_SIZE, KOS_WINDOW_DEVICE, 0};
+                    {reinterpret_cast<void*>(STUB_DEVICE_BASE), STUB_DEVICE_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
                 p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
                 p->window_count = 1;
                 kos_task_t t = KOS_TASK_NONE;

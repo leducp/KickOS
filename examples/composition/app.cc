@@ -25,7 +25,11 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const sensor = kos_grant_endpoint("/svc/sensor");
+    kos_cap_t sensor = KOS_CAP_NONE;
+    if (kos_find_endpoint("/svc/sensor", &sensor) != 0)
+    {
+        return 1;
+    }
 
     uint32_t last = 0;
     unsigned same = 0;

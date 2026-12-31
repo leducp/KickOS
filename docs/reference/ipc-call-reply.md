@@ -980,10 +980,9 @@ watches: [/amp/node1]
 ```
 
 ```c
-kos_cap_t const events = kos_grant_notify("/self/events");
-uint32_t const gone = kos_grant_watch("/amp/node1");
-uint32_t bits = 0;
-kos_notify_wait(events, gone, KOS_NEVER, &bits);
+struct kos_event gone;
+kos_find_event("/amp/node1", &gone);
+kos_event_wait(gone, KOS_NEVER, NULL);
 ```
 
 The bit is raised once, in the same doorbell service that ends the calls parked on that node. Where the node

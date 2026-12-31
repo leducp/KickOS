@@ -36,13 +36,14 @@ static uint32_t mortal_hold(uint32_t took)
 
 int main(void)
 {
-    kos_cap_t const ep = kos_grant_endpoint(AMP_MORTAL_NAME);
-    kos_window_t const share = kos_grant_mem("/shm/share");
-    unsigned char* const view = (unsigned char*)kos_window_addr(share);
-    if (ep == KOS_CAP_NONE or view == NULL or kos_window_size(share) < (KOS_AMP_SELF_NODE + 1u) * AMP_SHARE_LINE)
+    kos_cap_t ep;
+    struct kos_window share;
+    if (kos_find_served(AMP_MORTAL_NAME, &ep) != 0 or kos_find_memory("/shm/share", &share) != 0
+        or share.size < (KOS_AMP_SELF_NODE + 1u) * AMP_SHARE_LINE)
     {
         exit(1);
     }
+    unsigned char* const view = share.address;
     unsigned char* const line = view + KOS_AMP_SELF_NODE * AMP_SHARE_LINE;
     uint32_t* const lives = (uint32_t*)(line + AMP_LIVES_WORD);
     uint32_t const life = __atomic_load_n(lives, __ATOMIC_RELAXED) + 1u;

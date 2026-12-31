@@ -10,6 +10,7 @@
 // The server also takes the `args` its composition states, at each of its starts.
 // Emulator images only.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -110,7 +111,7 @@ namespace
 int main(int, char**)
 {
     // The server's first start, which the init makes once this receive makes main ready.
-    kos_cap_t const svc = kos_grant_endpoint("/svc/report");
+    kos_cap_t const svc = kickos::apps::served("/svc/report");
     Report first{-1, -1, 0, 0, 0, 0};
     kos_reply_t first_reply = KOS_REPLY_NONE;
     bool const server_up = server_call(svc, &first, &first_reply);

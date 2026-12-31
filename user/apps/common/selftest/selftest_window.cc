@@ -70,14 +70,14 @@ namespace selftest
             if (w.kind == KOS_WINDOW_PORTS)
             {
                 uint8_t v = 0;
-                uint16_t const port = static_cast<uint16_t>(w.base);
+                uint16_t const port = static_cast<uint16_t>(reinterpret_cast<uintptr_t>(w.address));
                 __asm__ volatile("inb %1, %0" : "=a"(v) : "Nd"(port) : "memory");
                 return;
             }
 #endif
             if (WR_LOADS or not held)
             {
-                (void)*reinterpret_cast<uint32_t const volatile*>(w.base);
+                (void)*static_cast<uint32_t const volatile*>(w.address);
             }
         }
 
@@ -111,15 +111,15 @@ namespace selftest
 #if KICKOS_HAVE_ASPACE && defined(__x86_64__)
             if (ports)
             {
-                *dev = {other_com(), 8u, KOS_WINDOW_PORTS, 0};
+                *dev = {reinterpret_cast<void*>(other_com()), 8u, 0u, KOS_WINDOW_PORTS, 0};
                 return kos_window_take(dev, &place);
             }
 #endif
 #if defined(KICKOS_SELFTEST_SPARE_DEV)
-            *dev = {KICKOS_SELFTEST_SPARE_DEV, 0x1000u, KOS_WINDOW_DEVICE, 0};
+            *dev = {reinterpret_cast<void*>(KICKOS_SELFTEST_SPARE_DEV), 0x1000u, 0u, KOS_WINDOW_DEVICE, 0};
             return kos_window_take(dev, &place);
 #elif KICKOS_ARCH_SIM
-            *dev = {KICKOS_SELFTEST_DEV_BASE, 0x10000u, KOS_WINDOW_DEVICE, 0};
+            *dev = {reinterpret_cast<void*>(KICKOS_SELFTEST_DEV_BASE), 0x10000u, 0u, KOS_WINDOW_DEVICE, 0};
             return kos_window_take(dev, &place);
 #else
             constexpr uint32_t WIN = 0x100u;
@@ -127,7 +127,7 @@ namespace selftest
             int rc = -KOS_EINVAL;
             for (uintptr_t at = 0; at < DEV_SPAN and rc != 0; at += 2u * WIN)
             {
-                *dev = {KICKOS_SELFTEST_DEV_BASE + at, WIN, KOS_WINDOW_DEVICE, 0};
+                *dev = {reinterpret_cast<void*>(KICKOS_SELFTEST_DEV_BASE + at), WIN, 0u, KOS_WINDOW_DEVICE, 0};
                 rc = kos_window_take(dev, &place);
             }
             return rc;
@@ -151,9 +151,9 @@ namespace selftest
         void wr_ports_shift(WrReport* r)
         {
             uint16_t const com = other_com();
-            kos_window const range[] = {{com, 2u, KOS_WINDOW_PORTS, 0},
-                                        {com + 2u, 2u, KOS_WINDOW_PORTS, 0},
-                                        {com + 4u, 4u, KOS_WINDOW_PORTS, 0}};
+            kos_window const range[] = {{reinterpret_cast<void*>(com), 2u, 0u, KOS_WINDOW_PORTS, 0},
+                                        {reinterpret_cast<void*>(com + 2u), 2u, 0u, KOS_WINDOW_PORTS, 0},
+                                        {reinterpret_cast<void*>(com + 4u), 4u, 0u, KOS_WINDOW_PORTS, 0}};
             uint32_t place = 9;
             for (uint32_t i = 0; i < 3; i++)
             {
@@ -172,7 +172,7 @@ namespace selftest
                         continue;
                     }
                     wr_step(r, 24, kos_window_get(i, &w), 0);
-                    wr_step(r, 25, w.base == range[i].base and w.size == range[i].size, true);
+                    wr_step(r, 25, w.address == range[i].address and w.size == range[i].size, true);
                     if (r->step == 0)
                     {
                         wr_load(w, true);

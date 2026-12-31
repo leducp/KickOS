@@ -680,7 +680,7 @@ window belongs to the task, so every thread of it reaches the memory and finds t
 The same mechanism is how a whole system shares memory. The init (`system/init/compose/walk.cc`)
 reserves each shared region of the composition with `kos_ram_alloc`, so the init's task owns it,
 and hands it to every task that names it as a `KOS_WINDOW_MEMORY` window. A task finds it by
-name with `kos_grant_mem`.
+name with `kos_find_memory`.
 
 **Try it:** run the `selftest` image (`.../user/apps/common/selftest/selftest`). Its arm
 `t_window_memory_ro` gives one 32-byte block to one new task after another, first with a writable
@@ -690,11 +690,11 @@ window, then with `KOS_WINDOW_RO`. `break '(anonymous namespace)::t_window_memor
 The same again for the second task:
 
 ```
-$1 = (const kos_window &) @0x200006b0: {base = 0x203f6340, size = 0x20, kind = 0x1, flags = 0x0}
+$1 = (const kos_window &) @0x200006b0: {address = 0x203f6340, size = 0x20, place = 0x0, kind = 0x1, flags = 0x0}
 $2 = {slot = {{rbar = 0x0, rasr = 0x603002b}, {rbar = 0x20012000, rasr = 0x13030015},
               {rbar = 0x203f6340, rasr = 0x13030009}, {rbar = 0x0, rasr = 0x0}, ...}}
 
-$3 = (const kos_window &) @0x200006b0: {base = 0x203f6340, size = 0x20, kind = 0x1, flags = 0x1}
+$3 = (const kos_window &) @0x200006b0: {address = 0x203f6340, size = 0x20, place = 0x0, kind = 0x1, flags = 0x1}
 $4 = {slot = {{rbar = 0x0, rasr = 0x603002b}, {rbar = 0x20012000, rasr = 0x13030015},
               {rbar = 0x203f6340, rasr = 0x12030009}, {rbar = 0x0, rasr = 0x0}, ...}}
 ```
@@ -706,7 +706,7 @@ creator.
 
 **Why, and the contract:** [Reference: Memory domains](../reference/architecture.md#memory-domains-the-isolation-unit)
 ("Cross-domain sharing = a region deliberately mapped into two domains"), the `kos_window_get`
-and `kos_grant_mem` comments in `user/include/kickos/sys.h`,
+and `kos_find_memory` comments in `user/include/kickos/sys.h`,
 [Book: Peripheral isolation and the hardware ceiling](../book/peripheral-isolation-and-the-hardware-ceiling.md)
 (device windows).
 

@@ -6,6 +6,7 @@
 // How many bytes it receives is for whoever holds the other end to judge: on a board with nothing wired
 // it receives none.
 
+#include <kickos/apps/given.h>
 #include <kickos/driver/uart.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
@@ -26,7 +27,6 @@ namespace
     constexpr uint32_t WANT = 16u;
 
     int g_fails = 0;
-    uint32_t g_event = 0; // what /dev/uart1 raises
 
     int32_t reach(struct kos_uart* uart, struct kos_uart_config const* cfg)
     {
@@ -62,23 +62,19 @@ int main(int, char**)
     cfg.stop_bits = 1u;
     struct kos_uart uart = {};
 
-    kos_cap_t const events = kos_grant_notify("/self/events");
     int32_t rc = 0;
-    g_event = kos_grant_watch("/dev/uart1");
 #if UARTSERVE_CONSOLE
     // -KOS_EBADF from the kernel's console.
     rc = kos_console_flush(kos::after(std::chrono::seconds{5}));
     verdict("the console served by its task", rc == 0, rc);
 #endif
-#if UARTSERVE_OWN
-    (void)kos_notify_wait(events, g_event, KOS_POLL, nullptr); // arms the line, ahead of the open
-#endif
     rc = reach(&uart, &cfg);
-    verdict("open", rc >= static_cast<int32_t>(BAUD - BAUD_OFF_BY) and rc <= static_cast<int32_t>(BAUD + BAUD_OFF_BY), rc);
-    if (rc <= 0)
+    if (rc != 0)
     {
+        verdict("open", false, rc);
         exit(1);
     }
+    verdict("open", uart.baud >= BAUD - BAUD_OFF_BY and uart.baud <= BAUD + BAUD_OFF_BY, static_cast<int>(uart.baud));
     rc = kos_uart_write(&uart, FRAMED, sizeof(FRAMED) - 1u);
     verdict("write", rc == static_cast<int32_t>(sizeof(FRAMED) - 1u), rc);
     struct kos_uart slow = {};
@@ -89,7 +85,7 @@ int main(int, char**)
     rc = kos_uart_write(&uart, RAW, sizeof(RAW) - 1u);
     verdict("second write", rc == static_cast<int32_t>(sizeof(RAW) - 1u), rc);
 #else
-    rc = kos_send(kos_grant_endpoint("/dev/uart1"), RAW, sizeof(RAW) - 1u, KOS_NEVER);
+    rc = kos_send(kickos::apps::endpoint("/dev/uart1"), RAW, sizeof(RAW) - 1u, KOS_NEVER);
     verdict("plain send", rc >= 0, rc);
 #endif
     rc = kos_uart_flush(&uart);
@@ -102,17 +98,20 @@ int main(int, char**)
     while (waited == 0 and n < WANT)
     {
         rc = kos_uart_read(&uart, got + n, WANT - n);
-        if (rc < 0)
+        if (rc >= 0)
+        {
+            n += static_cast<uint32_t>(rc);
+        }
+        else if (rc == -KOS_EAGAIN)
+        {
+            waited = kos_event_wait(uart.event, until, nullptr);
+        }
+        else
         {
             break;
         }
-        n += static_cast<uint32_t>(rc);
-        if (n < WANT)
-        {
-            waited = kos_notify_wait(events, g_event, until, nullptr);
-        }
     }
-    verdict("read", rc >= 0, rc);
+    verdict("read", rc >= 0 or rc == -KOS_EAGAIN, rc);
     // Sent back on the wire it came from.
     rc = kos_uart_write(&uart, got, n);
     verdict("received and sent back", rc == static_cast<int32_t>(n), rc);

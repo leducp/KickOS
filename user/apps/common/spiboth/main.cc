@@ -14,7 +14,6 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
-#include <kickos/apps/spi_own_bus.h>
 #include <kickos/driver/spi.h>
 
 #include <stdint.h>
@@ -70,7 +69,7 @@ namespace
             {
                 return kos_spi_bus_connect(&bus, name);
             }
-            return kickos::apps::spi_own_bus(&bus, name);
+            return kos_spi_bus_open(&bus, name, nullptr);
         }
 
         bool open(uint32_t hz)
@@ -95,8 +94,8 @@ namespace
             device_cfg.word_bits = 8u;
             device_cfg.cs = KOS_SPI_CS_NONE;
             rc = kos_spi_device_open(&device, &bus, &device_cfg);
-            verdict("device open", rc > 0, rc);
-            return rc > 0;
+            verdict("device open", rc == 0, rc);
+            return rc == 0;
         }
 
         int32_t transfer(uint8_t* buf, uint32_t len)
@@ -110,8 +109,7 @@ namespace
     void mismatches(char const* own, char const* served)
     {
         struct kos_spi_bus bus = {};
-        struct kos_spi_bus_config const cfg = {};
-        int32_t rc = kos_spi_bus_open(&bus, served, &cfg);
+        int32_t rc = kos_spi_bus_open(&bus, served, nullptr);
         verdict("an open of the served bus refused", rc == -KOS_EACCES, rc);
         rc = kos_spi_bus_connect(&bus, own);
         verdict("a connect to the own bus refused", rc == -KOS_ENOENT, rc);

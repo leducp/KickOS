@@ -15,5 +15,5 @@ namespace
 int main(int, char** argv)
 {
     kos_sleep_for(kos_ms(SETTLE_MS));
-    return driver_witness::serve(kos_grant_endpoint(argv[1]));
+    return driver_witness::serve(argv[1]);
 }

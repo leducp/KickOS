@@ -5,6 +5,7 @@
 // window and line its composition grants. It muxes its own pins, clocks SPI1 through
 // kos_periph_enable, echoes four words, then reads GPIOB, which nothing grants, and must fault.
 
+#include <kickos/apps/given.h>
 #include <kickos/chip_limits.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -86,16 +87,16 @@ int main(int, char**)
         mux_pin("pinmux SPI1", BUS->pins[i].pin, BUS->pins[i].select);
     }
 
-    kos_window_t const window = kos_grant_mmio("/raw/spi1");
-    kos_line_t const line = kos_grant_irq("irq");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < WINDOW_BYTES or line.cap == KOS_CAP_NONE)
+    struct kos_window const window = kickos::apps::device("/raw/spi1");
+    kos_line_t const line = kickos::apps::line("irq");
+    uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
+    if (window.size < WINDOW_BYTES)
     {
         give_up("no /raw/spi1 window or irq line", -KOS_EBADF);
     }
 
     // Every register write below is discarded while SPI1 is clock-gated.
-    int rc = kos_periph_enable(kos_window_index(window));
+    int rc = kos_periph_enable(window.place);
     if (rc != 0)
     {
         give_up("periph_enable(SPI1)", rc);

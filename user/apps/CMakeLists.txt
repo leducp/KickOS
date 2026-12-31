@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
+# The headers the test apps share, <kickos/apps/*.h>.
+include_directories("${PROJECT_SOURCE_DIR}/user/apps/common/include")
+
 # kickos_app_system(<app> COMPOSITION <file> [SYSTEM <system>])
 # kickos_app_system(<app> PARTITION <node0> <node1>... [SYSTEM <system>])
 # kickos_app_system(<app> DEFAULT [SYSTEM <system>])

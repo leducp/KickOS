@@ -3,6 +3,7 @@
 //
 // Watches the driver of the ENET, port.cc, until it has no restart left, and gives the verdict of both.
 
+#include <kickos/apps/given.h>
 #include <kickos/apps/arm_count.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -19,8 +20,8 @@ namespace
 int main(int, char**)
 {
     struct kickos::apps::Lives volatile const* const lives
-        = static_cast<struct kickos::apps::Lives volatile const*>(kos_window_addr(kos_grant_mem("/shm/lives")));
-    kos_cap_t const events = kos_grant_notify("/self/events");
+        = kickos::apps::memory<struct kickos::apps::Lives volatile const>("/shm/lives");
+    struct kos_event const events = kickos::apps::event("/self/events");
     int32_t rc = 0;
     struct kos_task_status port = {};
     while (rc == 0)
@@ -30,7 +31,7 @@ int main(int, char**)
         {
             break;
         }
-        rc = kos_notify_wait(events, 1u << 0, KOS_NEVER, nullptr);
+        rc = kos_event_wait(events, KOS_NEVER, nullptr);
     }
     harness.add(lives->arms, lives->failures);
     harness.check(rc == 0 and not port.alive and port.deaths == kickos::apps::LIVES,

@@ -28,7 +28,7 @@ namespace
     using otg::Speed;
 
     constexpr uint32_t PLACE = 2u;
-    kos_window_t const WINDOW = {reinterpret_cast<void*>(otg::REGS), 0x10000u, PLACE};
+    struct kos_window const WINDOW = {reinterpret_cast<void*>(otg::REGS), 0x10000u, PLACE, KOS_WINDOW_DEVICE, 0u};
     constexpr uint32_t DATA = KOS_USB_CDC_EP_DATA;
     constexpr uint8_t ADDRESS = 21u;
 

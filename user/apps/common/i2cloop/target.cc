@@ -7,6 +7,7 @@
 
 #include "loop.h"
 
+#include <kickos/apps/given.h>
 #include <kickos/chip_limits.h> // KICKOS_PIN_*
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -203,13 +204,9 @@ namespace
 
     int32_t bring_up(kos_cap_t line, kos_cap_t* note)
     {
-        kos_window_t const window = kos_grant_mmio("/raw/i2c1");
-        g_regs = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-        g_window = kos_window_index(window);
-        if (g_regs == 0u or line == KOS_CAP_NONE)
-        {
-            return -KOS_EACCES;
-        }
+        struct kos_window const window = kickos::apps::device("/raw/i2c1");
+        g_regs = reinterpret_cast<uintptr_t>(window.address);
+        g_window = window.place;
         int32_t rc = kos_notify_create(note);
         if (rc == 0)
         {
@@ -257,9 +254,9 @@ namespace
 int main(int, char**)
 {
     kos_cap_t note = KOS_CAP_NONE;
-    int32_t const broken = bring_up(kos_grant_irq("irq").cap, &note);
+    int32_t const broken = bring_up(kickos::apps::line("irq").cap, &note);
     struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kos_grant_endpoint("/svc/target"), 0u, KOS_NEVER);
+    kos_reply_recv_opts_init(&opts, kickos::apps::served("/svc/target"), 0u, KOS_NEVER);
     opts.notify_cap = note;
     while (true)
     {

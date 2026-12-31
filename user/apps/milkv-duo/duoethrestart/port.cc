@@ -4,6 +4,7 @@
 // One life: it opens ETH0 over the MAC's loopback, moves frames, and crashes with a ring of the longest frames to send,
 // which outlasts the way to the next life's open.
 
+#include <kickos/apps/given.h>
 #include <kickos/apps/dw_mac_loopback.h>
 #include <kickos/apps/eth_loopback.h>
 
@@ -25,7 +26,7 @@ namespace
     bool sending()
     {
         constexpr uintptr_t STATUS = 0x1014;
-        uint8_t volatile* const regs = static_cast<uint8_t volatile*>(kos_window_addr(kos_grant_mmio("/raw/eth0")));
+        uint8_t volatile* const regs = static_cast<uint8_t volatile*>(kickos::apps::device("/raw/eth0").address);
         uint32_t const state = *reinterpret_cast<uint32_t volatile*>(regs + STATUS) >> 20 & 7u;
         return state != 0u and state != 6u;
     }
@@ -53,7 +54,7 @@ namespace
 int main(int, char**)
 {
     struct kickos::apps::Lives volatile* const lives
-        = static_cast<struct kickos::apps::Lives volatile*>(kos_window_addr(kos_grant_mem("/shm/lives")));
+        = kickos::apps::memory<struct kickos::apps::Lives volatile>("/shm/lives");
     uint32_t const life = lives->whole;
 
     if (life != 0u and sending())

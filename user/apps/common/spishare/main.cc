@@ -6,6 +6,7 @@
 
 #include "spishare.h"
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 
@@ -13,7 +14,7 @@
 
 int main(int, char**)
 {
-    kos_cap_t const ep = kos_grant_endpoint("/svc/verdict");
+    kos_cap_t const ep = kickos::apps::served("/svc/verdict");
     uint32_t reports = 0u;
     bool ok = true;
     while (reports < spishare::CLIENTS)

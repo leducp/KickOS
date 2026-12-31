@@ -45,7 +45,7 @@ namespace
         uint32_t events = 0u;
         uint32_t buff = 0u;
 
-        int32_t bring_up(kos_window_t, struct kos_uart_stats*) { return refusal; }
+        int32_t bring_up(struct kos_window const&, struct kos_uart_stats*) { return refusal; }
         void attach() { attached = true; }
         uint32_t take_events()
         {
@@ -113,7 +113,7 @@ namespace
             configure();
         }
 
-        int32_t bring_up(bool rows = true) { return cdc.bring_up({nullptr, 0u, 0u}, rows); }
+        int32_t bring_up(bool rows = true) { return cdc.bring_up({}, rows); }
 
         bool drained() const { return kos_byte_ring_used(&tx) == 0u and cdc.all_acknowledged(); }
 

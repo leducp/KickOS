@@ -8,6 +8,7 @@
 // The request path must stay a kos_call carrying a <kickos/sys/uart.h> frame: only the call
 // reports a SHORT ACCEPT. A plain send's overflow is silently counted as tx_dropped.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/uart.h>
@@ -110,7 +111,7 @@ int main(int, char**)
 
     uint8_t st[sizeof(struct kos_uart_stats)];
     struct kos_uart_stats stats = {};
-    if (kos_uart_call(kos_grant_endpoint("/svc/console"), KOS_UART_STATS, 0, 0, nullptr, st, sizeof(st))
+    if (kos_uart_call(kickos::apps::endpoint("/svc/console"), KOS_UART_STATS, 0, 0, nullptr, st, sizeof(st))
         == static_cast<int>(sizeof(st)))
     {
         kickos::console::stats_unpack(&stats, st);
@@ -140,7 +141,7 @@ int main(int, char**)
 
     // What the host wrote, escaped, so an echo or a probe names itself.
     uint8_t rx[24];
-    int const got = kos_uart_call(kos_grant_endpoint("/svc/console"), KOS_UART_READ, 0, sizeof(rx), nullptr, rx,
+    int const got = kos_uart_call(kickos::apps::endpoint("/svc/console"), KOS_UART_READ, 0, sizeof(rx), nullptr, rx,
                                   sizeof(rx));
     if (got > 0)
     {

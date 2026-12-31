@@ -37,12 +37,11 @@ namespace kickos
             alignas(256) Block g_block;
 
             constexpr uint32_t UNIT = 0x100u;
-            constexpr kos_window DMA_DEVICE = {STUB_DEVICE_BASE, STUB_DEVICE_SIZE,
-                                               KOS_WINDOW_DEVICE, 0};
+            kos_window const DMA_DEVICE = {reinterpret_cast<void*>(STUB_DEVICE_BASE), STUB_DEVICE_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
 
             kos_window device(uint32_t i)
             {
-                return {STUB_WIDE_DEVICE_BASE + i * UNIT, UNIT, KOS_WINDOW_DEVICE, 0};
+                return {reinterpret_cast<void*>(STUB_WIDE_DEVICE_BASE + i * UNIT), UNIT, 0u, KOS_WINDOW_DEVICE, 0};
             }
 
             class WindowRegion : public KSeam
@@ -94,7 +93,7 @@ namespace kickos
                     g_block.got = {};
                     (void)call(KOS_SYS_WINDOW_GET, place,
                                reinterpret_cast<uintptr_t>(&g_block.got));
-                    return g_block.got.base;
+                    return reinterpret_cast<uintptr_t>(g_block.got.address);
                 }
 
                 Thread* c_ = nullptr;
@@ -116,14 +115,14 @@ namespace kickos
                     EXPECT_EQ(g_loaded_devices, KICKOS_MAX_THREAD_WINDOWS - 1u)
                         << "the unit is loaded before the call returns";
                     ASSERT_EQ(g_periph_disables, 1u);
-                    EXPECT_EQ(g_periph_disabled[0], device(gone).base);
+                    EXPECT_EQ(g_periph_disabled[0], reinterpret_cast<uintptr_t>(device(gone).address));
                     uintptr_t last = 0;
                     for (arch_mpu_region const& r : set())
                     {
                         if ((r.attr & ARCH_MPU_DEV) != 0)
                         {
                             EXPECT_GT(r.base, last);
-                            EXPECT_NE(r.base, device(gone).base);
+                            EXPECT_NE(r.base, reinterpret_cast<uintptr_t>(device(gone).address));
                             last = r.base;
                         }
                     }
@@ -134,11 +133,11 @@ namespace kickos
                             EXPECT_EQ(base_at(i), 0u);
                             continue;
                         }
-                        EXPECT_EQ(base_at(i), device(i).base) << "after place " << gone;
+                        EXPECT_EQ(base_at(i), reinterpret_cast<uintptr_t>(device(i).address)) << "after place " << gone;
                     }
                     ASSERT_EQ(take(device(5), &place), 0);
                     EXPECT_EQ(place, gone);
-                    EXPECT_EQ(base_at(gone), device(5).base);
+                    EXPECT_EQ(base_at(gone), reinterpret_cast<uintptr_t>(device(5).address));
                     for (uint32_t i = 0; i < KICKOS_MAX_THREAD_WINDOWS; i++)
                     {
                         ASSERT_EQ(release(i), 0);
@@ -158,7 +157,7 @@ namespace kickos
                 uint32_t place = 9;
                 EXPECT_EQ(take(device(0), &place), -KOS_ENOMEM);
                 EXPECT_EQ(g_loads, 0u);
-                EXPECT_TRUE(dev_window_free(device(0).base, UNIT));
+                EXPECT_TRUE(dev_window_free(reinterpret_cast<uintptr_t>(device(0).address), UNIT));
             }
 
             TEST_F(WindowRegion, a_window_needs_the_memory_authority)
@@ -172,7 +171,7 @@ namespace kickos
             TEST_F(WindowRegion, a_memory_window_is_neither_taken_nor_given_back)
             {
                 uint32_t place = 9;
-                EXPECT_EQ(take({0x20000000u, UNIT, KOS_WINDOW_MEMORY, 0}, &place), -KOS_EINVAL);
+                EXPECT_EQ(take({reinterpret_cast<void*>(0x20000000u), UNIT, 0u, KOS_WINDOW_MEMORY, 0}, &place), -KOS_EINVAL);
                 ASSERT_TRUE(set().add_window(0x20000000u, UNIT, ARCH_MPU_R, 0, KOS_WINDOW_RO));
                 EXPECT_EQ(release(0), -KOS_EINVAL);
                 EXPECT_EQ(base_at(0), 0x20000000u);

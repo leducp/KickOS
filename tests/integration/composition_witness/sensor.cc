@@ -55,14 +55,15 @@ int main(int, char**)
 {
     kos_self_t const* const self = kos_self();
     witness_own_claim("sensor", 1u);
-    kos_window_t const history_window = kos_grant_mem("/shm/history");
-    auto const hist = static_cast<history*>(kos_window_addr(history_window));
-    kos_cap_t const served = kos_grant_endpoint("/svc/sensor");
-    if (hist == nullptr or kos_window_size(history_window) < sizeof(history))
+    struct kos_window shared;
+    kos_cap_t served = KOS_CAP_NONE;
+    if (kos_find_memory("/shm/history", &shared) != 0 or shared.size < sizeof(history)
+        or kos_find_served("/svc/sensor", &served) != 0)
     {
-        puts("sensor: no /shm/history window");
+        puts("sensor: no /shm/history window or no endpoint to serve");
         return 0;
     }
+    auto const hist = static_cast<history*>(shared.address);
 
     ask(static_cast<uint8_t>(self->priority + 1u), self->core_mask,
         "sensor: a thread above its priority was refused",

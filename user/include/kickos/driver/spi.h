@@ -51,12 +51,10 @@ extern "C"
     // The bus's identity is an argument of the open, never a field here.
     struct kos_spi_bus_config
     {
-        // The notification the lines of the bus raise in, needing KOS_CAP_WAIT, and their bits
-        // there: kos_grant_watch(name) for a bus the task watches. A transfer waits for any of
-        // them and takes it. An engine that polls needs neither: leave them 0. WITH `events`,
-        // FILL `notify`: left at 0, the open answers -KOS_EBADF.
-        kos_cap_t notify;
-        uint32_t events;
+        // What the lines of the bus raise. ALL ZERO, WHAT MOST PROGRAMS WANT: what they raise in the
+        // composition, which the open finds. Else yours, for a line you attached with
+        // kos_watch. A transfer waits for any bit of it and takes it.
+        struct kos_event event;
     };
 
     // IMPLEMENTATION-PRIVATE: what the bus runs its calls on.
@@ -74,8 +72,7 @@ extern "C"
         kos_cap_t ep;    // the endpoint of the service, for a served bus
         kos_cap_t hold;  // the one it takes a transaction's transfers on, KOS_CAP_NONE for none
         void const* board; // IMPLEMENTATION-PRIVATE: the engine's board device row, or null
-        kos_cap_t notify;  // kos_spi_bus_config.notify, for an own bus
-        uint32_t events;   // kos_spi_bus_config.events, for an own bus
+        struct kos_event event; // what a transfer waits for, all zero where the engine polls or the bus is served
         // IMPLEMENTATION-PRIVATE: the open transaction. Its device, null for none, its deadline, and the
         // error that ended it before its kos_spi_end, 0 while it runs.
         struct kos_spi_device* held;
@@ -95,7 +92,7 @@ extern "C"
     struct kos_spi_device
     {
         struct kos_spi_bus* bus;           // the bus this handle was issued against
-        uint32_t hz;                       // the rate kos_spi_device_open reported
+        uint32_t hz;                       // THE BIT CLOCK THE DEVICE IS REALLY CLOCKED AT
         uint32_t prog[KOS_SPI_PROG_WORDS]; // IMPLEMENTATION-PRIVATE controller words
         uint8_t cs;
         uint8_t mode;
@@ -108,19 +105,22 @@ extern "C"
     // kos_errno. Nothing may transfer before it returns 0.
     //
     // The board device of that name gives the raw device, and the caller's grant of that device the window
-    // (kos_grant_mmio). NOTHING ELSE IS TRIED: a bus of that name another task serves is kos_spi_bus_connect's.
+    // (kos_find_device). NOTHING ELSE IS TRIED: a bus of that name another task serves is kos_spi_bus_connect's.
     // Any thread of the task may open it.
     //
-    // The engine does its whole bring-up here, so the caller already holds the window grant and, where the
-    // engine is interrupt-paced, has attached its lines to the notification. The open arms those
-    // lines first, so no event of the controller comes before its line is armed. It takes the bits
-    // of `events` that are up.
+    // The engine does its whole bring-up here. The open first arms the lines of the bus the composition gives
+    // the task, so no event of the controller comes before its line is armed. It takes no bit: what another
+    // source of the notification raised is still there after it. A line the task claimed itself
+    // (kos_irq_claim) is armed by its kos_irq_ack, before the open.
     //
-    //   -KOS_EINVAL   a null argument, or no `events` for an engine that waits on them.
+    // `cfg` may be null, for what a zeroed one says. An event of the caller's is checked by the first
+    // transfer that waits for it, not here.
+    //
+    //   -KOS_EINVAL   a null argument but `cfg`, or a cfg->event with only one of its two fields set.
     //   -KOS_ENOENT   a name no SPI row of the board carries.
     //   -KOS_EACCES   a row whose raw device the caller does not hold, or one of its pins, or the port of
-    //                 a GPIO chip select that the engine drives itself, or a `notify` with no KOS_CAP_WAIT.
-    //   -KOS_EBADF    `events` with a `notify` that names no notification.
+    //                 a GPIO chip select that the engine drives itself, or a bus the task does not watch, for
+    //                 an engine that waits for its line.
     //   -KOS_EPERM    a thread whose core mask is not the lines' core, or a bring-up store the platform
     //                 refused or discarded.
     //   -KOS_EBUSY    a block the kernel holds.
@@ -136,7 +136,7 @@ extern "C"
     // holds none, or one shorter than the engine's register block. `device` is that window's /raw path, which
     // finds the board device for an engine that reads one, which muxes the pins it wires and answers
     // -KOS_ENOENT for a path no board device is over; null for a device no board entry wires. A refusal but one
-    // for a null `b` or `cfg` leaves the handle closed.
+    // for a null `b` leaves the handle closed.
     int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                                     struct kos_spi_bus_config const* cfg);
 
@@ -169,9 +169,9 @@ extern "C"
     // A refusal but one for a null argument leaves the handle closed.
     int32_t kos_spi_bus_connect(struct kos_spi_bus* b, char const* path);
 
-    // Issue a device handle against an open bus. Returns THE BIT CLOCK THE DEVICE WILL
-    // ACTUALLY BE CLOCKED AT, rounded DOWN, or a negative kos_errno. NEVER an echo of
-    // cfg->hz; an engine that can neither program the rate nor read the divider back REFUSES.
+    // Issue a device handle against an open bus. Returns 0, or a negative kos_errno. d->hz is then THE BIT
+    // CLOCK THE DEVICE WILL ACTUALLY BE CLOCKED AT, rounded DOWN, never an echo of cfg->hz: an engine that
+    // can neither program the rate nor read the divider back REFUSES.
     // cfg->hz == 0 is admitted only by an engine that fixes one rate for the whole bus at
     // kos_spi_bus_open, and reports that rate; an engine that keeps a rate per device refuses it
     // -KOS_EINVAL, the rate its controller holds being another device's.

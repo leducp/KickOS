@@ -169,7 +169,7 @@ bool kickos::xmc::driver::usic_tx_ready(uintptr_t)
 
 namespace
 {
-    constexpr struct kos_spi_bus_config SPI_CONFIG = {.notify = 0x51, .events = 1u};
+    constexpr struct kos_spi_bus_config SPI_CONFIG = {.event = {0x51, 1u}};
 
     int32_t spi_open_on(uint16_t index)
     {
@@ -246,7 +246,7 @@ TEST(UsicRoute, an_open_with_no_event_to_wait_for_is_refused_before_a_store)
     prefill();
     struct kos_spi_bus bus = {};
     struct kos_spi_bus_config const deaf = {};
-    EXPECT_EQ(kos_spi_bus_open_window(&bus, PLACE, DEVICE, &deaf), -KOS_EINVAL);
+    EXPECT_EQ(kos_spi_bus_open_window(&bus, PLACE, DEVICE, &deaf), -KOS_EACCES);
     EXPECT_EQ(word(ru::off::KSCFG), SENTINEL);
     EXPECT_EQ(word(ru::off::INPR), SENTINEL);
 }
@@ -307,7 +307,7 @@ TEST_F(UsicSpiPlace, the_peripheral_calls_take_the_place_and_an_empty_one_is_eba
 
     struct kos_spi_device_config dcfg = {};
     struct kos_spi_device d;
-    EXPECT_GT(kos_spi_device_open(&d, &bus_, &dcfg), 0);
+    EXPECT_EQ(kos_spi_device_open(&d, &bus_, &dcfg), 0);
     EXPECT_EQ(g_clock_place, OTHER_PLACE);
 
     g_reg_write_place = NO_PLACE;

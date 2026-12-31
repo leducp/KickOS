@@ -116,8 +116,8 @@ namespace
         int32_t open_bus(struct kos_spi_bus* b)
         {
             struct kos_spi_bus_config cfg = {};
-            cfg.notify = NOTE;
-            cfg.events = EVENTS;
+            cfg.event.notification = NOTE;
+            cfg.event.bits = EVENTS;
             return kos_spi_bus_open_window(b, PLACE, DEVICE, &cfg);
         }
 
@@ -125,7 +125,12 @@ namespace
         {
             struct kos_spi_device_config dcfg = {};
             dcfg.word_bits = 8u;
-            return kos_spi_device_open(d, &bus_, &dcfg);
+            int32_t const rc = kos_spi_device_open(d, &bus_, &dcfg);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            return static_cast<int32_t>(d->hz); // the rate, for the cases to check
         }
 
         int32_t transfer(struct kos_spi_device* d, unsigned char* buf, uint32_t len)
@@ -325,7 +330,7 @@ TEST_F(UsicStall, a_selected_transfer_after_one_with_no_chip_select_starts_its_o
     struct kos_spi_device_config cfg = {};
     cfg.cs = KOS_SPI_CS_NONE;
     struct kos_spi_device none;
-    ASSERT_GT(kos_spi_device_open(&none, &bus_, &cfg), 0);
+    ASSERT_EQ(kos_spi_device_open(&none, &bus_, &cfg), 0);
     unsigned char a[2] = {1u, 2u};
     unsigned char b[2] = {3u, 4u};
     ASSERT_EQ(transfer(&none, a, 2u), 2);
@@ -337,15 +342,15 @@ TEST_F(UsicStall, a_chip_select_is_a_line_the_board_names)
 {
     struct kos_spi_device_config cfg = {};
     struct kos_spi_device d;
-    ASSERT_GT(kos_spi_device_open(&d, &bus_, &cfg), 0);
+    ASSERT_EQ(kos_spi_device_open(&d, &bus_, &cfg), 0);
     EXPECT_EQ(d.prog[1] >> 16, 1u << 0) << "SELO0";
     cfg.cs = 1u;
-    ASSERT_GT(kos_spi_device_open(&d, &bus_, &cfg), 0);
+    ASSERT_EQ(kos_spi_device_open(&d, &bus_, &cfg), 0);
     EXPECT_EQ(d.prog[1] >> 16, 1u << 3) << "SELO3";
     cfg.cs = 2u;
     EXPECT_EQ(kos_spi_device_open(&d, &bus_, &cfg), -KOS_ENOTSUP) << "past the row";
     cfg.cs = KOS_SPI_CS_NONE;
-    ASSERT_GT(kos_spi_device_open(&d, &bus_, &cfg), 0);
+    ASSERT_EQ(kos_spi_device_open(&d, &bus_, &cfg), 0);
     EXPECT_EQ(d.prog[1], ru::PCR_MSLSEN);
 }
 

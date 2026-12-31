@@ -31,7 +31,7 @@
 #include <kickos/driver/window.h> // kos_device_block_regs
 
 #include <kickos/io/mmio.h> // r32
-#include <kickos/sys.h>     // kos_periph_enable, kos_periph_reg_write, kos_periph_clock_hz, kos_notify_wait
+#include <kickos/sys.h>     // kos_periph_enable, kos_periph_reg_write, kos_periph_clock_hz, kos_event_wait
 #include <kickos/sys/errno.h>
 
 #include <board_devices.h>
@@ -134,7 +134,7 @@ namespace
         kos_monotonic_t const until = kos_after(kos_monotonic_now(), bound);
         while (true)
         {
-            int const waited = kos_notify_wait(b->notify, b->events, until, nullptr);
+            int const waited = kos_event_wait(b->event, until, nullptr);
             if ((r32(b->regs + ru::off::PSR) & (ru::PSR_RIF | ru::PSR_AIF)) != 0u)
             {
                 return 0;
@@ -208,9 +208,9 @@ namespace kickos::spi::engine
 int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                         struct kos_spi_bus_config const* cfg)
 {
-    if (cfg->events == 0u)
+    if (cfg->event.bits == 0u)
     {
-        return -KOS_EINVAL; // the engine waits for the receive event of each word
+        return -KOS_EACCES; // the engine waits for the receive event of each word
     }
     uintptr_t const win = kos_device_block_regs(window, REGS_EXTENT);
     if (win == 0u)
@@ -226,8 +226,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     struct kos_spi_bus found = {};
     found.regs = win;
     found.window = static_cast<uint16_t>(window);
-    found.notify = cfg->notify;
-    found.events = cfg->events;
+    found.event = cfg->event;
     if (device != nullptr)
     {
         found.board = kickos::driver::board_device_over(board::devices, board::device_count, device);

@@ -141,9 +141,10 @@ int main(void)
         printf("ampecho: node %u serves no port\n", (unsigned)KOS_AMP_SELF_NODE);
         exit(1);
     }
-    kos_window_t const share = kos_grant_mem("/shm/share");
-    unsigned char* const view = (unsigned char*)kos_window_addr(share);
-    if (view != NULL and kos_window_size(share) >= (KOS_AMP_SELF_NODE + 1u) * AMP_SHARE_LINE)
+    struct kos_window share;
+    (void)kos_find_memory("/shm/share", &share); // all zero where the node maps none
+    unsigned char* const view = share.address;
+    if (view != NULL and share.size >= (KOS_AMP_SELF_NODE + 1u) * AMP_SHARE_LINE)
     {
         uint32_t mark = AMP_SHARE_MARK(KOS_AMP_SELF_NODE);
         if (not ampecho_band_intact())
@@ -174,7 +175,7 @@ int main(void)
         {
             word = AMP_SENT_WORD;
         }
-        if (view != NULL and kos_window_size(share) >= (KOS_AMP_SELF_NODE + 1u) * AMP_SHARE_LINE)
+        if (view != NULL and share.size >= (KOS_AMP_SELF_NODE + 1u) * AMP_SHARE_LINE)
         {
             uint32_t* const seen = (uint32_t*)(view + KOS_AMP_SELF_NODE * AMP_SHARE_LINE + word);
             __atomic_store_n(seen, __atomic_load_n(seen, __ATOMIC_RELAXED) + 1u, __ATOMIC_RELEASE);

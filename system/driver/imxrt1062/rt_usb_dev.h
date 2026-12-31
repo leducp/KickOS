@@ -241,13 +241,13 @@ namespace kickos::rtusb
         // ------------------------------------------------------------------------------
         // The UsbDev interface.
 
-        int32_t bring_up(kos_window_t window, struct kos_uart_stats* counters)
+        int32_t bring_up(struct kos_window const& window, struct kos_uart_stats* counters)
         {
             stats = counters;
-            regs = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+            regs = reinterpret_cast<uintptr_t>(window.address);
             // Every access below is refused at the bridge until this returns: the AIPS slot
             // resets supervisor-protected and RM 32.8.2 terminates the access.
-            int32_t rc = kos_periph_enable(kos_window_index(window));
+            int32_t rc = kos_periph_enable(window.place);
             if (rc != 0)
             {
                 return rc;
@@ -267,7 +267,7 @@ namespace kickos::rtusb
             }
             // Only now, the controller stopped: the call clears the block.
             struct kos_dma_block block;
-            rc = kos_dma_get(kos_window_index(window), sizeof(Block), &block);
+            rc = kos_dma_get(window.place, sizeof(Block), &block);
             if (rc != 0)
             {
                 return rc;

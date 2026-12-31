@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <kickos/driver/line_arm.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 #include <kickos/sys/rights.h>
@@ -75,7 +76,8 @@ namespace
         std::vector<int64_t> untils; // of every receive, -1 for none
         std::vector<uint32_t> masks;
         bool armed = false;
-        int arming = -KOS_EAGAIN; // what the wait that arms the line answers
+        int arming = 0; // what the arming of the line answers
+        struct kos_event event = {EVENTS, LINE};
         std::vector<uint32_t> watchers;
         std::vector<uint32_t> told; // the watchers told, by place
         uint16_t flags = 0u;
@@ -298,10 +300,10 @@ namespace
 // The controller.
 namespace kickos::usbcon
 {
-    int32_t Fake::bring_up(kos_window_t window, struct kos_uart_stats* stats)
+    int32_t Fake::bring_up(struct kos_window const& window, struct kos_uart_stats* stats)
     {
-        EXPECT_EQ(kos_window_addr(window), reinterpret_cast<void*>(WINDOW));
-        EXPECT_TRUE(g.armed) << "brought up ahead of the wait that forgets an edge";
+        EXPECT_EQ(window.address, reinterpret_cast<void*>(WINDOW));
+        EXPECT_TRUE(g.armed) << "brought up ahead of the arming that drops an edge";
         uint32_t const every = KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED | KOS_UART_STAT_RX_BYTES
                                | KOS_UART_STAT_RX_DROPPED | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_IRQ_WAKES
                                | KOS_UART_STAT_IRQ_SPURIOUS;
@@ -363,6 +365,18 @@ size_t kickos::banner_identity(char* out, size_t cap)
     return g.rows.size();
 }
 
+namespace kickos::driver
+{
+    int32_t lines_arm(char const* device, struct kos_event const& given, struct kos_event* out)
+    {
+        EXPECT_STREQ(device, "/raw/usb1");
+        EXPECT_EQ(given.bits, 0u);
+        *out = g.event;
+        g.armed = true;
+        return g.arming;
+    }
+}
+
 extern "C"
 {
     [[noreturn]] void __wrap_exit(int status)
@@ -375,53 +389,42 @@ extern "C"
         return &g_self;
     }
 
-    kos_window_t kos_grant_mmio(char const* name)
+    int kos_find_device(char const* name, struct kos_window* out)
     {
         EXPECT_STREQ(name, "/raw/usb1");
+        *out = {};
         if (not g.held)
         {
-            return {nullptr, 0u, KOS_TABLE_NONE};
+            return -KOS_ENOENT;
         }
-        return {reinterpret_cast<void*>(WINDOW), 0x200u, 1u};
+        *out = {reinterpret_cast<void*>(WINDOW), 0x200u, 1u, KOS_WINDOW_DEVICE, 0u};
+        return 0;
     }
 
-    kos_cap_t kos_grant_endpoint(char const* name)
+    int kos_find_served(char const* name, kos_cap_t* out)
     {
         EXPECT_STREQ(name, "/svc/console");
-        return SERVED;
+        *out = SERVED;
+        return 0;
     }
 
-    kos_cap_t kos_grant_notify(char const* name)
+    int kos_find_watcher(uint32_t i, kos_cap_t* out, uint32_t* badge)
     {
-        EXPECT_STREQ(name, "/self/events");
-        return EVENTS;
-    }
-
-    kos_cap_t kos_grant_watcher(uint32_t i, uint32_t* badge)
-    {
+        *out = 0u;
+        *badge = KOS_BADGE_NONE;
         if (i >= g.watchers.size())
         {
-            *badge = KOS_BADGE_NONE;
-            return KOS_CAP_NONE;
+            return -KOS_ENOENT;
         }
+        *out = static_cast<kos_cap_t>(100u + i);
         *badge = g.watchers[i];
-        return static_cast<kos_cap_t>(100u + i);
+        return 0;
     }
 
     int kos_notify(kos_cap_t cap)
     {
         g.told.push_back(static_cast<uint32_t>(cap) - 100u);
         return 0;
-    }
-
-    // The poll that arms the line: the program waits nowhere but in its receive.
-    int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
-    {
-        EXPECT_EQ(notify, EVENTS);
-        EXPECT_EQ(mask & LINE, LINE);
-        EXPECT_EQ(until.ns, kos_monotonic_t(KOS_POLL).ns);
-        g.armed = true;
-        return g.arming;
     }
 
     int kos_reply(kos_reply_t client, void const* buf, size_t len)
@@ -508,9 +511,9 @@ namespace
             EXPECT_EQ(g.status, KOS_EACCES);
         });
         alone([] {
-            g.arming = -KOS_EBADF;
+            g.event = {};
             run({});
-            EXPECT_EQ(g.status, KOS_EBADF);
+            EXPECT_EQ(g.status, KOS_EACCES) << "a controller it does not watch";
             EXPECT_FALSE(g.brought_up);
         });
         alone([] {
@@ -521,13 +524,13 @@ namespace
         });
     }
 
-    TEST(UsbconProgram, ABitAlreadyUpDoesNotKeepItFromStarting)
+    TEST(UsbconProgram, ALineItCannotArmEndsItBeforeTheBringUp)
     {
         alone([] {
-            g.arming = 0;
-            run({call(1u, request(KOS_UART_STATS))});
-            EXPECT_TRUE(g.brought_up);
-            EXPECT_EQ(status_of(1u), 0);
+            g.arming = -KOS_EPERM;
+            run({});
+            EXPECT_EQ(g.status, KOS_EPERM);
+            EXPECT_FALSE(g.brought_up);
         });
     }
 
@@ -579,7 +582,7 @@ namespace
             ASSERT_EQ(g.masks.size(), 4u);
             for (uint32_t mask : g.masks)
             {
-                EXPECT_EQ(mask & LINE, LINE);
+                EXPECT_EQ(mask, LINE);
             }
         });
     }

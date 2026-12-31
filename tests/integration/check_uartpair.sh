@@ -14,7 +14,8 @@ assert_no_panic "a panic in uartpair"
 if has_e '^\[uartpair\] FAIL'; then
     fail "uartpair reported a failure"
 fi
-for _arm in "[uartpair] ok - both at once" "[uartpair] ok - both before each wait" "[uartpair] ok - the second alone" \
+for _arm in "[uartpair] ok - told of a byte that came before the first wait" "[uartpair] ok - the open took neither" \
+            "[uartpair] ok - both at once" "[uartpair] ok - both before each wait" "[uartpair] ok - the second alone" \
             "[uartpair] ok - sent with nothing read" "[uartpair] ok - the others counted lost" \
             "[uartpair] ok - flushed"; do
     has_f "$_arm" || fail "no line for '$_arm'"

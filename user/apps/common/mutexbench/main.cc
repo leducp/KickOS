@@ -626,9 +626,7 @@ namespace
         if (ok and pairs == LOAD_PAIRS and pairs != 0)
         {
             b->ho.rounds = HANDOFFS;
-            kos_window const win = {reinterpret_cast<uintptr_t>(b),
-                                    static_cast<uint32_t>(sizeof(WindowBlock)), KOS_WINDOW_MEMORY,
-                                    0};
+            kos_window const win = {b, static_cast<uint32_t>(sizeof(WindowBlock)), 0u, KOS_WINDOW_MEMORY, 0};
             ran = handoff_run_peer(&b->ho, &win, &d_ns);
         }
         load_down();

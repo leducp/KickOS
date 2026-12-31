@@ -106,9 +106,9 @@ namespace kickos::apps::spi_selects
         if (r.bus_connect())
         {
             struct kos_spi_device dev = {};
-            int32_t const hz = r.device_open(&dev, OWNED);
-            r.report("owner opens its chip select", hz > 0, hz);
-            if (hz > 0)
+            int32_t const opened = r.device_open(&dev, OWNED);
+            r.report("owner opens its chip select", opened == 0, opened);
+            if (opened == 0)
             {
                 int32_t const n = r.transfer(&dev);
                 r.report("owner transfers on its chip select", n == 1, n);
@@ -127,8 +127,8 @@ namespace kickos::apps::spi_selects
         if (r.bus_connect())
         {
             struct kos_spi_device own = {};
-            int32_t const hz = r.device_open(&own, KOS_SPI_CS_NONE);
-            r.report("intruder opens a device with none", hz > 0, hz);
+            int32_t const opened = r.device_open(&own, KOS_SPI_CS_NONE);
+            r.report("intruder opens a device with none", opened == 0, opened);
             struct kos_spi_device stolen = {};
             int32_t const taken = r.device_open(&stolen, OWNED);
             r.report("intruder is refused the owner's chip select", taken == -KOS_EACCES, taken);

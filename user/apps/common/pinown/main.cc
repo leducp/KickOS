@@ -6,6 +6,7 @@
 // task calls main once its pin is muxed and lives until main answers, so main's refusals are asked
 // while the pin's holder lives.
 
+#include <kickos/apps/given.h>
 #include <kickos/chip_limits.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -47,7 +48,7 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const turn = kos_grant_endpoint("/svc/turn");
+    kos_cap_t const turn = kickos::apps::served("/svc/turn");
     kos_reply_t reply = KOS_REPLY_NONE;
     harness.check(next_holder(turn, &reply) == 0, "a task the init started muxes its pin");
     harness.check(kos_pinmux_set(KICKOS_PIN_GPIO0, 0u) == -KOS_EACCES, "another live task's pin is refused");

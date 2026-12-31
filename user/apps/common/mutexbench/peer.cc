@@ -27,7 +27,7 @@ int main(int, char**)
     {
         return 1;
     }
-    mutexbench::WindowBlock* const b = reinterpret_cast<mutexbench::WindowBlock*>(at.base);
+    mutexbench::WindowBlock* const b = static_cast<mutexbench::WindowBlock*>(at.address);
     mutexbench::waiter_run(&b->ho, b->wait);
     return 0;
 }

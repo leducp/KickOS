@@ -91,7 +91,11 @@ static kos_cap_t served_port(void)
         }
         char name[16];
         port_name(name, (uint32_t)g->base);
-        return kos_grant_endpoint(name);
+        kos_cap_t ep;
+        if (kos_find_served(name, &ep) == 0)
+        {
+            return ep;
+        }
     }
     return KOS_CAP_NONE;
 }

@@ -59,13 +59,27 @@ namespace
         cfg.data_bits = 8u;
         cfg.parity = KOS_UART_PARITY_NONE;
         cfg.stop_bits = 1u;
-        return kos_uart_connect(&g_uart, NAME, &cfg);
+        int32_t const rc = kos_uart_connect(&g_uart, NAME, &cfg);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        return static_cast<int32_t>(g_uart.baud);
     }
 
     int wait_event()
     {
-        return kos_notify_wait(kos_grant_notify("/self/events"), kos_grant_watch(NAME),
-                               kos::after(LONGEST), nullptr);
+        return kos_event_wait(g_uart.event, kos::after(LONGEST), nullptr);
+    }
+
+    // The bytes a call moved, 0 for none now, or its refusal.
+    int32_t moved(int32_t rc)
+    {
+        if (rc == -KOS_EAGAIN)
+        {
+            return 0;
+        }
+        return rc;
     }
 
     unsigned char byte_at(uint32_t i)
@@ -88,7 +102,7 @@ namespace
                 out[n] = byte_at(sent + n);
                 n++;
             }
-            int32_t const took = kos_uart_write(&g_uart, out, n);
+            int32_t const took = moved(kos_uart_write(&g_uart, out, n));
             if (took < 0)
             {
                 return took;
@@ -96,7 +110,7 @@ namespace
             sent += static_cast<uint32_t>(took);
             bool const cut = static_cast<uint32_t>(took) < n;
             unsigned char in[300];
-            int32_t const got = kos_uart_read(&g_uart, in, sizeof(in));
+            int32_t const got = moved(kos_uart_read(&g_uart, in, sizeof(in)));
             if (got < 0)
             {
                 return got;
@@ -135,7 +149,7 @@ namespace
             {
                 n = sizeof(out);
             }
-            int32_t const took = kos_uart_write(&g_uart, out, n);
+            int32_t const took = moved(kos_uart_write(&g_uart, out, n));
             if (took < 0)
             {
                 return took;

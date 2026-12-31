@@ -22,11 +22,11 @@ namespace
 
     int32_t cfg_check(struct kos_eth_config const* cfg)
     {
-        if (cfg->notify == kickos::eth::NOT_NAMED and cfg->notify_bit != 0u)
+        if (cfg->event.notification != 0u and __builtin_popcount(cfg->event.bits) != 1)
         {
             return -KOS_EINVAL;
         }
-        if (cfg->notify == KOS_CAP_NONE or cfg->notify_bit > 31u or cfg->rx_count == 0u or cfg->tx_count == 0u)
+        if (cfg->rx_count == 0u or cfg->tx_count == 0u)
         {
             return -KOS_EINVAL;
         }
@@ -95,7 +95,15 @@ int32_t kos_eth_open(struct kos_eth* e, char const* name, struct kos_eth_config*
     {
         return rc;
     }
-    rc = engine::open(e, port.window, name, cfg);
+    rc = kickos::driver::front::event_arm(cfg->event, port.device, &e->event);
+    if (rc == 0 and e->event.bits == 0u)
+    {
+        rc = -KOS_EACCES; // the port raises an event for each thing it has nothing of
+    }
+    if (rc == 0)
+    {
+        rc = engine::open(e, port.window, name, cfg);
+    }
     if (rc != 0)
     {
         *e = {};

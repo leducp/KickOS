@@ -508,6 +508,11 @@ namespace fake
         }
 
         // Whether a device or port window [base, base + size) overlaps one a live thread holds.
+        uintptr_t base_of(kos_window const& w)
+        {
+            return reinterpret_cast<uintptr_t>(w.address);
+        }
+
         bool window_held(kos_window const& w)
         {
             for (Thread const& t : g_threads)
@@ -518,7 +523,7 @@ namespace fake
                 }
                 for (kos_window const& held : t.windows)
                 {
-                    if (held.kind == w.kind and held.base < w.base + w.size and w.base < held.base + held.size)
+                    if (held.kind == w.kind and base_of(held) < base_of(w) + w.size and base_of(w) < base_of(held) + held.size)
                     {
                         return true;
                     }
@@ -2155,12 +2160,12 @@ static int spawn_thread(fake::EntryParams const* params, kos_task_t into, kos_th
             }
             for (kos_window const& earlier : thread.windows)
             {
-                if (earlier.kind == KOS_WINDOW_MEMORY and earlier.base == w.base)
+                if (earlier.kind == KOS_WINDOW_MEMORY and base_of(earlier) == base_of(w))
                 {
                     return finish(call, -KOS_EINVAL);
                 }
             }
-            Block const* const b = find_block(reinterpret_cast<void const*>(w.base));
+            Block const* const b = find_block(w.address);
             if (b == nullptr or w.size > b->extent)
             {
                 return finish(call, -KOS_EPERM);
@@ -2184,7 +2189,7 @@ static int spawn_thread(fake::EntryParams const* params, kos_task_t into, kos_th
             }
             for (kos_window const& earlier : thread.windows)
             {
-                if (earlier.kind == w.kind and earlier.base < w.base + w.size and w.base < earlier.base + earlier.size)
+                if (earlier.kind == w.kind and base_of(earlier) < base_of(w) + w.size and base_of(w) < base_of(earlier) + earlier.size)
                 {
                     return finish(call, -KOS_EBUSY);
                 }

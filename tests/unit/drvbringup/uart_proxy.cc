@@ -4,7 +4,6 @@
 // The UART class on a served UART (user/src/uart_connect.cc): its messages answered by a service of two queues,
 // or by a reply forged here.
 
-#include <kickos/driver/served.h>
 #include <kickos/driver/uart.h>
 
 #include <kickos/sys/byte_ring.h>
@@ -62,7 +61,8 @@ namespace
             cfg_.baud = 115200u;
             cfg_.data_bits = 8u;
             cfg_.stop_bits = 1u;
-            ASSERT_EQ(kos_uart_connect(&uart_, NAME, &cfg_), 115199);
+            ASSERT_EQ(kos_uart_connect(&uart_, NAME, &cfg_), 0);
+    EXPECT_EQ(uart_.baud, 115199u);
             stats_ = {};
             g_sent.clear();
             for (uint32_t i = 0; i < sizeof(src_); i++)
@@ -121,6 +121,9 @@ namespace
     }
 }
 
+// What the service raises to this task, none in one that does not watch the path.
+static struct kos_event g_event = {};
+
 extern "C"
 {
     int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monotonic_t)
@@ -156,19 +159,44 @@ extern "C"
     }
 }
 
-namespace kickos::driver
+extern "C"
 {
-    int32_t served_endpoint(char const* path)
+    int kos_find_endpoint(char const* path, kos_cap_t* out)
     {
         EXPECT_STREQ(path, NAME);
-        return static_cast<int32_t>(EP);
+        *out = EP;
+        return 0;
+    }
+
+    int kos_find_event(char const* name, struct kos_event* out)
+    {
+        EXPECT_STREQ(name, NAME);
+        *out = g_event;
+        if (g_event.bits == 0u)
+        {
+            return -KOS_ENOENT;
+        }
+        return 0;
     }
 }
 
-TEST_F(UartProxy, a_connect_returns_the_channel_s_rate_and_binds_the_handle)
+TEST_F(UartProxy, a_connect_carries_the_event_of_the_path_it_watches)
 {
     struct kos_uart u = {};
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 115199);
+    g_event = {0x42u, 4u};
+    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    EXPECT_EQ(u.event.notification, 0x42u);
+    EXPECT_EQ(u.event.bits, 4u);
+    g_event = {};
+    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    EXPECT_EQ(u.event.bits, 0u);
+}
+
+TEST_F(UartProxy, a_connect_keeps_the_channel_s_rate_and_binds_the_handle)
+{
+    struct kos_uart u = {};
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    EXPECT_EQ(u.baud, 115199u);
     EXPECT_EQ(u.ep, EP);
     EXPECT_EQ(u.regs, 0u);
     EXPECT_EQ(u.stats, &stats_);
@@ -182,7 +210,8 @@ TEST_F(UartProxy, a_connect_sends_the_whole_setting)
     cfg_.data_bits = 7u;
     cfg_.parity = KOS_UART_PARITY_ODD;
     cfg_.stop_bits = 2u;
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 9599);
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    EXPECT_EQ(u.baud, 9599u);
     ASSERT_EQ(g_sent.size(), 1u);
     EXPECT_EQ(g_sent[0].op, KOS_UART_CONFIGURE);
     EXPECT_EQ(g_sent[0].baud, 9600u);
@@ -226,7 +255,8 @@ TEST_F(UartProxy, a_connect_answered_with_a_rate_past_the_return_type_is_an_io_e
         EXPECT_EQ(u.calls, nullptr);
     }
     g_forged_rate = 9600u;
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 9600);
+    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
+    EXPECT_EQ(u.baud, 9600u);
 }
 
 TEST_F(UartProxy, a_read_past_one_message_asks_again_until_the_service_has_no_more)
@@ -244,7 +274,7 @@ TEST_F(UartProxy, a_handle_with_no_counters_reads)
 {
     struct kos_uart u = {};
     cfg_.stats = nullptr;
-    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_), 115199);
+    ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_), 0);
     received(1u);
     EXPECT_EQ(kos_uart_read(&u, dst_, sizeof(dst_)), 1);
 }
@@ -262,7 +292,7 @@ TEST_F(UartProxy, a_read_stops_at_n)
 
 TEST_F(UartProxy, a_read_of_an_empty_receiver_returns_0)
 {
-    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 0);
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_EAGAIN);
     EXPECT_EQ(g_sent.size(), 1u);
 }
 
@@ -287,7 +317,7 @@ TEST_F(UartProxy, a_write_the_service_takes_whole_returns_n)
 TEST_F(UartProxy, a_write_into_a_full_queue_returns_0)
 {
     ASSERT_EQ(kos_uart_write(&uart_, src_, TX_ROOM), static_cast<int32_t>(TX_ROOM));
-    EXPECT_EQ(kos_uart_write(&uart_, src_, 1u), 0);
+    EXPECT_EQ(kos_uart_write(&uart_, src_, 1u), -KOS_EAGAIN);
 }
 
 TEST_F(UartProxy, nothing_to_move_sends_nothing)

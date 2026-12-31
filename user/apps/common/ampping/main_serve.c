@@ -21,14 +21,14 @@ int main(void)
 {
     kos_cap_t ep = KOS_CAP_NONE;
     uint32_t const port = ampping_crossing(KOS_CAP_WAIT, KOS_AMP_NO_ENTRY, &ep);
-    kos_window_t const region = kos_grant_mem(AMPBOOK_NAME);
-    struct ampbook_row* const book = (struct ampbook_row*)kos_window_addr(region);
-    if (port == KOS_AMP_NO_ENTRY or ep == KOS_CAP_NONE or book == NULL
-        or kos_window_size(region) < KICKOS_AMP_NODES * sizeof(struct ampbook_row))
+    struct kos_window region;
+    if (port == KOS_AMP_NO_ENTRY or kos_find_memory(AMPBOOK_NAME, &region) != 0
+        or region.size < KICKOS_AMP_NODES * sizeof(struct ampbook_row))
     {
         printf("ampping: node %u serves no port\n", (unsigned)KOS_AMP_SELF_NODE);
         exit(1);
     }
+    struct ampbook_row* const book = region.address;
     printf("ampping: node %u serves port %u\n", (unsigned)KOS_AMP_SELF_NODE, (unsigned)port);
     struct ampbook_row* const row = &book[KOS_AMP_SELF_NODE];
     ampping_gate_serve(book);

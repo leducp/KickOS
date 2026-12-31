@@ -676,11 +676,11 @@ Word 0 is what `irqdev` wrote, word 1 is the driver's copy.
 On the f411 the same place is held by a real UART driver, the `uart` program
 (`system/service/uart/uart.cc` over the chip's engine, `system/driver/stm32f411/uart_stm32f4.cc`). It has one
 thread, whose loop waits for a client's message and for the interrupt in one call. The interrupt raises
-one bit of the program's notification, and the program accepts any bit:
+one bit of the program's notification, which the open of the UART found, and the program accepts that bit:
 
 ```
         opts.until = kept_until();
-        opts.notify = ANY_EVENT;
+        opts.notify = uart_.event.bits;
         int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
         // ...
         // A request may come back with the interrupt.

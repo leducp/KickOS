@@ -3,12 +3,13 @@
 //
 // Waits out both of the witness's starts on the init's death reports, then ends the system.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/self/events");
+    struct kos_event const events = kickos::apps::event("/self/events");
     struct kos_task_status s = {};
     while (true)
     {
@@ -17,7 +18,7 @@ int main(int, char**)
             break;
         }
         uint32_t bits = 0;
-        if (kos_notify_wait(events, 1u, KOS_NEVER, &bits) != 0)
+        if (kos_event_wait(events, KOS_NEVER, &bits) != 0)
         {
             kos::print("[restartwit] ERROR: the init never reported the witness's death\n");
             kos_exit(4);

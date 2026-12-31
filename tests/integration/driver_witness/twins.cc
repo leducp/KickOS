@@ -13,8 +13,14 @@ int main(int, char**)
     {
         for (char const* const path : paths)
         {
+            kos_cap_t ep = KOS_CAP_NONE;
+            if (kos_find_endpoint(path, &ep) != 0)
+            {
+                printf("twins: FAIL: no use of %s\n", path);
+                return 1;
+            }
             driver_witness::TwinAnswer answer = {};
-            int32_t const n = kos_call(kos_grant_endpoint(path), &answer, 0u, sizeof(answer),
+            int32_t const n = kos_call(ep, &answer, 0u, sizeof(answer),
                                        kos_after(kos_monotonic_now(), kos_ms(driver_witness::CALL_WAIT_MS)));
             if (n != static_cast<int32_t>(sizeof(answer)))
             {

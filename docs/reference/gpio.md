@@ -132,19 +132,19 @@ A pin that can interrupt has a line, `/pin/<pin>`, that a composition binds as i
 ```
 
 ```c
-kos_cap_t note;
-kos_cap_t line = kos_grant_irq("sync").cap;
-kos_notify_create(&note);
-int32_t rc = kos_gpio_watch(&in, KICKOS_PIN_PTC3, KOS_PIN_TRIGGER_FALL, line, note);
+struct kos_event fell = {0, 1u << 0};
+kos_line_t line;
+kos_notify_create(&fell.notification);
+kos_find_irq("sync", &line);
+int32_t rc = kos_gpio_watch(&in, KICKOS_PIN_PTC3, KOS_PIN_TRIGGER_FALL, line.cap, fell);
 while (rc == 0)
 {
-    uint32_t bits;
-    kos_notify_wait(note, 1u, KOS_NEVER, &bits); /* hands the line back, then waits */
+    kos_event_wait(fell, KOS_NEVER, NULL); /* hands the line back, then waits */
     serve();
 }
 ```
 
-- The line is one like any other: a capability, watched with `KOS_WATCH_IRQ`, waited on with `kos_notify_wait`, handed
+- The line is one like any other: a capability, watched with `KOS_WATCH_IRQ`, waited on with `kos_event_wait`, handed
   back with `kos_irq_ack`, which is what `kos_gpio_watch_ack` calls. A pin has one line and a line one watcher.
 - `kos_pin_trigger_set` says what the pin raises it on, and changes it later. It is a kernel call: on most
   chips the register is the kernel's. The task must hold the pin, and the pin's line must be bound, by it or by

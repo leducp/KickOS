@@ -144,7 +144,7 @@ namespace
         EXPECT_EQ(fake::objects()[entry->caps[1].object].kind, fake::Kind::LINE);
         EXPECT_EQ(entry->caps[2].rights, static_cast<uint32_t>(KOS_CAP_WAIT));
         ASSERT_EQ(entry->windows.size(), 2u) << "its registers and its status block";
-        EXPECT_EQ(entry->windows[0].base, 0x40030000u);
+        EXPECT_EQ(entry->windows[0].address, reinterpret_cast<void*>(0x40030000u));
         ASSERT_FALSE(fake::tasks().empty());
         EXPECT_EQ(fake::tasks()[0].ceiling, 12u);
 

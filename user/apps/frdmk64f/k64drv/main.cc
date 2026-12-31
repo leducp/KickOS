@@ -7,6 +7,7 @@
 // no device and the AIPS bridge opens a whole slot to every unprivileged thread, so that read
 // succeeds: the slot is the gate, not the window.
 
+#include <kickos/apps/given.h>
 #include <kickos/apps/peer_run.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -49,16 +50,16 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const window = kos_grant_mmio("/raw/lptmr0");
-    kos_line_t const line = kos_grant_irq("irq");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < WINDOW_BYTES or line.cap == KOS_CAP_NONE)
+    struct kos_window const window = kickos::apps::device("/raw/lptmr0");
+    kos_line_t const line = kickos::apps::line("irq");
+    uintptr_t const win = reinterpret_cast<uintptr_t>(window.address);
+    if (window.size < WINDOW_BYTES)
     {
         give_up("no /raw/lptmr0 window or irq line", -KOS_EBADF);
     }
 
     // Ungates the clock and opens the slot: until then any access to it is a bus error.
-    int rc = kos_periph_enable(kos_window_index(window));
+    int rc = kos_periph_enable(window.place);
     if (rc != 0)
     {
         give_up("periph_enable(LPTMR0)", rc);

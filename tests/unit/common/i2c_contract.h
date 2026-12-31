@@ -97,7 +97,7 @@ namespace kickos::test::i2c
             {
                 cfg.mode = KOS_BUS_ADDR_10BIT;
             }
-            ASSERT_GT(kos_i2c_device_open(&device, &bus, &cfg), 0);
+            ASSERT_EQ(kos_i2c_device_open(&device, &bus, &cfg), 0);
         }
 
         kos_monotonic_t soon()
@@ -681,11 +681,10 @@ namespace kickos::test::i2c
         for (uint32_t hz : asked)
         {
             cfg.hz = hz;
-            int32_t const rate = kos_i2c_device_open(&d, &this->bus, &cfg);
-            ASSERT_GT(rate, 0) << "a ceiling is rounded down, not refused: " << hz;
-            EXPECT_LE(static_cast<uint32_t>(rate), hz);
-            EXPECT_LE(static_cast<uint32_t>(rate), static_cast<uint32_t>(KOS_I2C_HZ_MAX));
-            EXPECT_EQ(d.hz, static_cast<uint32_t>(rate));
+            ASSERT_EQ(kos_i2c_device_open(&d, &this->bus, &cfg), 0) << "a ceiling is rounded down, not refused: " << hz;
+            EXPECT_GT(d.hz, 0u);
+            EXPECT_LE(d.hz, hz);
+            EXPECT_LE(d.hz, static_cast<uint32_t>(KOS_I2C_HZ_MAX));
         }
         cfg.hz = 100000u;
         cfg.rsv = 1u;

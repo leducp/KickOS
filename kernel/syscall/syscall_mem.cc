@@ -317,7 +317,7 @@ namespace kickos
         uint8_t const r = port_window_at(ports, index);
         if (r < ports.count)
         {
-            w->base = ports.range[r].base;
+            w->address = reinterpret_cast<void*>(static_cast<uintptr_t>(ports.range[r].base));
             w->size = static_cast<uint32_t>(ports.range[r].last - ports.range[r].base) + 1u;
             w->kind = KOS_WINDOW_PORTS;
             return true;
@@ -329,7 +329,7 @@ namespace kickos
         {
             return false;
         }
-        w->base = e->base;
+        w->address = reinterpret_cast<void*>(e->base);
         w->size = static_cast<uint32_t>(e->pages * arch_aspace_granule());
         w->kind = KOS_WINDOW_DEVICE;
         if (e->memtype != static_cast<uint8_t>(ARCH_MAP_DEVICE))
@@ -352,7 +352,7 @@ namespace kickos
         {
             return false;
         }
-        w->base = r->base;
+        w->address = reinterpret_cast<void*>(r->base);
         w->size = static_cast<uint32_t>(r->size);
         w->kind = KOS_WINDOW_DEVICE;
         if ((r->attr & ARCH_MPU_DEV) == 0)
@@ -380,6 +380,7 @@ namespace kickos
         {
             return -KOS_EBADF;
         }
+        w.place = static_cast<uint16_t>(index);
         if (not kaccess_to_user(user_space_of(c), out, &w, sizeof(w)))
         {
             return -KOS_EFAULT;

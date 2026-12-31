@@ -39,8 +39,6 @@ namespace
     struct kos_eth g_port;
     uint8_t g_mac[KOS_ETH_ADDR_LEN];
     uint8_t g_copy[KOS_ETH_FRAME_MAX];
-    kos_cap_t g_events = KOS_CAP_NONE;
-    uint32_t g_event = 0; // what the port raises
     uint32_t g_lent = 0;
     uint32_t g_copied = 0;
     uint32_t g_waits = 0;
@@ -49,10 +47,10 @@ namespace
     void wait()
     {
         g_waits++;
-        int const rc = kos_notify_wait(g_events, g_event, KOS_NEVER, nullptr);
+        int const rc = kos_event_wait(g_port.event, KOS_NEVER, nullptr);
         if (rc != 0)
         {
-            printf("[ethecho] ERROR: kos_notify_wait: %d\n", rc);
+            printf("[ethecho] ERROR: kos_event_wait: %d\n", rc);
             exit(1);
         }
     }
@@ -274,8 +272,6 @@ namespace
 
 int main(int, char**)
 {
-    g_events = kos_grant_notify("/self/events");
-    g_event = kos_grant_watch("/dev/eth0");
     struct kos_eth_config cfg = {};
     cfg.rx_count = DEPTH;
     cfg.tx_count = DEPTH;

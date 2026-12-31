@@ -433,7 +433,7 @@ call, whatever the entry is:
   that something happened, and when the serving task dies. What the server tells is its own contract: the
   UART drivers tell a client with `read` of bytes received, and one with `write` of room after a short
   write (`reference/console.md`). A program that serves a path tells its watchers with `kos_notify` on
-  `kos_grant_watcher(0, &badge)`, `kos_grant_watcher(1, &badge)`, up to `KOS_CAP_NONE`. `badge` is the one
+  `kos_find_watcher(0, &watcher, &badge)`, `kos_find_watcher(1, ...)`, up to `-KOS_ENOENT`. `badge` is the one
   that watcher's requests carry, so the program tells each only what its rights let it know;
 - a device the task drives itself, one its `devices` name, by its `/dev` or its `/raw` path: the task is given
   every interrupt line the chip file states for that device, and each of them raises the bit;
@@ -449,7 +449,7 @@ call, whatever the entry is:
 ```
 
 On the RX72M this task gets the three lines of SCI5 on bit 0 and names none. A line given this way is looked up
-under its path, `kos_grant_irq("/raw/sci5/rxi")`, though a task that waits on the bit does not need it. A program
+under its path, `kos_find_irq("/raw/sci5/rxi", &line)`, though a task that waits on the bit does not need it. A program
 that polls its device does not watch it, and gets no line.
 
 `lines` is for a task that must choose. Where it names lines of the watched device, the task gets those and no
@@ -868,21 +868,22 @@ and windows are per thread, so the lookups answer for the task's entry thread, t
 kernel started. A thread the task creates may read `kos_self()`, but holds only what its own
 spawn delegates, which the entry passes it.
 
-- `kos_grant_endpoint` and `kos_grant_notify` return `kos_cap_t`.
-- `kos_grant_watch` returns the bit of `/self/events` that a name in the task's `watches` raises, and 0 for any
-  other name.
-- `kos_grant_mmio` and `kos_grant_mem` return `kos_window_t`; accessors provide the
-  window's address and size. `kos_grant_ports` returns a port-range window whose address
-  is its first port. Privileged ports remain outside the task's direct I/O grant and use
+- `kos_find_endpoint` finds the capability of a path the task uses, and `kos_find_served` that of the one it
+  serves.
+- `kos_find_event` finds what a name in the task's `watches` raises, a `struct kos_event`: the notification and
+  its bit there, as a mask. `kos_event_wait` waits for it. The name `/self/events` is all of them at once.
+- `kos_find_device` and `kos_find_memory` fill a `struct kos_window`: the address, the size, the place in the
+  task's window list, the kind and the flags. A region goes by the whole name the composition writes,
+  `/shm/history`. `kos_find_ports` finds a port range, whose address is its first port. Privileged ports remain outside the task's direct I/O grant and use
   `kos_port_reg_write`, subject to possession, register allowlist and value mask.
-- `kos_grant_irq` returns `kos_line_t`, including its capability and index within the
+- `kos_find_irq` fills a `kos_line_t`, including its capability and index within the
   device. It takes the name a line has in `lines`, or the path of one a watched device gave. `kos_task_status(i, &status)` reports the i-th watched task's name, or that of the task serving
   the i-th watched path, its
   liveness, deaths, restarts left and dependency-down state. On a chip that holds one task no
   task watches, so it answers `-KOS_EINVAL` for every `i`. An entry that is an AMP node answers `-KOS_ENOTSUP`.
 
-An absent grant returns an invalid handle whose accessors return null, zero or
-`KOS_CAP_NONE`. The table and `kos_self()` are readable conveniences, not authority: kernel
+Each lookup answers 0, `-KOS_ENOENT` for a name of that kind the composition does not have, or `-KOS_EACCES`
+for one it has and this task was not given. What it fills is all zero on a refusal. The table and `kos_self()` are readable conveniences, not authority: kernel
 capabilities and mappings determine what a task can use. A caller substituting another
 task's entry gains no access.
 

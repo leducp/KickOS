@@ -62,7 +62,7 @@ enum kos_grant_kind
     // port and `target` the node the partition list names its server.
     KOS_GRANT_PORT = 8,
     // For the server of an endpoint task `target` watches: a signal on that task's /self/events,
-    // `badge` naming the bit, plus one (kos_grant_watcher).
+    // `badge` naming the bit, plus one (kos_find_watcher).
     KOS_GRANT_WATCHER = 9,
     // The second endpoint of a bus service, on which it takes the requests of a transaction: its server's,
     // and a client's under the badge of its use.

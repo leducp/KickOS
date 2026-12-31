@@ -827,7 +827,7 @@ then runs at once: it narrows its grant and parks in its first receive. Only aft
 `cap_lookup`
 
 `sink`'s entry thread runs the `main` of `appsink.cc`. It finds its endpoint by the path it serves,
-`kos_grant_endpoint("/svc/console")`, which answers handle 1, and its loop calls `kos_reply_recv` on it to
+`kos_find_served("/svc/console", &endpoint)`, which gives handle 1, and its loop calls `kos_reply_recv` on it to
 wait for a message. The kernel turns that handle into an endpoint through `cap_resolve_e`, the one function every syscall that
 names an object goes through. [The first syscall, Stop 8](02-first-syscall.md) walks it line by
 line. In short: `cap_lookup` checks that the index is inside the table of the thread's task, that the slot

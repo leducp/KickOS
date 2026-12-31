@@ -993,8 +993,8 @@ tasks:
 ```
 
 - `watches` names the UART, anywhere in its list. That gives the task every interrupt line the chip file
-  states for it, on one bit of its notification, and the program waits for any bit. The UART must be there: a
-  program that watches only something else starts, and never gets an interrupt.
+  states for it, on one bit of its notification, and the program waits for that bit. The UART must be there: a
+  program that does not watch it does not start.
 - `budgets: { threads: 1 }` is not required. It is all the program uses, and leaving it out sets kernel memory
   aside for the build's default number of threads.
 - `stack` is required, but in a composition that names no `board`, where the board's default is taken. The
@@ -1004,7 +1004,7 @@ tasks:
   A project with an executable of its own named `uart` runs that one. It is declared before the end of the
   directory that composes the system: after that the name is taken, and CMake refuses it.
 - One that cannot start ends with the errno as its status, which the init prints for a console: 2 for a
-  name the board does not have, 9 for a task with no `watches`, 13 for a UART the task does not hold, 22 for
+  name the board does not have, 13 for a UART the task does not hold or does not watch, 22 for
   wrong arguments.
 
 One thread does it all, so a byte received waits for the request in hand. A UART with no FIFO loses bytes
@@ -1022,7 +1022,7 @@ The board's own USB port is served by another program, `usbcon` (*The USB consol
 
 ```c
 struct kos_uart gps = {0};
-int32_t rate = kos_uart_connect(&gps, "/svc/gps", &cfg);
+int32_t rc = kos_uart_connect(&gps, "/svc/gps", &cfg); // 0, the real rate is in gps.baud
 int32_t sent = kos_uart_write(&gps, request, request_len);
 int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
 ```
@@ -1040,8 +1040,8 @@ int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
   for the others.
 - `kos_uart_read` and `kos_uart_write` send as many messages as the length takes and stop at the first
   one the service answers short. A count below the length therefore says there is nothing more to read,
-  or no more room, now. A refusal is a negative error where nothing moved, and otherwise the next call
-  answers it.
+  or no more room, now, and `-KOS_EAGAIN` says that nothing moved. A refusal is a negative error where nothing
+  moved, and otherwise the next call answers it.
 - `kos_uart_flush` is a `KOS_UART_DRAIN`, `kos_uart_drained` one with `KOS_UART_F_NONBLOCK`.
 - `kos_uart_close` closes the handle. The UART stays open in its driver, at the rate it has.
 
@@ -1049,31 +1049,31 @@ A program that opens a UART names the class, `kickos_link_class_backends(<app> u
 `CMakeLists.txt`, before its `KickOS::kernel` line, and links the chip's engine.
 One that only connects names nothing and carries no engine.
 
-A task that drives a UART itself opens its interrupt first, then the UART:
+A task that drives a UART itself opens it, and nothing else:
 
 ```c
-kos_notify_wait(kos_grant_notify("/self/events"), UART_EVENT, KOS_POLL, NULL);
-int32_t rate = kos_uart_open(&uart, "/dev/uart1", &cfg);
+int32_t rc = kos_uart_open(&uart, "/dev/uart1", &cfg); // 0, the real rate is in uart.baud
 ```
 
-Nothing arms the line before the first wait, and that wait drops what an edge line raised earlier. Under
-`KOS_POLL` it returns at once. The open then enables the UART, and from there the kernel keeps every interrupt
-until a wait takes it. With the open first, an interrupt that came between the two would be dropped.
+The open takes the event the lines of the UART raise, which the task's `watches` give them, and keeps it in `uart.event`. It arms the
+interrupt before it enables the UART, and from there the kernel keeps every interrupt until a wait takes it, so a byte
+that comes before the first wait is told. It takes no bit: what another source of the notification raised is still
+there. A task that does not watch its UART opens it all the same, and polls it.
 
 The two channels of an XMC4800 USIC share six lines, so a task that drives one of them names the line it uses,
 `lines: { irq: /raw/usic1/sr0 }`. The open then sends the UART's interrupt to the first line of that USIC the task
 holds, unless `cfg.line_index` says which.
 
 A task may drive several UARTs itself. It names them in `devices` and in `watches`, opens each by its name, and one
-`kos_notify_wait` waits for all of them, each UART raising its own bit.
+`kos_notify_wait` waits for all of them, over the bits of each `uart.event`.
 
 The sim has three UARTs, fixed at 115200 baud, 8N1. `/dev/uart0` is the console and receives nothing.
 `/dev/uart1` and `/dev/uart2` receive every byte they send. All three write to the host's standard output.
 
 #### Waiting for a served UART
 
-A client that names the path in its `watches` has one bit of `/self/events` raised by the driver, and
-waits for it with `kos_notify_wait`, beside whatever else it watches. The bit is raised:
+A client that names the path in its `watches` is told by the driver. The connect keeps the event in `uart.event`, and
+the client waits for it with `kos_event_wait`, or beside whatever else it watches with `kos_notify_wait`. The bit is raised:
 
 - when bytes came in, for a client with `read`;
 - after a write that took fewer bytes than it was given, once half of the driver's send buffer is free,
@@ -1090,7 +1090,6 @@ a read returns fewer bytes than it asked for, and only then waits:
 struct kos_task_status st;
 kos_task_status(0, &st); // the first entry of `watches`
 uint32_t deaths = st.deaths;
-kos_cap_t const events = kos_grant_notify("/self/events");
 while (st.alive)
 {
     int32_t const n = kos_uart_read(&uart, buf, sizeof(buf));
@@ -1102,7 +1101,7 @@ while (st.alive)
     {
         continue;
     }
-    kos_notify_wait(events, kos_grant_watch("/svc/gps"), KOS_NEVER, NULL);
+    kos_event_wait(uart.event, KOS_NEVER, NULL);
     kos_task_status(0, &st);
     if (st.alive and st.deaths != deaths)
     {
@@ -1140,8 +1139,8 @@ tasks:
 ```
 
 - The controller is `/raw/usb0` on the CV1800B, `/raw/usbctrl` on the RPs and `/raw/usb1` on the RT1062.
-- `watches` names the controller, which gives the task its interrupt. Where `watches`
-  names only other things the program starts, but no host can use the port.
+- `watches` names the controller, which gives the task its interrupt. The program does not
+  start without it.
 - The RT1062's controller reads its descriptors and its packets in memory by itself, so the composition gives it 2048
   bytes of DMA memory (`dma.md`). The others move their packets through their registers.
 - The program's queues are static, so they are in the image and not in its `stack`.
@@ -1150,8 +1149,8 @@ tasks:
 - The program serves any path, the console's or another. As on a UART, only the console expands `\n`, and only the
   console opens the host's stream with the banner's identity rows.
 - One that cannot start ends with the errno as its status: 2 for a device that is not the chip's USB controller, or,
-  on the RT1062, one with no `dma` line; 5 for a controller that does not end its reset; 9 for a task with no
-  `watches`; 13 for a device the task does not hold; 22 for wrong arguments, or a `dma` line that is too small; 116 for a
+  on the RT1062, one with no `dma` line; 5 for a controller that does not end its reset; 13 for a
+  device the task does not hold or does not watch; 22 for wrong arguments, or a `dma` line that is too small; 116 for a
   core that stays a USB host, on the CV1800B.
 - It also ends, with status 5, when the controller reports an error it cannot recover from. `restart` in the
   composition starts it again, and the host sees the port leave and come back.

@@ -9,6 +9,7 @@
 //
 // The framed WRITE's payload is the one line the gate matches apart from the TAP stream.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -163,7 +164,7 @@ namespace
 
 int main(int, char**)
 {
-    CH_EP = kos_grant_endpoint("/svc/console");
+    CH_EP = kickos::apps::endpoint("/svc/console");
     tap::add("set_mode_nonblock", t_set_mode_nonblock);
     tap::add("set_mode_blocking", t_set_mode_blocking);
     tap::add("set_mode_bad_bit", t_set_mode_bad_bit);

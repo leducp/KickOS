@@ -7,6 +7,7 @@
 
 #include "spihold.h"
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 
@@ -45,7 +46,7 @@ namespace
 
     void order(uint32_t what)
     {
-        int32_t const rc = kos_send(kos_grant_endpoint("/svc/rival"), &what, sizeof(what), in_ms(900));
+        int32_t const rc = kos_send(kickos::apps::endpoint("/svc/rival"), &what, sizeof(what), in_ms(900));
         if (rc != static_cast<int32_t>(sizeof(what)))
         {
             verdict("the rival takes its order", false, rc);
@@ -62,7 +63,7 @@ namespace
         } msg = {};
         msg.order = spihold::RESULT;
         int32_t const rc =
-            kos_call(kos_grant_endpoint("/svc/rival"), &msg, sizeof(msg.order), sizeof(msg), KOS_NEVER);
+            kos_call(kickos::apps::endpoint("/svc/rival"), &msg, sizeof(msg.order), sizeof(msg), KOS_NEVER);
         if (rc != static_cast<int32_t>(sizeof(msg.got)))
         {
             verdict("the rival's answer", false, rc);
@@ -188,7 +189,7 @@ namespace
         } msg = {};
         msg.fate = fate;
         int32_t const rc =
-            kos_call(kos_grant_endpoint("/svc/victim"), &msg, sizeof(msg.fate), sizeof(msg), KOS_NEVER);
+            kos_call(kickos::apps::endpoint("/svc/victim"), &msg, sizeof(msg.fate), sizeof(msg), KOS_NEVER);
         if (rc != static_cast<int32_t>(sizeof(msg.got)))
         {
             verdict("the victim's answer", false, rc);

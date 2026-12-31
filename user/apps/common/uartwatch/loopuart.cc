@@ -5,6 +5,7 @@
 // a transmit interrupt would pace it. A byte that finds the receive queue full waits on the wire. A zero
 // byte is sent and never comes back, and the byte END ends the program.
 
+#include <kickos/apps/given.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/byte_ring.h>
@@ -31,15 +32,14 @@ namespace
 
     void tell(uint32_t right)
     {
+        kos_cap_t cap = KOS_CAP_NONE;
         uint32_t badge = KOS_BADGE_NONE;
-        uint32_t i = 0u;
-        for (kos_cap_t cap = kos_grant_watcher(i, &badge); cap != KOS_CAP_NONE; cap = kos_grant_watcher(i, &badge))
+        for (uint32_t i = 0u; kos_find_watcher(i, &cap, &badge) == 0; i++)
         {
             if (kos_badge_grants(badge, right))
             {
                 (void)kos_notify(cap);
             }
-            i++;
         }
     }
 
@@ -132,7 +132,7 @@ int main(int argc, char** argv)
     kos_byte_ring_init(&g_tx, g_tx_bytes, TX_SIZE);
     kos_byte_ring_init(&g_rx, g_rx_bytes, RX_SIZE);
     struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kos_grant_endpoint(argv[1]), 0u, KOS_NEVER);
+    kos_reply_recv_opts_init(&opts, kickos::apps::served(argv[1]), 0u, KOS_NEVER);
     unsigned char msg[KOS_EP_MSG_MAX];
     kos_reply_t client = KOS_REPLY_NONE;
     size_t answer = 0u;

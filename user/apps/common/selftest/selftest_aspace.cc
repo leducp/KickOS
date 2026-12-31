@@ -2236,9 +2236,9 @@ namespace selftest
         kos_window x = {};
         if (kos_window_get(1, &x) != 0)
         {
-            x.base = 0;
+            x.address = nullptr;
         }
-        auto const h = kos::thread::create(entry, reinterpret_cast<void*>(x.base), name, 10,
+        auto const h = kos::thread::create(entry, x.address, name, 10,
                                            {.core_mask = 1u});
         if (not h.valid())
         {
@@ -2286,10 +2286,10 @@ namespace selftest
                  and hold.task(&tk));
         TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_sem_init(sa, 0) == 0
                   and kos_sem_init(sb, 0) == 0);
-        kos_window const cmos = {PW_CMOS, 2u, KOS_WINDOW_PORTS, 0};
-        kos_window const pic = {0x20u, 2u, KOS_WINDOW_PORTS, 0};
+        kos_window const cmos = {reinterpret_cast<void*>(PW_CMOS), 2u, 0u, KOS_WINDOW_PORTS, 0};
+        kos_window const pic = {reinterpret_cast<void*>(0x20u), 2u, 0u, KOS_WINDOW_PORTS, 0};
         kos_cap_grant const ecaps[] = {{ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER}};
-        kos_window const other_com = {PW_OTHER_COM, 8u, KOS_WINDOW_PORTS, 0};
+        kos_window const other_com = {reinterpret_cast<void*>(PW_OTHER_COM), 8u, 0u, KOS_WINDOW_PORTS, 0};
         kos_window const cmos_list[] = {cmos, xsem_window()};
         kos_window const com_list[] = {other_com, xsem_window()};
         TAP_CHECK(PeerRun("pwc").caps(ecaps, 1).windows(cmos_list, 2).start(&tc) == 0
@@ -2328,7 +2328,7 @@ namespace selftest
         char x = 0;
         TAP_CHECK(pw_recv(ep, &x, 1, after_us(20000)) == -KOS_ETIMEDOUT);
         TAP_CHECK(task_end(&ti) == 0);
-        kos_window const com = {KICKOS_BOARD_CONSOLE_BASE, 8u, KOS_WINDOW_PORTS, 0};
+        kos_window const com = {reinterpret_cast<void*>(KICKOS_BOARD_CONSOLE_BASE), 8u, 0u, KOS_WINDOW_PORTS, 0};
         int const console = PeerRun("nop").windows(&com, 1).start(&tk);
 #if defined(KICKOS_SELFTEST_CONSOLE_DRIVER)
         TAP_CHECK(console == -KOS_EBUSY);
@@ -2374,17 +2374,17 @@ namespace selftest
         kos_window at = {};
         WaSeen seen = {-99, -99, 0, 0, -99, 0};
         seen.rc = kos_window_get(0, &at);
-        g_wa_addr = at.base;
-        seen.addr = at.base;
+        g_wa_addr = reinterpret_cast<uintptr_t>(at.address);
+        seen.addr = reinterpret_cast<uintptr_t>(at.address);
         if (seen.rc == 0)
         {
             if (g_wa_addr != WA_DEV)
             {
                 seen.moved = 1u;
             }
-            seen.value = *reinterpret_cast<volatile uint32_t*>(at.base);
+            seen.value = *static_cast<volatile uint32_t*>(at.address);
             seen.console = KICKOS_KCONSOLE_MEASURED(
-                ANSWER, reinterpret_cast<void const*>(at.base), sizeof(uint32_t));
+                ANSWER, at.address, sizeof(uint32_t));
         }
         kos_window other = {};
         seen.other = kos_window_get(1, &other);
@@ -2421,14 +2421,14 @@ namespace selftest
     }
 #endif
 #if defined(KICKOS_SELFTEST_BUS_MASTER_DEV)
-    kos_window const g_wa_bm_dev = {KICKOS_SELFTEST_BUS_MASTER_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
+    kos_window const g_wa_bm_dev = {reinterpret_cast<void*>(KICKOS_SELFTEST_BUS_MASTER_DEV), WA_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
 #if KICKOS_SELFTEST_PEER
     // Creates a task over the spare device, then over a bus master's: 0, or what answered wrong. It
     // holds KOS_AUTH_MEMORY and no KOS_AUTH_BUS_MASTER.
     int wa_bus_master_task()
     {
         kos_task_t t = KOS_TASK_NONE;
-        kos_window const spare = {WA_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
+        kos_window const spare = {reinterpret_cast<void*>(WA_DEV), WA_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
         int const rc = PeerRun("nop").windows(&spare, 1).start(&t);
         if (rc != 0)
         {
@@ -2478,7 +2478,7 @@ namespace selftest
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER},
                                       {park, KOS_CAP_WAIT | KOS_CAP_TRANSFER},
                                       {go, KOS_CAP_WAIT | KOS_CAP_TRANSFER}};
-        kos_window const dev = {WA_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
+        kos_window const dev = {reinterpret_cast<void*>(WA_DEV), WA_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
         // On peer1: peer0 is the instance whose fault the run permits.
         PeerRun held("wa");
         held.p.instance = "peer1";
@@ -2488,11 +2488,11 @@ namespace selftest
         TAP_CHECK(first.addr != 0);
         TAP_CHECK(PeerRun("nop").windows(&dev, 1).start(&other) == -KOS_EBUSY);
         // A megabyte past the spare device is outside every aperture this chip states.
-        kos_window const outside = {WA_DEV + 0x100000u, WA_SIZE, KOS_WINDOW_DEVICE, 0};
+        kos_window const outside = {reinterpret_cast<void*>(WA_DEV + 0x100000u), WA_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
         TAP_CHECK(PeerRun("nop").windows(&outside, 1).start(&other) == -KOS_EINVAL);
 #if defined(KICKOS_SELFTEST_CLOSED_DEV)
         // Main holds every authority this window takes, a bus master's included.
-        kos_window const closed = {KICKOS_SELFTEST_CLOSED_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
+        kos_window const closed = {reinterpret_cast<void*>(KICKOS_SELFTEST_CLOSED_DEV), WA_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
         TAP_CHECK(PeerRun("nop").windows(&closed, 1).start(&other) == -KOS_EPERM);
 #endif
         (void)kos_notify(park);

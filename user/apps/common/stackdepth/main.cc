@@ -49,7 +49,7 @@ int main(int, char**)
 
     kos_task_params p = {};
     kos_window w = {};
-    w.base = reinterpret_cast<uintptr_t>(block);
+    w.address = block;
     w.size = SD_GRANT;
     w.kind = KOS_WINDOW_MEMORY;
     p.windows = &w;

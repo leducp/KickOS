@@ -19,7 +19,11 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const ep = kos_grant_endpoint("/svc/late");
+    kos_cap_t ep = KOS_CAP_NONE;
+    if (kos_find_endpoint("/svc/late", &ep) != 0)
+    {
+        return 1;
+    }
     uint32_t served = 0;
     for (uint32_t k = 1; k <= 5u; k++)
     {

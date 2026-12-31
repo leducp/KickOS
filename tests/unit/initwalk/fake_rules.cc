@@ -111,7 +111,7 @@ namespace
         kos_task_t t = KOS_TASK_NONE;
         EXPECT_EQ(fake::empty_task(data, 4096u, &t), -KOS_EPERM);
         fake::EntryParams p = params(task());
-        kos_window const half = {reinterpret_cast<uintptr_t>(kos_ram_alloc(8192u)), 4096u, KOS_WINDOW_MEMORY, 0};
+        kos_window const half = {kos_ram_alloc(8192u), 4096u, 0u, KOS_WINDOW_MEMORY, 0};
         p.windows = &half;
         p.window_count = 1;
         EXPECT_EQ(spawn(p), -KOS_EPERM);
@@ -120,7 +120,7 @@ namespace
     TEST_F(Fake, a_window_list_naming_one_memory_base_twice_is_refused)
     {
         uintptr_t const base = reinterpret_cast<uintptr_t>(kos_ram_alloc(256u));
-        kos_window const twice[] = {{base, 256u, KOS_WINDOW_MEMORY, 0}, {base, 128u, KOS_WINDOW_MEMORY, KOS_WINDOW_RO}};
+        kos_window const twice[] = {{reinterpret_cast<void*>(base), 256u, 0u, KOS_WINDOW_MEMORY, 0}, {reinterpret_cast<void*>(base), 128u, 0u, KOS_WINDOW_MEMORY, KOS_WINDOW_RO}};
         fake::EntryParams p = params(task());
         p.windows = twice;
         p.window_count = 2;
@@ -129,8 +129,8 @@ namespace
 
     TEST_F(Fake, a_device_or_port_window_carries_no_flags)
     {
-        kos_window const device = {0x40000000u, 0x100u, KOS_WINDOW_DEVICE, KOS_WINDOW_RO};
-        kos_window const ports = {0x60u, 4u, KOS_WINDOW_PORTS, KOS_WINDOW_UNCACHED};
+        kos_window const device = {reinterpret_cast<void*>(0x40000000u), 0x100u, 0u, KOS_WINDOW_DEVICE, KOS_WINDOW_RO};
+        kos_window const ports = {reinterpret_cast<void*>(0x60u), 4u, 0u, KOS_WINDOW_PORTS, KOS_WINDOW_UNCACHED};
         fake::EntryParams p = params(task());
         p.window_count = 1;
         p.windows = &device;
@@ -141,7 +141,7 @@ namespace
 
     TEST_F(Fake, a_device_window_a_live_task_holds_is_busy)
     {
-        kos_window const device = {0x40000000u, 0x100u, KOS_WINDOW_DEVICE, 0};
+        kos_window const device = {reinterpret_cast<void*>(0x40000000u), 0x100u, 0u, KOS_WINDOW_DEVICE, 0};
         fake::EntryParams p = params(task());
         p.windows = &device;
         p.window_count = 1;

@@ -133,7 +133,8 @@ namespace
 
 int main(int, char**)
 {
-    harness.check(kos_grant_notify("/self/events") != KOS_CAP_NONE, "the notification");
+    struct kos_event event = {};
+    harness.check(kos_find_event("/dev/eth0", &event) == 0, "the port's event");
 
     struct kos_eth_link_state link = {};
     harness.check(g_eth.open_looped(0u) == 0 and kos_eth_link(&g_eth.port, &link) == 0 and link.up == 1u

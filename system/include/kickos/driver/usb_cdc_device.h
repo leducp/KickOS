@@ -5,7 +5,7 @@
 // rings. The usbcon program (system/service/usbcon) runs it.
 //
 // The UsbDev class supplies the implicit interface:
-//     int32_t  bring_up(kos_window_t window, struct kos_uart_stats* stats);
+//     int32_t  bring_up(struct kos_window const& window, struct kos_uart_stats* stats);
 //                                             // 0, or negative: nothing else may be called
 //     void     attach();                      // present the device to the bus, LAST
 //     uint32_t take_events();                 // KOS_USB_EV_* ; clears what it reports
@@ -119,7 +119,7 @@ public:
     // 0, or the backend's negative code. A refusal must NOT fall through to ep_open_all:
     // the window may still be unreachable, and its first read is what faults. `rows` is whether the
     // stream opens with the banner's identity rows.
-    int32_t bring_up(kos_window_t window, bool rows)
+    int32_t bring_up(struct kos_window const& window, bool rows)
     {
         int32_t const rc = dev_.bring_up(window, stats_);
         if (rc != 0)

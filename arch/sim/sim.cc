@@ -1472,7 +1472,7 @@ uint64_t kickos_sim_syscall64(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_
     if (nr == KOS_SYS_WINDOW_GET and r == 0u)
     {
         auto const w = reinterpret_cast<struct kos_window*>(a1);
-        w->base = host_address(w->base, w->size);
+        w->address = reinterpret_cast<void*>(host_address(reinterpret_cast<uintptr_t>(w->address), w->size));
     }
     if (self != nullptr)
     {

@@ -97,8 +97,9 @@ namespace
         uint32_t const pin = row_of(b)->chip_selects[index].pin;
         uint32_t const place = pin % board::GPIO_PORT_PINS;
         struct kos_gpio g = {};
-        g.regs = reinterpret_cast<uintptr_t>(
-            kos_window_addr(kos_grant_mmio(board::gpio_ports[pin / board::GPIO_PORT_PINS])));
+        struct kos_window port;
+        (void)kos_find_device(board::gpio_ports[pin / board::GPIO_PORT_PINS], &port); // the open found it
+        g.regs = reinterpret_cast<uintptr_t>(port.address);
         g.bank = place / board::GPIO_GROUP_PINS;
         g.mask = 1u << (place % board::GPIO_GROUP_PINS);
         return g;
@@ -172,9 +173,9 @@ namespace
             {
                 stall = kos_after(kos_monotonic_now(), bound);
             }
-            int const waited = kos_notify_wait(b->notify, b->events, stall, nullptr);
+            int const waited = kos_event_wait(b->event, stall, nullptr);
             // The interrupt may have raced the expiry.
-            if (waited != 0 and kos_notify_wait(b->notify, b->events, KOS_POLL, nullptr) != 0)
+            if (waited != 0 and kos_event_wait(b->event, KOS_POLL, nullptr) != 0)
             {
                 if (waited == -KOS_ETIMEDOUT)
                 {
@@ -255,9 +256,9 @@ namespace kickos::spi::engine
 int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                         struct kos_spi_bus_config const* cfg)
 {
-    if (cfg->events == 0u)
+    if (cfg->event.bits == 0u)
     {
-        return -KOS_EINVAL;
+        return -KOS_EACCES;
     }
     uintptr_t const regs = kos_device_block_regs(window, reg::SPAN);
     if (regs == 0u)
@@ -300,8 +301,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     b->regs = regs;
     b->window = static_cast<uint16_t>(window);
     b->board = row;
-    b->notify = cfg->notify;
-    b->events = cfg->events;
+    b->event = cfg->event;
     return 0;
 }
 

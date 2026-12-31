@@ -7,6 +7,7 @@
 #ifndef KICKOS_USER_APPS_COMMON_SPISHARE_SPISHARE_H
 #define KICKOS_USER_APPS_COMMON_SPISHARE_SPISHARE_H
 
+#include <kickos/apps/given.h>
 #include <kickos/driver/spi.h>
 #include <kickos/sys.h>
 
@@ -65,7 +66,7 @@ namespace spishare
         void report()
         {
             struct Report sent = report_;
-            (void)kos_call(kos_grant_endpoint("/svc/verdict"), &sent, sizeof(sent), sizeof(sent), KOS_NEVER);
+            (void)kos_call(kickos::apps::endpoint("/svc/verdict"), &sent, sizeof(sent), sizeof(sent), KOS_NEVER);
         }
 
     private:

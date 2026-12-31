@@ -30,7 +30,7 @@ int main(int, char** argv)
     {
         return -thread.error();
     }
-    int const rc = driver_witness::serve(kos_grant_endpoint(argv[1]));
+    int const rc = driver_witness::serve(argv[1]);
     if (rc != 0)
     {
         return rc;

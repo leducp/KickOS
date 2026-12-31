@@ -86,7 +86,7 @@ namespace
     {
         for (uint32_t at = 0; at < w.size; at += SLOT_BYTES)
         {
-            volatile uint32_t* const r = reinterpret_cast<volatile uint32_t*>(w.base + at);
+            volatile uint32_t* const r = reinterpret_cast<volatile uint32_t*>(reinterpret_cast<uintptr_t>(w.address) + at);
             if (r[REG_MAGIC] == MAGIC and r[REG_DEVICE_ID] == DEVICE_BLOCK)
             {
                 return r;
@@ -202,7 +202,7 @@ int main(int argc, char** argv)
     {
         return 2;
     }
-    dmawit::Report* const report = dmawit::report_of(reinterpret_cast<void*>(w.base));
+    dmawit::Report* const report = dmawit::report_of(w.address);
     report->rc = run(report, argc > 1 and argv[1][0] == 'a');
     dmawit::finish(report);
     while (true)

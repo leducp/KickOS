@@ -362,7 +362,8 @@ namespace
                                        .parity = KOS_UART_PARITY_NONE,
                                        .stop_bits = 1u,
                                        .rsv = 0u,
-                                       .line_index = 0u};
+                                       .line_index = 0u,
+                                       .event = {}};
         unsigned char src_[40] = {};
     };
 
@@ -561,7 +562,7 @@ namespace
         EXPECT_EQ(dst[0], 'a');
         EXPECT_EQ(dst[2], 'c');
         EXPECT_EQ(count(stats_.rx_bytes), 3u);
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), -KOS_EAGAIN);
         EXPECT_EQ(count(stats_.rx_bytes), 3u);
     }
 
@@ -653,7 +654,7 @@ namespace
         g_part.overrun_at_fcr = true;
         ASSERT_GT(open(115200u), 0);
         unsigned char dst[1] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, 1u), 0);
+        EXPECT_EQ(engine::read(&uart_, dst, 1u), -KOS_EAGAIN);
         EXPECT_EQ(count(stats_.rx_dropped), 0u);
     }
 
@@ -664,7 +665,7 @@ namespace
             g_part.tagged_after_fcr = tag;
             ASSERT_GT(open(115200u), 0);
             unsigned char dst[1] = {};
-            EXPECT_EQ(engine::read(&uart_, dst, 1u), 0) << "delivered as good, tag " << +tag;
+            EXPECT_EQ(engine::read(&uart_, dst, 1u), -KOS_EAGAIN) << "delivered as good, tag " << +tag;
             EXPECT_TRUE(g_part.rx.empty());
             EXPECT_EQ(count(stats_.rx_bytes), 0u);
             EXPECT_EQ(count(stats_.rx_framing), 0u);
@@ -744,7 +745,7 @@ namespace
             EXPECT_EQ(g_part.lcr, LCR_WLS_8);
             EXPECT_EQ(divisor(), AT_115200.divisor);
             unsigned char dst[1] = {};
-            EXPECT_EQ(engine::read(&uart_, dst, 1u), 0);
+            EXPECT_EQ(engine::read(&uart_, dst, 1u), -KOS_EAGAIN);
         }
         lcr_drops_ = 1u;
     }

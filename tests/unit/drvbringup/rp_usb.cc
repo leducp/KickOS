@@ -387,7 +387,7 @@ namespace
             g_buffers.setup = true;
             g_buffers.buff_status = 0xFu;
             g_bus.host_resume();
-            EXPECT_EQ(cdc_.bring_up({reinterpret_cast<void*>(reg::DPRAM_BASE), 0x20000u, 0u}, true), 0);
+            EXPECT_EQ(cdc_.bring_up({reinterpret_cast<void*>(reg::DPRAM_BASE), 0x20000u, 0u, KOS_WINDOW_DEVICE, 0u}, true), 0);
         }
 
         void pass()

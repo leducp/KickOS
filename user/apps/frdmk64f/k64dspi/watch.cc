@@ -4,6 +4,7 @@
 // The main of the K64F/DSPI0 slot witness: it waits for the holder's end on the init's report and
 // then probes the slot from a task of its own, which must fault (holder.cc).
 
+#include <kickos/apps/given.h>
 #include <kickos/apps/peer_run.h>
 
 #include "witness.h"
@@ -17,9 +18,9 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/self/events");
+    struct kos_event const events = kickos::apps::event("/self/events");
     uint32_t bits = 0;
-    int const waited = kos_notify_wait(events, 1u, kos::after(HOLDER_END), &bits);
+    int const waited = kos_event_wait(events, kos::after(HOLDER_END), &bits);
     if (waited == -KOS_ETIMEDOUT)
     {
         kos::print("[k64dspi] FAIL: the holder did not end within 30 s\n");

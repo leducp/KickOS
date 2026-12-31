@@ -36,49 +36,55 @@ namespace
 
     TEST_F(Lookup, a_used_endpoint_ahead_of_the_served_one_takes_the_first_slot)
     {
-        EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/dev/spi0"), CAP0 + 0u);
-        EXPECT_EQ(seam::grant_hold(seam::task("sensor"), "/dev/spi0"), CAP0 + 1u);
-        EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/svc/sensor"), CAP0 + 2u);
+        EXPECT_EQ(seam::endpoint(seam::task("sensor"), "/dev/spi0").out, CAP0 + 0u);
+        EXPECT_EQ(seam::hold(seam::task("sensor"), "/dev/spi0").out, CAP0 + 1u);
+        EXPECT_EQ(seam::served(seam::task("sensor"), "/svc/sensor").out, CAP0 + 2u);
     }
 
     TEST_F(Lookup, a_served_path_connects_its_clients_alone)
     {
-        EXPECT_EQ(seam::served_endpoint(seam::task("sensor"), "/dev/spi0"), static_cast<int32_t>(CAP0));
-        EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/dev/spi0"), -KOS_EACCES);
-        EXPECT_EQ(seam::served_endpoint(seam::task("spi0"), "/dev/spi0"), -KOS_EACCES);
-        EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/dev/spi1"), -KOS_ENOENT);
-        EXPECT_EQ(seam::grant_hold(seam::task("app"), "/dev/spi0"), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_endpoint(seam::task("spi0"), "/dev/spi0"), CAP0 + 2u) << "past its notification and its line";
-        EXPECT_EQ(seam::grant_hold(seam::task("spi0"), "/dev/spi0"), CAP0 + 3u);
-        EXPECT_EQ(seam::grant_hold(seam::task("app"), "/svc/sensor"), KOS_CAP_NONE) << "a server that is no bus";
+        EXPECT_EQ(seam::endpoint(seam::task("sensor"), "/dev/spi0").out, CAP0);
+        EXPECT_EQ(seam::endpoint(seam::task("app"), "/dev/spi0").rc, -KOS_EACCES);
+        EXPECT_EQ(seam::endpoint(seam::task("spi0"), "/dev/spi0").rc, -KOS_EACCES);
+        EXPECT_EQ(seam::endpoint(seam::task("app"), "/dev/spi1").rc, -KOS_ENOENT);
+        EXPECT_EQ(seam::hold(seam::task("app"), "/dev/spi0").rc, -KOS_EACCES);
+        EXPECT_EQ(seam::served(seam::task("spi0"), "/dev/spi0").out, CAP0 + 2u) << "past its notification and its line";
+        EXPECT_EQ(seam::hold(seam::task("spi0"), "/dev/spi0").out, CAP0 + 3u);
+        EXPECT_EQ(seam::hold(seam::task("app"), "/svc/sensor").rc, -KOS_ENOENT) << "a server that is no bus";
     }
 
     TEST_F(Lookup, the_server_of_an_i2c_bus_finds_the_different_addresses_its_uses_name)
     {
         uint32_t count = 77u;
-        uint16_t const* const addresses = seam::grant_addresses(seam::task("sensor"), "/svc/sensor", &count);
+        uint16_t const* const addresses = seam::addresses(seam::task("sensor"), "/svc/sensor", &count).out;
         ASSERT_EQ(count, 3u);
         EXPECT_EQ(std::vector<uint16_t>(addresses, addresses + count), (std::vector<uint16_t>{0x68u, 0x268u, 0x1Eu}));
         for (char const* client : {"app", "health"})
         {
             count = 77u;
-            EXPECT_EQ(seam::grant_addresses(seam::task(client), "/svc/sensor", &count), nullptr) << client;
+            auto const none = seam::addresses(seam::task(client), "/svc/sensor", &count);
+            EXPECT_EQ(none.rc, -KOS_EACCES) << client;
+            EXPECT_EQ(none.out, nullptr) << client;
             EXPECT_EQ(count, 0u);
         }
-        EXPECT_EQ(seam::grant_addresses(seam::task("spi0"), "/dev/spi0", &count), nullptr) << "an SPI bus";
-        EXPECT_EQ(seam::grant_addresses(nullptr, "/svc/sensor", &count), nullptr);
+        auto const spi = seam::addresses(seam::task("spi0"), "/dev/spi0", &count);
+        EXPECT_EQ(spi.rc, 0) << "an SPI bus";
+        EXPECT_EQ(spi.out, nullptr);
+        EXPECT_EQ(seam::addresses(nullptr, "/svc/sensor", &count).rc, -KOS_EACCES);
     }
 
     TEST_F(Lookup, a_driver_s_events_line_and_endpoint_are_found_in_the_order_it_is_given_them)
     {
         kos_self_t const* const driver = seam::task("console");
-        EXPECT_EQ(seam::grant_notify(driver, "/self/events"), CAP0);
-        EXPECT_EQ(seam::grant_watch(driver, "/dev/uart0"), 1u << 0);
-        EXPECT_EQ(seam::grant_watch(driver, "/raw/usic0/ch0"), 0u) << "watched under its other name";
-        EXPECT_EQ(seam::grant_irq(driver, "irq").cap, CAP0 + 1u);
-        EXPECT_EQ(seam::grant_endpoint(driver, "/svc/console"), CAP0 + 2u);
-        EXPECT_EQ(seam::grant_endpoint(driver, "/svc/sensor"), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_irq(driver, "rx").cap, KOS_CAP_NONE) << "no line of that name";
+        auto const event = seam::event(driver, "/dev/uart0");
+        EXPECT_EQ(event.rc, 0);
+        EXPECT_EQ(event.out.notification, CAP0);
+        EXPECT_EQ(event.out.bits, 1u << 0);
+        EXPECT_EQ(seam::event(driver, "/raw/usic0/ch0").rc, -KOS_ENOENT) << "watched under its other name";
+        EXPECT_EQ(seam::irq(driver, "irq").out.cap, CAP0 + 1u);
+        EXPECT_EQ(seam::served(driver, "/svc/console").out, CAP0 + 2u);
+        EXPECT_EQ(seam::served(driver, "/svc/sensor").rc, -KOS_EACCES);
+        EXPECT_EQ(seam::irq(driver, "rx").rc, -KOS_ENOENT) << "no line of that name";
         EXPECT_TRUE(seam::asked.empty());
     }
 
@@ -96,21 +102,44 @@ namespace
         EXPECT_EQ(seam::held_line(nullptr, "/raw/usic1/ch0"), 0u);
     }
 
+    TEST_F(Lookup, an_open_arms_a_watched_line_for_its_own_bit_alone)
+    {
+        kos_self_t const* const driver = seam::task("console");
+        EXPECT_EQ(seam::lines_arm(driver, "/raw/usic0/ch0", {CAP0, 1u << 1}).rc, 0) << "another source's bit";
+        EXPECT_TRUE(seam::acked.empty());
+        EXPECT_EQ(seam::lines_arm(driver, "/raw/usic0/ch0", {CAP0, 1u << 0}).rc, 0);
+        EXPECT_EQ(seam::acked, (std::vector<kos_cap_t>{CAP0 + 1u}));
+        seam::ack_rc = -KOS_EINVAL;
+        EXPECT_EQ(seam::lines_arm(driver, "/raw/usic0/ch0", {CAP0, 1u << 0}).rc, -KOS_EINVAL) << "the init attached it";
+    }
+
+    TEST_F(Lookup, an_open_given_no_event_takes_the_one_its_device_s_lines_raise)
+    {
+        // Watched as /dev/uart0: the event comes from the line, whatever name the watch writes.
+        auto const armed = seam::lines_arm(seam::task("console"), "/raw/usic0/ch0", {});
+        EXPECT_EQ(armed.rc, 0);
+        EXPECT_EQ(armed.out.notification, CAP0);
+        EXPECT_EQ(armed.out.bits, 1u << 0);
+        EXPECT_EQ(seam::acked, (std::vector<kos_cap_t>{CAP0 + 1u}));
+        seam::ack_rc = -KOS_EPERM;
+        EXPECT_EQ(seam::lines_arm(seam::task("console"), "/raw/usic0/ch0", {}).rc, -KOS_EPERM);
+    }
+
     TEST_F(Lookup, a_driver_s_window_answers_at_place_0)
     {
         constexpr uint32_t CHANNEL = 0x200u;
         constexpr uintptr_t BASE = 0x40030000u;
         seam::windows.assign(1u, seam::window(BASE, CHANNEL, KOS_WINDOW_DEVICE, 0));
-        kos_window_t const regs = seam::grant_mmio(seam::task("console"), "/raw/usic0/ch0");
-        EXPECT_EQ(kos_window_addr(regs), reinterpret_cast<void*>(BASE));
-        EXPECT_EQ(kos_window_size(regs), CHANNEL);
-        EXPECT_EQ(kos_window_index(regs), 0u);
+        auto const regs = seam::device(seam::task("console"), "/raw/usic0/ch0");
+        EXPECT_EQ(regs.out.address, reinterpret_cast<void*>(BASE));
+        EXPECT_EQ(regs.out.size, CHANNEL);
+        EXPECT_EQ(regs.out.place, 0u);
         EXPECT_EQ(seam::asked, (std::vector<uint32_t>{0u}));
 
         seam::windows.assign(1u, seam::window(0x40030000u, CHANNEL, KOS_WINDOW_MEMORY, 0));
-        kos_window_t const other = seam::grant_mmio(seam::task("console"), "/raw/usic0/ch0");
-        EXPECT_EQ(kos_window_addr(other), nullptr);
-        EXPECT_EQ(kos_window_index(other), KOS_TABLE_NONE);
+        auto const other = seam::device(seam::task("console"), "/raw/usic0/ch0");
+        EXPECT_EQ(other.rc, -KOS_EACCES);
+        EXPECT_EQ(other.out.address, nullptr);
     }
 
     TEST_F(Lookup, the_status_read_follows_the_watch_order)
