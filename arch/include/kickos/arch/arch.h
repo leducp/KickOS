@@ -1094,7 +1094,8 @@ void kickos_amp_node_stopped(uint32_t node);
 void kickos_amp_node_absent(uint32_t node);
 
 // Nonzero while a peer's kernel has started and has not said that it stopped. For an arch_shutdown
-// that ends more than its own node, an emulator's.
+// that ends more than its own node, an emulator's, and for a wait on a peer with interrupts masked:
+// what a peer that stopped was writing to a device has arrived.
 int kickos_amp_peer_runs(void);
 
 // Tell every peer that this node's kernel has stopped. For an arch path that ends the node without the

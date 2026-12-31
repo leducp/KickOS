@@ -27,6 +27,7 @@
 #include "boot_layout.ld.h"
 #include "eth_gate.h"
 #include "i2c_gate.h"
+#include "node_lock.h"
 #include "pinmux.h"
 #include "regs/ns16550.h"
 #include "spi_gate.h"
@@ -237,6 +238,32 @@ namespace
     {
         __asm volatile("fence iorw, iorw" ::: "memory");
     }
+
+#if KICKOS_AMP_OWN_IMAGE
+    KICKOS_AMP_SHARED("chip") constinit kickos::cv1800b::NodeLock g_switch_lock{};
+
+    struct Pair
+    {
+        static void fence(void) { arch_ipi_fence(); }
+        static bool peer_runs(void) { return kickos_amp_peer_runs() != 0; }
+    };
+
+    void switch_take(void) { g_switch_lock.take<Pair>(KICKOS_AMP_NODE_ID); }
+    void switch_give(void) { g_switch_lock.give<Pair>(KICKOS_AMP_NODE_ID); }
+
+    // Held over the accesses to CLKGEN and RSTGEN, whose words hold bits of the devices of both nodes.
+    // always_inline: a constructor left out of line has no size in what trap_redzone reads.
+    struct SwitchLock
+    {
+        [[gnu::always_inline]] SwitchLock() { switch_take(); }
+        [[gnu::always_inline]] ~SwitchLock() { switch_give(); }
+    };
+#else
+    struct SwitchLock
+    {
+        SwitchLock() {} // written out, or the compiler warns of each lock that nothing reads
+    };
+#endif
 
     // The devices of the chip file's `switched_by`.
     constexpr uintptr_t SWITCHED[] = {KICKOS_CHIP_SWITCHED_DEVICES};
@@ -462,18 +489,22 @@ int arch_periph_enable(uintptr_t base)
     bool running = false;
     if (i2c != i2c_gate::COUNT)
     {
+        SwitchLock const lock;
         running = i2c_gate::enable(DEV_VA, i2c);
     }
     else if (spi != spi_gate::COUNT)
     {
+        SwitchLock const lock;
         running = spi_gate::enable(DEV_VA, spi);
     }
     else if (base == USB0_BASE)
     {
+        SwitchLock const lock;
         running = usb_gate::enable(DEV_VA);
     }
     else if (base == ETH0_BASE)
     {
+        SwitchLock const lock;
         running = eth_gate::enable(DEV_VA);
     }
     else
@@ -501,16 +532,19 @@ int arch_periph_disable(uintptr_t base)
     if (i2c != i2c_gate::COUNT)
     {
         device_settle();
+        SwitchLock const lock;
         i2c_gate::reset(DEV_VA, i2c);
     }
     else if (spi != spi_gate::COUNT)
     {
         device_settle();
+        SwitchLock const lock;
         spi_gate::reset(DEV_VA, spi);
     }
     else if (base == USB0_BASE)
     {
         device_settle();
+        SwitchLock const lock;
         usb_gate::reset(DEV_VA);
     }
     return 0;
