@@ -97,9 +97,9 @@ fi
 # waits for that thread's exit is tests/unit/consoleown's to show. Keying the reclaim on the last receiver writes the
 # record before the release.
 #
-# The kill gate is the app's own: no thread of it can kill root, which runs the init, a
-# stranger is refused, a spawner may cancel its child, and a second kill answers EBADF. Its
-# verdicts are the app's exit status.
+# The kill gate is the app's own: no thread of it can kill root, which runs the init and is of
+# another task, any thread of it may cancel another, whichever made it, and a second kill answers
+# EBADF. Its verdicts are the app's exit status.
 CASE="a driver with no receiver, then its end with the registers held"
 boot "$HELD"
 has '\[testcon\] the entry thread holds the console registers' || fail "$CASE: no thread took the console's window"

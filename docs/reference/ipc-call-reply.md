@@ -1132,9 +1132,8 @@ walks a shorter chain and never a torn one.
 - **A caller may be root, and an UNTIMED root park is terminal for the whole system.** A pool
   caller holding a valid `CAP_SIGNAL` on an endpoint whose receiver never takes the request is
   parked forever, and
-  root is a pool thread like any other. Nothing else ends that park: root leaves
-  `spawner_tag` at `KILL_TAG_NONE` so `kos_thread_cancel` refuses it `-KOS_EPERM`
-  (`kernel/syscall/syscall_thread.cc`), and `kernel().live` never reaches 0 while root is
+  root is a pool thread like any other. Only a cancel by another thread of the init ends that park,
+  and it ends the system with it: `kernel().live` never reaches 0 while root is
   parked, so shutdown never fires.
   Where a worker's park costs one thread, root's costs the image. A timed call is the
   answer, and root is exactly where it is worth paying for.

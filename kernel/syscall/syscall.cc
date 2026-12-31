@@ -1035,7 +1035,7 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_THREAD_CANCEL:
         {
-            // UNGATED by authority, gated by parenthood inside (syscall_thread.cc).
+            // UNGATED by authority, gated by the caller's task inside (syscall_thread.cc).
             return static_cast<uint64_t>(thread_cancel_call(static_cast<kos_thread_t>(a0),
                                                             static_cast<uint32_t>(a1)));
         }

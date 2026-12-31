@@ -114,18 +114,6 @@ namespace kickos
             expect_status(joiner_, -KOS_EBADF);
         }
 
-        // As the creator of the target's task is to its entry thread, which it may cancel.
-        TEST_F(SysThreadJoin, a_creator_in_another_task_is_refused_before_the_exit_and_after_it)
-        {
-            target_->spawner_tag = kernel().threads.kill_tag_of(stranger_);
-            EXPECT_EQ(join_as(stranger_, 0u), -KOS_EPERM) << "a live thread of another task";
-
-            exit_target(5);
-
-            EXPECT_EQ(join_raw(stranger_, 0u), static_cast<uint64_t>(-KOS_EPERM))
-                << "an exit code went to another task";
-        }
-
         // As its task's status: a cancelled thread was ended, whatever it did on its way.
         TEST_F(SysThreadJoin, a_cancelled_thread_answers_cancelled_whatever_code_it_gave)
         {
@@ -155,11 +143,30 @@ namespace kickos
             EXPECT_EQ(cancel_as(stranger_), -KOS_EBADF) << "nothing is left to cancel";
         }
 
+        // Root is the init's entry: its end is its task's, whose other members die with it.
+        TEST_F(SysThreadJoin, a_sibling_cancels_the_init_s_first_thread_and_the_init_ends)
+        {
+            Thread* const root = seat_pool(ThreadPool::ROOT_INDEX, PRIO);
+            join_task(root, group_);
+            handle_ = kernel().threads.handle_for(ThreadPool::ROOT_INDEX);
+            EXPECT_EQ(cancel_as(stranger_), -KOS_EPERM);
+            EXPECT_EQ(root->cancel_kind, CANCEL_NONE);
+
+            EXPECT_EQ(cancel_as(joiner_), 0);
+
+            EXPECT_EQ(root->cancel_kind, CANCEL_KILL);
+            kernel().current(kickos_kernel_core()) = root;
+            run_exit(0);
+            ASSERT_EQ(root->state, ThreadState::EXITED) << "fixture: root lives";
+            EXPECT_TRUE(task_ended(group_));
+            EXPECT_EQ(kernel().init_status, KOS_EXIT_CANCELLED);
+            EXPECT_EQ(joiner_->cancel_kind, CANCEL_SLAY) << "a member outlives the init's end";
+            EXPECT_EQ(stranger_->cancel_kind, CANCEL_NONE);
+        }
+
         // The cancel answers once it is raised, the target still alive; the join is what waits.
         TEST_F(SysThreadJoin, a_cancel_raises_and_answers_at_once_and_the_join_reports_the_end)
         {
-            target_->spawner_tag = kernel().threads.kill_tag_of(joiner_);
-
             EXPECT_EQ(cancel_as(joiner_), 0);
 
             EXPECT_EQ(target_->cancel_kind, CANCEL_KILL);

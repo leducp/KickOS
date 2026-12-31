@@ -207,8 +207,7 @@ namespace kickos
     // join the whole arena.
     Task* task_resolve(kos_task_t handle);
     kos_task_t task_handle(Task const* t);
-    // The creator gate. False for a kernel task and for KILL_TAG_NONE, so a thread with
-    // no spawner matches nobody, exactly as the thread kill gate answers.
+    // The creator gate. False for a kernel task and for KILL_TAG_NONE, which names nobody.
     bool task_created_by(Task const* t, uint16_t tag);
     // The task `task` names, created by `c`'s task; else null with *err KOS_EBADF or KOS_EPERM.
     Task* task_resolve_created(Thread* c, kos_task_t task, int* err);

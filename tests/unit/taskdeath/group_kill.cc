@@ -45,10 +45,11 @@ namespace kickos
             };
 
             // Pool slots, not fixture storage: the group scan and the exit sweep both walk
-            // kernel().threads, so a member outside the pool is a member nothing can find.
-            constexpr int SLOT_DYING = 0;
-            constexpr int SLOT_PEER = 1;
-            constexpr int SLOT_OTHER = 2;
+            // kernel().threads, so a member outside the pool is a member nothing can find. Not
+            // ROOT_INDEX, whose thread's end is its task's.
+            constexpr int SLOT_DYING = 1;
+            constexpr int SLOT_PEER = 2;
+            constexpr int SLOT_OTHER = 3;
 
             // Below the dying thread's, so a wake inside exit_current does NOT switch and the
             // trace stays about the cancel rather than about scheduling.
@@ -473,7 +474,7 @@ namespace kickos
 
             run_exit_faulted(0);
 
-            EXPECT_STREQ(trace(), "redirect11 switch10>11 reclaim")
+            EXPECT_STREQ(trace(), "redirect12 switch11>12 reclaim")
                 << "the slain peer runs its exit before the rest of this one";
         }
 
@@ -495,7 +496,7 @@ namespace kickos
 
             run_exit_faulted(0);
 
-            EXPECT_STREQ(trace(), "reclaim redirect11 switch10>11")
+            EXPECT_STREQ(trace(), "reclaim redirect12 switch11>12")
                 << "the exit completes first, then hands over once, into the peer's exit";
         }
 

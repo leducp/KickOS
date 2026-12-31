@@ -323,8 +323,8 @@ namespace kickos
     // -KOS_ETIMEDOUT, -KOS_EBUSY, -KOS_ECANCELED, -KOS_EBADF, -KOS_EPERM or -KOS_EDEADLK.
     int thread_join(kos_thread_t thread, uint64_t deadline, int32_t* status);
 
-    // Cancels a thread the caller spawned with `kind`, a kos_cancel, and answers once the cancel
-    // is raised: a kill breaks whatever park it is in with -KOS_ECANCELED so it reaches its own
+    // Cancels another thread of the caller's task with `kind`, a kos_cancel, and answers once the
+    // cancel is raised: a kill breaks whatever park it is in with -KOS_ECANCELED so it reaches its own
     // death point, a slay also claims its next resume, so it executes no further unprivileged
     // instruction.
     int thread_cancel_call(kos_thread_t thread, uint32_t kind);

@@ -1075,7 +1075,8 @@ namespace kickos
                 // KOS_EXIT_CANCELLED. An essential thread's death latches a fault, which a task
                 // already ended keeps out.
                 bool const ends_with =
-                    cause == EXIT_FAULTED or cause == EXIT_TASK or c->task_role == TASK_ROLE_ENTRY;
+                    cause == EXIT_FAULTED or cause == EXIT_TASK or c->task_role == TASK_ROLE_ENTRY
+                    or kernel().threads.is_root(c);
                 Task* ending = nullptr;
                 if (ends_with or c->task_role == TASK_ROLE_ESSENTIAL)
                 {

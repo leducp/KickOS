@@ -269,15 +269,10 @@ namespace kickos
         // entry. CANCEL_SLAY is the exception: its claim is a switch into the target, so it
         // reaches a thread that never re-enters the kernel (thread_slay_claim_pending).
         uint8_t cancel_kind = CANCEL_NONE;
-        // Who may cancel this thread: the kill tag of the thread that spawned it, or
-        // KILL_TAG_NONE, which is 0 (ThreadPool is declared below this struct). It is the whole
-        // of the kill gate and must never alias; see kill_tag_of and the orphaning in
-        // ThreadPool::reclaim.
-        uint16_t spawner_tag = 0;
         // ThreadPool::lock_id_for at create, 0 outside the pool (idle).
         uint32_t lock_id = 0;
-        // kstack_owned, cancel_kind and spawner_tag fit the padding before `task`, and lock_id
-        // too on a 64-bit target; moving them grows every TCB.
+        // kstack_owned and cancel_kind fit the padding before `task`, and lock_id too on a
+        // 64-bit target; moving them grows every TCB.
 
         // The task this thread belongs to, which holds everything it reaches but its own stack.
         // Keep it a pointer: an index beside it would land past the saturated padding above and
@@ -377,14 +372,10 @@ namespace kickos
         // thread_effective_prio, and what cap_teardown answers -KOS_EPIPE.
         HeadList reply_waiters;
 
-        // Its task's member list (task_member_join), and its spawner slot's `children`. `reclaim`
-        // holds the slot on the thread pool's reclaimable list while it is EXITED
-        // (ThreadPool::retire).
+        // Its task's member list (task_member_join). `reclaim` holds the slot on the thread pool's
+        // reclaimable list while it is EXITED (ThreadPool::retire).
         ListNode member;
         ListNode reclaim;
-        ListNode child;
-        // The threads this slot's occupant spawned, through their `child`.
-        HeadList children;
 
         // Endpoints where ep->server == this thread, chained through Endpoint::next_served
         // (endpoint.h). The SEND_WAIT donor enumeration for thread_effective_prio, which runs
@@ -472,10 +463,10 @@ namespace kickos
     // uint64_t to 4, measures the same as every other 32-bit target.
     constexpr size_t thread_scalar_bytes()
     {
-        size_t bytes = 144;
+        size_t bytes = 132;
         if (sizeof(void*) == 8)
         {
-            bytes = 224;
+            bytes = 200;
         }
 #if KICKOS_KERNEL_CORES > 1
         // Thread::affinity and the core bytes after it. The RXv3 figure is derived from the
@@ -598,10 +589,6 @@ namespace kickos
         // the spawn before anything is built. null => thread_create resolves one from privileged,
         // which only idle and root do.
         Task* task = nullptr;
-        // Who is allowed to cancel the new thread (a kill tag). thread_create_call seats the
-        // caller's; idle and root leave it NONE and are so un-killable. A handle DOES name
-        // root, so this is the whole of its protection.
-        uint16_t spawner_tag = 0;
         // The stack passed to thread_create was demand-allocated by the kernel and is owned by
         // the free list (harvest at reclaim). false for caller-owned and for the
         // arena-allocated idle/root stacks.
@@ -644,9 +631,9 @@ namespace kickos
                       "a slot would seat the index KOS_THREAD_NONE reserves, or carry idle's kill "
                       "tag");
 
-        // Kill-gate identity, DERIVED from the slot index. KILL_TAG_BOOT names idle and only
-        // idle, the one TCB outside the pool: every other thread, root included, has a slot and
-        // so a tag of its own.
+        // The identity a created task's creator is known by, DERIVED from the slot index.
+        // KILL_TAG_BOOT names idle and only idle, the one TCB outside the pool: every other
+        // thread, root included, has a slot and so a tag of its own.
         static constexpr uint16_t KILL_TAG_NONE = 0;
         static constexpr uint16_t KILL_TAG_BOOT = 0xFFFFu;
 
@@ -740,7 +727,7 @@ namespace kickos
         // Claim a slot charged to `charged`'s THREADS budget: reclaim the EXITED one that
         // exited last (bumping its generation to kill stale handles) or bump-allocate a fresh
         // one. Returns the index, SLOT_OVER_BUDGET when the budget refuses, or -1 if full.
-        // O(1) past the admission, plus the reclaimed slot's own children.
+        // O(1) past the admission.
         [[nodiscard]] int alloc(Task const* charged)
         {
             if (not task_admit(charged, BudgetKind::THREADS, 1))
@@ -788,7 +775,6 @@ namespace kickos
             if (slots()[i].state == ThreadState::EXITED)
             {
                 gen_unstep(i);
-                child_link(slots()[i].spawner_tag, i);
                 reclaimable.push(&slots()[i].reclaim);
                 return;
             }
@@ -796,17 +782,6 @@ namespace kickos
             {
                 next--;
             }
-        }
-
-        // Slot `child`, whose occupant `tag` spawned, joins that spawner slot's children. A tag
-        // naming no slot (KILL_TAG_NONE, the boot tag) links nothing. O(1).
-        void child_link(uint16_t tag, int child)
-        {
-            if (tag == KILL_TAG_NONE or tag > count())
-            {
-                return;
-            }
-            slots()[tag - 1].children.push(&slots()[child].child);
         }
 
         // Index of a TCB in this pool, or -1 if it is not a pool slot (idle).
@@ -820,8 +795,7 @@ namespace kickos
         // Root's slot: kmain claims it before any spawn can run, so it is index 0 on every
         // board and every boot (kmain asserts it). Root MAY reach EXITED, and the slot is
         // still root's afterwards: retire never lists it, so no successor can answer this
-        // compare. Do NOT identify root by spawner_tag == KILL_TAG_NONE instead: a reclaim
-        // clears the reclaimed slot's children to NONE, so that test names every orphan too.
+        // compare.
         static constexpr int ROOT_INDEX = 0;
 
         bool is_root(Thread const* t) const
@@ -830,7 +804,7 @@ namespace kickos
         }
 
         // The kill tag naming `t`: kill_tag_for_index of its slot if it is one of ours, else
-        // the boot tag. Never KILL_TAG_NONE, so a thread with no spawner matches nobody.
+        // the boot tag. Never KILL_TAG_NONE, so a task no thread created matches nobody.
         __attribute__((noinline, noclone)) uint16_t kill_tag_of(Thread const* t) const
         {
             int const index = index_of(t);
@@ -891,22 +865,6 @@ namespace kickos
             return &slots()[index];
         }
 
-        // Slot `child` leaves its spawner slot's children, if it is listed there. O(1).
-        void child_unlink(int child)
-        {
-            Thread& c = slots()[child];
-            uint16_t const tag = c.spawner_tag;
-            if (tag == KILL_TAG_NONE or tag > count())
-            {
-                return;
-            }
-            HeadList& siblings = slots()[tag - 1].children;
-            if (siblings.holds(&c.child))
-            {
-                siblings.unlink(&c.child);
-            }
-        }
-
         // The reclaim-point actions, each needing the occupant off-CPU and its sweep done.
         void reclaim(int s)
         {
@@ -918,16 +876,6 @@ namespace kickos
             {
                 stack_push(t.stack_base);
                 t.kstack_owned = false;
-            }
-            child_unlink(s);
-            // A slot's kill tag is index-derived and outlives its occupant: a child still naming
-            // this tag is orphaned before the slot changes hands, or the new occupant inherits
-            // cancel authority over threads it never spawned.
-            ListNode* n = t.children.pop();
-            while (n != nullptr)
-            {
-                KICKOS_CONTAINER_OF(n, Thread, child)->spawner_tag = KILL_TAG_NONE;
-                n = t.children.pop();
             }
         }
 

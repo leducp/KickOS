@@ -399,17 +399,17 @@ int kos_thread_create(struct kos_thread_params const* params, kos_thread_t* out_
 // task status 134.
 void kos_exit(int code) __attribute__((noreturn));
 
-// Cancel a thread created by the caller, by `kind`:
+// Cancel another thread of the caller's task, whichever thread created it, by `kind`:
 //   KOS_CANCEL_KILL  cooperative. A parked target is woken with -KOS_ECANCELED where supported,
 //                    then exits at its next syscall; one that makes no further syscall is not
 //                    reached.
 //   KOS_CANCEL_SLAY  forced. The target gets no device-cleanup window and must be scheduled for
 //                    teardown.
 // Answers 0 once the cancel is raised, never waiting, which does not confirm death: the target's
-// end is kos_thread_join's, or kos_task_state's for the entry thread of another task. Errors:
-// -KOS_EBADF for an invalid or exited handle, -KOS_EPERM for a different parent, -KOS_EINVAL for
-// self (use kos_exit), idle or an unknown kind. A task's entry thread dying this way ends its task
-// (kos_task_slay).
+// end is kos_thread_join's. Errors: -KOS_EBADF for an invalid or exited handle, -KOS_EPERM for a
+// thread of another task, which kos_task_slay ends whole, -KOS_EINVAL for self (use kos_exit), idle
+// or an unknown kind. A task's entry thread dying this way ends its task (kos_task_slay), and the
+// init's first thread the init, so the system, with the status KOS_EXIT_CANCELLED.
 int kos_thread_cancel(kos_thread_t thread, enum kos_cancel kind);
 
 // Set the cores a thread of the caller's task may run on, and answer the mask it now runs on;
@@ -773,7 +773,7 @@ int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value);
 // End a task YOU created, as a process is killed: every live member is stopped and runs no
 // further instruction of its own, a member that makes no system call included, without a cleanup
 // window. A task also ENDS when its entry thread dies by any cause, a return, an exit, a fault,
-// or kos_thread_cancel of the entry alone, the entry being the first member a non-member seated,
+// or another member's kos_thread_cancel of it, the entry being the first member a non-member seated,
 // or when any member faults: every other member is stopped as here, and it takes no new member.
 // Every other member's own death ends that member alone.
 // It answers 0 at once: the stop is committed, not every member gone. Your hold on the task goes

@@ -612,11 +612,10 @@ thread exit -- a scan at an exit and on no other path, which is what buys join *
 state and no waiter list**, a byte budget the 16 KiB boards care about. The sweep hands each joiner
 the thread's exit status, worded as `kos_task_state` words a task's, in the joiner's own TCB, since
 the slot may be another thread's by the time the joiner runs. The status comes back beside the
-answer and never as it, any int being a legal exit code. The cancel's gate is
-spawn parenthood (`ThreadAttr::spawner_tag` against `ThreadPool::kill_tag_of`), which is
-non-transferable: there is no table entry for a `cap_grant` to copy, and it hands the caller
-nothing it did not already have. The join's gate is the task: it admits the threads of the target's
-own task alone, before the exit and after it, so an exit code reaches only them. Another task learns
+answer and never as it, any int being a legal exit code. The gate of both is the task: they
+admit the threads of the target's own task alone, whichever of them made it, and refuse any other
+`-KOS_EPERM`, the task's creator included. The join asks it after the exit too, so an exit code
+reaches only them. Another task ends the target with its whole task (`KOS_SYS_TASK_SLAY`), and learns
 how a TASK ended, by a `KOS_WATCH_TASK` watch and `kos_task_state`. Cancel and join decide ONE state
 oppositely, and that difference is the point -- see `invariants.md` `join-accepts-the-unreclaimed-exit`.
 
@@ -659,14 +658,14 @@ are not, it ends the system. On the other arches the division returns a value an
 issues no syscall, so every thread that can reach `syscall_dispatch` occupies a `ThreadPool` slot. `kmain`
 claims root's slot through `ThreadPool::alloc` before any spawn can run, so root is slot 0 at
 generation 0. Three mechanisms rest on that and none has a fallback: a reply address names
-its caller by pool slot (`Thread::call_id`); `kill_tag_of` derives a thread's kill-gate
-identity from its slot index and answers the shared `KILL_TAG_BOOT` for anything off-pool; and
+its caller by pool slot (`Thread::call_id`); `kill_tag_of` derives the
+identity a created task's creator is known by from its slot index and answers the shared `KILL_TAG_BOOT` for anything off-pool; and
 `ThreadPool::is_root` is the slot comparison `KOS_SYS_EXIT` reads to send root's exit to
-`kickos_terminate`. Root may die by a kernel-internal route (a fault, a group cancel), so what
+`kickos_terminate`. Root may die by another route (a fault, a cancel by another thread of the init,
+which ends the init and so the system), so what
 keeps its authority out of a stranger's hands is that `ThreadPool::alloc` never reclaims
 `ROOT_INDEX`: the slot is retired for the life of the system and its generation never moves
-after boot. Testing `spawner_tag == KILL_TAG_NONE` instead would be wrong, because the reclaim
-sweep clears an orphaned child's tag to that value. Every `idle` stays outside by construction:
+after boot. Every `idle` stays outside by construction:
 `idle_build` creates it with no capability run, so every `cap_lookup` from it fails `-KOS_EBADF`.
 
 ### Why one kernel lock

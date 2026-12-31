@@ -5,8 +5,8 @@
 kickos_add_unit_test(NAME task_pool SOURCES pool_exhaustion.cc
   LIBRARIES kickos_kseam)
 
-# The thread pool's claim order, reclaimable list and children, and a task's holdings counted
-# from its own members, over the budget posture taskbudget builds.
+# The thread pool's claim order and reclaimable list, and a task's holdings counted from its own
+# members, over the budget posture taskbudget builds.
 kickos_add_unit_test(NAME task_pool_lists SOURCES pool_lists.cc
   LIBRARIES kickos_kseam_budget)
 
