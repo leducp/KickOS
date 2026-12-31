@@ -156,6 +156,10 @@ extern "C"
         uint32_t tx_errors; // frames the controller says it did not send whole
     };
 
+    // The name of the i-th Ethernet port of the board whose device the calling task holds, in the board file's
+    // order, or NULL past the last. kos_eth_open takes it.
+    char const* kos_eth_name(uint32_t i);
+
     // Open the board's port `name` ("/dev/eth0"), which THE CALLING TASK DRIVES ITSELF. Returns 0, or a
     // negative kos_errno. `cfg->coalesce` comes back as it was really set. Only the task's entry thread
     // opens by name.

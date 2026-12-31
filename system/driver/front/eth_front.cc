@@ -68,6 +68,11 @@ namespace
 extern "C"
 {
 
+char const* kos_eth_name(uint32_t i)
+{
+    return kickos::driver::front::name_at(CLASS_PREFIX, i);
+}
+
 int32_t kos_eth_open(struct kos_eth* e, char const* name, struct kos_eth_config* cfg)
 {
     if (e == nullptr)

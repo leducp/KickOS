@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The take behind std::mutex (gthr.cc) and kos::Mutex.
+// The lock behind std::mutex (gthr.cc) and kos::Mutex.
 
 #include <kickos/sys.h>
 
-extern "C" int kickos_mutex_take(kos_mutex_t* m, int64_t ns, uint32_t kind)
+extern "C" int kickos_mutex_lock(kos_mutex_t* m, int64_t ns, uint32_t kind)
 {
     int rc = 0;
     if (kind == KOS_LIMIT_REALTIME)

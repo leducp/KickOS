@@ -438,10 +438,10 @@ uint32_t kickos_self_lock_id(void);
 // `limit` and `kind` are a kos_limit_word and its enum kos_limit_kind, MONOTONIC or REALTIME alone:
 // -KOS_EINVAL for any other.
 int kickos_mutex_lock_entry(kos_mutex_t* m, uint64_t limit, uint32_t kind);
-// The take behind std::mutex and kos::Mutex, toward `ns` on the clock `kind` names: kos_mutex_lock
+// The lock behind std::mutex and kos::Mutex, toward `ns` on the clock `kind` names: kos_mutex_lock
 // but for two codes. -KOS_EOWNERDEAD is a mutex NOT held, given back for the next taker to be told
 // as well, and a thread killed while it waits ends at the kernel's entry instead of returning.
-int kickos_mutex_take(kos_mutex_t* m, int64_t ns, uint32_t kind);
+int kickos_mutex_lock(kos_mutex_t* m, int64_t ns, uint32_t kind);
 // Give back unrepaired a mutex taken with -KOS_EOWNERDEAD: the next taker, a waiter first, is told
 // as the caller was. Answers as kos_mutex_unlock.
 int kickos_mutex_unlock_dead(kos_mutex_t* m);

@@ -396,7 +396,7 @@ namespace kos
 
         void lock()
         {
-            int const rc = kickos_mutex_take(&word_, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+            int const rc = kickos_mutex_lock(&word_, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
             if (rc != 0)
             {
                 detail::mutex_refused(rc);
@@ -439,7 +439,7 @@ namespace kos
     private:
         bool take(int64_t ns, uint32_t kind)
         {
-            return kickos_mutex_take(&word_, ns, kind) == 0;
+            return kickos_mutex_lock(&word_, ns, kind) == 0;
         }
 
         kos_mutex_t word_ = KOS_MUTEX_INIT;
