@@ -782,7 +782,7 @@ COMPOSITION_ARMS = [
     (None, "xmc4800-relax.yaml", [("    serves: /dev/spi0\n", "    serves: /rawhide/spi\n"),
                                   ("uses: [{ path: /dev/spi0,", "uses: [{ path: /rawhide/spi,")], False),
     ("order.undeclared", "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0,", "uses: [{ path: /yolo/my_spi,")], False),
-    ("name.reserved", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /init/status: ro }")], False),
+    ("name.reserved", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /self/status: ro }")], False),
     ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/dev/rtc]")], False),
     ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/dev/spi0]")], False),
     ("name.namespace", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /svc/history: ro }")], False),
@@ -790,8 +790,8 @@ COMPOSITION_ARMS = [
     ("name.reserved", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: /raw/usic0/ch0")], False),
     (("name.namespace", "order.undeclared"), "qemu-arm64.yaml",
      [("  - name: /shm/history\n", "  - name: /svc/history\n")], True),
-    ("name.reserved", "qemu-x86_64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensor, /init/events]")], False),
-    ("name.reserved", "qemu-x86_64.yaml", [("stdout: kernel", "stdout: /init")], False),
+    ("name.reserved", "qemu-x86_64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensor, /self/events]")], False),
+    ("name.reserved", "qemu-x86_64.yaml", [("stdout: kernel", "stdout: /self")], False),
     ("name.reserved", "qemu-x86_64.yaml", [("  - name: app\n", "  - name: never\n")], False),
     ("name.duplicate", "qemu-x86_64.yaml", [("  - name: app\n", "  - name: sensor\n")], False),
     ("name.duplicate", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    serves: /svc/sensor\n")], False),
@@ -2020,7 +2020,7 @@ ARM64_ALONE_DMA = ("heap: 0\n", "heap: 0\ndma: { /raw/dma: 0x2000 }\n")
 
 def on_arm64_watcher(ranges, expect):
     """A watcher whose space holds nine ranges, its image's two, its stack, four devices, its map
-    and its /init/status, while the init's holds eight."""
+    and its /self/status, while the init's holds eight."""
     manifest = mutate(MANIFESTS["qemu-arm64.yaml"],
                       [("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: %d\n" % ranges),
                        ("  thread_windows: 4\n", "  thread_windows: 6\n")])[0]

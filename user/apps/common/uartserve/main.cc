@@ -62,7 +62,7 @@ int main(int, char**)
     cfg.stop_bits = 1u;
     struct kos_uart uart = {};
 
-    int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
     verdict("bind", rc == 0, rc);
     g_event = kos_grant_watch("/dev/uart1");
 #if UARTSERVE_CONSOLE

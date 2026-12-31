@@ -12,7 +12,7 @@
 
 int main(int, char**)
 {
-    int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
     struct kos_task_status echo = {};
     while (rc == 0)
     {

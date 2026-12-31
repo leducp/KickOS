@@ -719,11 +719,11 @@ kos_cap_t kos_grant_hold(char const* name);
 // a 10-bit address. NULL and 0 where no use names any.
 uint16_t const* kos_grant_addresses(char const* name, uint32_t* count);
 kos_cap_t kos_grant_notify(char const* name);
-// The bit of /init/events that what the caller watches as `name` raises, as a mask for kos_notify_wait: a task,
+// The bit of /self/events that what the caller watches as `name` raises, as a mask for kos_notify_wait: a task,
 // a path or an AMP node, written as its `watches` writes it. 0 for a name it does not watch.
 uint32_t kos_grant_watch(char const* name);
 // The i-th task that watches the endpoint the caller serves, for kos_notify: it raises that task's
-// bit of /init/events. KOS_CAP_NONE past the last. *badge, where `badge` is not NULL, takes the badge that
+// bit of /self/events. KOS_CAP_NONE past the last. *badge, where `badge` is not NULL, takes the badge that
 // task's requests carry, KOS_BADGE_NONE where its use names no right, so the test a server puts to a
 // request, kos_badge_grants (<kickos/sys/rights.h>), also says what it may tell the task.
 kos_cap_t kos_grant_watcher(uint32_t i, uint32_t* badge);
@@ -748,8 +748,8 @@ static inline uint32_t kos_window_index(kos_window_t window)
 {
     return window.index;
 }
-// The i-th task the caller's declaration watches, the one bit i of /init/events stands for, or the
-// task that serves the i-th path it watches, itself for a device it drives, read from record i of its own /init/status. 0, or -KOS_EINVAL (a null `out`, i past the last, or no status window
+// The i-th task the caller's declaration watches, the one bit i of /self/events stands for, or the
+// task that serves the i-th path it watches, itself for a device it drives, read from record i of its own /self/status. 0, or -KOS_EINVAL (a null `out`, i past the last, or no status window
 // held), or -KOS_ENOTSUP where the i-th entry is an AMP node, which is no task, `out` then untouched. A record the init is writing is slept on until the write ends.
 // It names a function and its struct, as stat does, which GCC's -Wshadow reads in C++ as the
 // function hiding the struct's constructor.

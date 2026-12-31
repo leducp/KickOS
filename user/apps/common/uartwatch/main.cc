@@ -155,7 +155,7 @@ namespace
 
 int main(int, char**)
 {
-    int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
     verdict("bind", rc == 0, rc);
     rc = connect();
     verdict("open", rc == BAUD, rc);

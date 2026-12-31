@@ -17,10 +17,10 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/init/events");
+    kos_cap_t const events = kos_grant_notify("/self/events");
     if (kos_notify_bind(events) != 0)
     {
-        give_up("no /init/events to wait the holder's end on", -1);
+        give_up("no /self/events to wait the holder's end on", -1);
     }
     uint32_t bits = 0;
     int const waited = kos::notify_wait_for(1u, HOLDER_END, &bits);

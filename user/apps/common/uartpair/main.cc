@@ -176,7 +176,7 @@ namespace
 
 int main(int, char**)
 {
-    int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
     verdict("bind", rc == 0, rc);
     // The first wait forgets what an edge line raised before it, so it comes ahead of the opens.
     rc = kos_notify_wait(g_one.event | g_two.event, KOS_POLL, nullptr);

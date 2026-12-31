@@ -1040,7 +1040,7 @@ One that only connects names nothing and carries no engine.
 A task that drives a UART itself opens its interrupt first, then the UART:
 
 ```c
-kos_notify_bind(kos_grant_notify("/init/events"));
+kos_notify_bind(kos_grant_notify("/self/events"));
 kos_notify_wait(UART_EVENT, KOS_POLL, NULL);
 int32_t rate = kos_uart_open(&uart, "/dev/uart1", &cfg);
 ```
@@ -1061,7 +1061,7 @@ The sim has three UARTs, fixed at 115200 baud, 8N1. `/dev/uart0` is the console 
 
 #### Waiting for a served UART
 
-A client that names the path in its `watches` has one bit of `/init/events` raised by the driver, and
+A client that names the path in its `watches` has one bit of `/self/events` raised by the driver, and
 waits for it with `kos_notify_wait`, beside whatever else it watches. The bit is raised:
 
 - when bytes came in, for a client with `read`;
@@ -1079,7 +1079,7 @@ a read returns fewer bytes than it asked for, and only then waits:
 struct kos_task_status st;
 kos_task_status(0, &st); // the first entry of `watches`
 uint16_t deaths = st.deaths;
-kos_notify_bind(kos_grant_notify("/init/events"));
+kos_notify_bind(kos_grant_notify("/self/events"));
 while (st.alive)
 {
     int32_t const n = kos_uart_read(&uart, buf, sizeof(buf));

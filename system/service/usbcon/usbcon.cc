@@ -313,7 +313,7 @@ namespace
                 watchers_[watcher_count_] = {cap, badge};
                 watcher_count_++;
             }
-            int const bound = kos_notify_bind(kos_grant_notify("/init/events"));
+            int const bound = kos_notify_bind(kos_grant_notify("/self/events"));
             if (bound != 0)
             {
                 end(bound);

@@ -7,7 +7,7 @@
 # <kickos/sys/init_geometry.h>.
 
 # The bytes of one record in each of the init's blocks, which the init asserts. A watcher's status
-# block holds a record per task it watches: its /init/status maps it read-only, the count of tasks
+# block holds a record per task it watches: its /self/status maps it read-only, the count of tasks
 # it watches times this rounded as a shared region is. The private block, the init's own handles,
 # capabilities, reservations and instance records, a record per task then one per shared region,
 # is never mapped.

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The health checker, the same on every board. The composition lists what it `watches`; the
-// init raises bit i of /init/events each time the i-th of those dies, after applying its
+// init raises bit i of /self/events each time the i-th of those dies, after applying its
 // restart counter, and kos_task_status answers that task's state. It maps /shm/history
 // read-only, so a death is logged with the last reading the sensor wrote. What to do about a
 // death is this task's decision: this one reports it.
@@ -16,7 +16,7 @@
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/init/events");
+    kos_cap_t const events = kos_grant_notify("/self/events");
     kos_window_t const history_window = kos_grant_mem("/shm/history");
     auto const hist = static_cast<history const*>(kos_window_addr(history_window));
     if (kos_notify_bind(events) != 0 or hist == nullptr

@@ -18,7 +18,7 @@ extern "C" void witness_own_check(char const* task, uint32_t id);
 int main(int, char**)
 {
     witness_own_claim("health", 2u);
-    kos_cap_t const events = kos_grant_notify("/init/events");
+    kos_cap_t const events = kos_grant_notify("/self/events");
     kos_window_t const history_window = kos_grant_mem("/shm/history");
     auto const hist = static_cast<history const*>(kos_window_addr(history_window));
     if (kos_notify_bind(events) != 0 or hist == nullptr

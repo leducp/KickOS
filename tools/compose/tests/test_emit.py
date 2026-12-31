@@ -109,7 +109,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(refusals, [])
         held = [(g.kind, g.name, g.cap_slot, g.target) for g in self.grants_of(table, "spi0") if g.cap_slot is not None]
         self.assertEqual(sorted(held, key=lambda grant: grant[2]),
-                         [("notification", "/init/events", 0, None), ("line", "irq", 1, None),
+                         [("notification", "/self/events", 0, None), ("line", "irq", 1, None),
                           ("endpoint_serve", "/dev/spi0", 2, 1), ("hold_serve", "/dev/spi0", 3, 1)])
         # The path of a server no use of which names a chip select is no bus.
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "rights")])
@@ -181,7 +181,7 @@ class Emitted(unittest.TestCase):
                          [("endpoint_use", 0, 1), ("hold_use", 1, 1), ("endpoint_serve", 2, 2), ("region", None, 0)])
         health = self.grants_of(table, "health")
         self.assertEqual([(g.kind, g.name, g.cap_slot, g.window, g.flags) for g in health],
-                         [("notification", "/init/events", 0, None, []), ("status", "/init/status", None, 0, ["ro"]),
+                         [("notification", "/self/events", 0, None, []), ("status", "/self/status", None, 0, ["ro"]),
                           ("region", "/shm/history", None, 1, ["ro"])])
         # Its own two records, rounded as a region is.
         self.assertEqual(health[1].size, 32)

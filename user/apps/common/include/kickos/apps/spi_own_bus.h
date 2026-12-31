@@ -16,7 +16,7 @@ namespace kickos::apps
     // 0, or the refusal.
     inline int32_t spi_own_bus(struct kos_spi_bus* bus, char const* name)
     {
-        int const bound = kos_notify_bind(kos_grant_notify("/init/events"));
+        int const bound = kos_notify_bind(kos_grant_notify("/self/events"));
         if (bound != 0)
         {
             return bound;

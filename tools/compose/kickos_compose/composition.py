@@ -645,10 +645,10 @@ def under(path, root):
 
 
 def path_outside_init(f, node, what):
-    """A path outside /init, or None once refused."""
+    """A path outside /self, or None once refused."""
     path = f.path(node, what)
-    if path is not None and under(path, "/init"):
-        f.refuse(node, "name.reserved", "%s `%s` is under /init, which the init alone defines" % (what, path))
+    if path is not None and under(path, "/self"):
+        f.refuse(node, "name.reserved", "%s `%s` is under /self, which the init alone fills, for each task" % (what, path))
         return None
     return path
 
@@ -2245,7 +2245,7 @@ def check_encoding(f, tasks, dynamic, chip, cluster, manifest):
             count = count + 1
         if count > manifest.thread_windows:
             f.refuse(task.node, "encoding.budget",
-                     "%s holds %d windows, its devices, the regions it maps and a watcher's /init/status, and "
+                     "%s holds %d windows, its devices, the regions it maps and a watcher's /self/status, and "
                      "a task holds at most %d, KICKOS_MAX_THREAD_WINDOWS" % (task.label(), count,
                                                                                 manifest.thread_windows))
 

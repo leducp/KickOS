@@ -20,7 +20,7 @@ int main(int, char**)
 {
     struct kickos::apps::Lives volatile const* const lives
         = static_cast<struct kickos::apps::Lives volatile const*>(kos_window_addr(kos_grant_mem("/shm/lives")));
-    int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
     struct kos_task_status port = {};
     while (rc == 0)
     {
