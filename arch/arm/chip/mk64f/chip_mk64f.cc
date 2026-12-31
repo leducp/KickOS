@@ -9,6 +9,7 @@
 #include <kickos/arch/clk_anchor.h>
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
+#include <kickos/panic_led.h>
 
 #include <kickos/sys/abi.h>
 
@@ -74,18 +75,6 @@ namespace
     }
 
     constexpr uint32_t pcr_mux(uint32_t select) { return select << reg::port::PCR_MUX_SHIFT; }
-
-    constexpr uint32_t LED_BIT = 1u << KICKOS_BOARD_LED_BIT;
-
-    constexpr uintptr_t led_out(bool level)
-    {
-        if (level)
-        {
-            return KICKOS_BOARD_LED_PORT_BASE + reg::gpio::PSOR_OFFSET;
-        }
-        return KICKOS_BOARD_LED_PORT_BASE + reg::gpio::PCOR_OFFSET;
-    }
-    constexpr bool LED_LIT = KICKOS_BOARD_LED_ACTIVE_LOW == 0;
 
     // A UART's SIM clock gate, and whether the core clock or the bus clock runs it: UART0 and
     // UART1 the core clock, the others the bus clock (RM 5.7.10).
@@ -673,27 +662,25 @@ void arch_console_reclaim(void)
 
 // PDDR has no per-pin alias: a read-modify-write, safe only because this runs on the one core with
 // interrupts masked.
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
-    r32(reg::sim::SCGC5) |= (1u << (reg::sim::SCGC5_PORT_SHIFT + KICKOS_BOARD_LED_PORT));
+    r32(reg::sim::SCGC5) |= (1u << (reg::sim::SCGC5_PORT_SHIFT + led->port));
     // The gate needs a bus transaction before the PCR store, or that store is dropped.
     uint32_t const gate = r32(reg::sim::SCGC5);
     __asm volatile("" ::"r"(gate) : "memory");
-    r32(pcr(KICKOS_BOARD_LED_PORT, KICKOS_BOARD_LED_BIT)) = reg::port::PCR_MUX_GPIO;
-    r32(KICKOS_BOARD_LED_PORT_BASE + reg::gpio::PDDR_OFFSET) |= LED_BIT;
-    r32(led_out(not LED_LIT)) = LED_BIT;
+    r32(pcr(led->port, led->bit)) = reg::port::PCR_MUX_GPIO;
+    r32(led->port_base + reg::gpio::PDDR_OFFSET) |= 1u << led->bit;
+    arch_diag_led_set(led, 0);
 }
 
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
-    if (on != 0)
+    uintptr_t out = led->port_base + reg::gpio::PCOR_OFFSET;
+    if (kickos::led_pin_high(led, on))
     {
-        r32(led_out(LED_LIT)) = LED_BIT;
+        out = led->port_base + reg::gpio::PSOR_OFFSET;
     }
-    else
-    {
-        r32(led_out(not LED_LIT)) = LED_BIT;
-    }
+    r32(out) = 1u << led->bit;
 }
 
 // func is the raw PCR value. The PORT clock is gated FIRST: an unclocked PCR access faults.

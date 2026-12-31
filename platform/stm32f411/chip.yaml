@@ -9,6 +9,7 @@ manual: "RM0383 STM32F411xC/E Reference Manual, Rev 4 (May 2025)"
 arch: armv7m
 protection: { unit: pmsav7, granule: 32, covers_devices: true, memory_type: true }
 data_cache: false
+c: { led: [level] }
 
 family: none
 exits_on_fault: false

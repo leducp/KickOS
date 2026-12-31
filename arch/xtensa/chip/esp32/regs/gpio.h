@@ -14,12 +14,15 @@
 
 namespace kickos::esp32::reg::gpio
 {
-    // GPIO bank-0 write-1-to-set / write-1-to-clear registers.
+    // Write-1-to-set / write-1-to-clear registers. Bit n of an OUT1 or ENABLE1 one is GPIO 32 + n.
     constexpr uintptr_t OUT_W1TS = mmap::GPIO_BASE + 0x08u;
     constexpr uintptr_t OUT_W1TC = mmap::GPIO_BASE + 0x0Cu;
+    constexpr uintptr_t OUT1_W1TS = mmap::GPIO_BASE + 0x14u;
+    constexpr uintptr_t OUT1_W1TC = mmap::GPIO_BASE + 0x18u;
     constexpr uintptr_t ENABLE_W1TS = mmap::GPIO_BASE + 0x24u;
     constexpr uintptr_t ENABLE_W1TC = mmap::GPIO_BASE + 0x28u;
-    constexpr uintptr_t ENABLE1_W1TC = mmap::GPIO_BASE + 0x34u; // bit n is GPIO 32 + n
+    constexpr uintptr_t ENABLE1_W1TS = mmap::GPIO_BASE + 0x30u;
+    constexpr uintptr_t ENABLE1_W1TC = mmap::GPIO_BASE + 0x34u;
 
     // Per-pin registers (TRM v5.8 Registers 6.30 and 6.32). A zero GPIO_PINn is a push-pull pad
     // with its interrupt off; an out-sel of OUT_SEL_SIMPLE drives the pad from GPIO_OUT and

@@ -10,6 +10,7 @@
 #include "regs.h"
 #include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
+#include <kickos/panic_led.h>
 #include "irq.h"
 #include <chip_layout.h>
 #include "regs/flash.h"
@@ -160,8 +161,6 @@ namespace
             stm32::rmw(rx_afr, 0xFu << rx_af, uint32_t{KICKOS_BOARD_CONSOLE_RX_SELECT} << rx_af);
         }
     }
-
-    constexpr bool LED_LIT = KICKOS_BOARD_LED_ACTIVE_LOW == 0;
 
     // --- TIM2: the monotonic time base ---------------------------------------------
     // Not DWT_CYCCNT: it intermittently reads aliased garbage here, which the 32->64 wrap
@@ -330,30 +329,20 @@ void arch_console_reclaim(void)
 
 // The port has no per-pin alias for MODER or OTYPER: both are read-modify-writes, safe only
 // because this runs on the one core with interrupts masked.
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
-    r32(rcc::AHB1ENR) |= (1u << KICKOS_BOARD_LED_PORT);
+    r32(rcc::AHB1ENR) |= (1u << led->port);
     // The gate needs a bus transaction before the port is read, or the read returns stale bits
     // that the write-back then stores over every other pin.
     uint32_t const gate = r32(rcc::AHB1ENR);
     __asm volatile("" ::"r"(gate) : "memory");
-    stm32::rmw(KICKOS_BOARD_LED_PORT_BASE + gpio::OTYPER, 1u << KICKOS_BOARD_LED_BIT, 0u);
-    stm32::rmw(KICKOS_BOARD_LED_PORT_BASE + gpio::MODER, 0x3u << (KICKOS_BOARD_LED_BIT * 2u),
-               gpio::MODER_OUTPUT << (KICKOS_BOARD_LED_BIT * 2u));
+    stm32::rmw(led->port_base + gpio::OTYPER, 1u << led->bit, 0u);
+    stm32::rmw(led->port_base + gpio::MODER, 0x3u << (led->bit * 2u), gpio::MODER_OUTPUT << (led->bit * 2u));
 }
 
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
-    constexpr uintptr_t bsrr = KICKOS_BOARD_LED_PORT_BASE + gpio::BSRR;
-    bool const high = (on != 0) == LED_LIT;
-    if (high)
-    {
-        r32(bsrr) = stm32::bsrr_word(KICKOS_BOARD_LED_BIT, true);
-    }
-    else
-    {
-        r32(bsrr) = stm32::bsrr_word(KICKOS_BOARD_LED_BIT, false);
-    }
+    r32(led->port_base + gpio::BSRR) = stm32::bsrr_word(led->bit, kickos::led_pin_high(led, on));
 }
 
 // KOS_SYS_PINMUX_SET, func encoded as pinmux.h states. The port's AHB1ENR bit is gated first: an

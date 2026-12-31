@@ -1161,8 +1161,7 @@ def pin_values(chip, stem, pin):
 
 def board_values(view):
     """[(macro, value, ref)] of board_pins.h: the console device and each of its lines, each
-    console pin's port, bit and the value its selector and input select take, the diagnostic LED,
-    and the pin that resets the PHY of each Ethernet device."""
+    console pin's port, bit and the value its selector and input select take, and the pin that resets the PHY of each Ethernet device."""
     board = view.board
     if board is None:
         return []
@@ -1199,16 +1198,6 @@ def board_values(view):
         detail = chip.pin_details.get((pin, selector))
         if detail is not None and detail[0] is not None:
             values.append((stem + "_INPUT_SELECT", detail[0], detail[1]))
-    if board.diag_led is not None:
-        pin, active, kind = board.diag_led
-        values.extend(pin_values(chip, "KICKOS_BOARD_LED", pin))
-        if kind == "addressable":
-            values.append(("KICKOS_BOARD_LED_ADDRESSABLE", 1, None))
-        else:
-            low = 0
-            if active == "low":
-                low = 1
-            values.append(("KICKOS_BOARD_LED_ACTIVE_LOW", low, None))
     for entry in board.devices:
         if entry.phy is not None and entry.phy[3] is not None:
             stem = "KICKOS_BOARD_%s_PHY_RESET" % entry.name[len("/dev/"):].upper()

@@ -8,6 +8,7 @@
 // terminates through a debug channel defines its own.
 
 #include <kickos/arch/arch.h>
+#include <kickos/panic_led.h>
 
 #include <stdint.h>
 
@@ -53,15 +54,21 @@ extern "C" __attribute__((noreturn)) void kfault_terminate(void)
 #if KICKOS_KERNEL_CORES > 1
     kickos_doorbell_halt_peers();
 #endif
+    if (kickos_panic_led.lit == KICKOS_LED_NONE)
+    {
+        while (true)
+        {
+        }
+    }
     // The LED's pin may be a task's GPIO until here.
-    arch_diag_led_init();
+    arch_diag_led_init(&kickos_panic_led);
     while (true)
     {
         for (int b = 0; b < 3; b++)
         {
-            arch_diag_led_set(1);
+            arch_diag_led_set(&kickos_panic_led, 1);
             panic_delay_ms(200);
-            arch_diag_led_set(0);
+            arch_diag_led_set(&kickos_panic_led, 0);
             panic_delay_ms(200);
         }
         panic_delay_ms(2000);

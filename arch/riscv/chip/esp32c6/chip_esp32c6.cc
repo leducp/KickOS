@@ -39,6 +39,7 @@
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
 #include <kickos/kernel.h>
+#include <kickos/panic_led.h>
 #include <kickos/sys/abi.h> // KOS_E* taxonomy (arch_pinmux_set)
 #include <kickos/sys/atomic.h>
 
@@ -560,41 +561,39 @@ void kickos_rv_ext_dispatch_dev(void)
     }
 }
 
-#if defined(KICKOS_BOARD_LED_ADDRESSABLE)
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
-    kickos::esp32c6::led_rmt::init(KICKOS_BOARD_LED_BIT);
-    kickos::esp32c6::led_rmt::send(0u);
-}
-
-// The board's LED2 is RGB-ordered (red is the MSB byte), not the usual GRB.
-void arch_diag_led_set(int on)
-{
-    uint32_t rgb = 0;
-    if (on)
+    if (led->lit == KICKOS_LED_ADDRESSABLE)
     {
-        rgb = 0xFF0000u;
+        kickos::esp32c6::led_rmt::init(led->bit);
+        kickos::esp32c6::led_rmt::send(0u);
+        return;
     }
-    kickos::esp32c6::led_rmt::send(rgb);
-}
-#elif defined(KICKOS_BOARD_LED_BIT)
-void arch_diag_led_init(void)
-{
-    r32(reg::gpio::func_out_sel_cfg(KICKOS_BOARD_LED_BIT)) = reg::gpio::OUT_SEL_SIMPLE;
-    r32(reg::gpio::ENABLE_W1TS) = 1u << KICKOS_BOARD_LED_BIT;
-    r32(reg::io_mux::gpio(KICKOS_BOARD_LED_BIT)) = reg::io_mux::MCU_SEL_GPIO | reg::io_mux::FUN_DRV_2;
+    r32(reg::gpio::func_out_sel_cfg(led->bit)) = reg::gpio::OUT_SEL_SIMPLE;
+    r32(reg::gpio::ENABLE_W1TS) = 1u << led->bit;
+    r32(reg::io_mux::gpio(led->bit)) = reg::io_mux::MCU_SEL_GPIO | reg::io_mux::FUN_DRV_2;
 }
 
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
+    if (led->lit == KICKOS_LED_ADDRESSABLE)
+    {
+        // The board's LED2 is RGB-ordered (red is the MSB byte), not the usual GRB.
+        uint32_t rgb = 0;
+        if (on != 0)
+        {
+            rgb = 0xFF0000u;
+        }
+        kickos::esp32c6::led_rmt::send(rgb);
+        return;
+    }
     uintptr_t out = reg::gpio::OUT_W1TC;
-    if ((on != 0) == (KICKOS_BOARD_LED_ACTIVE_LOW == 0))
+    if (kickos::led_pin_high(led, on))
     {
         out = reg::gpio::OUT_W1TS;
     }
-    r32(out) = 1u << KICKOS_BOARD_LED_BIT;
+    r32(out) = 1u << led->bit;
 }
-#endif
 
 // Covers every stage a pad passes: the IO MUX, its open drain, and both sides of the GPIO matrix.
 int arch_pinmux_set(uint32_t pin, uint32_t func)

@@ -18,7 +18,7 @@ from kickos_compose.composition import device_windows
 from kickos_compose.subset import Report
 from test_arms import (
     CLOSED, DUO_CONSOLES, DUO_PADS_OPEN, DUO_PAIR, FAR_STDOUT, PLATFORM, RV64_AMP, RV64_CONSOLES, RV64_MANIFEST, RV64_PAIR,
-    RV64_SYSTEM, duo_unswitched, mutate, read, write,
+    RV64_SYSTEM, duo_unswitched, mutate, panic_led, read, write,
 )
 
 MODES = ("supervisor", "machine")
@@ -242,6 +242,26 @@ class Pmp(unittest.TestCase):
         self.expect(first, [(0x03020000, 0x1000)], "rwx")
         self.expect(second, [(0x03021000, 0x1000)], "")
 
+    def test_a_closed_node_has_the_port_of_the_led_it_names(self):
+        port = [(0x03022000, 0x1000)]
+        held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/gpio2]\n    accepts: [coarse_gate]\n")
+        edits = {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [CLOSED]}
+        self.expect(self.pair(DUO_PAIR, DUO_CONSOLES, edits)[1], port, "")
+        edits[1].append(panic_led("blue"))
+        first, second = self.pair(DUO_PAIR, DUO_CONSOLES, edits)
+        self.assertEqual(second.used(), 6)
+        self.expect(second, port, "rw")
+        self.expect(second, [(0x03021000, 0x1000), (0x03023000, 0x1000), (0x03001000, 0x1000)], "")
+        self.expect(first, port, "rwx")
+        # Its own task may hold the port too, in the same entry.
+        self.edit_chip(DUO_PADS_OPEN)
+        alone = self.pair(DUO_PAIR, DUO_CONSOLES, edits)[1]
+        edits[1].append(held)
+        self.assertEqual(self.pair(DUO_PAIR, DUO_CONSOLES, edits)[1].addr, alone.addr)
+        # Node 0's LED takes the port from no task of node 1.
+        rows = self.rows({0: FAR_STDOUT[0], 1: FAR_STDOUT[1]}, DUO_PAIR, DUO_CONSOLES)
+        self.assertNotIn(0x03022000, [base for base, size, access in rows[1]])
+
     # Node 0 started alone, and node 1's image from its composition alone.
     def test_a_node_admitted_alone_is_held_too(self):
         alone = [("shared:\n  - name: /shm/book\n    size: 64\n    partition: true\n", ""), ("    maps: { /shm/book: rw }\n", "")]
@@ -261,7 +281,7 @@ class Pmp(unittest.TestCase):
     def test_a_build_of_no_partition_carries_no_entry(self):
         self.assertIsNone(self.emitted([RV64_SYSTEM], RV64_MANIFEST, alone=True))
 
-    def geometry(self, slices, window, closed=()):
+    def geometry(self, slices, window, closed=None):
         """Each node's entries over a chip of one block every node reaches."""
         every = [types.SimpleNamespace(base=0x02000000, size=0x10000, label="the CLINT")]
         gate = types.SimpleNamespace(kind="pmp", entries=8, every_node=every)
@@ -291,7 +311,7 @@ class Pmp(unittest.TestCase):
 
     # One left open could be written again by the machine-mode code in the node's own memory.
     def test_every_entry_that_refuses_or_bounds_is_locked(self):
-        for closed in ((), (1,)):
+        for closed in (None, {1: None}):
             for node, entries in enumerate(self.geometry([(0x80000000, 20 * MIB), (0x81400000, 20 * MIB)],
                                                          (0x82800000, 2 * MIB), closed)):
                 for k in range(entries.used()):

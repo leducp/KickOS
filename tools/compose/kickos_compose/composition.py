@@ -8,7 +8,7 @@ from ruamel.yaml.nodes import MappingNode, ScalarNode
 
 from .chip import pin_channel, pin_id
 from .descriptions import (
-    PART, check_board, check_boot, chip_pin, cluster_views, has_gpio, node_cluster, reaches, unit_views,
+    NO_LED, PART, check_board, check_boot, chip_pin, cluster_views, has_gpio, node_cluster, reaches, unit_views,
 )
 from .manifest import AUTHORITIES, read_manifest
 from .region import dma_align, ram_size
@@ -19,7 +19,8 @@ from .subset import (
 
 COMPOSITION_VERSIONS = (1,)
 COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts", "heap", "init", "budgets", "caps",
-                      "reserve", "shared", "tasks", "dynamic_devices", "dma", "boot", "own_devices_only")
+                      "reserve", "shared", "tasks", "dynamic_devices", "dma", "boot", "own_devices_only",
+                      "panic_led")
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
     "name", "program", "args", "stack", "priority", "ceiling", "cores", "devices", "lines", "serves", "uses",
@@ -273,6 +274,8 @@ class Admitted:
         self.psci_from = None
         # Whether its kernel reaches its own devices alone, its `own_devices_only`.
         self.closed = False
+        # (pin, active, kind) of the LED its kernel blinks at its terminal panic, or None.
+        self.panic_led = None
 
 
 def admit(paths, platform, manifest_path=None):
@@ -334,6 +337,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     cluster = check_cluster(f, top, root, chip, base, manifest)
     psci = check_psci_el1(f, top, root, chip, cluster, board)
     seat = Seat(chip, cluster, board, manifest, check_own_devices_only(f, top, chip, manifest))
+    panic_led = check_panic_led(f, top, board, seat)
     accepts = []
     if "accepts" in top:
         accepts = check_accepts(f, top["accepts"], "the composition's `accepts`", composition_scope(top))
@@ -392,6 +396,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         admitted.psci_el1, admitted.psci_node, admitted.psci_from = psci
         admitted.kernel_pins = kernel_pins
         admitted.closed = seat.closed
+        admitted.panic_led = panic_led
         check_psci(f, admitted)
         return admitted
     return None
@@ -415,6 +420,35 @@ def check_own_devices_only(f, top, chip, manifest):
     f.refuse(node, "form.inapplicable",
              "`own_devices_only` closes every device but its own to the kernel of a node, and %s" % reason)
     return False
+
+
+def check_panic_led(f, top, board, seat):
+    """(pin, active, kind) of the LED this node's kernel blinks at its terminal panic, or None: the one
+    `panic_led` names, and without it the board's diagnostic one, outside a partition and on its node 0."""
+    node = top.get("panic_led")
+    name = None
+    if node is not None:
+        name = f.name(node, "`panic_led`", IDENTIFIER)
+    elif board is not None and not seat.node:
+        name = board.diag_led
+    if name is None or name == NO_LED or board is None:
+        return None
+    if name not in board.leds:
+        if node is not None:
+            f.refuse(node, "name.device-unknown", "`panic_led: %s` names no LED of the board, whose LEDs are %s"
+                     % (name, ", ".join(board.leds) or "none"))
+        return None
+    chip = board.chip
+    reason = None
+    if board.leds[name][2] not in chip.led_kinds:
+        reason = "chip `%s` has no code for a LED of `kind: %s`" % (chip.name, board.leds[name][2])
+    elif chip.led_cluster not in (None, seat.cluster):
+        reason = "chip `%s` has the code for it on cluster `%s` alone" % (chip.name, chip.led_cluster)
+    if reason is None:
+        return board.leds[name]
+    if node is not None:
+        f.refuse(node, "form.inapplicable", "`panic_led: %s` is a LED this kernel cannot drive: %s" % (name, reason))
+    return None
 
 
 def read_budgets(f, node, what):

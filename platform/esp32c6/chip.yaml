@@ -15,7 +15,7 @@ data_cache: false
 # alone, and mis-reads a QIO header ("Checksum failure"). The task text the cache maps follows
 # in the same file (tools/esp-image.py), each image's .data template with it.
 esptool_image: [--use-segments, --ram-only-header, --flash-mode, dio]
-c: { line_enum: "kernel_line : int", led: [level, addressable], addressable_led: rmt }
+c: { line_enum: "kernel_line : int", led: [level, addressable], led_cluster: hp }
 
 # Two cores, two postures. An own-image AMP node per core, so a composition is per node.
 cores:
@@ -122,8 +122,8 @@ devices:
     blocks:
       m: { offset: 0x800, symbol: CLINT_BASE, ref: "1.7.5 Register Summary, p.61" }
       u: { offset: 0xC00, ref: "1.7.5 Register Summary, p.61" }
-  # The kernel resets it and takes channel 0 at the terminal panic where the board's diagnostic
-  # LED is addressable.
+  # The kernel resets it and takes channel 0 at the terminal panic where the image's panic LED is
+  # addressable.
   rmt: { window: [0x60006000, 0x1000], ref: "Table 5.3-2, p.175" }
   intmtx: { window: [0x60010000, 0x1000], owner: kernel, ref: "Table 5.3-2, p.175" }
   # Pad functions, set through kos_pinmux_set only.

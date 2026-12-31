@@ -16,20 +16,19 @@ provides two halves:
   linker script (which defines the user-RAM region `__kickos_ram_start/_end`), and
   `SystemCoreClock` (defined in the chip C, not the linker script). Optionally a
   chip may override `arch_diag_led_init`/`arch_diag_led_set` (the diagnostic LED), driving the
-  pin its board file's `diagnostic: true` LED names. The kernel drives that LED only for the
+  LED they are handed: one of the board file's `leds`, which the image's composition names (`panic_led`) or, when it
+  names none, the `diagnostic: true` one (`<kickos/panic_led.h>`). The kernel drives that LED only for the
   terminal panic's blink in `kfault_terminate`. Until then the pin is a task's GPIO like any
   other (ruled 2026-11-25). So the init runs on the panic path with interrupts masked and no
   lock. It re-asserts the pin's clock gate, mux and direction, and writes only that pin's bits:
   per-pin set/clear registers where the chip has them, a read-modify-write only where the chip
   has none and one core. The chip file's `c: { led: [...] }` lists the kinds (`level`,
-  `addressable`) its code drives, and the board's LED picks one; the chip's code follows that
-  choice and claims no other device. A chip that drives an `addressable` LED names the device it
-  drives it through in `c: { addressable_led: <device> }`; the ESP32-C6 names its RMT. That
-  device is grantable too. The kernel takes it back at the blink only on a board whose
-  diagnostic LED is addressable (ruled 2026-11-25): it resets the whole block, which ends every
-  channel's transmission, then drives channel 0. On a C6 board whose LED is a plain level, the
-  kernel never touches the RMT. In an AMP partition, node 0's kernel blinks an addressable LED,
-  and the partition build refuses that device granted on any other node (`partition.led`).
+  `addressable`) its code drives, none when absent, and `led_cluster` the one cluster that has the
+  code where not every one does. The ESP32-C6 drives an `addressable` LED through its RMT, a
+  device that is grantable too. The kernel takes it back at the blink only in an image whose
+  panic LED is addressable (ruled 2026-11-25): it resets the whole block, which ends every
+  channel's transmission, then drives channel 0. For a plain level LED, or none, the
+  kernel never touches the RMT.
   Both seams have no-op fallbacks, rows of `arch/seam_defaults.cmake`, so a board with no known
   LED just leaves them out.
 
@@ -566,11 +565,11 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    `kickos/chip_mmap.h`, `irq.h`, `chip_layout.h`, `chip_tables.h` and `chip.cmake`
    into the build tree. **The chip code names no
    board pin.** Configure also writes `board_pins.h` from the board file: the console device's
-   base and lines, each console pin's port, bit and mux value, the diagnostic LED's port, bit and
-   active level or addressable kind, and every pin's number. The console UART is the board file's choice alone (maintainer, 2026-11-25): the chip
+   base and lines, each console pin's port, bit and mux value, and every pin's number. The console
+   UART is the board file's choice alone (maintainer, 2026-11-25): the chip
    code drives whichever UART of the chip `board_pins.h` names, deriving its clock, reset and
-   line from it, refuses a console that is no UART of the chip, muxes the console pins and
-   drives the LED from those values. Every other UART of the
+   line from it, refuses a console that is no UART of the chip, and muxes the console pins from
+   those values. The LED of the panic is no build's fact: each image carries its own (`<kickos/panic_led.h>`). Every other UART of the
    chip is grantable. A driver holding one brings it up through `arch_periph_enable`, so the chip
    tables each UART whose clock or reset gate sits in a kernel-owned block, and its chip file
    states each UART's interrupt line and its `trigger` (see *Peripheral enable* below). A mux value per pin that the selector does not

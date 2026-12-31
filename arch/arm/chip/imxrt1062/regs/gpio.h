@@ -18,10 +18,14 @@ namespace kickos::imxrt1062::reg::gpio
 {
     // RM 12.6.1. DR_SET and DR_CLEAR are write-only one-shot registers, so a fault handler
     // drives the LED with one absolute store and no read-modify-write.
+    constexpr uintptr_t GDIR = 0x04u;
+    constexpr uintptr_t DR_SET = 0x84u;
+    constexpr uintptr_t DR_CLEAR = 0x88u;
+
     constexpr uintptr_t GPIO2_DR = mmap::GPIO2_BASE + 0x00u;
-    constexpr uintptr_t GPIO2_GDIR = mmap::GPIO2_BASE + 0x04u;
-    constexpr uintptr_t GPIO2_DR_SET = mmap::GPIO2_BASE + 0x84u;
-    constexpr uintptr_t GPIO2_DR_CLEAR = mmap::GPIO2_BASE + 0x88u;
+    constexpr uintptr_t GPIO2_GDIR = mmap::GPIO2_BASE + GDIR;
+    constexpr uintptr_t GPIO2_DR_SET = mmap::GPIO2_BASE + DR_SET;
+    constexpr uintptr_t GPIO2_DR_CLEAR = mmap::GPIO2_BASE + DR_CLEAR;
     constexpr uintptr_t GPIO2_DR_TOGGLE = mmap::GPIO2_BASE + 0x8Cu;
 }
 

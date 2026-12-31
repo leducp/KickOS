@@ -17,6 +17,7 @@ protection:
   memory_type: true
   bus_gate: { kind: aips_opacr, per_thread: false, traps: true }
 data_cache: true
+c: { led: [level] }
 
 family: none
 exits_on_fault: false

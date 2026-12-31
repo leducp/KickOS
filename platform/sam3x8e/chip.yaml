@@ -10,6 +10,7 @@ arch: armv7m
 # The Cortex-M3 carries an MPU, which no build drives.
 protection: { unit: pmsav7, granule: 32, covers_devices: true, memory_type: true, driven: false }
 data_cache: false
+c: { led: [level] }
 
 family: none
 exits_on_fault: false

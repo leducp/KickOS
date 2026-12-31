@@ -11,6 +11,7 @@
 #include <kickos/arch/wrap_extend.h>
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
+#include <kickos/panic_led.h>
 #include <kickos/sys/abi.h>
 
 #include <kickos/chip_limits.h>
@@ -67,17 +68,6 @@ namespace
     constexpr uintptr_t PIO_CODR_OFF = 0x34;
     constexpr uintptr_t PIO_MDDR_OFF = 0x54;
     constexpr uint32_t PMC_PID_PIO_SHIFT = 11u;
-
-    constexpr uintptr_t led_out(bool level)
-    {
-        if (level)
-        {
-            return KICKOS_BOARD_LED_PORT_BASE + PIO_SODR_OFF;
-        }
-        return KICKOS_BOARD_LED_PORT_BASE + PIO_CODR_OFF;
-    }
-
-    constexpr bool LED_LIT = KICKOS_BOARD_LED_ACTIVE_LOW == 0;
 
     void console_pins_init()
     {
@@ -218,24 +208,22 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
     return &sam_console_backend;
 }
 
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
-    r32(PMC_PCER0) = 1u << (PMC_PID_PIO_SHIFT + KICKOS_BOARD_LED_PORT);
-    r32(KICKOS_BOARD_LED_PORT_BASE + PIO_PER_OFF) = 1u << KICKOS_BOARD_LED_BIT;
-    r32(KICKOS_BOARD_LED_PORT_BASE + PIO_MDDR_OFF) = 1u << KICKOS_BOARD_LED_BIT;
-    r32(KICKOS_BOARD_LED_PORT_BASE + PIO_OER_OFF) = 1u << KICKOS_BOARD_LED_BIT;
+    r32(PMC_PCER0) = 1u << (PMC_PID_PIO_SHIFT + led->port);
+    r32(led->port_base + PIO_PER_OFF) = 1u << led->bit;
+    r32(led->port_base + PIO_MDDR_OFF) = 1u << led->bit;
+    r32(led->port_base + PIO_OER_OFF) = 1u << led->bit;
 }
 
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
-    if (on)
+    uintptr_t out = led->port_base + PIO_CODR_OFF;
+    if (kickos::led_pin_high(led, on))
     {
-        r32(led_out(LED_LIT)) = 1u << KICKOS_BOARD_LED_BIT;
+        out = led->port_base + PIO_SODR_OFF;
     }
-    else
-    {
-        r32(led_out(not LED_LIT)) = 1u << KICKOS_BOARD_LED_BIT;
-    }
+    r32(out) = 1u << led->bit;
 }
 
 // Validate BEFORE gating a clock: a gate-then-fail path would leak an enabled clock.

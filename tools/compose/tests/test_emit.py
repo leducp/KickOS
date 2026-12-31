@@ -19,12 +19,12 @@ from kickos_compose.manifest import read_manifest
 from kickos_compose.subset import File, Report
 from kickos_compose.__main__ import REFUSED
 from test_arms import (
-    ARM64_AMP, ARM64_OWN_UART, ARM64_PAIR, ARM64_PROGRAM_CONSOLE, C6_AMP, C6_MANIFEST, C6_PAIR, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
+    ARM64_AMP, ARM64_OWN_UART, ARM64_PAIR, ARM64_PROGRAM_CONSOLE, C6_AMP, C6_MANIFEST, C6_PAIR, DUO_CONSOLES, DUO_PAIR, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
     K64F_MANIFEST, LOCAL, LONE,
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PIN_SYNC, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
     RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, CLIENT_BITS, SELECT_BITS, SYSTEMS, TREE, XMC_KERNEL_CONSOLE, XMC_PROTECTION, XMC_TWO_I2C,
     amp_of,
-    defaulted, manifest_of, mutate, read, write,
+    defaulted, manifest_of, mutate, panic_led, read, write,
 )
 
 sys.path.insert(0, os.path.join(TREE, "tools", "manifest"))
@@ -853,6 +853,27 @@ class Emitted(unittest.TestCase):
         source, asserts, fragment, gate = self.system_heap([])
         self.assertIn("set(KICKOS_COMPOSE_STDOUT \"kernel\")\n", fragment)
 
+    def test_the_fragment_carries_the_panic_led(self):
+        text = ("version: 1\nboard: %s\nstdout: kernel\nends: never\n%sheap: 0\ntasks:\n  - name: main\n    program: main\n"
+                "    stack: 1024\n    priority: 9\n")
+        path = os.path.join(self.systems, "led.yaml")
+        manifest = os.path.join(self.scratch, "manifest.yaml")
+        for board, build, line, led in (
+                ("xmc4800-relax", MANIFESTS["xmc4800-relax.yaml"], "", "0x48028500, 5, 9, KICKOS_LED_HIGH"),
+                ("xmc4800-relax", MANIFESTS["xmc4800-relax.yaml"], "panic_led: led2\n", "0x48028500, 5, 8, KICKOS_LED_HIGH"),
+                ("xmc4800-relax", MANIFESTS["xmc4800-relax.yaml"], "panic_led: none\n", "0, 0, 0, KICKOS_LED_NONE"),
+                ("esp32c6-wroom", C6_MANIFEST, "accepts: [no_protection, no_privilege_split]\n",
+                 "0x60091000, 0, 8, KICKOS_LED_ADDRESSABLE"),
+                ("frdmk64f", K64F_MANIFEST, "", "0x400FF040, 1, 22, KICKOS_LED_LOW"),
+                ("frdmk64f", K64F_MANIFEST, "panic_led: blue\n", "0x400FF040, 1, 21, KICKOS_LED_LOW"),
+                ("pizero2350", RP_MANIFEST, "", "0, 0, 0, KICKOS_LED_NONE")):
+            with self.subTest(board=board, line=line):
+                write(path, text % (board, line))
+                write(manifest, build)
+                report, texts = emit.emit_system(path, manifest)
+                self.assertEqual([str(r) for r in report.refusals], [])
+                self.assertIn("set(KICKOS_COMPOSE_PANIC_LED \"%s\")\n" % led, texts[2])
+
     def test_a_heap_of_zero_stays_zero(self):
         source, asserts, fragment, gate = self.system_heap([("heap: 65536\n", "heap: 0\n")])
         self.assertIn("set(KICKOS_COMPOSE_HEAP 0)\n", fragment)
@@ -1014,6 +1035,21 @@ class Partitioned(unittest.TestCase):
         report, texts = emit.emit_system(None, self.manifest, "table.c", paths)
         self.assertEqual([str(r) for r in report.refusals], [])
         self.assertIn("set(KICKOS_COMPOSE_STDOUT_PORT 2)\n", texts[2])
+
+    def test_each_node_s_image_carries_the_panic_led_its_composition_names(self):
+        blue, none = "0x3022000, 2, 24, KICKOS_LED_HIGH", "0, 0, 0, KICKOS_LED_NONE"
+        for first, second, leds in ((None, None, (blue, none)), (None, "blue", (blue, blue)), ("none", "blue", (none, blue)),
+                                    ("none", None, (none, none)), ("blue", "none", (blue, none))):
+            edits = {0: list(FAR_STDOUT[0]), 1: list(FAR_STDOUT[1])}
+            for node, name in enumerate((first, second)):
+                if name is not None:
+                    edits[node].append(panic_led(name))
+            for node, led in enumerate(leds):
+                with self.subTest(first=first, second=second, node=node):
+                    paths = self.nodes(DUO_PAIR, DUO_CONSOLES.replace("    node: 0\n", "    node: %d\n" % node), edits)
+                    report, texts = emit.emit_system(None, self.manifest, "table.c", paths)
+                    self.assertEqual([str(r) for r in report.refusals], [])
+                    self.assertIn("set(KICKOS_COMPOSE_PANIC_LED \"%s\")\n" % led, texts[2])
 
     # A partition region of a granule and one byte, declared first on node 0 and last on node 1.
     LOG = {0: [("  - name: /shm/book\n", "  - name: /shm/log\n    size: 0x1001\n"

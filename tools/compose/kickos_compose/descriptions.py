@@ -131,6 +131,8 @@ PIN_TRIGGERS = {"rise": 1, "fall": 2, "both": 3, "high": 4, "low": 8}
 MATRIX_FIELDS = ("shift", "mask", "when", "gpio", "signals", "lacks", "ref")
 # A level LED lights at its `active` level; an addressable one is sent its state as data.
 LED_KINDS = ("level", "addressable")
+# What a composition's `panic_led` says for no LED.
+NO_LED = "none"
 
 
 class Window:
@@ -292,8 +294,9 @@ class Board:
         self.console = console
         # [(role, pin, selector)] of the console's pins, in the board file's order.
         self.console_pins = []
-        # (pin, active, kind) of the LED the kernel blinks at its terminal panic, or None; active is
-        # None when addressable. Its pin stays a GPIO a task may hold.
+        # {name: (pin, active, kind)}, active None when addressable. A LED's pin stays a GPIO a task may hold.
+        self.leds = {}
+        # The name of the `diagnostic` one, or None.
         self.diag_led = None
         # {pin: why the running system needs it}, which no task takes.
         self.system = {}
@@ -481,11 +484,11 @@ class Chip:
         self.refs = {}
         self.namespace = None
         self.line_enum = None
-        # The LED kinds the chip's code drives as the diagnostic LED.
-        self.led_kinds = ("level",)
-        # The device the chip's code drives an addressable diagnostic LED through, and its node.
-        self.addressable_led = None
-        self.addressable_led_node = None
+        # The LED kinds the chip's code can blink at the terminal panic, and the cluster that code runs on, or
+        # None for every one.
+        self.led_kinds = ()
+        self.led_cluster = None
+        self.led_cluster_node = None
         # [Memory], in the chip file's order.
         self.memory = []
         # [Window] of every device and memory entry, and {(view, region): node} of each link region.
@@ -603,9 +606,8 @@ def check_chip(path, text, report):
             device = check_device(f, chip, key, value, windows)
             if device is not None:
                 chip.devices[device_name] = device
-    if chip.addressable_led is not None and devices is not None and chip.addressable_led not in devices:
-        f.refuse(chip.addressable_led_node, "chip.device-unknown",
-                 "`c` addressable_led names `%s`, which is no device of this chip" % chip.addressable_led)
+    if chip.led_cluster_node is not None:
+        chip.led_cluster = check_cluster_ref(f, chip, chip.led_cluster_node, "`c` led_cluster")
 
     if "partition_gate" in top:
         chip.partition_gate = check_partition_gate(f, top["partition_gate"], chip, devices)
@@ -1042,7 +1044,7 @@ def check_named(f, values, what):
 
 
 def check_c(f, node, chip):
-    values = f.fields(node, "`c`", ("namespace", "line_enum", "led", "addressable_led"), ())
+    values = f.fields(node, "`c`", ("namespace", "line_enum", "led", "led_cluster"), ())
     if values is None:
         return
     if "namespace" in values:
@@ -1056,13 +1058,7 @@ def check_c(f, node, chip):
             if kind is not None:
                 kinds.append(kind)
         chip.led_kinds = tuple(kinds)
-    if "addressable_led" in values:
-        chip.addressable_led_node = values["addressable_led"]
-        chip.addressable_led = f.name(values["addressable_led"], "`c` addressable_led", IDENTIFIER)
-    elif "addressable" in chip.led_kinds:
-        f.refuse(node, "form.missing",
-                 "`c` led lists `addressable`, so `c` needs addressable_led, the device the chip's code drives "
-                 "it through")
+    chip.led_cluster_node = values.get("led_cluster")
 
 
 def check_interrupts(f, node, chip):
@@ -2481,6 +2477,7 @@ def check_board(path, text, report, chips, boards):
     bus_lines = {}
     console_path = None
     console_pins = []
+    lit = {}
     diag_led = None
 
     if "console" in top:
@@ -2518,6 +2515,8 @@ def check_board(path, text, report, chips, boards):
             for led_name, (key, value) in leds.items():
                 f.name(key, "led", IDENTIFIER)
                 what = "led `%s`" % led_name
+                if led_name == NO_LED:
+                    f.refuse(key, "name.reserved", "no LED is named `%s`, which `panic_led` spells for no LED" % NO_LED)
                 values = f.fields(value, what, ("pin", "kind", "active", "diagnostic"), ("pin",))
                 if values is None:
                     continue
@@ -2541,13 +2540,15 @@ def check_board(path, text, report, chips, boards):
                 if diagnostic and diag_led is not None:
                     f.refuse(values["diagnostic"], "board.led-diagnostic",
                              "%s is the diagnostic LED, and led `%s` on line %d already is: the kernel blinks one LED"
-                             % (what, diag_led[2], line_of(diag_led[3])))
+                             % (what, diag_led[0], line_of(diag_led[1])))
                 elif diagnostic:
-                    diag_led = (pin, active, led_name, values["diagnostic"], kind)
+                    diag_led = (led_name, values["diagnostic"])
                     if chip is not None and kind is not None and kind not in chip.led_kinds:
                         f.refuse(values.get("kind", value), "board.led-kind",
-                                 "%s is the diagnostic LED and `kind: %s`, and chip `%s` drives the diagnostic "
-                                 "LED as %s" % (what, kind, chip.name, ", ".join(chip.led_kinds)))
+                                 "%s is the diagnostic LED and `kind: %s`, and the code of chip `%s` drives %s"
+                                 % (what, kind, chip.name, ", ".join(chip.led_kinds) or "no LED"))
+                if pin is not None and kind is not None and (active is not None or kind == "addressable"):
+                    lit[led_name] = (pin, active, kind)
 
     if "parts" in top:
         parts = f.mapping(top["parts"], "`parts`")
@@ -2685,10 +2686,9 @@ def check_board(path, text, report, chips, boards):
             seen[pin] = (node, what)
     board = Board(chip, console_path)
     board.console_pins = console_pins
+    board.leds = lit
     if diag_led is not None:
-        pin, active, led_name, node, kind = diag_led
-        if pin is not None and kind is not None and (active is not None or kind == "addressable"):
-            board.diag_led = (pin, active, kind)
+        board.diag_led = diag_led[0]
     board.devices = wired_devices
     if "memory" in top:
         check_board_memory(f, top["memory"], chip, board)

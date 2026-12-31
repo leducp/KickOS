@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A WS2812B pixel driven through RMT channel 0: the bodies of arch_diag_led_init and
-// arch_diag_led_set on a board whose diagnostic LED is addressable. GPIO bit-banging cannot meet
+// A WS2812B pixel driven through RMT channel 0: what arch_diag_led_init and
+// arch_diag_led_set do of an addressable LED. GPIO bit-banging cannot meet
 // the ~400 ns high time; this sends one polled frame with no interrupt and no DMA.
 
 #ifndef KICKOS_ARCH_RISCV_CHIP_ESP32C6_LED_RMT_H

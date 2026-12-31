@@ -17,6 +17,7 @@
 #include <kickos/console_tx.h>
 #include <kickos/dma.h>
 #include <kickos/io/mmio.h>
+#include <kickos/panic_led.h>
 #include <kickos/sys/abi.h>
 #include <kickos/usb_device.h>
 
@@ -356,19 +357,19 @@ namespace
 #define KICKOS_IMXRT1062_ENET 0
 #endif
 
-    static_assert(KICKOS_BOARD_LED_PORT == 2, "this backend clocks and drives the LED through GPIO2 alone");
-    constexpr uint32_t LED_BIT = 1u << KICKOS_BOARD_LED_BIT;
-
-    constexpr uintptr_t led_out(bool level)
+    struct port_gate
     {
-        if (level)
-        {
-            return reg::gpio::GPIO2_DR_SET;
-        }
-        return reg::gpio::GPIO2_DR_CLEAR;
-    }
+        uintptr_t ccgr;
+        uint32_t cg;
+    };
 
-    constexpr bool LED_LIT = KICKOS_BOARD_LED_ACTIVE_LOW == 0;
+    // The clock gates of GPIO1 to GPIO4 (RM 14.7.21 to 14.7.24).
+    constexpr port_gate PORT_GATES[] = {
+        {reg::ccm::CCGR1, reg::ccm::cg(13)},
+        {reg::ccm::CCGR0, reg::ccm::CCGR0_GPIO2},
+        {reg::ccm::CCGR2, reg::ccm::cg(13)},
+        {reg::ccm::CCGR3, reg::ccm::cg(6)},
+    };
 
     void console_uart_init()
     {
@@ -544,33 +545,32 @@ void arch_console_flush_sync(void)
     (void)kickos::arch::wait_set(r32(con::STAT), reg::lpuart::STAT_TC);
 }
 
-// GPR27 and GDIR have no per-pin alias: read-modify-writes, safe only because this runs on the one
+// The GPR and GDIR have no per-pin alias: read-modify-writes, safe only because this runs on the one
 // core with interrupts masked.
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
-    r32(reg::ccm::CCGR0) |= reg::ccm::CCGR0_GPIO2;
-    // GPIO2 and GPIO7 drive the SAME pad and GPR27 bit n picks which (RM 11.3.28); a write to
-    // the instance that does not own the bit is silently ignored. Clear = GPIO2.
-    r32(reg::iomuxc::GPR27) &= ~LED_BIT;
-    r32(reg::iomuxc::sw_mux(KICKOS_BOARD_LED_PORT, KICKOS_BOARD_LED_BIT)) = reg::iomuxc::MUX_ALT5;
-    r32(reg::iomuxc::sw_pad(KICKOS_BOARD_LED_PORT, KICKOS_BOARD_LED_BIT)) = reg::iomuxc::PAD_CTL_RESET;
+    port_gate const& gate = PORT_GATES[led->port - 1u];
+    r32(gate.ccgr) |= gate.cg;
+    // GPIOn and GPIOn+5 drive the SAME pads and bit b of the port's GPR picks which (RM 11.3.27 to
+    // 11.3.30); a write to the instance that does not own the bit is silently ignored. Clear = GPIOn.
+    r32(reg::iomuxc::port_gpr(led->port)) &= ~(1u << led->bit);
+    r32(reg::iomuxc::sw_mux(led->port, led->bit)) = reg::iomuxc::MUX_ALT5;
+    r32(reg::iomuxc::sw_pad(led->port, led->bit)) = reg::iomuxc::PAD_CTL_RESET;
     // Dark BEFORE the pin becomes an output, so bring-up never flashes it.
-    r32(led_out(not LED_LIT)) = LED_BIT;
-    r32(reg::gpio::GPIO2_GDIR) |= LED_BIT;
+    arch_diag_led_set(led, 0);
+    r32(led->port_base + reg::gpio::GDIR) |= 1u << led->bit;
 }
 
 // One absolute store to a write-only register: re-entrant, so it is callable from the dead
 // end kfault_terminate reaches after a fault.
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
-    if (on != 0)
+    uintptr_t out = led->port_base + reg::gpio::DR_CLEAR;
+    if (kickos::led_pin_high(led, on))
     {
-        r32(led_out(LED_LIT)) = LED_BIT;
+        out = led->port_base + reg::gpio::DR_SET;
     }
-    else
-    {
-        r32(led_out(not LED_LIT)) = LED_BIT;
-    }
+    r32(out) = 1u << led->bit;
 }
 
 // KOS_SYS_PINMUX_SET, func encoded as pinmux.h states.
