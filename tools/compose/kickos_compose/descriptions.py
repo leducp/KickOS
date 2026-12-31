@@ -49,7 +49,7 @@ CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
     "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "usb_device", "owner", "sysreg",
     "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "select_lines", "pins",
-    "pin_names", "group", "drives", "phy_reset", "when",
+    "pin_names", "group", "drives", "phy_reset", "when", "switched_by",
 )
 PIN_NAMES_FIELDS = ("format", "ports", "first", "bits", "ref")
 MEMORY_FIELDS = ("size", "base", "at", "cluster", "arena", "bank_line", "link", "ref", "symbol")
@@ -201,6 +201,11 @@ class Device:
         # The offset of the register a per-peripheral partition gate assigns it by, or None.
         self.gate_register = None
         self.gate_register_node = None
+        # The kernel's devices, by name, that arch_periph_enable and arch_periph_disable write for it: its
+        # clocks and its resets. And where the manual has them, and the node the list is at.
+        self.switched_by = []
+        self.switched_ref = None
+        self.switched_node = None
         # {class: {role: signal}} of the classes it can run, each role in its class's order.
         self.classes = {}
         # An SPI controller's own chip-select lines, by name, line k at place k.
@@ -618,6 +623,8 @@ def check_chip(path, text, report):
     if "gpio" in top:
         chip.gpio = check_gpio(f, chip, top["gpio"])
     for device in chip.devices.values():
+        if device.switched_node is not None:
+            check_switched_by(f, chip, device)
         if device.drives is not None:
             check_drives(f, chip, device)
         if any(device.classes.values()) and "pad" not in top:
@@ -1533,6 +1540,13 @@ def check_device(f, chip, key, value, windows):
     if "gate_register" in values:
         device.gate_register = f.integer(values["gate_register"], "%s gate_register" % what, 16)
         device.gate_register_node = values["gate_register"]
+    if "switched_by" in values:
+        device.switched_node, device.switched_ref = check_valued(f, values["switched_by"], "%s switched_by" % what,
+                                                                 lambda node, name: node)
+        if device.owner == "kernel" or "window" not in values:
+            f.refuse(values["switched_by"], "form.inapplicable",
+                     "%s has a `switched_by`, what the kernel switches it on and off through for the task that holds its "
+                     "`window`" % what)
     if "classes" in values:
         check_classes(f, values["classes"], device, what)
     if "select_lines" in values:
@@ -1772,6 +1786,25 @@ def check_pad_limit(f, node, pad):
     return scope["pins"], scope["selectors"], limited, meaning
 
 
+def kernel_devices(f, chip, node, what):
+    """The names of the sequence `node`, each a device of this chip that the kernel owns."""
+    names = []
+    for item in f.sequence(node, what) or ():
+        name = f.name(item, what, IDENTIFIER)
+        if name is not None and (name not in chip.devices or chip.devices[name].owner != "kernel"):
+            f.refuse(item, "chip.device-unknown", "%s names `%s`, which is no kernel-owned device of this chip"
+                     % (what, name))
+        elif name in names:
+            f.refuse(item, "form.duplicate-entry", "%s names `%s` twice" % (what, name))
+        elif name is not None:
+            names.append(name)
+    return names
+
+
+def check_switched_by(f, chip, device):
+    device.switched_by = kernel_devices(f, chip, device.switched_node, "device `%s` switched_by" % device.name)
+
+
 def check_pinmux(f, chip, node, what, allowed):
     values = f.fields(node, what, allowed, ("shift", "mask", "gpio"))
     if values is None or "shift" not in values or "mask" not in values or "gpio" not in values:
@@ -1796,16 +1829,8 @@ def check_pinmux(f, chip, node, what, allowed):
             mux.signals[function] = f.integer(value, "%s signal `%s`" % (what, function), 8)
     if "lacks" in values:
         mux.lacks = [f.name(item, "%s lacks" % what, PIN) for item in f.sequence(values["lacks"], "%s lacks" % what) or ()]
-    items = ()
     if "devices" in values:
-        items = f.sequence(values["devices"], "%s devices" % what) or ()
-    for item in items:
-        name = f.name(item, "%s devices" % what, IDENTIFIER)
-        if name is not None and (name not in chip.devices or chip.devices[name].owner != "kernel"):
-            f.refuse(item, "chip.device-unknown", "%s devices names `%s`, which is no kernel-owned device of this chip"
-                     % (what, name))
-        elif name is not None:
-            mux.devices.append(name)
+        mux.devices = kernel_devices(f, chip, values["devices"], "%s devices" % what)
     mux.ref = check_ref(f, values)
     if None in (mux.shift, mux.mask, *mux.signals.values(), *mux.gpio, *mux.when) or len(mux.when) != 2:
         return None

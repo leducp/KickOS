@@ -121,10 +121,18 @@ tools/load.sh milkv-duo selftest --before 'mw.l 0x03010004 0xee' --before 'mw.l 
     --before 'mw.l 0x03010000 0x1d' --before 'mw.l 0x0301000c 0x76'
 ```
 
+Both kernels of the `milkv-duo-amp2` pair go over as the one image that node 0's build merges:
+
+```sh
+cmake --build --preset milkv-duo-amp2-n0 --target amp_partition
+FLASH_IMAGE=build/milkv-duo-amp2-n0/kickos-partition tools/load.sh milkv-duo
+```
+
 Commands it needs, and the option that adds each:
 
 | Command | Option | Use |
 |---|---|---|
+| `bdinfo` | `CONFIG_CMD_BDI` | says where U-Boot runs: a load over it hangs the board, so an image or a `--staging` address that would do that is refused before a byte is sent |
 | `loadx` | `CONFIG_CMD_LOADB` | the serial transfer |
 | `dhcp`, `tftpboot` | `CONFIG_CMD_DHCP`, `CONFIG_CMD_TFTPBOOT` | the network transfer |
 | `unzip` | `CONFIG_CMD_UNZIP` | unpacks the image and checks its CRC |

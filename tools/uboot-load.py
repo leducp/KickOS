@@ -14,7 +14,9 @@
 # TFTP with --tftp <dir>, a directory a TFTP server already serves. U-Boot then unpacks it at the
 # address the ELF names and jumps to its entry.
 #
-# U-Boot needs loadx (or tftpboot), unzip and go. On arm64 also dcache and icache, because KickOS
+# U-Boot runs from the DRAM it loads into, and a write over it hangs the board. bdinfo says where it is.
+#
+# U-Boot needs bdinfo, loadx (or tftpboot), unzip and go. On arm64 also dcache and icache, because KickOS
 # enters with the MMU and the caches off and go leaves them on. On RISC-V icache, for its fence.i.
 
 import argparse
@@ -31,6 +33,11 @@ PT_LOAD = 1
 EM_AARCH64 = 183
 EM_RISCV = 243
 MIB = 1 << 20
+# loadx writes whole blocks of XMODEM-1k.
+BLOCK = 1024
+# How far below its lowest known address U-Boot's heap and stack are taken to reach, where bdinfo lists no
+# reserved range.
+UBOOT_BELOW = 16 * MIB
 
 
 class LoadError(Exception):
@@ -67,15 +74,94 @@ class Image:
             raise LoadError("the ELF loads nothing")
         self.base = min(span[0] for span in loaded)
         self.end = max(span[1] for span in spans)
+        self.spans = [(start, end) for start, end, _ in spans]
         if not self.base <= self.entry < self.end:
             raise LoadError("entry 0x%x is outside the image" % self.entry)
         self.flat = bytearray(max(start + len(body) for start, _, body in loaded) - self.base)
         for start, _, body in loaded:
             self.flat[start - self.base:start - self.base + len(body)] = body
 
-    def staging(self):
-        """The first MiB boundary past everything the image occupies, its .bss included."""
-        return (self.end + MIB - 1) // MIB * MIB
+    def unpacked(self):
+        """The range the flat image is written to, the gaps between its segments included."""
+        return self.base, self.base + len(self.flat)
+
+
+class Memory:
+    """The DRAM of a board at its U-Boot prompt, as [start, end) ranges, out of what bdinfo prints: the
+    banks, `uboot` where U-Boot itself is, and `reserved`, that range and every other one it keeps."""
+
+    def __init__(self, text):
+        text = text.decode(errors="replace")
+        where = dict((name.strip(), int(value, 16))
+                     for name, value in re.findall(r"^([A-Za-z_ ]+?) *= 0x([0-9a-f]+)\r?$", text, re.M))
+        starts = [int(value, 16) for value in re.findall(r"^-> start *= 0x([0-9a-f]+)", text, re.M)]
+        sizes = [int(value, 16) for value in re.findall(r"^-> size *= 0x([0-9a-f]+)", text, re.M)]
+        self.banks = [(start, start + size) for start, size in zip(starts, sizes) if size]
+        home = [bank for bank in self.banks if bank[0] <= where.get("relocaddr", 0) < bank[1]]
+        if not home:
+            raise LoadError("U-Boot's bdinfo does not say where U-Boot runs")
+        self.reserved = [(int(first, 16), int(last, 16) + 1) for first, last in
+                         re.findall(r"^ *reserved\[\d+\]\s*\[0x([0-9a-f]+)-0x([0-9a-f]+)\]", text, re.M)]
+        own = [span for span in self.reserved if span[0] <= where["relocaddr"] < span[1]]
+        if own:
+            self.uboot = own[0]
+        else:
+            lowest = min(where[name] for name in ("relocaddr", "fdt_blob", "new_fdt", "irq_sp", "sp start")
+                         if home[0][0] <= where.get(name, 0) < home[0][1])
+            self.uboot = (max(home[0][0], lowest - UBOOT_BELOW), home[0][1])
+            self.reserved.append(self.uboot)
+
+    def place(self, image, size):
+        """A MiB boundary with `size` free bytes from it, clear of everything the image occupies, its .bss
+        included, and of what U-Boot keeps: the first above what is unpacked, else the first of all. None
+        where there is none."""
+        used = sorted(image.spans + [image.unpacked()] + self.reserved)
+        found = []
+        for start, end in sorted(self.banks):
+            at = start
+            for low, high in used + [(end, end)]:
+                aligned = (at + MIB - 1) // MIB * MIB
+                if aligned + size <= min(low, end):
+                    found.append(aligned)
+                at = max(at, high)
+        above = [at for at in found if at >= image.unpacked()[1]]
+        return min(above or found, default=None)
+
+
+def overlap(a, b):
+    return a[0] < b[1] and b[0] < a[1]
+
+
+def written(span):
+    return "0x%x to 0x%x" % (span[0], span[1] - 1)
+
+
+def staging_for(uboot, image, size, asked):
+    """Where the compressed image of `size` bytes goes, `asked` being the caller's address or None. Refused
+    before a byte is sent where it or the unpacked image would be written over U-Boot."""
+    size = (size + BLOCK - 1) // BLOCK * BLOCK
+    done, text = uboot.run("bdinfo")
+    if not done:
+        if asked is None:
+            raise LoadError("this U-Boot has no bdinfo command to say where it runs: give --staging, an address "
+                            "clear of it")
+        say("this U-Boot has no bdinfo command: nothing checks that the image stays clear of it")
+        return asked
+    memory = Memory(text)
+    if overlap(image.unpacked(), memory.uboot):
+        raise LoadError("the image unpacks to %s, over U-Boot, which keeps %s: nothing was sent"
+                        % (written(image.unpacked()), written(memory.uboot)))
+    if asked is None:
+        at = memory.place(image, size)
+        if at is None:
+            raise LoadError("no room for the %d bytes of the compressed image beside the image itself and U-Boot, "
+                            "which keeps %s: nothing was sent" % (size, written(memory.uboot)))
+        return at
+    for span, what in [(memory.uboot, "U-Boot"), (image.unpacked(), "where the image unpacks")]:
+        if overlap((asked, asked + size), span):
+            raise LoadError("--staging 0x%x puts the compressed image, %d bytes, over %s, %s: nothing was sent"
+                            % (asked, size, what, written(span)))
+    return asked
 
 
 class UBoot:
@@ -220,7 +306,7 @@ def main(argv):
     parser.add_argument("--tftp", metavar="DIR", help="send by TFTP; DIR is what the server serves")
     parser.add_argument("--server", metavar="IP", help="TFTP server, else the one DHCP gave")
     parser.add_argument("--staging", type=lambda text: int(text, 0),
-                        help="where the compressed image lands (default: just above the image)")
+                        help="where the compressed image lands (default: the first free MiB above the image)")
     parser.add_argument("--wait", type=int, default=60, help="seconds to wait for the prompt")
     parser.add_argument("--before", metavar="COMMAND", action="append", default=[],
                         help="a U-Boot command to run once the image is in place, as one that "
@@ -235,11 +321,9 @@ def main(argv):
         with open(args.elf, "rb") as f:
             image = Image(f.read())
         data = gzip.compress(image.flat, 9, mtime=0)
-        staging = args.staging
-        if staging is None:
-            staging = image.staging()
         uboot = UBoot(serial.serial_for_url(args.port, args.baud, timeout=0.1))
         uboot.attach(args.wait)
+        staging = staging_for(uboot, image, len(data), args.staging)
         start = time.monotonic()
         if args.tftp:
             name = "kickos-%s.gz" % os.path.basename(args.elf)

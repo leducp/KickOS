@@ -37,9 +37,12 @@ set(KICKOS_WITNESS_AMP_GATE_END KOS_WITNESS_GATE_STORE CACHE STRING "")
 mark_as_advanced(KICKOS_WITNESS_AMP_GATE_END)
 if(EXISTS "${_ampping_systems}/gate.c")
   set(_ampping_gate "${_ampping_systems}/gate.c")
+  if(KICKOS_ARCH STREQUAL "rv64imac")
+    list(APPEND _ampping_gate gate_pmp.c)
+  endif()
 endif()
-add_executable(ampping_n0 main_n0.c crossing.c "${_ampping_gate}")
-add_executable(ampserve main_serve.c crossing.c "${_ampping_gate}")
+add_executable(ampping_n0 main_n0.c crossing.c ${_ampping_gate})
+add_executable(ampserve main_serve.c crossing.c ${_ampping_gate})
 foreach(_ampping ampping_n0 ampserve)
   target_include_directories(${_ampping} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_compile_definitions(${_ampping} PRIVATE AMPPING_GATE_END=${KICKOS_WITNESS_AMP_GATE_END})
@@ -118,6 +121,8 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
                      ARGS ${_amp_n0} ${_amp_n1})
   elseif(KICKOS_BOARD STREQUAL "pizero2350")
     kickos_app_judge(ampping_n0 tests/integration/check_pizero_amp_gate.sh)
+  elseif(KICKOS_BOARD STREQUAL "milkv-duo")
+    kickos_app_judge(ampping_n0 tests/integration/check_milkv_duo_amp.sh)
   endif()
 
   # The flashers take an image by its base name.
@@ -212,9 +217,9 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
     endif()
     set_target_properties(ampping_n0 PROPERTIES
       KICKOS_AMP_ARTEFACT_SELFTEST "${_amp_st_artefact}")
-    # The same pair the other way round, for the emulators that run it: node 0 echoes and node 1 is
-    # the selftest. One peer tree for both, so the second waits for the first.
-    if(KICKOS_AMP_NODES EQUAL 2 AND NOT "${KICKOS_QEMU_MACHINE}" STREQUAL "")
+    # The same pair the other way round, where a slice holds the whole suite as one image: node 0 echoes
+    # and node 1 is the selftest. One peer tree for both, so the second waits for the first.
+    if(KICKOS_AMP_NODES EQUAL 2 AND KICKOS_HAVE_ASPACE)
       set(_amp_st1_artefact "${PROJECT_BINARY_DIR}/kickos-partition-selftest-n1.elf")
       add_custom_command(OUTPUT "${_amp_st1_artefact}"
         COMMAND "${PROJECT_SOURCE_DIR}/tools/amp/build-partition.sh"

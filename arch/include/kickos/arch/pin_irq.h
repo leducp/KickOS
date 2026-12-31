@@ -27,7 +27,8 @@ extern "C"
 #endif
 
     // The line of the interrupt controller that channel `channel` arrives on. The kernel takes it at
-    // the first claim behind it and keeps it unmasked for good.
+    // the first claim behind it and keeps it unmasked for good. -KOS_EPERM, which refuses the claim, where
+    // this AMP node does not reach the registers of the pin's port.
     int arch_pin_irq_parent(uint32_t channel);
 
     // Among the channels behind line `parent`, those whose interrupt stands, a closed one that keeps its

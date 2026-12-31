@@ -452,6 +452,16 @@ tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||round|drop|  
 tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||served|swap|its own record says 4|its own record says 3
 tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||done|drop|ampping: node 0 done|
 tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||panic|after|ampping: node 0 done|=== FATAL ===
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||banner|drop|KickOS |
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||stopped|after|   heap |KickOS: node 1 stopped
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||stopped|after|   heap |KickOS: node 1 has no image, its core stays off
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||relay|drop|ampping: node 1 serves port 3|
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||fault|after|ampping: node 0 done|=== THREAD FAULT === thread 'serve' killed, system continues
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||alive|swap|2 of 2 node app(s)|1 of 2 node app(s)
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||round|drop|  ping 2 -> pong 3|
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||served|swap|its own record says 4|its own record says 3
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||done|drop|ampping: node 0 done|
+tests/integration/check_milkv_duo_amp.sh|ampping-milkv-duo.capture||panic|after|ampping: node 0 done|=== FATAL ===
 tests/integration/check_system_default.sh;sysdefault: main returns 3;3|sysdefault.capture||line|drop|sysdefault: main returns 3|
 tests/integration/check_system_default.sh;sysdefault: main returns 3;3|sysdefault.capture||line|swap|main returns 3|main returns 4
 tests/integration/check_system_default.sh;sysdefault: main returns 3;3|sysdefault.capture||fault|after|sysdefault: main returns 3|=== THREAD FAULT === thread 'main' killed, system continues

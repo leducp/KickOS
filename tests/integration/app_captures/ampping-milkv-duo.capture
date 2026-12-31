@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The console of a real run on milkv-duo-amp2, node 1's lines through node 0's relay.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   milkv-duo
+   arch    rv64imac
+   cpu     rv64imac_zicsr_zifencei_zmmul_zaamo_zalrsc_zca
+   mmu     enforce
+   uaccess sum clear
+   sched   tickless
+   build   2026-12-30 23:39:50 +0100
+   app     ampping_n0 Dec 30 2026 23:26:30 +0100
+   commit  0df92aebf-dirty
+   heap    16 KiB available
+   kstack  4096 B x 6 = 24576 B
+
+ampping: node 1 serves port 3
+ampping: 2 of 2 node app(s) alive on the port the partition names, own row 1
+ampping: node 0 calls node 1 port 3
+  serve 1 -> 2
+  ping 1 -> pong 2 from node 1 (4 byte(s))
+  serve 2 -> 3
+  ping 2 -> pong 3 from node 1 (4 byte(s))
+  serve 3 -> 4
+  ping 3 -> pong 4 from node 1 (4 byte(s))
+  serve 4 -> 5
+  ping 4 -> pong 5 from node 1 (4 byte(s))
+ampping: node 1 answered 4 round(s), its own record says 4
+ampping: node 0 done, 4 round(s) across the partition

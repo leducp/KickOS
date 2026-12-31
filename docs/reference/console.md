@@ -224,7 +224,7 @@ A node's tasks write their own UART, or another node's console as an ordinary cr
   or its application buffers its own output (`setvbuf`).
 
 The in-tree partitions show both shapes: `qemu-arm64-amp2` gives each node a PL011, and
-`qemu-arm64-amp3`, `qemu-riscv64-amp2`, `pizero2350-amp2` and `esp32c6-wroom-amp2` give node 1 none,
+`qemu-arm64-amp3`, `qemu-riscv64-amp2`, `pizero2350-amp2`, `esp32c6-wroom-amp2` and `milkv-duo-amp2` give node 1 none,
 its tasks writing through node 0's relay on port 6.
 
 ## The buffered path (multi-producer ring)

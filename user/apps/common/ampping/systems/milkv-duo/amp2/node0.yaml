@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+version: 1
+board: milkv-duo
+stdout: kernel
+ends: main
+heap: 16384
+
+shared:
+  - name: /shm/ampbook
+    size: 256
+    partition: true
+
+tasks:
+  - name: main
+    program: main
+    stack: 16384
+    priority: 5
+    ceiling: 5
+    authority: [system]
+    uses: [/amp/3]
+    maps: { /shm/ampbook: rw }
+
+  # Node 1's standard output, each message written whole on this node's console.
+  - name: relay
+    program: amprelay
+    stack: 8192
+    priority: 5
+    ceiling: 5
+    serves: /amp/6
+    budgets: { threads: 1 }

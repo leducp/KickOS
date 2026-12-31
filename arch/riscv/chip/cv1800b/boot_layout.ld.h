@@ -18,7 +18,16 @@
 #define KICKOS_RV64_SSTC           0
 
 #define KICKOS_RV64_CHIP_INIT      1
+/* The CLINT is each core's own: the two ring each other by the mailbox. */
 #define KICKOS_RV64_MSIP_DOORBELL  0
+
+/* The mailbox (mailbox.h): bits 0 and 1 of its ring register are the doorbells of the two cores. */
+#define KICKOS_CV1800B_MAILBOX_RING    0x60
+#define KICKOS_CV1800B_MAILBOX_REFUSED 2
+#if KICKOS_AMP_OWN_IMAGE
+#define KICKOS_RV64_REFUSED_RING_PA    (KICKOS_LAYOUT_MAILBOX_BASE + KICKOS_CV1800B_MAILBOX_RING)
+#define KICKOS_RV64_REFUSED_RING_VALUE (1 << KICKOS_CV1800B_MAILBOX_REFUSED)
+#endif
 
 /* The peripherals are below 0x3000_0000, the PLIC and the CLINT above 0x7000_0000. */
 #define KICKOS_RV64_MMIO_GIGAPAGES 2

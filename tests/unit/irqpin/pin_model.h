@@ -27,6 +27,7 @@ namespace pinmodel
     extern Channel g_channel[CHANNELS];
 
     extern bool g_keeps_by_interrupting;
+    extern bool g_closed; // to this AMP node
 
     void reset();
     // The pin channel `channel` is pointed at goes to `level`.

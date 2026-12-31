@@ -758,9 +758,10 @@ jobs:
         run: |
           cmake --preset milkv-duo
           cmake --build --preset milkv-duo
-          tests/ci/ctest_named.sh 'image_rv64_node_map_cv1800b' --test-dir build/milkv-duo -L host -LE tree
+          tests/ci/ctest_named.sh '' --test-dir build/milkv-duo -L host -LE tree
 
-  # The own-image RV64 pair, one kernel per hart, each held to its own memory by locked PMP entries.
+  # The own-image RV64 pairs, one kernel per hart, each held to its own memory by locked PMP entries: the
+  # emulated one, run, and the Milk-V Duo's, built.
   # Do not retry: console interleaving and publication races must remain visible.
   qemu-riscv64-amp:
     needs: [changes, toolchain-riscv64-none-elf]
@@ -796,6 +797,16 @@ jobs:
           cmake --build --preset qemu-riscv64-amp2-n1
           tests/ci/ctest_named.sh 'image_barrier_hello|'"$LINK_REFUSALS" \
             --preset qemu-riscv64-amp2-n1 -E "_gdb_(main|space)$" -LE tree
+      - name: milkv-duo AMP, both nodes and the merged partitions
+        run: |
+          for node in 0 1; do
+            cmake --preset milkv-duo-amp2-n$node
+            . ./.github/scripts/amp-pin.sh build/milkv-duo-amp2-n$node $node own 2 uncached
+            cmake --build --preset milkv-duo-amp2-n$node
+            tests/ci/ctest_named.sh 'image_barrier_hello|image_rv64_node_map_hello|'"$LINK_REFUSALS" \
+              --test-dir build/milkv-duo-amp2-n$node -L host -LE tree
+          done
+          cmake --build build/milkv-duo-amp2-n0 --target amp_partition amp_partition_selftest amp_partition_selftest_n1
 
   # Boot PE32+ through OVMF, linked by the KickOS toolchain's x86_64-elf ld under i386pep.
   # Require firmware, mtools and gdb-multiarch so image tests cannot silently skip.

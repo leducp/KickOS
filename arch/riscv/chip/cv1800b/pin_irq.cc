@@ -8,6 +8,7 @@
 // GPIO_INTMASK hides it and stays latched when the mask is set over it, so an interrupt is closed by its
 // mask alone.
 
+#include <kickos/arch/arch.h>
 #include <kickos/arch/pin_irq.h>
 #include <pin_reg.h>
 
@@ -35,6 +36,10 @@ namespace
     static_assert(irq::GPIO1_IRQ == irq::GPIO0_IRQ + 1 and irq::GPIO2_IRQ == irq::GPIO0_IRQ + 2
                       and irq::GPIO3_IRQ == irq::GPIO0_IRQ + 3,
                   "the ports' lines do not follow one another");
+
+#if KICKOS_AMP_OWN_IMAGE
+    constexpr size_t PORT_SIZE = 0x1000u; // each port's window (platform/cv1800b/chip.yaml)
+#endif
 
     constexpr uintptr_t INTEN = 0x30u; // a 0 also drops what the pin latched
     constexpr uintptr_t INTMASK = 0x34u;
@@ -77,6 +82,12 @@ extern "C"
     int arch_pin_irq_parent(uint32_t channel)
     {
         uint32_t const port = port_of(channel);
+#if KICKOS_AMP_OWN_IMAGE
+        if (arch_window_gate_open(base_of(port), PORT_SIZE) == 0)
+        {
+            return -KOS_EPERM;
+        }
+#endif
         if (port == RTC_PORT)
         {
             return irq::GPIO4_IRQ;

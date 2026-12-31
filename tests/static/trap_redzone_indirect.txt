@@ -114,6 +114,8 @@ backend armv8a qemu-arm64-smp2 chip_virt_arm64.cc:pl011_tx_
 backend armv8a qemu-arm64-smpiso chip_virt_arm64.cc:pl011_tx_
 
 backend rv64imac milkv-duo chip_cv1800b.cc:ns16550_tx_
+backend rv64imac milkv-duo-amp2-n0 chip_cv1800b.cc:ns16550_tx_
+backend rv64imac milkv-duo-amp2-n1 NONE
 backend rv64imac qemu-riscv64 chip_virt_rv64.cc:ns16550_tx_
 backend rv64imac qemu-riscv64-amp2-n0 chip_virt_rv64.cc:ns16550_tx_
 backend rv64imac qemu-riscv64-amp2-n1 NONE

@@ -237,6 +237,12 @@ _start:
     .option push
     .option norelax
 
+#if KICKOS_AMP_OWN_IMAGE
+    j       1f
+    .org    _start + KICKOS_RV64_AMP_MARK_AT
+    .quad   KICKOS_RV64_AMP_MARK
+1:
+#endif
     /* mtvec BEFORE THE FIRST OTHER MACHINE-CSR WRITE: RISC-V defines no reset value, so until
        this runs every machine-mode trap goes to an arbitrary address. DIRECT mode, bits 1:0 = 00,
        and .Lmtrap is 4-byte aligned. */
@@ -852,8 +858,7 @@ kickos_rv64_mtrap:
 2:  la      a0, .Lm_eol
     jal     ra, .Lm_puts
 #if KICKOS_AMP_OWN_IMAGE
-    /* A translation is live once this node's kernel is, and that kernel tells the peers. Before it,
-       nothing here can, and the machine ends below. */
+    /* A translation is live once this node's kernel is, and that kernel tells the peers. */
     csrr    t0, satp
     beqz    t0, 1f
     csrw    mie, zero
@@ -868,6 +873,11 @@ kickos_rv64_mtrap:
 .Lnode_lost_high_va:
     .quad   kickos_rv64_node_lost_high
 1:
+#if defined(KICKOS_RV64_REFUSED_RING_PA) && KICKOS_AMP_NODE_ID != 0
+    li      t0, KICKOS_RV64_REFUSED_RING_PA
+    li      t1, KICKOS_RV64_REFUSED_RING_VALUE
+    sw      t1, 0(t0)
+#endif
 #endif
 #ifdef KICKOS_RV64_TEST_FINISHER_PA
     li      t0, KICKOS_RV64_TEST_FINISHER_PA

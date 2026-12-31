@@ -57,22 +57,22 @@ devices:
   # Two devices inside the chip answer on this bus, 0x56 and 0x57 (measured). 0x56 is the address the datasheet
   # gives the debug firewall (13.2.3). What 0x57 reaches is not documented, so the holder of this bus is
   # trusted as a bus master until it is known.
-  i2c0: { window: [0x04000000, 0x10000], classes: { i2c: [scl, sda] }, bus_master: true, lines: { irq: { number: { main: 49, second: 32 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  i2c1: { window: [0x04010000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 50, second: 33 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c0: { window: [0x04000000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2 and 3.2.9" }, classes: { i2c: [scl, sda] }, bus_master: true, lines: { irq: { number: { main: 49, second: 32 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c1: { window: [0x04010000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2 and 3.2.9" }, classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 50, second: 33 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # No pad carries it.
-  i2c2: { window: [0x04020000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 51, second: 34 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  i2c3: { window: [0x04030000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 52, second: 35 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  i2c4: { window: [0x04040000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 53, second: 36 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c2: { window: [0x04020000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2 and 3.2.9" }, classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 51, second: 34 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c3: { window: [0x04030000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2 and 3.2.9" }, classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 52, second: 35 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c4: { window: [0x04040000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2 and 3.2.9" }, classes: { i2c: [scl, sda] }, lines: { irq: { number: { main: 53, second: 36 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # The table names these four lines SPI1 to SPI4. Measured: 54 is SPI0's, and the others follow.
-  spi0: { window: [0x04180000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 54, second: 37 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  spi1: { window: [0x04190000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 55, second: 38 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  spi2: { window: [0x041A0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 56 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi0: { window: [0x04180000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2, 3.2.5 and 3.2.9" }, classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 54, second: 37 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi1: { window: [0x04190000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2, 3.2.5 and 3.2.9" }, classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 55, second: 38 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi2: { window: [0x041A0000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2, 3.2.5 and 3.2.9" }, classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 56 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # No pad carries it.
-  spi3: { window: [0x041B0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 57 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi3: { window: [0x041B0000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2, 3.2.5 and 3.2.9" }, classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: { main: 57 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # A bus master: DMAEn (12.6.3.3, GAHBCFG) makes the core move its transfers through memory itself.
-  usb0: { window: [0x04340000, 0x10000], bus_master: true, usb_device: true, lines: { irq: { number: { main: 30 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  usb0: { window: [0x04340000, 0x10000], switched_by: { value: [clkgen, rstgen], ref: "3.1.3.2 and 3.2.9" }, bus_master: true, usb_device: true, lines: { irq: { number: { main: 30 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # A DesignWare MAC, wired to a PHY inside the chip and to no other pin.
-  eth0: { window: [0x04070000, 0x10000], bus_master: true, classes: { eth: [] }, lines: { sbd: { number: { main: 31 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  eth0: { window: [0x04070000, 0x10000], switched_by: { value: [clkgen, rstgen, ephy], ref: "3.1.3 and 3.2.9; ephy, the vendor SDK's cvitek.c" }, bus_master: true, classes: { eth: [] }, lines: { sbd: { number: { main: 31 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Eight channels, each between any two addresses.
   dma: { window: [0x04330000, 0x10000], bus_master: true, lines: { irq: { number: { main: 29, second: 25 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Its timeout resets the system.
@@ -105,6 +105,8 @@ devices:
         when: doorbell
         symbol: MAILBOX_IRQ
     ref: "1.5 Memory map, p.30"
+  # The start address and the enable of each core. The memory map calls the page reserved.
+  sec_sys: { window: [0x020B0000, 0x1000], owner: kernel, when: partition, ref: "vendor SDK, fsbl/plat/cv180x/include/platform_def.h, no document" }
 
   plic: { window: [0x70000000, 0x4000000], owner: kernel, ref: "C906 user manual, 10.1; mapbaddr" }
   clint: { window: [0x74000000, 0x10000], owner: kernel, ref: "C906 user manual, 9.1; mapbaddr" }

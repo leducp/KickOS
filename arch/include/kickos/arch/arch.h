@@ -354,8 +354,8 @@ uint32_t arch_periph_clock_hz(uintptr_t base);
 // Ungate and remove bus supervisor protection for an exact allowlisted block
 // base. Refuse gates that expose kernel-reserved registers. Idempotent.
 // Return 0, also for a block with nothing to gate; -KOS_EBUSY for a block the kernel holds;
-// -KOS_EIO for a block that never leaves reset; or -KOS_ENOTSUP for a block this chip cannot
-// gate, every block without a backend.
+// -KOS_EIO for a block that never leaves reset; -KOS_EPERM on an AMP node that does not reach the
+// block's gate; or -KOS_ENOTSUP for a block this chip cannot gate, every block without a backend.
 int arch_periph_enable(uintptr_t base);
 
 // Restore the bus supervisor protection arch_periph_enable removed for the same exact base. It
@@ -365,8 +365,8 @@ int arch_periph_enable(uintptr_t base);
 // it, masked, for every device window a dying thread drops, so a base it does not table
 // touches nothing.
 // Return 0, also for a block with nothing to undo and every block without a backend;
-// -KOS_EBUSY for a block the kernel holds; -KOS_EIO for a block that would not stop; or
-// -KOS_ENOTSUP for a block this chip cannot gate.
+// -KOS_EBUSY for a block the kernel holds; -KOS_EIO for a block that would not stop; -KOS_EPERM on
+// an AMP node that does not reach the block's gate; or -KOS_ENOTSUP for a block this chip cannot gate.
 int arch_periph_disable(uintptr_t base);
 
 // Write value to a privileged register at base + offset. Both must match
@@ -387,7 +387,8 @@ int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value);
 // direction (STM32F411, XMC4800, SAM3X8E, RP2040, RP2350) it sets that, and an output's level where it
 // states one, so that no other level is driven and an open-drain line is never driven high. What the
 // word does not carry stays as the last holder left it; docs/reference/porting.md lists it per chip.
-// Return 0, -KOS_EINVAL for bits the chip does not define, or -KOS_ENOSYS without a backend.
+// Return 0, -KOS_EINVAL for bits the chip does not define, -KOS_EPERM on an AMP node that does not
+// reach the pads, or -KOS_ENOSYS without a backend.
 int arch_pinmux_set(uint32_t pin, uint32_t word);
 
 // Retune to target (a kos_pstate_t) and return the actual core frequency.

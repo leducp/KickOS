@@ -15,7 +15,7 @@
 # plain `-kernel`.
 #
 # Every address comes out of the images, never restated here: each node's load address is
-# the lowest p_paddr its own ELF carries, and the entry is node 0's own.
+# the lowest p_paddr its own ELF carries, and the entry is node 0's own, as loaded.
 #
 # A node whose ELF names __kickos_amp_load_apart_start and _end loads that span apart: the
 # sections whose load address lies in it leave the node's blob and become one more PT_LOAD at the
@@ -142,8 +142,14 @@ blob_sections() { # <elf> <out> <-R|-j> <list>
     "$OBJCOPY" -O binary "$@" "$_bs_elf" "$_bs_out"
 }
 
+# The LOAD address of an ELF's entry: a node linked high enters at its first segment's start, which the
+# merged artefact holds by its load address alone. Compared as the hex readelf prints.
 entry_of() { # <elf>
-    LC_ALL=C "$READELF" -h "$1" | sed -n 's/.*Entry point address: *//p'
+    LC_ALL=C "$READELF" -hlW "$1" | LC_ALL=C awk '
+        function bare(v) { sub(/^0[xX]0*/, "", v); return tolower(v) }
+        /Entry point address:/ { entry = $NF }
+        $1 == "LOAD" && bare($3) == bare(entry) { entry = $4; exit }
+        END { print entry }'
 }
 
 # The output format comes out of the images, exactly as every address does: `objdump -f`
