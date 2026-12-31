@@ -2572,7 +2572,8 @@ def check_board(path, text, report, chips, boards):
     wired_devices = []
     phy_resets = []
     # A device row spends no pin: the task that holds its device does. So a row may name a pin
-    # another row, the console, an LED or a part names, and only one of their holders runs.
+    # another row, the console, an LED or a part names, and only one of their holders runs. It names
+    # a pin once. {id of a pin's node: its row's name}
     device_pins = {}
     if "devices" in top:
         entries = f.mapping(top["devices"], "`devices`")
@@ -2634,7 +2635,7 @@ def check_board(path, text, report, chips, boards):
                             chip_selects.extend(pin for pin, node, pin_what in used[first:])
                 phy = check_phy(f, chip, value, values.get("phy"), what, device, device_class, phy_resets)
                 for pin, node, pin_what in used[entry_first:]:
-                    device_pins[id(node)] = (device, entry_name)
+                    device_pins[id(node)] = entry_name
                 if device is not None and device_class is not None:
                     entry = BoardDevice(entry_name, f.path(values["device"], "%s device" % what), device, pins,
                                         chip_selects)
@@ -2670,16 +2671,13 @@ def check_board(path, text, report, chips, boards):
             if pin in kept:
                 f.refuse(node, "board.reserved-pin-used",
                          "%s is `%s`, which the board reserves on line %d" % (what, pin, line_of(kept[pin][0])))
-    seen = {}
+    # The pins each device row names, and under None those the rest of the board spends.
+    named = {}
     for pin, node, what in used:
+        seen = named.setdefault(device_pins.get(id(node)), {})
         shared = bus_lines.get(id(node))
         if pin in seen and shared is not None and bus_lines.get(id(seen[pin][0])) == shared:
             continue
-        mine = device_pins.get(id(node))
-        if pin in seen and mine is not None:
-            other = device_pins.get(id(seen[pin][0]))
-            if other is None or mine[1] != other[1]:
-                continue
         if pin in seen:
             f.refuse(node, "board.pin-reused",
                      "%s is `%s`, which %s on line %d already spends" % (what, pin, seen[pin][1], line_of(seen[pin][0])))
