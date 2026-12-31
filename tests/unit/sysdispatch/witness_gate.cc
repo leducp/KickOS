@@ -59,7 +59,7 @@ namespace kickos
                 EXPECT_EQ(write_word(&word), -KOS_EPERM);
                 EXPECT_EQ(word, SEEN) << "a refusal touches nothing";
 
-                testfix::seat_authority(caller_, AUTH_MEMORY | AUTH_SYSTEM | AUTH_TASKS);
+                testfix::seat_authority(caller_, AUTH_SYSTEM | AUTH_TASKS);
                 EXPECT_EQ(write_word(&word), -KOS_EPERM) << "the default composition's main";
                 EXPECT_EQ(word, SEEN);
             }

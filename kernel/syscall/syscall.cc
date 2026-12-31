@@ -257,7 +257,7 @@ namespace
     void self_grant_plan(Thread* c, uintptr_t base, size_t size, uintptr_t flags)
     {
         uint32_t attr = ARCH_MPU_R | ARCH_MPU_W;
-        if (not cap_check_authority(c, AUTH_MEMORY) or size == 0 or (base + size) < base
+        if (size == 0 or (base + size) < base
             or not mem_flags_to_attr(flags, &attr)
             or not grant_nocache_admissible(attr))
         {
@@ -270,8 +270,7 @@ namespace
     void frame_map_plan(Thread* c, uintptr_t a0, uintptr_t a1, uintptr_t a3)
     {
         uint32_t attr = 0u;
-        if (not cap_check_authority(c, AUTH_MEMORY)
-            or not mem_flags_to_attr(a3, &attr))
+        if (not mem_flags_to_attr(a3, &attr))
         {
             return;
         }
@@ -455,12 +454,8 @@ namespace
     }
 
     // KOS_SYS_MEM_SELF_GRANT's checks, which every pass asks again. Under IrqLock.
-    int self_grant_args(Thread* c, uintptr_t base, size_t size, uintptr_t flags, uint32_t* attr)
+    int self_grant_args(uintptr_t base, size_t size, uintptr_t flags, uint32_t* attr)
     {
-        if (not cap_check_authority(c, AUTH_MEMORY))
-        {
-            return -KOS_EPERM;
-        }
         if (size == 0 or (base + size) < base)
         {
             return -KOS_EINVAL;
@@ -490,7 +485,7 @@ namespace
         IrqLock lock;
         Thread* const c = sched::current();
         uint32_t attr = 0;
-        int const arc = self_grant_args(c, base, size, flags, &attr);
+        int const arc = self_grant_args(base, size, flags, &attr);
         if (arc != 0)
         {
             return arc;
@@ -551,11 +546,6 @@ namespace
     int frame_call_caps(Thread* c, uintptr_t fcap, uintptr_t acap, FrameRun** run, int* run_obj,
                         Domain** target)
     {
-        // The authority word, not a rights bit: the rights field is full.
-        if (not cap_check_authority(c, AUTH_MEMORY))
-        {
-            return -KOS_EPERM;
-        }
         int ferr = 0;
         *run = static_cast<FrameRun*>(
             cap_resolve_e(c, static_cast<uint32_t>(fcap), CapType::CAP_FRAME, 0, &ferr));
@@ -678,10 +668,6 @@ namespace
         uintptr_t va = presync_record()->map_at;
         if (presync_record()->map_into == nullptr)
         {
-            if (not cap_check_authority(c, AUTH_MEMORY))
-            {
-                return -KOS_EPERM;
-            }
             int const orc = cap_out_check(out, sizeof(uintptr_t));
             if (orc != 0)
             {
@@ -1185,8 +1171,7 @@ uint64_t syscall_body(uintptr_t nr,
                     return 0;
                 }
                 uint32_t const pages = static_cast<uint32_t>((bytes + g - 1u) / g);
-                if (not cap_check_authority(c, AUTH_MEMORY)
-                    or not task_admit(c->task, BudgetKind::RAM_BLOCKS, 1)
+                if (not task_admit(c->task, BudgetKind::RAM_BLOCKS, 1)
                     or not task_admit(c->task, BudgetKind::RAM_BYTES,
                                       static_cast<uint32_t>(pages * g))
                     or not task_admit(c->task, BudgetKind::PAGES, pages)
@@ -1210,10 +1195,6 @@ uint64_t syscall_body(uintptr_t nr,
             {
                 IrqLock lock;
                 Thread* const c = sched::current();
-                if (not cap_check_authority(c, AUTH_MEMORY))
-                {
-                    return 0;
-                }
                 // The block AND the record of who reserved it (ramown.h).
                 block = ram_owner_alloc(c->task, static_cast<size_t>(a0));
             }
@@ -1267,7 +1248,7 @@ uint64_t syscall_body(uintptr_t nr,
             uintptr_t const base = a0;
             size_t const size = static_cast<size_t>(a1);
             uint32_t attr = 0;
-            int const arc = self_grant_args(c, base, size, a2, &attr);
+            int const arc = self_grant_args(base, size, a2, &attr);
             if (arc != 0)
             {
                 return static_cast<uint64_t>(arc);

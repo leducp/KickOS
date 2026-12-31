@@ -21,7 +21,7 @@ tasks:
     ceiling: 10
     uses: [{ path: /svc/console, rights: [write] }]
     watches: [console]
-    authority: [memory, system, tasks]
+    authority: [system, tasks]
 
   # Started by main once the console's receiver is gone; it faults at once.
   - name: dfault

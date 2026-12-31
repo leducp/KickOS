@@ -13,7 +13,7 @@ tasks:
   - name: main
     program: main
     priority: 2
-    authority: [memory, system, tasks]
+    authority: [system, tasks]
     budgets: { threads: 1 }
 
   - name: peer

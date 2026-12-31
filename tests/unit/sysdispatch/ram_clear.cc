@@ -79,13 +79,18 @@ namespace kickos
                 EXPECT_EQ(g_arena[at - 1], DIRTY) << "the clear ran past the block";
             }
 
-            TEST_F(SysRamClear, a_caller_without_memory_authority_gets_no_block)
+            TEST_F(SysRamClear, a_caller_with_no_authority_takes_its_budget_and_no_more)
             {
                 Thread* const c = kernel().current(kickos_kernel_core());
                 testfix::seat_authority(c, 0);
-                EXPECT_EQ(syscall_dispatch(KOS_SYS_RAM_ALLOC, REGION_MIN, 0, 0, 0, 0), 0u);
+                uintptr_t const first = syscall_dispatch(KOS_SYS_RAM_ALLOC, REGION_MIN, 0, 0, 0, 0);
+                ASSERT_NE(first, 0u);
+                EXPECT_EQ(syscall_dispatch(KOS_SYS_MEM_SELF_GRANT, first, REGION_MIN, 0, 0, 0), 0u);
+                EXPECT_NE(syscall_dispatch(KOS_SYS_RAM_ALLOC, REGION_MIN, 0, 0, 0, 0), 0u);
+                EXPECT_EQ(syscall_dispatch(KOS_SYS_RAM_ALLOC, REGION_MIN, 0, 0, 0, 0), 0u)
+                    << "past its budget";
                 IrqLock lock;
-                EXPECT_EQ(task_usage(c->task, BudgetKind::RAM_BLOCKS), 0u);
+                EXPECT_EQ(task_usage(c->task, BudgetKind::RAM_BLOCKS), 2u);
             }
         }
     }

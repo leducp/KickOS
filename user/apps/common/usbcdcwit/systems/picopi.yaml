@@ -28,4 +28,4 @@ tasks:
     stack: 8192
     priority: 2
     uses: [{ path: /svc/console, rights: [read, write] }]
-    authority: [memory, system, tasks]
+    authority: [system, tasks]

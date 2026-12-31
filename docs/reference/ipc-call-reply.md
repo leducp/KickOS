@@ -495,7 +495,7 @@ receiver, arbitrarily later, because it parked in between -- and two things can 
 then. `access_copy` reaches every granule through its own `arch_aspace_acquire`, which takes
 the access, read or write, and answers null for a page that is no longer mapped, for a leaf that
 maps a device, and for a write to a leaf that does not grant the user write. So a sibling holding
-`AUTH_MEMORY` + `CAP_FRAME` + `CAP_ASPACE` can `KOS_SYS_FRAME_UNMAP` the page under a thread
+`CAP_FRAME` + `CAP_ASPACE` can `KOS_SYS_FRAME_UNMAP` the page under a thread
 parked in a receive, and the late copy is refused. And
 `ep_copy` refuses a copy whose two ends are the same memory under one owner, the primitive
 under it being the ascending-only `kmemcpy`; two threads of ONE task share a space, so one

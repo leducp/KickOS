@@ -14,7 +14,7 @@ tasks:
     program: main
     priority: 2
     ceiling: 31
-    authority: [memory, system, tasks]
+    authority: [system, tasks]
     budgets: { ram_bytes: 4096 }
 
   - name: peer

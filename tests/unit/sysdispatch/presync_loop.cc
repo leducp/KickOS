@@ -3236,11 +3236,6 @@ namespace kickos
                 EXPECT_EQ(g_syncs, 1u) << "a non-cacheable map";
                 EXPECT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, unc, G, KOS_MEM_NOCACHE), 0u);
                 EXPECT_EQ(g_syncs, 1u) << "the same grant again";
-                testfix::seat_authority(g_main, 0);
-                EXPECT_EQ(err(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, cac, G, KOS_MEM_NOCACHE)),
-                          -KOS_EPERM);
-                testfix::seat_authority(g_main, AUTH_MEMORY | AUTH_TASKS);
-                EXPECT_EQ(g_syncs, 1u) << "a grant refused its authority";
                 EXPECT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, unc, G, 0), 0u);
                 EXPECT_EQ(g_syncs, 2u) << "the retype back to cacheable";
             }

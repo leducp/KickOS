@@ -17,7 +17,7 @@ tasks:
     ceiling: 31
     cores: [0]
     serves: /svc/report
-    authority: [memory, system, tasks]
+    authority: [system, tasks]
     budgets: { threads: 2 }
 
   - name: server
@@ -57,7 +57,6 @@ tasks:
     priority: 11
     cores: [0]
     start: on_request
-    authority: [memory]
     budgets: { threads: 1, ram_bytes: 16384, ram_blocks: 3 }
 
   - name: relaunch
@@ -65,7 +64,6 @@ tasks:
     priority: 11
     cores: [0]
     start: on_request
-    authority: [memory]
     budgets: { threads: 1, ram_bytes: 0x4000, ram_blocks: 1 }
 
   - name: pager
@@ -73,5 +71,4 @@ tasks:
     priority: 11
     ceiling: 12
     start: on_request
-    authority: [memory]
     budgets: { threads: 3, pages: 128, frame_runs: 4 }

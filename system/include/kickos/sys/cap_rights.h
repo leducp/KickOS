@@ -28,7 +28,7 @@ enum kos_cap_rights
 // a bit merging two holders grants each the other's power.
 enum kos_cap_authority
 {
-    KOS_AUTH_MEMORY = 1 << 0,  // kos_ram_alloc, giving a task a device window, kos_mem_self_grant
+    KOS_AUTH_MEMORY = 1 << 0,  // taking or giving a device window, kos_mem_count: RAM needs none
     KOS_AUTH_PINS = 1 << 1,    // a kos_task_create giving free pins: the init alone holds it
     KOS_AUTH_PSTATE = 1 << 2,  // kos_cpu_clock_set
     KOS_AUTH_IRQ = 1 << 3,     // kos_irq_claim

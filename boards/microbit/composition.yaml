@@ -14,4 +14,4 @@ tasks:
     stack: 2048
     priority: 2
     ceiling: 31
-    authority: [memory, system, tasks]
+    authority: [system, tasks]

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Asserts the init spawned main with exactly the authority its composition declares,
-// [memory, system, irq].
+// [system, irq].
 //
 // The board's default composition lacks KOS_AUTH_IRQ. Asserting a MISSING bit is refused
 // would also pass with the declaration ignored, so arm 1 asserts a bit only the declaration
@@ -32,10 +32,9 @@ int main(int, char**)
     harness.note_rc("irq_claim (declared bit)", rc);
     harness.check(rc != -KOS_EPERM, "declared KOS_AUTH_IRQ reached the spawn");
 
-    // Must precede the narrow below, which drops KOS_AUTH_MEMORY. Leaks one block of
-    // arch_ram_region_size(1); kos_ram_alloc never frees.
+    // Leaks one block of arch_ram_region_size(1); kos_ram_alloc never frees.
     void* mem = kos_ram_alloc(1);
-    harness.check(mem != nullptr, "declared KOS_AUTH_MEMORY reached kos_ram_alloc");
+    harness.check(mem != nullptr, "kos_ram_alloc asks for no authority");
 
     rc = kos_cap_narrow(KOS_CAP_AUTHORITY, KOS_AUTH_SYSTEM);
     harness.note_rc("cap_narrow to KOS_AUTH_SYSTEM", rc);

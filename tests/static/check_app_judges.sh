@@ -705,7 +705,7 @@ tests/integration/check_chaincheck.sh;full|chaincheck-full.capture||arm|drop|[ch
 tests/integration/check_chaincheck.sh;full|chaincheck-full.capture||arm|after|[chaincheck] ok - printf %a 0.1|[chaincheck] ok - u64 to f64 max
 tests/integration/check_chaincheck.sh;full|chaincheck-full.capture||error|swap|ok - printf %zu|FAIL - printf %zu: got [zu] want [12345]
 tests/integration/check_chaincheck.sh;full|chaincheck-full.capture||verdict|swap|PASS (49 arms)|PASS (48 arms)
-tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||error|after|[rootauth] ok - declared KOS_AUTH_MEMORY|[rootauth] ERROR: planted
+tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||error|after|[rootauth] ok - kos_ram_alloc asks|[rootauth] ERROR: planted
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||arms|drop|[rootauth] ok - main narrowed|
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||verdict|swap|PASS (4 arms)|PASS (3 arms)
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||verdict|drop|[rootauth] PASS|

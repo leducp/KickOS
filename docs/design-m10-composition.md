@@ -386,6 +386,7 @@ keeps a copy of its image's `.data`. A task name and a line name are lowercase i
 carries it.
 
 `authority` lists names for the bits of the kernel's authority word: `memory`,
+which taking or giving a device window needs and RAM does not,
 `pstate`, `irq`, `system`, `console`, `tasks`, the task-creation authority M10.1 adds,
 `bus_master`, which a spawn's window over a bus master takes beside `memory`, and `bootloader`,
 which a shutdown into the chip's bootloader takes beside `system`, and `realtime`, which
@@ -395,7 +396,7 @@ task's authority word, which can only narrow what the init itself holds, so admi
 declaring more than the init has. The boot init holds every authority, so against it a name has
 only to be one the tool knows; a nested init holds what its creator gave it, and what it may grant
 is checked against that. A nested init is the task that declares `tasks`, and the
-  board's default composition declares `memory`, `system` and `tasks` for `main`.
+  board's default composition declares `system` and `tasks` for `main`.
 
 **What a client may do.** The rights of a use are names of one list, `<kickos/sys/rights.h>`: `write`,
 `read`, `control`, `config` and `transfer`. Each is one bit of the badge the client's requests carry, the same

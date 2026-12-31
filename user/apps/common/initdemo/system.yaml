@@ -13,7 +13,7 @@ tasks:
     program: main
     priority: 2
     ceiling: 12
-    authority: [memory, system, console, tasks]
+    authority: [system, console, tasks]
 
   - name: sink
     program: appsink

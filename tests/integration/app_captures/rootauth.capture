@@ -12,7 +12,7 @@
 
 [rootauth]   irq_claim (declared bit) rc=-22
 [rootauth] ok - declared KOS_AUTH_IRQ reached the spawn
-[rootauth] ok - declared KOS_AUTH_MEMORY reached kos_ram_alloc
+[rootauth] ok - kos_ram_alloc asks for no authority
 [rootauth]   cap_narrow to KOS_AUTH_SYSTEM rc=0
 [rootauth] ok - main narrowed its own cap further
 [rootauth]   irq_claim after dropping it rc=-1

@@ -20,7 +20,7 @@ tasks:
   - name: main
     program: main
     priority: 2
-    authority: [memory, system, tasks]
+    authority: [system, tasks]
 
   # Started by main in case 3, which it is below, so main is the first to run past its end.
   - name: faulter

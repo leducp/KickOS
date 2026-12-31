@@ -282,7 +282,6 @@ namespace kickos
             enum class Short
             {
                 NOTHING,
-                AUTHORITY,
                 RUN_SLOT,
                 CAP_SLOT
             };
@@ -306,11 +305,6 @@ namespace kickos
                     {
                         case Short::NOTHING:
                         {
-                            break;
-                        }
-                        case Short::AUTHORITY:
-                        {
-                            testfix::seat_authority(main_, 0);
                             break;
                         }
                         case Short::RUN_SLOT:
@@ -365,7 +359,6 @@ namespace kickos
             }
 
             Refusal const REFUSALS[] = {
-                {"without_auth_memory_is_eperm", Short::AUTHORITY, G, -KOS_EPERM, false},
                 {"bytes_zero_is_einval", Short::NOTHING, 0, -KOS_EINVAL, false},
                 {"bytes_past_any_size_are_einval", Short::NOTHING, SIZE_MAX, -KOS_EINVAL, false},
                 {"bytes_past_a_run_are_einval", Short::NOTHING, (VR_MAX_PAGES + 1u) * G,
@@ -552,15 +545,27 @@ namespace kickos
                 EXPECT_EQ(ranges->count(), before) << "an undeliverable map kept its range";
             }
 
-            TEST_F(FrameRunHold, without_auth_memory_a_bad_address_word_is_eperm)
+            TEST_F(FrameRunHold, a_task_with_no_authority_uses_its_budget_and_no_more)
             {
+                testfix::seat_authority(main_, 0);
+                uintptr_t const block = reserve_only(G);
+                ASSERT_NE(block, 0u);
+                EXPECT_EQ(call_as(main_, KOS_SYS_MEM_SELF_GRANT, block, G, 0), 0u);
                 uint32_t fcap = KCAP_INVALID;
                 uint32_t acap = KCAP_INVALID;
                 ASSERT_EQ(create(G, &fcap), 0);
                 ASSERT_EQ(space_self(&acap), 0);
-                testfix::seat_authority(main_, 0);
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_FRAME_MAP, fcap, acap, 0, 0)), -KOS_EPERM)
-                    << "the address word was judged ahead of the authority";
+                EXPECT_EQ(call_as(main_, KOS_SYS_FRAME_MAP, fcap, acap, va_word(RUN_VA), 0), 0u);
+                EXPECT_EQ(call_as(main_, KOS_SYS_FRAME_UNMAP, fcap, acap, RUN_VA), 0u);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_FRAME_MAP, fcap, KCAP_INVALID, va_word(RUN_VA), 0)),
+                          -KOS_EBADF)
+                    << "a space it holds no capability on";
+                uint32_t more = KCAP_INVALID;
+                for (int i = 1; i < KICKOS_SEAM_BUDGET_FRAME_RUNS; i++)
+                {
+                    ASSERT_EQ(create(G, &more), 0);
+                }
+                EXPECT_EQ(create(G, &more), -KOS_EAGAIN) << "past its budget";
             }
 
             TEST_F(FrameRunHold, a_mapping_is_a_holder_and_a_refused_map_returns_its_reference)

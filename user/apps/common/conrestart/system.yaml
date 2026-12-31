@@ -23,4 +23,4 @@ tasks:
     ceiling: 13
     uses: [{ path: /svc/console, rights: [write] }]
     watches: [console]
-    authority: [memory, system, tasks]
+    authority: [system, tasks]

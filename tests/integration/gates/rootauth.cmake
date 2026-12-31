@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The gate riding `rootauth`: the authority arms of a task declaring [memory, system, irq] in
+# The gate riding `rootauth`: the authority arms of a task declaring [system, irq] in
 # its composition, counted.
 
 if(NOT TARGET rootauth)

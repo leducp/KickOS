@@ -7962,6 +7962,8 @@ namespace
     // the call through returns its own answer, -KOS_EINVAL for a line no chip has.
     constexpr int NO_LINE = 0xFFFF;
 #if KICKOS_SELFTEST_PEER
+    // Past the RAM budget of any peer.
+    constexpr int RAM_ASKS_MAX = 300;
     bool auth_claims()
     {
         kos_cap_t line = KOS_CAP_NONE;
@@ -7979,7 +7981,6 @@ namespace
     // 0, or the step that answered wrong.
     int auth_peer() // caps: note@0
     {
-        // Its own, so that the grant below is refused for the authority and nothing else.
         size_t const own = arena_granule();
         void* const block = st_ram_own(own);
         if (block == nullptr)
@@ -7997,12 +7998,10 @@ namespace
         {
             return 2;
         }
-        // Two of KOS_AUTH_MEMORY's gates and KOS_AUTH_TASKS's, each refused on the word alone.
         kos_task_params p{};
         p.instance = "peer0";
         kos_task_t t = KOS_TASK_NONE;
-        if (st_ram_own(own) != nullptr or st_self_grant(block, own, 0) != -KOS_EPERM
-            or kos_task_create(PEER_PROGRAM, &p, &t) != -KOS_EPERM)
+        if (kos_task_create(PEER_PROGRAM, &p, &t) != -KOS_EPERM)
         {
             return 9;
         }
@@ -8040,6 +8039,21 @@ namespace
         if (kos_cap_narrow(KOS_CAP_AUTHORITY, 0u) != -KOS_EBADF)
         {
             return 8;
+        }
+        // RAM asks for no authority: the budget admits a block and then refuses one. Last, as it
+        // leaves nothing for a thread's stack.
+        if (st_self_grant(block, own, 0) != 0 or st_ram_own(own) == nullptr)
+        {
+            return 11;
+        }
+        int more = 0;
+        while (more < RAM_ASKS_MAX and st_ram_own(own) != nullptr)
+        {
+            more = more + 1;
+        }
+        if (more == RAM_ASKS_MAX)
+        {
+            return 12;
         }
         return 0;
     }
@@ -11129,7 +11143,7 @@ namespace
         size_t const g = arena_granule();
         void* const one = st_ram<SG_RAM, 0>();
         TAP_CHECK(sgnp_pick() != nullptr and one != nullptr);
-        // Unprivileged with AUTH_MEMORY: a privileged caller is answered "already reachable".
+        // Unprivileged: a privileged caller is answered "already reachable".
         TAP_ASK(.workers = 1);
         kos::thread::Handle w;
         ArmHold hold;
@@ -11176,7 +11190,7 @@ namespace
 
     void t_selfgrant_nonpow2()
     {
-        // Unprivileged + AUTH_MEMORY, like t_selfgrant: a privileged caller is
+        // Unprivileged, like t_selfgrant: a privileged caller is
         // answered "already reachable" before the geometry is ever examined.
 #if KICKOS_HAVE_ASPACE
         // From main, which is unprivileged here: a worker's transient stack can share the

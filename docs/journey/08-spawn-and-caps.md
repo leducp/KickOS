@@ -130,7 +130,7 @@ it is a word in the memory of the threads that share it, the C library's locks i
 
 There is one more kind of power a task can hold, and it is not in the table: the
 **authority word**, `Task::authority`. It is a bit set of what its threads may ask the
-kernel to do that names no object: allocate memory (`KOS_AUTH_MEMORY`), create a task
+kernel to do that names no object: take a device window (`KOS_AUTH_MEMORY`), create a task
 (`KOS_AUTH_TASKS`), create a console driver (`KOS_AUTH_CONSOLE`), shut down
 (`KOS_AUTH_SYSTEM`), and six more. `cap_check_authority` tests it.
 
@@ -561,8 +561,8 @@ on a multiple of its own size. It never frees
 There are two ways a thread gets a stack from it:
 
 - **The caller brings one.** A caller calls `kos_ram_alloc` and passes the block to the spawn
-  or the create. The `KOS_SYS_RAM_ALLOC` arm checks `AUTH_MEMORY`, then `ram_owner_alloc`
-  takes the block and records which task reserved it (`kernel/include/kickos/ramown.h`): a
+  or the create. The `KOS_SYS_RAM_ALLOC` arm calls `ram_owner_alloc`, which checks the task's
+  budget, takes the block and records which task reserved it (`kernel/include/kickos/ramown.h`): a
   later grant of that block is admitted only to its owner. The block is cleared before it is
   returned. The bytes come from a range set aside for the task at boot, as large as its composition
   states under the task: `budgets: { ram_bytes: 4096 }`. A task without that line has no range, and

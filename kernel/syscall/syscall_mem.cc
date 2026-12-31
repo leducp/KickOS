@@ -1002,10 +1002,6 @@ namespace kickos
     int frame_create_call(uintptr_t bytes, uint32_t* out_cap)
     {
         Thread* const c = sched::current();
-        if (not cap_check_authority(c, AUTH_MEMORY))
-        {
-            return -KOS_EPERM;
-        }
         *out_cap = KCAP_INVALID;
         int rc = 0;
         {

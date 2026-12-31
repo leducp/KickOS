@@ -28,7 +28,7 @@ tasks:
     uses: [{ path: /svc/console, rights: [write] }]
     maps: { /shm/release: rw }
     watches: [console]
-    authority: [memory, system, tasks]
+    authority: [system, tasks]
 
   # Started by main once the console's receiver is gone; it faults at once.
   - name: dfault
