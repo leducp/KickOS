@@ -203,7 +203,10 @@ def single_gate(f, admitted):
             node = grant.node
         f.refuse(node, "partition.gate-budget", message)
 
-    return derive_gate(admitted.chip, manifest, grants, manifest.amp_nodes or 1, refuse, lines)
+    closed = []
+    if admitted.closed:
+        closed.append(own)
+    return derive_gate(admitted.chip, manifest, grants, manifest.amp_nodes or 1, refuse, lines, closed)
 
 
 def render_entries(rows, node, source):

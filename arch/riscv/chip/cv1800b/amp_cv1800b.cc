@@ -24,7 +24,7 @@
 #error "KICKOS_AMP_NODE_CORES must be 0,1 on the CV1800B: the loader enters node 0 on the main core"
 #endif
 #if KICKOS_AMP_RESET_OWNER != 0
-#error "KICKOS_AMP_RESET_OWNER must be 0 on the CV1800B: node 1 does not reach the watchdog that resets the chip"
+#error "KICKOS_AMP_RESET_OWNER must be 0 on the CV1800B: a composition may close the watchdog that resets the chip to node 1"
 #endif
 
 namespace kickos

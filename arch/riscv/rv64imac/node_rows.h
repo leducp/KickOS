@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// What the locked PMP entries of an AMP node open, over the rows they were made from
+// What an AMP node opens to a window, over the rows its locked PMP entries were made from
 // (<kickos/sys/partition_gate.h>), which stand in the order a hart checks its entries.
 
 #ifndef KICKOS_ARCH_RISCV_RV64IMAC_NODE_ROWS_H

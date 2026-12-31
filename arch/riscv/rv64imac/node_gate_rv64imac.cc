@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // arch_window_gate_open on a node of an own-image AMP partition: what the node's locked PMP entries
-// refuse is refused as a window too, rather than faulting the task it is handed to.
+// refuse is refused as a window too, rather than faulting the task it is handed to, and so is a device that
+// another node's composition names.
 
 #include <kickos/arch/arch.h>
 #include <kickos/sys/partition_gate.h>

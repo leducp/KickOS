@@ -17,4 +17,4 @@ add_test(NAME amp_gate
           "${PROJECT_SOURCE_DIR}/tests/integration/check_amp_gate.sh" "${PROJECT_SOURCE_DIR}"
           "${CMAKE_COMMAND}" "${_fs_preset_key}" "${PROJECT_BINARY_DIR}/amp-gate-witness")
 kickos_boot_timeout(amp_gate "${PROJECT_SOURCE_DIR}/tests/integration/check_amp_gate.sh"
-  BOOTS 3 BOUND ${_ag_bound} WORK 600)
+  BOOTS 4 BOUND ${_ag_bound} WORK 600)

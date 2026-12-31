@@ -18,8 +18,17 @@ endif()
 set(_ampping_systems "${CMAKE_CURRENT_SOURCE_DIR}/systems/${KICKOS_BOARD}/${KICKOS_CONFIG_VARIANT}")
 set(_ampping_nodes "")
 math(EXPR _amp_last_node "${KICKOS_AMP_NODES} - 1")
+# The gate witness runs over nodes that reach every device, and over nodes closed to all but their own.
+option(KICKOS_WITNESS_AMP_GATE_CLOSED "ampping: every node but the first states own_devices_only" OFF)
+mark_as_advanced(KICKOS_WITNESS_AMP_GATE_CLOSED)
 foreach(_amp_node RANGE 0 ${_amp_last_node})
-  list(APPEND _ampping_nodes "${_ampping_systems}/node${_amp_node}.yaml")
+  set(_composition "${_ampping_systems}/node${_amp_node}.yaml")
+  if(KICKOS_WITNESS_AMP_GATE_CLOSED AND _amp_node GREATER 0)
+    file(READ "${_composition}" _text)
+    set(_composition "${CMAKE_CURRENT_BINARY_DIR}/closed${_amp_node}.yaml")
+    file(CONFIGURE OUTPUT "${_composition}" CONTENT "${_text}\nown_devices_only: true\n" @ONLY)
+  endif()
+  list(APPEND _ampping_nodes "${_composition}")
 endforeach()
 # The partition is admitted against this build's manifest, which the root writes once every
 # directory is read.

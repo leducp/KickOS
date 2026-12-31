@@ -13,9 +13,11 @@ import tempfile
 import types
 import unittest
 
-from kickos_compose import emit, partition
+from kickos_compose import descriptions, emit, partition
+from kickos_compose.composition import device_windows
+from kickos_compose.subset import Report
 from test_arms import (
-    DUO_CONSOLES, DUO_PADS_OPEN, DUO_PAIR, FAR_STDOUT, PLATFORM, RV64_AMP, RV64_CONSOLES, RV64_MANIFEST, RV64_PAIR,
+    CLOSED, DUO_CONSOLES, DUO_PADS_OPEN, DUO_PAIR, FAR_STDOUT, PLATFORM, RV64_AMP, RV64_CONSOLES, RV64_MANIFEST, RV64_PAIR,
     RV64_SYSTEM, duo_unswitched, mutate, read, write,
 )
 
@@ -23,6 +25,14 @@ MODES = ("supervisor", "machine")
 R, W, X, LOCK = 1, 2, 4, 0x80
 TOR, NAPOT = 1, 3
 MIB = 1 << 20
+
+
+def chips():
+    """(name, Chip) of every chip file."""
+    for name in sorted(os.listdir(PLATFORM)):
+        path = os.path.join(PLATFORM, name, "chip.yaml")
+        if os.path.isfile(path):
+            yield name, descriptions.check_chip(path, read(path), Report())
 
 
 class Entries:
@@ -111,8 +121,32 @@ class Pmp(unittest.TestCase):
                 self.assertEqual(entries.rights(at), rights, "0x%X" % at)
 
     # Each node's image is built apart, and both sets come from the same two compositions.
-    def test_the_emulated_pair_holds_each_node_to_its_own(self):
+    def test_each_node_reaches_every_device_and_its_own_memory_alone(self):
         first, second = self.pair(RV64_PAIR, RV64_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1]})
+        self.assertEqual((first.used(), second.used()), (3, 4))
+        self.expect(second, [(0x82000000, 28 * MIB)], "rwx")
+        # The finisher and the RTC, the CLINT, the PLIC, node 0's console, and the end of what is below the RAM.
+        self.expect(second, [(0x83C00000, 4 * MIB), (0x00100000, 0x2000), (0x02000000, 0x10000), (0x0C000000, 0x4000000),
+                             (0x10000000, 0x9000), (0, 0x80000000)], "rw")
+        self.expect(second, [(0x80000000, 32 * MIB), (0x84000000, MIB), (0x400000000, 8)], "")
+        self.expect(first, [(0x82000000, 28 * MIB)], "")
+        self.expect(first, [(0x83C00000, 4 * MIB)], "rw")
+        self.expect(first, [(0x80000000, 32 * MIB), (0x84000000, MIB), (0, 0x80000000), (0x400000000, 8)], "rwx")
+
+    # One above it would be closed to node 1, with nothing to say so.
+    def test_every_device_of_a_chip_with_these_entries_is_below_its_memory(self):
+        found = 0
+        for name, chip in chips():
+            if not partition.is_pmp(chip):
+                continue
+            found += 1
+            top = partition.lowest_memory(chip)
+            for device, path, base, size in device_windows(chip, None):
+                self.assertLessEqual(base + size, top, "%s %s" % (name, path))
+        self.assertEqual(found, 2)
+
+    def test_the_emulated_pair_holds_a_closed_node_to_its_own(self):
+        first, second = self.pair(RV64_PAIR, RV64_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [CLOSED]})
         self.expect(second, [(0x82000000, 28 * MIB)], "rwx")
         self.expect(second, [(0x83C00000, 4 * MIB), (0x02000000, 0x10000), (0x0C000000, 0x4000000), (0x00100000, 0x1000)],
                     "rw")
@@ -124,73 +158,88 @@ class Pmp(unittest.TestCase):
         self.expect(first, [(0x80000000, 32 * MIB), (0x84000000, MIB), (0x10000000, 0x9000), (0x00100000, 0x2000),
                             (0x02000000, 0x10000), (0x400000000, 8)], "rwx")
 
-    def test_a_device_is_the_node_s_whose_composition_names_it(self):
+    def test_a_closed_node_has_the_devices_its_composition_names(self):
         held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rtc]\n")
-        first, second = self.pair(RV64_PAIR, RV64_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [held]})
-        self.expect(second, [(0x00101000, 0x1000)], "rw")
-        self.expect(first, [(0x00101000, 0x1000)], "")
-        self.expect(second, [(0x10000000, 0x9000), (0x00102000, 0x1000)], "")
-        # One a task of node 1 may ask for at run time is node 1's too.
+        # One a task may ask for at run time is the node's too.
         dynamic = ("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/rtc]\n")
-        first, second = self.pair(RV64_PAIR, RV64_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [dynamic]})
-        self.expect(second, [(0x00101000, 0x1000)], "rw")
-        self.expect(first, [(0x00101000, 0x1000)], "")
+        for named in (held, dynamic):
+            first, second = self.pair(RV64_PAIR, RV64_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [CLOSED, named]})
+            self.expect(second, [(0x00101000, 0x1000)], "rw")
+            self.expect(second, [(0x10000000, 0x9000), (0x00102000, 0x1000)], "")
+            self.expect(first, [(0x00100000, 0x2000)], "rwx")
 
-    # The kernel asks these of a device window a task gets at run time (arch_window_gate_open).
-    def test_an_image_carries_the_rows_of_its_own_node(self):
-        held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rtc]\n")
-        edits = {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [held]}
+    def rows(self, edits, texts=RV64_PAIR, manifest=RV64_CONSOLES):
+        """The rows each node's kernel reads, as (base, size, access)."""
         rows = []
         for node in range(2):
-            source = self.emitted(RV64_PAIR, RV64_CONSOLES, edits, node)
+            source = self.emitted(texts, manifest, edits, node)
             found = re.findall(r"^    \{ \.base = 0x(\w+)ull, \.size = 0x(\w+)ull, .*\.node = (\d), \.access = (.*) \},$",
                                source, re.M)
             self.assertIn("kickos_gate_row_count = %d;" % len(found), source)
             self.assertEqual({row[2] for row in found}, {str(node)})
             rows.append([(int(base, 16), int(size, 16), access) for base, size, _, access in found])
-        opened = "KICKOS_GATE_R | KICKOS_GATE_W"
-        self.assertEqual(rows[0], [(0x83C00000, 4 * MIB, opened), (0x82000000, 28 * MIB, "0"), (0x00101000, 0x1000, "0")])
-        self.assertEqual(rows[1], [(0x83C00000, 4 * MIB, opened), (0x82000000, 28 * MIB, opened + " | KICKOS_GATE_X"),
-                                   (0x00100000, 0x2000, opened), (0x02000000, 0x10000, opened),
-                                   (0x0C000000, 0x4000000, opened)])
+        return rows
 
-    def test_the_uart_is_the_node_s_whose_kernel_or_task_drives_it(self):
+    # The kernel asks these of a device window a task gets at run time (arch_window_gate_open): a device the other
+    # node's composition names is no task's here, whatever this node's kernel reaches.
+    def test_an_image_carries_the_rows_of_its_own_node(self):
+        held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rtc]\n")
+        opened = "KICKOS_GATE_R | KICKOS_GATE_W"
+        window = (0x83C00000, 4 * MIB, opened)
+        slice_1 = (0x82000000, 28 * MIB, opened + " | KICKOS_GATE_X")
+        first = [window, (0x82000000, 28 * MIB, "0"), (0x00101000, 0x1000, "0")]
+        rows = self.rows({0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [held]})
+        self.assertEqual(rows, [first, [window, slice_1, (0x10000000, 0x1000, "0"), (0, 0x80000000, opened)]])
+        rows = self.rows({0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [CLOSED, held]})
+        self.assertEqual(rows, [first, [window, slice_1, (0x00100000, 0x2000, opened), (0x02000000, 0x10000, opened),
+                                        (0x0C000000, 0x4000000, opened)]])
+
+    def test_a_closed_node_has_the_uart_its_kernel_or_task_drives(self):
         uart = [(0x10000000, 0x1000)]
-        far = {0: [("stdout: kernel", "stdout: /amp/3")]}
+        far = {0: [("stdout: kernel", "stdout: /amp/3")], 1: [CLOSED]}
         first, second = self.pair(RV64_PAIR, RV64_CONSOLES.replace("[/raw/uart0, none]", "[none, /raw/uart0]"), far)
-        self.expect(first, uart, "")
+        self.expect(first, uart, "rwx")
         self.expect(second, uart, "rw")
         driver = [("stdout: kernel", "stdout: /svc/console"), ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n"
                    "    stack: 4096\n    priority: 12\n    devices: [/raw/uart0]\n    serves: /svc/console\n")]
         first, second = self.pair(RV64_PAIR, RV64_CONSOLES.replace("[/raw/uart0, none]", "[none, none]"),
-                                  {0: far[0], 1: driver})
-        self.expect(first, uart, "")
+                                  {0: far[0], 1: driver + [CLOSED]})
+        self.expect(first, uart, "rwx")
         self.expect(second, uart, "rw")
 
-    def test_the_second_core_of_the_cv1800b_reaches_no_block_that_is_node_0_s(self):
-        held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/i2c2, /raw/i2c3, /raw/gpio1, /raw/spi0]\n"
-                "    accepts: [coarse_gate]\n")
-        self.edit_chip(duo_unswitched("i2c2", "i2c3", "spi0"))
-        first, second = self.pair(DUO_PAIR, DUO_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [held]})
-        self.assertEqual(second.used(), 8)
-        own = [(0x04020000, 0x20000), (0x03021000, 0x1000), (0x04180000, 0x10000)]
-        self.expect(second, own + [(0x01900000, 0x1000), (0x70000000, 0x8000000), (0x83E00000, 2 * MIB)], "rw")
-        self.expect(second, [(0x82000000, 30 * MIB)], "rwx")
+    def test_the_second_core_of_the_cv1800b(self):
         # The clocks, the resets, the pads of both domains, a watchdog, the console, the firewall's page
         # beside the mailbox, and the start address of the core itself.
         others = [(0x03002000, 0x1000), (0x03003000, 0x1000), (0x03001000, 0x1000), (0x05027000, 0x1000),
-                  (0x03010000, 0x1000), (0x04140000, 0x10000), (0x01901000, 0x1000), (0x020B0000, 0x1000)]
-        self.expect(second, others + [(0x80000000, 32 * MIB), (0x04010000, 0x10000), (0x04040000, 0x10000)], "")
-        self.expect(first, own + [(0x82000000, 30 * MIB)], "")
-        self.expect(first, others + [(0x80000000, 32 * MIB), (0x01900000, 0x1000), (0x70000000, 0x8000000)], "rwx")
+                  (0x03010000, 0x1000), (0x04140000, 0x10000), (0x01901000, 0x1000), (0x020B0000, 0x1000),
+                  (0x04010000, 0x10000), (0x04040000, 0x10000)]
+        own = [(0x04020000, 0x20000), (0x03021000, 0x1000), (0x04180000, 0x10000)]
+        every = [(0x01900000, 0x1000), (0x70000000, 0x8000000)]
+        held = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/i2c2, /raw/i2c3, /raw/gpio1, /raw/spi0]\n"
+                "    accepts: [coarse_gate]\n")
+        edits = {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [held]}
+        first, second = self.pair(DUO_PAIR, DUO_CONSOLES, edits)
+        self.assertEqual((first.used(), second.used()), (3, 4))
+        self.expect(second, own + every + others + [(0x83E00000, 2 * MIB)], "rw")
+        self.edit_chip(duo_unswitched("i2c2", "i2c3", "spi0"))
+        edits[1].append(CLOSED)
+        first, closed = self.pair(DUO_PAIR, DUO_CONSOLES, edits)
+        self.assertEqual((first.used(), closed.used()), (3, 8))
+        self.expect(closed, own + every + [(0x83E00000, 2 * MIB)], "rw")
+        self.expect(closed, others, "")
+        for entries in (second, closed):
+            self.expect(entries, [(0x82000000, 30 * MIB)], "rwx")
+            self.expect(entries, [(0x80000000, 32 * MIB)], "")
+        self.expect(first, [(0x82000000, 30 * MIB)], "")
+        self.expect(first, others + own + every + [(0x80000000, 32 * MIB)], "rwx")
 
-    def test_the_port_of_a_pin_is_its_node_s_for_its_interrupt(self):
+    def test_a_closed_node_has_the_port_of_a_pin_for_its_interrupt(self):
         pin = ("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [AUX0, SPINOR_SCK]\n"
                "    lines: { a: /pin/AUX0, b: /pin/SPINOR_SCK }\n")
         self.edit_chip(DUO_PADS_OPEN)
-        first, second = self.pair(DUO_PAIR, DUO_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [pin]})
+        first, second = self.pair(DUO_PAIR, DUO_CONSOLES, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [CLOSED, pin]})
         self.expect(second, [(0x03020000, 0x1000)], "rw")
-        self.expect(first, [(0x03020000, 0x1000)], "")
+        self.expect(first, [(0x03020000, 0x1000)], "rwx")
         self.expect(second, [(0x03021000, 0x1000)], "")
 
     # Node 0 started alone, and node 1's image from its composition alone.
@@ -200,6 +249,10 @@ class Pmp(unittest.TestCase):
                  1: alone + [("    serves: /amp/3\n", "    devices: [/raw/rtc]\n")]}
         first = Entries(self.emitted(RV64_PAIR, RV64_AMP, edits, 0, alone=True))
         second = Entries(self.emitted(RV64_PAIR, RV64_AMP, edits, 1, alone=True))
+        self.expect(second, [(0x00101000, 0x1000), (0x10000000, 0x9000)], "rw")
+        self.expect(second, [(0x80000000, 32 * MIB)], "")
+        edits[1].append(CLOSED)
+        second = Entries(self.emitted(RV64_PAIR, RV64_AMP, edits, 1, alone=True))
         self.expect(first, [(0x82000000, 28 * MIB)], "")
         self.expect(first, [(0x00101000, 0x1000), (0x10000000, 0x9000)], "rwx")
         self.expect(second, [(0x00101000, 0x1000)], "rw")
@@ -208,13 +261,14 @@ class Pmp(unittest.TestCase):
     def test_a_build_of_no_partition_carries_no_entry(self):
         self.assertIsNone(self.emitted([RV64_SYSTEM], RV64_MANIFEST, alone=True))
 
-    def geometry(self, slices, window, chip_edit=8):
+    def geometry(self, slices, window, closed=()):
         """Each node's entries over a chip of one block every node reaches."""
         every = [types.SimpleNamespace(base=0x02000000, size=0x10000, label="the CLINT")]
-        gate = types.SimpleNamespace(kind="pmp", entries=chip_edit, every_node=every)
-        chip = types.SimpleNamespace(name="kit", partition_gate=gate, devices={}, pins={})
+        gate = types.SimpleNamespace(kind="pmp", entries=8, every_node=every)
+        memory = [types.SimpleNamespace(bases={None: 0x80000000})]
+        chip = types.SimpleNamespace(name="kit", partition_gate=gate, devices={}, pins={}, memory=memory)
         manifest = types.SimpleNamespace(amp_slices=slices, amp_window=window, amp_consoles=[])
-        rows = partition.derive_gate(chip, manifest, [], len(slices), self.fail)
+        rows = partition.derive_gate(chip, manifest, [], len(slices), self.fail, closed=closed)
         return [Entries(emit.render_entries(rows, k, "kit.yaml")) for k in range(len(slices))]
 
     # Three nodes of 20 MiB: no slice is a block, and none but the last has the window beside it.
@@ -237,10 +291,12 @@ class Pmp(unittest.TestCase):
 
     # One left open could be written again by the machine-mode code in the node's own memory.
     def test_every_entry_that_refuses_or_bounds_is_locked(self):
-        for node, entries in enumerate(self.geometry([(0x80000000, 20 * MIB), (0x81400000, 20 * MIB)], (0x82800000, 2 * MIB))):
-            for k in range(entries.used()):
-                last_of_node_0 = node == 0 and k + 1 == entries.used()
-                self.assertEqual(bool(entries.what(k) & LOCK), not last_of_node_0, "node %d entry %d" % (node, k))
+        for closed in ((), (1,)):
+            for node, entries in enumerate(self.geometry([(0x80000000, 20 * MIB), (0x81400000, 20 * MIB)],
+                                                         (0x82800000, 2 * MIB), closed)):
+                for k in range(entries.used()):
+                    last_of_node_0 = node == 0 and k + 1 == entries.used()
+                    self.assertEqual(bool(entries.what(k) & LOCK), not last_of_node_0, "node %d entry %d" % (node, k))
 
 
 if __name__ == "__main__":

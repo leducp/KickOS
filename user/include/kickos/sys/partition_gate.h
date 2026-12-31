@@ -5,8 +5,8 @@
 // derived from every node's composition and emitted beside the table of each system target that
 // carries one. A row gives one node one region of a region gate, or one peripheral of a
 // per-peripheral gate. Where the gate is the locked PMP entries of each core, an image carries
-// the rows of its own node, in the order a core checks them, and a row of no access closes its
-// range to the node.
+// the rows of its own node, in the order a core checks them. A row of no access closes its range: the
+// slice of another node to all of this one, and a device of another node to the windows its tasks ask for.
 
 #ifndef KICKOS_SYS_PARTITION_GATE_H
 #define KICKOS_SYS_PARTITION_GATE_H

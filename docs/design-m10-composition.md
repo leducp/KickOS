@@ -302,6 +302,7 @@ so two entries may name one pin.
 | `stdout` | path, or `kernel` | yes | where the standard output of every task goes that states none of its own |
 | `ends` | `never`, or a task's name | yes | what ends the system |
 | `accepts` | list of names | no | platform-wide limitations the composition runs with knowingly, and the grant-level ones its `dynamic_devices` need |
+| `own_devices_only` | boolean | no | `true` closes every device but its own to the kernel of this node of a partition, its tasks and its machine-mode code: see `partition.gate-budget` below. For a node other than node 0, on a chip whose `partition_gate` is `pmp` |
 | `heap` | integer | unless `board` is absent | the image's libc heap, in bytes, which the link carries and no kernel figure sets; `heap: 0` carves none |
 | `init` | mapping | no | the init's own: `priority`, which the init lowers itself to at boot, one above the kernel build's lowest when absent |
 | `budgets` | mapping | no | a figure per budget kind of the kernel build (`KICKOS_BUDGET_*`), the budget of each task that states none of that kind in place of the build's default, raised to what the task holds; `cap_slots` is refused here, a task's capability slots being `caps`. `ram_bytes` on a board that does not translate is RAM set aside for the task, used or not, and 0 where nothing states it: a task that calls `kos_ram_alloc` states the bytes it reserves |
@@ -662,13 +663,17 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   it did not check against the other nodes.
 
 On a chip whose `partition_gate` is `pmp`, `partition.gate-budget` counts the locked PMP entries of each
-node. A node other than node 0 reaches its slice, the region every node writes, `every_node`, and the
-devices its own composition names, its kernel's console and the port of a pin it takes an interrupt from
-included. The rest is closed to it. Node 0 reaches everything but the slices and the devices of the
-others, so a device that no node names is node 0's alone. The clocks, the resets and the pads are the
-kernel's of node 0 alone (`ownership.kernel`). `pinmux` names the pad blocks as its `devices`, and a node
-whose kernel cannot reach them has no pins (`ownership.pin`). Nor has it a device whose `switched_by` names a block it
-cannot reach, since nothing there would stop the device when its holder dies (`ownership.kernel`). The port of the board's diagnostic LED is node 0's,
+node. Node 0 reaches everything but the slices of the others. Any other node reaches its slice, the region
+every node writes and every device, and no other memory. So a driver works there as on one core, also once node 0 has stopped.
+A device still has one node, the one whose composition names it or the interrupt of a pin of its port, or whose kernel has
+it as its console: a second node that names it is refused, and so is a task of another node that asks for its window at run
+time. One that no composition names is given to a task of either node that asks, and both nodes can hold it at
+once: each kernel knows only its own tasks.
+A node whose composition states `own_devices_only: true` reaches `every_node` and its own devices alone, and each takes
+entries. Its kernel then reaches neither the clocks, nor the resets, nor the pads. `pinmux` names the pad
+blocks as its `devices`, and a node closed to them has no pins (`ownership.pin`). Nor has it a device whose
+`switched_by` names a block it cannot reach, since nothing there would stop the device when its holder
+dies (`ownership.kernel`). The port of the board's diagnostic LED is node 0's,
 whose kernel drives it at its panic (`partition.led`). `tools/compose/kickos_compose/pmp.py` makes the entries,
 and the system target carries them to the start code (`<kickos/sys/partition_gate.h>`).
 
