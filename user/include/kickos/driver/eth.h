@@ -97,7 +97,7 @@ extern "C"
     struct kos_eth_config
     {
         // Both zero: the task watches the port under the name it opens, and the open finds its bit of
-        // /init/events (kos_grant_watch). For a line the task bound with kos_watch: the notification it signals, unbadged,
+        // /self/events (kos_grant_watch). For a line the task bound with kos_watch: the notification it signals, unbadged,
         // and the bit it raises there.
         kos_cap_t notify;
         uint32_t notify_bit;

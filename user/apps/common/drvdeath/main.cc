@@ -16,7 +16,7 @@
 //   1. kos::print() -> the published route, served by the driver, reaches the wire.
 //   2. the driver exits, which ends its task: that end notes the console death, and the
 //      reclaim runs once no thread of it holds the device.
-//   3. the init reports the death on /init/events, and a send is refused -KOS_ECONNREFUSED.
+//   3. the init reports the death on /self/events, and a send is refused -KOS_ECONNREFUSED.
 //      That is what PROVES the driver is gone rather than merely slow, with no timing
 //      assumption.
 //   4. a stdout write and the SAME raw write are refused at once, and neither reaches the wire.
@@ -199,10 +199,10 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/init/events");
+    kos_cap_t const events = kos_grant_notify("/self/events");
     if (kos_notify_bind(events) != 0)
     {
-        kos::print("[drvdeath] ERROR: no /init/events to wait the driver's death on\n");
+        kos::print("[drvdeath] ERROR: no /self/events to wait the driver's death on\n");
         exit(9);
     }
 

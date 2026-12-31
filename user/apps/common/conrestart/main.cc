@@ -39,7 +39,7 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/init/events");
+    kos_cap_t const events = kos_grant_notify("/self/events");
     if (kos_notify_bind(events) != 0)
     {
         exit(2);

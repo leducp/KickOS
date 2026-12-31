@@ -216,7 +216,7 @@ extern "C"
 
     kos_cap_t kos_grant_notify(char const* name)
     {
-        EXPECT_STREQ(name, "/init/events");
+        EXPECT_STREQ(name, "/self/events");
         return g.events;
     }
 

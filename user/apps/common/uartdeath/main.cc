@@ -44,7 +44,7 @@ namespace
 
 int main(int, char**)
 {
-    int rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int rc = kos_notify_bind(kos_grant_notify("/self/events"));
     need("bind", rc == 0, rc);
     kos::print("[uartdeath] served by the first\n");
     rc = kos_console_flush(kos::after(LONGEST));

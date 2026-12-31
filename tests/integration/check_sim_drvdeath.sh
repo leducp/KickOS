@@ -16,7 +16,7 @@
 #   a user line, raw or through stdout, before and after the death: absent (refused)
 #   the kernel's record of a fault after the death: present (the reclaimed route carries it)
 # A record held for a driver that never comes back reaches no wire, so its presence is the
-# reclaim. The app waits for the init's report of the death on /init/events and then requires
+# reclaim. The app waits for the init's report of the death on /self/events and then requires
 # -KOS_ECONNREFUSED from a send, so no timing assumption stands in for proof the driver is
 # gone; every verdict after the death is its exit status. The init holds the console authority, which main
 # does not, so its own report of the death is on the wire.

@@ -11,7 +11,7 @@ using namespace ampstop;
 int main()
 {
     Row* const region = rows();
-    if (region == nullptr or kos_notify_bind(kos_grant_notify("/init/events")) != 0)
+    if (region == nullptr or kos_notify_bind(kos_grant_notify("/self/events")) != 0)
     {
         return 1;
     }

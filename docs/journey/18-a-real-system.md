@@ -337,7 +337,7 @@ bring-up, through the class:
         void start(char const* name)
         {
             struct kos_spi_bus_config cfg = {};
-            kos_cap_t const events = kos_grant_notify("/init/events");
+            kos_cap_t const events = kos_grant_notify("/self/events");
             // An engine that polls needs no line.
             if (events != KOS_CAP_NONE)
             {

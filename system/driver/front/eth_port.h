@@ -211,7 +211,7 @@ namespace kickos::eth
         {
             return -KOS_EINVAL;
         }
-        return kos_notify_badge(kos_grant_notify("/init/events"), static_cast<uint32_t>(__builtin_ctz(watched)), out);
+        return kos_notify_badge(kos_grant_notify("/self/events"), static_cast<uint32_t>(__builtin_ctz(watched)), out);
     }
 
     // What an open does around the block. `bring_up` goes from a block that is on to a port that waits for its link,

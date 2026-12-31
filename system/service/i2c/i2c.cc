@@ -231,7 +231,7 @@ namespace
         {
             name_ = name;
             addresses_ = kos_grant_addresses(path, &address_count_);
-            kos_cap_t const events = kos_grant_notify("/init/events");
+            kos_cap_t const events = kos_grant_notify("/self/events");
             // An engine that polls needs no line.
             if (events != KOS_CAP_NONE)
             {

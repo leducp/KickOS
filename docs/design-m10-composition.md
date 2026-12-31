@@ -48,8 +48,8 @@ A resource is named by a path, and the namespace says who defines it:
 | any other path | composition, `serves` | `/svc/sensor`, `/dev/spi0`, `/yolo/my_spi` |
 | `/shm/<region>` | composition, `shared` | `/shm/history` |
 | `/amp/<port>` | the partition's port list (`KICKOS_AMP_PORTS`), a crossing between nodes | `/amp/3` |
-| `/init/events` | the init, for a task that `watches` | |
-| `/init/status` | the init, for a task that `watches`: the status of the tasks it watches, and of those serving the paths it watches, in `watches` order, read-only | |
+| `/self/events` | the init, in each task that `watches`: the task's own notification | |
+| `/self/status` | the init, in each task that `watches`: the status of the tasks it watches, and of those serving the paths it watches, in `watches` order, read-only | |
 
 A raw register window is always under `/raw`, and a task's `devices` list names raw windows
 only. `/dev/<name>` is the class access: a board file's entry where the task runs the engine on
@@ -64,7 +64,7 @@ SPI and UART; I2C and a served device have no such form. An endpoint's
 path is the composition's free choice, each segment of the form `[A-Za-z0-9_][A-Za-z0-9_.-]*`:
 nothing ties it to a board entry, a class or a raw device. Admission refuses the wiring errors, a
 use of a path no task serves and one path served twice, and keeps three prefixes for their
-meaning: `/init` is the init's, `/raw` is the chip's, so no endpoint is served or used under it,
+meaning: `/self` is what a task has of its own, `/raw` is the chip's, so no endpoint is served or used under it,
 and a path under `/amp` is a crossing.
 
 Instance k of a device repeated by `count` is `/raw/<device>/<k>`, and its line is
@@ -422,7 +422,7 @@ gives no right to it, which `devices`, `serves` and `uses` do. A number, a boole
 as `"115200"`, or refused, since YAML would not read it as a string. The task's stack holds a copy of
 the strings, and a board's link refuses a stack too small for them.
 
-**What a task watches.** Each entry of `watches` is one bit of the task's notification `/init/events`,
+**What a task watches.** Each entry of `watches` is one bit of the task's notification `/self/events`,
 the first entry bit 0, and `kos_notify_wait` waits for any of them at once. There is no other wait
 call, whatever the entry is:
 
@@ -579,7 +579,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Encoding**: a table holding more than the 65,535 entries of a kind a 16-bit index reaches,
   or a value that reads as none where none may stand; a window the unit cannot encode and more
   windows for a task than `KICKOS_MAX_THREAD_WINDOWS`, its region budget, a watcher's
-  `/init/status` among them, both of which the spawn checks whether or not the build enforces its
+  `/self/status` among them, both of which the spawn checks whether or not the build enforces its
   unit; a task watching more than the 32 tasks the bits of its notification stand for; on a
   translating board a device window that is not whole pages, which the kernel never maps, a device
   alone in its page being described at page size in the chip file; a shared region rounds up to the
@@ -676,7 +676,7 @@ task      name u32, program u32 (its program, a string the init finds it by),
           priority u8, ceiling u8 (the grant's priority ceiling), cap_slots u8, restart_max u8
 
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
-          status, port; watcher: a signal on the `/init/events` of task `target`, which watches the endpoint
+          status, port; watcher: a signal on the `/self/events` of task `target`, which watches the endpoint
           this task serves; hold_serve, hold_use: the second endpoint of a bus (`reference/bus-service.md`), as the
           two endpoint kinds), flags u8 (ro, uncached; a line: level), cap_slot u16 (the slot a capability-bearing grant
           lands at, or none), name u32 (what the task looks it up by), path u32,
@@ -722,8 +722,8 @@ refused.
 A task's grants are contiguous and in declaration order: the order its entry writes its fields
 in, and each field's items in theirs. `serves` is an endpoint served, each of `uses` an endpoint
 used whose target is the serving task and whose badge carries the chip selects it names and the
-rights it holds, one of a bus followed by its hold endpoint under the same badge, `watches` one notification named `/init/events` and the
-read-only status window `/init/status`, the watcher's own status block, a crossing served or used a
+rights it holds, one of a bus followed by its hold endpoint under the same badge, `watches` one notification named `/self/events` and the
+read-only status window `/self/status`, the watcher's own status block, a crossing served or used a
 `port` grant whose flags are the right the init delegates from the port the kernel seated in root,
 `KOS_CAP_WAIT` to its server and `KOS_CAP_SIGNAL` to a user, its base the port and its target the
 node the partition list names its server, ordering nothing, each of
@@ -763,7 +763,7 @@ installed beside the package's CMake files, where `kickos_compose` finds it.
 | `threads` | the priority range; `KICKOS_MIN_STACK_SIZE` as `min_stack`; `KICKOS_USER_STACK_SIZE`, the stack a runtime spawn defaults to, as `user_stack`; the idle and root stacks; `KICKOS_STACK_ALIGN` as `stack_align` | declared in `cmake/sched_geometry.cmake` and `cmake/stack_geometry.cmake`, and the resolved Kconfig |
 | `descriptions` | the board's chip and board files, by their path beside the manifest, on a board that has them; admission and emission against the manifest read the board and chip there and nowhere else | `platform/<chip>/<board>.yaml` and its chip file, copied beside the manifest |
 | `default` | `composition`, the board's default composition, by its path beside the manifest, on a board that has one, which needs its descriptions | `boards/<board>/composition.yaml`, copied beside the manifest |
-| `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/init/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
+| `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/self/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
 
 A sim build's smallest window is the page size of the host that generated its manifest, the sim's
 `arch_mpu_min_region` being that host's `mprotect` granule, so a sim manifest describes the host
@@ -834,7 +834,7 @@ kernel started. A thread the task creates may read `kos_self()`, but holds only 
 spawn delegates, which the entry passes it.
 
 - `kos_grant_endpoint` and `kos_grant_notify` return `kos_cap_t`.
-- `kos_grant_watch` returns the bit of `/init/events` that a name in the task's `watches` raises, and 0 for any
+- `kos_grant_watch` returns the bit of `/self/events` that a name in the task's `watches` raises, and 0 for any
   other name.
 - `kos_grant_mmio` and `kos_grant_mem` return `kos_window_t`; accessors provide the
   window's address and size. `kos_grant_ports` returns a port-range window whose address
@@ -913,7 +913,7 @@ init spends exactly:
   claimed and waited on;
 - at the spawn, its capability-bearing grants, within `KICKOS_MAX_SPAWN_GRANTS`;
 - its windows within `KICKOS_MAX_THREAD_WINDOWS`: its devices, the regions it maps and, for a
-  watcher, `/init/status`;
+  watcher, `/self/status`;
 - on a translating board, range records of its own space within `KICKOS_ASPACE_RANGES`: two for
   its image, one per thread's stack, one per window, and one for its data mapping, its
   stack block, on which its first thread runs.

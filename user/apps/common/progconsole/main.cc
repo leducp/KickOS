@@ -93,7 +93,7 @@ int main(int argc, char** argv)
         exit(1);
     }
     g_role = argv[2];
-    int const rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int const rc = kos_notify_bind(kos_grant_notify("/self/events"));
     arm("bind", rc == 0, rc);
     kos_cap_t const console = kos_grant_endpoint(argv[1]);
     if (strcmp(g_role, "read") == 0)

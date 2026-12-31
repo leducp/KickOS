@@ -26,8 +26,8 @@ FIELD_LIMIT = 0xFFFE
 STRINGS_LIMIT = 0xFFFFFFFF
 # The most pins one kos_task_create gives.
 PIN_LIMIT = 0xFF
-EVENTS = "/init/events"
-STATUS = "/init/status"
+EVENTS = "/self/events"
+STATUS = "/self/status"
 CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "watcher",
                     "hold_serve", "hold_use")
 WINDOW_KINDS = ("window", "ports", "region", "status")

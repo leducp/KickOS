@@ -267,7 +267,7 @@ namespace
 
 int main(int, char**)
 {
-    int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
     if (rc != 0)
     {
         printf("[ethecho] ERROR: kos_notify_bind: %d\n", static_cast<int>(rc));

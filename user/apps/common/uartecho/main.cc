@@ -96,7 +96,7 @@ namespace
 
 int main(int, char**)
 {
-    int rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int rc = kos_notify_bind(kos_grant_notify("/self/events"));
     verdict("bind", rc == 0, rc);
     g_event = kos_grant_watch("/dev/uart1");
     rc = kos_pinmux_set(TX.pin, HEARS_ITSELF);

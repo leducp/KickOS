@@ -364,7 +364,7 @@ namespace
         EXPECT_EQ(told[0].deaths, 1u);
         EXPECT_EQ(told[0].restarts_left, 2u);
         EXPECT_EQ(told[0].state, kickos::init::STATUS_ALIVE);
-        // The raise is bit 0 of health's notification, the one /init/events delegates it.
+        // The raise is bit 0 of health's notification, the one /self/events delegates it.
         size_t const events = fake::spawned("health").at(0)->caps.at(0).object;
         EXPECT_EQ(fake::objects()[events].pending, 1u << 0);
     }

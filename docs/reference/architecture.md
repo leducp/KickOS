@@ -1305,7 +1305,7 @@ never the reverse.** A driver is packaged as an in-process CLASS, as a shared SE
 
 **Writing your own driver** is writing a program. Its `main()` opens the device by the path its `args` give,
 or takes the registers with `kos_grant_mmio`, then loops on `kos_reply_recv` over the endpoint its composition
-has it serve. It gives that call the bits of `/init/events` its lines raise, so one thread serves both its
+has it serve. It gives that call the bits of `/self/events` its lines raise, so one thread serves both its
 clients and its device. It ends with an errno when it cannot start. The composition gives it the rest:
 `devices`, `watches`, `serves`. `system/service/uart/uart.cc` is the full example, with interrupts, rights and
 queues; `user/apps/common/drvready/latecon.cc` is the smallest one, polled.
@@ -1621,7 +1621,7 @@ feeds the slave app.
   line or console asks the creator for `AUTH_MEMORY`, `AUTH_IRQ` or `AUTH_CONSOLE`.
 - **A driver's start.** A driver is a program like any other, and the init starts it as it starts every
   task: it claims each line at the trigger its chip file states, on the core the task runs on, binds a line
-  of a device the task watches to its bit of `/init/events`, and passes the windows, capabilities and pins
+  of a device the task watches to its bit of `/self/events`, and passes the windows, capabilities and pins
   the composition gives. The task that takes the console gets it by the init's own call ahead of the create
   (`console.md`, *Capability handover*). The init holds one task's lines while it starts it, which the
   composition tool counts in its budget. The kernel still reads the declaration's devices and lines, to

@@ -45,7 +45,7 @@ namespace
 
 int main(int, char**)
 {
-    int rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    int rc = kos_notify_bind(kos_grant_notify("/self/events"));
     arm("bind", rc == 0, rc);
     for (int32_t i = 0; i < 2; i++)
     {

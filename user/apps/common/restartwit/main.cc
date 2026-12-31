@@ -8,10 +8,10 @@
 
 int main(int, char**)
 {
-    kos_cap_t const events = kos_grant_notify("/init/events");
+    kos_cap_t const events = kos_grant_notify("/self/events");
     if (kos_notify_bind(events) != 0)
     {
-        kos::print("[restartwit] ERROR: no /init/events to wait the witness's deaths on\n");
+        kos::print("[restartwit] ERROR: no /self/events to wait the witness's deaths on\n");
         kos_exit(3);
     }
     struct kos_task_status s = {};

@@ -41,7 +41,7 @@ struct kos_eth_link_state link = {0};
 struct kos_eth_config cfg = {0};
 cfg.rx_count = 8;
 cfg.tx_count = 8;
-kos_notify_bind(kos_grant_notify("/init/events"));
+kos_notify_bind(kos_grant_notify("/self/events"));
 uint32_t const event = kos_grant_watch("/dev/eth0");
 int32_t rc = kos_eth_open(&port, "/dev/eth0", &cfg);
 while (rc == 0 && link.up == 0)

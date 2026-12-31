@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // A watcher's status block: one record per task it watches, in `watches` order, written by the
-// init alone and mapped read-only into that watcher as /init/status.
+// init alone and mapped read-only into that watcher as /self/status.
 
 #ifndef KICKOS_SYS_INIT_STATUS_H
 #define KICKOS_SYS_INIT_STATUS_H

@@ -4,7 +4,7 @@
 // The lookups against qemu-arm64.yaml with the sensor taking the RTC's alarm line and health
 // watching app, sensor and the sensor's endpoint, and a two-page /shm/log declared ahead of /shm/history: sensor holds
 // the RTC window at place 0, the alarm at slot 0, its served endpoint at slot 1, the history at
-// place 1 and the log at place 2; health holds /init/events at slot 0, the status block at place
+// place 1 and the log at place 2; health holds /self/events at slot 0, the status block at place
 // 0 and the history at place 1.
 
 #include "lookup_seam.h"
@@ -126,7 +126,7 @@ namespace
 
     TEST_F(Lookup, a_notification_is_found_at_its_slot)
     {
-        EXPECT_EQ(seam::grant_notify(seam::task("health"), "/init/events"), CAP0 + 0u);
+        EXPECT_EQ(seam::grant_notify(seam::task("health"), "/self/events"), CAP0 + 0u);
     }
 
     TEST_F(Lookup, a_device_window_is_where_the_kernel_answers_it)
@@ -195,8 +195,8 @@ namespace
 
         seam::StatusBlock block(PAGE);
         as_health(block);
-        expect_no_window(seam::grant_mem(seam::task("health"), "/init/status"));
-        EXPECT_EQ(seam::grant_endpoint(seam::task("health"), "/init/events"), KOS_CAP_NONE);
+        expect_no_window(seam::grant_mem(seam::task("health"), "/self/status"));
+        EXPECT_EQ(seam::grant_endpoint(seam::task("health"), "/self/events"), KOS_CAP_NONE);
     }
 
     TEST_F(Lookup, an_absent_name_answers_invalid)
@@ -207,7 +207,7 @@ namespace
         EXPECT_EQ(seam::grant_endpoint(app, "/svc/sens"), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_endpoint(app, ""), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_endpoint(app, nullptr), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_notify(seam::task("sensor"), "/init/events"), KOS_CAP_NONE);
+        EXPECT_EQ(seam::grant_notify(seam::task("sensor"), "/self/events"), KOS_CAP_NONE);
         expect_no_window(seam::grant_mmio(app, "/raw/rtc"));
         expect_no_window(seam::grant_mem(app, "/shm/history"));
         EXPECT_EQ(seam::grant_irq(app, "alarm").cap, KOS_CAP_NONE);
@@ -218,7 +218,7 @@ namespace
     {
         as_sensor();
         EXPECT_EQ(seam::grant_endpoint(nullptr, "/svc/sensor"), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_notify(nullptr, "/init/events"), KOS_CAP_NONE);
+        EXPECT_EQ(seam::grant_notify(nullptr, "/self/events"), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_watch(nullptr, "sensor"), 0u);
         expect_no_window(seam::grant_mmio(nullptr, "/raw/rtc"));
         expect_no_window(seam::grant_mem(nullptr, "/shm/history"));

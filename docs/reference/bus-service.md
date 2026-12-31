@@ -522,7 +522,7 @@ There is no separate client API. A task calls the SPI class, and says which of t
 - **an own bus**, `kos_spi_bus_open(&bus, name, &cfg)`: the task drives the board device `name` itself. The
   chip's engine runs the transfer in the calling thread, with no message. `cfg.events` is the bits the lines of
   the bus raise in the notification the thread has bound: a task that watches the bus binds
-  `kos_grant_notify("/init/events")` and passes `kos_grant_watch(name)`. An engine that polls reads none. The open arms those
+  `kos_grant_notify("/self/events")` and passes `kos_grant_watch(name)`. An engine that polls reads none. The open arms those
   lines before it starts the controller. It answers `-KOS_ENOENT` for a name
   no SPI device of the board has, and `-KOS_EACCES` for one whose controller the task does not hold.
 - **a served bus**, `kos_spi_bus_connect(&bus, path)`: another task drives it, and each call is a message of

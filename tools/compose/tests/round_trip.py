@@ -84,7 +84,7 @@ EXPECTED = {
         ("string", {"offset": "13"}, {"text": "/raw/usic0/ch0"}),
         ("region", {"name": "/shm/history"}, {"size": "0x40", "flags": "-"}),
         ("grant", {"kind": "region", "flags": "-"}, {"window": "0", "target": "0"}),
-        ("grant", {"kind": "status", "window": "0"}, {"path": "/init/status", "flags": "ro", "cap_slot": "none",
+        ("grant", {"kind": "status", "window": "0"}, {"path": "/self/status", "flags": "ro", "cap_slot": "none",
                                                       "size": "0x20"}),
         ("grant", {"kind": "region", "flags": "ro"}, {"window": "1"}),
     ],
