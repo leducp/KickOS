@@ -2352,14 +2352,36 @@ RV64_AMP = amp_of(RV64_MANIFEST, 1, "[[0, 2], [1, 3]]", "0x200000", "cached",
                   "[[0x80000000, 0x2000000], [0x82000000, 0x1C00000]]", "[0x83C00000, 0x400000]")
 RV64_CONSOLES = mutate(RV64_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart0, none]\n")])[0]
 RV64_PAIR = (PING % ("qemu-riscv64", "", 8192), PONG % ("qemu-riscv64", "", 8192))
-DUO_AMP = amp_of(manifest_of("milkv-duo", "cv1800b", "rv64imac",
-                             TRANSLATING.replace("thread_windows: 4", "thread_windows: 8"), 1, ARM64_POOLS, (2304, 12288, 4096, 20480)),
-                 1, "[[0, 2], [1, 3]]", "0x100000", "uncached",
+DUO_MANIFEST = manifest_of("milkv-duo", "cv1800b", "rv64imac",
+                           TRANSLATING.replace("thread_windows: 4", "thread_windows: 8"), 1, ARM64_POOLS, (2304, 12288, 4096, 20480))
+DUO_AMP = amp_of(DUO_MANIFEST, 1, "[[0, 2], [1, 3]]", "0x100000", "uncached",
                  "[[0x80000000, 0x2000000], [0x82000000, 0x1E00000]]", "[0x83E00000, 0x200000]")
 DUO_CONSOLES = mutate(DUO_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart0, none]\n")])[0]
 DUO_THREE = mutate(DUO_CONSOLES, [("    nodes: 2\n    consoles: [/raw/uart0, none]\n", "    nodes: 3\n    consoles: [/raw/uart0, none, none]\n"),
                                   ("[0x82000000, 0x1E00000]]", "[0x82000000, 0x1000000], [0x83000000, 0xE00000]]")])[0]
 DUO_PAIR = (PING % ("milkv-duo", "", 8192), PONG % ("milkv-duo", "", 8192))
+
+# UART1 and I2C0, which the board wires to the same two pins.
+DUO_SHARED_PINS = """version: 1
+board: milkv-duo
+stdout: kernel
+ends: never
+heap: 0
+tasks:
+  - name: bus
+    program: bus_main
+    stack: 8192
+    priority: 9
+    ceiling: 9
+    devices: [/raw/i2c0]
+    accepts: [bus_master]
+  - name: port
+    program: port_main
+    stack: 8192
+    priority: 9
+    ceiling: 9
+    devices: [/raw/uart1]
+"""
 
 
 # The pads open to every node, as no chip file states them, so that node 1 may hold pins.
@@ -2952,6 +2974,11 @@ SCENARIOS = [
                                                                          "  /dev/spi1:\n    device: /raw/dspi1\n"
                                                                          "    chip_selects: [PTC4]\n")])),
                                manifest=K64F_MANIFEST, names="pin `PTC4` of board device `/dev/spi1`, which task `first`")),
+    ("ownership.pin", composed("milkv-duo.yaml", DUO_SHARED_PINS, [], [("    devices: [/raw/uart1]", "ownership.pin")] * 2,
+                               manifest=DUO_MANIFEST, names="of board device `/dev/uart1`, which task `bus` holds")),
+    (None, composed("milkv-duo.yaml", DUO_SHARED_PINS, [("    devices: [/raw/uart1]\n", "")], [], manifest=DUO_MANIFEST)),
+    (None, composed("milkv-duo.yaml", DUO_SHARED_PINS, [("    devices: [/raw/i2c0]\n    accepts: [bus_master]\n", "")], [],
+                    manifest=DUO_MANIFEST)),
     (None, on_rv64([], [])),
     ("memory.uncached", on_rv64([("cache: cached", "cache: uncached")], [("    cache: uncached", "memory.uncached")])),
     ("encoding.page", on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/scratch]")],

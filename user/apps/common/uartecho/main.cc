@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// /dev/uart1 opened by name and heard on its own TXD pad, with no wire: a word that also routes that
-// pad's level to RXD's input signal. The pad has that word before the open, which must take it back by
-// routing the row's pins, so the line does not come back. The app then gives it the word again and hears
-// the line, and takes it back and hears it no more. The RXD pin's own routing shows on a wire alone.
-// It hears by waiting on what it watches, its own UART, whose line raises the bit.
+// /dev/uart1 opened by name and heard through a loop inside the chip, with no wire. The loop is on before
+// the open, which must take it off, so the line does not come back. The app then puts it on again and
+// hears the line, and takes it off and hears it no more. It hears by waiting on what it watches, its own
+// UART, whose line raises the bit.
 //
-// Such a word exists where a GPIO matrix sits between the pads and the UART, on the ESP parts alone
-// (arch/common/esp_pinmux.h). On a wire from TXD to RXD the first arm would hear the line, so it needs
-// none.
+// On the ESP parts the loop is a word of the TXD pad that also routes the pad's level to RXD's input signal
+// (arch/common/esp_pinmux.h), and the open takes it off by routing the row's pins. On the CV1800B it is the
+// UART's own loopback, which leaves the pads out. The pins' routing to the RXD input shows on a wire alone,
+// and a wire from TXD to RXD would bring the line back in the arms that expect none.
 
 #include <kickos/driver/board_lookup.h>
 #include <kickos/driver/uart.h>
@@ -18,7 +18,13 @@
 #include <kickos/sys.h>
 #include <kickos/sys/uart.h>
 
+#if KICKOS_UARTECHO_MCR
+#include <kickos/chip_limits.h> // KICKOS_PIN_*
+#include <kickos/io/mmio.h>
+#include <regs/ns16550.h>
+#else
 #include <board_devices.h>
+#endif
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -26,6 +32,32 @@
 
 namespace
 {
+#if KICKOS_UARTECHO_MCR
+    // The wires of i2cloop may be on: GP9, the far end of TXD's, is a chip select from power-up, an output.
+    int let_go_of_the_wires()
+    {
+        constexpr uint32_t GPIO_PULLED_UP = 0x3014u; // platform/cv1800b/chip.yaml, `pad`
+        int const rc = kos_pinmux_set(KICKOS_PIN_SD1_D3, GPIO_PULLED_UP);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        return kos_pinmux_set(KICKOS_PIN_SD1_D0, GPIO_PULLED_UP);
+    }
+
+    int loop(bool on)
+    {
+        namespace ns = kickos::ns16550;
+        uintptr_t const mcr = reinterpret_cast<uintptr_t>(kos_window_addr(kos_grant_mmio("/raw/uart1"))) + ns::REG_MCR;
+        uint32_t value = ns::MCR_DTR | ns::MCR_RTS;
+        if (on)
+        {
+            value |= ns::MCR_LOOP;
+        }
+        r32(mcr) = value;
+        return 0;
+    }
+#else
     namespace board = KICKOS_CHIP_NAMESPACE::board;
 
     // esp_pinmux.h: route the pad to the input signal in [23:16], with the pad's input buffer on.
@@ -45,7 +77,17 @@ namespace
     static_assert((RX_INPUT & IN_ROUTE) != 0u, "RXD reaches the UART past the matrix");
     constexpr uint32_t HEARS_ITSELF = TX.select | FUN_IE | RX_INPUT;
 
-    constexpr unsigned char LINE[] = "uartecho: heard on its own pad\n";
+    int loop(bool on)
+    {
+        if (on)
+        {
+            return kos_pinmux_set(TX.pin, HEARS_ITSELF);
+        }
+        return kos_pinmux_set(TX.pin, TX.select);
+    }
+#endif
+
+    constexpr unsigned char LINE[] = "uartecho: heard through a loop\n";
     constexpr uint32_t LINE_LEN = sizeof(LINE) - 1u;
     constexpr int64_t SETTLE_NS = 5000000; // longer than the line takes at 115200 baud
 
@@ -99,8 +141,16 @@ int main(int, char**)
     int rc = kos_notify_bind(kos_grant_notify("/self/events"));
     verdict("bind", rc == 0, rc);
     g_event = kos_grant_watch("/dev/uart1");
-    rc = kos_pinmux_set(TX.pin, HEARS_ITSELF);
-    verdict("RXD on the TXD pad before the open", rc == 0, rc);
+#if KICKOS_UARTECHO_MCR
+    rc = let_go_of_the_wires();
+    verdict("GP8 and GP9 are inputs", rc == 0, rc);
+    if (rc != 0)
+    {
+        exit(1);
+    }
+#endif
+    rc = loop(true);
+    verdict("the loop on before the open", rc == 0, rc);
 
     struct kos_uart_stats stats = {};
     struct kos_uart_config cfg = {};
@@ -119,15 +169,15 @@ int main(int, char**)
     }
 
     int heard = echo(&uart);
-    verdict("the open gave the TXD pad its row's word", heard == 0, heard);
+    verdict("the open took the loop off", heard == 0, heard);
 
-    rc = kos_pinmux_set(TX.pin, HEARS_ITSELF);
-    verdict("RXD on the TXD pad", rc == 0, rc);
+    rc = loop(true);
+    verdict("the loop on", rc == 0, rc);
     heard = echo(&uart);
-    verdict("the line heard on its own pad", heard == static_cast<int>(LINE_LEN), heard);
+    verdict("the line heard through the loop", heard == static_cast<int>(LINE_LEN), heard);
 
-    rc = kos_pinmux_set(TX.pin, TX.select);
-    verdict("the TXD pad alone", rc == 0, rc);
+    rc = loop(false);
+    verdict("the loop off", rc == 0, rc);
     heard = echo(&uart);
     verdict("the line heard no more", heard == 0, heard);
 

@@ -54,6 +54,9 @@ devices:
         number: { main: { value: 44, ref: "Table 3-5 interrupt sources, p.115" }, second: { value: 30, ref: "C906L_intr_num, seen on the board" } }
         trigger: level
     ref: "1.5 Memory map, p.31"
+  # Nothing here switches it: its clocks run (clk_en_1 bits 16 and 17, 3.2.9) and it is out of reset (SOFT_RSTN_0
+  # bit 24, 3.1.3.2) from power-up, and U-Boot leaves them so (read on the board).
+  uart1: { window: [0x04150000, 0x10000], classes: { uart: [tx, rx] }, lines: { irq: { number: { main: 45, second: 31 }, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Two devices inside the chip answer on this bus, 0x56 and 0x57 (measured). 0x56 is the address the datasheet
   # gives the debug firewall (13.2.3). What 0x57 reaches is not documented, so the holder of this bus is
   # trusted as a bus master until it is known.
@@ -154,22 +157,22 @@ pins:
   SD0_CLK: { f1: i2c1.sda, f2: spi0.sck, gpio: gpio0.7 }
   SD0_CMD: { f1: i2c1.scl, f2: spi0.sdo, gpio: gpio0.8 }
   SD0_D0: { f2: spi0.sdi, gpio: gpio0.9 }
-  SD0_D1: { f1: i2c1.sda, gpio: gpio0.10 }
-  SD0_D2: { f1: i2c1.scl, gpio: gpio0.11 }
+  SD0_D1: { f1: i2c1.sda, gpio: gpio0.10, f4: uart1.tx }
+  SD0_D2: { f1: i2c1.scl, gpio: gpio0.11, f4: uart1.rx }
   SD0_D3: { f2: spi0.cs_x, gpio: gpio0.12 }
   SD0_CD: { gpio: gpio0.13 }
   SD0_PWR_EN: { gpio: gpio0.14 }
   SPK_EN: { gpio: gpio0.15 }
-  UART0_TX: { f0: uart0.tx, gpio: gpio0.16 }
-  UART0_RX: { f0: uart0.rx, gpio: gpio0.17 }
+  UART0_TX: { f0: uart0.tx, gpio: gpio0.16, f4: uart1.tx }
+  UART0_RX: { f0: uart0.rx, gpio: gpio0.17, f4: uart1.rx }
   SPINOR_HOLD_X: { gpio: gpio0.26 }
   SPINOR_SCK: { gpio: gpio0.22 }
   SPINOR_MOSI: { gpio: gpio0.25 }
   SPINOR_WP_X: { gpio: gpio0.27 }
   SPINOR_MISO: { gpio: gpio0.23 }
   SPINOR_CS_X: { gpio: gpio0.24 }
-  IIC0_SCL: { gpio: gpio0.28, f4: i2c0.scl }
-  IIC0_SDA: { gpio: gpio0.29, f4: i2c0.sda }
+  IIC0_SCL: { f1: uart1.tx, gpio: gpio0.28, f4: i2c0.scl }
+  IIC0_SDA: { f1: uart1.rx, gpio: gpio0.29, f4: i2c0.sda }
   AUX0: { gpio: gpio0.30 }
   PWR_SEQ2: { gpio: gpio4.4 }
   SD1_GPIO1: { gpio: gpio4.26 }

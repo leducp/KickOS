@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The wires of i2cloop, GP0 to GP9 and GP1 to GP8, may stay on: main holds GP8 and GP9 to make them inputs.
+
+version: 1
+board: milkv-duo
+stdout: kernel
+ends: main
+heap: 16384
+
+tasks:
+  - name: main
+    program: main
+    stack: 8192
+    priority: 10
+    ceiling: 10
+    devices: [/raw/uart1]
+    pins: [SD1_D0, SD1_D3] # GP8 and GP9
+    watches: [/dev/uart1]
