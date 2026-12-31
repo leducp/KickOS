@@ -29,6 +29,8 @@ TASK_FIELDS = (
 BUDGET_BITS = 32
 # The cores a task's 32-bit core mask names.
 CORES = 32
+# KOS_RESTART_ALWAYS (<kickos/sys/table.h>).
+RESTART_ALWAYS = 255
 # What YAML reads a plain scalar as.
 YAML_STRING = "tag:yaml.org,2002:str"
 YAML_KINDS = {
@@ -355,7 +357,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     served = serve_endpoints(f, tasks)
     stdout = check_order(f, top, tasks, named, served, shared, manifest)
     check_watched_paths(f, tasks, served, chip, board, manifest, seat)
-    check_restart(f, top, named)
+    check_ends(f, top, named)
     if chip is not None:
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
         check_kernel_console_line(f, tasks, chip, board)
@@ -878,9 +880,7 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
     if "accepts" in values:
         task.accepts = check_accepts(f, values["accepts"], "%s accepts" % what, TASK_LIMITATIONS)
     if "restart" in values:
-        restart = f.fields(values["restart"], "%s restart" % what, ("max",), ("max",))
-        if restart is not None and "max" in restart:
-            task.restart_max = f.integer(restart["max"], "%s restart max" % what, 8)
+        task.restart_max = read_restart(f, values["restart"], "%s restart" % what)
     if "start" in values:
         task.on_request = f.enum(values["start"], "%s start" % what, ("init", "on_request")) == "on_request"
     if "budgets" in values:
@@ -895,6 +895,23 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
                          "%s starts on request, from a creator that passes it what it holds, so the init "
                          "grants it nothing and it has no `%s`" % (what, field))
     return task
+
+
+def read_restart(f, node, what):
+    """How many times the task is started again, RESTART_ALWAYS for `always`."""
+    if isinstance(node, ScalarNode):
+        if f.enum(node, what, ("always",)) is None:
+            return 0
+        return RESTART_ALWAYS
+    values = f.fields(node, what, ("max",), ("max",))
+    if values is None or "max" not in values:
+        return 0
+    most = f.integer(values["max"], "%s max" % what, 8)
+    if most == RESTART_ALWAYS:
+        f.refuse(values["max"], "form.range",
+                 "%s max is %d, and a count goes to %d; `restart: always` has no count"
+                 % (what, most, RESTART_ALWAYS - 1))
+    return most
 
 
 def read_args(f, node, what):
@@ -1994,14 +2011,11 @@ def check_psci(f, admitted):
                  "where the firmware answers PSCI" % (admitted.psci_from, cores, admitted.chip.name))
 
 
-def check_restart(f, top, named):
-    """A task that ends the system starts once."""
+def check_ends(f, top, named):
+    """The task that ends the system is one the init starts."""
     ending = None
     if "ends" in top and isinstance(top["ends"], ScalarNode):
         ending = named.get(top["ends"].value)
-    if ending is not None and ending.restart_max:
-        f.refuse(ending.nodes["restart"], "restart.ends",
-                 "%s ends the system, `ends` naming it, so it is never restarted" % ending.label())
     if ending is not None and ending.on_request:
         f.refuse(top["ends"], "form.inapplicable",
                  "%s starts on request, and `ends` names a task the init starts" % ending.label())

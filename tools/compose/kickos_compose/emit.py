@@ -8,7 +8,7 @@
 import os
 
 from .chip import pin_id
-from .composition import Cache, admit_composition, amp_port, read_composition, region_size
+from .composition import RESTART_ALWAYS, Cache, admit_composition, amp_port, read_composition, region_size
 from .descriptions import host_runs
 from .manifest import AUTHORITIES, read_manifest
 from . import pmp
@@ -636,7 +636,10 @@ def render(table, source, composition=None, output="table.c"):
             out.append("            .stack = %d," % task.stack)
             out.append("            .ceiling = %d," % task.ceiling)
             out.append("            .priority = %d," % task.priority)
-            out.append("            .restart_max = %d," % task.restart_max)
+            restart_max = "%d" % task.restart_max
+            if task.restart_max == RESTART_ALWAYS:
+                restart_max = "KOS_RESTART_ALWAYS"
+            out.append("            .restart_max = %s," % restart_max)
             flags = []
             if task.console:
                 flags.append("KOS_TABLE_TASK_CONSOLE")

@@ -709,6 +709,11 @@ COMPOSITION_ARMS = [
     ("form.range", "qemu-x86_64.yaml", [("    priority: 8\n", "    priority: 256\n")], False),
     ("form.range", "qemu-x86_64.yaml", [("    stack: 8192\n", "    stack: 0x100000000\n")], False),
     ("form.range", "qemu-arm64.yaml", [("restart: { max: 3 }", "restart: { max: 256 }")], False),
+    ("form.range", "qemu-arm64.yaml", [("restart: { max: 3 }", "restart: { max: 255 }")], False),
+    (None, "qemu-arm64.yaml", [("restart: { max: 3 }", "restart: { max: 254 }")], False),
+    (None, "qemu-arm64.yaml", [("restart: { max: 3 }", "restart: always")], False),
+    ("form.enum", "qemu-arm64.yaml", [("restart: { max: 3 }", "restart: never")], False),
+    ("form.type", "qemu-arm64.yaml", [("restart: { max: 3 }", "restart: [always]")], False),
     ("form.range", "qemu-arm64.yaml", [("    size: 64\n", "    size: 0x100000000\n")], False),
     ("form.range", "qemu-arm64.yaml", [("heap: 65536\n", "heap: 0x100000000\n")], False),
     ("form.range", "qemu-arm64.yaml", [("    core: 2\n", "    core: 32\n")], False),
@@ -830,7 +835,8 @@ COMPOSITION_ARMS = [
      [ARM64_OWN_UART, ("    watches: [/dev/uart1]\n", "    watches: [/dev/uart1]\n    lines: { irq: /raw/uart1/global }\n")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /shm/histories: ro }")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("ends: never", "ends: main")], False),
-    ("restart.ends", "qemu-arm64.yaml", [("ends: never", "ends: sensor")], True),
+    (None, "qemu-arm64.yaml", [("ends: never", "ends: sensor")], False),
+    (None, "qemu-arm64.yaml", [("ends: never", "ends: sensor"), ("restart: { max: 3 }", "restart: always")], False),
     (None, "xmc4800-relax.yaml", [sensor_args('[/dev/uart1, -v, yes, "115200", \'true\', "", "a b", "\\u00e9\\n"]')], False),
     (None, "xmc4800-relax.yaml", [sensor_args("[]")], False),
     ("form.type", "xmc4800-relax.yaml", [sensor_args("/dev/uart1")], False),
@@ -925,7 +931,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 15
+  table: 16
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -977,7 +983,7 @@ threads:
   root_stack: 4096
   stack_align: 16
 init:
-  status_record_size: 8
+  status_record_size: 12
   private_record_size: 64
   free_regions: 5
 descriptions:
@@ -1412,7 +1418,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 15\n", "  table: 15\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 16\n", "  table: 16\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1441,11 +1447,11 @@ MANIFEST_ARMS = [
     ("form.missing", [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n", "  enforced: false\n")], True),
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 15\n", "  table: 9\n")], False),
+    ("form.version", [("  table: 16\n", "  table: 9\n")], False),
     ("form.boolean", [("  enforced: true\n", "  enforced: yes\n")], False),
     ("form.type", [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: six\n")], False),
     ("form.type", [("  chip: platform/xmc4800/chip.yaml\n", "  chip: [platform/xmc4800/chip.yaml]\n")], False),
-    ("form.range", [("  table: 15\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 16\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
     ("form.missing", [("  select_bits: %d\n" % SELECT_BITS, "")], True),
@@ -1461,15 +1467,15 @@ MANIFEST_ARMS = [
     ("form.missing", [("    window_cache: uncached\n", "")], True),
     ("form.enum", [("    window_cache: uncached\n", "    window_cache: writeback\n")], False),
     (None, [("window_rule: pow2", "window_rule: granule")], False),
-    ("form.missing", [("init:\n  status_record_size: 8\n  private_record_size: 64\n  free_regions: 5\n", "")],
+    ("form.missing", [("init:\n  status_record_size: 12\n  private_record_size: 64\n  free_regions: 5\n", "")],
      True),
     ("form.missing", [("  free_regions: 5\n", "")], True),
     ("form.range", [("  free_regions: 5\n", "  free_regions: 256\n")], False),
-    (None, [("  status_record_size: 8\n", "  status_record_size: 0xFFFF\n")], False),
-    ("form.missing", [("  status_record_size: 8\n", "")], True),
+    (None, [("  status_record_size: 12\n", "  status_record_size: 0xFFFF\n")], False),
+    ("form.missing", [("  status_record_size: 12\n", "")], True),
     ("form.missing", [("  private_record_size: 64\n", "")], True),
     ("form.unknown-field", [("  private_record_size: 64\n", "  private_record_size: 64\n  stack: 4096\n")], False),
-    ("form.range", [("  status_record_size: 8\n", "  status_record_size: 0x10000\n")], False),
+    ("form.range", [("  status_record_size: 12\n", "  status_record_size: 0x10000\n")], False),
     (None, [("  enforced: true\n", "  enforced: false\n")], False),
     (None, [("  enforced: true\n", "  enforced: false\n"), ("window_rule: pow2", "window_rule: granule")], False),
     (None, [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n",
@@ -3053,8 +3059,8 @@ SCENARIOS = [
                                 [("[0x4002C000, 0x40]", "[0x4002C008, 0x40]")], manifest=K64F_NO_UNIT)),
     (None, on_k64f(K64F_UNGUARDED, [], [("[0x4002C000, 0x40]", "[0x4002C010, 0x40]")], manifest=K64F_NO_UNIT)),
     ("supply.arena", on_xmc(XMC_ODD_REGION, [("version: ", "supply.arena")],
-                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x63F0"))], XMC_NO_UNIT)),
-    (None, on_xmc(XMC_ODD_REGION, [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x6400"))], XMC_NO_UNIT)),
+                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x6400"))], XMC_NO_UNIT)),
+    (None, on_xmc(XMC_ODD_REGION, [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x6410"))], XMC_NO_UNIT)),
     ("ownership.device", diagnostic_app("pvprobe", U0C1, [("    devices: ", "ownership.device")])),
     ("ownership.device", diagnostic_app("inprstorm", U0C1, [("    devices: ", "ownership.device")])),
     (None, partitioned("arm64", ARM64_PAIR, {}, [], ARM64_AMP)),

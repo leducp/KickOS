@@ -363,7 +363,7 @@ or `rw`;
 raw devices, one task to a pin, the diagnostic LED's among them; `authority`, the kernel authorities it holds; `accepts`, the grant-level
 limitations it runs with; `budgets`, its own figure per budget kind, refused below what the
 composition shows it holding; `caps`, the slots of its capability table, refused below what it is
-passed; `restart: { max: N }`; and `start`, `init` (the default: the init starts
+passed; `restart` (*When a task ends*, below); and `start`, `init` (the default: the init starts
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
 only what that creator passes, its argv included, so it takes no `args`, `uses`, `maps`, `devices`,
 `lines`, `watches` or `restart` and is never `ends`. It may `serves`: the create takes the
@@ -535,9 +535,42 @@ accepts a cached window there. And `uncached` is refused where the protection un
 cannot express a memory type and the memory is data-cached; where the part has no data cache
 over it, as the ESP32-C6's SRAM has none, both values are equivalent and both admitted.
 
-`ends: never` keeps the init resident until reset. `ends: <task>` ends the system when that
-task's entry returns or calls `exit`, or the task faults, which is how a plain app's `main`
-returning shuts the system down.
+**When a task ends.** A task ends when its `main` returns, when it calls `exit`, or when it faults.
+`restart` says how many times the init then starts it again, whatever its status:
+
+- absent: never. The task is over;
+- `restart: { max: N }`: N times, 254 at most, for the life of the system. Nothing gives a used one back;
+- `restart: always`: every time, for the life of the system.
+
+A task that ran and ended is started again without a pause, also one that ends at once each time. A start that
+fails counts as a death, and the init waits 100 ms, or until something else happens, before it tries again.
+It reports each failure. Under `always` it reports the first one and stays silent until a start succeeds.
+
+`ends` names the task whose work is the system's, or `never`, which keeps the init resident until reset. The
+rule is the same for every task, plus one line for this one: **status 0 from the task `ends` names ends the
+system.** So:
+
+- it returns 0: its work is done, and the system ends at once with status 0, whatever restarts are left;
+- it faults or gives another status: it is started again if a restart is left. If none is, the system ends
+  with that status;
+- it cannot run any more, its last start refused or a server it uses dead for good: the system ends with
+  `KOS_EXIT_CANCELLED`.
+
+A plain app's `main` has no `restart`, so its return, whatever the status, shuts the system down.
+
+```yaml
+ends: main
+
+tasks:
+  - name: main
+    program: main
+    priority: 2
+    restart: always
+```
+
+A watcher reads what happened with `kos_task_status`. `deaths` counts on 32 bits and stops at its highest
+value, so it never goes back to a small one. `restarts_left` goes down to 0 with a count, and stays
+`KOS_RESTART_ALWAYS` (255) under `always`.
 
 **A plain app uses a default composition file.** Each
 board carries `boards/<board>/composition.yaml`, from which the kernel package builds and exports
@@ -570,7 +603,6 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   `order.forward`. A watched node that is this one; a `uses` or
   `watches` naming a task started on request, which the init never starts; a watched path the task does not use; a watched device the task drives itself that
   has no line, or whose lines another watched one has. `form.inapplicable`.
-- **Restart**: `restart` on the task `ends` names, whose one exit ends the system. `restart.ends`.
 - **Ownership**: a window, a line or a gate around them held twice; a kernel-owned device named
   in a grant; the line of a module that the kernel holds for its console on another channel; the board's console device granted to a task `stdout` does not name. Within a chip file, no
   window or port range overlaps another.
@@ -674,6 +706,7 @@ task      name u32, program u32 (its program, a string the init finds it by),
           first_watch u16, watch_count u16  -> ref[]: the tasks it watches, a path's being its server, and the AMP nodes
           first_pin u16, pin_count u16      -> pin[]: the pins the init gives it
           priority u8, ceiling u8 (the grant's priority ceiling), cap_slots u8, restart_max u8
+          (255, KOS_RESTART_ALWAYS: `restart: always`)
 
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port; watcher: a signal on the `/self/events` of task `target`, which watches the endpoint
@@ -890,9 +923,10 @@ as long as its deadline allows.
 4. If resident, wait for notifications. Read each reported task's state, a failed start being a
    death; start newly unblocked tasks in file order only when the server instance is still live
    and ready. Release the dead task, tell watchers, and restart it with the same grants while its
-   count remains. Once retries are spent, drop HANDOUT so callers get `-KOS_ECONNREFUSED`, and
+   count remains, or always. A failed start is tried again after 100 ms or at the next event, so it holds back no
+   other task. Once retries are spent, drop HANDOUT so callers get `-KOS_ECONNREFUSED`, and
    mark its pending dependants as dependency-down.
-5. End the system when the declared ending condition occurs.
+5. End the system when the task `ends` names gives status 0, or is over with no restart left.
 
 **What one task costs**, which admission counts against the manifest's pools and budgets and the
 init spends exactly:

@@ -426,7 +426,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 15\n", "  table: 9\n")]
+        edits = [("  table: 16\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])
@@ -718,6 +718,14 @@ class Emitted(unittest.TestCase):
         for decl in decls:
             self.assertEqual(decl["CAP_SLOTS"] % 8, 0)
         return pools, decls, init
+
+    def test_a_restart_without_a_count_is_named_in_the_table(self):
+        for restart, stated in (("always", "KOS_RESTART_ALWAYS"), ("{ max: 254 }", "254")):
+            refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("restart: { max: 3 }", "restart: " + restart)])
+            self.assertEqual(refusals, [])
+            source = emit.render(table, path)
+            self.assertIn("            .restart_max = %s,\n" % stated, source)
+            self.assertIn(".flags = KOS_DECL_RESTARTS,", source)
 
     def test_every_pool_is_the_sum_of_its_budgets(self):
         self.check_sums("xmc4800-relax.yaml")
@@ -1187,7 +1195,7 @@ class Reserved(unittest.TestCase):
                 self.partition = False
 
         class Manifest:
-            status_record_size = 8
+            status_record_size = 12
             private_record_size = 64
 
         shared = {"/shm/a": Region(64), "/shm/b": Region(None)}

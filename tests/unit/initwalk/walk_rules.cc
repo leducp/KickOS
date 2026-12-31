@@ -628,6 +628,172 @@ namespace
         EXPECT_EQ(outcome.status, KOS_EXIT_CANCELLED);
     }
 
+    // The task `ends` names with a restart: a clean end is the system's, any other starts it again.
+    TEST_F(Walk, an_ends_task_that_faults_is_started_again_until_it_returns_0)
+    {
+        for (uint8_t max : {uint8_t{2}, uint8_t{KOS_RESTART_ALWAYS}})
+        {
+            harness::Patched patched{systems::find("default_qemu_arm64")};
+            patched.task("main").restart_max = max;
+            use(patched);
+            fake::script({step::end("main", KOS_EXIT_FAULT),
+                          []
+                          {
+                              EXPECT_EQ(starts("main"), 1u) << "held until its DEAD bit";
+                              fake::die("main");
+                          },
+                          step::end("main", 3), step::die("main"), step::end("main", 0)});
+            Outcome const outcome = run();
+            ASSERT_EQ(outcome.kind, Outcome::Kind::SHUTDOWN) << outcome.message;
+            EXPECT_EQ(outcome.status, 0);
+            EXPECT_EQ(starts("main"), 3u);
+        }
+    }
+
+    TEST_F(Walk, an_ends_task_that_returns_0_is_not_started_again)
+    {
+        harness::Patched patched{systems::find("default_qemu_arm64")};
+        patched.task("main").restart_max = KOS_RESTART_ALWAYS;
+        use(patched);
+        fake::script({step::end("main", 0)});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::SHUTDOWN) << outcome.message;
+        EXPECT_EQ(outcome.status, 0);
+        EXPECT_EQ(starts("main"), 1u);
+        EXPECT_TRUE(fake::releases().empty()) << "the system ends at the ENDED bit";
+    }
+
+    TEST_F(Walk, an_ends_task_out_of_restarts_ends_the_system_with_its_last_status)
+    {
+        harness::Patched patched{systems::find("default_qemu_arm64")};
+        patched.task("main").restart_max = 1u;
+        use(patched);
+        fake::script({step::end("main", 3), step::die("main"), step::end("main", 4)});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::SHUTDOWN) << outcome.message;
+        EXPECT_EQ(outcome.status, 4);
+        EXPECT_EQ(starts("main"), 2u);
+    }
+
+    TEST_F(Walk, an_ends_task_failing_a_start_is_started_again_while_its_count_lasts)
+    {
+        harness::Patched patched{systems::find("default_xmc4800_relax")};
+        patched.task("main").restart_max = 1u;
+        use(patched);
+        fake::refuse("kos_task_create", -KOS_ENOMEM);
+        fake::script({[] {}, step::end("main", 0)}); // nothing happens in the pause before the retry
+        Outcome outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::SHUTDOWN) << outcome.message;
+        EXPECT_EQ(outcome.status, 0);
+        EXPECT_EQ(starts("main"), 1u);
+
+        use(patched);
+        fake::refuse("kos_task_create", -KOS_ENOMEM, 2);
+        outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::SHUTDOWN) << outcome.message;
+        EXPECT_EQ(outcome.status, KOS_EXIT_CANCELLED);
+    }
+
+    // --- a restart without a count -----------------------------------------------------------
+
+    TEST_F(Walk, a_task_restarted_always_is_never_out_of_restarts)
+    {
+        constexpr uint32_t DEATHS = 600;
+        harness::Patched patched{systems::find("golden_arm64")};
+        patched.task("sensor").restart_max = KOS_RESTART_ALWAYS;
+        use(patched);
+        Steps steps{step::ready_all()};
+        for (uint32_t k = 0; k < DEATHS; k++)
+        {
+            steps.push_back(step::die("sensor"));
+            steps.push_back(step::ready_all());
+        }
+        fake::script(steps);
+        expect_idle(run());
+        EXPECT_EQ(starts("sensor"), DEATHS + 1u);
+        StatusFields const s = status("sensor");
+        EXPECT_EQ(s.deaths, DEATHS);
+        EXPECT_EQ(s.restarts_left, KOS_RESTART_ALWAYS);
+        EXPECT_EQ(s.state, kickos::init::STATUS_ALIVE);
+    }
+
+    TEST_F(Walk, the_deaths_of_a_task_stop_at_the_width_of_their_count)
+    {
+        harness::Patched patched{systems::find("golden_arm64")};
+        patched.task("sensor").restart_max = KOS_RESTART_ALWAYS;
+        use(patched);
+        fake::script({step::ready_all(),
+                      [this]
+                      {
+                          const_cast<kickos::init::TaskRecord&>(harness::record(index("sensor"))).deaths =
+                              UINT32_MAX - 1u;
+                          fake::die("sensor");
+                      },
+                      step::die("sensor")});
+        expect_idle(run());
+        EXPECT_EQ(starts("sensor"), 3u);
+        EXPECT_EQ(status("sensor").deaths, UINT32_MAX);
+    }
+
+    // The init's other work goes on beside a task whose starts all fail.
+    TEST_F(Walk, a_task_failing_every_start_always_holds_back_no_other)
+    {
+        harness::Patched patched{systems::find("golden_arm64")};
+        patched.task("sensor").restart_max = KOS_RESTART_ALWAYS;
+        use(patched);
+        bool died = false;
+        uint32_t refused = 0; // past health's death
+        fake::refuse_if("kos_task_create", -KOS_ENOMEM, 1000,
+                        [&died, &refused](fake::Call const& c)
+                        {
+                            if (c.text != "sensor")
+                            {
+                                return false;
+                            }
+                            if (not died and starts("health") == 1u)
+                            {
+                                died = true;
+                                fake::die("health");
+                            }
+                            if (not fake::releases().empty())
+                            {
+                                return false;
+                            }
+                            if (died)
+                            {
+                                refused++;
+                            }
+                            return true;
+                        });
+        expect_idle(run());
+        EXPECT_TRUE(died);
+        EXPECT_EQ(fake::releases().size(), 1u);
+        EXPECT_LE(refused, 1u) << "health's death waited for the sensor's starts";
+        EXPECT_EQ(starts("sensor"), 1u);
+    }
+
+    // The tasks below the init run between two tries, and the console is not flooded.
+    TEST_F(Walk, a_start_that_fails_again_and_again_is_paced_and_reported_once)
+    {
+        constexpr uint32_t REFUSALS = 20;
+        harness::Patched patched{systems::find("golden_arm64")};
+        patched.task("sensor").restart_max = KOS_RESTART_ALWAYS;
+        use(patched);
+        fake::refuse_if("kos_task_create", -KOS_ENOMEM, REFUSALS,
+                        [](fake::Call const& c) { return c.text == "sensor"; });
+        uint64_t const before = fake::now();
+        expect_idle(run());
+        EXPECT_EQ(starts("sensor"), 1u);
+        EXPECT_EQ(status("sensor").deaths, REFUSALS);
+        // Another task's event may bring one of the tries forward.
+        EXPECT_GE(fake::now() - before, 90000000u * REFUSALS);
+        std::string const console = fake::console();
+        std::string const line = "init: `sensor` failed to start: ";
+        size_t const first = console.find(line);
+        ASSERT_NE(first, std::string::npos) << console;
+        EXPECT_EQ(console.find(line, first + 1u), std::string::npos) << console;
+    }
+
     // --- failures ----------------------------------------------------------------------------
 
     struct FailedStep

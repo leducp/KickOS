@@ -29,7 +29,8 @@ extern "C"
 // kos_table_header.flags
 enum kos_table_flags
 {
-    KOS_TABLE_ENDS_TASK = 1 << 0 // the system ends when task `ends_task` returns
+    // The system ends when task `ends_task` ends with status 0, or ends with no restart left.
+    KOS_TABLE_ENDS_TASK = 1 << 0
 };
 
 // kos_table_task.flags
@@ -41,6 +42,10 @@ enum kos_table_task_flags
     // Started by a creator with kos_task_create, never by the init.
     KOS_TABLE_TASK_ON_REQUEST = 1 << 1
 };
+
+// kos_table_task.restart_max: started again after every death, for the life of the system. A smaller
+// figure is how many times.
+#define KOS_RESTART_ALWAYS 0xFFu
 
 // kos_table_grant.kind
 enum kos_grant_kind
@@ -123,7 +128,7 @@ struct kos_table_task
     uint8_t priority;
     uint8_t ceiling; // the highest priority the task's threads may take, at least `priority`
     uint8_t cap_slots; // the slots of its capability table
-    uint8_t restart_max;
+    uint8_t restart_max; // or KOS_RESTART_ALWAYS
 };
 
 // The argv of a task whose composition states `args`, its name first, as KOS_SYS_TASK_CREATE takes

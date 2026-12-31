@@ -1080,7 +1080,7 @@ a read returns fewer bytes than it asked for, and only then waits:
 ```c
 struct kos_task_status st;
 kos_task_status(0, &st); // the first entry of `watches`
-uint16_t deaths = st.deaths;
+uint32_t deaths = st.deaths;
 kos_cap_t const events = kos_grant_notify("/self/events");
 while (st.alive)
 {

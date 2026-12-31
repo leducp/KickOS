@@ -11,5 +11,5 @@
 # it watches times this rounded as a shared region is. The private block, the init's own handles,
 # capabilities, reservations and instance records, a record per task then one per shared region,
 # is never mapped.
-set(KICKOS_INIT_STATUS_RECORD_SIZE 8)
+set(KICKOS_INIT_STATUS_RECORD_SIZE 12)
 set(KICKOS_INIT_PRIVATE_RECORD_SIZE 64)

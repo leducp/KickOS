@@ -704,8 +704,8 @@ struct kos_task_status
 {
     char const* name;     // in the table
     bool alive;           // running, or a restart of it is coming
-    uint16_t deaths;
-    uint8_t restarts_left;
+    uint32_t deaths;      // stops at UINT32_MAX
+    uint8_t restarts_left; // KOS_RESTART_ALWAYS (<kickos/sys/table.h>) for `restart: always`, whatever the deaths
     bool dependency_down; // never started: a server it uses is dead for good
 };
 

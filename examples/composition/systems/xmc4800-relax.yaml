@@ -16,7 +16,6 @@
 #     granted to any task but the one `stdout` names;
 #   * a use of a bus that names no `chip_selects` where another use of it does, and one the board does not
 #     wire to it;
-#   * `restart` on the task `ends` names, whose one exit ends the system;
 #   * a grant the platform cannot enforce, unless the limitation the chip file names is listed
 #     under `accepts`;
 #   * a task writing stdout declared before the task `stdout` names;
@@ -48,9 +47,9 @@ shared:
     size: 64
     cache: cached # shared by tasks of this image only, on coherent memory
 
-# Restart is a counter and nothing more. `restart: { max: N }` starts a dead task again from
-# its main with the same grants, at most N times in the system's life; without it a task is
-# never restarted. Once the count is spent the task stays dead and the system carries on:
+# `restart: { max: N }` starts a dead task again from its main with the same grants, at most N
+# times in the system's life; `restart: always` does so every time; without either a task is never
+# restarted. The task `ends` names is not started again once it returned 0: the system ends. Once the count is spent the task stays dead and the system carries on:
 # whether to stop is the user's call, made by a task that watches it. A restarted task's
 # stack and globals are fresh, its image starting over.
 

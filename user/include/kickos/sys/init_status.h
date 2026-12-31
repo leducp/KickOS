@@ -25,8 +25,8 @@ namespace kickos::init
 
     struct StatusFields
     {
-        uint16_t deaths;
-        uint8_t restarts_left;
+        uint32_t deaths; // stops at UINT32_MAX
+        uint8_t restarts_left; // KOS_RESTART_ALWAYS for a task restarted without a count
         uint8_t state;
     };
 
@@ -40,14 +40,14 @@ namespace kickos::init
 
     private:
         Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> count_;
-        Atomic<uint16_t, Order::ACQUIRE | Order::RELEASE> deaths_;
+        Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> deaths_;
         Atomic<uint8_t, Order::ACQUIRE | Order::RELEASE> restarts_left_;
         Atomic<uint8_t, Order::ACQUIRE | Order::RELEASE> state_;
 
         static_assert(std::is_same_v<decltype(count_),
                                      Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE>>
                           and std::is_same_v<decltype(deaths_),
-                                             Atomic<uint16_t, Order::ACQUIRE | Order::RELEASE>>
+                                             Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE>>
                           and std::is_same_v<decltype(restarts_left_),
                                              Atomic<uint8_t, Order::ACQUIRE | Order::RELEASE>>
                           and std::is_same_v<decltype(state_),
@@ -70,7 +70,7 @@ namespace kickos::init
         StatusWriter(StatusWriter const&) = delete;
         StatusWriter& operator=(StatusWriter const&) = delete;
 
-        void deaths(uint16_t value);
+        void deaths(uint32_t value);
         void restarts_left(uint8_t value);
         void state(uint8_t value);
 

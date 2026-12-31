@@ -14,7 +14,7 @@ namespace kickos::init
 
     StatusWriter::~StatusWriter() { record_->count_ = record_->count_.load() + 1u; }
 
-    void StatusWriter::deaths(uint16_t value) { record_->deaths_ = value; }
+    void StatusWriter::deaths(uint32_t value) { record_->deaths_ = value; }
 
     void StatusWriter::restarts_left(uint8_t value) { record_->restarts_left_ = value; }
 

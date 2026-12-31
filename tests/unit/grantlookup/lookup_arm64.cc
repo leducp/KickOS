@@ -280,7 +280,7 @@ namespace
     // ---------------------------------------------------------------------------------------
     // The status read
 
-    void write(seam::StatusBlock& block, char const* task, uint16_t deaths, uint8_t restarts_left,
+    void write(seam::StatusBlock& block, char const* task, uint32_t deaths, uint8_t restarts_left,
                uint8_t state)
     {
         kickos::init::status_write(block.record(seam::watched_at("health", task)),

@@ -28,6 +28,8 @@ namespace kickos::init
 
         // The bound of a send or a call to the console, on which the init must not park.
         constexpr std::chrono::seconds CONSOLE_WAIT{1};
+        // Between two tries of a start that failed, for the tasks below the init to run.
+        constexpr std::chrono::milliseconds RETRY_PAUSE{100};
 
         // The capability the kernel seated in root for crossing `port` of `node`, or KOS_CAP_NONE.
         kos_cap_t seated_port(uint64_t node, uint64_t port)
@@ -78,6 +80,7 @@ namespace kickos::init
         , private_{nullptr}
         , reports_{}
         , report_count_{0}
+        , retry_{false}
     {
         if ((table->flags & KOS_TABLE_ENDS_TASK) != 0u)
         {
@@ -210,6 +213,7 @@ namespace kickos::init
             r.deaths = 0u;
             r.restarts_left = t.restart_max;
             r.phase = Phase::WAITING;
+            r.failing = false;
         }
         // Each watcher's own status block holds the tasks it watches alone, in `watches` order.
         for (uint16_t i = 0; i < count; i++)
@@ -367,19 +371,14 @@ namespace kickos::init
 
     void Walk::scan()
     {
-        // Uses point backward, so one pass in file order starts every task its servers allow; a
-        // failed start leaves a restart for the next pass.
-        bool started = true;
-        while (started)
+        // Uses point backward, so one pass in file order starts every task its servers allow. A
+        // failed start's restart is the next pass's: a task whose starts all fail holds back no death.
+        retry_ = false;
+        for (uint16_t i = 0; i < header_->task_count; i++)
         {
-            started = false;
-            for (uint16_t i = 0; i < header_->task_count; i++)
+            if (startable(i))
             {
-                if (startable(i))
-                {
-                    started = true;
-                    start(i);
-                }
+                start(i);
             }
         }
     }
@@ -429,11 +428,16 @@ namespace kickos::init
         }
         if (not proven)
         {
+            if (i == ends_ and (status == 0 or r.restarts_left == 0u))
+            {
+                end(status);
+            }
             failed(i, handle, nullptr, status);
             return;
         }
         r.handle = handle;
         r.phase = Phase::RUNNING;
+        r.failing = false;
         narrow_crossing(i, r.restarts_left != 0u);
         // A server is ready once a member waits on its endpoint, which the watch reports.
         r.ready = KOS_TASK_NONE;
@@ -783,15 +787,33 @@ namespace kickos::init
             check(kos_task_slay(handle), "kos_task_slay", i);
         }
         // Queued ahead of the death, which may end the system and print it then.
-        report(Report::Kind::FAILED, i, step, rc);
+        TaskRecord& r = record(i);
+        // Without a count the same line would come for ever.
+        if (not r.failing or r.restarts_left != KOS_RESTART_ALWAYS)
+        {
+            report(Report::Kind::FAILED, i, step, rc);
+        }
+        r.failing = true;
         death(i);
+        if (r.phase == Phase::WAITING)
+        {
+            retry_ = true;
+        }
     }
 
     void Walk::wake()
     {
         uint32_t bits = 0u;
-        check(kos_notify_wait(notify_, 0xFFFFFFFFu, KOS_NEVER, &bits), "kos_notify_wait",
-              KOS_TABLE_NONE);
+        kos_monotonic_t until = KOS_NEVER;
+        if (retry_)
+        {
+            until = kos::after(RETRY_PAUSE);
+        }
+        int const waited = kos_notify_wait(notify_, 0xFFFFFFFFu, until, &bits);
+        if (waited != -KOS_ETIMEDOUT)
+        {
+            check(waited, "kos_notify_wait", KOS_TABLE_NONE);
+        }
 
         // The state says what happened and the bit only where to look: one wake may carry an
         // end, a death and a readiness, and tasks share a bit.
@@ -823,7 +845,8 @@ namespace kickos::init
                 refused("kos_task_state", i, answer.add(state).text());
             }
             bool const ended = (state & KOS_TASK_ENDED) != 0;
-            if (i == ends_ and ended)
+            // Its work is done, or no restart is left to do it.
+            if (i == ends_ and ended and (status == 0 or r.restarts_left == 0u))
             {
                 ending = true;
                 ends_status = status;
@@ -860,10 +883,16 @@ namespace kickos::init
         TaskRecord& r = record(i);
         r.handle = KOS_TASK_NONE;
         r.ready = KOS_TASK_NONE;
-        r.deaths++;
+        if (r.deaths != UINT32_MAX)
+        {
+            r.deaths++;
+        }
         if (r.restarts_left != 0u)
         {
-            r.restarts_left--;
+            if (r.restarts_left != KOS_RESTART_ALWAYS)
+            {
+                r.restarts_left--;
+            }
             r.phase = Phase::WAITING;
         }
         else
@@ -1045,8 +1074,8 @@ namespace kickos::init
 
     void Walk::end_if_cancelled()
     {
-        // The task `ends` names never runs its entry: admission refuses its restart, so a failed
-        // start leaves it dead for good.
+        // The task `ends` names failed its last start, or a server it uses is gone: wake() and
+        // start() take every other end of it.
         if (ends_ != KOS_TABLE_NONE and dead_for_good(record(ends_).phase))
         {
             end(KOS_EXIT_CANCELLED);
