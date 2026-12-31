@@ -212,6 +212,12 @@ kickos_add_unit_test(NAME sys_call_chain SOURCES call_chain.cc "${_k}/syscall/sy
 kickos_add_unit_test(NAME sys_call_chain_smp SOURCES call_chain.cc "${_k}/syscall/syscall_ipc.cc"
   LIBRARIES kickos_kseam_sysdispatch_sched_smp
   TEST_PREFIX smp.)
+# What a waiter on a watch of a task's death lends to that task's threads.
+kickos_add_unit_test(NAME sys_watch_loan SOURCES watch_loan.cc
+  LIBRARIES kickos_kseam_sysdispatch_sched)
+kickos_add_unit_test(NAME sys_watch_loan_smp SOURCES watch_loan.cc
+  LIBRARIES kickos_kseam_sysdispatch_sched_smp
+  TEST_PREFIX smp.)
 # The peripheral calls' place gate, the register bound and what the seams are handed.
 kickos_add_unit_test(NAME sys_periph_place SOURCES periph_place.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
@@ -248,7 +254,7 @@ kickos_add_unit_test(NAME sys_witness_off SOURCES witness_gate.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
 foreach(_gate IN ITEMS sys_ram_clear sys_ram_life spawn_unwind sys_shutdown sys_led_terminate sys_realtime sys_thread_join sys_periph_place sys_kconsole_flags sys_watch_decode sys_witness_on
                        sys_witness_off sys_spawn_share sys_window_region sys_thread_sched sys_thread_sched_smp
-                       sys_call_chain sys_call_chain_smp)
+                       sys_call_chain sys_call_chain_smp sys_watch_loan sys_watch_loan_smp)
   target_link_options(${_gate} PRIVATE -Wl,--gc-sections)
 endforeach()
 

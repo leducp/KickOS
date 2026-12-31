@@ -238,14 +238,6 @@ namespace kickos
             return a;
         }
 
-        void pass_for(Thread* top, Held held)
-        {
-            if (top != nullptr)
-            {
-                sched::resched_after_wake(top, held);
-            }
-        }
-
         // Whether `t`'s watch raises at its death, it having ended and not died yet: a waiter on
         // that bit lends to its threads.
         bool watch_lends(Task const* t)
@@ -646,9 +638,8 @@ namespace kickos
         {
             watch_lend_task(t, held);
         }
-        pass_for(watch_raise(t, static_cast<uint8_t>(t->marks & (TASK_MARK_READY | TASK_MARK_DEAD
-                                                                 | TASK_MARK_ENDED))),
-                 held);
+        uint8_t const marks = t->marks & (TASK_MARK_READY | TASK_MARK_DEAD | TASK_MARK_ENDED);
+        sched::resched_after_lend(watch_raise(t, marks), held);
     }
 
     uint8_t task_watch_lend(Task const* t, uint8_t p)
@@ -731,7 +722,7 @@ namespace kickos
         {
             top = higher(top, task_cancel_wake(t, held), held);
         }
-        pass_for(top, held);
+        sched::resched_after_lend(top, held);
     }
 
     void task_stop(Task* t, Held held)
@@ -742,7 +733,7 @@ namespace kickos
         }
         task_cancel_mark(t, held);
         Thread* const top = task_cancel_wake(t, held);
-        pass_for(higher(top, mark_ended(t, 0, /*latch=*/false, held), held), held);
+        sched::resched_after_lend(higher(top, mark_ended(t, 0, /*latch=*/false, held), held), held);
     }
 
     void task_watch_notify_gone(int notify_handle)
@@ -879,7 +870,7 @@ namespace kickos
                 static_cast<uint8_t>(TASK_MARK_DEAD | (~t->marks & TASK_MARK_ENDED));
             t->marks = static_cast<uint8_t>((t->marks & ~TASK_MARK_READY) | TASK_MARK_DEAD
                                             | TASK_MARK_ENDED);
-            pass_for(watch_raise(t, fresh), held);
+            sched::resched_after_lend(watch_raise(t, fresh), held);
             if ((t->marks & TASK_MARK_SLAIN) != 0)
             {
                 task_drop_hold(t, held);

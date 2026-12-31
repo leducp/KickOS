@@ -218,6 +218,7 @@ namespace kickos
         {
             notify_lend_mark(target_of(*e));
             watch_lend_settle(held);
+            sched::resched_after_lend(nullptr, held);
         }
         return 0;
     }

@@ -584,8 +584,9 @@ if != current, call `arch_switch(from, to)` (which may defer). `sched::reschedul
 `sched::resched_after_wake(woken)` both enter it with the thread just made ready, so above one
 core a pass that does not take that thread places it. `resched_after_wake` takes no pass from a
 current thread that has parked, so that thread's own reschedule is its one switch away. A span that
-can end a loan and ready nobody, a capability's close or narrow or a console hand-over undone, ends
-with `sched::resched_after_lend`: any thread along the chain may be the current one. The
+can move a loan and ready nobody ends with `sched::resched_after_lend`: a capability's close or narrow,
+a console hand-over undone, a watch armed on an ended task, the end of a watched one. Any thread along
+the chain may be the current one, or a ready one that now runs first. The
 IPC fastpath and wild-stack containment book their switch outside it (guiding invariant 2). No caller is
 privileged over another -- **the tick is not special.**
 

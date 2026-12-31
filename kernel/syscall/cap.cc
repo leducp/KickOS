@@ -356,18 +356,6 @@ namespace kickos
             }
         }
 
-        // The passes a release owes, `top` the highest thread it readied or null. Its last act: on an
-        // inline swap the rest of a span waits for the thread's next turn, and a sibling runs in
-        // between.
-        void release_settle(Thread* top, Held held)
-        {
-            if (top != nullptr)
-            {
-                sched::resched_after_wake(top, held);
-            }
-            sched::resched_after_lend(held);
-        }
-
         // `ep`'s server serves it no more, and gives back what its callers lent it: a dying one
         // has only the rest of its teardown left, and keeps it.
         void server_ends(Endpoint* ep, Held held)
@@ -1224,7 +1212,7 @@ namespace kickos
         {
             notify_wait_dropped(cap_obj(*e), &top, held);
         }
-        release_settle(top, held);
+        sched::resched_after_lend(top, held);
         return 0;
     }
 
@@ -1381,7 +1369,7 @@ namespace kickos
     namespace
     {
         // Release ONE live entry of `t`'s table, emptied first, the handle stale from there on. No
-        // switch: the highest thread readied, or null, for the caller's release_settle.
+        // switch: the highest thread readied, or null, for the caller's sched::resched_after_lend.
         [[nodiscard]] Thread* entry_drop(Task* t, uint32_t index, CapEntry* e, Held held)
         {
             CapEntry detached = *e;
@@ -1396,7 +1384,7 @@ namespace kickos
         // caller slain there leaves nothing undone.
         void entry_release(Task* t, uint32_t index, CapEntry* e, Held held)
         {
-            release_settle(entry_drop(t, index, e, held), held);
+            sched::resched_after_lend(entry_drop(t, index, e, held), held);
         }
     }
 
@@ -1564,18 +1552,27 @@ namespace kickos
         while (i < cap_end)
         {
             IrqLock lock; // released at the bottom of every chunk: that is the point
-#if KICKOS_KERNEL_CORES > 1
-            SweepPayer const paying(emptied);
-#endif
-            for (int n = 0; n < KCAP_TEARDOWN_CHUNK and i < cap_end; n++, i++)
+            Thread* top = nullptr;
             {
-                CapEntry* const e = cap_slot(emptied->caps.chunks, i);
-                if (e->type == static_cast<uint8_t>(CapType::CAP_EMPTY))
+#if KICKOS_KERNEL_CORES > 1
+                SweepPayer const paying(emptied);
+#endif
+                for (int n = 0; n < KCAP_TEARDOWN_CHUNK and i < cap_end; n++, i++)
                 {
-                    continue;
+                    CapEntry* const e = cap_slot(emptied->caps.chunks, i);
+                    if (e->type == static_cast<uint8_t>(CapType::CAP_EMPTY))
+                    {
+                        continue;
+                    }
+                    Thread* const readied = entry_drop(emptied, i, e, lock);
+                    if (readied != nullptr)
+                    {
+                        sched::keep_top(readied, &top, lock);
+                    }
                 }
-                entry_release(emptied, i, e, lock);
             }
+            // Past the payer: what runs meanwhile pays for its own releases.
+            sched::resched_after_lend(top, lock);
         }
         while (true)
         {

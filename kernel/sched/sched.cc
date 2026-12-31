@@ -856,8 +856,13 @@ namespace kickos
             pick_and_seat(t, held);
         }
 
-        void resched_after_lend(Held held)
+        void resched_after_lend(Thread* top, Held held)
         {
+            if (top != nullptr)
+            {
+                resched_after_wake(top, held);
+            }
+            // A dying current is not left for a wake at or below it, and may be for a loan.
             Thread const* const c = current();
             if (c != nullptr and c->state == ThreadState::RUNNING)
             {

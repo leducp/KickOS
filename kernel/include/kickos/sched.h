@@ -196,10 +196,11 @@ namespace kickos
         // span with, is the one switch away.
         void resched_after_wake(Thread* t, Held held);
 
-        // The pass of a span that may have moved the priority of the current thread or of a ready
-        // one, with pi_settle or pi_raise, and readied nobody. The span's last act, after the pass
-        // for what it woke. No pass from a current that has parked or exited.
-        void resched_after_lend(Held held);
+        // The passes of a span that may have moved the priority of the current thread or of a ready
+        // one, with pi_settle or pi_raise, `top` being the highest thread it readied, or null. The
+        // span's last act: on an inline swap the rest of it would wait for the thread's next turn,
+        // and a sibling runs in between. None from a current that has parked or exited.
+        void resched_after_lend(Thread* top, Held held);
 
 #if KICKOS_KERNEL_CORES > 1
         // Place READY t across cores and ask the core that takes it, without a local pass.

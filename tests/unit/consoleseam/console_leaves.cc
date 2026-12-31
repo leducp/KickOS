@@ -62,7 +62,7 @@ namespace kickos
     __attribute__((weak)) Thread* cap_console_serve(Held) { return nullptr; }
     namespace sched
     {
-        __attribute__((weak)) void resched_after_lend(Held) {}
+        __attribute__((weak)) void resched_after_lend(Thread*, Held) {}
     }
     bool dev_window_held_by(uintptr_t base, size_t size, Task const*) { return not dev_window_free(base, size); }
 }

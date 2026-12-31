@@ -202,8 +202,8 @@ namespace
         int obj = 0;
         Notification* const n = notification_for(w->task, &obj);
         IrqLock lock;
-        task_watch_arm(t, obj, 0u, KOS_TASK_ENDED, lock);
         park_on_notification(w, n, 1u);
+        task_watch_arm(t, obj, 0u, KOS_TASK_ENDED, lock);
     }
 
     struct Reuse
