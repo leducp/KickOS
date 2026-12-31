@@ -324,10 +324,12 @@ enum kos_syscall_nr
                                  //   VALUE kos_cap_t
     KOS_SYS_PIN_TRIGGER_SET = 90, // (kos_pin_t, enum kos_pin_trigger) -> status
     KOS_SYS_DMA_GET = 91,        // (window place, size, struct kos_dma_block* out) -> status
-    KOS_SYS_WITNESS_AMP_GATE = 92 // RESERVED for the partition gate witness
+    KOS_SYS_WITNESS_AMP_GATE = 92, // RESERVED for the partition gate witness
                                  //   (<kickos/sys/witness.h>): (op, physical address, value) ->
                                  //   VALUE by the op, or -KOS_EINVAL (an unknown op, or a kernel
                                  //   not built for it)
+    KOS_SYS_WINDOW_TAKE = 93,    // (struct kos_window const*) -> VALUE window place
+    KOS_SYS_WINDOW_RELEASE = 94  // (window place) -> status
 };
 // The raw console write's number, refused in an app as kos_kconsole_write is (<kickos/sys.h>).
 #if defined(KICKOS_APP_IMAGE)
@@ -678,6 +680,12 @@ enum kos_window_flags
     KOS_WINDOW_UNCACHED = 1 << 1 // as KOS_MEM_NOCACHE; -KOS_ENOTSUP where the chip cannot
 };
 
+// The most places a task's window list has in any configuration.
+enum
+{
+    KOS_WINDOW_PLACES = 4
+};
+
 struct kos_window
 {
     uintptr_t base;
@@ -772,7 +780,7 @@ struct kos_task_params
     // past the table, or more than KICKOS_MAX_SPAWN_GRANTS: -KOS_EINVAL.
     struct kos_cap_grant const* caps;
     uint16_t const* cap_dest;
-    // KOS_WINDOW_* windows of the entry thread, admitted as kos_thread_params' are.
+    // The task's windows, admitted in this order, each at its place in the list.
     struct kos_window const* windows;
     // The pins the task holds until it, or a task that lent them, is dead, each a kos_pin_t the
     // creator's task holds and lends. A creator holding KOS_AUTH_PINS, the init, gives free pins

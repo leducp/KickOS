@@ -147,6 +147,23 @@ namespace kickos
             {
                 EXPECT_EQ(call(KOS_SYS_PINMUX_SET, 0, 0), -KOS_ENOSYS);
             }
+
+            TEST_F(WindowFlat, a_window_is_taken_and_given_back_on_its_record_alone)
+            {
+                g_block.windows[0] = {STUB_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
+                uintptr_t const from = reinterpret_cast<uintptr_t>(&g_block.windows[0]);
+                for (uint32_t round = 1; round < 20; round++)
+                {
+                    EXPECT_EQ(syscall_dispatch(KOS_SYS_WINDOW_TAKE, from, 0, 0, 0, 0),
+                              kos_u64_join(0, 0));
+                    EXPECT_EQ(call(KOS_SYS_WINDOW_TAKE, from), -KOS_EBUSY);
+                    EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, 0), 0);
+                    EXPECT_EQ(call(KOS_SYS_WINDOW_RELEASE, 0), 0);
+                    EXPECT_EQ(g_periph_disables, round);
+                    EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, 0), -KOS_EBADF);
+                    EXPECT_TRUE(dev_window_free(STUB_DEVICE_BASE, 0x100u));
+                }
+            }
         }
     }
 }

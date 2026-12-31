@@ -7,6 +7,7 @@
 #if KICKOS_KERNEL_CORES > 1
 
 #include <kickos/arch/apic.h>
+#include <kickos/arch/desc.h>
 #include <kickos/arch/doorbell_protocol.h>
 #include <kickos/arch/klock_owner.h>
 #include <kickos/arch/regs.h>
@@ -63,10 +64,11 @@ namespace
     };
 }
 
-// Drops this core's non-global translations before the answer.
+// Drops this core's non-global translations, and loads its thread's port set, before the answer.
 kickos::doorbell::Fenced kickos::doorbell::service_fence(Observed)
 {
     kickos::x86_64::write_cr3(kickos::x86_64::read_cr3());
+    kickos::x86_64::ports_reload_here();
     return Fenced();
 }
 
@@ -93,7 +95,8 @@ void arch_ipi_raise(uint32_t cores)
     kickos::x86_64::apic_doorbell_send(cores & ~(1u << me));
 }
 
-// One poke and one wait over `peers`, each of which reloads CR3 in its service before it answers.
+// One poke and one wait over `peers`, each of which reloads CR3 and its port set in its service
+// before it answers.
 void kickos_x86_64_translation_rendezvous(uint32_t peers)
 {
     arch_ipi_send(peers);

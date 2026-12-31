@@ -66,6 +66,10 @@ if(NOT KICKOS_CHIP_TRANSLATES)
     endif()
   endif()
 endif()
+# Every address of an emulated machine's apertures answers a load.
+if(NOT "${KICKOS_QEMU_MACHINE}" STREQUAL "")
+  list(APPEND _selftest_defs KICKOS_SELFTEST_EMULATED=1)
+endif()
 # The default stack size, below which the stack arms find a thread's guard.
 list(APPEND _selftest_defs KICKOS_SELFTEST_USER_STACK_SIZE=${KICKOS_USER_STACK_SIZE})
 # el0_control_bits' PACGA probe needs a core with pointer authentication, which the board's own
@@ -276,7 +280,7 @@ if(_selftest_parts GREATER 1)
   list(APPEND _selftest_defs KICKOS_TAP_TERSE=1)
 endif()
 
-set(_selftest_srcs main.cc selftest_common.cc selftest_word.cc
+set(_selftest_srcs main.cc selftest_common.cc selftest_word.cc selftest_window.cc
                    "${PROJECT_SOURCE_DIR}/tests/tap/tap.cc")
 # Four blocks of arms sit in files of their own. Each still carries the `#if` its block had in
 # main.cc, so a file compiled where its guard is off is empty and costs only the header; the
@@ -385,7 +389,8 @@ set(_selftest_count "${PROJECT_SOURCE_DIR}/tests/static/selftest_demands.py"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 # Undefined unless a definition below names it: no header defines it. The per-image
 # KICKOS_SELFTEST_CONSOLE_DRIVER is given to no count, so a guard reading it is refused.
-list(APPEND _selftest_count --undefined KICKOS_SELFTEST_SPARE_DEV --config KICKOS_SELFTEST_PEER=0)
+list(APPEND _selftest_count --undefined KICKOS_SELFTEST_SPARE_DEV
+     --undefined KICKOS_SELFTEST_DEV_BASE --config KICKOS_SELFTEST_PEER=0)
 if(KICKOS_ARCH STREQUAL "x86_64")
   list(APPEND _selftest_count --config __x86_64__)
 else()

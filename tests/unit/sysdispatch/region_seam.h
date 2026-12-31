@@ -10,6 +10,7 @@
 #include <kickos/config.h>
 
 #include <stddef.h>
+#include <stdint.h>
 
 namespace kickos
 {
@@ -20,6 +21,9 @@ namespace kickos
         extern unsigned char g_arena[ARENA_BYTES];
         extern size_t g_arena_used;
         extern size_t g_arena_carved; // off its top, by arch_ram_carve
+        // The loads arch_mpu_apply_now was asked, and the device regions in the last one.
+        extern uint32_t g_loads;
+        extern uint32_t g_loaded_devices;
     }
 }
 

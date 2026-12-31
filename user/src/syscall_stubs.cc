@@ -271,6 +271,16 @@ int kos_window_get(uint32_t index, struct kos_window* out)
                                          reinterpret_cast<uintptr_t>(out), 0, 0, 0));
 }
 
+int kos_window_take(struct kos_window const* window, uint32_t* out_index)
+{
+    return mint_call(out_index, KOS_SYS_WINDOW_TAKE, reinterpret_cast<uintptr_t>(window));
+}
+
+int kos_window_release(uint32_t index)
+{
+    return static_cast<int>(arch_syscall(KOS_SYS_WINDOW_RELEASE, index, 0, 0, 0, 0));
+}
+
 int kos_dma_get(uint32_t window, size_t size, struct kos_dma_block* out)
 {
     return static_cast<int>(arch_syscall(KOS_SYS_DMA_GET, window, size,

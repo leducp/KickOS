@@ -96,6 +96,11 @@ namespace kickos
     {
         return false;
     }
+
+    bool console_window_served(uintptr_t, size_t, Task const*)
+    {
+        return testfix::g_console_window_served;
+    }
 #endif
 }
 

@@ -295,6 +295,8 @@ namespace kickos
         bool done = false;
         // aspace_cap_map: the pass mapped under a range of its map, not only took tables.
         bool mapped = false;
+        // aspace_cap_map_unwind: the device whose window the pass took the last page of, else 0.
+        arch_phys_addr_t device = 0;
     };
 
     // One locked pass of the self-grant: map at most ASPACE_MAP_PASS_PAGES more pages of the
@@ -357,10 +359,18 @@ namespace kickos
     // domain whose reservation it maps and holds a reference on it until unmapped; a device window
     // names none. Maps what `budget` has left, one page at least, and takes it off `budget`; the
     // rest stays pending for aspace_create_pass. -KOS_ENOMEM when the area, the list or the tables
-    // are full, -KOS_EAGAIN when `payer` cannot take the tables.
+    // are full, -KOS_EAGAIN when `payer` cannot take the tables. In a space its task runs in,
+    // `holder` is the thread, as a slot index plus one, that maps the rest (aspace_window_map_pass)
+    // or takes it back (aspace_cap_map_unwind).
     int aspace_window_map(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
                           arch_phys_addr_t pa, size_t bytes, uint32_t rights,
-                          enum arch_map_memtype type, uint32_t place, Domain* donor, size_t* budget);
+                          enum arch_map_memtype type, uint32_t place, Domain* donor, size_t* budget,
+                          uint16_t holder = 0);
+
+    // One locked pass more of the pending device window at `va`: 0, with `pass->done` at its last
+    // page, -KOS_EAGAIN when `payer` cannot take the tables, -KOS_ENOMEM.
+    int aspace_window_map_pass(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
+                               uintptr_t va, MapPass* pass);
 
     // Whether a handoff or a window of `ranges` is pending.
     bool aspace_create_pending(VirtualRanges const* ranges);

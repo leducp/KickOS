@@ -36,6 +36,9 @@ regs[RING_BASE] = (uint32_t)block.device;               /* what the device is to
 - **The first call of a task clears the block, for every thread of it.** A later one, from any of them, answers the same
   block and clears nothing. One made while another thread's call still clears it answers `-KOS_EAGAIN`.
 
+- **The task keeps the device from then on.** `kos_window_release` answers `-KOS_EBUSY` for the window of a device whose
+  memory the task has: the block is the next holder's too, and the kernel may be writing in it for a thread that waits.
+
 `<kickos/sys.h>` gives the refusals of `kos_dma_get` and their order.
 
 ## Where the memory comes from

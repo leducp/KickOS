@@ -30,6 +30,8 @@ namespace kickos
 #endif
         size_t g_arena_used = 0;
         size_t g_arena_carved = 0;
+        uint32_t g_loads = 0;
+        uint32_t g_loaded_devices = 0;
     }
 
 #if not KSEAM_REAL_DOMAIN
@@ -123,8 +125,17 @@ extern "C"
     }
 #endif
 
-    void arch_mpu_apply_now(struct arch_mpu_region const*, size_t, struct arch_mpu_encoded const*,
-                            struct arch_mpu_slot const*)
+    void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
+                            struct arch_mpu_encoded const*, struct arch_mpu_slot const*)
     {
+        kickos::testfix::g_loads++;
+        kickos::testfix::g_loaded_devices = 0;
+        for (size_t i = 0; i < n; i++)
+        {
+            if ((regions[i].attr & ARCH_MPU_DEV) != 0)
+            {
+                kickos::testfix::g_loaded_devices++;
+            }
+        }
     }
 }

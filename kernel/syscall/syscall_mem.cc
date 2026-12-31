@@ -252,6 +252,39 @@ namespace kickos
     }
 #endif
 
+    namespace
+    {
+#if KICKOS_HAVE_ASPACE
+        // The range of `t`'s window at `place`, part way mapped or unmapped too, or null.
+        VirtualRange const* window_range_at(Task const* t, uint32_t place)
+        {
+            VirtualRanges const* const ranges = domain_ranges(task_domain(t));
+            for (size_t i = 0; ranges != nullptr and i < VirtualRanges::capacity(); i++)
+            {
+                VirtualRange const* const e = ranges->at(i);
+                if (e != nullptr and (e->flags & VR_WINDOW) != 0 and e->place == place)
+                {
+                    return e;
+                }
+            }
+            return nullptr;
+        }
+#endif
+
+#if KICKOS_ARCH_HAS_PORTS
+        // The range of the port window at `place`, or ports.count.
+        uint8_t port_window_at(struct arch_port_set const& ports, uint32_t place)
+        {
+            uint8_t r = 0;
+            while (r < ports.count and ((ports.places >> (2u * r)) & 3u) != place)
+            {
+                r++;
+            }
+            return r;
+        }
+#endif
+    }
+
     arch_mpu_region const* caller_device_window(uint32_t place)
     {
         Thread const* const c = sched::current();
@@ -259,6 +292,12 @@ namespace kickos
         {
             return nullptr;
         }
+#if KICKOS_HAVE_ASPACE
+        if (window_pending_at(c->task, place) != 0)
+        {
+            return nullptr;
+        }
+#endif
         uint8_t flags = 0;
         arch_mpu_region const* const r = thread_regions(c).window(place, &flags);
         if (r == nullptr or (r->attr & ARCH_MPU_DEV) == 0)
@@ -268,72 +307,61 @@ namespace kickos
         return r;
     }
 
-    namespace
+    // The window at `index` of c's task, by the place recorded with it at the create:
+    // in the port set where the arch has ports, in the VR_WINDOW range where a space
+    // translates, else in the region set. False past the list. Caller holds IrqLock.
+    bool thread_window_at(Thread const* c, uint32_t index, kos_window* w)
     {
-        // The window at `index` of c's task, by the place recorded with it at the create:
-        // in the port set where the arch has ports, in the VR_WINDOW range where a space
-        // translates, else in the region set. False past the list. Caller holds IrqLock.
-        bool thread_window_at(Thread const* c, uint32_t index, kos_window* w)
-        {
 #if KICKOS_ARCH_HAS_PORTS
-            struct arch_port_set const& ports = c->task->ports;
-            for (uint8_t r = 0; r < ports.count; r++)
-            {
-                if (((ports.places >> (2u * r)) & 3u) != index)
-                {
-                    continue;
-                }
-                w->base = ports.range[r].base;
-                w->size = static_cast<uint32_t>(ports.range[r].last - ports.range[r].base) + 1u;
-                w->kind = KOS_WINDOW_PORTS;
-                return true;
-            }
+        struct arch_port_set const& ports = c->task->ports;
+        uint8_t const r = port_window_at(ports, index);
+        if (r < ports.count)
+        {
+            w->base = ports.range[r].base;
+            w->size = static_cast<uint32_t>(ports.range[r].last - ports.range[r].base) + 1u;
+            w->kind = KOS_WINDOW_PORTS;
+            return true;
+        }
 #endif
 #if KICKOS_HAVE_ASPACE
-            VirtualRanges const* const ranges = domain_ranges(thread_domain(c));
-            for (size_t i = 0; ranges != nullptr and i < VirtualRanges::capacity(); i++)
-            {
-                VirtualRange const* const e = ranges->at(i);
-                if (e == nullptr or (e->flags & VR_WINDOW) == 0 or e->place != index)
-                {
-                    continue;
-                }
-                w->base = e->base;
-                w->size = static_cast<uint32_t>(e->pages * arch_aspace_granule());
-                w->kind = KOS_WINDOW_DEVICE;
-                if (e->memtype != static_cast<uint8_t>(ARCH_MAP_DEVICE))
-                {
-                    w->kind = KOS_WINDOW_MEMORY;
-                    if ((e->rights & ARCH_MAP_W) == 0)
-                    {
-                        w->flags = static_cast<uint8_t>(w->flags | KOS_WINDOW_RO);
-                    }
-                    if (e->memtype == static_cast<uint8_t>(ARCH_MAP_NOCACHE))
-                    {
-                        w->flags = static_cast<uint8_t>(w->flags | KOS_WINDOW_UNCACHED);
-                    }
-                }
-                return true;
-            }
+        VirtualRange const* const e = window_range_at(c->task, index);
+        if (e == nullptr or vr_pending(e))
+        {
             return false;
-#else
-            uint8_t flags = 0;
-            arch_mpu_region const* const r = thread_regions(c).window(index, &flags);
-            if (r == nullptr)
-            {
-                return false;
-            }
-            w->base = r->base;
-            w->size = static_cast<uint32_t>(r->size);
-            w->kind = KOS_WINDOW_DEVICE;
-            if ((r->attr & ARCH_MPU_DEV) == 0)
-            {
-                w->kind = KOS_WINDOW_MEMORY;
-                w->flags = flags;
-            }
-            return true;
-#endif
         }
+        w->base = e->base;
+        w->size = static_cast<uint32_t>(e->pages * arch_aspace_granule());
+        w->kind = KOS_WINDOW_DEVICE;
+        if (e->memtype != static_cast<uint8_t>(ARCH_MAP_DEVICE))
+        {
+            w->kind = KOS_WINDOW_MEMORY;
+            if ((e->rights & ARCH_MAP_W) == 0)
+            {
+                w->flags = static_cast<uint8_t>(w->flags | KOS_WINDOW_RO);
+            }
+            if (e->memtype == static_cast<uint8_t>(ARCH_MAP_NOCACHE))
+            {
+                w->flags = static_cast<uint8_t>(w->flags | KOS_WINDOW_UNCACHED);
+            }
+        }
+        return true;
+#else
+        uint8_t flags = 0;
+        arch_mpu_region const* const r = thread_regions(c).window(index, &flags);
+        if (r == nullptr)
+        {
+            return false;
+        }
+        w->base = r->base;
+        w->size = static_cast<uint32_t>(r->size);
+        w->kind = KOS_WINDOW_DEVICE;
+        if ((r->attr & ARCH_MPU_DEV) == 0)
+        {
+            w->kind = KOS_WINDOW_MEMORY;
+            w->flags = flags;
+        }
+        return true;
+#endif
     }
 
     int window_get_call(uint32_t index, uintptr_t out)
@@ -359,6 +387,59 @@ namespace kickos
         return 0;
     }
 
+#if KICKOS_HAVE_ASPACE
+    uintptr_t window_pending_at(Task const* t, uint32_t place)
+    {
+        VirtualRange const* const e = window_range_at(t, place);
+        if (not vr_pending(e))
+        {
+            return 0;
+        }
+        return e->base;
+    }
+#endif
+
+    uint32_t window_place_free(Task const* t)
+    {
+        uint32_t place = 0;
+        while (place < KICKOS_MAX_THREAD_WINDOWS)
+        {
+            bool taken = false;
+#if KICKOS_ARCH_HAS_PORTS
+            taken = port_window_at(t->ports, place) < t->ports.count;
+#endif
+#if KICKOS_HAVE_ASPACE
+            taken = taken or window_range_at(t, place) != nullptr;
+#else
+            uint8_t flags = 0;
+            taken = taken or t->set.window(place, &flags) != nullptr;
+#endif
+            if (not taken)
+            {
+                return place;
+            }
+            place++;
+        }
+        return place;
+    }
+
+#if KICKOS_ARCH_HAS_PORTS
+    void port_window_drop(Task* t, uint32_t place)
+    {
+        struct arch_port_set& ports = t->ports;
+        uint8_t const at = port_window_at(ports, place);
+        ports.count--;
+        for (uint8_t r = at; r < ports.count; r++)
+        {
+            ports.range[r] = ports.range[r + 1u];
+        }
+        uint8_t const below = static_cast<uint8_t>((1u << (2u * at)) - 1u);
+        ports.places =
+            static_cast<uint8_t>((ports.places & below) | ((ports.places >> 2u) & ~below));
+        arch_ports_reload();
+    }
+#endif
+
     int port_reg_write_call(uint32_t place, uint32_t offset, uint32_t value)
     {
 #if KICKOS_ARCH_HAS_PORTS
@@ -368,21 +449,18 @@ namespace kickos
         }
         IrqLock lock;
         struct arch_port_set const& ports = sched::current()->task->ports;
-        for (uint8_t r = 0; r < ports.count; r++)
+        uint8_t const r = port_window_at(ports, place);
+        if (r == ports.count)
         {
-            if (((ports.places >> (2u * r)) & 3u) != place)
-            {
-                continue;
-            }
-            uintptr_t const first = ports.range[r].base;
-            if (offset > static_cast<uintptr_t>(ports.range[r].last) - first)
-            {
-                return -KOS_EINVAL;
-            }
-            return arch_port_reg_write(static_cast<uint16_t>(first + offset),
-                                       static_cast<uint8_t>(value));
+            return -KOS_EBADF;
         }
-        return -KOS_EBADF;
+        uintptr_t const first = ports.range[r].base;
+        if (offset > static_cast<uintptr_t>(ports.range[r].last) - first)
+        {
+            return -KOS_EINVAL;
+        }
+        return arch_port_reg_write(static_cast<uint16_t>(first + offset),
+                                   static_cast<uint8_t>(value));
 #else
         (void)place;
         (void)offset;

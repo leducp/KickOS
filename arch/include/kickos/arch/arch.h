@@ -869,6 +869,10 @@ struct arch_reserved_span arch_port_apertures(void);
 // port the chip does not list or a bit its mask withholds. The caller checks possession.
 int arch_port_reg_write(uint16_t port, uint8_t value);
 
+// Where the arch defines KICKOS_ARCH_HAS_PORTS: a task's port set changed. Before it returns, each
+// core has opened exactly the ports of the thread it runs. The caller holds the kernel lock.
+void arch_ports_reload(void);
+
 // Whether Cortex-M bit-band aliases exist. If set, device grants reject both alias windows, but
 // for a window in the peripherals' that is one of arch_window_apertures whole. The default returns
 // zero; a chip with aliases defines it by the macro below, which also states the fact to the link's

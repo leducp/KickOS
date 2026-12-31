@@ -310,6 +310,10 @@ extern "C" int arch_periph_disable(uintptr_t base)
         g_periph_disabled[g_periph_disables] = base;
     }
     g_periph_disables++;
+    if (g_periph_disable_probe != nullptr)
+    {
+        g_periph_disable_probe();
+    }
     kickos::Thread const* const c = kickos::kernel().current(kickos_kernel_core());
     for (arch_mpu_region const& r : kickos::thread_regions(c))
     {

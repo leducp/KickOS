@@ -72,8 +72,10 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
         // Maps the admitted window `w` into `into`'s space where the kernel chooses: a device at its
         // own frames, a memory window at the frames of the creator's reservation, whose domain it
-        // holds until unmapped. At most `budget` pages, taken off it; the rest stays pending.
-        int window_map(Domain* into, kos_window const& w, uint32_t place, size_t* budget)
+        // holds until unmapped. At most `budget` pages, taken off it; the rest stays pending, for
+        // the thread `holder` where the task already runs.
+        int window_map(Domain* into, kos_window const& w, uint32_t place, size_t* budget,
+                       uint16_t holder)
         {
             if (w.kind == KOS_WINDOW_PORTS)
             {
@@ -98,8 +100,14 @@ namespace kickos
                 }
             }
             return aspace_window_map(domain_payer(into), domain_space(into), domain_ranges_mut(into),
-                                     pa, w.size, rights, type, place, donor, budget);
+                                     pa, w.size, rights, type, place, donor, budget, holder);
         }
+#endif
+
+#if KICKOS_HAVE_ASPACE
+        constexpr size_t WINDOW_BUDGET = ASPACE_MAP_PASS_PAGES;
+#else
+        constexpr size_t WINDOW_BUDGET = 0;
 #endif
 
         // Admits entry i of a staged window list for `into`, which holds the entries before it, or
@@ -229,6 +237,33 @@ namespace kickos
         // `n` windows at the caller's `from` into window_stage.
         int windows_in(kos_window const* from, uint16_t n);
 
+        // Gives `t` the admitted entry i of a staged list at `place`, or answers why not, `t` as it
+        // was. Caller holds IrqLock.
+        int window_give(Task* t, kos_window const* list, uint16_t i, uint32_t place,
+                        [[maybe_unused]] size_t* budget, [[maybe_unused]] uint16_t holder)
+        {
+            kos_window const& w = list[i];
+            int rc = window_admit(list, i, t);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            if (place >= KICKOS_MAX_THREAD_WINDOWS
+                or (w.kind == KOS_WINDOW_DEVICE and not t->set.has_room(w.base, w.size)))
+            {
+                return -KOS_ENOMEM;
+            }
+#if KICKOS_HAVE_ASPACE
+            rc = window_map(task_domain(t), w, place, budget, holder);
+            if (rc != 0)
+            {
+                return rc;
+            }
+#endif
+            task_window_seat(t, w, static_cast<uint8_t>(place));
+            return 0;
+        }
+
         // Gives the task a create built its windows, each at its place in the list: 0, or a refusal
         // that leaves a part of them, which its caller takes back. Caller holds IrqLock. noinline
         // as window_admit.
@@ -244,23 +279,14 @@ namespace kickos
             {
                 return src;
             }
-#if KICKOS_HAVE_ASPACE
-            size_t budget = ASPACE_MAP_PASS_PAGES;
-#endif
+            size_t budget = WINDOW_BUDGET;
             for (uint16_t i = 0; i < n; i++)
             {
-                int rc = window_admit(list, i, t);
-#if KICKOS_HAVE_ASPACE
-                if (rc == 0)
-                {
-                    rc = window_map(task_domain(t), list[i], i, &budget);
-                }
-#endif
+                int const rc = window_give(t, list, i, i, &budget, 0);
                 if (rc != 0)
                 {
                     return rc;
                 }
-                task_window_seat(t, list[i], static_cast<uint8_t>(i));
             }
 #if KICKOS_MEMORY_ENFORCED and KICKOS_REGION_UNIT
             if (not t->set.overlaps_expressible())
@@ -1768,6 +1794,155 @@ namespace kickos
             return task_name_and_start(entry->task, entry, uout, lock);
         }
 #endif
+    }
+
+    namespace
+    {
+        // Who maps, or takes back, what a pass leaves of a window (VirtualRange::holder).
+        uint16_t window_holder(Thread const* c)
+        {
+            return static_cast<uint16_t>(kernel().threads.index_of(c) + 1);
+        }
+
+        // The checks, the record, and the whole take but what a map leaves to passes.
+        __attribute__((noinline)) int window_take_start(kos_window const* from, uint32_t* place)
+        {
+            IrqLock lock;
+            Thread* const c = sched::current();
+            int rc = windows_in(from, 1);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            kos_window const* const w = kernel().window_stage;
+            // Its own memory, which kos_mem_self_grant opens.
+            if (w->kind == KOS_WINDOW_MEMORY)
+            {
+                return -KOS_EINVAL;
+            }
+            *place = window_place_free(c->task);
+            size_t budget = WINDOW_BUDGET;
+            rc = window_give(c->task, w, 0, *place, &budget, window_holder(c));
+            if (rc != 0)
+            {
+                return rc;
+            }
+#if KICKOS_ARCH_HAS_PORTS
+            if (w->kind == KOS_WINDOW_PORTS)
+            {
+                arch_ports_reload();
+                return 0;
+            }
+#endif
+#if KICKOS_REGION_UNIT
+            c->task->set.apply_now(&c->stack_slot);
+#endif
+#if KICKOS_HAVE_ASPACE
+            uintptr_t const at = window_pending_at(c->task, *place);
+            if (at != 0)
+            {
+                PresyncRecord* const r = presync_record();
+                r->map_into = thread_domain(c);
+                r->map_at = at;
+            }
+#endif
+            return 0;
+        }
+
+#if KICKOS_HAVE_ASPACE
+        __attribute__((noinline)) int window_take_pass()
+        {
+            IrqLock lock;
+            PresyncRecord* const r = presync_record();
+            Domain* const d = r->map_into;
+            MapPass pass;
+            int const rc = aspace_window_map_pass(domain_payer(d), domain_space(d),
+                                                  domain_ranges_mut(d), r->map_at, &pass);
+            if (pass.done)
+            {
+                r->map_into = nullptr;
+                r->map_at = 0;
+            }
+            return rc;
+        }
+#endif
+    }
+
+    int window_take_call(kos_window const* from, uint32_t* place)
+    {
+        int rc = window_take_start(from, place);
+#if KICKOS_HAVE_ASPACE
+        while (rc == 0 and presync_record()->map_into != nullptr)
+        {
+            presync_yield();
+            rc = window_take_pass();
+        }
+        presync_map_settle();
+#endif
+        return rc;
+    }
+
+    namespace
+    {
+        // Every check, and the whole release but what an unmap leaves to passes.
+        __attribute__((noinline)) int window_release_start(uint32_t index)
+        {
+            IrqLock lock;
+            Thread* const c = sched::current();
+            kos_window w = {};
+            if (not thread_window_at(c, index, &w))
+            {
+                return -KOS_EBADF;
+            }
+            // The kernel writes to a waiter's memory it checked when the wait began.
+            if (w.kind == KOS_WINDOW_MEMORY)
+            {
+                return -KOS_EINVAL;
+            }
+#if KICKOS_ARCH_HAS_PORTS
+            if (w.kind == KOS_WINDOW_PORTS)
+            {
+                if (console_window_served(w.base, w.size, c->task))
+                {
+                    return -KOS_EBUSY;
+                }
+                port_window_drop(c->task, index);
+                return 0;
+            }
+#endif
+            arch_mpu_region const* const r = caller_device_window(index);
+            if (dma_window_lent(r->base, r->size)
+                or console_window_served(r->base, r->size, c->task))
+            {
+                return -KOS_EBUSY;
+            }
+#if KICKOS_HAVE_ASPACE
+            Domain* const d = thread_domain(c);
+            VirtualRanges* const ranges = domain_ranges_mut(d);
+            bool const taken = ranges->unwind(w.base, ranges->at_base(w.base)->pages,
+                                              window_holder(c));
+            KICKOS_ASSERT(taken);
+            PresyncRecord* const record = presync_record();
+            record->map_into = d;
+            record->map_at = w.base;
+            (void)presync_map_unwind_pass(lock);
+#else
+            task_device_drop(c->task, r->base);
+#if KICKOS_REGION_UNIT
+            c->task->set.apply_now(&c->stack_slot);
+#endif
+#endif
+            return 0;
+        }
+    }
+
+    int window_release_call(uint32_t index)
+    {
+        int const rc = window_release_start(index);
+#if KICKOS_HAVE_ASPACE
+        presync_unmap_finish();
+#endif
+        return rc;
     }
 
     // An instance of declaration `decl`, its entry thread started at the declared priority.

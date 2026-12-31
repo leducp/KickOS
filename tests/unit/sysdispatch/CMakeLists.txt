@@ -87,6 +87,11 @@ kickos_add_unit_test(NAME sys_dma_space SOURCES dma_space.cc
   DEFINITIONS SYS_IMAGE_BYTES=${_image_bytes}
   LIBRARIES kickos_kseam_sysdispatch)
 kickos_sysdispatch_link(sys_dma_space g_sys_image 0)
+# A window a running task takes and gives back: its place, its passes, and a kill between two.
+kickos_add_unit_test(NAME sys_window_space SOURCES window_space.cc
+  DEFINITIONS SYS_IMAGE_BYTES=${_image_bytes}
+  LIBRARIES kickos_kseam_sysdispatch)
+kickos_sysdispatch_link(sys_window_space g_sys_image 0)
 
 # The translating posture over the real console: a console driver's creator killed between two
 # passes of its create.
@@ -186,6 +191,9 @@ kickos_add_unit_test(NAME sys_thread_join SOURCES thread_join.cc
 # The peripheral calls' place gate, the register bound and what the seams are handed.
 kickos_add_unit_test(NAME sys_periph_place SOURCES periph_place.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
+# A window a running task takes and gives back: its region, its place, what the unit holds.
+kickos_add_unit_test(NAME sys_window_region SOURCES window_region.cc
+  LIBRARIES kickos_kseam_sysdispatch_region)
 # A task's device window where no memory protection is enforced.
 kickos_add_kseam(kickos_kseam_sysdispatch_flat
   EXTRA region_seam.cc stub_seam.cc ${_sys_region}
@@ -215,7 +223,7 @@ target_compile_definitions(sys_witness_on PRIVATE KICKOS_WITNESS_UACCESS=1)
 kickos_add_unit_test(NAME sys_witness_off SOURCES witness_gate.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
 foreach(_gate IN ITEMS sys_ram_clear sys_ram_life spawn_unwind sys_shutdown sys_led_terminate sys_realtime sys_thread_join sys_periph_place sys_kconsole_flags sys_watch_decode sys_witness_on
-                       sys_witness_off sys_spawn_share)
+                       sys_witness_off sys_spawn_share sys_window_region)
   target_link_options(${_gate} PRIVATE -Wl,--gc-sections)
 endforeach()
 

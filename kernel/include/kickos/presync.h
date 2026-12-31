@@ -96,9 +96,10 @@ namespace kickos
         // The locked pass met a span it owed a sync and this record did not cover, or an image
         // to copy with no full stage for it.
         bool refused = false;
-        // The space and address of the frame map or unmap this thread has under way, null for none.
-        // An unmap always runs to its end. A map is undone when it is refused, when its capability
-        // is closed or when the thread dies. Neither asks for a capability to take pages back.
+        // The space and address of the frame map or unmap this thread has under way, or of the
+        // device window it takes or gives back; null for none. An unmap always runs to its end. A
+        // map is undone when it is refused, when its capability is closed or when the thread dies.
+        // Neither asks for a capability to take pages back.
         Domain* map_into = nullptr;
         uintptr_t map_at = 0;
         // Table frames taken up front for the passes of the call under way, chained through

@@ -108,6 +108,10 @@ namespace kickos
         extern uintptr_t g_periph_disabled[PERIPH_RECORD_MAX];
         extern uint32_t g_periph_disables;
         extern uint32_t g_periph_disables_held;
+        // Run by each of its calls. Reset clears it.
+        extern void (*g_periph_disable_probe)();
+        // What console_window_served answers. Reset clears it.
+        extern bool g_console_window_served;
 
         // Fixture-owned TCB storage outside ThreadPool.
         constexpr int MAX_TEST_THREADS = 8;

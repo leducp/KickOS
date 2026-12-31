@@ -12063,6 +12063,13 @@ int main(int, char**)
 #if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
     TAP_ADD_PINNED("window_ro_store", t_window_ro_store, RS_RAM);
 #endif
+#if KICKOS_MEMORY_ENFORCED && KICKOS_FAULT_ISOLATION \
+    && (defined(KICKOS_SELFTEST_DEV_BASE) || defined(KICKOS_SELFTEST_SPARE_DEV))
+    TAP_ADD("window_take_release", t_window_take_release);
+#if KICKOS_HAVE_ASPACE && defined(__x86_64__)
+    TAP_ADD("window_take_ports", t_window_take_ports);
+#endif
+#endif
 #undef TAP_ADD
 // Region 8.
 #if KICKOS_SELFTEST_REGION(8)
@@ -12306,6 +12313,12 @@ int main(int argc, char** argv)
     if (status == PEER_WHAT)
     {
         status = peer_roles_smp(argc, argv);
+    }
+#endif
+#if KICKOS_SELFTEST_WINDOWS
+    if (status == PEER_WHAT)
+    {
+        status = peer_roles_window(argc, argv);
     }
 #endif
 #if KICKOS_HAVE_ASPACE

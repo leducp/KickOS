@@ -361,6 +361,32 @@ namespace kickos
             arch_irq_window();
         }
     }
+
+    namespace
+    {
+        __attribute__((noinline)) bool map_unwind_step()
+        {
+            IrqLock lock;
+            return presync_map_unwind_pass(lock);
+        }
+    }
+
+    __attribute__((noinline)) void presync_map_settle()
+    {
+        while (map_unwind_step())
+        {
+            presync_yield();
+        }
+    }
+
+    __attribute__((noinline)) void presync_unmap_finish()
+    {
+        while (presync_record()->map_into != nullptr)
+        {
+            presync_yield();
+            (void)map_unwind_step();
+        }
+    }
 #endif
 }
 
@@ -628,12 +654,6 @@ namespace
         return PASS_MORE;
     }
 
-    __attribute__((noinline)) bool frame_take_back_step()
-    {
-        IrqLock lock;
-        return presync_map_unwind_pass(lock);
-    }
-
     __attribute__((noinline)) void frame_map_retract_step()
     {
         IrqLock lock;
@@ -645,11 +665,7 @@ namespace
     __attribute__((noinline)) int frame_unmap_call(uintptr_t fcap, uintptr_t acap, uintptr_t va)
     {
         int const rc = frame_unmap_start(fcap, acap, va);
-        while (presync_record()->map_into != nullptr)
-        {
-            presync_yield();
-            (void)frame_take_back_step();
-        }
+        presync_unmap_finish();
         return rc;
     }
 
@@ -692,10 +708,7 @@ namespace
         if (rc != 0)
         {
             // Refused, or a capability closed between two passes: the map leaves nothing.
-            while (frame_take_back_step())
-            {
-                presync_yield();
-            }
+            presync_map_settle();
             return rc;
         }
         if (kaccess_word_to_user(user_space_of(c), out, &va))
@@ -709,10 +722,7 @@ namespace
             frame_map_retract_step();
             rc = -KOS_EFAULT;
         }
-        while (frame_take_back_step())
-        {
-            presync_yield();
-        }
+        presync_map_settle();
         return rc;
     }
 #endif
@@ -971,6 +981,17 @@ uint64_t syscall_body(uintptr_t nr,
         {
             // UNGATED: it answers only the caller's own windows (syscall_mem.cc).
             return static_cast<uint64_t>(window_get_call(static_cast<uint32_t>(a0), a1));
+        }
+        case KOS_SYS_WINDOW_TAKE:
+        {
+            uint32_t place = 0;
+            int const rc = window_take_call(reinterpret_cast<kos_window const*>(a0), &place);
+            return answer(rc, place);
+        }
+        case KOS_SYS_WINDOW_RELEASE:
+        {
+            // UNGATED: possession of the window is the gate.
+            return static_cast<uint64_t>(window_release_call(static_cast<uint32_t>(a0)));
         }
         case KOS_SYS_TASK_STATE:
         {

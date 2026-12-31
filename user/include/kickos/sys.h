@@ -633,13 +633,51 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
 // for a task that has ended, so one you cannot write goes unnoticed before.
 int kos_task_state(kos_task_t task, int* status);
 
-// The index-th window of the list the calling task was created with, its size, kind and flags as
-// given, the same in each of its threads. A memory window's size is its block's extent: rounded up to the region
-// unit on a region board and to whole pages on a translating one. Its base is where the task
-// reaches it: the physical base on a region board, the address the kernel chose on a
-// translating one, the first port of a port window. Returns 0 with *out set, or -KOS_EFAULT for
-// a null, misaligned or unwritable `out`, -KOS_EBADF for an index that holds no window.
+// The window at place `index` of the calling task: the index-th of the list it was created with, or
+// one it took (kos_window_take), its size, kind and flags as given, the same in each of its
+// threads. A memory window's size is its block's extent: rounded up to the region unit on a region
+// board and to whole pages on a translating one. Its base is where the task reaches it: the
+// physical base on a region board, the address the kernel chose on a translating one, the first
+// port of a port window. Returns 0 with *out set, or -KOS_EFAULT for a null, misaligned or
+// unwritable `out`, -KOS_EBADF for an index that holds no window.
 int kos_window_get(uint32_t index, struct kos_window* out);
+
+// Takes a device or port window for the calling task, at its lowest free place, which *out_index
+// takes: each of its threads reaches the window from the return on, on every core. `window` is an
+// entry of a create's window list and is admitted as one, by the task's own authority.
+// kos_window_get then answers where the task reaches it. The device is as its last holder left it
+// (kos_periph_enable). Memory is not taken here: the task opens its own with kos_mem_self_grant.
+// Returns 0, or the first refusal in this order, *out_index then holding no place:
+//   -KOS_EINVAL  a null or misaligned pointer.
+//   -KOS_EFAULT  a `window` you cannot read.
+//   -KOS_ENOTSUP a port window on an arch with no ports.
+//   -KOS_EINVAL  a memory window, an unknown kind, no size, a flag, or a port range past the last
+//                port.
+//   -KOS_EPERM   no KOS_AUTH_MEMORY.
+//   -KOS_EINVAL  a range outside the chip's apertures.
+//   -KOS_EPERM   a device the kernel keeps.
+//   -KOS_ENOTSUP a device the chip cannot map.
+//   -KOS_EPERM   a device the bus does not open to this node, or a bus master with no
+//                KOS_AUTH_BUS_MASTER.
+//   -KOS_EBUSY   a task holds a part of it, yours included, or the published console does.
+//   -KOS_ENOMEM  no free place, no region descriptor, or no address range is left for it.
+//   -KOS_EAGAIN  on MMU systems, the page tables the map needs pass the task's PAGES budget.
+int kos_window_take(struct kos_window const* window, uint32_t* out_index);
+// Gives back the device or port window at place `index`, whoever took it, the composition included.
+// When it returns no thread of the task reaches the window, on any core: a load or a store there
+// faults. The device is off as kos_periph_disable leaves it, any task may be given it, and the
+// place is free; the other places keep their numbers. STOP THE DEVICE FIRST: the kernel does not.
+// Its interrupt line is a capability of its own: close it too (kos_handle_close), or the next
+// holder cannot claim it. A call of another thread that names the place meanwhile finds no window
+// there. A lookup by name (kos_grant_mmio) names a place: do not use it once a window taken
+// since may sit there.
+// Returns 0, or the first refusal in this order:
+//   -KOS_EBADF   the place holds no window, or a thread of the task is taking it or giving it back.
+//   -KOS_EINVAL  a memory window, which the task keeps to its end.
+//   -KOS_EBUSY   the task has the device's DMA memory (kos_dma_get), which it keeps to its end, or
+//                one of its threads is getting it; or the window is over the console's registers
+//                and the task serves the console, which it does to its end.
+int kos_window_release(uint32_t index);
 
 // --- Lookups ------------------------------------------------------------------------------
 // What the init gave a task, found by name among the grants of the caller's declaration (kos_self):
@@ -895,9 +933,10 @@ int kos_periph_disable(uint32_t window);
 // the window finds it at the same device address. It is one contiguous run, aligned on 4096, or on its
 // size rounded up to a power of two if that is smaller. `size` is what the caller needs; the block
 // may be larger, and a program divides it as it likes.
-// STOP THE DEVICE FIRST. The kernel stops no DMA: a device still running writes over the zeroes this
-// call leaves. The first call of a task clears the block, for every thread of it. A later one answers
-// the same block and clears nothing. Interrupts stay open while it clears and maps.
+// STOP THE DEVICE FIRST. The kernel stops no DMA: a device still running writes over the zeroes
+// this call leaves. The first call of a task clears the block, for every thread of it. A later one
+// answers the same block and clears nothing. Interrupts stay open while it clears and maps. The
+// task then keeps the block to its end, and the device's window with it (kos_window_release).
 // Returns 0, or the first refusal in this order:
 //   -KOS_ENOSYS  a chip with no such device a task can hold.
 //   -KOS_EFAULT  a null, misaligned or unwritable `out`.

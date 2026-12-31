@@ -45,9 +45,11 @@ extern "C"
     static inline uint32_t kos_device_window_at(uintptr_t base)
     {
         struct kos_window held;
-        for (uint32_t k = 0u; kos_window_get(k, &held) == 0; k++)
+        for (uint32_t k = 0u; k < KOS_WINDOW_PLACES; k++)
         {
-            if (held.kind == KOS_WINDOW_DEVICE and held.base == base)
+            // A place given back leaves a hole below the others.
+            if (kos_window_get(k, &held) == 0 and held.kind == KOS_WINDOW_DEVICE
+                and held.base == base)
             {
                 return k;
             }

@@ -377,9 +377,14 @@ TEST(ConsoleHeldStore, TheConsoleWindowIsWithheldFromOtherTasksWhilePublished)
         consoleseam::g_serves_console = true;
         EXPECT_FALSE(kickos::console_window_withheld(0x40000080u, 0x10u, other))
             << "withheld from the console's own task";
+        EXPECT_TRUE(kickos::console_window_served(0x40000080u, 0x10u, other));
+        EXPECT_FALSE(kickos::console_window_served(0x40000100u, 0x100u, other));
         consoleseam::g_serves_console = false;
         task_ends();
         EXPECT_FALSE(kickos::console_window_withheld(0x40000080u, 0x10u, other))
             << "withheld after the reclaim";
+        consoleseam::g_serves_console = true;
+        EXPECT_FALSE(kickos::console_window_served(0x40000080u, 0x10u, other))
+            << "the console is the kernel's";
     });
 }

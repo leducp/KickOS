@@ -445,6 +445,10 @@ namespace kickos
     // Released members whose teardown has not finished. Null-safe (0).
     TaskThreads task_sweeping(Task const* t);
 
+    // No thread of `t` reaches the device window based at `base` any more: the device off and its
+    // gate shut, then the record that refused every other holder. Caller holds IrqLock.
+    void task_device_drop(Task* t, uintptr_t base);
+
     // `th`, pool slot `slot` (-1 for a TCB outside the pool, which no list holds), names `t` as
     // its task and joins its member list. Caller holds IrqLock. O(1).
     void task_member_join(Task* t, Thread* th, int slot);
