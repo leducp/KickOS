@@ -92,6 +92,7 @@ namespace
     constexpr int64_t SETTLE_NS = 5000000; // longer than the line takes at 115200 baud
 
     int g_fails = 0;
+    kos_cap_t g_events = KOS_CAP_NONE;
     uint32_t g_event = 0; // what /dev/uart1 raises
 
     void verdict(char const* what, bool ok, int got)
@@ -119,7 +120,8 @@ namespace
         unsigned char got[2u * LINE_LEN];
         uint32_t n = 0u;
         while (n < sizeof(got)
-               and kos_notify_wait(g_event, kos_after(kos_monotonic_now(), kos_ns(SETTLE_NS)), nullptr) == 0)
+               and kos_notify_wait(g_events, g_event,
+                                   kos_after(kos_monotonic_now(), kos_ns(SETTLE_NS)), nullptr) == 0)
         {
             int32_t const more = kos_uart_read(uart, got + n, static_cast<uint32_t>(sizeof(got)) - n);
             if (more < 0)
@@ -138,9 +140,9 @@ namespace
 
 int main(int, char**)
 {
-    int rc = kos_notify_bind(kos_grant_notify("/self/events"));
-    verdict("bind", rc == 0, rc);
+    g_events = kos_grant_notify("/self/events");
     g_event = kos_grant_watch("/dev/uart1");
+    int rc = 0;
 #if KICKOS_UARTECHO_MCR
     rc = let_go_of_the_wires();
     verdict("GP8 and GP9 are inputs", rc == 0, rc);
@@ -160,7 +162,7 @@ int main(int, char**)
     cfg.parity = KOS_UART_PARITY_NONE;
     cfg.stop_bits = 1u;
     struct kos_uart uart = {};
-    (void)kos_notify_wait(g_event, KOS_POLL, nullptr); // arms the line, ahead of the open
+    (void)kos_notify_wait(g_events, g_event, KOS_POLL, nullptr); // arms the line, ahead of the open
     int32_t const opened = kos_uart_open(&uart, "/dev/uart1", &cfg);
     verdict("open", opened > 0, static_cast<int>(opened));
     if (opened <= 0)

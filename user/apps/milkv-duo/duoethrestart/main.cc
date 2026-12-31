@@ -20,7 +20,8 @@ int main(int, char**)
 {
     struct kickos::apps::Lives volatile const* const lives
         = static_cast<struct kickos::apps::Lives volatile const*>(kos_window_addr(kos_grant_mem("/shm/lives")));
-    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
+    kos_cap_t const events = kos_grant_notify("/self/events");
+    int32_t rc = 0;
     struct kos_task_status port = {};
     while (rc == 0)
     {
@@ -29,7 +30,7 @@ int main(int, char**)
         {
             break;
         }
-        rc = kos_notify_wait(1u << 0, KOS_NEVER, nullptr);
+        rc = kos_notify_wait(events, 1u << 0, KOS_NEVER, nullptr);
     }
     harness.check(rc == 0 and not port.alive, "the driver is watched to its last death");
     harness.check(port.deaths == kickos::apps::LIVES, "it died as often as it may be started");

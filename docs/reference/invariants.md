@@ -381,9 +381,9 @@
   - *applies:* IRQ dispatch, capability layer; kernel
   - *source:* kernel/include/kickos/cap.h (CapType); kernel/irq/irq.cc (irq_claim, irq_ref_drop); kernel/syscall/cap.cc (the CAP_IRQ arms); kernel/syscall/syscall.cc (KOS_SYS_IRQ_CLAIM); tests/unit/sysdispatch/grace_drive.cc; ipc-call-reply.md
 
-- **`notification-is-the-delivery-object`** -- A raise goes to a notification object, never to a thread. So pending bits survive the death of the bound thread, and a driver handover loses no event. A badged capability reaches its own bit and no other, and it cannot be badged again. The bind and each attached IRQ binding keep the notification alive, and count against the task's budget. No authority bit controls the use of a notification: `CAP_WAIT` binds, `CAP_SIGNAL` signals, and attaching an interrupt line needs both.
+- **`notification-is-the-delivery-object`** -- A raise goes to a notification object. Several threads may wait on it at once. Each raised bit goes to one of them: the highest-priority thread that waits for it, the first come among equals. A bit nobody waits for stays pending. One given to a thread that ends before it runs again goes back. So a driver handover loses no event. A badged capability reaches its own bit and no other, and it cannot be badged again. Each capability and each attached IRQ binding keep the notification alive, and count against the task's budget. When the last capability to wait on it goes, each thread waiting there gets -KOS_EBADF. No authority bit controls the use of a notification: `CAP_WAIT` waits, `CAP_SIGNAL` signals, and attaching an interrupt line needs both.
   - *applies:* IRQ dispatch, IPC, capability layer; kernel
-  - *source:* kernel/include/kickos/notify.h; kernel/notify/notify.cc; kernel/irq/irq.cc (irq_event_isr); kernel/notify/watch.cc; tests/unit/irqbindown; tests/unit/capbadge
+  - *source:* kernel/include/kickos/notify.h; kernel/notify/notify.cc; kernel/irq/irq.cc (irq_event_isr); kernel/notify/watch.cc; tests/unit/irqbindown; tests/unit/capbadge; tests/unit/amphold; selftest (t_notify_waiters_order, t_notify_waiters_leave, t_notify_waiters_recv, t_notify_waiters_end)
 
 - **`isr-mask-then-wake-wait-rearm`** -- A claimed line is masked when it fires. The driver's next `kos_notify_wait` over its bit unmasks it. So a plain loop that waits and then services keeps receiving interrupts with no ack. `irq_ack` is optional. Calling it twice has the same effect as calling it once.
   - A pin's line works the same way: one wake per wait. An edge that comes before the wait is kept, and several edges are kept as one.
@@ -399,7 +399,7 @@
 
 - **`irq-handler-does-not-migrate`** -- With more than one kernel core, a thread that handles a line must be pinned to exactly the core of that line. These calls are refused -KOS_EPERM when the thread's own mask is not exactly that core: a claim, a wait over a notification that carries lines (the fused receive included), `irq_ack` and `irq_discard`. The kernel never moves the thread. The thread pins itself, or its spawner does.
   - *applies:* IRQ claim, wait, ack, discard, fused receive; kernel above one kernel core, every claimer in the tree
-  - *source:* kernel/irq/irq.cc (irq_claim, irq_ack, irq_discard, admit_claim_core); kernel/notify/notify.cc (notify_wait_admit); kernel/syscall/syscall_ipc.cc (endpoint_reply_recv); tests/unit/irqlinecore; tests/unit/fusedwake
+  - *source:* kernel/irq/irq.cc (irq_claim, irq_ack, irq_discard, admit_claim_core); kernel/notify/notify.cc (notify_named); kernel/syscall/syscall_ipc.cc (endpoint_reply_recv); tests/unit/irqlinecore; tests/unit/fusedwake
 
 ## Console
 

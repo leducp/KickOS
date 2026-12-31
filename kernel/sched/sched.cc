@@ -828,9 +828,9 @@ namespace kickos
             // is what makes a wake land where the waker runs.
             uint32_t const me = kickos_kernel_core();
             publish_ready(t, SCHED_HOME_FOR(t, me), me);
-            if (t->notify_bound != KOS_NOTIFY_UNBOUND and notify_lend_woken(t))
+            if (t->notify_listed != 0)
             {
-                watch_lend_settle(held);
+                notify_waiter_left(t, held);
             }
             return true;
         }
@@ -1063,11 +1063,6 @@ namespace kickos
                 {
                     c->ipc.exit_status = KOS_EXIT_CANCELLED;
                 }
-                // Before the sweep, not inside it: cap_teardown drops and retakes IrqLock
-                // every KCAP_TEARDOWN_CHUNK slots, and a notification still naming this thread
-                // across one of those gaps is a wake into a thread already in teardown.
-                // Unconsumed bits are left pending for the next server.
-                notify_unbind_self(c, lock);
                 // It hands the console to nobody any more.
                 (void)console_handover_undo(c);
                 // A fault or a task-scope exit ends the group (task_end), and so does the entry's
@@ -1106,6 +1101,9 @@ namespace kickos
                 {
                     kernel().init_status = c->task->exit_status;
                 }
+                // Past the task's end, whose members take none of the bits, and before the sweep,
+                // whose closes can free the notification they go back to.
+                notify_thread_ended(c, lock);
 #if KICKOS_HAVE_ASPACE
                 // A thread leaving inside a call's work outside the lock: the run it staged has no
                 // other owner.

@@ -102,8 +102,8 @@ namespace kickos
             {
                 return -KOS_EBUSY;
             }
-            // CAP_WAIT too: the line's core binds the object's waiter, and its rate is not the
-            // waiter's to refuse.
+            // CAP_WAIT too: the line's core binds the object's waiters, and its rate is not
+            // theirs to refuse.
             Target to{};
             int const rc = target_of(c, notify_cap, CAP_SIGNAL | CAP_WAIT, &to);
             if (rc != 0)

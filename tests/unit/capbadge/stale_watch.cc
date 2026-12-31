@@ -91,8 +91,7 @@ TEST_F(StaleWatch, a_watch_kept_across_a_generation_wrap_of_its_notification_rai
     ASSERT_EQ(k.notifies.alloc(nullptr), slot);
     Notification* const n = k.notifies.at(slot);
     n->pending = 0;
-    n->bound = nullptr;
-    n->accept = 0;
+    n->waiters = nullptr;
     n->signallers = NOTIFY_SIGNALLER_NONE;
     k.notifies.refs()[slot] = 1;
     ASSERT_EQ(k.notifies.live_index(obj), slot) << "fixture: the watch's handle names the new occupant";

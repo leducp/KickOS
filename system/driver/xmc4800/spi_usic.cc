@@ -134,7 +134,7 @@ namespace
         kos_monotonic_t const until = kos_after(kos_monotonic_now(), bound);
         while (true)
         {
-            int const waited = kos_notify_wait(b->events, until, nullptr);
+            int const waited = kos_notify_wait(b->notify, b->events, until, nullptr);
             if ((r32(b->regs + ru::off::PSR) & (ru::PSR_RIF | ru::PSR_AIF)) != 0u)
             {
                 return 0;
@@ -226,6 +226,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     struct kos_spi_bus found = {};
     found.regs = win;
     found.window = static_cast<uint16_t>(window);
+    found.notify = cfg->notify;
     found.events = cfg->events;
     if (device != nullptr)
     {

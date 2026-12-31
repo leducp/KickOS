@@ -110,7 +110,7 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 
 extern "C"
 {
-    int kos_notify_wait(uint32_t, kos_monotonic_t, uint32_t*)
+    int kos_notify_wait(kos_cap_t, uint32_t, kos_monotonic_t, uint32_t*)
     {
         return 0;
     }
@@ -169,7 +169,7 @@ bool kickos::xmc::driver::usic_tx_ready(uintptr_t)
 
 namespace
 {
-    constexpr struct kos_spi_bus_config SPI_CONFIG = {.events = 1u};
+    constexpr struct kos_spi_bus_config SPI_CONFIG = {.notify = 0x51, .events = 1u};
 
     int32_t spi_open_on(uint16_t index)
     {

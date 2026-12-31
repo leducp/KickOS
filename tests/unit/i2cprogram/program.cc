@@ -101,8 +101,6 @@ namespace
         Bytes written;         // by the last transfer
         kos_monotonic_t until = {};
         kos_cap_t events = EVENTS;
-        int bind_rc = 0;
-        kos_cap_t bound = KOS_CAP_NONE;
         uint32_t armed = 0u; // the events the last open was given
         size_t refused_receive = 0u; // the receive, from 1, that answers `refusal`, 0 for none
         int32_t refusal = 0;
@@ -220,19 +218,13 @@ extern "C"
         return g.events;
     }
 
-    int kos_notify_bind(kos_cap_t cap)
-    {
-        g.bound = cap;
-        return g.bind_rc;
-    }
-
     int32_t kos_i2c_bus_open(struct kos_i2c_bus* b, char const* name, struct kos_i2c_bus_config const* cfg)
     {
         EXPECT_STREQ(name, "/dev/i2c1");
         EXPECT_EQ(b->calls, nullptr) << "a bus opened over an open handle";
         g.calls.push_back("open");
         g.armed = cfg->events;
-        EXPECT_TRUE(cfg->events == 0u or g.bound == EVENTS) << "its events are of a notification not bound yet";
+        EXPECT_TRUE(cfg->events == 0u or cfg->notify == EVENTS) << "its events are of no notification";
         *b = {};
         int32_t const rc = next(g.open_rcs);
         if (rc == 0)
@@ -618,10 +610,6 @@ namespace
         g = Model();
         g.open_rcs = {-KOS_EACCES};
         EXPECT_EQ(run({}), KOS_EACCES);
-        g = Model();
-        g.bind_rc = -KOS_EINVAL;
-        EXPECT_EQ(run({}), KOS_EINVAL);
-        EXPECT_TRUE(g.calls.empty());
     }
 
     TEST_F(I2cProgram, a_receive_ends_it_only_for_a_fault_of_its_own)

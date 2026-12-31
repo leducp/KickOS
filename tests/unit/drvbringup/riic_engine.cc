@@ -36,6 +36,7 @@ namespace
     constexpr char DEVICE[] = "/raw/riic1";
     constexpr uint32_t PLACE = 3u;
     constexpr uint32_t WINDOW_SIZE = 0x20u;
+    constexpr kos_cap_t NOTE = 0x51;
     constexpr uint32_t NOTE_BIT = 3u;
     constexpr uint32_t SELECT_WORD = 0x30Fu;
     constexpr uint32_t SCL_PIN = 17u;
@@ -109,6 +110,7 @@ namespace
     struct kos_i2c_bus_config lines()
     {
         struct kos_i2c_bus_config cfg = {};
+        cfg.notify = NOTE;
         cfg.events = 1u << NOTE_BIT;
         return cfg;
     }
@@ -264,8 +266,9 @@ extern "C"
         return g_host->pinmux_rc;
     }
 
-    int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
+    int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
     {
+        EXPECT_EQ(notify, NOTE);
         if (g_second_host != nullptr and mask == 1u << SECOND_NOTE_BIT)
         {
             g_reached = g_second_host.get();

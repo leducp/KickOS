@@ -166,7 +166,8 @@ namespace kickos
                 EXPECT_EQ(err(call_as(maker_, KOS_SYS_NOTIFY_BADGE, high | source_, high | 32u)),
                           -KOS_EINVAL)
                     << "a bit past the last";
-                EXPECT_EQ(err(call_as(maker_, KOS_SYS_NOTIFY_BIND, high | source_)), 0);
+                EXPECT_EQ(err(call_as(maker_, KOS_SYS_NOTIFY_WAIT, high | source_, 1u, 0u, 0u)),
+                          -KOS_EAGAIN);
                 EXPECT_EQ(err(call_as(maker_, KOS_SYS_HANDLE_CLOSE, high | source_)), 0);
                 EXPECT_EQ(err(call_as(maker_, KOS_SYS_HANDLE_CLOSE, source_)), -KOS_EBADF);
             }
@@ -218,10 +219,10 @@ namespace kickos
                 }
 
                 // KOS_SYS_NOTIFY_WAIT on BIT with no deadline, its whole 64-bit answer.
-                uint64_t wait()
+                uint64_t wait(uint32_t cap)
                 {
-                    return call_as(main_, KOS_SYS_NOTIFY_WAIT, BIT, kos_u64_lo(KOS_LIMIT_NONE),
-                                   kos_u64_hi(KOS_LIMIT_NONE));
+                    return call_as(main_, KOS_SYS_NOTIFY_WAIT, cap, BIT,
+                                   kos_u64_lo(KOS_LIMIT_NONE), kos_u64_hi(KOS_LIMIT_NONE));
                 }
 
                 uint32_t note_ = KCAP_INVALID;
@@ -278,29 +279,27 @@ namespace kickos
 
             TEST_F(OutDeliver, a_wait_answers_the_bits_it_takes_in_the_high_half)
             {
-                ASSERT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BIND, note_)), 0);
                 ASSERT_TRUE(notify_raise(note(), BIT));
 
-                EXPECT_EQ(wait(), static_cast<uint64_t>(notify_wait_bits(BIT)));
+                EXPECT_EQ(wait(note_), static_cast<uint64_t>(notify_wait_bits(BIT)));
                 EXPECT_EQ(pending(), 0u) << "the answered bits stayed pending";
             }
 
             TEST_F(OutDeliver, a_parked_wait_answers_the_bits_it_was_woken_for)
             {
-                ASSERT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BIND, note_)), 0);
                 g_raised = note();
                 wake_next_park(raise_bit);
 
-                EXPECT_EQ(wait(), static_cast<uint64_t>(notify_wait_bits(BIT)));
+                EXPECT_EQ(wait(note_), static_cast<uint64_t>(notify_wait_bits(BIT)));
                 running() = main_;
                 EXPECT_EQ(pending(), 0u) << "the answered bits stayed pending";
             }
 
-            TEST_F(OutDeliver, a_wait_by_a_thread_bound_to_nothing_is_refused)
+            TEST_F(OutDeliver, a_wait_on_a_handle_that_names_nothing_is_refused)
             {
                 ASSERT_TRUE(notify_raise(note(), BIT));
 
-                EXPECT_EQ(err(wait()), -KOS_EPERM);
+                EXPECT_EQ(err(wait(KCAP_INVALID)), -KOS_EBADF);
                 EXPECT_EQ(pending(), BIT) << "a refused wait consumed the bits";
             }
         }

@@ -138,25 +138,13 @@ namespace
     // `w`, above every other thread, parked until `t` ends.
     void watch_the_end_of(Task* t, Thread* w)
     {
-        Kernel& k = kernel();
-        int const i = k.notifies.alloc(w->task);
-        Notification* const n = k.notifies.at(i);
-        *n = Notification{};
-        n->bound = w;
-        k.notifies.refs()[i] = 1;
-        int const obj = k.notifies.handle_for(i);
-        w->notify_bound = notify_bound_store(obj);
-        detach_ready(w);
-        w->prio = PRIO + 4;
-        w->base_prio = PRIO + 4;
+        int obj = 0;
+        Notification* const n = testfix::notification_for(w->task, &obj);
         IrqLock lock;
         task_watch_arm(t, obj, 0u, KOS_TASK_ENDED, lock);
-        testfix::seat_blocked(w);
-        n->accept = 1u;
-        w->wait_queue = nullptr;
-        w->wait_kind = WAIT_NOTIFY;
-        w->wait_obj = n;
-        w->wait_result = WAIT_RESULT_POISON;
+        testfix::park_on_notification(w, n, 1u);
+        w->prio = PRIO + 4;
+        w->base_prio = PRIO + 4;
     }
 
     // Ends the system and, at the chip's shutdown, runs `check`.

@@ -45,14 +45,13 @@ namespace
 
 int main(int, char**)
 {
-    int rc = kos_notify_bind(kos_grant_notify("/self/events"));
-    arm("bind", rc == 0, rc);
+    kos_cap_t const events = kos_grant_notify("/self/events");
     for (int32_t i = 0; i < 2; i++)
     {
-        rc = ask(1u);
+        int rc = ask(1u);
         arm("event asked for", rc == i, rc);
         uint32_t bits = 0u;
-        rc = kos_notify_wait(0xFFFFFFFFu, kos::after(std::chrono::seconds{5}), &bits);
+        rc = kos_notify_wait(events, 0xFFFFFFFFu, kos::after(std::chrono::seconds{5}), &bits);
         arm("told on the path's own bit", rc == 0 and bits == EVENT, static_cast<int>(bits));
         rc = ask(0u);
         arm("the event is there", rc == i + 1, rc);

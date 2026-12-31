@@ -209,8 +209,8 @@ namespace selftest
         kos_cap_t note = KOS_CAP_NONE;
         kos_cap_t bit = KOS_CAP_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.bound(&note) and hold.cap(&bit));
-        TAP_CHECK(kos_notify_create(&note) == 0 and kos_notify_bind(note) == 0);
+        TAP_HOLD(hold.cap(&note) and hold.cap(&bit));
+        TAP_CHECK(kos_notify_create(&note) == 0);
         TAP_CHECK(kos_notify_badge(note, 0u, &bit) == 0);
         for (uint32_t n = 0; n < static_cast<uint32_t>(KICKOS_AMP_NODES); n++)
         {
@@ -225,7 +225,7 @@ namespace selftest
             int32_t const sent = kos_send(ep, buf, sizeof(buf), after_us(STALL_TOLERANT_US));
             uint32_t bits = 0;
             int const armed = kos_watch(KOS_WATCH_NODE, KOS_NODE_STOPPED, n, bit, nullptr);
-            int const told = kos_notify_wait(1u, KOS_POLL, &bits);
+            int const told = kos_notify_wait(note, 1u, KOS_POLL, &bits);
             tap::diag("node %u was never loaded: call %ld, send %ld, watch %d, told %d",
                       static_cast<unsigned>(n), static_cast<long>(called), static_cast<long>(sent),
                       armed, told);

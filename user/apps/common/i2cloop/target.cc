@@ -213,10 +213,6 @@ namespace
         int32_t rc = kos_notify_create(note);
         if (rc == 0)
         {
-            rc = kos_notify_bind(*note);
-        }
-        if (rc == 0)
-        {
             rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, *note, nullptr);
         }
         if (rc == 0)
@@ -264,6 +260,7 @@ int main(int, char**)
     int32_t const broken = bring_up(kos_grant_irq("irq").cap, &note);
     struct kos_reply_recv_opts opts;
     kos_reply_recv_opts_init(&opts, kos_grant_endpoint("/svc/target"), 0u, KOS_NEVER);
+    opts.notify_cap = note;
     while (true)
     {
         opts.notify = 0u;

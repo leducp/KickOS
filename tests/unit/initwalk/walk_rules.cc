@@ -84,10 +84,10 @@ namespace
         use("golden_arm64");
         expect_idle(run());
         std::vector<std::string> const boot = fake::sequence(
-            {"kos_notify_create", "kos_notify_bind", "kos_ram_alloc", "kos_mem_self_grant", "kos_endpoint_create",
+            {"kos_notify_create", "kos_ram_alloc", "kos_mem_self_grant", "kos_endpoint_create",
              "kos_cap_narrow", "kos_task_create"});
         std::vector<std::string> const expected = {
-            "kos_notify_create", "kos_notify_bind", "kos_ram_alloc", "kos_mem_self_grant", "kos_ram_alloc",
+            "kos_notify_create", "kos_ram_alloc", "kos_mem_self_grant", "kos_ram_alloc",
             "kos_mem_self_grant", "kos_ram_alloc", "kos_ram_alloc", "kos_ram_alloc", "kos_ram_alloc",
             "kos_endpoint_create", "kos_cap_narrow", "kos_notify_create"};
         ASSERT_GE(boot.size(), expected.size());

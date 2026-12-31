@@ -49,12 +49,11 @@ The arm, trimmed:
     {
         kos_cap_t const irq = handed(0);
         kos_cap_t const note = handed(1);
-        kos_notify_bind(note);
         volatile int* const dev = static_cast<volatile int*>(mmio);
-        kos_sem_post(irqdrv_sem(mmio, IRQDRV_READY)); // bound to the object + about to park
+        kos_sem_post(irqdrv_sem(mmio, IRQDRV_READY)); // about to park
         for (int i = 0; i < 3; i++)
         {
-            kos::notify_wait(NOTE_ALL);
+            kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
             dev[1 + i] = dev[0];
             kos_irq_ack(irq);
             kos_sem_post(irqdrv_sem(mmio, IRQDRV_DONE));
@@ -249,25 +248,22 @@ null pointer after the vector table at address 0.) `c` is `main`, at priority 2.
 `kernel/irq/irq.cc`, `irq_watch_arm` and `bind_chain`; `kernel/include/kickos/notify.h`,
 `Notification`
 
-A **notification** is the object a driver waits on. Its working fields are four:
+A **notification** is the object a driver waits on. Its working fields are three:
 
 ```
     struct Notification
     {
-        // Raised bits nothing has consumed. Survives the bound thread's death, for the next
-        // server.
+        // The parked waiters, linked through Thread::notify_next, the last parked first.
+        Thread* waiters = nullptr;
+        // Raised bits nothing has consumed, none of them accepted by a waiter.
         uint32_t pending = 0;
-        // The one waiter. A second bind is refused while this is set to another thread.
-        Thread* bound = nullptr;
-        // What the current wait may be woken by. Set at wait entry and cleared at its exit,
-        // under IrqLock. A bit raised outside it stays pending and wakes nobody.
-        uint32_t accept = 0;
         // Head of the signaller chain, a biased binding pool index, or NOTIFY_SIGNALLER_NONE.
         uint8_t signallers = NOTIFY_SIGNALLER_NONE;
         // ...
     };
 ```
 
+`waiters` is the list of threads asleep on the object, each with the bits it accepts.
 `pending` is a word of event bits. Each capability to the object can carry a **badge**, one bit
 number. Whoever signals through that capability sets that bit. One driver can therefore wait on
 several sources at once (two lines, and a "doorbell" a service thread rings) and tell them apart
@@ -382,28 +378,39 @@ enabled since boot.
 `device-irq-in-maskable-band`, `irqlock-nesting-safe` and `isr-mask-then-wake-wait-rearm`,
 [Book: Interrupts and traps](../book/interrupts-and-traps.md) (masking and `BASEPRI`).
 
-### Stop 6: the driver binds and parks
-**Where:** `kernel/notify/notify.cc`, `notify_bind` and `notify_wait`
+### Stop 6: the driver waits and parks
+**Where:** `kernel/notify/notify.cc`, `notify_wait` and `waiter_list`
 
 The driver thread joins `main`'s task, so it reaches the block `main` granted
 ([06](06-shared-memory.md) Stop 6) and holds the line and the notification through the task's
-capability table ([08](08-spawn-and-caps.md)). It first **binds** itself to the notification with
-`kos_notify_bind`: an object has at most one bound thread, and the bind is what
-lets that thread wait on it. Then it calls `kos::notify_wait(NOTE_ALL)`, which is
-`kos_notify_wait` with an accept mask of every bit and no deadline (`KOS_NEVER`). The wait names
-no capability: it waits on the object its caller is bound to.
+capability table ([08](08-spawn-and-caps.md)). It calls `kos_notify_wait` with the notification's
+capability, which must carry `KOS_CAP_WAIT`, an accept mask of every bit and no deadline
+(`KOS_NEVER`).
 
-`notify_wait` does three things under the kernel lock. It re-arms every signaller on the chain
-whose badge is in the mask and that owes a re-arm (none does yet; `main`'s ack paid it). It looks
-at `pending`: if a wanted bit is already set, it takes it and returns at once, without sleeping.
-Otherwise it answers a poll (`KOS_POLL`) `-KOS_EAGAIN` and a deadline already passed
-`-KOS_ETIMEDOUT`, and for any other limit records the accept mask and **parks** the thread:
+Several threads may wait on one notification. A raised bit goes to one of them, the most urgent that
+accepts it, the first come among equals. Any wait for a line's bit opens the line again, so for a
+level-triggered line it is better to use one thread that hands out the work, or a lock: a wait by one
+thread while another still serves the device makes the line fire again at once. And if the thread that
+took an event ends while another already sleeps on that bit, the line stays closed until somebody waits
+again or acks.
+
+`notify_wait` does four things under the kernel lock. It finds the notification the capability names.
+It re-arms every signaller on the chain whose badge is in the mask and that owes a re-arm (none does
+yet; `main`'s ack paid it). It looks at `pending`: if a wanted bit is already set, it takes it and
+returns at once, without sleeping. Otherwise it answers a poll (`KOS_POLL`) `-KOS_EAGAIN` and a deadline
+already passed `-KOS_ETIMEDOUT`, and for any other limit **parks** the thread and lists it with its accept
+mask:
 
 ```
+            Notification* const n = notify_named(c, cap_handle, &err);
+            // ...
             irq_signallers_rearm(n, mask, lock);
-            if ((n->pending & mask) != 0)
+            uint32_t const ready = n->pending & mask;
+            if (ready != 0u)
             {
-                return notify_wait_bits(take_pending(n, mask));
+                n->pending = n->pending & ~ready;
+                irq_signallers_owe_rearm(n, ready);
+                return notify_wait_bits(ready);
             }
             if (limit.poll())
             {
@@ -413,28 +420,30 @@ Otherwise it answers a poll (`KOS_POLL`) `-KOS_EAGAIN` and a deadline already pa
             {
                 return -KOS_ETIMEDOUT;
             }
-            n->accept = mask;
+            c->notify_on = n;
             // ...
             epoch = park_queueless(ask)(c, WAIT_NOTIFY, n, lock);
             ktime_limit_arm(c, limit, lock);
-            // ...
+            waiter_list(c, n, mask, lock);
             sched::reschedule(nullptr, lock);
 ```
 
-"Queueless" because there is no wait queue to join: the object has exactly one possible waiter,
-the bound thread, so the object itself is where it waits. Parking and switching away are the
+"Queueless" because the thread joins none of the scheduler's wait queues: the notification keeps its own
+list, linked through the threads. Parking and switching away are the
 blocking substrate of [03](03-sleep.md).
 
 **Try it:** `break kickos::notify_wait`, `continue`, `bt 2`, `p c->name`:
 
 ```
-Breakpoint 6, kickos::notify_wait (c=0x20004240 <...>, mask=4294967295, deadline=18446744073709551615) at .../kernel/notify/notify.cc:473
+Breakpoint 6, kickos::notify_wait (c=0x20004240 <...>, cap_handle=14614550, mask=4294967295, deadline=18446744073709551615) at .../kernel/notify/notify.cc:487
 #1  0x00000660 in svc_trampoline () at .../arch/arm/armv7m/switch.S:710
 (gdb) p c->name
 $7 = "irqdrv\000\000\000\000\000\000\000\000\000"
 ```
 
-The deadline is all ones, `KOS_LIMIT_NONE`: no deadline. The dispatch leaves for `notify_wait`
+<!-- unverified: the notification lines are adapted by hand from a run on qemu-m7. Capture them again on qemu. -->
+
+The handle is the one `watch_irq` got in Stop 4. The deadline is all ones, `KOS_LIMIT_NONE`: no deadline. The dispatch leaves for `notify_wait`
 with a tail call, so gdb shows the trampoline below it.
 
 **Why, and the contract:** [Book: The blocking substrate](../book/the-blocking-substrate-one-wait-wake-primitive.md),
@@ -532,54 +541,51 @@ instruction that let the interrupt in. The low byte of `xPSR`, `0x1d`, is 29.
 `isr-mask-then-wake-wait-rearm`.
 
 ### Stop 9: the raise wakes the driver
-**Where:** `kernel/notify/notify.cc`, `notify_raise` and `raise_take`; `kernel/sched/sched.cc`,
+**Where:** `kernel/notify/notify.cc`, `notify_raise`, `raise_one` and `waiter_take`; `kernel/sched/sched.cc`,
 `sched::wake`
 
-`notify_raise` takes the kernel lock (it nests safely inside the handler) and calls `raise_take`:
+`notify_raise` takes the kernel lock (it nests safely inside the handler) and calls `raise_one`:
 
 ```
-            *changed = (n->pending & bit) == 0u;
-            n->pending = n->pending | bit;
-            Thread* const t = n->bound;
+            Thread* const t = waiter_take(n, bit, held);
             if (t == nullptr)
             {
-                return nullptr; // latched for whatever server binds next
+                bool const changed = (n->pending & bit) == 0u;
+                n->pending = n->pending | bit;
+                return changed;
             }
-            if ((n->accept & bit) == 0u)
-            {
-                return nullptr; // no wait open on this bit: it stays pending
-            }
-            if (t->wait_notify() == n)
-            {
-                // Normal delivery preserves wait_result; only an early wake changes it.
-                t->clear_wait_edge();
-                return t;
-            }
+            sched::wake(t, held);
+            return true;
 ```
 
-The bit is **always** recorded in `pending` first. Whether anybody wakes is a second question. If
-no thread is bound, or the bound thread is busy and not waiting on this bit, the bit simply stays
-set and the next wait takes it at once (Stop 6's early return). So a raise is never lost between a
-wake and the next wait. Here `irqdrv` is parked waiting on every bit, so `notify_raise` hands it
-to `sched::wake`, which makes it ready. Would the switch come at once? Only for a driver more urgent
+`waiter_take` walks the list for the most urgent thread that accepts the bit, takes it off the list and
+off its park, and leaves the bit in that thread's `notify_bits`. If no thread waits for the bit, because
+the driver is busy or has not started, the bit is recorded in `pending` and the next wait takes it at
+once (Stop 6's early return). So a raise is never lost between a
+wake and the next wait. Here `irqdrv` is parked waiting on every bit, so it gets this one, and
+`sched::wake` makes it ready. Would the switch come at once? Only for a driver more urgent
 than the thread the interrupt cut, which is the usual place of a driver. Here `irqdev` has priority
 15 as well, so it goes on until it waits for the driver's "done".
 
 **Try it:** `break kickos::notify_raise`, `continue`, then the object and its waiter:
 
 ```
-Breakpoint 9, kickos::notify_raise (n=0x2000531c <...>, bit=1) at .../kernel/notify/notify.cc:182
+Breakpoint 9, kickos::notify_raise (n=0x2000531c <...>, bit=1) at .../kernel/notify/notify.cc:228
 (gdb) p/x *n
-$11 = {pending = 0x0, bound = 0x20004240, accept = 0xffffffff, signallers = 0x8, lend_mark = 0x0, hold_mark = 0x1a1}
-(gdb) p n->bound->name
+$11 = {waiters = 0x20004240, pending = 0x0, signallers = 0x8, lend_mark = 0x0, wait_holders = 0x1, hold_mark = 0x1a1}
+(gdb) p n->waiters->name
 $12 = "irqdrv\000\000\000\000\000\000\000\000\000"
-(gdb) p n->bound->state
+(gdb) p n->waiters->state
 $13 = {v_ = kickos::ThreadState::BLOCKED}
+(gdb) p/x n->waiters->notify_bits
+$14 = 0xffffffff
 (gdb) x/wx 0xE000E100
 0xe000e100:	0x00000400
 ```
 
-Line 13's bit in `ISER0` is already clear, only the clock line's is left: Stop 8's mask came
+<!-- unverified: the notification lines are adapted by hand from a run on qemu-m7. Capture them again on qemu. -->
+
+While a thread is on the list, its `notify_bits` is its accept mask. Line 13's bit in `ISER0` is already clear, only the clock line's is left: Stop 8's mask came
 first. Do not use `finish` here: it would run on past
 the end of the exception.
 
@@ -588,23 +594,28 @@ the end of the exception.
 
 ### Stop 10: the driver runs, and owes a re-arm
 **Where:** `arch/arm/armv7m/switch.S`, `PendSV_Handler`; `kernel/notify/notify.cc`,
-`notify_wait` and `take_pending`; `kernel/irq/irq.cc`, `irq_signallers_owe_rearm`
+`notify_wait`; `kernel/irq/irq.cc`, `irq_signallers_owe_rearm`
 
 When a raise wakes a driver more urgent than the thread it cut, the handler's return is enough:
 PendSV is the lowest-priority exception, and it tail-chains behind the IRQ without going back to
 that thread in between. In this arm the switch is pended a little later, as `irqdev` parks on the
 "done" semaphore. Either way PendSV swaps to `irqdrv`'s stack and commits what `irqdrv` may touch
 ([06](06-shared-memory.md) Stop 9): here one MPU row, its stack, since the rest belongs to the task
-both threads share. The driver resumes inside `notify_wait`, after its park. It takes the pending bits it accepted:
+both threads share. The driver resumes inside `notify_wait`, after its park. It takes the bit
+it was handed, and any other it accepts that came since:
 
 ```
-        uint32_t take_pending(Notification* n, uint32_t mask)
-        {
-            uint32_t const taken = n->pending & mask;
-            n->pending = n->pending & ~taken;
-            irq_signallers_owe_rearm(n, taken);
-            return taken;
-        }
+            Notification* const n = c->notify_on;
+            uint32_t bits = c->notify_bits;
+            c->notify_on = nullptr;
+            // ...
+            if (n != nullptr)
+            {
+                bits = bits | (n->pending & mask);
+                n->pending = n->pending & ~bits;
+                irq_signallers_owe_rearm(n, bits);
+            }
+            return notify_wait_bits(bits);
 ```
 
 and marks each line that signalled one of those bits as **owing a re-arm**. Note where that flag
@@ -623,15 +634,17 @@ Breakpoint 10, PendSV_Handler () at .../arch/arm/armv7m/switch.S:164
 (gdb) info symbol ((unsigned*)$psp)[6]
 kickos::word_wait(unsigned int, unsigned long, unsigned long long, unsigned long) + 214 in section .text
 
-Breakpoint 11, kickos::irq_signallers_owe_rearm (n=n@entry=0x2000531c <...>, taken=taken@entry=1) at .../kernel/irq/irq.cc:898
-#1  0x000027b0 in kickos::(anonymous namespace)::take_pending (n=0x2000531c <...>, mask=4294967295) at .../kernel/notify/notify.cc:58
-#2  kickos::notify_wait (c=<optimized out>, mask=4294967295, deadline=<optimized out>) at .../kernel/notify/notify.cc:541
+Breakpoint 11, kickos::irq_signallers_owe_rearm (n=0x2000531c <...>, taken=taken@entry=1) at .../kernel/irq/irq.cc:908
+#1  0x000028f2 in kickos::notify_wait (c=0x20004240 <...>, cap_handle=<optimized out>, mask=<optimized out>, deadline=18446744073709551615) at .../kernel/notify/notify.cc:547
+#2  0x00000660 in svc_trampoline () at .../arch/arm/armv7m/switch.S:710
 (gdb) p/x *n
-$14 = {pending = 0x0, bound = 0x20004240, accept = 0x0, signallers = 0x8, lend_mark = 0x0, hold_mark = 0x1a1}
+$15 = {waiters = 0x0, pending = 0x0, signallers = 0x8, lend_mark = 0x0, wait_holders = 0x1, hold_mark = 0x1a1}
 ```
 
-`word_wait` is `irqdev`'s wait on "done". The bit the raise set is gone from `pending` (the driver took it), and `accept` is 0: the wait is
-over.
+`word_wait` is `irqdev`'s wait on "done". The driver is off the list, and the raise never set
+`pending`: it handed the bit to the driver.
+
+<!-- unverified: the notification lines are adapted by hand from a run on qemu-m7. Capture them again on qemu. -->
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
 [Book: A masked interrupt is latched, not lost](../book/a-masked-interrupt-is-latched-not-lost.md).
@@ -653,7 +666,7 @@ is the third region of the driver's task; read the block at its base:
 ```
 Breakpoint 12, kickos::irq_ack (c=0x20004240 <...>, cap_handle=cap_handle@entry=14614551) at .../kernel/irq/irq.cc:967
 (gdb) p/x c->task->set.regions_[2]
-$15 = {base = 0x203f64c0, size = 0x40, attr = 0x3}
+$16 = {base = 0x203f64c0, size = 0x40, attr = 0x3}
 (gdb) x/4wx 0x203f64c0
 0x203f64c0:	0x00000101	0x00000101	0x00000000	0x00000000
 ```
@@ -824,6 +837,6 @@ two coalesced ones.
    `objects_refused`, `user/apps/common/selftest/selftest_common.cc`). Predict whether the two
    raises in the masked window are still delivered after the ack. Check with
    `break arch_irq_clear_pending if line == 12` and the ISPR read of Stop 13.
-3. In Stop 9, `accept` was `0xffffffff`. Predict what happens if the driver waits with an accept
+3. In Stop 9, the driver's `notify_bits` was `0xffffffff`. Predict what happens if the driver waits with an accept
    mask of `2` while the line's badge is bit 0. Where does the raise go, and when is it seen?
    Check with `p/x *n` at `kickos::notify_raise`.

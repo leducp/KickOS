@@ -313,13 +313,14 @@ namespace
                 watchers_[watcher_count_] = {cap, badge};
                 watcher_count_++;
             }
-            int const bound = kos_notify_bind(kos_grant_notify("/self/events"));
-            if (bound != 0)
+            events_ = kos_grant_notify("/self/events");
+            // The first wait forgets what an edge line raised before it, so it comes ahead of the
+            // bring-up.
+            int const armed = kos_notify_wait(events_, ANY_EVENT, KOS_POLL, nullptr);
+            if (armed != 0 and armed != -KOS_EAGAIN)
             {
-                end(bound);
+                end(armed);
             }
-            // The first wait forgets what an edge line raised before it, so it comes ahead of the bring-up.
-            (void)kos_notify_wait(ANY_EVENT, KOS_POLL, nullptr);
             // A USB error of any controller counts as framing. A packet has no parity and no noise flag.
             kos_uart_stats_measure(&stats_, KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED | KOS_UART_STAT_RX_BYTES
                                                  | KOS_UART_STAT_RX_DROPPED | KOS_UART_STAT_RX_FRAMING
@@ -335,6 +336,7 @@ namespace
         {
             struct kos_reply_recv_opts opts;
             kos_reply_recv_opts_init(&opts, kos_grant_endpoint(path), 0u, KOS_NEVER);
+            opts.notify_cap = events_;
             unsigned char msg[KOS_EP_MSG_MAX];
             kos_reply_t client = KOS_REPLY_NONE;
             size_t answer = 0u;
@@ -384,6 +386,7 @@ namespace
         engine::Controller controller_;
         usb::Cdc<engine::Controller, engine::Speed> cdc_{controller_, &tx_, &rx_, &stats_};
         bool console_ = false;
+        kos_cap_t events_ = KOS_CAP_NONE;
         bool tx_short_ = false;
         Watcher watchers_[KICKOS_MAX_SPAWN_GRANTS];
         uint32_t watcher_count_ = 0u;

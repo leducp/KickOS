@@ -30,6 +30,7 @@ namespace
     constexpr int32_t SERVICE_RATE = 1000000;
     constexpr kos_cap_t EP = 9u;
     constexpr kos_cap_t HOLD_EP = 10u;
+    constexpr kos_cap_t NOTE = 0x51;
 
     alignas(16) unsigned char g_window[16];
 
@@ -201,8 +202,9 @@ extern "C" kos_cap_t kos_grant_hold(char const*)
 }
 
 // The arming wait alone: the engine here never waits.
-extern "C" int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t*)
+extern "C" int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
 {
+    EXPECT_EQ(notify, NOTE);
     EXPECT_EQ(until.ns, kos_monotonic_t(KOS_POLL).ns);
     g_calls.push_back("arm " + std::to_string(mask));
     return g_arm_rc;
@@ -318,6 +320,7 @@ TEST_F(SpiFront, an_open_the_engine_refuses_leaves_the_handle_closed)
 // An event of the controller the open starts could come before its line is armed.
 TEST_F(SpiFront, the_open_arms_the_lines_before_the_engine_starts_the_controller)
 {
+    cfg_.notify = NOTE;
     cfg_.events = 6u;
     ASSERT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), 0);
     EXPECT_EQ(g_calls, (Calls{"arm 6", "engine open"}));
@@ -325,8 +328,8 @@ TEST_F(SpiFront, the_open_arms_the_lines_before_the_engine_starts_the_controller
     g_arm_rc = 0;
     EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), 0) << "a bit was up";
     g_calls.clear();
-    g_arm_rc = -KOS_EPERM;
-    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), -KOS_EPERM) << "the thread has bound no notification";
+    g_arm_rc = -KOS_EBADF;
+    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), -KOS_EBADF) << "no notification named";
     EXPECT_EQ(g_calls, (Calls{"arm 6"}));
     expect_closed();
 }

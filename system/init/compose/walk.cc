@@ -188,7 +188,6 @@ namespace kickos::init
         }
 
         check(kos_notify_create(&notify_), "kos_notify_create", KOS_TABLE_NONE);
-        check(kos_notify_bind(notify_), "kos_notify_bind", KOS_TABLE_NONE);
 
         // The order of the reservations is the arena's, which admission replays.
         uint32_t const private_size = (count + header_->region_count) * KICKOS_INIT_PRIVATE_RECORD_SIZE;
@@ -598,7 +597,7 @@ namespace kickos::init
                 break;
             }
             uint32_t bits = 0u;
-            check(kos_notify_wait(bit, KOS_NEVER, &bits), "kos_notify_wait", i);
+            check(kos_notify_wait(notify_, bit, KOS_NEVER, &bits), "kos_notify_wait", i);
             taken = true;
         }
         // The bit is also every other task's that shares it, and the walk's next wake reads a
@@ -791,7 +790,8 @@ namespace kickos::init
     void Walk::wake()
     {
         uint32_t bits = 0u;
-        check(kos_notify_wait(0xFFFFFFFFu, KOS_NEVER, &bits), "kos_notify_wait", KOS_TABLE_NONE);
+        check(kos_notify_wait(notify_, 0xFFFFFFFFu, KOS_NEVER, &bits), "kos_notify_wait",
+              KOS_TABLE_NONE);
 
         // The state says what happened and the bit only where to look: one wake may carry an
         // end, a death and a readiness, and tasks share a bit.

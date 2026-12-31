@@ -41,6 +41,9 @@ bench: posture: cores 2, clock fine, vector yes, aspace yes, flash no, threads 6
   throughput: 82559 ctx-sw/s  (12112 ns/sw avg over 40000 switches / 484 ms)
   switch-vec: 234 ns/sw  (dirty 12346 - clean 12112 ns/sw, 40000 switches)
   e2e-local: 20399/27622/2315224 ns  (p50/p99/max, n=1000) [tare 60 ns]
+  notify wake: 17210/24110/402115 ns  (p50/p99/max, n=1000) [tare 60 ns]
+  notify wake back: 15930/22040/398210 ns  (p50/p99/max, n=1000) [tare 60 ns]
+  notify poll: 310/420/12055 ns  (p50/p99/max, n=1000) [tare 60 ns]
   xcore-wake 0-1: 67763/81078/119210 ns  (p50/p99/max, n=1000) [round trip / 2]
   w2: 20000 switches in 203525 us
   w3: 10000 switches in 129177 us

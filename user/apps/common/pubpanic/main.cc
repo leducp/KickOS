@@ -30,7 +30,7 @@ namespace
     int faulter_ended()
     {
         kos_cap_t note = KOS_CAP_NONE;
-        if (kos_notify_create(&note) != 0 or kos_notify_bind(note) != 0)
+        if (kos_notify_create(&note) != 0)
         {
             return 1;
         }
@@ -47,7 +47,7 @@ namespace
             return 3;
         }
         uint32_t bits = 0;
-        if (kos_notify_wait(1u, KOS_NEVER, &bits) != 0)
+        if (kos_notify_wait(note, 1u, KOS_NEVER, &bits) != 0)
         {
             return 4;
         }

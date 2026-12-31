@@ -818,25 +818,21 @@ namespace kickos
 
     namespace
     {
-        // Valid links are in [1, the binding pool's count]; an invalid one returns null rather
-        // than panic, keeping the interrupt-masked wait path safe. The null check also stops
-        // GCC from adding an abort call on RX.
-        [[gnu::hot]]
-        IrqBinding* signaller_at(uint8_t ref)
+        __attribute__((always_inline)) inline IrqBinding* signaller_at(uint8_t ref)
         {
             if (ref == NOTIFY_SIGNALLER_NONE)
             {
                 return nullptr;
             }
-            return kernel().irq_bindings.at(notify_signaller_index(ref));
+            return kernel().irq_bindings.slot(notify_signaller_index(ref));
         }
 
-        IrqBinding* signaller_first(Notification const* n)
+        __attribute__((always_inline)) inline IrqBinding* signaller_first(Notification const* n)
         {
             return signaller_at(n->signallers);
         }
 
-        IrqBinding* signaller_next(IrqBinding const* b)
+        __attribute__((always_inline)) inline IrqBinding* signaller_next(IrqBinding const* b)
         {
             return signaller_at(b->next_signaller);
         }

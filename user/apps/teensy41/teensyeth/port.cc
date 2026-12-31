@@ -293,11 +293,6 @@ int main(int, char**)
     {
         lives->busy = lives->busy + 1u;
     }
-    if (kos_notify_bind(kos_grant_notify("/self/events")) != 0)
-    {
-        harness.check(false, "the notification");
-        return 1;
-    }
     if (life == 0u)
     {
         first_life();

@@ -29,7 +29,7 @@
 //     while (true)
 //     {
 //         while (kos_eth_receive(&port, frame, sizeof(frame)) != -KOS_EAGAIN) { ... }
-//         kos_notify_wait(BIT, until, &bits);
+//         kos_notify_wait(notification, BIT, until, &bits);
 //     }
 //
 // NO WAKE IS LOST between the -KOS_EAGAIN and the wait: a frame that comes there leaves the interrupt line
@@ -127,8 +127,8 @@ extern "C"
         uint16_t lent;
     };
 
-    // `regs` is 0 in a CLOSED HANDLE, a zero-initialised one included. A HANDLE IS USED BY THE THREAD THAT
-    // OPENED IT: the window, the capability and, without an MMU, the memory of the rings are that thread's.
+    // `regs` is 0 in a CLOSED HANDLE, a zero-initialised one included. A HANDLE IS THE TASK'S, as the window,
+    // the capability and the memory of the rings are: any thread of it may use one, ONE THREAD AT A TIME.
     // Read the two counters, and leave the rest.
     struct kos_eth
     {
@@ -161,8 +161,8 @@ extern "C"
     char const* kos_eth_name(uint32_t i);
 
     // Open the board's port `name` ("/dev/eth0"), which THE CALLING TASK DRIVES ITSELF. Returns 0, or a
-    // negative kos_errno. `cfg->coalesce` comes back as it was really set. Only the task's entry thread
-    // opens by name.
+    // negative kos_errno. `cfg->coalesce` comes back as it was really set. Any thread of the task may
+    // open it.
     //
     // The open turns the block on, stops it, takes its DMA memory (kos_dma_get), routes the pins of its
     // board row, and has the PHY negotiate, which takes seconds. A link that is up on the same

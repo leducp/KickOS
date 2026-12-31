@@ -79,7 +79,7 @@ namespace kickos
                 g_mid.members = task_member_count(g_mid.group);
                 g_mid.sweeping = task_sweeping(g_mid.group);
                 g_mid.waiter_parked = (g_mid.waiter->wait_kind == WAIT_NOTIFY);
-                g_mid.pending = notify_pending_of(g_mid.waiter);
+                g_mid.pending = handed_to(g_mid.waiter);
             }
 
             // As a creator's death drops the hold while a member still sweeps: the slot is freed
@@ -90,7 +90,7 @@ namespace kickos
                 IrqLock lock;
                 task_drop_hold(g_mid.group, lock);
                 g_mid.waiter_parked = (g_mid.waiter->wait_kind == WAIT_NOTIFY);
-                g_mid.pending = notify_pending_of(g_mid.waiter);
+                g_mid.pending = handed_to(g_mid.waiter);
             }
 
             void light_exits_and_the_hold_goes_under_a_lend()
@@ -185,7 +185,7 @@ namespace kickos
             EXPECT_TRUE(g_mid.waiter_parked) << "so the emptying woke the waiter";
             EXPECT_EQ(g_mid.pending, 0u) << "and raised nothing";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "the last sweep did not wake it";
-            EXPECT_EQ(notify_pending_of(waiter), 1u) << "nor raise the death";
+            EXPECT_EQ(handed_to(waiter), 1u) << "nor raise the death";
             EXPECT_EQ(task_sweeping(group), 0u);
         }
 
@@ -211,7 +211,7 @@ namespace kickos
             EXPECT_TRUE(g_mid.waiter_parked) << "the freed slot woke the waiter";
             EXPECT_EQ(g_mid.pending, 0u) << "the freed slot raised the death mid-sweep";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "the last sweep did not wake the waiter";
-            EXPECT_EQ(notify_pending_of(waiter), 1u) << "the death of the freed slot was lost";
+            EXPECT_EQ(handed_to(waiter), 1u) << "the death of the freed slot was lost";
             EXPECT_EQ(group->watch_notify, 0) << "the watch outlived the last sweep";
         }
 
@@ -285,7 +285,7 @@ namespace kickos
             EXPECT_EQ(g_mid.state, KOS_TASK_ENDED) << "the hold went before the last sweep";
             EXPECT_EQ(g_mid.pending, 0u) << "the death was raised mid-sweep";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "the last sweep did not wake the waiter";
-            EXPECT_EQ(notify_pending_of(waiter), 1u) << "the death went unreported";
+            EXPECT_EQ(handed_to(waiter), 1u) << "the death went unreported";
             EXPECT_EQ(state_for_creator(group), -KOS_EBADF) << "the hold outlived the death's report";
             EXPECT_NE(task_gen(group), gen) << "and the slot did not go with it";
             EXPECT_EQ(group->watch_notify, 0) << "nor the watch";

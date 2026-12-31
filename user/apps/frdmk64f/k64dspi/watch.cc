@@ -18,12 +18,8 @@ namespace
 int main(int, char**)
 {
     kos_cap_t const events = kos_grant_notify("/self/events");
-    if (kos_notify_bind(events) != 0)
-    {
-        give_up("no /self/events to wait the holder's end on", -1);
-    }
     uint32_t bits = 0;
-    int const waited = kos::notify_wait_for(1u, HOLDER_END, &bits);
+    int const waited = kos_notify_wait(events, 1u, kos::after(HOLDER_END), &bits);
     if (waited == -KOS_ETIMEDOUT)
     {
         kos::print("[k64dspi] FAIL: the holder did not end within 30 s\n");

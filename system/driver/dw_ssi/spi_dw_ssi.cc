@@ -8,8 +8,8 @@
 //   - a kos_periph_clock_hz that answers the block's ssi_clk, which nothing changes while a bus is open.
 //
 // The block's own chip select cannot bracket a transaction: a transfer ends, and the select rises, whenever
-// the transmit FIFO runs dry (DW 4.10.9.1.3). A chip select is a GPIO, opened through the caller's grant of
-// its port, so the caller is its task's entry thread.
+// the transmit FIFO runs dry (DW 4.10.9.1.3). A chip select is a GPIO, opened through the task's grant of
+// its port.
 //
 // CTRLR0 and BAUDR take a write only while the block is disabled, which is how it rests with no chip select
 // asserted. It stays enabled for as long as one is, so that nothing moves its clock output between two
@@ -172,9 +172,9 @@ namespace
             {
                 stall = kos_after(kos_monotonic_now(), bound);
             }
-            int const waited = kos_notify_wait(b->events, stall, nullptr);
+            int const waited = kos_notify_wait(b->notify, b->events, stall, nullptr);
             // The interrupt may have raced the expiry.
-            if (waited != 0 and kos_notify_wait(b->events, KOS_POLL, nullptr) != 0)
+            if (waited != 0 and kos_notify_wait(b->notify, b->events, KOS_POLL, nullptr) != 0)
             {
                 if (waited == -KOS_ETIMEDOUT)
                 {
@@ -300,6 +300,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     b->regs = regs;
     b->window = static_cast<uint16_t>(window);
     b->board = row;
+    b->notify = cfg->notify;
     b->events = cfg->events;
     return 0;
 }

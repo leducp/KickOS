@@ -223,7 +223,7 @@ namespace kickos
             {
                 return nullptr;
             }
-            return kernel().notifies.resolve(notify_bound_handle(t->watch_notify));
+            return kernel().notifies.resolve(notify_ref_handle(t->watch_notify));
         }
 
         // Raise the watch where it asks for any of `marks`, the events just reported.
@@ -659,7 +659,7 @@ namespace kickos
         bool lent = watch_lends(t);
         // No reference: whoever can receive the report holds a capability or a binding, and
         // either keeps the object alive; a report nobody can receive has nowhere to go.
-        t->watch_notify = notify_bound_store(notify_obj);
+        t->watch_notify = notify_ref_store(notify_obj);
         t->watch_bit = static_cast<uint8_t>((bit & WATCH_INDEX_MASK) | (events << WATCH_EVENT_SHIFT));
         Notification* const n = watch_target(t);
         if (n != nullptr and watch_lends(t))
@@ -696,7 +696,7 @@ namespace kickos
 
     bool task_watch_owe_into(int notify_obj)
     {
-        int32_t const stored = notify_bound_store(notify_obj);
+        int32_t const stored = notify_ref_store(notify_obj);
         bool any = false;
         for (Task& t : kernel().tasks())
         {
@@ -788,7 +788,7 @@ namespace kickos
 
     void task_watch_notify_gone(int notify_handle)
     {
-        int32_t const stored = notify_bound_store(notify_handle);
+        int32_t const stored = notify_ref_store(notify_handle);
         for (Task& t : kernel().tasks())
         {
             if (t.watch_notify == stored)
@@ -1160,7 +1160,7 @@ namespace kickos
 
     void task_ready_seat(Task* t, int ep_obj)
     {
-        t->watch_ep = notify_bound_store(ep_obj);
+        t->watch_ep = notify_ref_store(ep_obj);
     }
 
     Thread* task_note_receive(Task* t, int ep_obj)
@@ -1169,7 +1169,7 @@ namespace kickos
         {
             return nullptr;
         }
-        if (t->watch_ep != notify_bound_store(ep_obj))
+        if (t->watch_ep != notify_ref_store(ep_obj))
         {
             return nullptr;
         }

@@ -86,6 +86,7 @@ namespace
     struct Run
     {
         uintptr_t win;
+        kos_cap_t notify;
         uint32_t events;
         kos_monotonic_t until;
         int64_t period_ns;
@@ -262,7 +263,7 @@ namespace
                 continue;
             }
             wr(run.win, reg::REG_INTR_MASK, want | reg::INTR_TX_ABRT);
-            int const waited = kos_notify_wait(run.events, until, nullptr);
+            int const waited = kos_notify_wait(run.notify, run.events, until, nullptr);
             wr(run.win, reg::REG_INTR_MASK, 0u);
             if (waited == -KOS_ETIMEDOUT)
             {
@@ -602,6 +603,7 @@ int32_t bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* devi
 
     b->regs = win;
     b->window = static_cast<uint16_t>(window);
+    b->notify = cfg->notify;
     b->events = cfg->events;
     b->board = row;
     return 0;
@@ -639,6 +641,7 @@ int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_
     unsigned char dropped = 0u;
     Run run = {};
     run.win = win;
+    run.notify = d->bus->notify;
     run.events = d->bus->events;
     run.until = until;
     run.period_ns = timing::period_max_ns(d->hz);

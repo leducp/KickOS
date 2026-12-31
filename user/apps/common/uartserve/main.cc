@@ -62,8 +62,8 @@ int main(int, char**)
     cfg.stop_bits = 1u;
     struct kos_uart uart = {};
 
-    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
-    verdict("bind", rc == 0, rc);
+    kos_cap_t const events = kos_grant_notify("/self/events");
+    int32_t rc = 0;
     g_event = kos_grant_watch("/dev/uart1");
 #if UARTSERVE_CONSOLE
     // -KOS_EBADF from the kernel's console.
@@ -71,7 +71,7 @@ int main(int, char**)
     verdict("the console served by its task", rc == 0, rc);
 #endif
 #if UARTSERVE_OWN
-    (void)kos_notify_wait(g_event, KOS_POLL, nullptr); // arms the line, ahead of the open
+    (void)kos_notify_wait(events, g_event, KOS_POLL, nullptr); // arms the line, ahead of the open
 #endif
     rc = reach(&uart, &cfg);
     verdict("open", rc >= static_cast<int32_t>(BAUD - BAUD_OFF_BY) and rc <= static_cast<int32_t>(BAUD + BAUD_OFF_BY), rc);
@@ -109,7 +109,7 @@ int main(int, char**)
         n += static_cast<uint32_t>(rc);
         if (n < WANT)
         {
-            waited = kos_notify_wait(g_event, until, nullptr);
+            waited = kos_notify_wait(events, g_event, until, nullptr);
         }
     }
     verdict("read", rc >= 0, rc);

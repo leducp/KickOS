@@ -62,10 +62,9 @@ namespace fake
     struct Object
     {
         Kind kind;
-        uint32_t refs;    // capabilities naming it, the init's and every live thread's, and a bind
+        uint32_t refs;    // capabilities naming it, the init's and every live thread's
         uint32_t pending; // a notification's raised bits
         int line;
-        bool bound;       // a notification the init has bound
         int64_t binding;  // a line's or a watch's: the notification it raises, holding a reference on it
         // An INSTANCE watch's: the declaration it watches, the bit it raises on `binding`, and
         // whether it has yet to raise it.

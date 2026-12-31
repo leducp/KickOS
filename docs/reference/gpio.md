@@ -135,12 +135,11 @@ A pin that can interrupt has a line, `/pin/<pin>`, that a composition binds as i
 kos_cap_t note;
 kos_cap_t line = kos_grant_irq("sync").cap;
 kos_notify_create(&note);
-kos_notify_bind(note);
 int32_t rc = kos_gpio_watch(&in, KICKOS_PIN_PTC3, KOS_PIN_TRIGGER_FALL, line, note);
 while (rc == 0)
 {
     uint32_t bits;
-    kos_notify_wait(1u, KOS_NEVER, &bits); /* hands the line back, then waits */
+    kos_notify_wait(note, 1u, KOS_NEVER, &bits); /* hands the line back, then waits */
     serve();
 }
 ```

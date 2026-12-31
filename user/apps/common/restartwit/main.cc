@@ -9,11 +9,6 @@
 int main(int, char**)
 {
     kos_cap_t const events = kos_grant_notify("/self/events");
-    if (kos_notify_bind(events) != 0)
-    {
-        kos::print("[restartwit] ERROR: no /self/events to wait the witness's deaths on\n");
-        kos_exit(3);
-    }
     struct kos_task_status s = {};
     while (true)
     {
@@ -22,7 +17,7 @@ int main(int, char**)
             break;
         }
         uint32_t bits = 0;
-        if (kos_notify_wait(1u, KOS_NEVER, &bits) != 0)
+        if (kos_notify_wait(events, 1u, KOS_NEVER, &bits) != 0)
         {
             kos::print("[restartwit] ERROR: the init never reported the witness's death\n");
             kos_exit(4);

@@ -45,6 +45,7 @@ namespace kickos::test::spi
     inline struct kos_spi_bus_config bus_config(uint32_t bit)
     {
         struct kos_spi_bus_config cfg = {};
+        cfg.notify = NOTE;
         cfg.events = 1u << bit;
         return cfg;
     }

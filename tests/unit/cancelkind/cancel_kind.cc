@@ -55,7 +55,8 @@ namespace kickos
             constexpr uint32_t LINE_BIT = 1u << 0;
 
             // The notification the arms below wait on, with the line attached to it on bit 0
-            // and `owner` bound.
+            // and named by `g_note` in `owner`'s table.
+            uint32_t g_note = KCAP_INVALID;
             void claim_the_line(Thread* owner)
             {
                 attach_caps(owner, CAP_WIDTH);
@@ -66,8 +67,7 @@ namespace kickos
                 EXPECT_EQ(notify_create(owner, &note), 0);
                 EXPECT_EQ(watch_call(owner, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, note, 0), 0)
                     << "fixture: the line signals the object the waiter waits on";
-                EXPECT_EQ(notify_bind(owner, note), 0)
-                    << "fixture: the waiter is that object's bound thread";
+                g_note = note;
             }
 
             // The waiter must be CURRENT, since notify_wait parks whoever calls it, and the peer
@@ -88,27 +88,17 @@ namespace kickos
                 return waiter;
             }
 
-            // The event side of the wait: ends the park with the "consumed" result, which is
-            // what notify_wait reads as a raise rather than a cancel.
             void hand_the_waiter_its_event(Thread* parked)
             {
-                // Notification waits have no queue. The object identifies the waiter; the
-                // bit distinguishes an event from cancellation.
-                Notification* const n =
-                    kernel().notifies.resolve(notify_bound_handle(parked->notify_bound));
-                ASSERT_NE(n, nullptr) << "fixture: the waiter is bound to a live object";
-                n->pending = n->pending | LINE_BIT;
-                parked->clear_wait_edge();
+                // What notify_wait seats, which the fixture's park overwrote.
                 parked->wait_result = 0;
-                {
-                    IrqLock lock;
-                    sched::wake(parked, lock);
-                }
+                ASSERT_NE(parked->notify_on, nullptr) << "fixture: the waiter waits on an object";
+                EXPECT_TRUE(notify_raise(parked->notify_on, LINE_BIT));
             }
 
-            Notification* bound_object(Thread const* t)
+            Notification* object_of(Thread* t)
             {
-                return kernel().notifies.resolve(notify_bound_handle(t->notify_bound));
+                return kernel().notifies.resolve(cap_lookup(t, g_note)->obj);
             }
 
             class NotifyWaitContract : public KSeam
@@ -239,7 +229,7 @@ namespace kickos
             // dropped at reset().
             wake_next_park(hand_the_waiter_its_event);
 
-            EXPECT_EQ(notify_wait(waiter, LINE_BIT, KOS_LIMIT_NONE), -KOS_ECANCELED)
+            EXPECT_EQ(notify_wait(waiter, g_note, LINE_BIT, KOS_LIMIT_NONE), -KOS_ECANCELED)
                 << "a killed thread is refused the re-block";
             EXPECT_EQ(g_switches, 0u) << "and refused BEFORE parking, not woken out of one";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "it never took a wait edge";
@@ -256,7 +246,7 @@ namespace kickos
             waiter->cancel_kind = CANCEL_SLAY;
             wake_next_park(hand_the_waiter_its_event); // as above: keep the failure an assertion
 
-            EXPECT_EQ(notify_wait(waiter, LINE_BIT, KOS_LIMIT_NONE), -KOS_ECANCELED)
+            EXPECT_EQ(notify_wait(waiter, g_note, LINE_BIT, KOS_LIMIT_NONE), -KOS_ECANCELED)
                 << "every non-zero kind is refused, not just the cooperative one";
             EXPECT_EQ(g_switches, 0u) << "and refused before parking";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "it never took a wait edge";
@@ -270,14 +260,14 @@ namespace kickos
             claim_the_line(waiter);
             wake_next_park(hand_the_waiter_its_event);
 
-            EXPECT_EQ(notify_wait(waiter, LINE_BIT, KOS_LIMIT_NONE), notify_wait_bits(LINE_BIT))
+            EXPECT_EQ(notify_wait(waiter, g_note, LINE_BIT, KOS_LIMIT_NONE), notify_wait_bits(LINE_BIT))
                 << "CANCEL_NONE is not a death sentence, and the raise it parked for is what it "
                    "consumed";
             EXPECT_EQ(g_switches, 2u) << "the park switched away and the event switched back";
             EXPECT_EQ(waiter->cancel_kind, CANCEL_NONE) << "a park writes no kind";
         }
 
-        // --- notify_wait's contract: the binding is the authority, the bits come back in the
+        // --- notify_wait's contract: the capability is the authority, the bits come back in the
         // result's high half -----------------------------------------------------------------
 
         // No waker is armed in the arms that must not park: a park ends the arm with the
@@ -286,20 +276,20 @@ namespace kickos
         {
             Thread* const waiter = seat_waiter_over_a_peer();
             claim_the_line(waiter);
-            EXPECT_EQ(notify_wait(waiter, 0u, KOS_LIMIT_NONE), -KOS_EINVAL);
+            EXPECT_EQ(notify_wait(waiter, g_note, 0u, KOS_LIMIT_NONE), -KOS_EINVAL);
             EXPECT_EQ(g_switches, 0u);
         }
 
-        TEST_F(NotifyWaitContract, a_thread_bound_to_nothing_is_refused)
+        TEST_F(NotifyWaitContract, a_handle_that_names_nothing_is_refused)
         {
             Thread* const waiter = seat_waiter_over_a_peer();
             attach_caps(waiter, CAP_WIDTH);
-            EXPECT_EQ(notify_wait(waiter, LINE_BIT, KOS_LIMIT_NONE), -KOS_EPERM);
+            EXPECT_EQ(notify_wait(waiter, KCAP_INVALID, LINE_BIT, KOS_LIMIT_NONE), -KOS_EBADF);
             EXPECT_EQ(g_switches, 0u) << "a refused wait parked";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE);
         }
 
-        TEST_F(NotifyWaitContract, a_cancel_outranks_a_missing_binding)
+        TEST_F(NotifyWaitContract, a_cancel_outranks_a_bad_handle)
         {
             Thread* const waiter = seat_waiter_over_a_peer();
             attach_caps(waiter, CAP_WIDTH);
@@ -307,7 +297,7 @@ namespace kickos
                 IrqLock lock;
                 thread_cancel_kind(waiter, CANCEL_KILL, lock);
             }
-            EXPECT_EQ(notify_wait(waiter, LINE_BIT, KOS_LIMIT_NONE), -KOS_ECANCELED);
+            EXPECT_EQ(notify_wait(waiter, KCAP_INVALID, LINE_BIT, KOS_LIMIT_NONE), -KOS_ECANCELED);
             EXPECT_EQ(g_switches, 0u);
         }
 
@@ -315,9 +305,9 @@ namespace kickos
         {
             Thread* const waiter = seat_waiter_over_a_peer();
             claim_the_line(waiter);
-            EXPECT_EQ(notify_wait(waiter, LINE_BIT, KOS_POLL.ns), -KOS_EAGAIN);
+            EXPECT_EQ(notify_wait(waiter, g_note, LINE_BIT, KOS_POLL.ns), -KOS_EAGAIN);
             g_now_ns = 1000u;
-            EXPECT_EQ(notify_wait(waiter, LINE_BIT, g_now_ns), -KOS_ETIMEDOUT)
+            EXPECT_EQ(notify_wait(waiter, g_note, LINE_BIT, g_now_ns), -KOS_ETIMEDOUT)
                 << "a passed deadline is not a poll";
             EXPECT_EQ(g_switches, 0u) << "a passed deadline parked";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE);
@@ -330,11 +320,11 @@ namespace kickos
             constexpr uint32_t UNACCEPTED = 1u << 3;
             Thread* const waiter = seat_waiter_over_a_peer();
             claim_the_line(waiter);
-            Notification* const n = bound_object(waiter);
+            Notification* const n = object_of(waiter);
             ASSERT_NE(n, nullptr);
             n->pending = LINE_BIT | HIGH_BIT | UNACCEPTED;
 
-            int64_t const rc = notify_wait(waiter, LINE_BIT | HIGH_BIT, KOS_POLL.ns);
+            int64_t const rc = notify_wait(waiter, g_note, LINE_BIT | HIGH_BIT, KOS_POLL.ns);
 
             EXPECT_EQ(rc, notify_wait_bits(LINE_BIT | HIGH_BIT))
                 << "a pending bit waits for no deadline";

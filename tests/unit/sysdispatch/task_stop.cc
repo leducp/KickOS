@@ -196,34 +196,14 @@ TEST_F(TaskStop, a_running_slayer_marks_every_member_before_the_end_s_first_wake
 
 namespace
 {
-    // A notification bound to `w` as notify_bind leaves it, its handle in *obj.
-    Notification* note_bound_to(Thread* w, int* obj)
-    {
-        Kernel& k = kernel();
-        int const i = k.notifies.alloc(w->task);
-        Notification* const n = k.notifies.at(i);
-        *n = Notification{};
-        n->bound = w;
-        k.notifies.refs()[i] = 1;
-        *obj = k.notifies.handle_for(i);
-        w->notify_bound = notify_bound_store(*obj);
-        return n;
-    }
-
     // `w` parked on bit 0 of its own notification, which `t`'s watch raises at its end.
     void park_on_end_watch(Thread* w, Task* t)
     {
         int obj = 0;
-        Notification* const n = note_bound_to(w, &obj);
+        Notification* const n = notification_for(w->task, &obj);
         IrqLock lock;
         task_watch_arm(t, obj, 0u, KOS_TASK_ENDED, lock);
-        seat_blocked(w);
-        detach_ready(w);
-        n->accept = 1u;
-        w->wait_queue = nullptr;
-        w->wait_kind = WAIT_NOTIFY;
-        w->wait_obj = n;
-        w->wait_result = WAIT_RESULT_POISON;
+        park_on_notification(w, n, 1u);
     }
 
     struct Reuse
@@ -257,7 +237,7 @@ namespace
         g_reuse.successor = seat_pool(4, PRIO_MEMBER);
         join_task(g_reuse.successor, g_reuse.seated);
         int obj = 0;
-        g_reuse.seated_watch = note_bound_to(g_reuse.successor, &obj);
+        g_reuse.seated_watch = notification_for(g_reuse.successor->task, &obj);
         task_watch_arm(g_reuse.seated, obj, 0u, KOS_TASK_ENDED, lock);
     }
 

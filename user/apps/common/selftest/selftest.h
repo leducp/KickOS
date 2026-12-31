@@ -226,14 +226,13 @@ namespace selftest
     static_assert(KICKOS_SELFTEST_PEERS >= 0 and KICKOS_SELFTEST_PEERS <= SELFTEST_PEERS);
     constexpr char const* PEER_PROGRAM = "stpeer";
     // The bit a peer start's instance watch, or a slay's death watch (slay_dead), raises on the
-    // notification its thread is bound to: an arm passing that notification raises nothing else
-    // on it.
+    // notification its caller passes: an arm raises nothing else on that bit of it.
     constexpr uint32_t PEER_START_BIT = 31;
     // Starts the lowest-numbered of peer0 to peer3 not live with `p`, of `program`, waiting out
     // one whose last incarnation is still dying instead of passing it, or p.instance, or for a
     // program declaring no peer0 its lowest-numbered instance not live; the create's answer,
-    // -KOS_EBUSY where every peer is live, with *t. A calling thread bound to a notification passes it, unbadged, as
-    // `note`; one bound to none passes KOS_CAP_NONE, and a wait binds a notification of its own.
+    // -KOS_EBUSY where every peer is live, with *t. A wait goes through `note`, unbadged, or for
+    // KOS_CAP_NONE through a notification of its own.
     KICKOS_SELFTEST_LOCAL int peer_start(kos_task_params const& p, kos_task_t* t,
                                          char const* program = PEER_PROGRAM,
                                          kos_cap_t note = KOS_CAP_NONE);
@@ -282,8 +281,8 @@ namespace selftest
             p.stack_size = size;
             return *this;
         }
-        // The notification the starting thread is bound to (peer_start).
-        PeerRun& bound(kos_cap_t n)
+        // The notification a start waits on (peer_start).
+        PeerRun& notify(kos_cap_t n)
         {
             note = n;
             return *this;
@@ -309,7 +308,7 @@ namespace selftest
     // The entry of a peer as the arm's spawn of its worker ran it: at `prio`, on `core_mask`
     // (0: the declaration's cores).
     KICKOS_SELFTEST_LOCAL void peer_seat(uint8_t prio, uint32_t core_mask = 0);
-    // Binds the notification at `n` and waits until it is raised.
+    // Waits until the notification at `n` is raised.
     KICKOS_SELFTEST_LOCAL void peer_park(kos_cap_t n);
     // Each file's roles: the exit status of the one argv[1] names, or PEER_WHAT.
     KICKOS_SELFTEST_LOCAL int peer_roles_word(int argc, char** argv);
@@ -366,8 +365,8 @@ namespace selftest
 #endif
 
     // Releases what an arm holds however it returns, a failing TAP_CHECK included: unlocks, slays
-    // tasks, unbinds, joins threads, slays the ones the joins left, unmaps, and closes
-    // capabilities last: a close wakes no waiter, and an unmap under a live thread of main's
+    // tasks, joins threads, slays the ones the joins left, unmaps, and closes capabilities last:
+    // a close can end a wait of a thread still there, and an unmap under a live thread of main's
     // task faults the whole task. The joins share one bound, each slay waits at most
     // ARM_SLAY_US for its end, and one that does not end is reported.
     // Declare it after every variable it holds, and register through TAP_HOLD.
@@ -406,8 +405,8 @@ namespace selftest
             h->mutex = m;
             return true;
         }
-        // Unbound first: closing a notification leaves main bound to it.
-        [[nodiscard]] bool bound(kos_cap_t* n) { return add(Kind::BOUND, n) != nullptr; }
+        // The notification its death waits go through.
+        [[nodiscard]] bool notify(kos_cap_t* n) { return add(Kind::NOTIFY, n) != nullptr; }
         [[nodiscard]] bool thread(kos::thread::Handle const* t)
         {
             Held* const h = add(Kind::THREAD, nullptr);
@@ -467,7 +466,7 @@ namespace selftest
         {
             CAP,
             OWNED,
-            BOUND,
+            NOTIFY,
             THREAD,
             TASK,
             MAPPED
@@ -544,8 +543,8 @@ namespace selftest
     KICKOS_SELFTEST_LOCAL int thread_end(kos::thread::Handle* h,
                                          uint32_t bound_us = STALL_TOLERANT_US);
     // kos_task_slay of `t`, then its death waited until `until` through a KOS_WATCH_TASK watch:
-    // on PEER_START_BIT of `note` where the calling thread is bound to it, else on a notification
-    // of its own (kickos::apps::slay_until_dead).
+    // on PEER_START_BIT of `note`, or for KOS_CAP_NONE of a notification of its own
+    // (kickos::apps::slay_until_dead).
     KICKOS_SELFTEST_LOCAL int slay_dead(kos_task_t t, kos_monotonic_t until,
                                         kos_cap_t note = KOS_CAP_NONE);
     // slay_dead of *t within `bound_us`, after which *t names no task; any answer but 0 fails the

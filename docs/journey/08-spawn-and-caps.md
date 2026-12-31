@@ -273,7 +273,7 @@ is a free-list link (Stop 2).
 
 The init runs as root, unprivileged, and uses only system calls. `Walk::boot` sets up what
 the init itself keeps for the life of the system: it lowers its own priority, creates a
-notification object and binds itself to it (this is how it hears about deaths, see
+notification object to wait on (this is how it hears about deaths, see
 [Fault and kill](09-fault-and-kill.md)), reserves a
 private block of RAM for its records, and, for every task that serves an endpoint and does not
 start on request, creates that endpoint and narrows its own copy to

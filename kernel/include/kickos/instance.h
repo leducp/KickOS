@@ -372,8 +372,8 @@ namespace kickos
 
         // --- notification objects (notify.cc) ---
         // The object a driver waits on, and the object an IRQ binding signals. Same shape as
-        // the pools above; the refcount counts every capability naming a slot, the bind, and
-        // each attached IRQ binding.
+        // the pools above; the refcount counts every capability naming a slot and each
+        // attached IRQ binding.
         SlotPool<Notification, PoolStore<Notification, &KernelPools::notifies, BudgetKind::NOTIFICATIONS>>
             notifies;
 

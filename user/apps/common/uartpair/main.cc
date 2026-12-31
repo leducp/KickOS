@@ -33,6 +33,7 @@ namespace
         uint32_t back;
         uint32_t wakes;
     };
+    kos_cap_t g_events = KOS_CAP_NONE;
     constexpr int32_t RECEIVE_FIFO = 256; // of the sim's loopback UARTs
     Port g_one = {"/dev/uart1", 1u << 0, 'a', 1000u, {}, {}, 0u, 0u, 0u};
     Port g_two = {"/dev/uart2", 1u << 1, 'A', 1500u, {}, {}, 0u, 0u, 0u};
@@ -118,7 +119,8 @@ namespace
         {
             kos::sleep_for(before_wait);
             uint32_t bits = 0u;
-            int const rc = kos_notify_wait(g_one.event | g_two.event, kos::after(LONGEST), &bits);
+            int const rc =
+                kos_notify_wait(g_events, g_one.event | g_two.event, kos::after(LONGEST), &bits);
             if (rc != 0 or (bits & ~events) != 0u)
             {
                 verdict("a wait ended by a UART in use", false, rc);
@@ -150,7 +152,7 @@ namespace
             sent += took;
             if (took < n)
             {
-                int const rc = kos_notify_wait(p.event, kos::after(LONGEST), nullptr);
+                int const rc = kos_notify_wait(g_events, p.event, kos::after(LONGEST), nullptr);
                 if (rc != 0)
                 {
                     return rc;
@@ -176,10 +178,9 @@ namespace
 
 int main(int, char**)
 {
-    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
-    verdict("bind", rc == 0, rc);
+    g_events = kos_grant_notify("/self/events");
     // The first wait forgets what an edge line raised before it, so it comes ahead of the opens.
-    rc = kos_notify_wait(g_one.event | g_two.event, KOS_POLL, nullptr);
+    int32_t rc = kos_notify_wait(g_events, g_one.event | g_two.event, KOS_POLL, nullptr);
     verdict("nothing raised yet", rc == -KOS_EAGAIN, rc);
     rc = open(g_one);
     verdict("the first UART open", rc == 115200, rc);
@@ -195,7 +196,8 @@ int main(int, char**)
     constexpr std::chrono::milliseconds NONE{0};
     run(g_one.event | g_two.event, NONE);
     verdict("both at once", g_one.wakes > 1u and g_two.wakes > 1u, static_cast<int>(g_one.wakes));
-    rc = kos_notify_wait(g_one.event | g_two.event, kos::after(std::chrono::milliseconds{3}), nullptr);
+    rc = kos_notify_wait(g_events, g_one.event | g_two.event,
+                         kos::after(std::chrono::milliseconds{3}), nullptr);
     verdict("nothing from idle UARTs", rc == -KOS_ETIMEDOUT, rc);
     run(g_one.event | g_two.event, std::chrono::milliseconds{3});
     verdict("both before each wait", g_one.wakes > 1u and g_two.wakes > 1u, static_cast<int>(g_one.wakes));

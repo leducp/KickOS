@@ -39,37 +39,120 @@ namespace kickos
                 cap_resolve_e(c, cap_handle, CapType::CAP_NOTIFY, need, err));
         }
 
-        [[gnu::hot]]
-        Notification* bound_object_of(Thread* c)
+        // An ended task may be lent to through `n`, whose waiters just changed.
+        __attribute__((noinline)) bool lend_owe_marked(Notification* n)
         {
-            if (c == nullptr or c->notify_bound == KOS_NOTIFY_UNBOUND)
+            Kernel& k = kernel();
+            int const obj = k.notifies.handle_for(k.notifies.index_of(n));
+            bool owed = task_watch_owe_into(obj);
+            if (start_watch_owe_into(obj))
+            {
+                owed = true;
+            }
+            if (not owed)
+            {
+                n->lend_mark = 0;
+            }
+            return owed;
+        }
+
+        __attribute__((always_inline)) inline bool lend_owe(Notification* n)
+        {
+            return n->lend_mark != 0 and lend_owe_marked(n);
+        }
+
+        // `c`, parked in the caller's span, waits on `n` for a bit of `mask`.
+        [[gnu::hot]]
+        void waiter_list(Thread* c, Notification* n, uint32_t mask, Held held)
+        {
+            c->notify_bits = mask;
+            c->notify_listed = 1;
+            c->notify_next = n->waiters;
+            n->waiters = c;
+            if (lend_owe(n))
+            {
+                watch_lend_settle(held);
+            }
+        }
+
+        // The highest-priority waiter for a bit of `bits`, taken off its park with every one of
+        // them it accepts in its notify_bits, or null. The caller wakes it.
+        [[gnu::hot]]
+        Thread* waiter_take(Notification* n, uint32_t bits, Held held)
+        {
+            Thread* t = nullptr;
+            Thread** link = nullptr;
+            // Pushed at the head, so the last of equals here is the one that parked first.
+            for (Thread** at = &n->waiters; *at != nullptr; at = &(*at)->notify_next)
+            {
+                Thread* const w = *at;
+                if ((w->notify_bits & bits) != 0u and (t == nullptr or w->prio >= t->prio))
+                {
+                    t = w;
+                    link = at;
+                }
+            }
+            if (t == nullptr)
             {
                 return nullptr;
             }
-            return kernel().notifies.resolve(notify_bound_handle(c->notify_bound));
-        }
-
-        // Consume the pending bits within `mask` and answer them. Their lines are flagged for
-        // rearm here and never in the ISR: that is what makes ack;compute;wait phantom-free.
-        uint32_t take_pending(Notification* n, uint32_t mask)
-        {
-            uint32_t const taken = n->pending & mask;
-            n->pending = n->pending & ~taken;
-            irq_signallers_owe_rearm(n, taken);
-            return taken;
-        }
-
-        // The wait's answer: `n`'s bits within `mask` go to `c`'s word at `out`, then leave
-        // pending. Caller holds IrqLock, so no raise lands between the write and the take.
-        int deliver_pending(Thread* c, Notification* n, uint32_t mask, uintptr_t out)
-        {
-            uint32_t const bits = n->pending & mask;
-            if (not kaccess_to_user(user_space_of(c), out, &bits, sizeof(bits)))
+            *link = t->notify_next;
+            t->notify_listed = 0;
+            t->notify_bits = t->notify_bits & bits;
+            // Normal delivery to kos_notify_wait keeps the 0 its park seated.
+            if (t->wait_kind == WAIT_EP_RECV)
             {
-                return -KOS_EFAULT;
+                t->wait_queue->unlink(&t->link);
+                t->wait_result = -KOS_ENOTIFY;
             }
-            (void)take_pending(n, bits);
-            return 0;
+            t->clear_wait_edge();
+            if (lend_owe(n))
+            {
+                watch_lend_settle(held);
+            }
+            return t;
+        }
+
+        // `bit` to its waiter, or latched. False where it was pending already.
+        __attribute__((always_inline)) inline bool raise_one(Notification* n, uint32_t bit,
+                                                              Held held)
+        {
+            Thread* const t = waiter_take(n, bit, held);
+            if (t == nullptr)
+            {
+                bool const changed = (n->pending & bit) == 0u;
+                n->pending = n->pending | bit;
+                return changed;
+            }
+            sched::wake(t, held);
+            return true;
+        }
+
+        // Each of `bits` to its waiter, the rest latched, then one pass for the threads readied.
+        // The lines of bits given back by a thread that never answered them are still marked fired.
+        void raise_set(Notification* n, uint32_t bits, Held held)
+        {
+            Thread* top = nullptr;
+            // Nobody waits for a bit that is pending.
+            uint32_t left = bits & ~n->pending;
+            while (left != 0u)
+            {
+                Thread* const t = waiter_take(n, left, held);
+                if (t == nullptr)
+                {
+                    break;
+                }
+                left = left & ~t->notify_bits;
+                if (sched::wake_no_resched(t, held))
+                {
+                    sched::keep_top(t, &top, held);
+                }
+            }
+            n->pending = n->pending | left;
+            if (top != nullptr)
+            {
+                sched::resched_after_wake(top, held);
+            }
         }
     }
 
@@ -90,8 +173,8 @@ namespace kickos
         }
         // A freed slot keeps its last occupant's fields, so each is seated here.
         n->pending = 0;
-        n->bound = nullptr;
-        n->accept = 0;
+        n->waiters = nullptr;
+        n->wait_holders = 1;
         n->signallers = NOTIFY_SIGNALLER_NONE;
         n->lend_mark = 0;
 #if KICKOS_AMP_NODE
@@ -140,61 +223,23 @@ namespace kickos
         return cap_install_copy(c, obj, CapType::CAP_NOTIFY, rights, bit + 1u, out_cap);
     }
 
-    namespace
-    {
-        // Latch `bit` and detach the waiter it wakes, answering that waiter, or nullptr when
-        // the bit stays pending. The caller wakes the waiter itself.
-        [[gnu::hot]]
-        Thread* raise_take(Notification* n, uint32_t bit, bool* changed)
-        {
-            *changed = (n->pending & bit) == 0u;
-            n->pending = n->pending | bit;
-            Thread* const t = n->bound;
-            if (t == nullptr)
-            {
-                return nullptr; // latched for whatever server binds next
-            }
-            if ((n->accept & bit) == 0u)
-            {
-                return nullptr; // no wait open on this bit: it stays pending
-            }
-            if (t->wait_notify() == n)
-            {
-                // Normal delivery preserves wait_result; only an early wake changes it.
-                t->clear_wait_edge();
-                return t;
-            }
-            // Wake an accepting fused receive with -KOS_ENOTIFY; its opts carry the taken bits.
-            if (t->state == ThreadState::BLOCKED and t->wait_kind == WAIT_EP_RECV)
-            {
-                t->wait_queue->unlink(&t->link);
-                t->clear_wait_edge();
-                t->wait_result = -KOS_ENOTIFY;
-                return t;
-            }
-            return nullptr;
-        }
-    }
-
     [[gnu::hot]]
     bool notify_raise(Notification* n, uint32_t bit)
     {
         IrqLock lock;
-        bool changed = false;
-        Thread* const t = raise_take(n, bit, &changed);
-        if (t != nullptr)
-        {
-            sched::wake(t, lock);
-        }
-        return changed;
+        return raise_one(n, bit, lock);
     }
 
     Thread* notify_raise_deferred(Notification* n, uint32_t bit)
     {
         IrqLock lock;
-        bool changed = false;
-        Thread* const t = raise_take(n, bit, &changed);
-        if (t != nullptr and sched::wake_no_resched(t, lock))
+        Thread* const t = waiter_take(n, bit, lock);
+        if (t == nullptr)
+        {
+            n->pending = n->pending | bit;
+            return nullptr;
+        }
+        if (sched::wake_no_resched(t, lock))
         {
             return t;
         }
@@ -202,7 +247,7 @@ namespace kickos
     }
 
 #if KICKOS_AMP_NODE
-    void notify_nodes_stopped(uint32_t nodes, Held)
+    void notify_nodes_stopped(uint32_t nodes, Held held)
     {
         Kernel& k = kernel();
         for (int i = 0; i < k.notifies.count(); i++)
@@ -220,12 +265,13 @@ namespace kickos
             }
             if (mask != 0u)
             {
-                (void)notify_raise(n, mask);
+                raise_set(n, mask, held);
             }
         }
     }
 #endif
 
+    [[gnu::hot]]
     int notify_signal(Thread* c, uint32_t cap_handle)
     {
         IrqLock lock;
@@ -240,89 +286,91 @@ namespace kickos
         uint32_t const bit = 1u << notify_cap_bit(*e);
         // No controller access here: a signal must never unmask an unserviced line, and a
         // waiter must be idempotent about finding no work.
-        if (not notify_raise(n, bit))
+        if (not raise_one(n, bit, lock))
         {
             return -KOS_EALREADY;
         }
         return 0;
     }
 
-    int notify_bind(Thread* c, uint32_t cap_handle)
+    [[gnu::hot]]
+    Notification* notify_named(Thread* c, uint32_t cap_handle, int* err)
     {
-        IrqLock lock;
-        int err = 0;
-        Notification* const n = notify_of_cap(c, cap_handle, CAP_WAIT, &err);
+        KICKOS_ASSERT_EXCLUSION_HELD();
+        *err = KOS_EBADF;
+        CapEntry const* const e = cap_lookup(c, cap_handle);
+        if (e == nullptr or e->type != static_cast<uint8_t>(CapType::CAP_NOTIFY))
+        {
+            return nullptr;
+        }
+        if ((e->rights & CAP_WAIT) == 0)
+        {
+            *err = KOS_EACCES;
+            return nullptr;
+        }
+        Notification* const n = kernel().notifies.resolve_at(e->obj, e->obj_gen);
+#if KICKOS_KERNEL_CORES > 1
+        if (n != nullptr)
+        {
+            int const rc = irq_admit_signallers(c, n);
+            if (rc != 0)
+            {
+                *err = -rc;
+                return nullptr;
+            }
+        }
+#endif
+        return n;
+    }
+
+    void notify_waiter_left(Thread* t, Held held)
+    {
+        Notification* const n = t->notify_on;
+        Thread** at = &n->waiters;
+        while (*at != t)
+        {
+            at = &(*at)->notify_next;
+        }
+        *at = t->notify_next;
+        t->notify_listed = 0;
+        t->notify_bits = 0;
+        if (lend_owe(n))
+        {
+            watch_lend_settle(held);
+        }
+    }
+
+    void notify_thread_ended(Thread* c, Held held)
+    {
+        Notification* const n = c->notify_on;
         if (n == nullptr)
-        {
-            return -err;
-        }
-        int const obj = static_cast<int>(cap_lookup(c, cap_handle)->obj);
-        if (n->bound == c)
-        {
-            return 0; // idempotent, and it must not take a second reference
-        }
-        if (n->bound != nullptr)
-        {
-            return -KOS_EBUSY; // one bound waiter per object
-        }
-        if (c->notify_bound != KOS_NOTIFY_UNBOUND)
-        {
-            return -KOS_EBUSY; // one object per thread: the TCB names exactly one
-        }
-        // The bind takes a reference of its own: leaning on the binder's capability would
-        // hand a stranger this object the moment that capability closed.
-        if (not obj_ref_inc(CapType::CAP_NOTIFY, obj, 0))
-        {
-            return -KOS_EOVERFLOW;
-        }
-        n->bound = c;
-        n->accept = 0;
-        c->notify_bound = notify_bound_store(obj);
-        return 0;
-    }
-
-    namespace
-    {
-        // Clear the binding `c` holds on `n` and drop the reference it took. The caller has
-        // established that n->bound == c.
-        void unbind_locked(Thread* c, Notification* n, int obj)
-        {
-            n->bound = nullptr;
-            n->accept = 0;
-            c->notify_bound = KOS_NOTIFY_UNBOUND;
-            // pending is left: it is the next server's, exactly as it was the last one's.
-            notify_ref_drop(obj);
-        }
-    }
-
-    int notify_unbind(Thread* c)
-    {
-        IrqLock lock;
-        if (c->notify_bound == KOS_NOTIFY_UNBOUND)
-        {
-            return -KOS_EPERM;
-        }
-        notify_unbind_self(c, lock);
-        return 0;
-    }
-
-    void notify_unbind_self(Thread* c, Held)
-    {
-        if (c == nullptr or c->notify_bound == KOS_NOTIFY_UNBOUND)
         {
             return;
         }
-        int const obj = notify_bound_handle(c->notify_bound);
-        Notification* const n = kernel().notifies.resolve(obj);
+        c->notify_on = nullptr;
+        raise_set(n, c->notify_bits, held);
+    }
+
+    void notify_wait_dropped(int obj_handle, Thread** top, Held held)
+    {
+        Notification* const n = kernel().notifies.resolve(obj_handle);
         if (n == nullptr)
         {
-            // Unreachable under correct refcounting: the bind's own reference keeps the slot
-            // live. Clear the name anyway rather than leave a handle nothing backs.
-            c->notify_bound = KOS_NOTIFY_UNBOUND;
             return;
         }
-        KICKOS_DEBUG_ASSERT(n->bound == c);
-        unbind_locked(c, n, obj);
+        n->wait_holders--;
+        if (n->wait_holders != 0)
+        {
+            return;
+        }
+        while (n->waiters != nullptr)
+        {
+            Thread* const w = n->waiters;
+            if (thread_abort_park_no_resched(w, -KOS_EBADF, held))
+            {
+                sched::keep_top(w, top, held);
+            }
+        }
     }
 
     void notify_ref_drop(int obj_handle)
@@ -333,26 +381,20 @@ namespace kickos
         {
             return;
         }
-        // A waiter parked here is the bound thread, and its bind holds a reference of its own,
-        // so this count cannot reach zero under it. The same fact is what lets the last IRQ
-        // capability close while a driver is parked: the driver is parked on the object, not on
-        // the line.
         Notification const* const n = k.notifies.slot(idx);
-        KICKOS_ASSERT(n->bound == nullptr);
+        KICKOS_ASSERT(n->waiters == nullptr); // notify_wait_dropped ended their waits
         KICKOS_ASSERT(n->signallers == NOTIFY_SIGNALLER_NONE);
+        // A thread woken and not run since still names it.
+        for (int i = 0; i < k.threads.next; i++)
+        {
+            Thread& t = k.threads.slots()[i];
+            if (t.notify_on == n)
+            {
+                t.notify_on = nullptr;
+            }
+        }
         task_watch_notify_gone(obj_handle);
         k.notifies.free(obj_handle);
-    }
-
-    [[gnu::hot]]
-    uint32_t notify_pending_of(Thread* c)
-    {
-        Notification const* const n = bound_object_of(c);
-        if (n == nullptr)
-        {
-            return 0;
-        }
-        return n->pending;
     }
 
     void notify_lend_mark(Notification* n)
@@ -365,146 +407,111 @@ namespace kickos
 
     uint8_t notify_lender_prio(Notification const* n, uint32_t mask)
     {
-        Thread const* const w = n->bound;
-        if (w == nullptr or (n->accept & mask) == 0 or w->state != ThreadState::BLOCKED)
+        uint8_t p = 0;
+        for (Thread const* w = n->waiters; w != nullptr; w = w->notify_next)
         {
-            return 0;
-        }
-        if (w->wait_notify() != n and w->wait_kind != WAIT_EP_RECV)
-        {
-            return 0;
-        }
-        return w->prio;
-    }
-
-    namespace
-    {
-        // notify_lend_owe over `n`, the object `w` is bound to.
-        __attribute__((always_inline)) inline bool lend_owe(Notification* n, Thread const* w)
-        {
-            if (n->lend_mark == 0)
+            if ((w->notify_bits & mask) != 0u and w->prio > p)
             {
-                return false;
+                p = w->prio;
             }
-            int const obj = notify_bound_handle(w->notify_bound);
-            bool owed = task_watch_owe_into(obj);
-            if (start_watch_owe_into(obj))
-            {
-                owed = true;
-            }
-            if (not owed)
-            {
-                n->lend_mark = 0;
-            }
-            return owed;
         }
+        return p;
     }
 
     bool notify_lend_owe(Thread* w)
     {
-        Notification* const n = bound_object_of(w);
-        if (n == nullptr)
+        if (w->notify_listed == 0)
         {
             return false;
         }
-        return lend_owe(n, w);
+        return lend_owe(w->notify_on);
     }
-
-#if KICKOS_KERNEL_CORES > 1
-    int notify_wait_admit(Thread* c)
-    {
-        Notification const* const n = bound_object_of(c);
-        if (n == nullptr)
-        {
-            return 0;
-        }
-        return irq_admit_signallers(c, n);
-    }
-#endif
 
     [[gnu::hot]]
-    uint32_t notify_wait_enter(Thread* c, uint32_t mask, Held held)
+    bool notify_window_open(Thread* c, Notification* n, uint32_t mask, Held held)
     {
-        Notification* const n = bound_object_of(c);
-        if (n == nullptr or mask == 0)
-        {
-            return 0;
-        }
-        // Rearm before the window opens, exactly as the standalone wait does: a line whose
-        // event the previous pass consumed is still masked until here.
+        c->notify_on = n;
         irq_signallers_rearm(n, mask, held);
-        n->accept = mask;
-        return mask;
+        return (n->pending & mask) != 0u;
+    }
+
+    int notify_window_again(Thread const* c, uint32_t mask)
+    {
+        Notification const* const n = c->notify_on;
+        if (n == nullptr or n->wait_holders == 0)
+        {
+            return -KOS_EBADF;
+        }
+        if ((n->pending & mask) != 0u)
+        {
+            return -KOS_ENOTIFY;
+        }
+        return 0;
     }
 
     [[gnu::hot]]
-    bool notify_lend_woken(Thread* t)
+    void notify_window_park(Thread* c, uint32_t mask, Held held)
     {
-        Notification* const n = bound_object_of(t);
-        if (n == nullptr or n->accept == 0 or n->lend_mark == 0)
-        {
-            return false;
-        }
-        return lend_owe(n, t);
-    }
-
-    void notify_lend_window(Thread* c, Held held)
-    {
-        if (notify_lend_woken(c))
-        {
-            watch_lend_settle(held);
-        }
+        waiter_list(c, c->notify_on, mask, held);
     }
 
     [[gnu::hot]]
-    int notify_wait_leave(Thread* c, uint32_t opened, uintptr_t out, Held)
+    int notify_window_leave(Thread* c, uint32_t handed, uint32_t mask, uintptr_t out, Held held)
     {
-        Notification* const n = bound_object_of(c);
-        if (n == nullptr)
+        // Null where the notification was freed since the wake.
+        Notification* const n = c->notify_on;
+        c->notify_on = nullptr;
+        uint32_t bits = handed;
+        if (n != nullptr)
         {
-            return 0;
+            bits = bits | (n->pending & mask);
         }
-        n->accept = 0;
-        return deliver_pending(c, n, opened, out);
+        if (not kaccess_to_user(user_space_of(c), out, &bits, sizeof(bits)))
+        {
+            if (n != nullptr)
+            {
+                raise_set(n, handed, held);
+            }
+            return -KOS_EFAULT;
+        }
+        if (n != nullptr)
+        {
+            n->pending = n->pending & ~bits;
+            irq_signallers_owe_rearm(n, bits);
+        }
+        return 0;
     }
 
     [[gnu::hot]]
-    int64_t notify_wait(Thread* c, uint32_t mask, uint64_t deadline)
+    int64_t notify_wait(Thread* c, uint32_t cap_handle, uint32_t mask, uint64_t deadline)
     {
         WaitLimit const limit(deadline);
         if (mask == 0)
         {
             return -KOS_EINVAL; // a wait nothing can ever satisfy
         }
-        Notification* n = nullptr;
         uint32_t epoch = 0;
         {
             IrqLock lock;
-            n = bound_object_of(c);
-#if KICKOS_KERNEL_CORES > 1
-            if (n != nullptr)
-            {
-                int const arc = irq_admit_signallers(c, n);
-                if (arc != 0)
-                {
-                    return arc;
-                }
-            }
-#endif
-            // Cancellation takes precedence over a missing binding.
             ParkToken const ask = park_cancel_pending(c);
             if (ask.cancelled())
             {
                 return -KOS_ECANCELED;
             }
+            int err = 0;
+            Notification* const n = notify_named(c, cap_handle, &err);
             if (n == nullptr)
             {
-                return -KOS_EPERM; // the bind is the authority to receive
+                return -err;
             }
+            // Before the pending test: a line whose event a wait took is masked until here.
             irq_signallers_rearm(n, mask, lock);
-            if ((n->pending & mask) != 0)
+            uint32_t const ready = n->pending & mask;
+            if (ready != 0u)
             {
-                return notify_wait_bits(take_pending(n, mask));
+                n->pending = n->pending & ~ready;
+                irq_signallers_owe_rearm(n, ready);
+                return notify_wait_bits(ready);
             }
             if (limit.poll())
             {
@@ -514,16 +521,11 @@ namespace kickos
             {
                 return -KOS_ETIMEDOUT;
             }
-            n->accept = mask;
-            // `n` survives the park: this thread's own bind holds a reference on the object,
-            // so nothing another thread can close frees it under a parked waiter.
+            c->notify_on = n;
             c->wait_result = 0; // normal delivery leaves this result unchanged
             epoch = park_queueless(ask)(c, WAIT_NOTIFY, n, lock);
             ktime_limit_arm(c, limit, lock);
-            if (lend_owe(n, c))
-            {
-                watch_lend_settle(lock);
-            }
+            waiter_list(c, n, mask, lock);
             sched::reschedule(nullptr, lock);
         }
         // Mandatory, and outside the lock: where the switch is only pended when the block
@@ -531,14 +533,21 @@ namespace kickos
         wq_confirm_resume(c, epoch);
         {
             IrqLock lock;
-            n->accept = 0;
+            // Null where the notification was freed since the wake.
+            Notification* const n = c->notify_on;
+            uint32_t bits = c->notify_bits;
+            c->notify_on = nullptr;
             if (c->wait_result != 0)
             {
-                // Left as the rearm above set it: the line is masked at its next interrupt, which
-                // finds nobody waiting.
                 return static_cast<int>(c->wait_result);
             }
-            return notify_wait_bits(take_pending(n, mask));
+            if (n != nullptr)
+            {
+                bits = bits | (n->pending & mask);
+                n->pending = n->pending & ~bits;
+                irq_signallers_owe_rearm(n, bits);
+            }
+            return notify_wait_bits(bits);
         }
     }
 }

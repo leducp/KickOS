@@ -50,8 +50,8 @@ extern "C"
     struct kos_uart_calls;
 
     // The instance. `calls` is null in a CLOSED HANDLE, a zero-initialised one included, and set in an
-    // open one. A HANDLE IS USED BY THE THREAD THAT OPENED IT (kos_window_index): a window and a
-    // capability both belong to a thread.
+    // open one. A HANDLE IS THE TASK'S, as its window and its capability are: any thread of the task may
+    // use it, ONE THREAD AT A TIME.
     struct kos_uart
     {
         struct kos_uart_calls const* calls;
@@ -99,7 +99,7 @@ extern "C"
 
     // Bind the object to the board's UART `name` ("/dev/uart0"), which THE CALLING TASK DRIVES ITSELF,
     // program baud and frame, and put the line live. THE CHANNEL IS OPENED BY ITS NAME, NEVER BY ADDRESS,
-    // and only the task's entry thread opens by name.
+    // and any thread of the task may open it.
     //
     // The board device of that name gives the raw device, and the caller's grant of that device the window
     // (kos_grant_mmio). NOTHING ELSE IS TRIED: a UART of that name another task serves is
@@ -107,7 +107,7 @@ extern "C"
     //
     // OPEN THE INTERRUPT FIRST, THEN THE UART. A line the composition gives the task is claimed and not yet
     // armed: the first wait arms it, and drops what an edge line raised before. So a program that waits
-    // for its UART binds its notification, waits once with KOS_POLL, which returns at once, and then calls
+    // for its UART waits once on its notification with KOS_POLL, which returns at once, and then calls
     // kos_uart_open, which enables the UART. From there the kernel keeps every interrupt until a wait takes
     // it. In the other order a byte that came between the two raises an interrupt the first wait drops.
     //
@@ -193,8 +193,8 @@ extern "C"
 
     // Bind the object to the UART ANOTHER TASK SERVES under `path`, any path the composition gives the
     // caller a use of ("/dev/uart1", "/svc/gps"). Returns the baud the channel is actually running at, as
-    // kos_uart_open does, or a negative kos_errno. A window the caller holds is never tried. Only the
-    // task's entry thread connects by path.
+    // kos_uart_open does, or a negative kos_errno. A window the caller holds is never tried. Any
+    // thread of the task may connect.
     //
     // WHAT A SERVED UART COSTS:
     //   - Every call but the close is one IPC round trip or more (kos_uart_read, kos_uart_write), and the

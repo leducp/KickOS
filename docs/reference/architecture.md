@@ -1269,6 +1269,13 @@ API. Two flavors:
   re-arm that reacts sooner to a latched raise; the latch-and-coalesce contract keeps the event
   either way). The driver never runs in handler mode.
 
+Two pieces of advice for a line that several threads wait for:
+
+- On a level-triggered line, a wait by one thread while another still serves the device opens the line
+  again, and it fires at once. Use one thread per line, which hands out the work, or a lock.
+- If the thread that took an event ends while another already sleeps on that bit, the line stays closed
+  until somebody waits for it again or acks it.
+
 **API sketch (arch-neutral):** `irq_attach/detach` (in-kernel);
 `kos_irq_claim/ack/discard/raise`, with the line tied to its notification by
 `kos_watch(KOS_WATCH_IRQ, ...)`
@@ -1737,7 +1744,7 @@ task that minted it for the run's whole life (`invariants.md`,
 `task-within-its-budget-finds-its-slot`). When the minter dies, a task that holds a capability
 to the run or maps it keeps the run and is charged nothing for it; its capability table, its range
 list and the run pool bound what it can keep. The per-task admission walks the asking task's
-table and its members' bindings with interrupts masked, in time linear in its capability slots:
+table with interrupts masked, in time linear in its capability slots:
 each charged entry costs a `SlotPool::live_index`, and each IRQ binding's notification a
 `SlotPool::index_of`, which divides on the 64-bit targets, where `sizeof(Notification)` is 24,
 and not on the 32-bit ones, where it is 16. On an AMP node a notification holds one word more for each node
@@ -1761,15 +1768,15 @@ tasks hold.** RAM bytes and pages name no pool. Pages, and RAM bytes on a transl
 task and size nothing; on a region board RAM bytes are a range of the arena set aside for the task. A take
 past the budget is refused before any slot is claimed (-KOS_EAGAIN, or NULL from
 `kos_ram_alloc`). Nothing changes a budget or a pool size at run time. What a task uses is read
-off what it holds at the moment it asks, never counted beside it, so a close, an unbind or a
+off what it holds at the moment it asks, never counted beside it, so a close or a
 death gives it back with nothing to refund. Capability slots are the exception to a close: they
 count the task's table, which only the end of its death sweep gives back. One object counts once
 however many capabilities name it. The standard output is in no task's table and counts against none: the kernel's entry
 keeps its endpoint, in that one slot more. A capability delegated into a task, or seated by the
 kernel, counts against the task that holds it, and a create's grant list is checked against the new
 task before it lands. A
-notification also counts while a thread is bound to it or a held IRQ binding raises into it,
-since either keeps its slot allocated, and attaching a binding is checked against every task
+notification also counts while a held IRQ binding raises into it,
+since the binding keeps its slot allocated, and attaching a binding is checked against every task
 holding the line. A client that keeps a capability on a dead endpoint keeps paying for that slot
 until it closes it. A dying thread counts until its capability sweep is done, so a sibling
 cannot take its share early. A frame run counts against the task that minted it for its whole
@@ -1845,8 +1852,7 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   (use-after-close, `uint16_t`) plus global **object-gen** (use-after-destroy), the pool slot's
   32-bit generation, of which a handle carries the low 16 bits.
 - **Rights are four bits, each enforced at a real site (no dead field):** `CAP_WAIT` (endpoint
-  receive, notification bind, a line's attach to a notification, IRQ ack, discard and bind; a
-  notification wait needs no capability, the bind being its authority), `CAP_SIGNAL` (endpoint send, notification signal, IRQ raise),
+  receive, notification wait, a line's attach to a notification, IRQ ack, discard and bind), `CAP_SIGNAL` (endpoint send, notification signal, IRQ raise),
   `CAP_TRANSFER` (may be delegated), `CAP_HANDOUT` (endpoint only: a delegation or a console
   publish may seat WAIT from it although it holds none, and a badge mint needs it).
   Memory R/W/X is NOT a cap right --
@@ -1862,9 +1868,9 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   workers forget a close loses a slot each time, and gets `-KOS_EMFILE` or `-KOS_EAGAIN` in the end.
   A close can meet a sibling that waits. The one that leaves no capability to receive on an endpoint
   wakes each receiver there with `-KOS_EBADF`, and the one that leaves nothing to serve it refuses its
-  senders `-KOS_ECONNREFUSED`, so no waiter is left on an endpoint that goes. No other wait ends:
-  a wait for a reply no longer needs the endpoint, and a notification's binding holds a reference of
-  its own. The entry is emptied before any of them is woken, and the switch is the close's last act.
+  senders `-KOS_ECONNREFUSED`, so no waiter is left on an endpoint that goes. The one that leaves no
+  capability to wait on a notification wakes each of its waiters with `-KOS_EBADF`. No other wait ends:
+  a wait for a reply does not need the endpoint. The entry is emptied before any of them is woken, and the switch is the close's last act.
 - **Well-known reserved cap indices (`system/include/kickos/sys/cap_index.h`).** Indices
   `[0 .. KICKOS_CAP_FIRST_DYNAMIC)` (today `[0..1)`) are reserved well-known slots: index 0 =
   `KOS_CAP_STDOUT` (the standard output, send-only). A service is reached by

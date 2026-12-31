@@ -19,18 +19,9 @@ namespace
 int main(int, char**)
 {
     kos_cap_t const events = kos_grant_notify("/self/events");
-    if (kos_notify_bind(events) != 0)
+    uint32_t bits = 0;
+    while (kos_notify_wait(events, ~0u, KOS_NEVER, &bits) == 0)
     {
-        printf("watch: no events\n");
-        return 0;
-    }
-    while (true)
-    {
-        uint32_t bits = 0;
-        if (kos_notify_wait(~0u, KOS_NEVER, &bits) != 0)
-        {
-            continue;
-        }
         for (uint32_t i = 0; i < WATCH_BITS; i++)
         {
             struct kos_task_status st;

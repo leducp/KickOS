@@ -44,8 +44,8 @@ extern "C"
 // kos_decl_grant.kind
 enum kos_decl_grant_kind
 {
-    KOS_DECL_DEVICE = 1, // a device window of the entry thread: base, size
-    KOS_DECL_PORTS = 2,  // a port window of the entry thread: first port, count
+    KOS_DECL_DEVICE = 1, // a device window of the task: base, size
+    KOS_DECL_PORTS = 2,  // a port window of the task: first port, count
     KOS_DECL_LINE = 3    // an interrupt line: line, line_index
 };
 

@@ -235,11 +235,7 @@ namespace
             // An engine that polls needs no line.
             if (events != KOS_CAP_NONE)
             {
-                int const bound = kos_notify_bind(events);
-                if (bound != 0)
-                {
-                    end(bound);
-                }
+                cfg_.notify = events;
                 cfg_.events = ANY_EVENT;
             }
             int32_t const opened = open();

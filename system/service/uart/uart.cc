@@ -424,7 +424,7 @@ namespace
             {
                 if (kos_byte_ring_space(&tx_) == 0u)
                 {
-                    int const rc = kos_notify_wait(ANY_EVENT, kept_until(), nullptr);
+                    int const rc = kos_notify_wait(events_, ANY_EVENT, kept_until(), nullptr);
                     if (rc == 0)
                     {
                         serve_interrupt();
@@ -481,13 +481,14 @@ namespace
                 watchers_[watcher_count_] = {cap, badge};
                 watcher_count_++;
             }
-            int const bound = kos_notify_bind(kos_grant_notify("/self/events"));
-            if (bound != 0)
+            events_ = kos_grant_notify("/self/events");
+            // The first wait forgets what an edge line raised before it, so it comes ahead of the
+            // open.
+            int const armed = kos_notify_wait(events_, ANY_EVENT, KOS_POLL, nullptr);
+            if (armed != 0 and armed != -KOS_EAGAIN)
             {
-                end(bound);
+                end(armed);
             }
-            // The first wait forgets what an edge line raised before it, so it comes ahead of the open.
-            (void)kos_notify_wait(ANY_EVENT, KOS_POLL, nullptr);
             kos_uart_stats_measure(&stats_, KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED | KOS_UART_STAT_RX_DROPPED
                                                  | KOS_UART_STAT_IRQ_WAKES | KOS_UART_STAT_IRQ_SPURIOUS);
             cfg_.stats = &stats_;
@@ -514,6 +515,7 @@ namespace
         {
             struct kos_reply_recv_opts opts;
             kos_reply_recv_opts_init(&opts, kos_grant_endpoint(path), 0u, KOS_NEVER);
+            opts.notify_cap = events_;
             unsigned char msg[KOS_EP_MSG_MAX];
             kos_reply_t client = KOS_REPLY_NONE;
             size_t answer = 0u;
@@ -554,6 +556,7 @@ namespace
 
     private:
         char const* device_ = nullptr;
+        kos_cap_t events_ = KOS_CAP_NONE;
         struct kos_uart uart_ = {};
         struct kos_uart_config cfg_ = {};
         struct kos_uart_stats stats_ = {};

@@ -337,7 +337,7 @@ namespace
         int obj = -1;
         int idx = -1;
         uint32_t cap = 0;
-        // The peer dispatch holds this stable pool address. With no bound thread on the
+        // The peer dispatch holds this stable pool address. With no waiter on the
         // object it signals, completed delivery leaves the bit pending there.
         kickos::IrqBinding* target = nullptr;
 

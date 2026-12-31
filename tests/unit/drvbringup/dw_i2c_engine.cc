@@ -36,6 +36,7 @@ namespace
     constexpr char DEVICE[] = "/raw/i2c0";
     constexpr uint32_t PLACE = 3u;
     constexpr uint32_t WINDOW_SIZE = 0x10000u;
+    constexpr kos_cap_t NOTE = 0x51;
     constexpr uint32_t NOTE_BIT = 3u;
     // Pads IIC0_SCL and IIC0_SDA, GPIO0 pins 28 and 29: function 4, pulled up, and back to a GPIO.
     constexpr uint32_t SCL_PIN = 28u;
@@ -76,6 +77,7 @@ namespace
     struct kos_i2c_bus_config lines()
     {
         struct kos_i2c_bus_config cfg = {};
+        cfg.notify = NOTE;
         cfg.events = 1u << NOTE_BIT;
         return cfg;
     }
@@ -228,8 +230,9 @@ extern "C"
         return g_host->pinmux_rc;
     }
 
-    int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
+    int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
     {
+        EXPECT_EQ(notify, NOTE);
         EXPECT_EQ(mask, 1u << NOTE_BIT);
         EXPECT_EQ(out_bits, nullptr);
         if (g_host->waits_left == 0u)

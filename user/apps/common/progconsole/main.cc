@@ -28,6 +28,7 @@ namespace
     constexpr int WRITES = 8; // more than the server queues
 
     char const* g_role = "";
+    kos_cap_t g_events = KOS_CAP_NONE;
 
     void arm(char const* what, bool ok, int got)
     {
@@ -50,7 +51,7 @@ namespace
         rc = kos_uart_call(console, KOS_UART_READ, 0u, 1u, nullptr, &byte, 1u);
         arm("a read taken", rc == 0, rc);
         // Told of room, it would find nothing to read.
-        rc = kos_notify_wait(CONSOLE_EVENT, kos::after(WAIT), nullptr);
+        rc = kos_notify_wait(g_events, CONSOLE_EVENT, kos::after(WAIT), nullptr);
         arm("told", rc == 0, rc);
         rc = kos_uart_call(console, KOS_UART_READ, 0u, 1u, nullptr, &byte, 1u);
         arm("of a byte received", rc == 1 and byte == TYPED, rc);
@@ -72,12 +73,12 @@ namespace
         arm("written", rc >= 0, rc);
         if (cut)
         {
-            rc = kos_notify_wait(CONSOLE_EVENT, kos::after(WAIT), nullptr);
+            rc = kos_notify_wait(g_events, CONSOLE_EVENT, kos::after(WAIT), nullptr);
             arm("a long write cut short, then told of room", rc == 0, rc);
         }
         kos::print("[progconsole] type now\n");
         uint32_t bits = 0u;
-        rc = kos_notify_wait(CONSOLE_EVENT | READER_ENDED, kos::after(WAIT), &bits);
+        rc = kos_notify_wait(g_events, CONSOLE_EVENT | READER_ENDED, kos::after(WAIT), &bits);
         arm("told of no byte received", rc == 0 and bits == READER_ENDED, static_cast<int>(bits));
         // A loopback UART shares the wire, and what it still sends could land in the last line.
         rc = kos_uart_call(console, KOS_UART_DRAIN, 0u, 0u, nullptr, nullptr, 0u);
@@ -93,8 +94,7 @@ int main(int argc, char** argv)
         exit(1);
     }
     g_role = argv[2];
-    int const rc = kos_notify_bind(kos_grant_notify("/self/events"));
-    arm("bind", rc == 0, rc);
+    g_events = kos_grant_notify("/self/events");
     kos_cap_t const console = kos_grant_endpoint(argv[1]);
     if (strcmp(g_role, "read") == 0)
     {

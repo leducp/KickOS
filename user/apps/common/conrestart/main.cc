@@ -30,20 +30,16 @@ namespace
     }
 
     // One death of the driver, as the init reports it on bit 0.
-    bool death_seen()
+    bool death_seen(kos_cap_t events)
     {
         uint32_t bits = 0;
-        return kos_notify_wait(1u, KOS_NEVER, &bits) == 0 and (bits & 1u) != 0;
+        return kos_notify_wait(events, 1u, KOS_NEVER, &bits) == 0 and (bits & 1u) != 0;
     }
 }
 
 int main(int, char**)
 {
     kos_cap_t const events = kos_grant_notify("/self/events");
-    if (kos_notify_bind(events) != 0)
-    {
-        exit(2);
-    }
     if (kos_thread_set_priority(ABOVE_DRIVER) != 0)
     {
         exit(4);
@@ -54,7 +50,7 @@ int main(int, char**)
         write_line("[conrestart] parked across the driver's death, served by the restart\n");
     // Still above the driver, so the first death's bit is taken before the restarted instance can
     // end and raise it again.
-    if (not death_seen())
+    if (not death_seen(events))
     {
         exit(3);
     }
@@ -66,7 +62,7 @@ int main(int, char**)
     {
         exit(5);
     }
-    if (not death_seen())
+    if (not death_seen(events))
     {
         exit(3);
     }

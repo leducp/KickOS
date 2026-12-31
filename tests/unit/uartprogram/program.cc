@@ -87,7 +87,7 @@ namespace
         std::vector<int32_t> rates;  // what the opens answer, 115200 past the last
         bool open = false;
         uint32_t engine_counts = 0u; // enum kos_uart_stat, what the engine measures
-        int bind = 0;                // what the bind answers
+        int arming = -KOS_EAGAIN; // what the wait that arms the line answers
         std::vector<uint32_t> watchers;
         std::vector<uint32_t> told; // the watchers told, by place
         uint16_t flags = 0u;
@@ -316,25 +316,20 @@ extern "C"
         return static_cast<kos_cap_t>(100u + i);
     }
 
-    int kos_notify_bind(kos_cap_t cap)
-    {
-        EXPECT_EQ(cap, EVENTS);
-        return g.bind;
-    }
-
     int kos_notify(kos_cap_t cap)
     {
         g.told.push_back(static_cast<uint32_t>(cap) - 100u);
         return 0;
     }
 
-    int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t*)
+    int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
     {
+        EXPECT_EQ(notify, EVENTS);
         EXPECT_EQ(mask & LINE, LINE);
         if (until.ns == kos_monotonic_t(KOS_POLL).ns)
         {
             g.armed = true;
-            return -KOS_EAGAIN;
+            return g.arming;
         }
         log_until(until);
         g.line_waits++;
@@ -381,6 +376,7 @@ extern "C"
         EXPECT_EQ(opts->ep, SERVED);
         log_until(opts->until);
         g.masks.push_back(opts->notify);
+        EXPECT_EQ(opts->notify_cap, EVENTS);
         opts->notify = 0u;
         if (g.script.empty())
         {
@@ -520,10 +516,21 @@ namespace
     TEST(UartProgram, WithNoNotificationItEndsBeforeItOpens)
     {
         alone([] {
-            g.bind = -KOS_EBADF;
+            g.arming = -KOS_EBADF;
             run({});
             EXPECT_EQ(g.status, KOS_EBADF);
             EXPECT_TRUE(g.asked.empty());
+        });
+    }
+
+    TEST(UartProgram, ABitAlreadyUpDoesNotKeepItFromOpening)
+    {
+        alone([] {
+            g.arming = 0;
+            run({call(1u, request(KOS_UART_STATS))});
+            EXPECT_EQ(g.status, -1);
+            EXPECT_FALSE(g.asked.empty());
+            EXPECT_EQ(status_of(1u), 0);
         });
     }
 

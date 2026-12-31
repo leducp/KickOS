@@ -181,8 +181,8 @@ X_ref_drop(obj):
 
 For an endpoint, the last capability that can receive wakes the parked receivers with
 `-KOS_EBADF`, and the last one that can receive or hand that right out wakes the parked
-senders with `-KOS_ECONNREFUSED`. A waiter that has no need of the capability is no part of
-this: a thread waiting on its notification holds a reference of its own, through the bind.
+senders with `-KOS_ECONNREFUSED`. For a notification, the last capability that can wait wakes
+the parked waiters with `-KOS_EBADF`.
 
 ## The recipe, in full
 

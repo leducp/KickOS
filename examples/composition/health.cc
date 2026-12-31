@@ -19,19 +19,14 @@ int main(int, char**)
     kos_cap_t const events = kos_grant_notify("/self/events");
     kos_window_t const history_window = kos_grant_mem("/shm/history");
     auto const hist = static_cast<history const*>(kos_window_addr(history_window));
-    if (kos_notify_bind(events) != 0 or hist == nullptr
-        or kos_window_size(history_window) < sizeof(history))
+    if (hist == nullptr or kos_window_size(history_window) < sizeof(history))
     {
         return 0;
     }
 
-    while (true)
+    uint32_t bits = 0;
+    while (kos_notify_wait(events, ~0u, KOS_NEVER, &bits) == 0)
     {
-        uint32_t bits = 0;
-        if (kos_notify_wait(~0u, KOS_NEVER, &bits) != 0)
-        {
-            continue;
-        }
         uint32_t last = 0;
         bool const have_last = history_latest(hist, &last);
         for (uint32_t i = 0; i < 32; i++)

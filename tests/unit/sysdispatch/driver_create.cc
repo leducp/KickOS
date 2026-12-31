@@ -480,7 +480,7 @@ namespace kickos
             Endpoint* const ep = cap_console_endpoint();
             ASSERT_NE(ep, nullptr);
             Kernel& k = kernel();
-            EXPECT_EQ(t->watch_ep, notify_bound_store(k.endpoints.handle_for(k.endpoints.index_of(ep))))
+            EXPECT_EQ(t->watch_ep, notify_ref_store(k.endpoints.handle_for(k.endpoints.index_of(ep))))
                 << "the task's ready endpoint was not seated";
         }
 

@@ -1043,8 +1043,7 @@ One that only connects names nothing and carries no engine.
 A task that drives a UART itself opens its interrupt first, then the UART:
 
 ```c
-kos_notify_bind(kos_grant_notify("/self/events"));
-kos_notify_wait(UART_EVENT, KOS_POLL, NULL);
+kos_notify_wait(kos_grant_notify("/self/events"), UART_EVENT, KOS_POLL, NULL);
 int32_t rate = kos_uart_open(&uart, "/dev/uart1", &cfg);
 ```
 
@@ -1082,7 +1081,7 @@ a read returns fewer bytes than it asked for, and only then waits:
 struct kos_task_status st;
 kos_task_status(0, &st); // the first entry of `watches`
 uint16_t deaths = st.deaths;
-kos_notify_bind(kos_grant_notify("/self/events"));
+kos_cap_t const events = kos_grant_notify("/self/events");
 while (st.alive)
 {
     int32_t const n = kos_uart_read(&uart, buf, sizeof(buf));
@@ -1094,7 +1093,7 @@ while (st.alive)
     {
         continue;
     }
-    kos_notify_wait(kos_grant_watch("/svc/gps"), KOS_NEVER, NULL);
+    kos_notify_wait(events, kos_grant_watch("/svc/gps"), KOS_NEVER, NULL);
     kos_task_status(0, &st);
     if (st.alive and st.deaths != deaths)
     {

@@ -137,8 +137,9 @@ follows each one in the code.
    possession of that capability, and the bring-up task delegates it to the driver
    ([Chapter 8.0](authority-from-possession-or-from-identity.md)).
 2. **Bind.** The line capability is bound to a notification. A notification is a word
-   of event bits with one waiting thread, so one driver can wait on several lines and
-   a software "doorbell" at once and tell them apart by bit.
+   of event bits that threads wait on, so one driver can wait on several lines and
+   a software "doorbell" at once and tell them apart by bit. If several threads wait, a
+   bit goes to one of them, the most urgent that asked for it.
 3. **Mask and signal.** The device raises the line. The kernel's handler masks it,
    sets the bit, and marks the driver ready. No device register is touched in handler
    mode, and no capability is looked up: everything the handler needs was copied into
@@ -157,6 +158,16 @@ instructions of step 3, never the time it takes to serve the device. Second, the
 kernel's own critical sections hold device lines off. On Cortex-M the kernel lock
 raises `BASEPRI` to `0x20`, and device lines sit at priority `0x30`
 (`arch/arm/armv7m/regs.h`), so no device handler can cut into a kernel update.
+
+Several threads may wait for the same line. Two pieces of advice then:
+
+- **Give each line one thread, or a lock.** Any wait for the line opens it again. If one
+  thread waits while another still serves the device, a level-triggered line is still up,
+  and it fires again at once. One thread that takes the events and hands out the work
+  avoids that, and so does a lock around the service.
+- **Mind a thread that ends in the middle of its work.** If the thread that took an event
+  ends while another already sleeps on that bit, the line stays closed until somebody
+  waits for it again or acks it.
 
 ## The dispatch seam: one entry, a first level per architecture
 

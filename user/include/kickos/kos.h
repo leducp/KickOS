@@ -514,7 +514,7 @@ namespace kos
     // IRQ line capability (tier-1 userspace driver). Two ways in:
     //   root:   auto irq = kos::Irq::claim(line);        // needs KOS_AUTH_IRQ
     //   driver: auto irq = kos::Irq::adopt(cap_index);   // a cap its task was given at its create
-    // then irq.watch(n); n.bind(); kos::notify_wait(mask, ...); ...; irq.ack();
+    // then irq.watch(n); n.wait(mask, ...); ...; irq.ack();
     // OWNING and move-only: the destructor closes the cap, which drops the binding's
     // last reference and hands the line back if this was the only holder.
     class Irq : public OwnedCap
@@ -561,8 +561,6 @@ namespace kos
     //   auto n = kos::Notification::create();
     //   auto n = kos::Notification::adopt(cap_index);   // a cap its task was given at its create
     // OWNING and move-only: the destructor closes the capability, which drops one reference.
-    // A BINDING is not a capability and is not closed here; it ends at kos_notify_unbind or
-    // at the thread's death.
     class Notification : public OwnedCap
     {
     public:
@@ -587,44 +585,32 @@ namespace kos
         {
             return kos_notify(handle());
         }
-        int bind()
+        int wait(uint32_t mask, uint32_t* out_bits = nullptr)
         {
-            return kos_notify_bind(handle());
+            return kos_notify_wait(handle(), mask, KOS_NEVER, out_bits);
         }
+        template <class Rep, class Period>
+        int wait_for(uint32_t mask, std::chrono::duration<Rep, Period> d,
+                     uint32_t* out_bits = nullptr)
+        {
+            return kos_notify_wait(handle(), mask, after(d), out_bits);
+        }
+#if __STDC_HOSTED__
+        template <class Duration>
+        int wait_until(uint32_t mask,
+                       std::chrono::time_point<std::chrono::steady_clock, Duration> t,
+                       uint32_t* out_bits = nullptr)
+        {
+            return kos_notify_wait(handle(), mask, to_kos(t), out_bits);
+        }
+#endif
+
     private:
         Notification(kos_cap_t h, int err)
             : OwnedCap(h, err)
         {
         }
     };
-
-    // Give up the calling thread's binding, whatever it is on (see kos_notify_unbind).
-    inline int notify_unbind()
-    {
-        return kos_notify_unbind();
-    }
-
-    // Wait on the notification the caller is bound to, which names no object (see
-    // kos_notify_wait).
-    inline int notify_wait(uint32_t mask, uint32_t* out_bits = nullptr)
-    {
-        return kos_notify_wait(mask, KOS_NEVER, out_bits);
-    }
-    template <class Rep, class Period>
-    int notify_wait_for(uint32_t mask, std::chrono::duration<Rep, Period> d,
-                        uint32_t* out_bits = nullptr)
-    {
-        return kos_notify_wait(mask, after(d), out_bits);
-    }
-#if __STDC_HOSTED__
-    template <class Duration>
-    int notify_wait_until(uint32_t mask,
-                          std::chrono::time_point<std::chrono::steady_clock, Duration> t,
-                          uint32_t* out_bits = nullptr)
-    {
-        return kos_notify_wait(mask, to_kos(t), out_bits);
-    }
-#endif
 }
 
 namespace kos::thread

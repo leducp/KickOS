@@ -15,7 +15,7 @@
 #include <kickos/lock_id.h>
 #include <kickos/pools.h>
 #include <kickos/reply.h>
-#include <kickos/notify.h> // KOS_NOTIFY_UNBOUND, and the Notification the wait edge names
+#include <kickos/notify.h> // the Notification the wait edge names
 #include <kickos/slotpool.h> // the handle codec, slot_index_of
 #include <kickos/task.h>
 
@@ -68,7 +68,7 @@ namespace kickos
     {
         WAIT_NONE = 0,
         WAIT_MUTEX,     // wait_obj: the word's PI WordRecord. The PI chain-walk edge.
-        WAIT_NOTIFY, // wait_obj: the Notification; one bound waiter, no queue
+        WAIT_NOTIFY, // wait_obj: the Notification; on its waiters, through notify_next
         WAIT_EP_SEND,   // wait_obj: the Endpoint; on its send_waiters
         WAIT_EP_RECV,   // wait_obj: the Endpoint; on its recv_waiters
         WAIT_EP_REPLY,  // wait_obj: the SERVER thread; queue-less on its reply_waiters
@@ -191,6 +191,8 @@ namespace kickos
         // Its CANCEL_SLAY is a contained wild stack's, with no cancel before it: it dies of a fault.
         // Written with wild_stack_contained; here for the spare bit.
         uint8_t slain_by_fault : 1 = 0;
+        // Parked and on the waiters of notify_on. Written under IrqLock.
+        uint8_t notify_listed : 1 = 0;
 
         // Assigned in thread_create (KICKOS_TID_* above); 0 is idle-only after wrap.
         uint16_t id = 0;
@@ -247,10 +249,9 @@ namespace kickos
 
         // Round-robin: quantum_ns == 0 means no slicing (pure FIFO within prio).
         uint32_t quantum_ns = 0;
-        // The notification this thread is bound to, by generational handle biased by one, so
-        // the zero a fresh TCB carries means none (kickos/notify.h says why zero and not -1).
-        // Written under IrqLock.
-        int32_t notify_bound = KOS_NOTIFY_UNBOUND;
+        // The notification a wait of this thread is open on, from its entry to its return, holding
+        // no reference: freeing the notification nulls it (notify_ref_drop). Written under IrqLock.
+        Notification* notify_on = nullptr;
         // What is left of a round-robin slice while the thread is switched out, and what it was
         // while the thread runs. 0 is no slice: the next run starts a whole one.
         uint32_t slice_left_ns = 0;
@@ -361,7 +362,15 @@ namespace kickos
         void* wait_obj = nullptr;
         // While parked on a user word, the address this thread named it by: a death hands the
         // word over through it, and a call removing this thread's reach of it ends the wait.
-        uintptr_t wait_va = 0;
+        // Over a wait on a notification, which parks on no word: the mask it accepts while listed,
+        // then the bits it was handed.
+        union
+        {
+            uintptr_t wait_va = 0;
+            uint32_t notify_bits;
+        };
+        // The next of the waiters of notify_on, while listed.
+        Thread* notify_next = nullptr;
         // Head of the mutex records this thread OWNS, linked through WordRecord::next_held;
         // thread_effective_prio scans it. Touched only under IrqLock at the mutex
         // block/unblock sites.
@@ -463,10 +472,10 @@ namespace kickos
     // uint64_t to 4, measures the same as every other 32-bit target.
     constexpr size_t thread_scalar_bytes()
     {
-        size_t bytes = 132;
+        size_t bytes = 136;
         if (sizeof(void*) == 8)
         {
-            bytes = 200;
+            bytes = 216;
         }
 #if KICKOS_KERNEL_CORES > 1
         // Thread::affinity and the core bytes after it. The RXv3 figure is derived from the

@@ -293,6 +293,113 @@ namespace kickos
             }
         }
 
+        // --- a bit handed to the dying thread ------------------------------------------
+        namespace
+        {
+            constexpr uint32_t HANDED_BIT = 1u << 3;
+
+            Thread* g_dying = nullptr;
+            bool g_ended_at_switch = false;
+
+            // The peer runs and gives the core back.
+            void note_the_end_and_resume()
+            {
+                g_ended_at_switch = task_ended(g_dying->task);
+                kernel().current(kickos_kernel_core()) = g_dying;
+            }
+
+            struct Handed
+            {
+                Task* group;
+                Thread* dying;
+                Thread* peer;     // of the dying thread's task, above it
+                Thread* stranger; // of another task, below it
+                Notification* note;
+            };
+
+            // `dying` current, handed HANDED_BIT and not run since. Its peer and a stranger wait
+            // for that bit.
+            Handed hand_a_bit()
+            {
+                Handed h{};
+                h.group = task(0);
+                h.dying = seat_pool(SLOT_DYING, PRIO_MID);
+                h.peer = seat_pool(SLOT_PEER, PRIO_HIGH);
+                h.stranger = seat_pool(SLOT_OTHER, PRIO_LOW);
+                join_task(h.dying, h.group);
+                join_task(h.peer, h.group);
+                Task* const other = task(1);
+                join_task(h.stranger, other);
+                int obj = 0;
+                h.note = notification_for(other, &obj);
+                park_on_notification(h.stranger, h.note, HANDED_BIT);
+                park_on_notification(h.peer, h.note, HANDED_BIT);
+                h.dying->notify_on = h.note;
+                h.dying->notify_bits = HANDED_BIT;
+                kernel().current(kickos_kernel_core()) = h.dying;
+                g_dying = h.dying;
+                g_ended_at_switch = false;
+                run_at_next_switch(note_the_end_and_resume);
+                return h;
+            }
+        }
+
+        // The peer above the dying thread runs only once the task has ended, and the bit goes to
+        // the task that lives on.
+        TEST_F(TaskDeath, a_bit_given_back_by_a_death_that_ends_the_task_passes_its_peers_by)
+        {
+            Handed const h = hand_a_bit();
+
+            run_exit_faulted(0);
+
+            EXPECT_TRUE(g_ended_at_switch) << "a peer ran before its task was ended";
+            EXPECT_EQ(h.peer->cancel_kind, CANCEL_SLAY);
+            EXPECT_EQ(h.peer->wait_result, -KOS_ECANCELED) << "the peer's wait was answered";
+            EXPECT_EQ(handed_to(h.peer), 0u) << "the bit went to a thread the death ends";
+            EXPECT_EQ(handed_to(h.stranger), HANDED_BIT) << "and not to the one that lives on";
+            EXPECT_EQ(h.note->pending, 0u);
+        }
+
+        // A death that ends its thread alone gives the bit to the highest waiter, its peer.
+        TEST_F(TaskDeath, a_bit_given_back_by_a_lone_death_goes_to_its_peer)
+        {
+            Handed const h = hand_a_bit();
+
+            run_exit(0);
+
+            EXPECT_EQ(h.peer->cancel_kind, CANCEL_NONE);
+            EXPECT_EQ(handed_to(h.peer), HANDED_BIT);
+            EXPECT_EQ(h.stranger->state, ThreadState::BLOCKED);
+            EXPECT_EQ(h.note->pending, 0u);
+        }
+
+        // The end's own wake frees the notification before the bit is given back.
+        TEST_F(TaskDeath, a_notification_freed_while_the_task_ends_takes_no_bit_back)
+        {
+            static int s_obj;
+            Task* const group = task(0);
+            Thread* const c = seat_pool(SLOT_DYING, PRIO_MID);
+            Thread* const peer = seat_pool(SLOT_PEER, PRIO_HIGH);
+            join_task(c, group);
+            join_task(peer, group);
+            (void)park_on_word(peer);
+            Notification* const n = notification_for(task(1), &s_obj);
+            c->notify_on = n;
+            c->notify_bits = HANDED_BIT;
+            kernel().current(kickos_kernel_core()) = c;
+            g_dying = c;
+            run_at_next_switch([] {
+                notify_ref_drop(s_obj);
+                note_the_end_and_resume();
+            });
+
+            run_exit_faulted(0);
+
+            EXPECT_EQ(kernel().notifies.resolve(s_obj), nullptr) << "fixture: nothing freed it";
+            EXPECT_EQ(c->notify_on, nullptr);
+            EXPECT_EQ(n->pending, 0u) << "the bit went to a freed slot";
+        }
+
         TEST_F(TaskDeath, an_essential_thread_s_exit_fails_its_task)
         {
             expect_an_essential_end_fails_the_task(CANCEL_NONE);
@@ -543,7 +650,7 @@ namespace kickos
             run_exit(0);
 
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "the wait edge is the waker's to clear";
-            EXPECT_EQ(notify_pending_of(waiter), 1u) << "the death raised nothing";
+            EXPECT_EQ(handed_to(waiter), 1u) << "the death raised nothing";
             EXPECT_NE(waiter->state, ThreadState::BLOCKED) << "and it is runnable again";
         }
 
@@ -564,7 +671,7 @@ namespace kickos
             run_exit(0);
 
             EXPECT_EQ(waiter->wait_kind, WAIT_NOTIFY) << "still parked";
-            EXPECT_EQ(notify_pending_of(waiter), 0u) << "and nothing was raised";
+            EXPECT_EQ(handed_to(waiter), 0u) << "and nothing was raised";
         }
 
         // The waiter watches a DIFFERENT group, so an emptying it did not ask about must not
@@ -582,7 +689,7 @@ namespace kickos
             run_exit(0);
 
             EXPECT_EQ(waiter->wait_kind, WAIT_NOTIFY) << "another group's emptying is not its";
-            EXPECT_EQ(notify_pending_of(waiter), 0u) << "and raised it nothing";
+            EXPECT_EQ(handed_to(waiter), 0u) << "and raised it nothing";
         }
 
         // task_cancel_group over a task nothing joined, and over a null task: both are the

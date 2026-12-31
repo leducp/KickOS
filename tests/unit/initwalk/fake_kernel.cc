@@ -191,7 +191,7 @@ namespace fake
 
         size_t make(Kind kind)
         {
-            g_objects.push_back(Object{kind, 0u, 0u, -1, false, -1});
+            g_objects.push_back(Object{kind, 0u, 0u, -1, -1});
             return g_objects.size() - 1u;
         }
 
@@ -1142,40 +1142,6 @@ int kos_notify_create(kos_cap_t* out_cap)
     return finish(call, 0);
 }
 
-int kos_notify_bind(kos_cap_t notify_cap)
-{
-    size_t const call = record("kos_notify_bind", {notify_cap});
-    int const rc = scripted(call);
-    if (rc != 1)
-    {
-        return finish(call, rc);
-    }
-    Cap const* const c = find_cap(notify_cap);
-    if (c == nullptr or g_objects[c->object].kind != Kind::NOTIFY)
-    {
-        return finish(call, -KOS_EBADF);
-    }
-    if ((c->rights & KOS_CAP_WAIT) == 0u)
-    {
-        return finish(call, -KOS_EACCES);
-    }
-    if (g_objects[c->object].bound)
-    {
-        return finish(call, 0);
-    }
-    // The init binds one object.
-    for (Object const& o : g_objects)
-    {
-        if (o.bound)
-        {
-            return finish(call, -KOS_EBUSY);
-        }
-    }
-    g_objects[c->object].bound = true;
-    g_objects[c->object].refs++;
-    return finish(call, 0);
-}
-
 int kos_notify_badge(kos_cap_t source_cap, uint32_t bit, kos_cap_t* out_cap)
 {
     size_t const call = record("kos_notify_badge", {source_cap, bit});
@@ -1269,10 +1235,10 @@ int kos_notify(kos_cap_t notify_cap)
     return finish(call, 0);
 }
 
-// Waits on the one notification the init has bound (kernel/notify/notify.cc, notify_wait).
-int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
+// kernel/notify/notify.cc, notify_wait.
+int kos_notify_wait(kos_cap_t notify_cap, uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
 {
-    size_t const call = record("kos_notify_wait", {mask, static_cast<uint64_t>(until.ns)});
+    size_t const call = record("kos_notify_wait", {mask, static_cast<uint64_t>(until.ns), notify_cap});
     if (out_bits != nullptr)
     {
         *out_bits = 0u;
@@ -1286,18 +1252,16 @@ int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
     {
         return finish(call, -KOS_EINVAL);
     }
-    size_t object = g_objects.size();
-    for (size_t i = 0; i < g_objects.size(); i++)
+    Cap const* const c = find_cap(notify_cap);
+    if (c == nullptr or g_objects[c->object].kind != Kind::NOTIFY)
     {
-        if (g_objects[i].kind == Kind::NOTIFY and g_objects[i].bound)
-        {
-            object = i;
-        }
+        return finish(call, -KOS_EBADF);
     }
-    if (object == g_objects.size())
+    if ((c->rights & KOS_CAP_WAIT) == 0u)
     {
-        return finish(call, -KOS_EPERM);
+        return finish(call, -KOS_EACCES);
     }
+    size_t const object = c->object;
     bool const poll = until.ns == KOS_POLL.ns;
     while (true)
     {

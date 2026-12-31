@@ -260,11 +260,6 @@ namespace
     uint8_t g_woken_prio = 0;
     constexpr uint32_t OTHER_BIT = 10;
 
-    kickos::Notification* bound_of(kickos::Thread* t)
-    {
-        return kickos::kernel().notifies.resolve(kickos::notify_bound_handle(t->notify_bound));
-    }
-
     // A bit the watch does not raise wakes the waiter: a raise leaves the result its wait seated,
     // which the fixture's park poisoned.
     void another_source_raises_lent(kickos::Thread* parked)
@@ -273,7 +268,7 @@ namespace
         lent(parked);
         {
             IrqLock lock;
-            (void)notify_raise(bound_of(parked), 1u << OTHER_BIT);
+            (void)notify_raise(parked->notify_on, 1u << OTHER_BIT);
             g_woken_prio = g_dying.member->prio;
         }
         if (parked->wait_result == testfix::WAIT_RESULT_POISON)
@@ -438,16 +433,12 @@ namespace kickos
                     return watch(sched::current(), instance, note);
                 }
 
-                // A notification of `c`'s, bound to it where `bind` holds, badged copy at `bit`.
-                uint32_t note_for(Thread* c, uint32_t bit, bool bind, uint32_t* base = nullptr)
+                // A notification of `c`'s, a badged copy at `bit`, the capability itself in *base.
+                uint32_t note_for(Thread* c, uint32_t bit, uint32_t* base = nullptr)
                 {
                     uint32_t n = KCAP_INVALID;
                     uint32_t copy = KCAP_INVALID;
                     EXPECT_EQ(notify_create(c, &n), 0);
-                    if (bind)
-                    {
-                        EXPECT_EQ(notify_bind(c, n), 0);
-                    }
                     EXPECT_EQ(notify_badge(c, n, bit, &copy), 0);
                     if (base != nullptr)
                     {
@@ -1152,7 +1143,7 @@ namespace kickos
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(c, 3u, false, &base);
+            uint32_t const note = note_for(c, 3u, &base);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             Thread* const e = entry_of(h);
@@ -1194,7 +1185,7 @@ namespace kickos
             creator(AUTH_TASKS | AUTH_IRQ);
             Thread* const c = sched::current();
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(c, 3u, false, &base);
+            uint32_t const note = note_for(c, 3u, &base);
             Thread* const borrower = lent_and_ended(c);
             ASSERT_NE(borrower, nullptr);
             EXPECT_EQ(borrower->cancel_kind, kickos::CANCEL_SLAY) << "its creator's death left it";
@@ -1231,7 +1222,7 @@ namespace kickos
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(c, 5u, false, &base);
+            uint32_t const note = note_for(c, 5u, &base);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             int64_t const w = watch("peer0", note);
@@ -1256,7 +1247,7 @@ namespace kickos
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
-            uint32_t const note = note_for(c, 1u, false);
+            uint32_t const note = note_for(c, 1u);
             uint16_t const head = c->task->caps.free_head;
             EXPECT_EQ(watch("peer0", note), -KOS_EALREADY) << "never started";
             kos_task_t h = KOS_TASK_NONE;
@@ -1272,7 +1263,7 @@ namespace kickos
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(c, 2u, false, &base);
+            uint32_t const note = note_for(c, 2u, &base);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             uint8_t const refs = refs_of(c, base);
@@ -1303,7 +1294,7 @@ namespace kickos
                                          ARCH_MPU_R | ARCH_MPU_W));
             kernel().current(kickos_kernel_core()) = w;
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(w, 0u, false, &base);
+            uint32_t const note = note_for(w, 0u, &base);
             int obj = 0;
             {
                 IrqLock lock;
@@ -1321,7 +1312,7 @@ namespace kickos
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(c, 0u, false, &base);
+            uint32_t const note = note_for(c, 0u, &base);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             while (true)
@@ -1346,8 +1337,8 @@ namespace kickos
             ASSERT_FALSE(HasFailure());
             uint32_t base = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
-            uint32_t const note = note_for(c, 1u, false, &base);
-            uint32_t const note2 = note_for(c2, 2u, false, &base2);
+            uint32_t const note = note_for(c, 1u, &base);
+            uint32_t const note2 = note_for(c2, 2u, &base2);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             ASSERT_GE(watch("peer0", note), 0);
@@ -1368,8 +1359,8 @@ namespace kickos
             Thread* const c = sched::current();
             uint32_t base1 = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
-            uint32_t const note1 = note_for(c, 1u, false, &base1);
-            uint32_t const note2 = note_for(c, 2u, false, &base2);
+            uint32_t const note1 = note_for(c, 1u, &base1);
+            uint32_t const note2 = note_for(c, 2u, &base2);
             uint8_t const refs1 = refs_of(c, base1);
             uint8_t const refs2 = refs_of(c, base2);
             kos_task_t h = KOS_TASK_NONE;
@@ -1421,8 +1412,8 @@ namespace kickos
             Thread* const c2 = co_creator(5, AUTH_TASKS);
             uint32_t base = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
-            uint32_t const note = note_for(c, 1u, false, &base);
-            uint32_t const note2 = note_for(c2, 2u, false, &base2);
+            uint32_t const note = note_for(c, 1u, &base);
+            uint32_t const note2 = note_for(c2, 2u, &base2);
             uint32_t other = KCAP_INVALID;
             ASSERT_EQ(notify_badge(c, base, 3u, &other), 0);
             kos_task_t h = KOS_TASK_NONE;
@@ -1446,8 +1437,8 @@ namespace kickos
             Thread* const s = sibling(5);
             uint32_t base = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
-            uint32_t const note = note_for(c, 1u, false, &base);
-            uint32_t const note2 = note_for(c, 2u, false, &base2);
+            uint32_t const note = note_for(c, 1u, &base);
+            uint32_t const note2 = note_for(c, 2u, &base2);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             int64_t const w1 = watch("peer0", note);
@@ -1473,8 +1464,8 @@ namespace kickos
             Thread* const c = sched::current();
             uint32_t base1 = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
-            uint32_t const note1 = note_for(c, 1u, false, &base1);
-            uint32_t const note2 = note_for(c, 2u, false, &base2);
+            uint32_t const note1 = note_for(c, 1u, &base1);
+            uint32_t const note2 = note_for(c, 2u, &base2);
             uint32_t waiter = KCAP_INVALID;
             ASSERT_EQ(notify_badge(c, base2, 4u, &waiter), 0);
             {
@@ -1511,7 +1502,7 @@ namespace kickos
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
             uint32_t base = KCAP_INVALID;
-            uint32_t const note1 = note_for(c, 1u, false, &base);
+            uint32_t const note1 = note_for(c, 1u, &base);
             uint32_t note2 = KCAP_INVALID;
             ASSERT_EQ(notify_badge(c, base, 2u, &note2), 0);
             kos_task_t h = KOS_TASK_NONE;
@@ -1545,8 +1536,8 @@ namespace kickos
                 << "fixture: the poison names a table";
             uint32_t base = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
-            uint32_t const note = note_for(c, 1u, false, &base);
-            uint32_t const note2 = note_for(c2, 2u, false, &base2);
+            uint32_t const note = note_for(c, 1u, &base);
+            uint32_t const note2 = note_for(c2, 2u, &base2);
             uint32_t other = KCAP_INVALID;
             ASSERT_EQ(notify_badge(c, base, 3u, &other), 0);
             kos_task_t h0 = KOS_TASK_NONE;
@@ -1599,7 +1590,7 @@ namespace kickos
             uint32_t w[4] = {};
             for (int i = 0; i < 4; i++)
             {
-                int64_t const r = watch(t[i], "peer0", note_for(t[i], 1u, false));
+                int64_t const r = watch(t[i], "peer0", note_for(t[i], 1u));
                 ASSERT_GE(r, 0);
                 w[i] = static_cast<uint32_t>(r);
             }
@@ -1650,7 +1641,7 @@ namespace kickos
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(c, 4u, false, &base);
+            uint32_t const note = note_for(c, 4u, &base);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             uint32_t w = KCAP_INVALID;
@@ -1674,14 +1665,14 @@ namespace kickos
         TEST_F(ProgramCreate, an_instance_watch_asks_the_task_authority_of_its_caller)
         {
             creator(AUTH_IRQ);
-            uint32_t const note = note_for(sched::current(), 0u, false);
+            uint32_t const note = note_for(sched::current(), 0u);
             EXPECT_EQ(watch("peer0", note), -KOS_EPERM);
         }
 
         TEST_F(ProgramCreate, an_instance_watch_on_a_declaration_that_started_once_is_refused)
         {
             creator(AUTH_TASKS, 0, 0);
-            uint32_t const note = note_for(sched::current(), 0u, false);
+            uint32_t const note = note_for(sched::current(), 0u);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("main", &h), 0);
             EXPECT_EQ(watch("main", note), -KOS_EPERM) << "while it runs";
@@ -1729,23 +1720,25 @@ namespace kickos
             // own waits stand while it lends.
             int64_t watch_wait()
             {
-                uint32_t const note = note_for(c_, 9u, true);
+                uint32_t const note = note_for(c_, 9u);
                 EXPECT_GE(watch("peer0", note), 0);
-                return notify_wait(c_, 1u << 9, deadline_in(1000000u));
+                return notify_wait(c_, note, 1u << 9, deadline_in(1000000u));
             }
 
-            // The creator arms a DEAD watch of peer0 on bit 9 of a notification it is bound to.
+            // The creator arms a DEAD watch of peer0 on bit 9 of a notification.
             void watch_death()
             {
-                uint32_t const note = note_for(c_, 9u, true);
-                ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0),
+                death_note_ = note_for(c_, 9u);
+                ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, death_note_, 0),
                           0);
             }
 
             int64_t death_wait()
             {
-                return notify_wait(c_, 1u << 9, deadline_in(1000000u));
+                return notify_wait(c_, death_note_, 1u << 9, deadline_in(1000000u));
             }
+
+            uint32_t death_note_ = KCAP_INVALID;
 
             Thread* c_ = nullptr;
             Thread* e_ = nullptr;
@@ -1970,7 +1963,7 @@ namespace kickos
             e_ = entry_of(h_);
             ASSERT_NE(e_, nullptr);
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(c_, 9u, false, &base);
+            uint32_t const note = note_for(c_, 9u, &base);
             ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0),
                       0);
             g_block.lock_word = 0;
@@ -2064,13 +2057,13 @@ namespace kickos
             void watching()
             {
                 dying_with_spinner();
-                note_ = note_for(c_, BIT, true, &base_);
+                note_ = note_for(c_, BIT, &base_);
                 ASSERT_GE(watch("peer0", note_), 0);
             }
 
             int64_t wait(uint32_t mask)
             {
-                return notify_wait(c_, mask, deadline_in(1000000u));
+                return notify_wait(c_, base_, mask, deadline_in(1000000u));
             }
 
             // `t`, not current, parked on the notification its capability `base` names, for
@@ -2082,13 +2075,7 @@ namespace kickos
                 Notification* const n = static_cast<Notification*>(
                     cap_resolve_e(t, base, CapType::CAP_NOTIFY, 0, &err));
                 ASSERT_NE(n, nullptr);
-                testfix::seat_blocked(t);
-                detach_ready(t);
-                n->accept = mask;
-                t->wait_queue = nullptr;
-                t->wait_kind = WAIT_NOTIFY;
-                t->wait_obj = n;
-                t->wait_result = testfix::WAIT_RESULT_POISON;
+                testfix::park_on_notification(t, n, mask);
             }
 
             uint32_t note_ = KCAP_INVALID;
@@ -2121,7 +2108,7 @@ namespace kickos
             g_dying = Dying{record_, e_, c_};
             g_lent = Lent{nullptr, 0u, 0u, 0u, 0u};
             g_owner = nullptr;
-            note_ = note_for(c_, BIT, true, &base_);
+            note_ = note_for(c_, BIT, &base_);
             ASSERT_GE(watch("peer0", note_), 0);
             wake_next_park(the_member_dies_watched);
             EXPECT_EQ(wait(1u << BIT), notify_wait_bits(1u << BIT)) << "the spinner starved the restart";
@@ -2159,7 +2146,7 @@ namespace kickos
             g_dying = Dying{record_, e_, c_};
             g_lent = Lent{nullptr, 0u, 0u, 0u, 0u};
             g_owner = m2;
-            note_ = note_for(c_, BIT, true, &base_);
+            note_ = note_for(c_, BIT, &base_);
             ASSERT_GE(watch("peer0", note_), 0);
             wake_next_park(the_deadline_passes_lent);
             EXPECT_EQ(wait(1u << BIT), -KOS_ETIMEDOUT);
@@ -2283,7 +2270,7 @@ namespace kickos
         TEST_F(WatchLend, a_task_watch_on_a_live_task_lends_nothing)
         {
             dying_with_spinner(false);
-            uint32_t const note = note_for(c_, BIT, true);
+            uint32_t const note = note_for(c_, BIT, &base_);
             ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0), 0);
             wake_next_park(the_deadline_passes_lent);
             EXPECT_EQ(wait(1u << BIT), -KOS_ETIMEDOUT);
@@ -2299,10 +2286,9 @@ namespace kickos
             ASSERT_EQ(create("peer1", &live), 0);
             Thread* const other = entry_of(live);
             ASSERT_NE(other, nullptr);
-            uint32_t base = KCAP_INVALID;
-            uint32_t const ended = note_for(c_, 1u, true, &base);
+            uint32_t const ended = note_for(c_, 1u, &base_);
             uint32_t live_note = KCAP_INVALID;
-            ASSERT_EQ(notify_badge(c_, base, 2u, &live_note), 0);
+            ASSERT_EQ(notify_badge(c_, base_, 2u, &live_note), 0);
             uint32_t const spec = watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD | KOS_TASK_ENDED);
             ASSERT_EQ(watch_call(c_, spec, h_, ended, 0), 0);
             ASSERT_EQ(watch_call(c_, spec, live, live_note, 0), 0);
@@ -2312,6 +2298,45 @@ namespace kickos
             EXPECT_EQ(wait(0xFFFFFFFFu), -KOS_ETIMEDOUT);
             EXPECT_EQ(g_lent.member_prio, PRIO_CREATOR) << "the ended task was not lent to";
             EXPECT_EQ(g_lent.owner_prio, PRIO_PEER) << "the live task was lent to";
+        }
+
+        // Three threads wait on the notification the watch raises in: the highest does not accept
+        // its bit, the next two do.
+        TEST_F(WatchLend, the_lend_is_the_highest_waiter_that_accepts_the_watchs_bit)
+        {
+            creator(AUTH_TASKS);
+            c_ = sched::current();
+            Thread* const deaf = co_creator(4, AUTH_TASKS);
+            Thread* const high = co_creator(5, AUTH_TASKS);
+            Thread* const low = co_creator(6, AUTH_TASKS);
+            uint32_t base = KCAP_INVALID;
+            uint32_t const note = note_for(high, 1u, &base);
+            ASSERT_EQ(create("peer0", &h_), 0);
+            e_ = entry_of(h_);
+            ASSERT_NE(e_, nullptr);
+            ASSERT_GE(watch(high, "peer0", note), 0);
+            Notification* const n = kernel().notifies.resolve(cap_lookup(high, base)->obj);
+            testfix::park_on_notification(high, n, 1u << 1);
+            testfix::park_on_notification(low, n, 1u << 1);
+            testfix::park_on_notification(deaf, n, 1u << 2);
+            low->base_prio = PRIO_SPIN;
+            low->prio = PRIO_SPIN;
+            deaf->base_prio = PRIO_CREATOR + 1u;
+            deaf->prio = PRIO_CREATOR + 1u;
+            ASSERT_EQ(e_->prio, PRIO_PEER);
+            IrqLock lock;
+            record_ = task_resolve(h_);
+            task_stop(record_, lock);
+            EXPECT_EQ(thread_effective_prio(e_), PRIO_CREATOR);
+            thread_abort_park(high, -KOS_ETIMEDOUT, lock);
+            EXPECT_EQ(e_->prio, PRIO_SPIN) << "the lend outlived the waiter that left";
+            // Back behind the lower one.
+            testfix::park_on_notification(high, n, 1u << 1);
+            EXPECT_EQ(thread_effective_prio(e_), PRIO_CREATOR);
+            thread_abort_park(high, -KOS_ETIMEDOUT, lock);
+            thread_abort_park(low, -KOS_ETIMEDOUT, lock);
+            EXPECT_EQ(e_->prio, PRIO_PEER) << "a waiter that does not accept the bit lent";
+            thread_abort_park(deaf, -KOS_ETIMEDOUT, lock);
         }
 
         // peer0's list holds a fresh arm of a lower waiter, then an older one of the higher, then
@@ -2326,9 +2351,9 @@ namespace kickos
             uint32_t base_high = KCAP_INVALID;
             uint32_t base_low = KCAP_INVALID;
             uint32_t base_raised = KCAP_INVALID;
-            uint32_t const note_high = note_for(high, 1u, true, &base_high);
-            uint32_t const note_low = note_for(low, 2u, true, &base_low);
-            uint32_t const note_raised = note_for(raised, 3u, true, &base_raised);
+            uint32_t const note_high = note_for(high, 1u, &base_high);
+            uint32_t const note_low = note_for(low, 2u, &base_low);
+            uint32_t const note_raised = note_for(raised, 3u, &base_raised);
             kos_task_t first = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &first), 0);
             ASSERT_GE(watch(raised, "peer0", note_raised), 0);

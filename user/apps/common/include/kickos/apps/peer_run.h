@@ -14,10 +14,9 @@
 namespace kickos::apps
 {
     // kos_task_create, and while it answers -KOS_EAGAIN for a named instance still in the way, a
-    // KOS_WATCH_INSTANCE watch raising `notify_cap`'s badge bit `bit` on the notification the
-    // calling thread is bound to, waited on until `until`, then the create again. -KOS_ETIMEDOUT,
-    // or -KOS_ECANCELED, where the wait ends first; the bit is left pending where a raise races
-    // that end.
+    // KOS_WATCH_INSTANCE watch raising `notify_cap`'s badge bit `bit` in its notification, waited
+    // on until `until`, then the create again. -KOS_ETIMEDOUT, or -KOS_ECANCELED, where the wait
+    // ends first; the bit is left pending where a raise races that end.
     inline int create_when_startable(char const* program, kos_task_params const& params,
                                      kos_monotonic_t until, kos_cap_t notify_cap, uint32_t bit,
                                      kos_task_t* out)
@@ -43,7 +42,7 @@ namespace kickos::apps
                 return rc;
             }
             uint32_t bits = 0;
-            int const waited = kos_notify_wait(1u << bit, until, &bits);
+            int const waited = kos_notify_wait(notify_cap, 1u << bit, until, &bits);
             (void)kos_handle_close(watch);
             if (waited != 0)
             {
@@ -52,8 +51,8 @@ namespace kickos::apps
         }
     }
 
-    // The same through a notification of its own, bound for the wait, for a calling thread bound to
-    // nothing: where it cannot make or bind one, the create's -KOS_EAGAIN.
+    // The same through a notification of its own: where it cannot make one, the create's
+    // -KOS_EAGAIN.
     inline int create_when_startable(char const* program, kos_task_params const& params,
                                      kos_monotonic_t until, kos_task_t* out)
     {
@@ -67,13 +66,7 @@ namespace kickos::apps
         {
             return rc;
         }
-        if (kos_notify_bind(note) != 0)
-        {
-            (void)kos_handle_close(note);
-            return rc;
-        }
         int const started = create_when_startable(program, params, until, note, 0u, out);
-        (void)kos_notify_unbind();
         (void)kos_handle_close(note);
         return started;
     }
@@ -85,8 +78,8 @@ namespace kickos::apps
         return create_when_startable(program, params, kos::after(std::chrono::seconds{1}), out);
     }
 
-    // create_when_startable, a named instance waited for up to a second on bit `bit` of the
-    // notification the calling thread is bound to, through `notify_cap`; with none named, the
+    // create_when_startable, a named instance waited for up to a second on bit `bit` of
+    // `notify_cap`'s notification; with none named, the
     // create alone.
     inline int create_peer(char const* program, kos_task_params const& params, kos_cap_t notify_cap,
                            uint32_t bit, kos_task_t* out)
@@ -96,7 +89,7 @@ namespace kickos::apps
     }
 
     // kos_task_slay, and the task's death through a KOS_WATCH_TASK watch armed first, raising
-    // `notify_cap`'s badge bit `bit` on the notification the calling thread is bound to, waited
+    // `notify_cap`'s badge bit `bit`, waited
     // on until `until`: 0 once dead, the watch's or the slay's refusal with nothing done, or the
     // wait's -KOS_ETIMEDOUT or -KOS_ECANCELED with the task slain all the same.
     // A task takes one TASK watch: this one replaces any the caller armed on `task`, and its
@@ -119,7 +112,7 @@ namespace kickos::apps
         while (kos_task_state(task, nullptr) >= 0)
         {
             uint32_t bits = 0;
-            int const rc = kos_notify_wait(1u << bit, until, &bits);
+            int const rc = kos_notify_wait(notify_cap, 1u << bit, until, &bits);
             if (rc != 0)
             {
                 return rc;
@@ -128,17 +121,12 @@ namespace kickos::apps
         return 0;
     }
 
-    // The same through a notification of its own, bound for the wait, for a calling thread bound
-    // to nothing: where it cannot make or bind one, the task is slain all the same and the answer
-    // is that refusal.
+    // The same through a notification of its own: where it cannot make one, the task is slain all
+    // the same and the answer is that refusal.
     inline int slay_until_dead(kos_task_t task, kos_monotonic_t until)
     {
         kos_cap_t note = KOS_CAP_NONE;
         int rc = kos_notify_create(&note);
-        if (rc == 0)
-        {
-            rc = kos_notify_bind(note);
-        }
         if (rc != 0)
         {
             int const slain = kos_task_slay(task);
@@ -146,14 +134,9 @@ namespace kickos::apps
             {
                 rc = slain;
             }
-            if (note != KOS_CAP_NONE)
-            {
-                (void)kos_handle_close(note);
-            }
             return rc;
         }
         int const dead = slay_until_dead(task, until, note, 0u);
-        (void)kos_notify_unbind();
         (void)kos_handle_close(note);
         return dead;
     }

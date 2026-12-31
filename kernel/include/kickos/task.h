@@ -120,7 +120,7 @@ namespace kickos
         uint32_t core_set = 0;
 #endif
         // The notification the watch raises, by generational object handle biased by one
-        // (notify_bound_store), 0 for none. Never held: freeing the notification zeroes it.
+        // (notify_ref_store), 0 for none. Never held: freeing the notification zeroes it.
         int32_t watch_notify = 0;
         // The declaration's ready endpoint, whose first receive means ready, biased the same way,
         // 0 where it names none; compared only.

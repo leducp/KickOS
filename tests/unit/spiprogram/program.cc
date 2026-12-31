@@ -82,8 +82,6 @@ namespace
         int32_t begin_rc = 0;
         int32_t open_rc = 0;
         kos_cap_t events = EVENTS;
-        int bind_rc = 0;
-        kos_cap_t bound = KOS_CAP_NONE;
         uint32_t armed = 0u; // the events the open was given
         // The pass, from 1, that answers `refusal`, 0 for none.
         size_t refused_pass = 0u;
@@ -183,17 +181,11 @@ extern "C"
         return g.events;
     }
 
-    int kos_notify_bind(kos_cap_t cap)
-    {
-        g.bound = cap;
-        return g.bind_rc;
-    }
-
     int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name, struct kos_spi_bus_config const* cfg)
     {
         EXPECT_STREQ(name, "/dev/spi1");
         g.armed = cfg->events;
-        EXPECT_TRUE(cfg->events == 0u or g.bound == EVENTS) << "its events are of a notification not bound yet";
+        EXPECT_TRUE(cfg->events == 0u or cfg->notify == EVENTS) << "its events are of no notification";
         *b = {};
         if (g.open_rc == 0)
         {
@@ -380,7 +372,6 @@ namespace
     TEST_F(SpiProgram, it_opens_its_bus_with_what_its_task_watches)
     {
         EXPECT_EQ(run({}), Statuses{});
-        EXPECT_EQ(g.bound, EVENTS);
         EXPECT_EQ(g.armed, 0xFFFFFFFFu);
         ASSERT_EQ(g.passes.size(), 1u);
         EXPECT_EQ(g.passes[0].ep, SERVED);
@@ -390,7 +381,6 @@ namespace
     {
         g.events = KOS_CAP_NONE;
         EXPECT_EQ(run({}), Statuses{});
-        EXPECT_EQ(g.bound, KOS_CAP_NONE);
         EXPECT_EQ(g.armed, 0u);
     }
 
@@ -402,9 +392,6 @@ namespace
         g = {};
         g.open_rc = -KOS_EACCES;
         EXPECT_EQ(run_program({"/dev/spi1", "/svc/flash"}), KOS_EACCES);
-        g = {};
-        g.bind_rc = -KOS_EBUSY;
-        EXPECT_EQ(run_program({"/dev/spi1", "/svc/flash"}), KOS_EBUSY);
         EXPECT_TRUE(g.passes.empty());
     }
 

@@ -44,6 +44,9 @@ bench: posture: cores 1, clock average, vector no, aspace no, flash yes, threads
   throughput: 68593 ctx-sw/s  (14578 ns/sw avg over 40000 switches / 583 ms)
   throughput: 68593 ctx-sw/s  (14578 ns/sw avg over 40000 switches / 583 ms)
   e2e-local: 10827 ns avg  (n=1000) [tare 1893 ns]
+  notify wake: 10320 ns avg  (n=1000) [tare 1893 ns]
+  notify wake back: 7525 ns avg  (n=1000) [tare 1893 ns]
+  notify poll: 2480 ns avg  (n=1000) [tare 1893 ns]
   xtask ping-pong: 14843 ns/switch  (40000 switches / 593 ms)
   xtask call/reply: 16 B  30046 ns/round-trip  (33281 round-trips/s over 20000 calls / 600 ms)
   spawn/exit: thread 120558 ns  (200 reps / 24 ms)

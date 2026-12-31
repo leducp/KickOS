@@ -12,7 +12,8 @@
 
 int main(int, char**)
 {
-    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
+    kos_cap_t const events = kos_grant_notify("/self/events");
+    int32_t rc = 0;
     struct kos_task_status echo = {};
     while (rc == 0)
     {
@@ -21,7 +22,7 @@ int main(int, char**)
         {
             break;
         }
-        rc = kos_notify_wait(1u << 0, KOS_NEVER, nullptr);
+        rc = kos_notify_wait(events, 1u << 0, KOS_NEVER, nullptr);
     }
     if (rc != 0 or echo.deaths != ETHRESTART_LIVES)
     {

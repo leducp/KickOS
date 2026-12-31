@@ -341,7 +341,8 @@ bring-up, through the class:
             // An engine that polls needs no line.
             if (events != KOS_CAP_NONE)
             {
-                // ... bind it, and wait for any of its bits
+                cfg.notify = events;
+                cfg.events = ANY_EVENT;
             }
             int32_t const opened = kos_spi_bus_open(&bus_, name, &cfg);
             if (opened != 0)
@@ -972,7 +973,6 @@ $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY -
    12386:	bl	135b6 <__wrap_exit>
    12390:	bl	12626 <memset>
    1239c:	bl	13532 <kos_grant_notify>
-   123a4:	bl	1311c <kos_notify_bind>
    123ba:	bl	12810 <kos_spi_bus_open>
    123ca:	bl	1350a <kos_grant_endpoint>
    123d2:	bl	1352a <kos_grant_hold>
@@ -987,7 +987,7 @@ $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY -
    12598:	bl	13334 <kos_spi_end>
 ```
 
-The first call is `end`, the one place it leaves from: a failed bind, a failed open and a refused receive branch back
+The first call is `end`, the one place it leaves from: a failed open and a refused receive branch back
 to it. After `kos_reply_recv` come the tests for `-KOS_ETIMEDOUT`, the end of a transaction's time, and for
 `-KOS_EFAULT`, which is `serve_transaction_failed` (Stop 11): both loop back to receive instead.
 

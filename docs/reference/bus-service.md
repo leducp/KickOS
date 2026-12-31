@@ -504,7 +504,7 @@ kos_i2c_device_open(&imu, &bus, &cfg);  // KOS_BUS_OP_CONFIG, answers the real r
 kos_i2c_transfer(&imu, seg, 2, buf, len, until, &moved);  // KOS_BUS_OP_XFER
 ```
 
-Neither call tries the other, and `cfg.events` of the open is what it is for SPI (below).
+Neither call tries the other, and `cfg.notify` and `cfg.events` of the open are what they are for SPI (below).
 
 A new controller is an engine in the chip's folder, which an `i2c_engine.h` there names `kickos::i2c::engine`, built with
 `kickos_add_class_engines(i2c ...)`. A program made of this one's source and another `kos_i2c_bus_open` serves a bus in
@@ -520,9 +520,10 @@ device and not the other's, a device that holds the bus, and a service that dies
 There is no separate client API. A task calls the SPI class, and says which of two kinds each bus is:
 
 - **an own bus**, `kos_spi_bus_open(&bus, name, &cfg)`: the task drives the board device `name` itself. The
-  chip's engine runs the transfer in the calling thread, with no message. `cfg.events` is the bits the lines of
-  the bus raise in the notification the thread has bound: a task that watches the bus binds
-  `kos_grant_notify("/self/events")` and passes `kos_grant_watch(name)`. An engine that polls reads none. The open arms those
+  chip's engine runs the transfer in the calling thread, with no message. `cfg.notify` is the
+  notification the lines of the bus raise, and `cfg.events` their bits in it: a task that watches the bus gives
+  `kos_grant_notify("/self/events")` and `kos_grant_watch(name)`. An engine that polls needs neither: leave both 0. With `events`, fill
+  `notify` too: left at 0, the open answers `-KOS_EBADF`. The open arms those
   lines before it starts the controller. It answers `-KOS_ENOENT` for a name
   no SPI device of the board has, and `-KOS_EACCES` for one whose controller the task does not hold.
 - **a served bus**, `kos_spi_bus_connect(&bus, path)`: another task drives it, and each call is a message of
@@ -707,8 +708,8 @@ between two transfers of a transaction, so nothing disturbs its clock output the
 select, then disables it. A disable stops the clock at once and empties both FIFOs, which is also how the engine
 ends a transfer that no longer moves. The clock output rests at the idle level of the last device either way.
 
-**A chip select's port is found through the caller's grant of it**, the chip translating addresses, and only
-the entry thread of a task has its grants.
+**A chip select's port is found through the task's grant of it**, the chip translating addresses. Any thread
+of the task may open the bus.
 
 ## Neutrality
 

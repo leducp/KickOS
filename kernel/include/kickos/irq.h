@@ -111,8 +111,8 @@ namespace kickos
 #if KICKOS_KERNEL_CORES > 1
         // The core this line was claimed on, fixed for the binding's life, and the core it is
         // routed to but for a pin's, whose controller line stays where its first claim put it.
-        // Read by the bind and the wait's admission, which the arch seam
-        // cannot answer for: a controller whose gating state is global reports no owning
+        // Read by the attach, by a wait's admission, and by an ack or a discard, which the arch
+        // seam cannot answer for: a controller whose gating state is global reports no owning
         // core, and that says nothing about delivery.
         uint8_t claim_core = 0;
         // From the release of its last capability to its reclamation, the task record that

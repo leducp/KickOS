@@ -118,6 +118,9 @@ for w in $walks; do
 done
 need e2e "^  e2e-local: $SAMPLED \[tare $N ns\]\$" "no e2e-local row in the $clock clock's shape" \
     "  e2e-local:"
+for r in "notify wake" "notify wake back" "notify poll"; do
+    need notify "^  $r: $SAMPLED \[tare $N ns\]\$" "no $r row in the $clock clock's shape" "  $r:"
+done
 
 if [ "$cores" -gt 1 ]; then
     c=1

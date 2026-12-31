@@ -42,10 +42,6 @@ int main(int, char**)
     int rc = kos_notify_create(&notify);
     if (rc == 0)
     {
-        rc = kos_notify_bind(notify);
-    }
-    if (rc == 0)
-    {
         rc = kos_notify_badge(notify, 0u, &badged);
     }
     if (rc == 0)
@@ -64,7 +60,7 @@ int main(int, char**)
     rtc[RTCIMSC] = 1u;
 
     uint32_t bits = 0;
-    rc = kos_notify_wait(1u, kos_after(kos_monotonic_now(), kos_s(WAIT_S)), &bits);
+    rc = kos_notify_wait(notify, 1u, kos_after(kos_monotonic_now(), kos_s(WAIT_S)), &bits);
     uint32_t const pending = rtc[RTCMIS];
     uint32_t const now = rtc[RTCDR];
     rtc[RTCIMSC] = 0u;

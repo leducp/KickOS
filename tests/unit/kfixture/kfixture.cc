@@ -975,26 +975,55 @@ namespace kickos
 
         void park_watch_waiter(Thread* w, Task* t)
         {
-            // Bound as notify_bind leaves it, the bind's reference the only one.
-            Kernel& k = kernel();
-            int const i = k.notifies.alloc(w->task);
-            Notification* const n = k.notifies.at(i);
-            KICKOS_ASSERT(n != nullptr);
-            *n = Notification{};
-            n->bound = w;
-            k.notifies.refs()[i] = 1;
-            int const obj = k.notifies.handle_for(i);
-            w->notify_bound = notify_bound_store(obj);
+            int obj = 0;
+            Notification* const n = notification_for(w->task, &obj);
             t->marks = static_cast<uint8_t>(t->marks | KOS_TASK_ENDED);
             IrqLock lock;
             task_watch_arm(t, obj, 0u, KOS_TASK_DEAD, lock);
+            park_on_notification(w, n, 1u);
+        }
+
+        Notification* notification_for(Task const* t, int* obj)
+        {
+            Kernel& k = kernel();
+            int const i = k.notifies.alloc(t);
+            Notification* const n = k.notifies.at(i);
+            KICKOS_ASSERT(n != nullptr);
+            *n = Notification{};
+            n->wait_holders = 1;
+            k.notifies.refs()[i] = 1;
+            *obj = k.notifies.handle_for(i);
+            return n;
+        }
+
+        void park_on_notification(Thread* w, Notification* n, uint32_t mask)
+        {
             testfix::seat_blocked(w);
             detach_ready(w);
-            n->accept = 1u;
             w->wait_queue = nullptr;
             w->wait_kind = WAIT_NOTIFY;
             w->wait_obj = n;
             w->wait_result = WAIT_RESULT_POISON;
+            w->notify_on = n;
+            w->notify_bits = mask;
+            w->notify_listed = 1;
+            w->notify_next = n->waiters;
+            n->waiters = w;
+        }
+
+        uint32_t pending_on(Thread* t, uint32_t cap)
+        {
+            IrqLock lock;
+            return kernel().notifies.resolve(cap_lookup(t, cap)->obj)->pending;
+        }
+
+        uint32_t handed_to(Thread const* w)
+        {
+            if (w->notify_on == nullptr or w->notify_listed != 0)
+            {
+                return 0;
+            }
+            return w->notify_bits;
         }
 
         void run_exit(int code)

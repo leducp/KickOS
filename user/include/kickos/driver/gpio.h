@@ -110,7 +110,7 @@ extern "C"
     // with the pull and the open drain the board file states. Returns 0 or a negative kos_errno. `*g`
     // is written on every return and is a closed handle on a failure.
     //
-    // The caller is its task's entry thread, which the window is granted to (kos_grant_mmio).
+    // Any thread of the task the window is granted to may open it (kos_grant_mmio).
     //
     // From reset to the open a pin is what the chip leaves it: an input, pulled down on the RP2040 and
     // the RP2350, pulled up on the SAM3X8E, weakly held on the i.MX RT1062, floating on the others. A
@@ -132,7 +132,7 @@ extern "C"
     // Errors:
     //   -KOS_EINVAL   a null pointer but `mode`, or a mode with a value its field does not have.
     //   -KOS_ENOENT   no GPIO device of the board carries that name.
-    //   -KOS_EACCES   the thread holds no grant of the port's device, or its task not one of the pins.
+    //   -KOS_EACCES   the task holds no grant of the port's device, or not one of the pins.
     //   -KOS_ENOTSUP  as kos_gpio_config.
     //   Any other refusal of kos_pinmux_set comes back as the kernel answered it.
     // On a failure the pins already opened are let go.

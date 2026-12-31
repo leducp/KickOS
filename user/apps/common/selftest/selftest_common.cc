@@ -440,9 +440,9 @@ namespace selftest
 
     void ArmHold::release()
     {
-        // The death waits go through the arm's own bound notification where it holds one, so
+        // The death waits go through the arm's own notification where it holds one, so
         // they cost no object beyond the arm's ask.
-        kos_cap_t bound = KOS_CAP_NONE;
+        kos_cap_t note = KOS_CAP_NONE;
         for (int i = 0; i < n_; i++)
         {
             Held const& h = held_[i];
@@ -450,9 +450,9 @@ namespace selftest
             {
                 (void)kos_mutex_unlock(h.mutex);
             }
-            if (h.kind == Kind::BOUND and *h.cap != KOS_CAP_NONE and bound == KOS_CAP_NONE)
+            if (h.kind == Kind::NOTIFY and *h.cap != KOS_CAP_NONE and note == KOS_CAP_NONE)
             {
-                bound = *h.cap;
+                note = *h.cap;
             }
         }
         for (int i = 0; i < n_; i++)
@@ -462,21 +462,13 @@ namespace selftest
             {
                 continue;
             }
-            int const slain = slay_dead(*h.task, after_us(ARM_SLAY_US), bound);
+            int const slain = slay_dead(*h.task, after_us(ARM_SLAY_US), note);
             if (slain != 0)
             {
                 tap::fail("ArmHold: slay of task %u answered %d", static_cast<unsigned>(*h.task),
                           slain);
             }
             *h.task = KOS_TASK_NONE;
-        }
-        for (int i = 0; i < n_; i++)
-        {
-            Held const& h = held_[i];
-            if (h.kind == Kind::BOUND and *h.cap != KOS_CAP_NONE)
-            {
-                (void)kos_notify_unbind();
-            }
         }
         kos_monotonic_t const deadline = after_us(bound_us_);
         for (int i = 0; i < n_; i++)
@@ -889,9 +881,8 @@ namespace selftest
 
     void peer_park(kos_cap_t n)
     {
-        (void)kos_notify_bind(n);
         uint32_t bits = 0;
-        (void)kos_notify_wait(0xFFFFFFFFu, KOS_NEVER, &bits);
+        (void)kos_notify_wait(n, 0xFFFFFFFFu, KOS_NEVER, &bits);
     }
 #endif
 

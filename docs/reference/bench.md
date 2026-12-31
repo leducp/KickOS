@@ -378,6 +378,9 @@ main's thread budget.
 | `flash text` | a call into task text in external flash, a cache hit and a miss (flash posture) |
 | `word-wake`, `owner-exit`, `reach-lost` | the walks under the kernel lock, as a slope in ns per waiter over three waiter counts (`reach-lost` with address spaces) |
 | `e2e-local` | a raised line to its woken waiter, stamped before `kos_irq_raise` and on the wake, less a tare |
+| `notify wake` | a `kos_notify` to its woken waiter, stamped as `e2e-local` is |
+| `notify wake back` | that waiter entering its next wait to the raiser running again |
+| `notify poll` | one `KOS_POLL` wait that finds no bit |
 | `xcore-wake 0-<n>` | a wake of a thread on another core, the round trip halved (above one core) |
 | `w2`, `w3`, `w4-push`, `w4-reseat` | the scheduler workloads above one core |
 | `switch-vec` | the switch with every vector register dirty, less the clean one (armv8a, rv64imac, x86_64) |
