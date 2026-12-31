@@ -125,6 +125,7 @@ Commands it needs, and the option that adds each:
 
 | Command | Option | Use |
 |---|---|---|
+| `bdinfo` | `CONFIG_CMD_BDI` | says where U-Boot runs: a load over it hangs the board, so an image or a `--staging` address that would do that is refused before a byte is sent |
 | `loadx` | `CONFIG_CMD_LOADB` | the serial transfer |
 | `dhcp`, `tftpboot` | `CONFIG_CMD_DHCP`, `CONFIG_CMD_TFTPBOOT` | the network transfer |
 | `unzip` | `CONFIG_CMD_UNZIP` | unpacks the image and checks its CRC |
