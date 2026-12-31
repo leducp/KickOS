@@ -70,6 +70,7 @@ namespace kickos::ns16550
     constexpr uint32_t LSR_TEMT = 1u << 6;
 
     constexpr uint32_t USR_BUSY = 1u << 0;
+    constexpr uint32_t USR_TFNF = 1u << 1; // the transmit FIFO takes a byte
 
     constexpr uint32_t SRR_ALL = 7u << 0; // the part and both FIFOs
 }

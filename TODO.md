@@ -681,8 +681,6 @@ Owed to a real part:
 - [ ] `userbench` moves by about a quarter with where the image puts its code and data: 1.5 KiB more kernel data alone
       made a call between tasks 14 % slower, at equal instructions. Find what shares the cache's sets before reading
       a small difference on this board.
-- [ ] The kernel's console has no transmit interrupt, though the UART has one. So a line that an interrupt records, such as
-      `KickOS: node 1 stopped`, comes out only with node 0's next print.
 - [ ] Devices on the second C906: node 0 prepares their clocks, resets and pads before it starts node 1.
 - [ ] **A restart from the host.** The board's RUN pad stops the part, and a pulse did not start it again. Until
       then a run is bounded by a watchdog started from U-Boot (`tools/uboot-load.py --before`).
