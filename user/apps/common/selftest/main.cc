@@ -9337,21 +9337,22 @@ namespace
 #endif
     }
 #endif
-    // Tells main the spinner had spun, so the entry is parked.
-    void tx_parked_send(void*) // caps: E(SIGNAL)@0
+    kos_thread_t g_tx_entry = KOS_THREAD_NONE;
+    // The spinner had spun, so the entry is parked.
+    void tx_parked_kills(void*) // caps: E(SIGNAL)@0
     {
         tx_spun_send();
+        (void)kos_thread_cancel(g_tx_entry, KOS_CANCEL_KILL);
     }
-    // The entry, killed by main while parked, faults on its way out.
+    // The entry, killed by a sibling while parked, faults on its way out.
     int tx_killed_faults(char const* absent) // caps: E(SIGNAL | TRANSFER)@0
     {
         peer_seat(10, TX_ONE_CORE);
         g_txs.absent = reinterpret_cast<void*>(peer_word(absent));
-        kos_thread_t const self = kos_thread_self();
-        (void)kos_send(child_cap(0), &self, sizeof(self), after_us(TX_WAIT_US));
+        g_tx_entry = kos_thread_self();
         (void)kos::thread::create(tx_spins_marked, nullptr, "txs", KICKOS_PRIO_MIN,
                                   {.core_mask = TX_ONE_CORE});
-        (void)kos::thread::create(tx_parked_send, nullptr, "txp", 9,
+        (void)kos::thread::create(tx_parked_kills, nullptr, "txp", 9,
                                   {.core_mask = TX_ONE_CORE});
         kos_sem_wait(&g_tx_never, KOS_NEVER); // nothing posts it: the kill ends this wait
         *static_cast<volatile uint32_t*>(g_txs.absent) = 1u;
@@ -9404,7 +9405,7 @@ namespace
     }
 #endif
 
-    // The entry, killed by main while parked, faults on its way out: the task ends, but the
+    // The entry, killed by a sibling while parked, faults on its way out: the task ends, but the
     // fault is the canceller's doing and gives it no status. The fault stops the spinning
     // sibling at once, whose first turn tells main the entry has parked.
     void t_task_exit_cancelled_fault()
@@ -9422,37 +9423,42 @@ namespace
         PeerRun run("txcf", at.s);
         run.p.instance = "peer0";
         TAP_CHECK(run.caps(caps, 1).start(&t) == 0);
-        kos_thread_t entry = KOS_THREAD_NONE;
-        TAP_CHECK(report_await(ep, &entry, sizeof(entry)));
         char spun = 0;
         bool const parked = report_await(ep, &spun, 1) and spun == '1';
-        int const killed = kos_thread_cancel(entry, KOS_CANCEL_KILL);
         bool const dead = tx_await(t, KOS_TASK_DEAD);
         int const state = kos_task_state(t, nullptr);
         int status = -99;
         int const got = kos_task_state(t, &status);
         int const slain = task_end(&t, TX_WAIT_US);
-        TAP_CHECK(parked and killed == 0);
+        TAP_CHECK(parked);
         TAP_CHECK(dead and state == (KOS_TASK_DEAD | KOS_TASK_ENDED));
         TAP_CHECK(state_ended(got) and status == KOS_EXIT_CANCELLED);
         TAP_CHECK(slain == 0);
     }
 
-    // The entry, parked, killed by its spawner and then slain: either death ends the task, so
-    // the sibling parked on a word nothing posts is slain, and the task answers
-    // KOS_EXIT_CANCELLED.
+    // The entry, refused to main, then killed by a sibling, and in a second run slain by it:
+    // either death ends the task, so the sibling, then parked on a word nothing posts, is slain,
+    // and the task answers KOS_EXIT_CANCELLED.
 #if KICKOS_SELFTEST_PEER
-    void tx_waits_on_go(void*)
+    struct TxCancel
     {
+        kos_thread_t entry;
+        enum kos_cancel kind;
+    };
+    TxCancel g_tx_cancel = {KOS_THREAD_NONE, KOS_CANCEL_KILL};
+    void tx_cancels(void*)
+    {
+        (void)kos_thread_cancel(g_tx_cancel.entry, g_tx_cancel.kind);
         kos_sem_wait(&g_tx_never, KOS_NEVER);
         kos_exit(TX_SIBLING_EXIT);
     }
-    // Reports its own thread, then parks.
-    int tx_entry_parks() // caps: E(SIGNAL)@0
+    // Hands main its own thread, and once main has answered makes the sibling that cancels it.
+    int tx_entry_cancelled(enum kos_cancel kind) // caps: E(SIGNAL)@0
     {
-        (void)kos::thread::create(tx_waits_on_go, nullptr, "txw", 9);
-        kos_thread_t const self = kos_thread_self();
-        (void)kos_send(child_cap(0), &self, sizeof(self), after_us(TX_WAIT_US));
+        g_tx_cancel = {kos_thread_self(), kind};
+        kos_thread_t self = g_tx_cancel.entry;
+        (void)kos_call(child_cap(0), &self, sizeof(self), sizeof(self), after_us(TX_WAIT_US));
+        (void)kos::thread::create(tx_cancels, nullptr, "txw", 9);
         kos_sem_wait(&g_tx_never, KOS_NEVER); // nothing posts it: the cancel ends this wait
         return TX_ENTRY_EXIT;
     }
@@ -9461,7 +9467,7 @@ namespace
     {
         bool spawned;
         int32_t said;
-        int cancelled;
+        int cancel_refusal;
         int join_refusal;
         int ended;
         int state;
@@ -9470,7 +9476,7 @@ namespace
         int status;
         int released;
     };
-    TxCancelled tx_cancel_entry(bool slay)
+    TxCancelled tx_cancel_entry(char const* role)
     {
         TxCancelled r = {false, -99, -99, -99, -99, -99, false, -99, -99, -99};
         kos_cap_t ready = KOS_CAP_NONE;
@@ -9478,24 +9484,18 @@ namespace
         if (kos_endpoint_create(&ready) == 0)
         {
             kos_cap_grant const granted[] = {{ready, KOS_CAP_SIGNAL}};
-            r.spawned = PeerRun("txpark").caps(granted, 1).start(&t) == 0;
+            r.spawned = PeerRun(role).caps(granted, 1).start(&t) == 0;
             if (r.spawned)
             {
                 kos_thread_t entry = KOS_THREAD_NONE;
                 struct kos_reply_recv_opts o;
-                kos_reply_recv_opts_init(&o, ready, KOS_RECV_NO_INFO, after_us(TX_WAIT_US));
+                kos_reply_recv_opts_init(&o, ready, 0, after_us(TX_WAIT_US));
                 r.said = kos_reply_recv(KOS_REPLY_NONE, &entry, kos_call_lens_pack(0, sizeof(entry)),
                                         &o);
-                if (slay)
-                {
-                    r.cancelled = kos_thread_cancel(entry, KOS_CANCEL_SLAY);
-                    // The entry's creator, but of another task: its end is the task's to tell.
-                    r.join_refusal = kos_thread_join(entry, nullptr, after_us(TX_WAIT_US));
-                }
-                else
-                {
-                    r.cancelled = kos_thread_cancel(entry, KOS_CANCEL_KILL);
-                }
+                // The task's creator, but of another task: its end is the task's to tell.
+                r.cancel_refusal = kos_thread_cancel(entry, KOS_CANCEL_SLAY);
+                r.join_refusal = kos_thread_join(entry, nullptr, after_us(TX_WAIT_US));
+                (void)kos_reply(o.info.reply_to, &entry, sizeof(entry));
                 // The entry is gone once its task has ended.
                 r.ended = -KOS_ETIMEDOUT;
                 if (tx_await(t, KOS_TASK_ENDED))
@@ -9520,16 +9520,18 @@ namespace
     void t_task_exit_entry_killed()
     {
         TAP_ASK(.tasks = 1, .endpoints = 1, .peer_workers = 1);
-        TxCancelled const killed = tx_cancel_entry(false);
-        TxCancelled const slain = tx_cancel_entry(true);
+        TxCancelled const killed = tx_cancel_entry("txkill");
+        TxCancelled const slain = tx_cancel_entry("txslay");
         TAP_CHECK(killed.spawned and slain.spawned);
-        TAP_CHECK(killed.said == static_cast<int32_t>(sizeof(kos_thread_t)) and killed.cancelled == 0
+        TAP_CHECK(killed.said == static_cast<int32_t>(sizeof(kos_thread_t))
+                  and killed.cancel_refusal == -KOS_EPERM and killed.join_refusal == -KOS_EPERM
                   and killed.ended == 0);
         TAP_CHECK((killed.state & KOS_TASK_ENDED) != 0);
         TAP_CHECK(killed.dead and state_ended(killed.got) and killed.status == KOS_EXIT_CANCELLED);
         TAP_CHECK(killed.released == 0);
-        TAP_CHECK(slain.said == static_cast<int32_t>(sizeof(kos_thread_t)) and slain.cancelled == 0
-                  and slain.join_refusal == -KOS_EPERM and slain.ended == 0);
+        TAP_CHECK(slain.said == static_cast<int32_t>(sizeof(kos_thread_t))
+                  and slain.cancel_refusal == -KOS_EPERM and slain.join_refusal == -KOS_EPERM
+                  and slain.ended == 0);
         TAP_CHECK((slain.state & KOS_TASK_ENDED) != 0);
         TAP_CHECK(slain.dead and state_ended(slain.got) and slain.status == KOS_EXIT_CANCELLED);
         TAP_CHECK(slain.released == 0);
@@ -10433,27 +10435,33 @@ namespace
         TAP_CHECK(g_clock_read == KICKOS_CLOCK_USER);
     }
 
-    // The gate, which is the kill gate unchanged: slay reaches exactly the set kill reaches.
+    // The gate, which is the kill gate unchanged: slay reaches exactly the set kill reaches, the
+    // caller's own task, whichever thread of it made the target.
+    kos_sem_t g_gate_never = KOS_SEM_INIT(0);
+    kos_thread_t g_gate_victim = KOS_THREAD_NONE;
+    void slay_gate_victim(void*)
+    {
+        kos_sem_wait(&g_gate_never, KOS_NEVER);
+    }
     void slay_gate_probe(void*)
     {
-        // main is the init's child and not this thread's, so this is the parenthood arm and
-        // not the self arm.
         char c = 'x';
-        if (kos_thread_cancel(g_main, KOS_CANCEL_SLAY) == -KOS_EPERM)
+        if (kos_thread_cancel(g_gate_victim, KOS_CANCEL_SLAY) == 0)
         {
-            c = 'P';
+            c = 'S';
         }
         log_put(c);
     }
 
     void t_thread_slay_gate()
     {
-        TAP_ASK(.workers = 1);
+        TAP_ASK(.workers = 2);
         log_reset();
         kos::thread::Handle probe;
+        kos::thread::Handle victim;
         kos::thread::Handle s;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&probe) and hold.thread(&s));
+        TAP_HOLD(hold.thread(&probe) and hold.thread(&victim) and hold.thread(&s));
         TAP_CHECK(kos_thread_cancel(KOS_THREAD_NONE, KOS_CANCEL_SLAY) == -KOS_EBADF);
         TAP_CHECK(kos_thread_cancel(0x7fffffffu, KOS_CANCEL_SLAY) == -KOS_EBADF);
         // Not -KOS_EDEADLK as join answers: ending yourself is kos_exit, and this call has
@@ -10466,10 +10474,18 @@ namespace
         kos_thread_t const exited = probe.id();
         TAP_CHECK(thread_end(&probe) == 0);
         TAP_CHECK(kos_thread_cancel(exited, KOS_CANCEL_SLAY) == -KOS_EBADF);
+        // The init's first thread, slot 0 at generation 0: alive, and of another task.
+        TAP_CHECK(kos_thread_cancel(0, KOS_CANCEL_SLAY) == -KOS_EPERM);
+        victim = kos::thread::create(slay_gate_victim, nullptr, "slvt", 10);
+        TAP_CHECK(victim.valid());
+        g_gate_victim = victim.id();
         s = kos::thread::create(slay_gate_probe, nullptr, "slst", 10);
         TAP_CHECK(s.valid());
+        int status = 0;
+        TAP_CHECK(kos_thread_join(victim.id(), &status, after_us(STALL_TOLERANT_US)) == 0);
+        TAP_CHECK(status == KOS_EXIT_CANCELLED);
         TAP_CHECK(hold.joined());
-        TAP_CHECK(log_eq("P")); // parenthood, and there is no capability to delegate it with
+        TAP_CHECK(log_eq("S"));
     }
 
     // --- Slay: the group form ---------------------------------------------------
@@ -11366,9 +11382,13 @@ namespace
         {
             return tx_killed_faults(a0);
         }
-        if (argc == 2 and peer_is(role, "txpark"))
+        if (argc == 2 and peer_is(role, "txkill"))
         {
-            return tx_entry_parks();
+            return tx_entry_cancelled(KOS_CANCEL_KILL);
+        }
+        if (argc == 2 and peer_is(role, "txslay"))
+        {
+            return tx_entry_cancelled(KOS_CANCEL_SLAY);
         }
 #endif
         (void)at;

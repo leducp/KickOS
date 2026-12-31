@@ -447,14 +447,12 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
         presync_fresh(t);
 #endif
-        t->spawner_tag = attr.spawner_tag;
         t->id = assign_thread_id();
         int const pslot = kernel().threads.index_of(t);
         if (pslot >= 0)
         {
             t->lock_id = kernel().threads.lock_id_for(pslot);
             t->call_id = call_id | static_cast<uint32_t>(pslot + 1);
-            kernel().threads.child_link(attr.spawner_tag, pslot);
         }
         // attr.name does not outlive this call: copy, never alias.
         size_t ni = 0;

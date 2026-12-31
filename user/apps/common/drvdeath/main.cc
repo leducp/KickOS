@@ -95,14 +95,12 @@ namespace
         g_blocked = kickos::stdout_write(BLOCKED_LINE, length(BLOCKED_LINE));
     }
 
-    // The kill gate is PARENTHOOD, so witnessing a refusal needs a live thread this thread
-    // did NOT spawn. Main spawns the child, hence a grandchild.
-    kos_sem_t g_nest_done = KOS_SEM_INIT(0);  // the child's gate back to main
-    kos_sem_t g_nest_park = KOS_SEM_INIT(0);  // what the grandchild and child wait on
-    kos_sem_t g_nest_probe = KOS_SEM_INIT(0); // main's gate back to the child
+    // The kill gate is the TASK: main cancels the grandchild its child made, and the refusal
+    // takes a thread of another task, the init's.
+    kos_sem_t g_nest_done = KOS_SEM_INIT(0); // the child's gate back to main
+    kos_sem_t g_nest_park = KOS_SEM_INIT(0); // what the grandchild and child wait on
 
     Atomic<kos_thread_t, Order::RELAXED> g_grandchild{KOS_THREAD_NONE};
-    Atomic<int, Order::RELAXED> g_child_kill_rc{1}; // 1 == the child never got that far
     Atomic<uint32_t, Order::RELAXED> g_spin_release{0u};
     // The cancel of a target making no system call, its join, and its second cancel.
     int g_spin_rc[3] = {1, 1, 0};
@@ -124,28 +122,14 @@ namespace
 
     void nest_grandchild(void*)
     {
-        kos_sem_wait(&g_nest_park, KOS_NEVER); // never posted: alive until its spawner cancels it
+        kos_sem_wait(&g_nest_park, KOS_NEVER); // never posted: alive until main cancels it
         kos_exit(0);
     }
 
     void nest_child(void*)
     {
         g_grandchild = kos::thread::create(nest_grandchild, nullptr, "nestgc", 9).id();
-        // Root is unkillable: it leaves spawner_tag at KILL_TAG_NONE and kill_tag_of never
-        // answers NONE.
         g_root_kill_rc = kos_thread_cancel(ROOT_THREAD, KOS_CANCEL_KILL);
-        kos_sem_post(&g_nest_done);
-        // Main's refuse-half probe needs the grandchild ALIVE, and a cancel reaches a
-        // semaphore park, so the accept half below would otherwise race it dead. The gate
-        // makes the order explicit instead of resting on cancellation being toothless.
-        kos_sem_wait(&g_nest_probe, KOS_NEVER);
-        // The accept half of the gate: a spawner may cancel its own child. Main's
-        // -KOS_EPERM below is the refuse half.
-        kos_thread_t const gc = g_grandchild;
-        if (gc != KOS_THREAD_NONE)
-        {
-            g_child_kill_rc = kos_thread_cancel(gc, KOS_CANCEL_KILL);
-        }
         kos_sem_post(&g_nest_done);
         kos_sem_wait(&g_nest_park, KOS_NEVER); // never posted: alive until main cancels it
         kos_exit(0);
@@ -153,15 +137,15 @@ namespace
 
     // Runs while the console is still USER_OWNED, so nothing may be printed here: the
     // results are carried out as main's exit status.
-    void kill_gate_matrix(int* bad_handle_rc, int* big_handle_rc, int* stranger_rc,
+    void kill_gate_matrix(int* bad_handle_rc, int* big_handle_rc, int* grandchild_kill_rc,
                           int* child_kill_rc, int* child_twice_rc)
     {
         // Both carry the reserved all-ones index (0x7fffffff at an aged generation), so
         // neither is mintable and both must fail to resolve.
         *bad_handle_rc = kos_thread_cancel(KOS_THREAD_NONE, KOS_CANCEL_KILL);
         *big_handle_rc = kos_thread_cancel(0x7fffffffu, KOS_CANCEL_KILL);
-        // 0 is never a legal answer for these, so an unrun matrix fails.
-        *stranger_rc = 0;
+        // None is a legal answer, so an unrun matrix fails.
+        *grandchild_kill_rc = 1;
         *child_kill_rc = 1;
         *child_twice_rc = 0;
         auto const child = kos::thread::create(nest_child, nullptr, "nestch", 9);
@@ -173,10 +157,8 @@ namespace
         kos_thread_t const gc = g_grandchild;
         if (gc != KOS_THREAD_NONE)
         {
-            *stranger_rc = kos_thread_cancel(gc, KOS_CANCEL_KILL);
+            *grandchild_kill_rc = kos_thread_cancel(gc, KOS_CANCEL_KILL);
         }
-        kos_sem_post(&g_nest_probe); // probed: the child may now cancel it for real
-        kos_sem_wait(&g_nest_done, KOS_NEVER); // the child has tried its own cancel
         // Cancellation, not destruction: the child wakes out of its park and exits itself. It
         // runs above main, so it has exited by the time this returns. Killing it TWICE must not
         // resolve: the slot is EXITED and the generation only bumps at reclaim, so the
@@ -230,10 +212,10 @@ int main(int, char**)
 #if DRVDEATH_HELD
     int bad_handle_rc = 0;
     int big_handle_rc = 0;
-    int stranger_rc = 0;
+    int grandchild_kill_rc = 0;
     int child_kill_rc = 0;
     int child_twice_rc = 0;
-    kill_gate_matrix(&bad_handle_rc, &big_handle_rc, &stranger_rc, &child_kill_rc,
+    kill_gate_matrix(&bad_handle_rc, &big_handle_rc, &grandchild_kill_rc, &child_kill_rc,
                      &child_twice_rc);
 #endif
 
@@ -330,13 +312,9 @@ int main(int, char**)
     {
         exit(5);
     }
-    if (stranger_rc != -KOS_EPERM)
+    if (grandchild_kill_rc != 0)
     {
         exit(6);
-    }
-    if (g_child_kill_rc != 0)
-    {
-        exit(7);
     }
     if (g_root_kill_rc != -KOS_EPERM)
     {

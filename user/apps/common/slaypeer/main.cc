@@ -77,7 +77,6 @@ namespace
 
 int main(int, char**)
 {
-    // The SLAYER is what spawns the victim: a cancel admits the spawner alone.
     auto const s = kos::thread::create(slayer, nullptr, "slayer", PRIO_SLAYER,
                                        {.core_mask = 1u << CORE_SLAYER});
     if (not s.valid())

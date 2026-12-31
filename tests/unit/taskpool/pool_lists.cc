@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The thread pool's claim order, its reclaimable list and each slot's children, and a task's
+// The thread pool's claim order, its reclaimable list, and a task's
 // holdings counted from its own members, each object once.
 
 #include "../common/seam_pools.h"
@@ -49,15 +49,6 @@ namespace kickos
             {
                 IrqLock lock;
                 kernel().threads.retire(&kernel().threads.slots()[s]);
-            }
-
-            // Slot `child`'s occupant was spawned by slot `parent`'s, as thread_create records it.
-            void spawned_by(int child, int parent)
-            {
-                ThreadPool& p = kernel().threads;
-                uint16_t const tag = ThreadPool::kill_tag_for_index(parent);
-                p.slots()[child].spawner_tag = tag;
-                p.child_link(tag, child);
             }
 
             Thread* member_of(Task* group, int slot)
@@ -166,52 +157,6 @@ namespace kickos
             EXPECT_EQ(p.gen()[b], gen_b) << "the prior occupant's handle still resolves";
             EXPECT_EQ(claim(), b) << "and the slot is the next claim again";
             EXPECT_EQ(claim(), a);
-        }
-
-        TEST_F(PoolLists, a_reclaim_orphans_the_children_of_its_slot_and_no_other)
-        {
-            ThreadPool& p = kernel().threads;
-            ASSERT_EQ(claim(), ThreadPool::ROOT_INDEX);
-            int const parent = claim();
-            int const other = claim();
-            int const kept = claim();
-            int const gone = claim();
-            int const moved = claim();
-            ASSERT_GE(moved, 0);
-            spawned_by(kept, parent);
-            spawned_by(gone, parent);
-            spawned_by(moved, parent);
-
-            // `moved` dies and its slot goes to a thread `other` spawned.
-            retire(moved);
-            ASSERT_EQ(claim(), moved);
-            spawned_by(moved, other);
-
-            retire(parent);
-            ASSERT_EQ(claim(), parent);
-            EXPECT_EQ(p.slots()[kept].spawner_tag, ThreadPool::KILL_TAG_NONE)
-                << "a child of the reclaimed slot is orphaned";
-            EXPECT_EQ(p.slots()[gone].spawner_tag, ThreadPool::KILL_TAG_NONE);
-            EXPECT_EQ(p.slots()[moved].spawner_tag, ThreadPool::kill_tag_for_index(other))
-                << "a slot that left the list keeps its new spawner";
-            EXPECT_TRUE(p.slots()[parent].children.empty()) << "the reclaimed slot has no children";
-
-            retire(other);
-            ASSERT_EQ(claim(), other);
-            EXPECT_EQ(p.slots()[moved].spawner_tag, ThreadPool::KILL_TAG_NONE)
-                << "the other spawner's reclaim orphans its own child";
-        }
-
-        TEST_F(PoolLists, root_never_orphans_its_children)
-        {
-            ThreadPool& p = kernel().threads;
-            ASSERT_EQ(claim(), ThreadPool::ROOT_INDEX);
-            int const child = claim();
-            spawned_by(child, ThreadPool::ROOT_INDEX);
-            retire(ThreadPool::ROOT_INDEX);
-            EXPECT_NE(claim(), ThreadPool::ROOT_INDEX);
-            EXPECT_EQ(p.slots()[child].spawner_tag,
-                      ThreadPool::kill_tag_for_index(ThreadPool::ROOT_INDEX));
         }
 
         TEST_F(PoolLists, an_object_held_twice_counts_once)

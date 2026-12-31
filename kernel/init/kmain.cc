@@ -391,8 +391,6 @@ namespace kickos
             = reinterpret_cast<void (*)(void*)>(image_record(0).start);
         thread_create(root_tcb, root_entry, nullptr,
                       root_stack, root_stack_size, root_attr);
-        // Root's unkillability rests entirely on this default, which nothing above states.
-        KICKOS_ASSERT(root_tcb->spawner_tag == ThreadPool::KILL_TAG_NONE);
 #if KICKOS_HAVE_ASPACE
         // ustack_free is root's run's only route back; the reclaim-point harvest never runs
         // for this slot.

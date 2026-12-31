@@ -591,17 +591,6 @@ namespace kickos
             }
             return spawn_policy_admit(p);
         }
-
-        // kill_tag_of never answers KILL_TAG_NONE, so an orphan (a child whose spawner's slot
-        // changed hands) matches nobody. Caller holds IrqLock.
-        bool caller_spawned(Thread const* t, Thread const* c)
-        {
-            if (c == nullptr or t->spawner_tag == ThreadPool::KILL_TAG_NONE)
-            {
-                return false;
-            }
-            return t->spawner_tag == kernel().threads.kill_tag_of(c);
-        }
     }
 
 #if KICKOS_HAVE_ASPACE
@@ -920,7 +909,6 @@ namespace kickos
         }
         attr.quantum_ns = static_cast<uint32_t>(p->quantum.ns);
         attr.task = tk;
-        attr.spawner_tag = k.threads.kill_tag_of(spawner);
         // The first member a non-member seats.
         if (tk != spawner->task and task_member_count(tk) == 0)
         {
@@ -1289,7 +1277,7 @@ namespace kickos
             {
                 return -KOS_EINVAL;
             }
-            if (not caller_spawned(t, c))
+            if (t->task != c->task)
             {
                 return -KOS_EPERM;
             }

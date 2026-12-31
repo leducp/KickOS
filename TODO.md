@@ -173,6 +173,9 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       - A memory domain needs a budget, or counts with the task.
       - What a dead task leaves in use is charged to its creator; its death report says how much.
 
+- [ ] **A task whose first thread is cancelled ends whole**, while on Linux and Windows the other threads go on.
+      It makes the first thread a special case, which the maintainer may drop later.
+
 ### Time spent with interrupts masked
 
 - [ ] **A task's final teardown in bounded passes.** `arch_aspace_destroy`, called from `free_task`,
