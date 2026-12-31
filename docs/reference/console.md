@@ -988,7 +988,7 @@ tasks:
   aside for the build's default number of threads.
 - `stack` is required, but in a composition that names no `board`, where the board's default is taken. The
   program's queues and its own calls take under 3 KiB of it.
-- `core` is needed on a build of several kernel cores, as for any task that takes a line.
+- `cores`, naming one core, is needed on a build of several kernel cores, as for any task that takes a line.
 - Nothing is linked by hand: a composition that says `program: uart` gets the program, with the chip's engine.
   A project with an executable of its own named `uart` runs that one. It is declared before the end of the
   directory that composes the system: after that the name is taken, and CMake refuses it.

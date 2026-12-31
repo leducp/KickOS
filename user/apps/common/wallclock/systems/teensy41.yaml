@@ -19,7 +19,7 @@ tasks:
     devices: [/raw/usb1]
     watches: [/raw/usb1]
     accepts: [bus_master]
-    core: 0
+    cores: [0]
     serves: /svc/console
     stack: 4096
     priority: 12

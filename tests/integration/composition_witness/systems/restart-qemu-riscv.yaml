@@ -23,7 +23,7 @@ tasks:
     program: restart_sensor
     stack: 4096
     priority: 9
-    core: 0
+    cores: [0]
     serves: /svc/sensor
     maps: { /shm/history: rw }
     restart: { max: 2 }

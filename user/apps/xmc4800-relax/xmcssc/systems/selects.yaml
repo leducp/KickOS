@@ -15,7 +15,7 @@ tasks:
     accepts: [coarse_gate] # USIC0 is one gate, and the kernel's console is its channel 0
     watches: [/dev/spi0]
     lines: { irq: /raw/usic0/sr1 }
-    core: 0
+    cores: [0]
     serves: /dev/spi0
     priority: 12
     budgets: { threads: 1 }

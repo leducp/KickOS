@@ -16,7 +16,7 @@ tasks:
     watches: [/dev/uart0]
     serves: /svc/console
     restart: { max: 1 }
-    core: 0
+    cores: [0]
     budgets: { threads: 1 }
 
   - name: main

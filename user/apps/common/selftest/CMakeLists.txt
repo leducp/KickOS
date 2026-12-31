@@ -484,7 +484,8 @@ string(REGEX MATCHALL "[a-z0-9_]+ workers=[0-9]+" _selftest_workers_rows "${_sel
 # does not translate main's `ram_bytes` is _img_ram_bytes, which holds every block its arms
 # reserve, and peer0's _img_life_ram, which ram_comes_back fills and authority_cap uses. <served> is 1
 # where the instance of stserve is declared beside them. The arms start the peers, never the init:
-# each runs the role its argv names. peer3 is on core 0 alone, a task narrower than the machine.
+# each runs the role its argv names. peer3 is on core 0, and on core 2 too where there is one: a
+# task narrower than the machine.
 # An absolute <source> is one this file rendered into its binary directory.
 # A <source> other than <case> takes main's one-line `budgets` and `caps` from <case>.
 function(_selftest_part_composition source case count served main_threads peer_threads dir out)
@@ -526,7 +527,11 @@ function(_selftest_part_composition source case count served main_threads peer_t
       set(_peer_ram ", ram_bytes: ${_img_life_ram}")
     endif()
     if(_i EQUAL 3)
-      set(_core "    core: 0\n")
+      # PL_DECLARED of selftest_smp.cc, never core 1.
+      set(_core "    cores: [0]\n")
+      if(KICKOS_KERNEL_CORES GREATER 2)
+        set(_core "    cores: [0, 2]\n")
+      endif()
     endif()
     string(APPEND _text "\n  - name: peer${_i}\n    program: stpeer\n    priority: 10\n"
 "    ceiling: 12\n${_core}    start: on_request\n    authority: [memory, tasks, irq]\n"

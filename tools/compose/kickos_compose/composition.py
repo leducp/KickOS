@@ -22,7 +22,7 @@ COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts"
                       "reserve", "shared", "tasks", "dynamic_devices", "dma", "boot")
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
-    "name", "program", "args", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
+    "name", "program", "args", "stack", "priority", "ceiling", "cores", "devices", "lines", "serves", "uses",
     "maps", "watches", "authority", "accepts", "restart", "start", "budgets", "caps", "pins",
 )
 # The widest figure a budget states: a declaration carries each in 32 bits.
@@ -162,7 +162,8 @@ class Task:
         self.stack = None
         self.priority = None
         self.ceiling = None
-        self.core = None
+        # Empty for a task the kernel places on any of its cores.
+        self.cores = []
         self.modes = {}
         self.authority = []
         # Each held authority's node, for a refusal that names its line.
@@ -797,13 +798,8 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
                      "%s ceiling %d, the highest priority its threads may take, is below its priority %d, which "
                      "its entry thread runs at; absent, it is the priority"
                      % (what, task.ceiling, task.priority))
-    if "core" in values:
-        core = f.integer(values["core"], "%s core" % what, 16)
-        if core is not None and core >= CORES:
-            f.refuse(values["core"], "form.range",
-                     "%s core %d is past the %d cores a task's core mask carries" % (what, core, CORES))
-        elif core is not None:
-            task.core = core
+    if "cores" in values:
+        task.cores = read_cores(f, values["cores"], "%s cores" % what)
 
     if "devices" in values:
         items = f.sequence(values["devices"], "%s devices" % what)
@@ -893,6 +889,23 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
                          "%s starts on request, from a creator that passes it what it holds, so the init "
                          "grants it nothing and it has no `%s`" % (what, field))
     return task
+
+
+def read_cores(f, node, what):
+    """The cores the task may run on, as (core, its node)."""
+    items = f.sequence(node, what)
+    if items is not None and not items:
+        f.refuse(node, "form.range", "%s names no core; a task that may run on any core states no `cores`" % what)
+    cores = []
+    for item in items or ():
+        core = f.integer(item, "a core in %s" % what, 16)
+        if core is not None and core >= CORES:
+            f.refuse(item, "form.range", "%s names core %d, past the %d cores a task's core mask carries"
+                     % (what, core, CORES))
+        elif core is not None:
+            cores.append((core, item))
+    unique(f, cores, what)
+    return cores
 
 
 def read_restart(f, node, what):

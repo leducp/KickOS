@@ -682,14 +682,15 @@ def check_arena(f, root, shared, tasks, chip, cluster, manifest, dma):
 def check_scheduling(f, tasks, stdout, manifest):
     kernel = manifest.kernel_cores
     for task in tasks:
-        if task.core is not None and kernel is not None and task.core >= kernel:
-            f.refuse(task.nodes["core"], "scheduling.core",
-                     "%s declares core %d, and the kernel build schedules %d core(s), 0 to %d"
-                     % (task.label(), task.core, kernel, kernel - 1))
-        if task.lines and task.core is None and kernel is not None and kernel > 1:
+        for core, node in task.cores:
+            if kernel is not None and core >= kernel:
+                f.refuse(node, "scheduling.core",
+                         "%s declares core %d, and the kernel build schedules %d core(s), 0 to %d"
+                         % (task.label(), core, kernel, kernel - 1))
+        if task.lines and len(task.cores) != 1 and kernel is not None and kernel > 1:
             f.refuse(task.lines[0].node, "scheduling.line-core",
-                     "%s takes a line on a build of %d kernel cores, so it declares the one `core` its "
-                     "line is claimed and waited on" % (task.label(), kernel))
+                     "%s takes a line on a build of %d kernel cores, so its `cores` names one, on which "
+                     "its line is claimed and waited on" % (task.label(), kernel))
     # A console on another node, or one its creator starts, holds nobody back: the kernel prints until then.
     if not has_console(stdout) or isinstance(stdout, FarStdout) or stdout.on_request:
         return

@@ -33,21 +33,21 @@ tasks:
     stack: 12288
     serves: /svc/fails
     priority: 8
-    core: 1
+    cores: [1]
     restart: { max: 1 }
 
   - name: exits_client
     program: exits_client
     stack: 12288
     priority: 8
-    core: 1
+    cores: [1]
     uses: [/svc/exits]
 
   - name: traps_client
     program: traps_client
     stack: 12288
     priority: 8
-    core: 1
+    cores: [1]
     uses: [/svc/traps]
 
   - name: fails_client
@@ -60,5 +60,5 @@ tasks:
     program: main
     stack: 12288
     priority: 9
-    core: 1
+    cores: [1]
     watches: [exits, traps, fails, fails_client]

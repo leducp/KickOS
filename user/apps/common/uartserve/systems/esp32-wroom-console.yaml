@@ -14,7 +14,7 @@ tasks:
     args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
     watches: [/dev/uart0]
-    core: 0
+    cores: [0]
     serves: /svc/console
     priority: 12
     budgets: { threads: 1 }
@@ -24,7 +24,7 @@ tasks:
     args: [/dev/uart1, /dev/uart1]
     devices: [/raw/uart1]
     watches: [/dev/uart1]
-    core: 0
+    cores: [0]
     serves: /dev/uart1
     priority: 12
     budgets: { threads: 1 }

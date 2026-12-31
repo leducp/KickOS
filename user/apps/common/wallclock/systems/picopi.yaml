@@ -17,7 +17,7 @@ tasks:
     args: [/raw/usbctrl, /svc/console]
     devices: [/raw/usbctrl]
     watches: [/raw/usbctrl]
-    core: 0
+    cores: [0]
     serves: /svc/console
     stack: 4096
     priority: 12

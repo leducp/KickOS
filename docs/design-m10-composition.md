@@ -347,7 +347,7 @@ other; `args`, the strings its `main` takes after its name
 (*What a program is told*, below); `stack` and `priority`; `ceiling`, the highest
 priority the task's threads may take, at least its `priority` and within the kernel build's range, and its
 `priority` when absent, so only a task that starts or raises a thread above itself states one;
-optionally `core`; `devices`, a list of
+optionally `cores`, a list of the cores it may run on, as `[1]` or `[2, 3]`, any of the kernel's when absent; `devices`, a list of
 device paths, each a register window or a port range, so one task can hold a DMA engine beside
 its peripheral; `lines`, a mapping from the names the task looks up to line paths, which a task that watches its
 device needs only to choose among that device's lines (*What a task watches*, below); `serves`, an
@@ -381,7 +381,7 @@ pins again. `kos_pinmux_set` then answers the borrower `-KOS_EACCES`, and the pa
 task with neither `restart` nor
 `start: on_request` starts once: `kos_task_create` answers `-KOS_EPERM` for a second start, on
 every board. Where `.data` loads where it runs (RV32, the ESP32), only a task that may start again
-keeps a copy of its image's `.data`. A task name and a line name are lowercase identifiers, `[a-z][a-z0-9_]*`; `core` is below 32, the table's
+keeps a copy of its image's `.data`. A task name and a line name are lowercase identifiers, `[a-z][a-z0-9_]*`; each of `cores` is below 32, the table's
 `core_mask` being 32 bits, and every other integer is bounded by the width of the table field that
 carries it.
 
@@ -639,7 +639,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   init, a task's `watches` or a `shared` region, `supply.one-task`.
 - **Scheduling**: a task outside
   the kernel build's priority range; a `ceiling` below its task's `priority` or outside that
-  range; a declared `core` the kernel build lacks; a task taking a
+  range; a declared core the kernel build lacks; a task taking a
   line not on exactly one core; a task that writes standard output declared
   before the task `stdout` names, which the init starts; the init's priority, stated or defaulted, outside the kernel
   build's range. A thread at or above the init's priority that never blocks starves the init,
@@ -944,7 +944,7 @@ init spends exactly:
   and the init holds nothing for it;
 - a notification when it watches;
 - an IRQ binding per line, which the init claims and passes on at the spawn; a task taking a
-  line is pinned to its declared `core`, where its lines are
+  line is pinned to the one core its `cores` names, where its lines are
   claimed and waited on;
 - at the spawn, its capability-bearing grants, within `KICKOS_MAX_SPAWN_GRANTS`;
 - its windows within `KICKOS_MAX_THREAD_WINDOWS`: its devices, the regions it maps and, for a

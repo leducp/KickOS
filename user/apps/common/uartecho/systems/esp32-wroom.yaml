@@ -11,5 +11,5 @@ tasks:
     program: main
     priority: 10
     devices: [/raw/uart1]
-    core: 0
+    cores: [0]
     watches: [/dev/uart1]

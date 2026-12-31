@@ -15,7 +15,7 @@ tasks:
     program: budgetwit
     priority: 14
     ceiling: 31
-    core: 0
+    cores: [0]
     serves: /svc/report
     authority: [memory, system, tasks]
     budgets: { threads: 2 }
@@ -25,7 +25,7 @@ tasks:
     # Past the 64 bytes the library packs on a short frame, on 32 bits too.
     args: [server, /dev/uart1, "", "115200", "two \"words\" \\ ??/7", "caf\u00e9", /svc/a_path_that_only_the_program_reads]
     priority: 11
-    core: 0
+    cores: [0]
     uses: [/svc/report]
     restart: { max: 1 }
     budgets: { threads: 1, endpoints: 2 }
@@ -33,21 +33,21 @@ tasks:
   - name: hog
     program: budgetwit_peer
     priority: 11
-    core: 0
+    cores: [0]
     start: on_request
     budgets: { threads: 4, endpoints: 3 }
 
   - name: sibling
     program: budgetwit_peer
     priority: 11
-    core: 0
+    cores: [0]
     start: on_request
     budgets: { threads: 4 }
 
   - name: table
     program: budgetwit_peer
     priority: 11
-    core: 0
+    cores: [0]
     start: on_request
     budgets: { threads: 2, notifications: 2 }
     caps: 48
@@ -55,7 +55,7 @@ tasks:
   - name: ram
     program: budgetwit_peer
     priority: 11
-    core: 0
+    cores: [0]
     start: on_request
     authority: [memory]
     budgets: { threads: 1, ram_bytes: 16384, ram_blocks: 3 }
@@ -63,7 +63,7 @@ tasks:
   - name: relaunch
     program: budgetwit_peer
     priority: 11
-    core: 0
+    cores: [0]
     start: on_request
     authority: [memory]
     budgets: { threads: 1, ram_bytes: 0x4000, ram_blocks: 1 }

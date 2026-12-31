@@ -15,7 +15,7 @@ tasks:
     args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
     watches: [/dev/uart0]
-    core: 0
+    cores: [0]
     serves: /svc/console
     stack: 8192
     priority: 12

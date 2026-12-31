@@ -27,7 +27,7 @@ tasks:
     program: sensor
     stack: 4096
     priority: 9
-    core: 1
+    cores: [1]
     devices: [/raw/cmos_rtc]
     serves: /svc/sensor
     maps: { /shm/history: rw }

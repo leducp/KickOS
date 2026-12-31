@@ -674,7 +674,7 @@ def argv_bounds(strings, size):
 ARM64_PROGRAM_CONSOLE = [
     ("stdout: kernel", "stdout: /svc/console"),
     ("\ntasks:\n", "\ntasks:\n  - name: console\n    program: uart\n    stack: 4096\n    priority: 12\n"
-     "    core: 1\n    devices: [/raw/console]\n    watches: [/dev/uart0]\n"
+     "    cores: [1]\n    devices: [/raw/console]\n    watches: [/dev/uart0]\n"
      "    serves: /svc/console\n    restart: { max: 1 }\n")]
 # The arm64 golden's `sensor` driving the board's second UART, and watching it.
 ARM64_OWN_UART = ("    devices: [/raw/rtc]\n", "    devices: [/raw/rtc, /raw/uart1]\n    watches: [/dev/uart1]\n")
@@ -716,31 +716,37 @@ COMPOSITION_ARMS = [
     ("form.type", "qemu-arm64.yaml", [("restart: { max: 3 }", "restart: [always]")], False),
     ("form.range", "qemu-arm64.yaml", [("    size: 64\n", "    size: 0x100000000\n")], False),
     ("form.range", "qemu-arm64.yaml", [("heap: 65536\n", "heap: 0x100000000\n")], False),
-    ("form.range", "qemu-arm64.yaml", [("    core: 2\n", "    core: 32\n")], False),
-    ("form.range", "qemu-arm64.yaml", [("    core: 2\n", "    core: 0x10000\n")], False),
-    (None, "qemu-arm64.yaml", [("    core: 2\n", "    core: 31\n")], False),
+    ("form.range", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [32]\n")], False),
+    ("form.range", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [0x10000]\n")], False),
+    (None, "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [31]\n")], False),
+    (None, "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2, 3]\n")], False),
+    ("form.type", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: 2\n")], False),
+    ("form.unknown-field", "qemu-arm64.yaml", [("    cores: [2]\n", "    core: 2\n")], False),
+    ("form.duplicate-entry", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2, 3, 2]\n")], False),
+    ("form.range", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: []\n")], False),
+    ("form.range", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2, 32]\n")], False),
     (None, "qemu-arm64.yaml", [("heap: 65536\n", "heap: 0xFFFFFFFF\n")], False),
     ("form.missing", "qemu-arm64.yaml", [("heap: 65536\n", "")], True),
     (None, "qemu-arm64.yaml", [("heap: 65536\n", "heap: 0\n")], False),
     ("form.enum", "qemu-arm64.yaml", [("cache: cached", "cache: write_back")], False),
     (None, "qemu-arm64.yaml", [("cache: cached", "cache: uncached")], False),
     ("form.enum", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /shm/history: rx }")], False),
-    ("form.enum", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    authority: [root]\n")], False),
+    ("form.enum", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    authority: [root]\n")], False),
     (None, "qemu-arm64.yaml",
-     [("    core: 2\n", "    core: 2\n    authority: [memory, pstate, irq, system, console, tasks]\n")], False),
+     [("    cores: [2]\n", "    cores: [2]\n    authority: [memory, pstate, irq, system, console, tasks]\n")], False),
     ("form.enum", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [no_cache]\n")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/rtc]")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensor, /svc/sensor]")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [sensor, sensor]")], False),
-    ("form.duplicate-entry", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    authority: [memory, memory]\n")], False),
+    ("form.duplicate-entry", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    authority: [memory, memory]\n")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml",
      [("ends: never\n", "ends: never\naccepts: [no_protection, no_protection]\n")], False),
     ("form.scope", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [bus_master]\n")], False),
-    ("form.scope", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    accepts: [no_protection]\n")], False),
+    ("form.scope", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    accepts: [no_protection]\n")], False),
     (None, "qemu-arm64.yaml",
      [("ends: never\n", "ends: never\naccepts: [no_protection, no_privilege_split, cached_incoherent]\n")], False),
     (None, "qemu-arm64.yaml",
-     [("    core: 2\n", "    core: 2\n    accepts: [device_not_isolated, coarse_gate, bus_master]\n")], False),
+     [("    cores: [2]\n", "    cores: [2]\n    accepts: [device_not_isolated, coarse_gate, bus_master]\n")], False),
     ("name.board-unknown", "qemu-arm64.yaml", [("board: qemu-arm64", "board: qemu-arm32")], False),
     ("name.board-unknown", "qemu-arm64.yaml", [("board: qemu-arm64", "board: chip")], False),
     ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/virtio/03]")], False),
@@ -799,7 +805,7 @@ COMPOSITION_ARMS = [
     ("name.reserved", "qemu-x86_64.yaml", [("stdout: kernel", "stdout: /self")], False),
     ("name.reserved", "qemu-x86_64.yaml", [("  - name: app\n", "  - name: never\n")], False),
     ("name.duplicate", "qemu-x86_64.yaml", [("  - name: app\n", "  - name: sensor\n")], False),
-    ("name.duplicate", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    serves: /svc/sensor\n")], False),
+    ("name.duplicate", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    serves: /svc/sensor\n")], False),
     ("name.duplicate", "qemu-arm64.yaml",
      [("    cache: cached #", "    cache: cached\n  - name: /shm/history\n    size: 32\n    cache: uncached #")], False),
     ("order.undeclared", "qemu-x86_64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensors]")], False),
@@ -822,7 +828,7 @@ COMPOSITION_ARMS = [
      False),
     ("order.forward", "qemu-arm64.yaml",
      [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/svc/app]\n"),
-      ("    core: 2\n", "    core: 2\n    serves: /svc/app\n")], False),
+      ("    cores: [2]\n", "    cores: [2]\n    serves: /svc/app\n")], False),
     ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("watches: [/svc/spare]\n    uses: [/svc/spare]")], True),
     # A device it drives itself gives it its lines, named by its /dev or its /raw path, or as its `lines` choose.
     (None, "qemu-arm64.yaml", [ARM64_OWN_UART], False),
@@ -859,9 +865,9 @@ COMPOSITION_ARMS = [
     # The init never starts `spare`, so a client of it would wait for ever and a watcher hear nothing.
     ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("uses: [/svc/spare]")], False),
     ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST, spare_named_by("watches: [spare]")], False),
-    ("form.inapplicable", "qemu-arm64.yaml", [("    core: 2\n    uses:", "    core: 2\n    start: on_request\n    uses:")],
+    ("form.inapplicable", "qemu-arm64.yaml", [("    cores: [2]\n    uses:", "    cores: [2]\n    start: on_request\n    uses:")],
      True),
-    ("form.enum", "qemu-arm64.yaml", [("    core: 2\n    uses:", "    core: 2\n    start: later\n    uses:")], False),
+    ("form.enum", "qemu-arm64.yaml", [("    cores: [2]\n    uses:", "    cores: [2]\n    start: later\n    uses:")], False),
     (None, "qemu-arm64.yaml", [("ends: never", "ends: sensor"), ("    restart: { max: 3 }\n", "")], False),
     (None, "qemu-arm64.yaml", [("ends: never", "ends: health")], False),
     (None, "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    restart: { max: 1 }\n")], False),
@@ -871,25 +877,25 @@ COMPOSITION_ARMS = [
     ("order.undeclared", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: /svc/uart")], False),
     ("ownership.device", "qemu-x86_64.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/cmos_rtc]\n")], False),
-    ("ownership.device", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/raw/rtc]\n")], False),
-    (None, "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n")], False),
-    (None, "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")], False),
+    ("ownership.device", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    devices: [/raw/rtc]\n")], False),
+    (None, "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    devices: [/raw/gpio]\n")], False),
+    (None, "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")], False),
     ("ownership.pin", "qemu-arm64.yaml",
-     [("    core: 2\n", "    core: 2\n    pins: [GPIO4]\n    lines: { sync: /pin/GPIO3 }\n")], False),
+     [("    cores: [2]\n", "    cores: [2]\n    pins: [GPIO4]\n    lines: { sync: /pin/GPIO3 }\n")], False),
     ("ownership.line", "qemu-arm64.yaml",
-     [("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { a: /pin/GPIO3, b: /pin/GPIO3 }\n")], False),
+     [("    cores: [2]\n", "    cores: [2]\n    pins: [GPIO3]\n    lines: { a: /pin/GPIO3, b: /pin/GPIO3 }\n")], False),
     ("name.line-unknown", "qemu-arm64.yaml",
-     [("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO9 }\n")], False),
+     [("    cores: [2]\n", "    cores: [2]\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO9 }\n")], False),
     # A GPIO device's line, taken by a watch or by name, carries the interrupts of every pin of it.
     ("ownership.line", "qemu-arm64.yaml",
-     [("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n    watches: [/raw/gpio]\n    lines: { sync: /pin/GPIO0 }\n")],
+     [("    cores: [2]\n", "    cores: [2]\n    devices: [/raw/gpio]\n    watches: [/raw/gpio]\n    lines: { sync: /pin/GPIO0 }\n")],
      False),
     ("ownership.line", "qemu-arm64.yaml",
      [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { port: /raw/gpio/global }"),
-      ("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")], False),
-    (None, "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n    watches: [/raw/gpio]\n")], False),
+      ("    cores: [2]\n", "    cores: [2]\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")], False),
+    (None, "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    devices: [/raw/gpio]\n    watches: [/raw/gpio]\n")], False),
     (None, "qemu-arm64.yaml",
-     [("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n    lines: { sync: /pin/GPIO0 }\n")], False),
+     [("    cores: [2]\n", "    cores: [2]\n    devices: [/raw/gpio]\n    lines: { sync: /pin/GPIO0 }\n")], False),
     (None, "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/com2]\n")], False),
     ("ownership.line", "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr0 }")], False),
     ("ownership.line", "xmc4800-relax.yaml",
@@ -898,15 +904,15 @@ COMPOSITION_ARMS = [
      [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr1, rx: /raw/usic0/sr2 }")], False),
     ("ownership.line", "qemu-arm64.yaml",
      [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { a: /raw/virtio/3/irq }"),
-      ("    core: 2\n", "    core: 2\n    lines: { b: /raw/virtio/3/irq }\n")], False),
+      ("    cores: [2]\n", "    cores: [2]\n    lines: { b: /raw/virtio/3/irq }\n")], False),
     (None, "qemu-arm64.yaml",
      [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { a: /raw/virtio/3/irq }"),
-      ("    core: 2\n", "    core: 2\n    lines: { b: /raw/virtio/4/irq }\n")], False),
+      ("    cores: [2]\n", "    cores: [2]\n    lines: { b: /raw/virtio/4/irq }\n")], False),
     ("ownership.gate", "qemu-arm64.yaml",
-     [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/0]"), ("    core: 2\n", "    core: 2\n    devices: [/raw/virtio/1]\n")],
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/0]"), ("    cores: [2]\n", "    cores: [2]\n    devices: [/raw/virtio/1]\n")],
      False),
     (None, "qemu-arm64.yaml",
-     [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/0]"), ("    core: 2\n", "    core: 2\n    devices: [/raw/virtio/8]\n")],
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/0]"), ("    cores: [2]\n", "    cores: [2]\n    devices: [/raw/virtio/8]\n")],
      False),
     ("ownership.kernel", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/scu]")], False),
     # A task runs a program, whose `main` is its entry.
@@ -1011,7 +1017,7 @@ XMC_DESCRIPTIONS = "  chip: platform/xmc4800/chip.yaml\n  board: platform/xmc480
 SHARE_AMP = "  amp:\n    node: 0\n    nodes: 2\n    ports: []\n    share: 0x4000\n    window_cache: cached\n"
 XMC_SHARE = [("  kernel_cores: 1\n", "  kernel_cores: 1\n" + SHARE_AMP)]
 ARM64_SHARE = [("  kernel_cores: 4\n", "  kernel_cores: 1\n" + SHARE_AMP)]
-ARM64_UNPINNED = [("    core: 1\n", ""), ("    core: 2\n", "")]
+ARM64_UNPINNED = [("    cores: [1]\n", ""), ("    cores: [2]\n", "")]
 # One thread per task, so the init's space is the one a short range count binds.
 ARM64_ONE_THREAD = [("  threads: { default: 16, pool: threads }\n", "  threads: { default: 1, pool: threads }\n")]
 TRANSLATING = "protection:\n  enforced: true\n  window_rule: none\n  thread_windows: 4\n"
@@ -1288,10 +1294,10 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 9\n", "    stack: 8192\n    priority: 9\n")], [], False),
     (None, "qemu-arm64.yaml", [("    stack: 4096\n    priority: 9\n", "    stack: 0x10000\n    priority: 9\n")], [], False),
     ("scheduling.line-core", "xmc4800-relax.yaml", [], [("  cores: 1\n  kernel_cores: 1\n", "  cores: 2\n  kernel_cores: 2\n")], True),
-    (None, "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    core: 0\n"), ("    priority: 11\n", "    priority: 11\n    core: 1\n")],
+    (None, "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    cores: [0]\n"), ("    priority: 11\n", "    priority: 11\n    cores: [1]\n")],
      [("  cores: 1\n  kernel_cores: 1\n", "  cores: 2\n  kernel_cores: 2\n")], False),
-    ("scheduling.core", "xmc4800-relax.yaml", [("    uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]\n", "    uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]\n    core: 1\n")], [], False),
-    (None, "xmc4800-relax.yaml", [("    uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]\n", "    uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]\n    core: 0\n")], [], False),
+    ("scheduling.core", "xmc4800-relax.yaml", [("    uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]\n", "    uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]\n    cores: [1]\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]\n", "    uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]\n    cores: [0]\n")], [], False),
     # A second client of the bus, on the sensor's chip select, on none, and on both.
     (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, chip_selects: [none], rights: [transfer] }]\n")], [], False),
@@ -1407,11 +1413,14 @@ ADMISSION_ARMS = [
     (None, "qemu-arm64.yaml", [("    size: 64\n", "    size: 1\n")], [], False),
     (None, "qemu-arm64.yaml", [("    size: 64\n", "    size: 0xFFFFF000\n")], [], False),
     ("scheduling.core", "qemu-arm64.yaml", [], [("  kernel_cores: 4\n", "  kernel_cores: 2\n")], True),
+    ("scheduling.core", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2, 4]\n")], [], False),
+    ("scheduling.line-core", "qemu-arm64.yaml",
+     [("    watches: [sensor]\n", "    watches: [sensor]\n    cores: [2, 3]\n    lines: { irq: /raw/gpio/global }\n")], [], False),
     (None, "qemu-arm64.yaml", [], [("  kernel_cores: 4\n", "  kernel_cores: 3\n")], False),
     ("scheduling.line-core", "qemu-arm64.yaml",
      [("    watches: [sensor]\n", "    watches: [sensor]\n    lines: { irq: /raw/gpio/global }\n")], [], False),
     (None, "qemu-arm64.yaml",
-     [("    watches: [sensor]\n", "    watches: [sensor]\n    core: 3\n    lines: { irq: /raw/gpio/global }\n")], [], False),
+     [("    watches: [sensor]\n", "    watches: [sensor]\n    cores: [3]\n    lines: { irq: /raw/gpio/global }\n")], [], False),
 ]
 
 
@@ -1884,8 +1893,8 @@ def on_arm64(edits, expect, chip_edits, manifest=None, names=None):
 
 with open(os.path.join(PLATFORM, "virt_arm64", "chip.yaml"), encoding="utf-8") as _stream:
     PL061_INTERRUPTS = next(line for line in _stream if line.startswith("pin_interrupts:"))
-PIN_SYNC = ("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")
-PIN_PAIR = ("    core: 2\n", "    core: 2\n    pins: [GPIO3, GPIO4]\n    lines: { a: /pin/GPIO3, b: /pin/GPIO4 }\n")
+PIN_SYNC = ("    cores: [2]\n", "    cores: [2]\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")
+PIN_PAIR = ("    cores: [2]\n", "    cores: [2]\n    pins: [GPIO3, GPIO4]\n    lines: { a: /pin/GPIO3, b: /pin/GPIO4 }\n")
 
 
 def pl061_channels(channel):
@@ -2786,7 +2795,7 @@ SCENARIOS = [
     ("ownership.kernel", on_arm64([ARM64_OWN_UART], [("    watches: [/dev/uart1]", "ownership.kernel")],
                                   [("lines: { global: { number: 40, ", "lines: { global: { number: 30, ")])),
     # The line of a pin's port, taken by a watch or by name.
-    ("ownership.line", on_arm64([("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n    watches: [/raw/gpio]\n"
+    ("ownership.line", on_arm64([("    cores: [2]\n", "    cores: [2]\n    devices: [/raw/gpio]\n    watches: [/raw/gpio]\n"
                                                    "    lines: { sync: /pin/GPIO0 }\n")],
                                 [("    lines: { sync: ", "ownership.line")], [],
                                 names="and task `app` watches `/raw/gpio` on line")),

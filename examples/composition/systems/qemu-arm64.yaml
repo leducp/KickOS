@@ -8,7 +8,7 @@
 #
 # Admission refuses what it refuses for xmc4800-relax.yaml, and on this board also:
 #   * a device window that is not whole pages;
-#   * a `core` the kernel build lacks, and a task taking a line without one `core`.
+#   * a core the kernel build lacks, and a task taking a line whose `cores` does not name one.
 
 version: 1
 board: qemu-arm64
@@ -36,7 +36,7 @@ tasks:
     program: sensor
     stack: 4096
     priority: 9
-    core: 1
+    cores: [1]
     devices: [/raw/rtc]
     serves: /svc/sensor
     maps: { /shm/history: rw }
@@ -48,10 +48,10 @@ tasks:
     program: main
     stack: 8192
     priority: 8
-    core: 2
+    cores: [2]
     uses: [/svc/sensor]
 
-  # No core: it runs on whichever core the kernel places it.
+  # No `cores`: it runs on whichever core the kernel places it.
   - name: health
     program: health
     stack: 4096

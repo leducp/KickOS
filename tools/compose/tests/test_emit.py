@@ -609,6 +609,12 @@ class Emitted(unittest.TestCase):
         report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
         self.assertIn("set(KICKOS_COMPOSE_HEAP 12288)\n", fragment)
 
+    def test_the_cores_of_a_task_are_the_bits_of_its_mask(self):
+        refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [3, 0]\n")])
+        self.assertEqual(refusals, [])
+        self.assertEqual({t.name: t.core_mask for t in table.tasks}, {"sensor": 0x2, "app": 0x9, "health": 0})
+        self.assertIn("            .core_mask = 0x9u,\n", emit.render(table, path))
+
     def test_a_ceiling_left_out_is_the_priority(self):
         refusals, table, path, manifest = self.table(
             "qemu-arm64.yaml", [("    priority: 9\n", "    priority: 9\n    ceiling: 12\n")])

@@ -319,8 +319,8 @@ def build(admitted):
         entry.on_request = task.on_request
         entry.budgets = dict(task.budgets)
         entry.cap_slots = task.budgets.get("cap_slots")
-        if task.core is not None:
-            entry.core_mask = 1 << task.core
+        for core, node in task.cores:
+            entry.core_mask |= 1 << core
         entry.first_pin = len(table.pins)
         entry.pin_count = len(task.pins)
         table.pins.extend(pin_id(admitted.chip, pin) for pin in task.pins)

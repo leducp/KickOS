@@ -22,7 +22,7 @@ tasks:
     program: restart_sensor
     stack: 4096
     priority: 9
-    core: 1
+    cores: [1]
     devices: [/raw/rtc]
     serves: /svc/sensor
     maps: { /shm/history: rw }
@@ -32,7 +32,7 @@ tasks:
     program: main
     stack: 8192
     priority: 8
-    core: 2
+    cores: [2]
     uses: [/svc/sensor]
 
   - name: health
