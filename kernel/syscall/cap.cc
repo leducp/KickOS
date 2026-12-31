@@ -356,30 +356,21 @@ namespace kickos
             }
         }
 
-        // What a release leaves the scheduler, paid as its last act: on an inline swap the rest of
-        // a span waits for the thread's next turn, and a sibling runs in between.
-        struct ReleaseOwed
+        // The passes a release owes, `top` the highest thread it readied or null. Its last act: on an
+        // inline swap the rest of a span waits for the thread's next turn, and a sibling runs in
+        // between.
+        void release_settle(Thread* top, Held held)
         {
-            Thread* top = nullptr; // the highest thread readied
-            bool lowered = false;  // the calling thread lost a priority it was lent
-        };
-
-        void release_settle(ReleaseOwed const& owed, Held held)
-        {
-            if (owed.top != nullptr)
+            if (top != nullptr)
             {
-                sched::resched_after_wake(owed.top, held);
-                return;
+                sched::resched_after_wake(top, held);
             }
-            if (owed.lowered)
-            {
-                sched::reschedule(nullptr, held);
-            }
+            sched::resched_after_lend(held);
         }
 
         // `ep`'s server serves it no more, and gives back what its callers lent it: a dying one
         // has only the rest of its teardown left, and keeps it.
-        void server_ends(Endpoint* ep, ReleaseOwed* owed, Held held)
+        void server_ends(Endpoint* ep, Held held)
         {
             Thread* const server = ep->server;
             endpoint_server_clear(ep);
@@ -387,12 +378,7 @@ namespace kickos
             {
                 return;
             }
-            uint8_t const lent = server->prio;
             pi_settle(server, held);
-            if (server == sched::current() and server->prio != lent)
-            {
-                owed->lowered = true;
-            }
         }
 
         // `dropped` leaves a cap naming endpoint `obj` in the table of `closer`, by a close, a
@@ -401,7 +387,7 @@ namespace kickos
         // dead for good, and every parked sender is refused -KOS_ECONNREFUSED, the published
         // console while its task lives excepted.
         void endpoint_rights_dropped(Task const* closer, int obj, uint8_t dropped,
-                                     ReleaseOwed* owed, Held held)
+                                     Thread** top, Held held)
         {
             Endpoint* ep = kernel().endpoints.resolve(obj);
             if (ep == nullptr)
@@ -423,11 +409,11 @@ namespace kickos
                 if (ep->server != nullptr
                     and (ep->recv_holders == 0 or ep->server->task == closer))
                 {
-                    server_ends(ep, owed, held);
+                    server_ends(ep, held);
                 }
                 if (ep->recv_holders == 0)
                 {
-                    waiters_refuse(ep->recv_waiters, -KOS_EBADF, &owed->top, held);
+                    waiters_refuse(ep->recv_waiters, -KOS_EBADF, top, held);
                 }
             }
             if (not servable or endpoint_servable(ep))
@@ -437,18 +423,18 @@ namespace kickos
 #if KICKOS_AMP_NODE
             endpoint_far_held_refuse(ep, held);
 #endif
-            senders_refuse(ep, &owed->top, held);
+            senders_refuse(ep, top, held);
         }
 
         // Per-type release protocol of `e`, a copy of an entry the table of `closer` no longer
         // holds, its reference still counted. No kind refuses a close.
-        void obj_release_protocol(Task const* closer, CapEntry& e, ReleaseOwed* owed, Held held)
+        void obj_release_protocol(Task const* closer, CapEntry& e, Thread** top, Held held)
         {
             switch (static_cast<CapType>(e.type))
             {
             case CapType::CAP_ENDPOINT:
             {
-                endpoint_rights_dropped(closer, cap_obj(e), e.rights, owed, held);
+                endpoint_rights_dropped(closer, cap_obj(e), e.rights, top, held);
                 return;
             }
 #if KICKOS_HAVE_ASPACE
@@ -470,7 +456,7 @@ namespace kickos
             {
                 if ((e.rights & CAP_WAIT) != 0)
                 {
-                    notify_wait_dropped(cap_obj(e), &owed->top, held);
+                    notify_wait_dropped(cap_obj(e), top, held);
                 }
                 return;
             }
@@ -1229,16 +1215,16 @@ namespace kickos
         // An endpoint counts its receivers and its handout holders by right, and a notification its
         // waiters' capabilities, so a right given up here leaves them as a close of a cap carrying
         // it would.
-        ReleaseOwed owed;
+        Thread* top = nullptr;
         if (static_cast<CapType>(e->type) == CapType::CAP_ENDPOINT and dropped != 0)
         {
-            endpoint_rights_dropped(c->task, cap_obj(*e), dropped, &owed, held);
+            endpoint_rights_dropped(c->task, cap_obj(*e), dropped, &top, held);
         }
         if (static_cast<CapType>(e->type) == CapType::CAP_NOTIFY and (dropped & CAP_WAIT) != 0)
         {
-            notify_wait_dropped(cap_obj(*e), &owed.top, held);
+            notify_wait_dropped(cap_obj(*e), &top, held);
         }
-        release_settle(owed, held);
+        release_settle(top, held);
         return 0;
     }
 
@@ -1394,17 +1380,23 @@ namespace kickos
 
     namespace
     {
-        // Release ONE live entry of `t`'s table. Emptied first, the handle stale from there on, and
-        // the switch last: a sibling that runs meanwhile finds the slot free, and a caller slain
-        // there leaves nothing undone.
-        void entry_release(Task* t, uint32_t index, CapEntry* e, Held held)
+        // Release ONE live entry of `t`'s table, emptied first, the handle stale from there on. No
+        // switch: the highest thread readied, or null, for the caller's release_settle.
+        [[nodiscard]] Thread* entry_drop(Task* t, uint32_t index, CapEntry* e, Held held)
         {
             CapEntry detached = *e;
             cap_slot_vacate(&t->caps, index, e);
-            ReleaseOwed owed;
-            obj_release_protocol(t, detached, &owed, held);
+            Thread* top = nullptr;
+            obj_release_protocol(t, detached, &top, held);
             obj_ref_drop(detached, held);
-            release_settle(owed, held);
+            return top;
+        }
+
+        // entry_drop, and the switch last: a sibling that runs meanwhile finds the slot free, and a
+        // caller slain there leaves nothing undone.
+        void entry_release(Task* t, uint32_t index, CapEntry* e, Held held)
+        {
+            release_settle(entry_drop(t, index, e, held), held);
         }
     }
 
@@ -1538,7 +1530,8 @@ namespace kickos
 #endif
             // Release IRQ lines before the first teardown gap so supervisors can
             // claim them after an EPIPE wake. Keep this pass under one lock; both
-            // console reclaim paths rely on it. irq_live skips scanning non-IRQ tables.
+            // console reclaim paths rely on it, so no scheduler pass here: a line's release
+            // readies nobody. irq_live skips scanning non-IRQ tables.
             if (cap_end != 0 and emptied->caps.irq_live != 0)
             {
                 for (uint32_t k = 0; k < cap_end; k++)
@@ -1546,7 +1539,7 @@ namespace kickos
                     CapEntry* const e = cap_slot(emptied->caps.chunks, k);
                     if (e->type == static_cast<uint8_t>(CapType::CAP_IRQ))
                     {
-                        entry_release(emptied, k, e, lock);
+                        (void)entry_drop(emptied, k, e, lock);
                     }
                 }
             }

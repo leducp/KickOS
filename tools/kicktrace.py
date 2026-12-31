@@ -81,7 +81,7 @@ SYSCALL_NAME = {
     63: "thread_affinity", 65: "core_current",
     67: "task_cores", 68: "reply_recv",
     69: "notify_badge", 74: "window_get",
-    76: "task_state", 77: "thread_set_priority",
+    76: "task_state", 77: "thread_set_priority", 78: "thread_set_policy",
     79: "periph_disable", 80: "witness_uaccess", 81: "witness_rewinds",
     82: "word_wait", 83: "word_wake", 84: "endpoint_badge",
     85: "task_create",

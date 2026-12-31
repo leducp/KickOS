@@ -219,10 +219,20 @@ kos_thread_t kos_thread_self(void)
     return kickos::lock_id_handle(kickos_self_lock_id());
 }
 
-int kos_thread_set_priority(uint8_t priority)
+int kos_thread_set_priority(kos_thread_t thread, uint8_t priority)
 {
     return static_cast<int>(arch_syscall(KOS_SYS_THREAD_SET_PRIORITY,
-                                         static_cast<uintptr_t>(priority), 0, 0, 0, 0));
+                                         static_cast<uintptr_t>(thread),
+                                         static_cast<uintptr_t>(priority), 0, 0, 0));
+}
+
+int kos_thread_set_policy(kos_thread_t thread, enum kos_policy policy, kos_duration_t quantum)
+{
+    uint64_t const ns = static_cast<uint64_t>(quantum.ns);
+    return static_cast<int>(arch_syscall(KOS_SYS_THREAD_SET_POLICY,
+                                         static_cast<uintptr_t>(thread),
+                                         static_cast<uintptr_t>(policy), kos_u64_lo(ns),
+                                         kos_u64_hi(ns), 0));
 }
 
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,

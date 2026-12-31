@@ -407,6 +407,11 @@ namespace kickos
             attach_caps(g_closer, KICKOS_CAP_FIRST_DYNAMIC + 1);
             (void) publish_console_served_by(g_closer, KICKOS_CAP_FIRST_DYNAMIC, task(0));
             g_closer_cap = cap_handle_at(g_closer, KICKOS_CAP_FIRST_DYNAMIC);
+            {
+                IrqLock lock;
+                sched::reschedule(nullptr, lock);
+            }
+            ASSERT_EQ(sched::current(), g_closer) << "fixture: the closer holds the CPU";
 
             trace_reset();
             close_the_closers_cap();

@@ -267,8 +267,8 @@ as it is a decision and not an accident.
 The endpoint is intentionally the smallest thing that is a real IPC primitive. Three
 omissions are deliberate, not unfinished:
 
-- **No priority inheritance.** A thread parked on an endpoint carries an endpoint-kind
-  wait edge, not a mutex one, so the PI chain walk ([Chapter 2.3](priority-inheritance-lending-urgency.md)) correctly stops at it -- a
+- **No priority inheritance.** A thread parked in a plain send names an endpoint and nobody who owes
+  it an answer, so the PI chain walk ([Chapter 2.3](priority-inheritance-lending-urgency.md)) correctly stops at it -- a
   high-priority sender does *not* lend its urgency to a low-priority receiver. An endpoint
   is a rendezvous, not a lock: a plain send is owed nothing, so there is no transaction on
   whose behalf urgency could be lent. The mitigation is configuration: a server that must

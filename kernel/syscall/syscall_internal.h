@@ -335,9 +335,11 @@ namespace kickos
     int thread_affinity_call(kos_thread_t thread, uint32_t core_mask);
     int task_cores(kos_task_t task);
 #endif
-    // The caller's own base priority. Wider than the library's uint8_t, so a value that would
-    // truncate into range is refused rather than read.
-    int thread_set_priority(uint32_t priority);
+    // The base priority of a thread of the caller's task. Wider than the library's uint8_t, so a
+    // value that would truncate into range is refused rather than read.
+    int thread_set_priority(kos_thread_t thread, uint32_t priority);
+    // The kos_policy and the quantum of a thread of the caller's task.
+    int thread_set_policy(kos_thread_t thread, uint32_t policy, int64_t quantum_ns);
     // Cancels a task's whole group and drops the owner's hold, gated on the owner being the
     // caller's task. Never waits.
     int task_slay(kos_task_t task);

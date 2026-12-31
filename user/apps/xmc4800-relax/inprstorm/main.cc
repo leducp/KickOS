@@ -280,7 +280,7 @@ int main(int, char**)
         ksnprintf(e, sizeof(e), "[inprstorm] heartbeat spawn refused, errno %d", -p.error());
         kos_panic(e);
     }
-    int const rc = kos_thread_set_priority(1);
+    int const rc = kos_thread_set_priority(kos_thread_self(), 1);
     if (rc != 0)
     {
         char e[64];

@@ -188,6 +188,30 @@ kickos_add_unit_test(NAME sys_realtime SOURCES wall_clock.cc
 # What a join answers of an exit: the code, to the threads of the target's own task alone.
 kickos_add_unit_test(NAME sys_thread_join SOURCES thread_join.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
+# The priority and the policy of a thread of the caller's task, in every state it can be in, over the
+# real timer: at one kernel core, and at two for a thread another core runs.
+set(_sys_sched ${_sys_region} "${_k}/time/time.cc")
+kickos_add_kseam(kickos_kseam_sysdispatch_sched
+  EXTRA region_seam.cc stub_seam.cc ${_sys_sched}
+  INCLUDES "${_k}/syscall" "${CMAKE_CURRENT_SOURCE_DIR}")
+kickos_add_kseam(kickos_kseam_sysdispatch_sched_smp
+  EXTRA region_seam.cc stub_seam.cc ${_sys_sched}
+  INCLUDES "${_k}/syscall" "${CMAKE_CURRENT_SOURCE_DIR}"
+  POSTURE KICKOS_NUM_CORES=2 KICKOS_KERNEL_CORES=2 KICKOS_MULTICORE_MODEL_SHARED=1)
+foreach(_lib IN ITEMS kickos_kseam_sysdispatch_sched kickos_kseam_sysdispatch_sched_smp)
+  target_compile_definitions(${_lib} PRIVATE KFIXTURE_REAL_TIME=1)
+endforeach()
+kickos_add_unit_test(NAME sys_thread_sched SOURCES thread_sched.cc
+  LIBRARIES kickos_kseam_sysdispatch_sched)
+kickos_add_unit_test(NAME sys_thread_sched_smp SOURCES thread_sched.cc
+  LIBRARIES kickos_kseam_sysdispatch_sched_smp
+  TEST_PREFIX smp.)
+# A chain of loans through calls and a mutex, over the real endpoint calls: each way a link ends.
+kickos_add_unit_test(NAME sys_call_chain SOURCES call_chain.cc "${_k}/syscall/syscall_ipc.cc"
+  LIBRARIES kickos_kseam_sysdispatch_sched)
+kickos_add_unit_test(NAME sys_call_chain_smp SOURCES call_chain.cc "${_k}/syscall/syscall_ipc.cc"
+  LIBRARIES kickos_kseam_sysdispatch_sched_smp
+  TEST_PREFIX smp.)
 # The peripheral calls' place gate, the register bound and what the seams are handed.
 kickos_add_unit_test(NAME sys_periph_place SOURCES periph_place.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
@@ -223,7 +247,8 @@ target_compile_definitions(sys_witness_on PRIVATE KICKOS_WITNESS_UACCESS=1)
 kickos_add_unit_test(NAME sys_witness_off SOURCES witness_gate.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
 foreach(_gate IN ITEMS sys_ram_clear sys_ram_life spawn_unwind sys_shutdown sys_led_terminate sys_realtime sys_thread_join sys_periph_place sys_kconsole_flags sys_watch_decode sys_witness_on
-                       sys_witness_off sys_spawn_share sys_window_region)
+                       sys_witness_off sys_spawn_share sys_window_region sys_thread_sched sys_thread_sched_smp
+                       sys_call_chain sys_call_chain_smp)
   target_link_options(${_gate} PRIVATE -Wl,--gc-sections)
 endforeach()
 

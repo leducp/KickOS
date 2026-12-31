@@ -196,6 +196,11 @@ namespace kickos
         // span with, is the one switch away.
         void resched_after_wake(Thread* t, Held held);
 
+        // The pass of a span that may have moved the priority of the current thread or of a ready
+        // one, with pi_settle or pi_raise, and readied nobody. The span's last act, after the pass
+        // for what it woke. No pass from a current that has parked or exited.
+        void resched_after_lend(Held held);
+
 #if KICKOS_KERNEL_CORES > 1
         // Place READY t across cores and ask the core that takes it, without a local pass.
         // Required for each thread made ready that is not passed to the deferred reschedule.
@@ -240,6 +245,11 @@ namespace kickos
         // thread linked here is placed again, and a thread linked on a peer, or handed toward one,
         // is re-seated by that peer's dispatch.
         void set_prio(Thread* t, uint8_t p, Held held);
+
+        // Sets how `t` shares the core with its equals. A change ends the slice `t` is in: a
+        // running `t` starts a whole one now, on whichever core it runs, any other at its next run.
+        // Setting what `t` has already changes nothing. `t` keeps its place among its equals.
+        void set_policy(Thread* t, Policy policy, uint32_t quantum_ns, Held held);
 
         // What this death is, which is the one thing exit_current cannot derive: a fault
         // carries no cancel_kind, so a contained fault and an ordinary return arrive

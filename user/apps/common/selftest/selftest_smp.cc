@@ -1691,7 +1691,7 @@ namespace selftest
         ArmHold hold;
         TAP_HOLD(hold.thread(&x) and hold.thread(&w));
         // Nothing returns between the raise and the restore.
-        int const raised = kos_thread_set_priority(PD_HIGH);
+        int const raised = kos_thread_set_priority(kos_thread_self(), PD_HIGH);
         uint32_t const home = pl_core();
         uint32_t const iso = KOS_ISOLATED_CORES;
         uint32_t away = home;
@@ -1723,12 +1723,12 @@ namespace selftest
             // W running before the lowering is a non-event: only a span can stand for it.
             pd_spin(nullptr, PD_SETTLE_NS);
             early = g_pd_ran.load();
-            lowered = kos_thread_set_priority(PD_LOW);
+            lowered = kos_thread_set_priority(kos_thread_self(), PD_LOW);
             pd_spin(&g_pd_ran, STALL_TOLERANT_US * 1000ull);
             moved = g_pd_ran.load();
         }
         g_pd_stop = 1;
-        int const restored = kos_thread_set_priority(g_self->priority);
+        int const restored = kos_thread_set_priority(kos_thread_self(), g_self->priority);
         TAP_SKIP_UNLESS(away != home, "no non-isolated core beside main's");
         TAP_CHECK(x.valid() and w.valid());
         TAP_CHECK(hold.joined());

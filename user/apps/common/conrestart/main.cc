@@ -41,7 +41,7 @@ namespace
 int main(int, char**)
 {
     struct kos_event const events = kickos::apps::event("/self/events");
-    if (kos_thread_set_priority(ABOVE_DRIVER) != 0)
+    if (kos_thread_set_priority(kos_thread_self(), ABOVE_DRIVER) != 0)
     {
         exit(4);
     }
@@ -55,7 +55,7 @@ int main(int, char**)
     {
         exit(3);
     }
-    if (kos_thread_set_priority(BELOW_INIT) != 0)
+    if (kos_thread_set_priority(kos_thread_self(), BELOW_INIT) != 0)
     {
         exit(4);
     }

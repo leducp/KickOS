@@ -1910,11 +1910,6 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
 kos_thread_t kos_thread_self(void)
 {
     size_t const call = record("kos_thread_self", {});
-    if (not g_config.multicore)
-    {
-        finish(call, 0);
-        return KOS_THREAD_NONE;
-    }
     finish(call, 0);
     return INIT_THREAD;
 }
@@ -1943,13 +1938,17 @@ int kos_thread_affinity(kos_thread_t thread, uint32_t core_mask)
     return finish(call, static_cast<int>(core_mask));
 }
 
-int kos_thread_set_priority(uint8_t priority)
+int kos_thread_set_priority(kos_thread_t thread, uint8_t priority)
 {
-    size_t const call = record("kos_thread_set_priority", {priority});
+    size_t const call = record("kos_thread_set_priority", {thread, priority});
     int const rc = scripted(call);
     if (rc != 1)
     {
         return finish(call, rc);
+    }
+    if (thread != INIT_THREAD)
+    {
+        return finish(call, -KOS_EPERM);
     }
     if (priority < KICKOS_PRIO_MIN or priority > KICKOS_PRIO_MAX)
     {

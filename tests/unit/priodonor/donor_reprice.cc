@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Test effective-priority recomputation after a donor's priority rises.
-// IPC edges do not propagate boosts like mutex chains, so the donee's cached
-// priority can be stale. Exercise each donor source using the same
-// set_prio(thread_effective_prio(...)) update as the kernel.
+// The recompute reads each donor's priority of the moment. sched::set_prio moves one thread and
+// walks no chain, so these arms leave the donee's own priority behind and ask the recompute alone.
 
 #include <kickos/endpoint.h>
 #include <kickos/instance.h>
@@ -138,4 +136,23 @@ TEST_F(PrioDonor, the_funnel_falls_back_to_the_anchor_when_the_donor_unlinks)
     EXPECT_EQ(thread_effective_prio(server), PRIO_DONEE)
         << "the URGENT the arms above read came from this donor's membership and from nothing "
            "else in the fixture";
+}
+
+// The raise a mutex's holder is given goes on to the server of a call that holder waits in, and
+// not to a receiver of a plain send, which lends nothing.
+TEST_F(PrioDonor, a_raise_goes_on_through_a_call_and_stops_at_a_plain_send)
+{
+    IrqLock lock;
+    Thread* const server = spawn(0, PRIO_DONEE);
+    Endpoint* const ep = endpoint();
+    endpoint_server_set(ep, server);
+    Thread* const holder = spawn(1, PRIO_DONOR);
+    park_plain_sender(holder, ep);
+    pi_raise(holder, PRIO_DONOR + 1u, lock);
+    EXPECT_EQ(holder->prio, PRIO_DONOR + 1u);
+    EXPECT_EQ(server->prio, PRIO_DONEE);
+
+    holder->call_state = CALL_SEND_WAIT;
+    pi_raise(holder, PRIO_URGENT, lock);
+    EXPECT_EQ(server->prio, PRIO_URGENT);
 }

@@ -10,6 +10,7 @@
 
 #include <kickos/arch/arch.h>
 #include <kickos/kernel.h>
+#include <kickos/sched.h>
 
 namespace consoleleaves
 {
@@ -59,5 +60,9 @@ namespace kickos
 {
     __attribute__((weak)) Thread* cap_stdout_restore(bool, Held) { return nullptr; }
     __attribute__((weak)) Thread* cap_console_serve(Held) { return nullptr; }
+    namespace sched
+    {
+        __attribute__((weak)) void resched_after_lend(Held) {}
+    }
     bool dev_window_held_by(uintptr_t base, size_t size, Task const*) { return not dev_window_free(base, size); }
 }

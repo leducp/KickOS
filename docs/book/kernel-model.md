@@ -117,8 +117,9 @@ thread, it comes back to the rest of its quantum. This is the classic real-time 
 behaviour is easy to state, which is what predictability needs.
 
 A task also carries a **priority ceiling**, granted when the task is created. Its
-threads may set their own priorities freely below it, but never above, so an
-unprivileged thread cannot take the top of the run queue.
+threads may set their own priority and each other's freely up to it, but never above, so an
+unprivileged thread cannot take the top of the run queue. They may change each other's policy and
+quantum too. No thread changes how a thread of another task is scheduled.
 
 **How it is done.** The policy lives behind a small set of `policy_*` functions
 declared in `kernel/include/kickos/sched.h`, implemented by

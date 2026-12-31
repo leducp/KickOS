@@ -104,8 +104,7 @@ namespace kickos
     }
 
     // sched::set_prio is the sole writer of an effective priority. Inheritance stops at a plain
-    // word: a thread parked on one answers nullptr from wait_mutex(), so the chain walk stops
-    // there.
+    // word: a thread parked on one lends to nobody (pi_next), so the chain walk stops there.
     namespace
     {
         void held_push(Thread* owner, WordRecord* m)
@@ -330,14 +329,21 @@ namespace kickos
 
     namespace
     {
+        // Who the parked `o` lends to: the holder of the mutex it waits for, the thread that
+        // received its call, or the one serving the endpoint its call waits on.
         Thread* pi_next(Thread const* o)
         {
             WordRecord const* const m = o->wait_mutex();
-            if (m == nullptr)
+            if (m != nullptr)
             {
-                return nullptr;
+                return m->owner;
             }
-            return m->owner;
+            Endpoint const* const e = o->wait_endpoint();
+            if (e != nullptr and o->call_state == CALL_SEND_WAIT)
+            {
+                return e->server;
+            }
+            return o->wait_server();
         }
 
         // A parked thread's priority moved: the tasks a waiter on a watch lends to are owed a
@@ -352,7 +358,7 @@ namespace kickos
 
         // Stops at the first thread already at or above `p`, what it waits on having it too, which
         // ends one turn of a cycle: the threads of a cycle, all parked, share one priority, the
-        // highest lent to any of them, until the wait with a limit in it ends.
+        // highest lent to any of them, until one of its waits ends.
         void pi_raise_chain(Thread* o, uint8_t p, Held held)
         {
             while (o != nullptr and o->prio < p)

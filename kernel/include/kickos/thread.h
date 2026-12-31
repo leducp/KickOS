@@ -67,7 +67,7 @@ namespace kickos
     enum WaitKind : uint8_t
     {
         WAIT_NONE = 0,
-        WAIT_MUTEX,     // wait_obj: the word's PI WordRecord. The PI chain-walk edge.
+        WAIT_MUTEX,     // wait_obj: the word's PI WordRecord. The deadlock walk's edge.
         WAIT_NOTIFY, // wait_obj: the Notification; on its waiters, through notify_next
         WAIT_EP_SEND,   // wait_obj: the Endpoint; on its send_waiters
         WAIT_EP_RECV,   // wait_obj: the Endpoint; on its recv_waiters
@@ -404,7 +404,7 @@ namespace kickos
         }
 
         // The wait edge, narrowed to one kind each. TOTAL: every other kind answers
-        // nullptr, which is what terminates the PI chain walk at a non-mutex park.
+        // nullptr, which is what ends a chain walk at a park that lends to nobody.
         WordRecord* wait_mutex() const
         {
             if (wait_kind != WAIT_MUTEX)

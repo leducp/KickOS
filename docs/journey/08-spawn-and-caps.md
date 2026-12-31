@@ -965,8 +965,8 @@ reaches `handle_close`:
         return 0;
 ```
 
-`entry_release` copies the entry, then does steps 2 to 4 on the copy. If one of them made a switch
-due, it takes it as its very last act.
+`entry_release` copies the entry, then does steps 2 to 4 on the copy. Its very last act is a scheduler
+pass: one of them may have woken a thread, or taken back a priority the caller was lent.
 
 Four steps:
 

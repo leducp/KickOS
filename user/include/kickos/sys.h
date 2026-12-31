@@ -446,14 +446,27 @@ int kickos_mutex_lock(kos_mutex_t* m, int64_t ns, uint32_t kind);
 // Give back unrepaired a mutex taken with -KOS_EOWNERDEAD: the next taker, a waiter first, is told
 // as the caller was. Answers as kos_mutex_unlock.
 int kickos_mutex_unlock_dead(kos_mutex_t* m);
-// Set the CALLING thread's base priority. Lowering is always allowed; raising is allowed up to
-// the calling task's declared priority ceiling. A thread boosted by priority
-// inheritance keeps the boost: the call moves the base it falls back to once the boost ends. A
-// lowering that lets a ready thread outrank the caller switches to it before this returns, the
-// caller queued behind the threads already ready at its new priority.
+// Set the base priority of a thread of the caller's task, kos_thread_self() for its own, as
+// pthread_setschedprio does. Lowering is always allowed; raising is allowed up to the task's
+// declared priority ceiling. It counts at once, wherever the thread runs or waits: in the queue it
+// waits in, and for the threads it lends its priority to. The one exception is a lowering of one of
+// several threads that wait for each other in a ring: it counts once one of those waits ends. A
+// thread boosted by priority inheritance keeps the boost: the call moves the base it falls back to
+// once the boost ends. A raised thread queues behind the threads already ready at its new priority,
+// and a lowered one ahead of them. Two lowered ones go behind them: a caller that lowers itself, and
+// a KOS_POLICY_RR thread with a quantum that is not inside a slice it began at its own priority.
+// Where the change leaves a ready thread above the caller, it runs before this returns.
 // Returns 0 or -KOS_E*: EINVAL outside KICKOS_PRIO_MIN to KICKOS_PRIO_MAX, EPERM above the
-// ceiling.
-int kos_thread_set_priority(uint8_t priority);
+// ceiling or for another task's thread, EBADF for an invalid or exited handle.
+int kos_thread_set_priority(kos_thread_t thread, uint8_t priority);
+// Set the policy of a thread of the caller's task, kos_thread_self() for its own: how it shares a
+// core with the threads of its priority. `quantum` is the slice of KOS_POLICY_RR, in time the
+// thread runs, and 0 never slices. A change ends the slice the thread is in: a running thread starts
+// a whole one at once, on whichever core it runs, and any other at its next run. Setting what the
+// thread already has changes nothing. The thread keeps its place among the threads of its priority.
+// Returns 0 or -KOS_E*: EINVAL for an unknown policy, or a quantum below 0 or above UINT32_MAX
+// nanoseconds, EPERM for another task's thread, EBADF for an invalid or exited handle.
+int kos_thread_set_policy(kos_thread_t thread, enum kos_policy policy, kos_duration_t quantum);
 
 // The core grant of `task`, KOS_TASK_NONE for the caller's own, as its declaration gave it
 // (its creator's grant where it declares none). The mask (non-negative), or -KOS_E*:

@@ -1045,6 +1045,7 @@ namespace kickos
         console_on_driver_death();
         // One switch, last: a caller slain while switched out runs nothing past it.
         console_wake(lock, cap_stdout_restore(served, lock));
+        sched::resched_after_lend(lock);
         return true;
     }
 

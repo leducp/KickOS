@@ -136,6 +136,11 @@ namespace kickos
         return c->switch_count;
     }
 
+    bool policy_sliced(Thread const*)
+    {
+        return true;
+    }
+
     void policy_on_switch_in(Thread*, uint64_t now)
     {
         g_switch_ins++;

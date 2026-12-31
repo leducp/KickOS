@@ -145,6 +145,10 @@ namespace kickos
     // comparator for it.
     void ktime_slice_start(Thread* t, Held held);
 
+    // Arms the comparator for `t`, which this core now runs, sliced or not: ktime_slice_start or
+    // ktime_rearm.
+    void ktime_seat(Thread* t, Held held);
+
     // Settles the landing a booking left owed: ktime_slice_start for the landed thread. A no-op
     // when none is owed.
     void ktime_land(Held held);
