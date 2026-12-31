@@ -816,14 +816,14 @@ $8 = 0x1a06
 (gdb) p $k->word_active
 $9 = (kickos::WordRecord *) 0x0 <g_isr_vector>
 (gdb) finish
-Value returned is $10 = -130
+Value returned is $10 = -142
 (gdb) p/x *(unsigned*)$va
 $11 = 0x2
 ```
 
 The word holds `0x1a06`: the low eight bits are 6, so slot 5, and the generation above them is 26.
 Slot 5 is `odSolo`, with that same id, and `EXITED`. Nobody waits, so there is no record. The lock
-returns `-130`, `-KOS_EOWNERDEAD`, and the word now holds `main`'s id, 2.
+returns `-142`, `-KOS_EOWNERDEAD`, and the word now holds `main`'s id, 2.
 
 **Why, and the contract:** [Book: Priority inheritance, "Owner-died"](../book/priority-inheritance-lending-urgency.md),
 [Reference: invariants](../reference/invariants.md) (`mutex-owner-death-reaches-the-next-taker`)
@@ -1433,11 +1433,11 @@ list at all, and keeps its id for the next taker to find dead (Stop 8).
 ```
 (gdb) break kickos::thread_abort_park if t->wait_kind == kickos::WAIT_MUTEX
 (gdb) continue
-Breakpoint 1, kickos::thread_abort_park (t=0x20004288 <kickos::(anonymous namespace)::system_pools+14152>, result=-110, held=...) at .../kernel/thread/park.cc:132
+Breakpoint 1, kickos::thread_abort_park (t=0x20004288 <kickos::(anonymous namespace)::system_pools+14152>, result=-116, held=...) at .../kernel/thread/park.cc:132
 (gdb) p t->name
 $1 = "main", '\000' <repeats 11 times>
 (gdb) p result
-$2 = -110
+$2 = -116
 (gdb) p $m = (kickos::WordRecord*)t->wait_obj
 $3 = (kickos::WordRecord *) 0x20005188 <kickos::(anonymous namespace)::system_pools+17992>
 (gdb) p/x *$m
@@ -1474,7 +1474,7 @@ Value returned is $16 = 0
 $17 = 0x0
 ```
 
-`-110` is `-KOS_ETIMEDOUT`. `main` was the record's only waiter, so the record is free afterwards.
+`-116` is `-KOS_ETIMEDOUT`. `main` was the record's only waiter, so the record is free afterwards.
 `cycA` was at its base priority, so there was no loan to take back, and it stays at 10. The word still carries the waiters bit, so `cycA`'s unlock enters the kernel, finds no
 record and clears the word to 0.
 
@@ -1505,13 +1505,13 @@ $8 = 0x1a05
 (gdb) p/x *(unsigned*)$va
 $9 = 0x1a05
 (gdb) p $w->wait_result
-$10 = -130
+$10 = -142
 (gdb) p $k->currents.cells[0]->name
 $11 = "odWt", '\000' <repeats 11 times>
 ```
 
 At the death the word names `odOwn`, with the waiters bit, and `odOwn` runs at the 12 it borrows.
-After the hand-over the word names `odWt` alone, `odWt`'s lock will return `-130`, `-KOS_EOWNERDEAD`,
+After the hand-over the word names `odWt` alone, `odWt`'s lock will return `-142`, `-KOS_EOWNERDEAD`,
 and `odWt` already has the CPU. The value of `wait_va` and the ids differ from build to build.
 
 **Why, and the contract:** [Book: Priority inheritance, "Owner-died"](../book/priority-inheritance-lending-urgency.md),

@@ -322,7 +322,7 @@ namespace
         EXPECT_EQ(g_sem.native()->word, 0u);
     }
 
-    // The std::errc `call` throws, or 0 where it returns.
+    // The errno `call` throws, or 0 where it returns.
     template <class Call>
     int thrown_by(Call call)
     {
@@ -345,13 +345,13 @@ namespace
     TEST_F(KosLocks, a_lock_throws_what_std_mutex_throws)
     {
         g_a.lock();
-        EXPECT_EQ(refusal_of(g_a), static_cast<int>(std::errc::resource_deadlock_would_occur));
+        EXPECT_EQ(refusal_of(g_a), KOS_EDEADLK);
         held(g_b, -KOS_EDEADLK);
-        EXPECT_EQ(refusal_of(g_b), static_cast<int>(std::errc::resource_deadlock_would_occur));
+        EXPECT_EQ(refusal_of(g_b), KOS_EDEADLK);
         held(g_b, -KOS_EFAULT);
-        EXPECT_EQ(refusal_of(g_b), static_cast<int>(std::errc::bad_address));
+        EXPECT_EQ(refusal_of(g_b), KOS_EFAULT);
         held(g_b, -KOS_EINVAL);
-        EXPECT_EQ(refusal_of(g_b), static_cast<int>(std::errc::invalid_argument));
+        EXPECT_EQ(refusal_of(g_b), KOS_EINVAL);
         EXPECT_FALSE(g_b.try_lock_for(1ms));
         EXPECT_EQ(g_given_back, 0u);
     }
@@ -359,8 +359,8 @@ namespace
     TEST_F(KosLocks, a_dead_holders_mutex_is_refused_and_given_back_dead)
     {
         held(g_a, -KOS_EOWNERDEAD);
-        EXPECT_EQ(refusal_of(g_a), static_cast<int>(std::errc::owner_dead));
-        EXPECT_EQ(refusal_of(g_a), static_cast<int>(std::errc::owner_dead));
+        EXPECT_EQ(refusal_of(g_a), KOS_EOWNERDEAD);
+        EXPECT_EQ(refusal_of(g_a), KOS_EOWNERDEAD);
         EXPECT_FALSE(g_a.try_lock());
         EXPECT_FALSE(g_a.try_lock_for(1ms));
         EXPECT_FALSE(g_a.try_lock_until(steady_clock::time_point(1h)));
@@ -370,7 +370,7 @@ namespace
 
     TEST_F(KosLocks, an_unlock_by_a_thread_that_does_not_hold_it_throws)
     {
-        int const not_permitted = static_cast<int>(std::errc::operation_not_permitted);
+        int const not_permitted = KOS_EPERM;
         EXPECT_EQ(thrown_by([] { g_a.unlock(); }), not_permitted);
         g_a.native()->word = OTHER;
         EXPECT_EQ(thrown_by([] { g_a.unlock(); }), not_permitted);

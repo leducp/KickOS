@@ -26,7 +26,7 @@ entry 0x40800000
 
 [uartserve] PASS open (57603)
 [uartserve] PASS write (7)
-[uartserve] PASS a rate past the divider refused (-95)
+[uartserve] PASS a rate past the divider refused (-134)
 [uartserve] PASS plain send (4)
 [uartserve] PASS flush (0)
 [uartserve] rx ready

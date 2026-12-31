@@ -40,7 +40,7 @@
 
 // Casting a value the enumeration cannot represent is what the guard below prevents; the
 // range is the smallest bit-field holding every enumerator, so this is the bound to test.
-static_assert(KOS_EOWNERDEAD < 256, "kos_errno no longer fits the range kos_strerror guards");
+static_assert(KOS_ENOTIFY < 256, "kos_errno no longer fits the range kos_strerror guards");
 
 char const* kos_strerror(int rc)
 {

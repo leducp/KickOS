@@ -6,7 +6,7 @@
 # image and assert its slay answered 0 within its own bound.
 #
 # The bound is the image's, not this gate's: a kernel that never displaces the victim answers
-# -KOS_ETIMEDOUT (-110) and prints FAIL, so the failure arrives as a verdict with a reason
+# -KOS_ETIMEDOUT (-116) and prints FAIL, so the failure arrives as a verdict with a reason
 # rather than as this script's patience running out.
 #
 #   check_slaypeer.sh <slaypeer.elf>

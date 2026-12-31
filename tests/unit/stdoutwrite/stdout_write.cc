@@ -433,7 +433,7 @@ namespace
         reset({-KOS_EBADF}, {-KOS_ECANCELED});
         errno = 0;
         EXPECT_EQ(_write(1, "line\n", 5), -1);
-        EXPECT_EQ(errno, ECANCELED);
+        EXPECT_EQ(errno, KOS_ECANCELED);
     }
 
     // write(2) answers the count where any byte went, the error the kernel gave only where none

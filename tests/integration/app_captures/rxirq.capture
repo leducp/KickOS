@@ -12,9 +12,9 @@
 
 [rxirq] pinmux P07 rc 0 (want 0)
 [rxirq] trigger P07 low rc 0 (want 0)
-[rxirq] cycle 1: pad 0/1, low woke rc 0 bits 0x1, high rc -110
-[rxirq] cycle 2: pad 0/1, low woke rc 0 bits 0x1, high rc -110
-[rxirq] cycle 3: pad 0/1, low woke rc 0 bits 0x1, high rc -110
-[rxirq] cycle 4: pad 0/1, low woke rc 0 bits 0x1, high rc -110
-[rxirq] cycle 5: pad 0/1, low woke rc 0 bits 0x1, high rc -110
+[rxirq] cycle 1: pad 0/1, low woke rc 0 bits 0x1, high rc -116
+[rxirq] cycle 2: pad 0/1, low woke rc 0 bits 0x1, high rc -116
+[rxirq] cycle 3: pad 0/1, low woke rc 0 bits 0x1, high rc -116
+[rxirq] cycle 4: pad 0/1, low woke rc 0 bits 0x1, high rc -116
+[rxirq] cycle 5: pad 0/1, low woke rc 0 bits 0x1, high rc -116
 [rxirq] PASS (one wake per low drive, none while high)

@@ -211,9 +211,9 @@ tests/integration/check_rxirq.sh|rxirq.capture||trigger|order|[rxirq] pinmux P07
 tests/integration/check_rxirq.sh|rxirq.capture||cycle|cut|[rxirq] cycle 3:|
 tests/integration/check_rxirq.sh|rxirq.capture||cycle|swap|cycle 4: pad 0/1,|cycle 4: pad 0/1;
 tests/integration/check_rxirq.sh|rxirq.capture||pad|swap|cycle 1: pad 0/1|cycle 1: pad 1/1
-tests/integration/check_rxirq.sh|rxirq.capture||wake|swap|cycle 2: pad 0/1, low woke rc 0|cycle 2: pad 0/1, low woke rc -110
+tests/integration/check_rxirq.sh|rxirq.capture||wake|swap|cycle 2: pad 0/1, low woke rc 0|cycle 2: pad 0/1, low woke rc -116
 tests/integration/check_rxirq.sh|rxirq.capture||wake|swap|cycle 3: pad 0/1, low woke rc 0 bits 0x1|cycle 3: pad 0/1, low woke rc 0 bits 0x0
-tests/integration/check_rxirq.sh|rxirq.capture||quiet|swap|0x1, high rc -110|0x1, high rc 0
+tests/integration/check_rxirq.sh|rxirq.capture||quiet|swap|0x1, high rc -116|0x1, high rc 0
 tests/integration/check_rxirq.sh|rxirq.capture||pass|order|[rxirq] cycle 5:|[rxirq] PASS
 tests/integration/check_rxirq.sh|rxirq.capture||pass|drop|[rxirq] PASS|
 tests/integration/check_rxirq.sh|rxirq.capture||error|after|[rxirq] cycle 5:|[rxirq] FAIL
@@ -350,7 +350,7 @@ tests/integration/check_drvready.sh|drvready.capture||never|drop|[latecon] never
 tests/integration/check_drvready.sh|drvready.capture||reclaimed|drop|console reclaimed|
 tests/integration/check_drvready.sh|drvready.capture||reclaimed|order|[latecon] never ready|console reclaimed
 tests/integration/check_drvready.sh|drvready.capture||late|drop|[latecon] ready late|
-tests/integration/check_drvready.sh|drvready.capture||failed|swap|with status 110|with status 5
+tests/integration/check_drvready.sh|drvready.capture||failed|swap|with status 116|with status 5
 tests/integration/check_drvready.sh|drvready.capture||pass|drop|[drvready] PASS|
 tests/integration/check_drvready.sh|drvready.capture||pass|order|[latecon] ready late|[drvready] PASS
 tests/integration/check_drvready.sh|drvready.capture||error|after|[latecon] ready late|[drvready] FAIL
@@ -429,7 +429,7 @@ tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.captu
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||stopped|swap|then 6 200 ms|then 206 200 ms
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||stopped|swap|count read 6, then 6|count read 3, then 3
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||epipe|drop|ampping: gate: node 0's call parked|
-tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||epipe|swap|ended rc -32,|ended rc -110,
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||epipe|swap|ended rc -32,|ended rc -116,
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||epipe|swap|ended rc -32,|ended rc 4,
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||epipe|swap|after the stop rc -32|after the stop rc 4
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||call|drop|ampping: node 0 calls node 1 port 3|
@@ -653,6 +653,7 @@ tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||peer
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||main-ok-file_lock|drop|libcmix main: ok file_lock|
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||main-ok-profile|drop|libcmix main: ok profile|
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||peer-ok-thread|drop|libcmix peer: ok thread|
+tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||main-ok-errno|drop|libcmix main: ok errno|
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||peer-thread-profile|swap|libcmix peer: thread profile nano|libcmix peer: thread profile full
 tests/integration/check_libcmix.sh;--main;nano;--peer;full|libcmix-nano.capture||main-thread-profile|swap|libcmix main: thread profile nano|libcmix main: thread profile full
 tests/integration/check_libcmix.sh;--main;nano;--peer;full|libcmix-nano.capture||peer-ok-profile|drop|libcmix peer: ok profile|
@@ -675,7 +676,7 @@ tests/integration/check_uatomic.sh|uatomic.capture||done|drop|uatomic: done|
 tests/integration/check_uatomic.sh|uatomic.capture||arm|after|uatomic: ok int 70656|uatomic: FAIL byte 1, want 0
 tests/integration/check_slaypeer.sh|slaypeer.capture||setup|after|slay rc: 0|[slaypeer] ERROR: planted
 tests/integration/check_slaypeer.sh|slaypeer.capture||kept|after|slay rc: 0|[slaypeer] SLAYPEER FAIL: planted
-tests/integration/check_slaypeer.sh|slaypeer.capture||rc|swap|slay rc: 0|slay rc: -110
+tests/integration/check_slaypeer.sh|slaypeer.capture||rc|swap|slay rc: 0|slay rc: -116
 tests/integration/check_slaypeer.sh|slaypeer.capture||pass|drop|SLAYPEER PASS|
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||arm|drop|[chaincheck] ok - printf %hd negative|
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||arm|after|[chaincheck] ok - printf %lx|[chaincheck] ok - printf %f 1
@@ -1187,19 +1188,19 @@ tests/integration/check_qemu_panicgate.sh;[panicgate] the task ended with KOS_EX
 tests/integration/check_mpu_fault.sh;panic;mpu_fault|mpu_fault-panic.capture||marker|drop|=== MPU FAULT|
 tests/integration/check_mpu_fault.sh;panic;mpu_fault|mpu_fault-panic.capture||address|swap|MMFAR=0x20011000|MMFAR=0x20011004
 tests/integration/check_mpu_fault.sh;panic;mpu_fault|mpu_fault-panic.capture||control|drop|A: my region ok|
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||panic|after|[rebootdemo] reboot declined: rc=-38|=== FATAL ===
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||fault|after|[rebootdemo] reboot declined: rc=-38|=== THREAD FAULT === thread 'main' killed, system continues
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||fault|after|[rebootdemo] reboot declined: rc=-38|arch_reboot: the reset was requested and did not take
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||panic|after|[rebootdemo] reboot declined: rc=-88|=== FATAL ===
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||fault|after|[rebootdemo] reboot declined: rc=-88|=== THREAD FAULT === thread 'main' killed, system continues
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||fault|after|[rebootdemo] reboot declined: rc=-88|arch_reboot: the reset was requested and did not take
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||announce|drop|[rebootdemo] KickOS reboot-to-bootloader demo|
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||announce|last-drop|[rebootdemo] KickOS reboot-to-bootloader demo|
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||countdown|drop|[rebootdemo] handing the chip to its bootloader in 3s|
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||countdown|last-drop|[rebootdemo] handing the chip to its bootloader in 3s|
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||decline|drop|[rebootdemo] reboot declined: rc=-38|
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||decline|last-drop|[rebootdemo] reboot declined: rc=-38|
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||decline|swap|rc=-38|rc=-1
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||decline|last-swap|rc=-38|rc=-5
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||reset|after|[rebootdemo] reboot declined: rc=-38|[rebootdemo] reset declined: rc=-38
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||order|order|[rebootdemo] handing the chip to its bootloader in 3s|[rebootdemo] reboot declined: rc=-38
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||decline|drop|[rebootdemo] reboot declined: rc=-88|
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||decline|last-drop|[rebootdemo] reboot declined: rc=-88|
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||decline|swap|rc=-88|rc=-1
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||decline|last-swap|rc=-88|rc=-5
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||reset|after|[rebootdemo] reboot declined: rc=-88|[rebootdemo] reset declined: rc=-88
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||order|order|[rebootdemo] handing the chip to its bootloader in 3s|[rebootdemo] reboot declined: rc=-88
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||second-boot|cut|KickOS unknown||cut|KickOS 0.5.1|
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||second-boot|cut|KickOS unknown||last-drop|KickOS 0.5.1|
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||same-image|last-swap|commit  70a1a9b4|commit  70a1a9b5
@@ -1211,8 +1212,8 @@ tests/integration/check_reboot.sh;reset|rebootdemo-reset-cutbanner.capture||same
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|announce|drop|[rebootdemo] KickOS reboot-to-bootloader demo|
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|countdown|drop|[rebootdemo] handing the chip to its bootloader in 3s|
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|order|order|[rebootdemo] KickOS reboot-to-bootloader demo|[rebootdemo] handing the chip to its bootloader in 3s
-tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|decline|after|[rebootdemo] handing the chip to its bootloader in 3s|[rebootdemo] reboot declined: rc=-38
-tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|reset|after|[rebootdemo] handing the chip to its bootloader in 3s|[rebootdemo] reset declined: rc=-38
+tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|decline|after|[rebootdemo] handing the chip to its bootloader in 3s|[rebootdemo] reboot declined: rc=-88
+tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|reset|after|[rebootdemo] handing the chip to its bootloader in 3s|[rebootdemo] reset declined: rc=-88
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|reboot|after|[rebootdemo] handing the chip to its bootloader in 3s|   KickOS 0.5.1  -  microkernel RTOS
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|panic|after|[rebootdemo] handing the chip to its bootloader in 3s|=== FATAL ===
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|fault|after|[rebootdemo] handing the chip to its bootloader in 3s|arch_reboot: rp2040 _reset_to_usb_boot returned
@@ -1230,7 +1231,7 @@ tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKO
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||announce|drop|[rebootdemo] KickOS reboot-to-bootloader demo|
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||countdown|drop|[rebootdemo] handing the chip to its bootloader in 3s|
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||decline|drop|reboot declined: rc=-1|
-tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||decline|swap|reboot declined: rc=-1|reboot declined: rc=-38
+tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||decline|swap|reboot declined: rc=-1|reboot declined: rc=-88
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||reset|drop|reset declined: rc=-1|
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||no-banner|swap|KickOS 0.5.1|KickOS
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||reboot|after|reset declined: rc=-1|   KickOS 0.5.1  -  microkernel RTOS

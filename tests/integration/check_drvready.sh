@@ -32,7 +32,7 @@ jafter reclaimed "$AT" 'kernel: console driver task ended, console reclaimed' "t
 jafter late "$AT" '[latecon] ready late' "the second instance's line"
 _late=$AT
 # ETIMEDOUT.
-jafter failed 1 'init: `console` failed to start: it ended with status 110 before its first receive' \
+jafter failed 1 'init: `console` failed to start: it ended with status 116 before its first receive' \
     "the init's line on the failed start"
 jafter pass "$_late" '[drvready] PASS' "the client's line, served by the second instance"
 status_clause "drvready ends with status 0" 0

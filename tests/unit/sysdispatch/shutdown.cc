@@ -228,7 +228,7 @@ namespace kickos
                         fprintf(stderr, "first %d second %d\n", first, second);
                         exit(0);
                     },
-                    ::testing::ExitedWithCode(0), "first 0 second -114");
+                    ::testing::ExitedWithCode(0), "first 0 second -120");
             }
 
             // Root's end is the system's end, so root panics it holding nothing.

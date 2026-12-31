@@ -1143,7 +1143,7 @@ tasks:
   console opens the host's stream with the banner's identity rows.
 - One that cannot start ends with the errno as its status: 2 for a device that is not the chip's USB controller, or,
   on the RT1062, one with no `dma` line; 5 for a controller that does not end its reset; 9 for a task with no
-  `watches`; 13 for a device the task does not hold; 22 for wrong arguments, or a `dma` line that is too small; 110 for a
+  `watches`; 13 for a device the task does not hold; 22 for wrong arguments, or a `dma` line that is too small; 116 for a
   core that stays a USB host, on the CV1800B.
 - It also ends, with status 5, when the controller reports an error it cannot recover from. `restart` in the
   composition starts it again, and the host sees the port leave and come back.

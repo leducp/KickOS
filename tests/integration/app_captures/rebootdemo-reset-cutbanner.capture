@@ -38,7 +38,7 @@ entry 0x40800000
 
 [rebootdemo] KickOS reboot-to-bootloader demo
 [rebootdemo] handing the chip to its bootloader in 3s
-[rebootdemo] reboot declined: rc=-38
+[rebootdemo] reboot declined: rc=-88
 ESP-ROM:esp32c6-20220919
 Build:Sep 19 2022
 rst:0x3 (LP_SW_HPSYS),boot:0xc (SPI_FAST_FLASH_BOOT)
@@ -64,4 +64,4 @@ entry 0x40800000
 
 [rebootdemo] KickOS reboot-to-bootloader demo
 [rebootdemo] handing the chip to its bootloader in 3s
-[rebootdemo] reboot declined: rc=-38
+[rebootdemo] reboot declined: rc=-88

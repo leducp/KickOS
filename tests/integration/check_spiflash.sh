@@ -17,7 +17,7 @@ WHO="${2:?$_usage}"
 NM="${3:?$_usage}"
 case "$WHO" in
     service) clients=1 call=connect no_select=-13 ;;
-    own) clients=0 call=open no_select=-95 ;;
+    own) clients=0 call=open no_select=-134 ;;
     *) fail "$_usage" ;;
 esac
 [ -f "$elf" ] || fail "no image at $elf"
@@ -42,8 +42,8 @@ printf '%s\n' "$OUT" | grep -qxF '[spiflash] PASS' || fail "spiflash did not rea
 
 # 25 MHz over 26, the first even divider at or above 25, and over 2.
 for _line in "PASS bus $call (0)" 'PASS device open at 1000000 Hz (961538)' 'PASS device open at the fastest (12500000)' \
-             'PASS least significant bit first refused (-95)' "PASS a chip select refused ($no_select)" \
-             'PASS a rate under the slowest refused (-95)' 'PASS no rate refused (-22)' \
+             'PASS least significant bit first refused (-134)' "PASS a chip select refused ($no_select)" \
+             'PASS a rate under the slowest refused (-134)' 'PASS no rate refused (-22)' \
              'PASS identity in 20 bytes (20)' 'identity 20 20 15' 'PASS identity in 3 bytes (3)' \
              'PASS one byte (1)' 'PASS three bytes (3)' \
              'PASS the same identity at the fastest (8)' 'PASS read data (212)'; do

@@ -723,7 +723,7 @@ returning to idle in between.
 `finish`, and read the interrupt control register `ICSR` at 0xE000ED04:
 
 ```
-Breakpoint 8, kickos::thread_abort_park (t=0x20002660 <kickos::(anonymous namespace)::system_pools+6944>, result=-110, held=...) at .../kernel/thread/park.cc:132
+Breakpoint 8, kickos::thread_abort_park (t=0x20002660 <kickos::(anonymous namespace)::system_pools+6944>, result=-116, held=...) at .../kernel/thread/park.cc:132
 (gdb) p t->name
 $13 = "ping", '\000' <repeats 11 times>
 (gdb) p t->wait_kind
@@ -742,7 +742,7 @@ kickos::ktime_on_timer () at .../kernel/time/time.cc:398
 $17 = 0x1000e80f
 ```
 
-`result=-110` is `-KOS_ETIMEDOUT`. `from` is idle's context (0x20000640, idle's control block sits
+`result=-116` is `-KOS_ETIMEDOUT`. `from` is idle's context (0x20000640, idle's control block sits
 in the kernel instance itself), `to` is `ping`'s. In
 `ICSR`, bit 28 (0x10000000) is PendSV pending, and the low byte 0x0f says the active exception is
 still SysTick.
@@ -783,7 +783,7 @@ Breakpoint 4, svc_trampoline () at .../arch/arm/armv7m/switch.S:691
 (gdb) p kickos::sched::current()->name
 $17 = "ping", '\000' <repeats 11 times>
 (gdb) p kickos::sched::current()->wait_result
-$18 = -110
+$18 = -116
 (gdb) p kickos::sched::current()->switch_count
 $19 = {v_ = {... _M_i = 2} ...}
 (gdb) info registers r0 r1
@@ -793,7 +793,7 @@ r1             0x0                 0
 $20 = 2
 ```
 
-`ping` is back, inside its trampoline, with the result 0 in `r0:r1` and the unread `-110` in
+`ping` is back, inside its trampoline, with the result 0 in `r0:r1` and the unread `-116` in
 `wait_result`. `switch_count` is 2: switched in once at its start, once now. `CONTROL` is 2,
 privileged. `break *0x328e` (the final `bx lr`) and `continue` shows `$control` back at 3 before
 the return to `arch_syscall`. The next line `ping` runs prints `ping 1`.

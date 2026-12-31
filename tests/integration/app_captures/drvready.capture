@@ -18,5 +18,5 @@
 [latecon] never ready
 kernel: console driver task ended, console reclaimed
 [latecon] ready late
-init: `console` failed to start: it ended with status 110 before its first receive
+init: `console` failed to start: it ended with status 116 before its first receive
 [drvready] PASS

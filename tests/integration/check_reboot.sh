@@ -25,14 +25,14 @@
 # so each of those two is read as a prefix of the app's lines. A last line cut before its newline
 # is not read at all.
 #
-# rc=-38 is -KOS_ENOSYS and rc=-1 -KOS_EPERM (system/include/kickos/sys/errno.h).
+# rc=-88 is -KOS_ENOSYS and rc=-1 -KOS_EPERM (system/include/kickos/sys/errno.h).
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
 
 ANNOUNCE='[rebootdemo] KickOS reboot-to-bootloader demo'
 COUNTDOWN='[rebootdemo] handing the chip to its bootloader in 3s'
-DECLINED='[rebootdemo] reboot declined: rc=-38'
+DECLINED='[rebootdemo] reboot declined: rc=-88'
 CLEAN='the app shut down cleanly with status 0'
 
 _usage="usage: check_reboot.sh <rebootdemo.elf> declined|reset|refused
@@ -186,7 +186,7 @@ printf '%s\n' "$lines" | grep -qF -- "$DECLINED" \
 case "$expect" in
     declined)
         status_clause "$CLEAN" 0
-        has_f "reset declined: rc=-38" || fail "the reset request's -KOS_ENOSYS line is missing"
+        has_f "reset declined: rc=-88" || fail "the reset request's -KOS_ENOSYS line is missing"
         echo "PASS: both outcomes declined with -KOS_ENOSYS and the app shut down cleanly"
         exit 0
         ;;
