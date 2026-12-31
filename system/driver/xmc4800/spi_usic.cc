@@ -13,7 +13,7 @@
 // the first word of a frame. With PCR.FEM set the frame stays open while the transmit buffer is empty, however
 // long, until software clears PSR.MSLS (RM 18.4.3.6, p.18-95), which is how a transaction holds it.
 //
-// THE BOUND of a transfer: a word that does not come in word_bound.
+// THE BOUND of a controller that stopped: a word that does not come in word_bound.
 //
 // FDR, BRG and CCR are Write = PV at the bus and an unprivileged store to them is silently
 // discarded with NO fault (measured: user/apps/xmc4800-relax/pvprobe), so those three go
@@ -127,24 +127,33 @@ namespace
         return 0;
     }
 
-    // Waits for the word in the shifter: 0 once it is received, or -KOS_ETIMEDOUT past `bound`, or what the
-    // wait refused. A bit may be up with no word: an event that raced an expiry, or another source of it.
-    int wait_word(struct kos_spi_bus const* b, kos_duration_t bound)
+    // Waits for the word in the shifter: 0 once it is received, -KOS_EIO past `stall`, -KOS_ETIMEDOUT past `until`
+    // where that comes first, or what the wait refused. A bit may be up with no word: an event that raced an
+    // expiry, or another source of it.
+    int32_t wait_word(struct kos_spi_bus const* b, kos_monotonic_t stall, kos_monotonic_t until)
     {
-        kos_monotonic_t const until = kos_after(kos_monotonic_now(), bound);
+        kos_monotonic_t wake = until;
+        if (stall.ns < until.ns)
+        {
+            wake = stall;
+        }
         while (true)
         {
-            int const waited = kos_event_wait(b->event, until, nullptr);
+            int const waited = kos_event_wait(b->event, wake, nullptr);
             if ((r32(b->regs + ru::off::PSR) & (ru::PSR_RIF | ru::PSR_AIF)) != 0u)
             {
                 return 0;
             }
-            if (waited != 0)
+            if (waited != 0 and waited != -KOS_ETIMEDOUT)
             {
                 return waited;
             }
-            if (until.ns <= kos_monotonic_now().ns)
+            if (wake.ns <= kos_monotonic_now().ns)
             {
+                if (stall.ns < until.ns)
+                {
+                    return -KOS_EIO;
+                }
                 return -KOS_ETIMEDOUT;
             }
         }
@@ -388,7 +397,8 @@ int32_t select(struct kos_spi_device* d)
     return 0;
 }
 
-int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool last)
+int32_t clock(struct kos_spi_device* d, unsigned char const* tx, unsigned char* rx, uint32_t len,
+              kos_monotonic_t until, bool last)
 {
     struct kos_spi_bus const* const b = d->bus;
     uintptr_t const win = b->regs;
@@ -411,25 +421,24 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool l
                 tcsr_val |= ru::TCSR_EOF;
             }
         }
-        r32(win + ru::off::TCSR) = tcsr_val;
-
-        r32(win + ru::off::TBUF0) = static_cast<uint32_t>(buf[i]) & 0xFFu; // TDV=1 -> clock one frame
-
-        int const waited = wait_word(b, bound);
-        if (waited != 0)
+        kos_monotonic_t const now = kos_monotonic_now();
+        int32_t failed = -KOS_ETIMEDOUT;
+        if (now.ns < until.ns)
+        {
+            r32(win + ru::off::TCSR) = tcsr_val;
+            r32(win + ru::off::TBUF0) = byte_out(tx, i); // TDV=1 -> clock one frame
+            failed = wait_word(b, kos_after(now, bound), until);
+        }
+        if (failed != 0)
         {
             int32_t const stopped = stop_channel(b);
             if (stopped != 0)
             {
                 return stopped;
             }
-            if (waited != -KOS_ETIMEDOUT)
-            {
-                return waited;
-            }
-            return -KOS_EIO;
+            return failed;
         }
-        buf[i] = static_cast<unsigned char>(r32(win + ru::off::RBUF) & 0xFFu); // read releases RBUF
+        byte_in(rx, i, r32(win + ru::off::RBUF)); // read releases RBUF
 
         // Left set, they would tell the next word's wait that its word is there.
         r32(win + ru::off::PSCR) = PSCR_CLEAR_RX;

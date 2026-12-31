@@ -3,12 +3,10 @@
 //
 // The K64F DSPI engine (system/driver/mk64f/spi_dspi.cc) over host buffers for DSPI0's
 // window and the GPIO ports. The RX fill level is this file's dspi_rx_count, so a case decides
-// on which read a received frame arrives: never, and the transfer must end -KOS_EIO with the
-// module halted, its FIFOs flushed and the chip select released, and must not spin; or only past
-// KICKOS_POLL_SPIN_MAX reads at a slow divider pair, and the transfer must still complete. Close
-// must re-protect the block after its last register store, and a refused open leaves no regs. The
-// engine reaches its window through the place window_fake.h answers for, and hands that place
-// to every peripheral call.
+// on which read a received frame arrives: only past KICKOS_POLL_SPIN_MAX reads at a slow divider pair,
+// and the transfer must still complete. Close must re-protect the block after its last register store, and
+// a refused open leaves no regs. The engine reaches its window through the place window_fake.h answers for,
+// and hands that place to every peripheral call. spi_dspi.cc has what the class owes, over a model of the module.
 //
 // What this cannot witness: the bound's margin over a real frame on silicon (frdmk64f's bench).
 
@@ -80,6 +78,7 @@ namespace
     // The register block the last fill-level read named.
     uintptr_t g_rx_regs = 0;
     uint32_t g_clock_hz = 60000000u;
+    uint32_t g_clock_reads = 0;
 
     // A pin muxed, and what the chip selects' port and the block had been given by then.
     struct Muxed
@@ -106,9 +105,8 @@ namespace
     // The pre-fix pump never returns here, so the arm ends the process rather than hang ctest.
     int32_t transfer_or_die(struct kos_spi_device* d, unsigned char* buf, uint32_t len)
     {
-        struct kos_bus_seg seg = {static_cast<uint16_t>(len), 0u, 0u};
-        std::packaged_task<int32_t()> job([d, &seg, buf, len]() {
-            return kos_spi_transfer(d, &seg, 1u, buf, len);
+        std::packaged_task<int32_t()> job([d, buf, len]() {
+            return kos_spi_transfer(d, buf, buf, len, KOS_NEVER);
         });
         std::future<int32_t> done = job.get_future();
         std::thread runner(std::move(job));
@@ -168,6 +166,7 @@ namespace
             g_rx_on_read = 0;
             g_rx_regs = 0;
             g_clock_hz = 60000000u;
+            g_clock_reads = 0;
             g_muxed.clear();
             g_refused_pin = NO_PIN;
             g_outputs_at_enable = 0;
@@ -214,6 +213,7 @@ extern "C"
 
     int64_t kickos_monotonic_now(void)
     {
+        g_clock_reads++;
         return 0;
     }
 
@@ -270,39 +270,11 @@ extern "C"
     }
 }
 
-TEST_F(DspiStall, a_frame_that_never_completes_ends_the_transfer_with_eio)
+TEST_F(DspiStall, a_transfer_with_no_deadline_reads_no_clock)
 {
-    reg(gpioc() + PSOR) = 0u;
-    unsigned char buf[7] = {1u, 2u, 3u, 4u, 5u, 6u, 7u};
-
+    unsigned char buf[7] = {};
     EXPECT_EQ(transfer_or_die(&dev_, buf, sizeof(buf)), -KOS_EIO);
-
-    EXPECT_EQ(reg(mmap_k64::DSPI0_BASE + MCR), MCR_HALTED)
-        << "the module is left halted with both FIFOs flushed";
-    EXPECT_EQ(reg(gpioc() + PCOR), CS_BIT) << "the chip select was asserted";
-    EXPECT_EQ(reg(gpioc() + PSOR), CS_BIT) << "and is released before the error returns";
-}
-
-TEST_F(DspiStall, a_transaction_holds_the_chip_select_across_transfers)
-{
-    unsigned char buf[1] = {0x5Au};
-    reg(gpioc() + PSOR) = 0u;
-    reg(gpioc() + PCOR) = 0u;
-    ASSERT_EQ(kos_spi_begin(&dev_, kos_after(kos_monotonic_now(), kos_ms(100))), 0);
-    EXPECT_EQ(reg(gpioc() + PCOR), CS_BIT) << "asserted by the begin";
-    for (int round = 0; round < 2; round++)
-    {
-        reg(gpioc() + PCOR) = 0u;
-        reg(mmap_k64::DSPI0_BASE + MCR) = 0u;
-        g_rx_reads = 0u;
-        g_rx_on_read = 2u;
-        ASSERT_EQ(transfer_or_die(&dev_, buf, sizeof(buf)), 1);
-        EXPECT_EQ(reg(gpioc() + PCOR), 0u);
-        EXPECT_EQ(reg(gpioc() + PSOR), 0u) << "a transfer inside moves no chip select, round " << round;
-        EXPECT_EQ(reg(mmap_k64::DSPI0_BASE + MCR), 0u) << "and leaves the setting alone";
-    }
-    EXPECT_EQ(kos_spi_end(&dev_), 0);
-    EXPECT_EQ(reg(gpioc() + PSOR), CS_BIT);
+    EXPECT_EQ(g_clock_reads, 0u);
 }
 
 // One frame at this pair is more bus clocks than KICKOS_POLL_SPIN_MAX, and a poll costs at least
@@ -314,7 +286,7 @@ TEST_F(DspiStall, a_slow_frame_past_the_poll_bound_still_completes)
     g_rx_on_read = KICKOS_POLL_SPIN_MAX + 1000u;
     unsigned char buf[1] = {0x5Au};
 
-    EXPECT_EQ(transfer_or_die(&slow, buf, sizeof(buf)), 1);
+    EXPECT_EQ(transfer_or_die(&slow, buf, sizeof(buf)), 0);
     EXPECT_EQ(g_rx_reads, g_rx_on_read);
 }
 
@@ -329,7 +301,7 @@ TEST_F(DspiStall, a_frame_at_the_longest_delays_past_the_poll_bound_still_comple
     g_rx_on_read = KICKOS_POLL_SPIN_MAX + 100000u;
     unsigned char buf[1] = {0xA5u};
 
-    EXPECT_EQ(transfer_or_die(&dev_, buf, sizeof(buf)), 1);
+    EXPECT_EQ(transfer_or_die(&dev_, buf, sizeof(buf)), 0);
     EXPECT_EQ(g_rx_reads, g_rx_on_read);
 }
 
@@ -447,7 +419,7 @@ TEST_F(DspiStall, a_device_opened_at_rate_zero_is_refused_after_another_transfer
 {
     g_rx_on_read = 1u;
     unsigned char buf[1] = {0x3Cu};
-    ASSERT_EQ(transfer_or_die(&dev_, buf, sizeof(buf)), 1);
+    ASSERT_EQ(transfer_or_die(&dev_, buf, sizeof(buf)), 0);
 
     struct kos_spi_device other;
     EXPECT_EQ(open_device(&other, &bus_, 0u), -KOS_EINVAL) << "the live CTAR0 holds the other device's rate";
@@ -470,9 +442,10 @@ TEST_F(DspiStall, open_reaches_its_registers_where_the_window_record_says)
     ASSERT_EQ(kos_spi_bus_open(&moved, BUS, &cfg), 0);
     EXPECT_EQ(moved.regs, reinterpret_cast<uintptr_t>(g_other_window));
     EXPECT_EQ(moved.window, PLACE);
-    EXPECT_EQ(g_other_window[MCR / 4u], MCR_MSTR);
+    EXPECT_EQ(g_other_window[MCR / 4u], MCR_HALTED);
     EXPECT_EQ(mmap_k64::g_dspi0_window[MCR / 4u], 0u) << "a store outside the window kos_window_get answered";
 
+    g_other_window[MCR / 4u] = 0u;
     EXPECT_EQ(kos_spi_bus_close(&moved), 0);
     EXPECT_EQ(g_other_window[MCR / 4u], MCR_HALTED);
     EXPECT_EQ(mmap_k64::g_dspi0_window[MCR / 4u], 0u);
@@ -541,7 +514,7 @@ TEST_F(DspiStall, two_buses_held_by_one_task_each_reach_only_their_own_registers
         g_rx_reads = 0u;
         g_rx_on_read = 2u;
         reg(gpioc() + PSOR) = 0u;
-        ASSERT_EQ(transfer_or_die(&dev_, &motor_byte, 1u), 1);
+        ASSERT_EQ(transfer_or_die(&dev_, &motor_byte, 1u), 0);
         EXPECT_EQ(g_rx_regs, first);
         EXPECT_EQ(motor_byte, 0xA1u) << "the first bus read another's receive register";
         EXPECT_EQ(reg(first + CTAR0), dev_.prog[0]);
@@ -549,7 +522,7 @@ TEST_F(DspiStall, two_buses_held_by_one_task_each_reach_only_their_own_registers
 
         g_rx_reads = 0u;
         reg(gpiob + PSOR) = 0u;
-        ASSERT_EQ(transfer_or_die(&encoder, &encoder_byte, 1u), 1);
+        ASSERT_EQ(transfer_or_die(&encoder, &encoder_byte, 1u), 0);
         EXPECT_EQ(g_rx_regs, second);
         EXPECT_EQ(encoder_byte, 0xB2u) << "the second bus read another's receive register";
         EXPECT_EQ(reg(second + CTAR0), encoder.prog[0]);
@@ -561,6 +534,7 @@ TEST_F(DspiStall, two_buses_held_by_one_task_each_reach_only_their_own_registers
         EXPECT_EQ(reg(second + PUSHR), 0x20u + round);
     }
 
+    reg(first + MCR) = MCR_MSTR;
     EXPECT_EQ(kos_spi_bus_close(&encoder_bus), 0);
     EXPECT_EQ(g_disabled_place, SECOND_PLACE);
     EXPECT_EQ(bus_.regs, first) << "closing one bus closed the other";
@@ -645,8 +619,7 @@ TEST_F(DspiStall, a_rate_only_the_double_baud_bit_reaches_sets_it)
     struct kos_spi_device d;
     ASSERT_EQ(open_device(&d, &bus_, 20000000u), 20000000);
     unsigned char buf[1] = {0x5Au};
-    struct kos_bus_seg const seg = {1u, 0u, 0u};
-    (void)kos_spi_transfer(&d, &seg, 1u, buf, 1u);
+    (void)kos_spi_transfer(&d, buf, buf, 1u, KOS_NEVER);
     EXPECT_EQ(reg(bus_.regs + 0x0Cu), d.prog[0]) << "CTAR0 of the transfer";
 }
 

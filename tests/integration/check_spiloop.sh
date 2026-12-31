@@ -44,7 +44,7 @@ echo_case() { # <label>
 echo_case 'single-byte loopback'
 echo_case 'multi-byte loopback'
 echo_case 'zero-tx loopback'
-echo_case 'two-segment transaction (one CS bracket)'
+echo_case 'one buffer both ways'
 echo_case 'two transfers in a transaction'
 echo_case 'longest transfer'
 jafter fastest "$AT" '[spiloop] device open at the fastest: PASS' "device open at the fastest rate"

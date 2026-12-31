@@ -30,10 +30,10 @@ fi
 if has_f 'the slot stayed open'; then
     jfail open "MCR was read after the slot should have shut"
 fi
-jafter transfer 1 '[k64dspi] transfer rc=4 (want 4)' "first transfer"
+jafter transfer 1 '[k64dspi] transfer rc=0 (want 0)' "first transfer"
 jafter halted "$AT" '[k64dspi] halted transfer rc=-5 (want -5)' "-KOS_EIO from the halted transfer"
-jafter recovered "$AT" '[k64dspi] transfer after the halt rc=4 (want 4)' "transfer after the halt"
-jafter slowest "$AT" '[k64dspi] slowest-pair transfer rc=2 (want 2)' "slowest-pair transfer"
+jafter recovered "$AT" '[k64dspi] transfer after the halt rc=0 (want 0)' "transfer after the halt"
+jafter slowest "$AT" '[k64dspi] slowest-pair transfer rc=0 (want 0)' "slowest-pair transfer"
 jafter close "$AT" '[k64dspi] bus close rc=0 (want 0)' "bus close"
 if [ "$ARM" = close ]; then
     jafter announce "$AT" '[k64dspi] after the close, another thread of the task reads MCR' \
@@ -43,7 +43,7 @@ if [ "$ARM" = close ]; then
     fi
     require_killed_at k64cprb 0x4002C000
 else
-    jafter reopen "$AT" '[k64dspi] transfer after the reopen rc=4 (want 4)' "transfer after the reopen"
+    jafter reopen "$AT" '[k64dspi] transfer after the reopen rc=0 (want 0)' "transfer after the reopen"
     jafter returns "$AT" '[k64dspi] the holder returns with the bus open' "the holder's return"
 fi
 jafter death-announce "$AT" '[k64dspi] the holder ended; a task holding no window reads MCR' \

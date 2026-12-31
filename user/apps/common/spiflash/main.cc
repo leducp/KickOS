@@ -25,7 +25,11 @@ namespace
     constexpr uint32_t ADDRESS = 0x0001F3u;
     constexpr uint32_t COMMAND_BYTES = 4u; // a command and its address
     constexpr uint32_t ID_BYTES = 3u;
-    constexpr uint32_t DATA_BYTES = KOS_SPI_XFER_MAX - COMMAND_BYTES;
+#if SPIFLASH_LOCAL
+    constexpr uint32_t DATA_BYTES = 1000u; // more than a served bus takes
+#else
+    constexpr uint32_t DATA_BYTES = KOS_SPI_SERVED_LEN_MAX - COMMAND_BYTES;
+#endif
     constexpr uint32_t LINE_BYTES = 16u;
 
     constexpr uint32_t WORKING_HZ = 1000000u;
@@ -79,19 +83,18 @@ namespace
         verdict(what, rc == want, rc);
     }
 
+    // In place, by a deadline that a served bus takes too.
     int32_t whole(struct kos_spi_device* dev, uint8_t* buf, uint32_t len)
     {
-        struct kos_bus_seg const seg = {static_cast<uint16_t>(len), 0u, 0u};
-        return kos_spi_transfer(dev, &seg, 1u, buf, len);
+        return kos_spi_transfer(dev, buf, buf, len, kos_after(kos_monotonic_now(), kos_ms(500)));
     }
 
-    // The identity at the head of a transaction of `len` bytes, the rest of which clocks zeros. The
+    // The identity at the head of a transfer of `len` bytes, the rest of which clocks zeros. The
     // transfer's own answer.
     int32_t identity(struct kos_spi_device* dev, uint32_t len, uint8_t* id)
     {
         uint8_t buf[24] = {READ_IDENTITY};
-        struct kos_bus_seg const seg[] = {{1u, 0u, 0u}, {static_cast<uint16_t>(len - 1u), 0u, 0u}};
-        int32_t const rc = kos_spi_transfer(dev, seg, 2u, buf, len);
+        int32_t const rc = whole(dev, buf, len);
         for (uint32_t i = 0u; i < ID_BYTES; i++)
         {
             id[i] = buf[1u + i];
@@ -113,10 +116,19 @@ namespace
 
     void read_data(struct kos_spi_device* dev)
     {
-        uint8_t buf[KOS_SPI_XFER_MAX] = {READ_DATA, static_cast<uint8_t>(ADDRESS >> 16),
-                                         static_cast<uint8_t>(ADDRESS >> 8), static_cast<uint8_t>(ADDRESS)};
-        int32_t const rc = whole(dev, buf, sizeof(buf));
-        verdict("read data", rc == KOS_SPI_XFER_MAX, rc);
+        static uint8_t buf[COMMAND_BYTES + DATA_BYTES] = {READ_DATA, static_cast<uint8_t>(ADDRESS >> 16),
+                                                          static_cast<uint8_t>(ADDRESS >> 8),
+                                                          static_cast<uint8_t>(ADDRESS)};
+#if SPIFLASH_LOCAL
+        int32_t const rc = kos_spi_transfer(dev, buf, buf, sizeof(buf), KOS_NEVER);
+#else
+        int32_t rc = kos_spi_transfer(dev, buf, buf, sizeof(buf), KOS_NEVER);
+        verdict("no deadline refused", rc == -KOS_EINVAL, rc);
+        rc = kos_spi_transfer(dev, buf, buf, sizeof(buf) + 1u, kos_after(kos_monotonic_now(), kos_ms(500)));
+        verdict("a byte past the longest refused", rc == -KOS_EMSGSIZE, rc);
+        rc = whole(dev, buf, sizeof(buf));
+#endif
+        verdict("read data", rc == 0, rc);
         for (uint32_t i = 0u; i < DATA_BYTES; i += LINE_BYTES)
         {
             uint32_t n = DATA_BYTES - i;
@@ -153,19 +165,19 @@ namespace
         // 20 bytes: past the FIFO, twice.
         uint8_t id[ID_BYTES] = {};
         rc = identity(&dev, 20u, id);
-        verdict("identity in 20 bytes", rc == 20, rc);
+        verdict("identity in 20 bytes", rc == 0, rc);
         hex("identity", id, sizeof(id));
 
         // Under half the FIFO, where the hardware raises no interrupt. The last two make up the six bytes
         // of the first on a flash nothing deselects.
         uint8_t few[3] = {READ_IDENTITY};
         rc = whole(&dev, few, sizeof(few));
-        verdict("identity in 3 bytes", rc == 3 and same(few + 1, id, sizeof(few) - 1u), rc);
+        verdict("identity in 3 bytes", rc == 0 and same(few + 1, id, sizeof(few) - 1u), rc);
         uint8_t rest[3] = {};
         rc = whole(&dev, rest, 1u);
-        verdict("one byte", rc == 1, rc);
+        verdict("one byte", rc == 0, rc);
         rc = whole(&dev, rest, sizeof(rest));
-        verdict("three bytes", rc == 3, rc);
+        verdict("three bytes", rc == 0, rc);
 
         cfg = device_at(PAST_THE_FASTEST_HZ);
         cfg.mode = KOS_BUS_MODE_CPOL | KOS_BUS_MODE_CPHA; // a serial flash takes mode 3 as mode 0
@@ -173,7 +185,7 @@ namespace
         verdict("device open at the fastest", rc == 0 and dev.hz > WORKING_HZ, static_cast<int>(dev.hz));
         uint8_t again[ID_BYTES] = {};
         rc = identity(&dev, 8u, again);
-        verdict("the same identity at the fastest", rc == 8 and same(id, again, sizeof(id)), rc);
+        verdict("the same identity at the fastest", rc == 0 and same(id, again, sizeof(id)), rc);
         read_data(&dev);
     }
 }

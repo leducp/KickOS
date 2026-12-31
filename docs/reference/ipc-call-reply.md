@@ -1153,8 +1153,8 @@ walks a shorter chain and never a torn one.
   cannot copy into the driver's buffer answers it `-KOS_EFAULT`, and the record is taken all the
   same: left held, every receive into that buffer would refuse it again.
 - **No cross-call state hold.** A reply address answers exactly one transaction; there is
-  no bus-claim/session that spans multiple calls (a coherent multi-phase transaction is
-  expressed as one call with multiple segments -- see `bus-service.md`).
+  no session that spans multiple calls in the kernel. A server that wants one keeps it itself, as the `spi`
+  program holds its bus for one client on a second endpoint (`bus-service.md`).
 - **The far call's checks stop a broken peer, not a hostile one.** Each node validates what it reads from
   the shared window. On a part whose bus enforces no boundary between nodes, a compromised kernel can still
   write the other node's memory directly.

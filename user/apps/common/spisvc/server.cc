@@ -18,7 +18,7 @@ namespace
     // Answers the request of `n` bytes in `msg` in place. Returns the reply's length.
     size_t serve(unsigned char* msg, size_t n)
     {
-        constexpr size_t FRAMING = sizeof(struct kos_bus_req) + sizeof(struct kos_bus_seg);
+        constexpr size_t FRAMING = sizeof(struct kos_bus_req) + sizeof(struct kos_bus_deadline);
         struct kos_bus_rsp rsp = {};
         unsigned char* const data = msg + sizeof(rsp);
         struct kos_bus_req req = {};
@@ -32,7 +32,7 @@ namespace
             memcpy(data, &hz, sizeof(hz));
             rsp.len = sizeof(hz);
         }
-        else if (n > FRAMING and req.op == KOS_BUS_OP_XFER and req.nseg == 1u)
+        else if (n > FRAMING and req.op == KOS_BUS_OP_XFER)
         {
             rsp.len = static_cast<uint16_t>(n - FRAMING);
             for (size_t i = 0u; i < rsp.len; i++)

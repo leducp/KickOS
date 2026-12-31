@@ -54,13 +54,12 @@ namespace
 
     int32_t transfer(struct kos_spi_device* d, uint32_t len)
     {
-        static unsigned char buf[KOS_SPI_XFER_MAX];
+        static unsigned char buf[SLOW_LEN];
         for (uint32_t i = 0; i < len; i++)
         {
             buf[i] = static_cast<unsigned char>(i);
         }
-        struct kos_bus_seg seg = {static_cast<uint16_t>(len), 0u, 0u};
-        return kos_spi_transfer(d, &seg, 1u, buf, len);
+        return kos_spi_transfer(d, buf, buf, len, KOS_NEVER);
     }
 
     int32_t open_bus(struct kos_spi_bus* b)
@@ -120,10 +119,10 @@ int main(int, char**)
     {
         give_up("device open", rc);
     }
-    say("[k64dspi] transfer rc=%d (want 4)\n", transfer(&fast, SHORT_LEN));
+    say("[k64dspi] transfer rc=%d (want 0)\n", transfer(&fast, SHORT_LEN));
 
     halted_transfer(&bus, win);
-    say("[k64dspi] transfer after the halt rc=%d (want 4)\n",
+    say("[k64dspi] transfer after the halt rc=%d (want 0)\n",
         transfer(&fast, SHORT_LEN));
 
     struct kos_spi_device slowest;
@@ -134,7 +133,7 @@ int main(int, char**)
         give_up("slowest device open", rc);
     }
     say("[k64dspi] slowest pair at %d Hz\n", static_cast<int32_t>(slowest.hz));
-    say("[k64dspi] slowest-pair transfer rc=%d (want 2)\n", transfer(&slowest, 2u));
+    say("[k64dspi] slowest-pair transfer rc=%d (want 0)\n", transfer(&slowest, 2u));
 
     say("[k64dspi] bus close rc=%d (want 0)\n", kos_spi_bus_close(&bus));
 #if K64DSPI_CLOSE_ARM
@@ -158,7 +157,7 @@ int main(int, char**)
     {
         give_up("device reopen", rc);
     }
-    say("[k64dspi] transfer after the reopen rc=%d (want 4)\n",
+    say("[k64dspi] transfer after the reopen rc=%d (want 0)\n",
         transfer(&fast, SHORT_LEN));
     kos::print("[k64dspi] the holder returns with the bus open\n");
 #endif

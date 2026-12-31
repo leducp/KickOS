@@ -6,7 +6,7 @@
 // setting, so main sets the bit in the word the engine loads for a device, system/driver/dw_ssi's
 // kos_spi_device.prog[0].
 //
-// A transfer is in place, so an echo alone does not show that anything was received: steps 3 and 9 do.
+// The bytes come back in a buffer of their own, so an echo shows that they were received.
 
 #include <kickos/apps/given.h>
 #include <kickos/chip_limits.h> // KICKOS_PIN_*
@@ -25,7 +25,8 @@ namespace
     constexpr char BUS[] = "/dev/spi0";
     constexpr uint32_t SHIFT_REGISTER_LOOP = 1u << 11;
     constexpr uint32_t FIFO_DEPTH = 8u;
-    constexpr uint32_t LONGEST = KOS_SPI_XFER_MAX;
+    constexpr uint32_t LONGEST = KOS_SPI_SERVED_LEN_MAX; // of the steps that also hold on a served bus
+    constexpr uint32_t LONG = 4096u;
     constexpr uint32_t WORKING_HZ = 1000000u;
     constexpr uint8_t MODE_3 = KOS_BUS_MODE_CPOL | KOS_BUS_MODE_CPHA;
 
@@ -85,26 +86,37 @@ namespace
         }
     }
 
-    // 1 where the transfer of `sent` over `seg` moved every byte and gave it back, the refusal or 0 otherwise.
-    int32_t echoes(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t segs, uint8_t const* sent,
-                   uint32_t len)
+    // 1 where the transfer of `sent` gave every byte back, 0 where it did not, or the refusal. A null `sent`
+    // sends zeros.
+    int32_t echoes(struct kos_spi_device* d, uint8_t const* sent, uint32_t len, kos_monotonic_t until = KOS_NEVER)
     {
-        uint8_t buf[LONGEST];
-        memcpy(buf, sent, len);
-        int32_t const rc = kos_spi_transfer(d, seg, segs, buf, len);
-        if (rc < 0)
+        static uint8_t got[LONG];
+        memset(got, 0xA5, len);
+        int32_t const rc = kos_spi_transfer(d, sent, got, len, until);
+        if (rc != 0)
         {
             return rc;
         }
-        return static_cast<int32_t>(rc == static_cast<int32_t>(len) and memcmp(buf, sent, len) == 0);
+        for (uint32_t i = 0u; i < len; i++)
+        {
+            uint8_t want = 0u;
+            if (sent != nullptr)
+            {
+                want = sent[i];
+            }
+            if (got[i] != want)
+            {
+                return 0;
+            }
+        }
+        return 1;
     }
 
-    int32_t echoes_whole(struct kos_spi_device* d, uint32_t len, uint32_t seed)
+    int32_t echoes_whole(struct kos_spi_device* d, uint32_t len, uint32_t seed, kos_monotonic_t until = KOS_NEVER)
     {
-        uint8_t sent[LONGEST];
+        static uint8_t sent[LONG];
         pattern(sent, len, seed);
-        struct kos_bus_seg const seg = {static_cast<uint16_t>(len), 0u, 0u};
-        return echoes(d, &seg, 1u, sent, len);
+        return echoes(d, sent, len, until);
     }
 
     // GP0 and GP1 as inputs, whose power-up functions drive them.
@@ -136,12 +148,11 @@ namespace
         }
         uint8_t buf[2u * FIFO_DEPTH];
         pattern(buf, sizeof(buf), 0x11u);
-        struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
         if (rc == 0)
         {
-            rc = kos_spi_transfer(&d, &seg, 1u, buf, sizeof(buf));
+            rc = kos_spi_transfer(&d, buf, buf, sizeof(buf), KOS_NEVER);
         }
-        bool level = rc == static_cast<int32_t>(sizeof(buf)) and (buf[0] == 0x00u or buf[0] == 0xFFu);
+        bool level = rc == 0 and (buf[0] == 0x00u or buf[0] == 0xFFu);
         for (uint8_t const byte : buf)
         {
             level = level and byte == buf[0];
@@ -187,10 +198,8 @@ namespace
             {
                 want[i] = static_cast<uint8_t>(buf[i] & ((1u << bits) - 1u));
             }
-            struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
-            int32_t const moved = kos_spi_transfer(&d, &seg, 1u, buf, sizeof(buf));
-            bool const whole = moved == static_cast<int32_t>(sizeof(buf));
-            rc = static_cast<int32_t>(whole and memcmp(buf, want, sizeof(buf)) == 0);
+            int32_t const moved = kos_spi_transfer(&d, buf, buf, sizeof(buf), KOS_NEVER);
+            rc = static_cast<int32_t>(moved == 0 and memcmp(buf, want, sizeof(buf)) == 0);
         }
         step("frames of 4 to 8 bits read back the bits they have", rc, 1);
     }
@@ -211,23 +220,13 @@ namespace
         step("every length from 1 byte to the longest, past the FIFO", rc, 1);
     }
 
-    void segments(struct kos_spi_device* d)
+    void directions(struct kos_spi_device* d)
     {
-        uint8_t sent[3u * FIFO_DEPTH] = {};
-        struct kos_bus_seg const alone = {sizeof(sent), 0u, 0u};
-        step("a read alone, zeros going out", echoes(d, &alone, 1u, sent, sizeof(sent)), 1);
+        step("a read alone, zeros going out", echoes(d, nullptr, 3u * FIFO_DEPTH), 1);
+        uint8_t sent[3u * FIFO_DEPTH];
         pattern(sent, sizeof(sent), 0x9Fu);
-        step("a write alone", echoes(d, &alone, 1u, sent, sizeof(sent)), 1);
-        struct kos_bus_seg const both[2] = {{3u, 0u, 0u}, {sizeof(sent) - 3u, 0u, 0u}};
-        memset(sent + 3, 0, sizeof(sent) - 3u);
-        step("a write then a read, two segments", echoes(d, both, 2u, sent, sizeof(sent)), 1);
-        struct kos_bus_seg many[KOS_SPI_SEG_MAX];
-        for (struct kos_bus_seg& s : many)
-        {
-            s = {sizeof(sent) / KOS_SPI_SEG_MAX, 0u, 0u};
-        }
-        pattern(sent, sizeof(sent), 0x20u);
-        step("as many segments as the class takes", echoes(d, many, KOS_SPI_SEG_MAX, sent, sizeof(sent)), 1);
+        step("a write alone", kos_spi_transfer(d, sent, nullptr, sizeof(sent), KOS_NEVER), 0);
+        step("more bytes than a served bus takes, with no deadline", echoes_whole(d, LONG, 0x20u), 1);
     }
 
     // What GPIO4 drives the board's chip select to: a port reads its outputs back.
@@ -272,18 +271,24 @@ namespace
             rc = kos_spi_begin(&slow, in_ms(DEADLINE_MS));
         }
         int32_t ended = rc;
-        bool held = false;
+        bool held = true;
+        int64_t took = 0;
         if (rc == 0)
         {
             rc = echoes_whole(&slow, LONGEST, 0x71u);
             held = selected();
+            took = (kos_monotonic_now().ns - from) / 1000;
             ended = kos_spi_end(&slow);
         }
-        printf("[ssiloop]   it returned after %d us, for a deadline of %d us\n",
-               static_cast<int>((kos_monotonic_now().ns - from) / 1000), static_cast<int>(DEADLINE_MS * 1000));
-        step("a transfer running at the deadline of its transaction echoes", rc, 1);
+        printf("[ssiloop]   it returned after %d us, for a deadline of %d us\n", static_cast<int>(took),
+               static_cast<int>(DEADLINE_MS * 1000));
+        step("a transfer running at the deadline of its transaction stops", rc, -KOS_ETIMEDOUT);
+        step("within 5 ms of it",
+             static_cast<int>(took >= DEADLINE_MS * 1000 and took < (DEADLINE_MS + 5) * 1000), 1);
+        step("the chip select is released there", static_cast<int>(not held), 1);
         step("the end answers that the deadline passed", ended, -KOS_ETIMEDOUT);
-        step("the chip select is held to that end", static_cast<int>(held and not selected()), 1);
+        step("a transfer stops at a deadline of its own", echoes_whole(&slow, LONGEST, 0x72u, in_ms(DEADLINE_MS)),
+             -KOS_ETIMEDOUT);
 
         rc = kos_spi_begin(d, in_ms(2));
         if (rc == 0)
@@ -380,6 +385,8 @@ namespace
              -KOS_ENOTSUP);
         cfg = config_of(WORKING_HZ, 0u);
         cfg.cs = 1u;
+        uint8_t cs = 0u;
+        step("a name the board does not wire is refused", kos_spi_cs_find(&g_bus, "SD1_D2", &cs), -KOS_ENOENT);
         step("a chip select the board does not wire is refused", refusal(cfg), -KOS_ENOTSUP);
     }
 
@@ -409,6 +416,9 @@ namespace
         {
             return g_fails;
         }
+        uint8_t cs = KOS_SPI_CS_NONE;
+        int32_t const found = kos_spi_cs_find(&g_bus, "SD1_D3", &cs);
+        step("the board's name of the chip select gives its number", static_cast<int>(found == 0 and cs == 0u), 1);
         input_of_its_own();
         modes();
         struct kos_spi_device d;
@@ -416,7 +426,7 @@ namespace
         step("a device opens at 1 MHz or just under", static_cast<int>(rate > 990000 and rate <= 1000000), 1);
         frame_sizes();
         lengths(&d);
-        segments(&d);
+        directions(&d);
         transaction(&d);
         deadlines(&d);
         rates();

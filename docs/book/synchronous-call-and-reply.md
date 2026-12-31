@@ -186,8 +186,8 @@ constructor-freedom boundary the driver model draws elsewhere ([Chapter 3.7](per
   controller's driver cannot reach another's window.
 
 The wire format between client and service is a small request/reply struct -- a header, a
-list of segments, and inline payload bytes -- that describes a bus transaction without
-naming any controller's registers. The exact layout, the segment model (full-duplex for
+deadline, and inline payload bytes -- that describes a bus transaction without
+naming any controller's registers. The exact layout, the payload (full-duplex for
 SPI, addressed phases for I2C), and the chip-select policy live in
 `../reference/bus-service.md`. The one discipline worth stating here because it is a
 correctness rule, not a detail: **the service replies on every path, including the error

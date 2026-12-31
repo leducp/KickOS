@@ -23,15 +23,17 @@ if has_e '^\[xmcssc\] ERROR|: FAIL'; then
     jfail error "xmcssc reported a failure"
 fi
 _call=connect
+_last='oversized transfer refused'
 if [ "$WHO" = own ]; then
     _call=open
+    _last='long transfer'
 fi
 jafter bus 1 "[xmcssc] bus $_call: PASS" "the client's bus $_call"
 if [ "$WHO" = own ]; then
     jafter sibling "$AT" '[xmcssc] std::thread reads the channel: PASS' "the channel read by a second thread of the task"
 fi
 for _case in 'device open' 'single-byte loopback' 'multi-byte loopback' 'zero-tx loopback' \
-             'two-segment transaction (one CS bracket)' 'two transfers in a transaction' 'oversized transfer refused'; do
+             'one buffer both ways' 'two transfers in a transaction' "$_last"; do
     jafter case "$AT" "[xmcssc] $_case: PASS" "case $_case"
 done
 jafter loopback "$AT" '[xmcssc] loopback PASS (the SPI bus echoes tx == rx)' "loopback verdict"

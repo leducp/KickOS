@@ -20,49 +20,52 @@
 
 [ssiloop] 1 PASS GP0 and GP1 are inputs
 [ssiloop] 2 PASS the bus opens
+[ssiloop] 3 PASS the board's name of the chip select gives its number
 [ssiloop]   with the loop open the first byte reads 0xff
-[ssiloop] 3 PASS without the loop a transfer reads its input pin, not its own bytes
-[ssiloop] 4 PASS mode 0 echoes
-[ssiloop] 5 PASS mode 1 echoes
-[ssiloop] 6 PASS mode 2 echoes
-[ssiloop] 7 PASS mode 3 echoes
-[ssiloop] 8 PASS a device opens at 1 MHz or just under
-[ssiloop] 9 PASS frames of 4 to 8 bits read back the bits they have
-[ssiloop] 10 PASS every length from 1 byte to the longest, past the FIFO
-[ssiloop] 11 PASS a read alone, zeros going out
-[ssiloop] 12 PASS a write alone
-[ssiloop] 13 PASS a write then a read, two segments
-[ssiloop] 14 PASS as many segments as the class takes
+[ssiloop] 4 PASS without the loop a transfer reads its input pin, not its own bytes
+[ssiloop] 5 PASS mode 0 echoes
+[ssiloop] 6 PASS mode 1 echoes
+[ssiloop] 7 PASS mode 2 echoes
+[ssiloop] 8 PASS mode 3 echoes
+[ssiloop] 9 PASS a device opens at 1 MHz or just under
+[ssiloop] 10 PASS frames of 4 to 8 bits read back the bits they have
+[ssiloop] 11 PASS every length from 1 byte to the longest, past the FIFO
+[ssiloop] 12 PASS a read alone, zeros going out
+[ssiloop] 13 PASS a write alone
+[ssiloop] 14 PASS more bytes than a served bus takes, with no deadline
 [ssiloop] 15 PASS a transaction of two transfers echoes
 [ssiloop] 16 PASS its chip select is held to the end, and then released
-[ssiloop]   it returned after 668435 us, for a deadline of 20000 us
-[ssiloop] 17 PASS a transfer running at the deadline of its transaction echoes
-[ssiloop] 18 PASS the end answers that the deadline passed
-[ssiloop] 19 PASS the chip select is held to that end
-[ssiloop] 20 PASS a transaction past its deadline clocks nothing more
-[ssiloop] 21 PASS and the next transfer echoes
+[ssiloop]   it returned after 20061 us, for a deadline of 20000 us
+[ssiloop] 17 PASS a transfer running at the deadline of its transaction stops
+[ssiloop] 18 PASS within 5 ms of it
+[ssiloop] 19 PASS the chip select is released there
+[ssiloop] 20 PASS the end answers that the deadline passed
+[ssiloop] 21 PASS a transfer stops at a deadline of its own
+[ssiloop] 22 PASS a transaction past its deadline clocks nothing more
+[ssiloop] 23 PASS and the next transfer echoes
 [ssiloop]   16 bytes at 2861 Hz: 52074 us, 44739 us at least
-[ssiloop] 22 PASS its bytes come back in the time its rate allows
-[ssiloop]   212 bytes at 99946 Hz: 19158 us, 16969 us at least
-[ssiloop] 23 PASS its bytes come back in the time its rate allows
-[ssiloop]   212 bytes at 997340 Hz: 1932 us, 1700 us at least
 [ssiloop] 24 PASS its bytes come back in the time its rate allows
-[ssiloop]   212 bytes at 9375000 Hz: 222 us, 180 us at least
+[ssiloop]   236 bytes at 99946 Hz: 21326 us, 18890 us at least
 [ssiloop] 25 PASS its bytes come back in the time its rate allows
-[ssiloop]   212 bytes at 23437500 Hz: 156 us, 72 us at least
+[ssiloop]   236 bytes at 997340 Hz: 2150 us, 1893 us at least
 [ssiloop] 26 PASS its bytes come back in the time its rate allows
-[ssiloop]   212 bytes at 46875000 Hz: 156 us, 36 us at least
+[ssiloop]   236 bytes at 9375000 Hz: 247 us, 201 us at least
 [ssiloop] 27 PASS its bytes come back in the time its rate allows
-[ssiloop] 28 PASS two devices of other modes and rates, in turn
-[ssiloop] 29 PASS a frame of 9 bits is refused
-[ssiloop] 30 PASS a frame of 3 bits is refused
-[ssiloop] 31 PASS a rate under the slowest is refused
-[ssiloop] 32 PASS a rate past the fastest runs at the fastest
-[ssiloop] 33 PASS the least significant bit first is refused
-[ssiloop] 34 PASS a chip select the board does not wire is refused
-[ssiloop] 35 PASS the bus closes
-[ssiloop] 36 PASS a transfer on the closed bus is refused
-[ssiloop] 37 PASS the bus opens again
-[ssiloop] 38 PASS and echoes
-[ssiloop] 39 PASS the bus closes for good
-[ssiloop] PASS (39 steps)
+[ssiloop]   236 bytes at 23437500 Hz: 173 us, 80 us at least
+[ssiloop] 28 PASS its bytes come back in the time its rate allows
+[ssiloop]   236 bytes at 46875000 Hz: 173 us, 40 us at least
+[ssiloop] 29 PASS its bytes come back in the time its rate allows
+[ssiloop] 30 PASS two devices of other modes and rates, in turn
+[ssiloop] 31 PASS a frame of 9 bits is refused
+[ssiloop] 32 PASS a frame of 3 bits is refused
+[ssiloop] 33 PASS a rate under the slowest is refused
+[ssiloop] 34 PASS a rate past the fastest runs at the fastest
+[ssiloop] 35 PASS the least significant bit first is refused
+[ssiloop] 36 PASS a name the board does not wire is refused
+[ssiloop] 37 PASS a chip select the board does not wire is refused
+[ssiloop] 38 PASS the bus closes
+[ssiloop] 39 PASS a transfer on the closed bus is refused
+[ssiloop] 40 PASS the bus opens again
+[ssiloop] 41 PASS and echoes
+[ssiloop] 42 PASS the bus closes for good
+[ssiloop] PASS (42 steps)

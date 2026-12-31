@@ -96,7 +96,7 @@ namespace spihold
 
     // The bytes the device has seen since its chip select fell, once it was clocked at the rate of `device`, or
     // the refusal.
-    inline int32_t transfer(struct kos_spi_device* device, uint8_t first = 0u)
+    inline int32_t transfer(struct kos_spi_device* device, uint8_t first, kos_monotonic_t until)
     {
         union
         {
@@ -104,9 +104,8 @@ namespace spihold
             struct Answer answer;
         } buf = {};
         buf.bytes[0] = first;
-        struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
-        int32_t const rc = kos_spi_transfer(device, &seg, 1u, buf.bytes, sizeof(buf));
-        if (rc < 0)
+        int32_t const rc = kos_spi_transfer(device, buf.bytes, buf.bytes, sizeof(buf), until);
+        if (rc != 0)
         {
             return rc;
         }
@@ -115,6 +114,11 @@ namespace spihold
             return -KOS_EIO;
         }
         return static_cast<int32_t>(buf.answer.seen);
+    }
+
+    inline int32_t transfer(struct kos_spi_device* device, uint8_t first = 0u)
+    {
+        return transfer(device, first, in_ms(900));
     }
 
     // Takes one message, a send or a call, whose capability goes in `reply`.

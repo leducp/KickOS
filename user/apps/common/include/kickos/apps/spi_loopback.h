@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // A client of the SPI class <kickos/driver/spi.h> on a bus whose output is looped back to its
-// input: four transfers that must read back what they sent. FAIL is a refused open or a transfer
-// that did not move every byte, MISMATCH a completed one that read back the wrong bytes.
+// input: transfers that must read back what they sent. FAIL is a refused open or a transfer that was
+// refused or did not end, MISMATCH a completed one that read back the wrong bytes.
 
 #ifndef KICKOS_APPS_SPI_LOOPBACK_H
 #define KICKOS_APPS_SPI_LOOPBACK_H
@@ -20,18 +20,10 @@
 
 namespace kickos::apps::spi_loopback
 {
-    // 0 for a transfer that moved all <len> bytes, else nonzero: the count, or -1 for none.
-    inline int32_t xfer_rc(int32_t n, size_t len)
+    // A deadline that either kind of bus takes.
+    inline kos_monotonic_t soon()
     {
-        if (n == static_cast<int32_t>(len))
-        {
-            return 0;
-        }
-        if (n == 0)
-        {
-            return -1;
-        }
-        return n;
+        return kos_after(kos_monotonic_now(), kos_ms(KOS_SPI_SERVED_DEADLINE_MAX_MS));
     }
 
     class Run
@@ -68,14 +60,13 @@ namespace kickos::apps::spi_loopback
         {
             {
                 unsigned char const pattern[] = {0xA5u, 0x3Cu, 0x00u, 0xFFu};
-                struct kos_bus_seg seg = {1u, 0u, 0u};
                 int32_t rc = 0;
                 bool echoed = true;
                 for (unsigned i = 0; i < sizeof(pattern) and rc == 0; i++)
                 {
-                    unsigned char buf[1] = {pattern[i]};
-                    rc = xfer_rc(kos_spi_transfer(dev, &seg, 1u, buf, 1u), 1u);
-                    if (buf[0] != pattern[i])
+                    unsigned char got = static_cast<unsigned char>(~pattern[i]);
+                    rc = kos_spi_transfer(dev, &pattern[i], &got, 1u, soon());
+                    if (got != pattern[i])
                     {
                         echoed = false;
                     }
@@ -86,35 +77,37 @@ namespace kickos::apps::spi_loopback
             // Longer than the K64F's 4-word transmit FIFO, so its refill loop runs.
             {
                 unsigned char const tx[5] = {0x11u, 0x22u, 0x33u, 0x44u, 0x55u};
-                struct kos_bus_seg const seg = {static_cast<uint16_t>(sizeof(tx)), 0u, 0u};
-                echo("multi-byte loopback", dev, &seg, 1u, tx, sizeof(tx));
+                unsigned char rx[sizeof(tx)] = {};
+                int32_t const rc = kos_spi_transfer(dev, tx, rx, sizeof(tx), soon());
+                report("multi-byte loopback", rc, memcmp(rx, tx, sizeof(tx)) == 0);
             }
 
+            // Nothing to send: zeros go out.
             {
-                unsigned char const tx[4] = {0u, 0u, 0u, 0u};
-                struct kos_bus_seg const seg = {static_cast<uint16_t>(sizeof(tx)), 0u, 0u};
-                echo("zero-tx loopback", dev, &seg, 1u, tx, sizeof(tx));
+                unsigned char const zeros[4] = {};
+                unsigned char rx[sizeof(zeros)] = {0xA5u, 0xA5u, 0xA5u, 0xA5u};
+                int32_t const rc = kos_spi_transfer(dev, nullptr, rx, sizeof(rx), soon());
+                report("zero-tx loopback", rc, memcmp(rx, zeros, sizeof(rx)) == 0);
             }
 
-            // The class returns EVERY full-duplex byte, so the read phase is the tail of the same
-            // buffer.
             {
                 unsigned char const tx[7] = {0x03u, 0x00u, 0x64u, 0u, 0u, 0u, 0u};
-                struct kos_bus_seg const seg[2] = {{3u, 0u, 0u}, {4u, 0u, 0u}};
-                echo("two-segment transaction (one CS bracket)", dev, seg, 2u, tx, sizeof(tx));
+                unsigned char buf[sizeof(tx)];
+                memcpy(buf, tx, sizeof(tx));
+                int32_t const rc = kos_spi_transfer(dev, buf, buf, sizeof(buf), soon());
+                report("one buffer both ways", rc, memcmp(buf, tx, sizeof(tx)) == 0);
             }
 
             // The chip select stays down from the first transfer to the kos_spi_end.
             {
                 unsigned char const tx[7] = {0x03u, 0x00u, 0x64u, 0x5Au, 0xC3u, 0x0Fu, 0xF0u};
-                struct kos_bus_seg const seg[2] = {{2u, 0u, 0u}, {5u, 0u, 0u}};
-                unsigned char buf[sizeof(tx)];
-                memcpy(buf, tx, sizeof(tx));
-                int32_t rc = kos_spi_begin(dev, kos_after(kos_monotonic_now(), kos_ms(KOS_SPI_DEADLINE_MAX_MS)));
+                constexpr uint32_t COMMAND = 2u;
+                unsigned char rx[sizeof(tx) - COMMAND] = {};
+                int32_t rc = kos_spi_begin(dev, soon());
                 if (rc == 0)
                 {
-                    rc = xfer_rc(kos_spi_transfer(dev, &seg[0], 1u, buf, 2u), 2u);
-                    int32_t const tail = xfer_rc(kos_spi_transfer(dev, &seg[1], 1u, buf + 2, 5u), 5u);
+                    rc = kos_spi_transfer(dev, tx, nullptr, COMMAND, soon());
+                    int32_t const tail = kos_spi_transfer(dev, tx + COMMAND, rx, sizeof(rx), soon());
                     int32_t const ended = kos_spi_end(dev);
                     if (rc == 0)
                     {
@@ -125,7 +118,7 @@ namespace kickos::apps::spi_loopback
                         rc = ended;
                     }
                 }
-                report("two transfers in a transaction", rc, memcmp(buf, tx, sizeof(tx)) == 0);
+                report("two transfers in a transaction", rc, memcmp(rx, tx + COMMAND, sizeof(rx)) == 0);
             }
         }
 
@@ -151,17 +144,6 @@ namespace kickos::apps::spi_loopback
         }
 
     private:
-        static constexpr size_t ECHO_MAX = 8;
-
-        void echo(char const* label, struct kos_spi_device* dev, struct kos_bus_seg const* seg,
-                  uint8_t segs, unsigned char const* tx, size_t len)
-        {
-            unsigned char buf[ECHO_MAX];
-            memcpy(buf, tx, len);
-            int32_t const n = kos_spi_transfer(dev, seg, segs, buf, static_cast<uint32_t>(len));
-            report(label, xfer_rc(n, len), memcmp(buf, tx, len) == 0);
-        }
-
         char const* tag_;
         int fails_ = 0;
         int mismatches_ = 0;

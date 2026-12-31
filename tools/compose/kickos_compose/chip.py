@@ -667,23 +667,23 @@ def device_pin_id(chip, entry, pin):
     return pin_id(chip, pin)
 
 
-def gpio_rows(chip, entry, pins):
-    """The device_pin rows of pins an entry has as GPIOs, each with its pad alone."""
-    return "".join("        {%du, %s, %s, INPUT_SELECT_NONE, nullptr},%s\n"
-                   % (device_pin_id(chip, entry, pin), hex_u(device_pad_word(chip, entry, pin, None, None, None)),
-                      hex_u(chip.pad.release), comment(pin + settings_text(entry, pin), "c"))
-                   for pin in pins)
+def gpio_row(chip, entry, pin, role="nullptr"):
+    """The device_pin row of a pin an entry has as a GPIO, with its pad alone."""
+    return ("        {%du, %s, %s, INPUT_SELECT_NONE, %s},%s\n"
+            % (device_pin_id(chip, entry, pin), hex_u(device_pad_word(chip, entry, pin, None, None, None)),
+               hex_u(chip.pad.release), role, comment(pin + settings_text(entry, pin), "c")))
 
 
 def select_rows(chip, entry):
-    """The device_pin rows of an SPI device's chip selects, the number of each its place here."""
+    """The device_pin rows of an SPI device's chip selects, the number of each its place here and its role the
+    name the board file gives it."""
     rows = []
     for name in entry.chip_selects:
         if name in entry.select_lines:
-            rows.append("        {PIN_NONE, %du, 0x0u, INPUT_SELECT_NONE, nullptr},%s\n"
-                        % (entry.select_lines[name], comment(name, "c")))
+            rows.append('        {PIN_NONE, %du, 0x0u, INPUT_SELECT_NONE, "%s"},%s\n'
+                        % (entry.select_lines[name], name, comment(name, "c")))
         else:
-            rows.append(gpio_rows(chip, entry, [name]))
+            rows.append(gpio_row(chip, entry, name, '"%s"' % name))
     return "".join(rows)
 
 
@@ -843,7 +843,7 @@ def emit_devices(view):
              "    // name is the path a class opens the device as, device the grant that reaches its window.\n"
              "    // An I2C device lists SCL, then SDA; an SPI one those the board wires of SCK, MOSI and MISO;\n"
              "    // a UART those of TX, RX, RTS and CTS, in that order. role names each, as `scl`, and is null\n"
-             "    // where the chip states no role.\n"
+             "    // where the chip states no role. A chip select's is its name in the board file.\n"
              "    struct device\n    {\n        char const* name;\n        char const* device;\n"
              "        device_pin const* pins;\n        uint32_t pin_count;\n"
              "        device_pin const* chip_selects;\n        uint32_t chip_select_count;\n    };\n"]
@@ -853,7 +853,8 @@ def emit_devices(view):
         pins = "nullptr"
         if entry.device_class == "gpio":
             pins = "%s_pins" % stem
-            lines.append("\n    inline constexpr device_pin %s[] = {\n%s    };\n" % (pins, gpio_rows(chip, entry, entry.pins)))
+            lines.append("\n    inline constexpr device_pin %s[] = {\n%s    };\n"
+                         % (pins, "".join(gpio_row(chip, entry, pin) for pin in entry.pins)))
         elif entry.pins:
             pins = "%s_pins" % stem
             lines.append("\n    inline constexpr device_pin %s[] = {\n" % pins)

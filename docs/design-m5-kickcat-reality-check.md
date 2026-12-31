@@ -18,8 +18,8 @@ These are facts about the KickCAT repository, true when the work stopped:
 - `OS/KickOS/Time.cc` binds the clock and the sleep.
 - `os_types.h` takes its KickOS branch before the `__unix__` one, because the sim's host defines `__unix__` too.
 - The K64F example (LAN9252 on the FRDM-K64F) never compiled: it stored a thread handle in an `int`.
-- KickCAT passes a transmit and a receive pointer, and either may be null. `kos_spi_transfer` works in one
-  buffer, so the backend copies and fills.
+- KickCAT passes a transmit and a receive pointer, and either may be null. `kos_spi_transfer` worked in one
+  buffer then, so the backend copied and filled. It now takes the same two pointers.
 - The slave's thread needs a stack of 16 KB.
 
 ## 2. The mismatch
@@ -33,7 +33,8 @@ LAN9252 register read does this:
     disableChipSelect();
 
 In KickOS one call is one whole transaction. The chip select covers every segment of the call and
-nothing is held between calls (`reference/bus-service.md`, "The segment model").
+nothing is held between calls. A transaction now holds it (`reference/bus-service.md`, "A transaction of several
+transfers").
 
 ## 3. The answer: the backend absorbs it, and neither interface moves
 
@@ -56,9 +57,9 @@ service holds a capability, so the application must hand it over by a call outsi
 
 ## 4. What is not a constraint
 
-The largest LAN9252 transfer is about 67 bytes and two segments: the FIFOs are 32 bytes, a register
-write carries at most 64, and the 1024-byte mailbox is already cut to FIFO size. `KOS_SPI_XFER_MAX`
-and `KOS_BUS_SEG_MAX` hold it easily. Do not raise `KOS_EP_MSG_MAX` for KickCAT.
+The largest LAN9252 transfer is about 67 bytes: the FIFOs are 32 bytes, a register
+write carries at most 64, and the 1024-byte mailbox is already cut to FIFO size. `KOS_SPI_SERVED_LEN_MAX`
+holds it easily, and a bus of the task's own has no limit. Do not raise `KOS_EP_MSG_MAX` for KickCAT.
 
 ## 4.1 Open: the cost of a polled register
 

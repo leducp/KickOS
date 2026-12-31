@@ -49,8 +49,8 @@ namespace kickos::boardrows::board
     };
 
     inline constexpr device_pin spi0_chip_selects[] = {
-        {PIN_NONE, 0u, 0u, INPUT_SELECT_NONE, nullptr},
-        {PIN_NONE, 3u, 0u, INPUT_SELECT_NONE, nullptr},
+        {PIN_NONE, 0u, 0u, INPUT_SELECT_NONE, "selo0"},
+        {PIN_NONE, 3u, 0u, INPUT_SELECT_NONE, "selo3"},
     };
 
     inline constexpr device device_rows[] = {

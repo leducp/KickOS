@@ -13,7 +13,7 @@
 #include <kickos/driver/spi_calls.h>
 
 #include <kickos/sys.h>       // kos_call, KOS_EP_MSG_MAX
-#include <kickos/sys/bus.h>   // kos_bus_req/seg/rsp wire ABI
+#include <kickos/sys/bus.h>   // kos_bus_req/deadline/rsp wire ABI
 #include <kickos/sys/bytes.h> // mem_copy
 #include <kickos/sys/errno.h>
 
@@ -27,13 +27,13 @@ namespace
     // kos_spi_device.prog: the rate the device was opened with, which each request carries.
     constexpr unsigned PROG_HZ = 0u;
 
-    struct kos_bus_req request(uint8_t op, struct kos_spi_device const* d, uint8_t nseg)
+    struct kos_bus_req request(uint8_t op, struct kos_spi_device const* d)
     {
         struct kos_bus_req req;
         req.proto = KOS_BUS_SPI;
         req.op = op;
         req.device = d->cs;
-        req.nseg = nseg;
+        req.nseg = 0u;
         req.hz = d->prog[PROG_HZ];
         req.addr = 0u;
         req.mode = d->mode;
@@ -85,7 +85,17 @@ namespace
         return -KOS_EPIPE;
     }
 
-    // A request with no segment, to be answered by `until`, which a BEGIN carries too. Returns the bytes
+    // Puts `until` in the message at `at`, and returns where it ends.
+    size_t put_deadline(unsigned char* msg, size_t at, kos_monotonic_t until)
+    {
+        struct kos_bus_deadline deadline;
+        deadline.lo = static_cast<uint32_t>(until.ns);
+        deadline.hi = static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32);
+        mem_copy(msg + at, &deadline, sizeof(deadline));
+        return at + sizeof(deadline);
+    }
+
+    // A request that carries no data, to be answered by `until`, which a BEGIN carries too. Returns the bytes
     // answered, at `payload` as far as `size`.
     int32_t ask(kos_cap_t ep, struct kos_bus_req const& req, kos_monotonic_t until, void* payload, size_t size)
     {
@@ -94,11 +104,7 @@ namespace
         size_t len = sizeof(req);
         if (req.op == KOS_BUS_OP_BEGIN)
         {
-            struct kos_bus_deadline deadline;
-            deadline.lo = static_cast<uint32_t>(until.ns);
-            deadline.hi = static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32);
-            mem_copy(buf + len, &deadline, sizeof(deadline));
-            len += sizeof(deadline);
+            len = put_deadline(buf, len, until);
         }
         size_t off = 0u;
         int32_t const got = reply_payload(buf, kos_call(ep, buf, len, sizeof(buf), until), &off);
@@ -107,6 +113,38 @@ namespace
             mem_copy(payload, buf + off, size);
         }
         return got;
+    }
+
+    int32_t cs_find(struct kos_spi_bus const* b, char const* name, uint8_t* cs)
+    {
+        unsigned char msg[KOS_EP_MSG_MAX];
+        struct kos_bus_req req = {};
+        req.proto = KOS_BUS_SPI;
+        req.op = KOS_BUS_OP_CS_FIND;
+        mem_copy(msg, &req, sizeof(req));
+        size_t len = sizeof(req);
+        do
+        {
+            if (len == sizeof(msg))
+            {
+                return -KOS_ENOENT; // no message holds a name that long, and no board file has one
+            }
+            msg[len] = static_cast<unsigned char>(*name);
+            len++;
+            name++;
+        } while (msg[len - 1u] != 0u);
+        size_t off = 0u;
+        int32_t const got = reply_payload(msg, kos_call(b->ep, msg, len, sizeof(msg), KOS_NEVER), &off);
+        if (got < 0)
+        {
+            return got;
+        }
+        if (got != 1)
+        {
+            return -KOS_EIO;
+        }
+        *cs = msg[off];
+        return 0;
     }
 
     int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
@@ -125,7 +163,7 @@ namespace
 
         uint32_t hz = 0u;
         int32_t const got =
-            ask(b->ep, request(KOS_BUS_OP_CONFIG, &made, 0u), KOS_NEVER, &hz, sizeof(hz));
+            ask(b->ep, request(KOS_BUS_OP_CONFIG, &made), KOS_NEVER, &hz, sizeof(hz));
         if (got < 0)
         {
             return got;
@@ -143,22 +181,27 @@ namespace
         return static_cast<int32_t>(hz);
     }
 
-    int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg, unsigned char* buf,
-                     uint32_t len)
+    int32_t transfer(struct kos_spi_device* d, unsigned char const* tx, unsigned char* rx, uint32_t len,
+                     kos_monotonic_t until)
     {
         unsigned char msg[KOS_EP_MSG_MAX];
-        struct kos_bus_req const req = request(KOS_BUS_OP_XFER, d, nseg);
-        size_t const segs = static_cast<size_t>(nseg) * sizeof(struct kos_bus_seg);
-        size_t const framing = sizeof(req) + segs;
+        struct kos_bus_req const req = request(KOS_BUS_OP_XFER, d);
         mem_copy(msg, &req, sizeof(req));
-        mem_copy(msg + sizeof(req), seg, segs);
-        mem_copy(msg + framing, buf, len);
+        size_t const framing = put_deadline(msg, sizeof(req), until);
+        if (tx != nullptr)
+        {
+            mem_copy(msg + framing, tx, len);
+        }
+        else
+        {
+            mem_zero(msg + framing, len);
+        }
 
         kos_cap_t ep = d->bus->ep;
-        kos_monotonic_t until = KOS_NEVER;
         if (d->bus->held != nullptr)
         {
-            // A service that died and was started again does not receive here for this client's transaction.
+            // A service that died and was started again does not receive here for this client's transaction. The
+            // call outlasts `until`, so that it is the service that ends the transaction there, for both sides.
             ep = d->bus->hold;
             until = d->bus->held_until;
         }
@@ -178,8 +221,11 @@ namespace
             // anything else is a truncated transaction the caller cannot resume.
             return -KOS_EIO;
         }
-        mem_copy(buf, msg + off, len);
-        return static_cast<int32_t>(len);
+        if (rx != nullptr)
+        {
+            mem_copy(rx, msg + off, len);
+        }
+        return 0;
     }
 
     int32_t begin(struct kos_spi_device* d, kos_monotonic_t until)
@@ -188,12 +234,12 @@ namespace
         {
             return -KOS_ENOTSUP;
         }
-        return ask(d->bus->ep, request(KOS_BUS_OP_BEGIN, d, 0u), until, nullptr, 0u);
+        return ask(d->bus->ep, request(KOS_BUS_OP_BEGIN, d), until, nullptr, 0u);
     }
 
     int32_t end(struct kos_spi_device* d, kos_monotonic_t until)
     {
-        return held_answer(d->bus, ask(d->bus->hold, request(KOS_BUS_OP_END, d, 0u), until, nullptr, 0u));
+        return held_answer(d->bus, ask(d->bus->hold, request(KOS_BUS_OP_END, d), until, nullptr, 0u));
     }
 
     int32_t bus_close(struct kos_spi_bus*)
@@ -202,7 +248,9 @@ namespace
     }
 
     constexpr struct kos_spi_calls SERVICE = {
+        .served = true,
         .device_open = device_open,
+        .cs_find = cs_find,
         .transfer = transfer,
         .begin = begin,
         .end = end,

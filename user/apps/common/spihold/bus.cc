@@ -15,6 +15,8 @@
 
 #include "spihold.h"
 
+#include <string.h>
+
 namespace
 {
     constexpr uint8_t PRIO = 6; // the program's
@@ -31,26 +33,48 @@ namespace
         return static_cast<int32_t>(cfg->hz);
     }
 
-    int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const*, uint8_t, unsigned char* buf,
-                     uint32_t len)
+    // Two chip selects, of which the composition gives its clients the first.
+    int32_t cs_find(struct kos_spi_bus const*, char const* name, uint8_t* cs)
+    {
+        if (strcmp(name, "given") == 0)
+        {
+            *cs = KOS_SPI_CS_NONE;
+            return 0;
+        }
+        if (strcmp(name, "kept") == 0)
+        {
+            *cs = 0u;
+            return 0;
+        }
+        return -KOS_ENOENT;
+    }
+
+    int32_t transfer(struct kos_spi_device* d, unsigned char const* tx, unsigned char* rx, uint32_t len,
+                     kos_monotonic_t until)
     {
         if (d->bus->held == nullptr)
         {
             g_seen = 0u;
         }
-        if (buf[0] == spihold::STALL)
+        if (tx[0] == spihold::STALL)
         {
             return -KOS_EIO;
         }
-        if (buf[0] == spihold::LONG)
+        if (tx[0] == spihold::LONG)
         {
-            kos_sleep_for(kos_ms(spihold::LONG_MS));
+            kos_monotonic_t const end = kos_after(kos_monotonic_now(), kos_ms(spihold::LONG_MS));
+            if (until.ns < end.ns)
+            {
+                kos_sleep_until(until);
+                return -KOS_ETIMEDOUT;
+            }
+            kos_sleep_until(end);
         }
-        if (buf[0] == spihold::CRASH)
+        if (tx[0] == spihold::CRASH)
         {
             KOS_TRAP_ILLEGAL();
         }
-        if (buf[0] == spihold::DOOM)
+        if (tx[0] == spihold::DOOM)
         {
             g_doomed.store(1u);
         }
@@ -58,9 +82,9 @@ namespace
         struct spihold::Answer const answer = {d->hz, g_seen};
         if (len >= sizeof(answer))
         {
-            mem_copy(buf, &answer, sizeof(answer));
+            mem_copy(rx, &answer, sizeof(answer));
         }
-        return static_cast<int32_t>(len);
+        return 0;
     }
 
     int32_t begin(struct kos_spi_device* d, kos_monotonic_t)
@@ -88,7 +112,9 @@ namespace
     }
 
     constexpr struct kos_spi_calls SOFTWARE = {
+        .served = false,
         .device_open = device_open,
+        .cs_find = cs_find,
         .transfer = transfer,
         .begin = begin,
         .end = end,

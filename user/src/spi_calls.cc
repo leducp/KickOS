@@ -25,10 +25,37 @@ namespace
         *b = d->bus;
         return 0;
     }
+
+    bool passed(kos_monotonic_t until)
+    {
+        return until.ns != KOS_NEVER.ns and until.ns <= kos_monotonic_now().ns;
+    }
 }
 
 extern "C"
 {
+
+int32_t kos_spi_cs_find(struct kos_spi_bus const* b, char const* name, uint8_t* cs)
+{
+    if (cs == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
+    *cs = KOS_SPI_CS_NONE;
+    if (b == nullptr or name == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
+    if (b->calls == nullptr)
+    {
+        return -KOS_EBADF;
+    }
+    if (b->held != nullptr)
+    {
+        return -KOS_EBUSY;
+    }
+    return b->calls->cs_find(b, name, cs);
+}
 
 int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
                             struct kos_spi_device_config const* cfg)
@@ -57,8 +84,8 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
     return 0;
 }
 
-int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg,
-                         unsigned char* buf, uint32_t len)
+int32_t kos_spi_transfer(struct kos_spi_device* d, void const* tx, void* rx, uint32_t len,
+                         kos_monotonic_t until)
 {
     struct kos_spi_bus* b = nullptr;
     int32_t rc = open_bus(d, &b);
@@ -66,35 +93,45 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     {
         return rc;
     }
-    if (buf == nullptr)
+    if ((tx == nullptr and rx == nullptr) or len == 0u)
     {
         return -KOS_EINVAL;
     }
-    rc = kos_spi_seg_check(seg, nseg, len);
-    if (rc != 0)
+    if (b->calls->served and len > static_cast<uint32_t>(KOS_SPI_SERVED_LEN_MAX))
     {
-        return rc;
+        return -KOS_EMSGSIZE;
     }
-    if (b->held == nullptr)
+    bool const held = b->held != nullptr;
+    if (held)
     {
-        return b->calls->transfer(d, seg, nseg, buf, len);
+        if (b->held != d)
+        {
+            return -KOS_EBUSY;
+        }
+        if (b->held_rc != 0)
+        {
+            return b->held_rc;
+        }
+        if (b->held_until.ns < until.ns)
+        {
+            until = b->held_until;
+        }
     }
-    if (b->held != d)
+    if (b->calls->served and kickos::spi::served_deadline_too_far(until))
     {
-        return -KOS_EBUSY;
+        return -KOS_EINVAL;
     }
-    if (b->held_rc != 0)
+    if (passed(until))
     {
-        return b->held_rc;
+        if (held)
+        {
+            (void)b->calls->end(d, b->held_until);
+            b->held_rc = -KOS_ETIMEDOUT;
+        }
+        return -KOS_ETIMEDOUT;
     }
-    if (b->held_until.ns <= kos_monotonic_now().ns)
-    {
-        (void)b->calls->end(d, b->held_until);
-        b->held_rc = -KOS_ETIMEDOUT;
-        return b->held_rc;
-    }
-    rc = b->calls->transfer(d, seg, nseg, buf, len);
-    if (rc < 0)
+    rc = b->calls->transfer(d, static_cast<unsigned char const*>(tx), static_cast<unsigned char*>(rx), len, until);
+    if (held)
     {
         b->held_rc = rc;
     }
@@ -113,12 +150,11 @@ int32_t kos_spi_begin(struct kos_spi_device* d, kos_monotonic_t until)
     {
         return -KOS_EDEADLK;
     }
-    kos_monotonic_t const now = kos_monotonic_now();
-    if (until.ns > now.ns + static_cast<int64_t>(KOS_SPI_DEADLINE_MAX_MS) * 1000000)
+    if (b->calls->served and kickos::spi::served_deadline_too_far(until))
     {
         return -KOS_EINVAL;
     }
-    if (until.ns <= now.ns)
+    if (passed(until))
     {
         return -KOS_ETIMEDOUT;
     }

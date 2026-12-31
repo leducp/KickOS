@@ -11,6 +11,13 @@
 // length-sensitive LAN9252 mailbox writes. A device's `cs` names one of the board device's
 // chip selects, each a handle of the GPIO class, whose set and clear are one store.
 //
+// The module rests stopped (RM 50.4.1) with both FIFOs empty, and runs only while a transfer or a transaction
+// holds the bus.
+//
+// THE BOUND of a controller that stopped: KICKOS_POLL_SPIN_MAX polls and one for each bus clock of a frame in
+// which no byte came, then as many for the module to stop. After a transfer that failed, the next one first
+// waits as long for the module to stop, with every chip select released.
+//
 // Register addresses / bit fields are clean-room from the K64 Sub-Family Reference Manual;
 // "RM ch.NN" are its printed chapters.
 
@@ -118,6 +125,8 @@ namespace
     constexpr uint32_t MCR_CLR_RXF = 1u << 10;
     constexpr uint32_t MCR_HALT = 1u << 0;
 
+    constexpr uint32_t SR_TXRXS = 1u << 30; // the module is in its Running state (RM 50.3.5)
+
     // CTAR0 (RM 50.3.2). DBR b31 doubles the rate; FMSZ[30:27] = word_bits - 1; CPOL b26 /
     // CPHA b25 / LSBFE b24; the bus clock is divided by PBR[17:16] * BR[3:0].
     constexpr uint32_t CTAR_DBR = 1u << 31;
@@ -151,6 +160,10 @@ namespace
     // wider FMSZ would leave the top bits of every frame unsourced.
     constexpr uint8_t FRAME_WORD_BITS = 8u;
 
+    // A read of the clock is a system call, and a poll a few register reads. So a transfer may run this many
+    // polls past its deadline.
+    constexpr uint32_t POLLS_PER_CLOCK_READ = 256u;
+
     // kos_spi_device.prog slots. PROG_CS is a GPIO chip select's pin.
     constexpr unsigned PROG_CTAR = 0u;
     constexpr unsigned PROG_CS = 1u;
@@ -179,11 +192,32 @@ namespace
         return clocks;
     }
 
-    // HALT stops the clock generator with both FIFOs flushed. MDIS is left CLEAR so the window
-    // stays readable for a later transfer or reopen.
-    void halt_flushed(uintptr_t win)
+    // A frame that never completes (the module disabled or its clock stopped, a received byte lost) is given up
+    // once this many polls moved nothing. The frame term is a healthy frame's whole length in bus clocks, delays
+    // included, and a poll costs at least one bus clock, so the bound outlasts that frame whatever the divider
+    // pair and delays programmed.
+    uint32_t stall_polls(uint32_t ctar)
     {
+        return KICKOS_POLL_SPIN_MAX + frame_bus_clocks(ctar);
+    }
+
+    // Leaves the module stopped with both FIFOs empty, or answers false. HALT takes effect at the end of the frame
+    // in the shifter, whose byte still reaches the RX FIFO, and until then no other bit of MCR but MDIS may change
+    // (RM 50.3.1, 50.4.1). MDIS stays clear, so that the window can be read.
+    bool stop(uintptr_t win)
+    {
+        r32(win + MCR_OFFSET) = MCR_MSTR | MCR_HALT;
+        uint32_t left = stall_polls(r32(win + CTAR0_OFFSET));
+        while ((r32(win + SR_OFFSET) & SR_TXRXS) != 0u)
+        {
+            if (left == 0u)
+            {
+                return false;
+            }
+            left--;
+        }
         r32(win + MCR_OFFSET) = MCR_MSTR | MCR_CLR_TXF | MCR_CLR_RXF | MCR_HALT;
+        return true;
     }
 
     // The rate a CTAR word produces off `f_periph`: f * (1 + DBR) / (PBR * BR).
@@ -290,15 +324,16 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     {
         return enabled;
     }
+    // MCR resets to 0x0000_4001 (MDIS=1, HALT=1), and a driver that died may have left a frame in the shifter.
+    // CTAR0 keeps its value until a transfer rewrites it from the named device's profile.
+    if (not stop(regs))
+    {
+        (void)kos_periph_disable(window);
+        return -KOS_EIO;
+    }
     b->regs = regs;
     b->window = static_cast<uint16_t>(window);
     b->board = row;
-
-    // MCR resets to 0x0000_4001 (MDIS=1, HALT=1): the first write clears MDIS, flushes both
-    // FIFOs and sets master, the second releases HALT. CTAR0 keeps its reset value until a
-    // transfer rewrites it from the named device's profile.
-    r32(b->regs + MCR_OFFSET) = MCR_MSTR | MCR_CLR_TXF | MCR_CLR_RXF | MCR_HALT;
-    r32(b->regs + MCR_OFFSET) = MCR_MSTR;
     return 0;
 }
 
@@ -388,28 +423,23 @@ int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_
 int32_t select(struct kos_spi_device* d)
 {
     uintptr_t const win = d->bus->regs;
-    // CTAR0 is writable only while HALTed, and the same write flushes both FIFOs, which must
-    // already be drained here (the pump below pops all it pushes). SCK idles at the PREVIOUS
-    // profile's CPOL, so a CPOL=1 device sees one idle-level change before its own CS asserts.
-    halt_flushed(win);
+    // CTAR0 is written only while the module is stopped. SCK idles at the PREVIOUS profile's CPOL, so a
+    // CPOL=1 device sees one idle-level change before its own CS asserts.
+    if (not stop(win))
+    {
+        return -KOS_EIO;
+    }
     r32(win + CTAR0_OFFSET) = d->prog[PROG_CTAR];
     r32(win + MCR_OFFSET) = MCR_MSTR; // release HALT -> RUNNING
     cs_assert(d);
     return 0;
 }
 
-int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool)
+int32_t clock(struct kos_spi_device* d, unsigned char const* tx, unsigned char* rx, uint32_t len,
+              kos_monotonic_t until, bool)
 {
     uintptr_t const win = d->bus->regs;
-    volatile uint32_t* sr = reinterpret_cast<volatile uint32_t*>(win + SR_OFFSET);
-    volatile uint32_t* pushr = reinterpret_cast<volatile uint32_t*>(win + PUSHR_OFFSET);
-    volatile uint32_t* popr = reinterpret_cast<volatile uint32_t*>(win + POPR_OFFSET);
-
-    // THE BOUND. A frame that never completes (the module halted or disabled, a received byte lost) ends
-    // the transfer once this many polls have moved no byte. The frame term is a healthy frame's
-    // whole length in bus clocks, delays included, and a poll costs at least one bus clock, so
-    // the bound outlasts that frame whatever the divider pair and delays programmed.
-    uint32_t const stall_polls = KICKOS_POLL_SPIN_MAX + frame_bus_clocks(d->prog[PROG_CTAR]);
+    uint32_t const bound = stall_polls(d->prog[PROG_CTAR]);
 
     // Drain FIRST: the 4-deep RX FIFO must never overflow, or the dropped byte stalls this
     // loop. Push only while fewer than RX_FIFO_DEPTH bytes are IN FLIGHT (TX FIFO + shifter +
@@ -417,19 +447,26 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool)
     uint32_t pushed = 0u;
     uint32_t popped = 0u;
     uint32_t idle = 0u;
+    uint32_t polls = 0u;
     while (popped < len)
     {
+        if (until.ns != KOS_NEVER.ns and polls % POLLS_PER_CLOCK_READ == 0u
+            and until.ns <= kos_monotonic_now().ns)
+        {
+            return -KOS_ETIMEDOUT;
+        }
+        polls++;
         bool moved = false;
         if (kickos::mk64f::driver::dspi_rx_count(win) > 0u)
         {
-            buf[popped] = static_cast<unsigned char>(*popr & 0xFFu);
+            byte_in(rx, popped, r32(win + POPR_OFFSET));
             popped++;
             moved = true;
         }
         if (pushed < len and (pushed - popped) < RX_FIFO_DEPTH
-            and ((*sr >> 12) & 0xFu) < TX_FIFO_DEPTH)
+            and ((r32(win + SR_OFFSET) >> 12) & 0xFu) < TX_FIFO_DEPTH)
         {
-            *pushr = static_cast<uint32_t>(buf[pushed]) & 0xFFu;
+            r32(win + PUSHR_OFFSET) = byte_out(tx, pushed);
             pushed++;
             moved = true;
         }
@@ -440,9 +477,8 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool)
         else
         {
             idle++;
-            if (idle >= stall_polls)
+            if (idle >= bound)
             {
-                halt_flushed(win);
                 return -KOS_EIO;
             }
         }
@@ -453,12 +489,14 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool)
 
 void release(struct kos_spi_device* d)
 {
+    // The last byte received may still have a clock edge to come. A stopped module has none.
+    (void)stop(d->bus->regs);
     cs_release(d);
 }
 
 int32_t bus_close(struct kos_spi_bus* b)
 {
-    halt_flushed(b->regs);
+    (void)stop(b->regs);
     for (uint32_t k = 0u; row_of(b) != nullptr and k < row_of(b)->chip_select_count; k++)
     {
         struct kos_gpio const cs = chip_select(row_of(b)->chip_selects[k].pin);

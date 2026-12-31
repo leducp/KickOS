@@ -30,21 +30,27 @@ namespace
         kos::print(m);
     }
 
+    kos_monotonic_t soon()
+    {
+        return kos_after(kos_monotonic_now(), kos_ms(500));
+    }
+
     bool complemented(struct kos_spi_device* device, uint32_t len)
     {
-        static unsigned char buf[KOS_SPI_XFER_MAX];
+        static unsigned char sent[KOS_SPI_SERVED_LEN_MAX];
+        static unsigned char got[sizeof(sent)];
         for (uint32_t i = 0u; i < len; i++)
         {
-            buf[i] = static_cast<unsigned char>(i);
+            sent[i] = static_cast<unsigned char>(i);
+            got[i] = 0u;
         }
-        struct kos_bus_seg const seg = {static_cast<uint16_t>(len), 0u, 0u};
-        if (kos_spi_transfer(device, &seg, 1u, buf, len) != static_cast<int32_t>(len))
+        if (kos_spi_transfer(device, sent, got, len, soon()) != 0)
         {
             return false;
         }
         for (uint32_t i = 0u; i < len; i++)
         {
-            if (buf[i] != static_cast<unsigned char>(~i))
+            if (got[i] != static_cast<unsigned char>(~sent[i]))
             {
                 return false;
             }
@@ -67,16 +73,15 @@ int main(int, char**)
     rc = kos_spi_device_open(&device, &bus, &device_cfg);
     arm("the rate is the server's answer", rc == 0 and device.hz == 500000u, static_cast<int>(device.hz));
     arm("one byte", complemented(&device, 1u), 0);
-    arm("the longest transfer", complemented(&device, KOS_SPI_XFER_MAX), 0);
+    arm("the longest transfer", complemented(&device, KOS_SPI_SERVED_LEN_MAX), 0);
 
-    rc = kos_spi_begin(&device, kos_after(kos_monotonic_now(), kos_ms(500)));
+    rc = kos_spi_begin(&device, soon());
     arm("a server with no hold endpoint takes no transaction", rc == -KOS_ENOTSUP, rc);
 
     rc = kos_spi_bus_close(&bus);
     arm("bus close", rc == 0, rc);
     unsigned char byte = 0u;
-    struct kos_bus_seg const seg = {1u, 0u, 0u};
-    rc = kos_spi_transfer(&device, &seg, 1u, &byte, 1u);
+    rc = kos_spi_transfer(&device, &byte, &byte, 1u, soon());
     arm("a transfer on the closed bus is refused", rc == -KOS_EBADF, rc);
 
     char m[64];

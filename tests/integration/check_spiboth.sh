@@ -38,7 +38,7 @@ fi
 for _line in "/dev/spi0 is $flash" "/dev/spi1 is $nothing" 'PASS an open of the served bus refused (-13)' \
              'PASS a connect to the own bus refused (-2)' 'PASS identity, the buses in turn (0)' \
              'identity 20 20 15' 'PASS data, the buses in turn (0)' \
-             'PASS a transfer on the closed bus refused (-9)' 'PASS a transfer on the other bus (5)' \
+             'PASS a transfer on the closed bus refused (-9)' 'PASS a transfer on the other bus (0)' \
              'PASS second close (0)' 'PASS'; do
     printf '%s\n' "$OUT" | grep -qxF "[spiboth] $_line" || fail "no line [spiboth] $_line"
 done

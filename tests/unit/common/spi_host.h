@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // A host for one SPI engine: a fake clock, controllers that clock frames as it runs, and the kernel calls the
-// engine makes. Frames move only while the clock does, in kos_sleep_for and kos_notify_wait. The device
-// answers each frame with its complement. It defines public kos_* names and the accessors of
+// engine makes. Frames move only while the clock does, in the sleeps, kos_notify_wait, and where the model of a
+// polled controller moves it. The device answers each frame with its complement. It defines public kos_* names and the accessors of
 // drvbringup/seam and gpio/model, so one source of a test program includes it.
 
 #ifndef KICKOS_TESTS_UNIT_COMMON_SPI_HOST_H
@@ -49,6 +49,10 @@ namespace kickos::test::spi
 
         // The registers' say.
         virtual bool enabled() const = 0;
+        virtual bool stopped() const // what an engine owes after a refusal
+        {
+            return not enabled();
+        }
         virtual bool interrupts() const = 0; // a source is unmasked
         virtual bool raises() const = 0;     // and stands
         virtual bool cpol() const = 0;
@@ -230,11 +234,12 @@ namespace kickos::test::spi
     inline uint32_t g_clock_hz = 0u;
     inline kos_pin_t g_refused_pin = NO_PIN;
     inline int64_t g_wake_latency = 0;
+    inline int64_t g_clock_cost = 0; // what the thread spends around a read of the clock
     inline uint32_t g_late_events = 0u; // waits that expire just before their interrupt
     constexpr kos_cap_t NOTE = 0x51; // the notification a test's bus names
     inline uint32_t g_banked = 0u;
     inline uint32_t g_waits = 0u;
-    inline uint32_t g_dies_at_wait = 0u;
+    inline int64_t g_dies_at = 0; // when the thread is killed, 0 for never
     inline uint32_t g_spurious = 0u;
     inline std::function<void()> g_during_wait;
 
@@ -251,10 +256,11 @@ namespace kickos::test::spi
         g_enable_rc = 0;
         g_refused_pin = NO_PIN;
         g_wake_latency = 0;
+        g_clock_cost = 0;
         g_late_events = 0u;
         g_banked = 0u;
         g_waits = 0u;
-        g_dies_at_wait = 0u;
+        g_dies_at = 0;
         g_spurious = 0u;
         g_during_wait = nullptr;
     }
@@ -273,6 +279,13 @@ namespace kickos::test::spi
 
     inline void advance(int64_t to)
     {
+        if (g_dies_at != 0 and to >= g_dies_at)
+        {
+            int64_t const at = g_dies_at;
+            g_dies_at = 0;
+            advance(at);
+            throw Death{};
+        }
         while (true)
         {
             int64_t at = to;
@@ -371,12 +384,18 @@ extern "C"
 
     int64_t kickos_monotonic_now(void)
     {
+        kickos::test::spi::advance(kickos::test::spi::g_now + kickos::test::spi::g_clock_cost);
         return kickos::test::spi::g_now;
     }
 
     void kos_sleep_for(kos_duration_t d)
     {
         kickos::test::spi::advance(kickos::test::spi::g_now + d.ns);
+    }
+
+    void kos_sleep_until(kos_monotonic_t until)
+    {
+        kickos::test::spi::advance(until.ns);
     }
 
     int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
@@ -388,6 +407,12 @@ extern "C"
         }
         if (until.ns <= g_now)
         {
+            // A line that is up already ends a wait whose deadline passed.
+            if (until.ns != KOS_POLL.ns and (raised() & mask & ~g_banked) != 0u)
+            {
+                advance(g_now + g_wake_latency);
+                return 0;
+            }
             if ((g_banked & mask) != 0u)
             {
                 g_banked &= ~mask;
@@ -406,10 +431,6 @@ extern "C"
             _Exit(1);
         }
         g_waits++;
-        if (g_waits == g_dies_at_wait)
-        {
-            throw Death{};
-        }
         if (g_during_wait)
         {
             std::function<void()> const other = std::move(g_during_wait);

@@ -145,10 +145,10 @@ tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||byte
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||byte-test|drop|BYTE_TEST MISMATCH|
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||byte-test|order|BYTE_TEST attempt 1:|BYTE_TEST MISMATCH
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||device-open|drop|device open rc=|
-tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||transfer|drop|[k64dspi] transfer rc=4 (want 4)|
-tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||halted|swap|halted transfer rc=-5 (want -5)|halted transfer rc=200 (want -5)
+tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||transfer|drop|[k64dspi] transfer rc=0 (want 0)|
+tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||halted|swap|halted transfer rc=-5 (want -5)|halted transfer rc=0 (want -5)
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||recovered|drop|transfer after the halt|
-tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||slowest|swap|slowest-pair transfer rc=2 (want 2)|slowest-pair transfer rc=-5 (want 2)
+tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||slowest|swap|slowest-pair transfer rc=0 (want 0)|slowest-pair transfer rc=-5 (want 0)
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||close|drop|bus close rc=0|
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||error|after|slowest pair at|[k64dspi] ERROR: planted rc -1
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||open|after|reads MCR|[k64dspi] the probe read MCR=0x80000000: the slot stayed open
@@ -156,10 +156,10 @@ tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||killed|d
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||kill-address|swap|ADDR=0x4002c000|ADDR=0x4002c004
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||death-announce|drop|the holder ended; a task holding no window|
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||verdict|drop|PASS: the probe after|
-tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||transfer|drop|[k64dspi] transfer rc=4 (want 4)|
-tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||halted|swap|halted transfer rc=-5 (want -5)|halted transfer rc=200 (want -5)
+tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||transfer|drop|[k64dspi] transfer rc=0 (want 0)|
+tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||halted|swap|halted transfer rc=-5 (want -5)|halted transfer rc=0 (want -5)
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||recovered|drop|transfer after the halt|
-tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||slowest|swap|slowest-pair transfer rc=2 (want 2)|slowest-pair transfer rc=-5 (want 2)
+tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||slowest|swap|slowest-pair transfer rc=0 (want 0)|slowest-pair transfer rc=-5 (want 0)
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||close|drop|bus close rc=0|
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||error|after|slowest pair at|[k64dspi] ERROR: planted rc -1
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||open|after|reads MCR|[k64dspi] the probe read MCR=0x80000000: the slot stayed open
@@ -287,7 +287,7 @@ tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||case|
 tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||fastest|drop|at the fastest: PASS|
 tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||close|drop|bus close|
 tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||loopback|swap|loopback PASS (the SPI bus echoes tx == rx)|loopback MISMATCH (every transfer completed, rx != tx)
-tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|two-segment transaction|
+tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|one buffer both ways|
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|two transfers in a transaction|
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||loopback|drop|loopback MISMATCH (|
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||error|swap|zero-tx loopback: PASS|zero-tx loopback: FAIL (rc=-5)
@@ -375,18 +375,22 @@ tests/integration/check_xmcssc.sh;service|xmcssc.capture||case|drop|multi-byte l
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||case|swap|zero-tx loopback: PASS|zero-tx loopback: MISMATCH
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||case|order|single-byte loopback: PASS|zero-tx loopback: PASS
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||loopback|drop|loopback PASS (the SPI|
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||case|drop|owner finds its chip select by name|
 tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||case|drop|owner opens its chip select|
 tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||case|drop|owner transfers on its chip select|
 tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||case|drop|intruder opens a device with none|
 tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||error|swap|intruder opens a device with none: PASS|intruder opens a device with none: FAIL
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||refused-name|swap|name of the owner's: PASS (rc=-13)|name of the owner's: PASS (rc=-2)
 tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||refused|swap|owner's chip select: PASS (rc=-13)|owner's chip select: PASS (rc=-22)
 tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||refused-xfer|drop|refused a transfer on it|
 tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||refused-xfer|order|refused a transfer on it|refused the owner's chip select
 tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||verdict|drop|[xmcselects] PASS|
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||case|drop|owner finds its chip select by name|
 tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||case|drop|owner opens its chip select|
 tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||case|drop|owner transfers on its chip select|
 tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||case|drop|intruder opens a device with none|
 tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||error|swap|intruder opens a device with none: PASS|intruder opens a device with none: FAIL
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||refused-name|swap|name of the owner's: PASS (rc=-13)|name of the owner's: PASS (rc=-2)
 tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||refused|swap|owner's chip select: PASS (rc=-13)|owner's chip select: PASS (rc=-22)
 tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||refused-xfer|drop|refused a transfer on it|
 tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||refused-xfer|order|refused a transfer on it|refused the owner's chip select
