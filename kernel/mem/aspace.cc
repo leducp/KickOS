@@ -1155,6 +1155,18 @@ namespace kickos
         return true;
     }
 
+    Task* presync_building_take()
+    {
+        PresyncRecord* const r = presync_record();
+        if (r == nullptr)
+        {
+            return nullptr;
+        }
+        kos_task_t const made = r->building;
+        r->building = KOS_TASK_NONE;
+        return task_resolve(made);
+    }
+
     void presync_exit()
     {
         PresyncRecord* const r = presync_record();

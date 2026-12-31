@@ -40,7 +40,7 @@ namespace kickos
         constexpr uint8_t TASK_MARK_DEAD = KOS_TASK_DEAD;
         constexpr uint8_t TASK_MARK_ENDED = KOS_TASK_ENDED;
         constexpr uint8_t TASK_MARK_CONSOLE = 1u << 4; // serves the published console
-        // Slain with members left: the creator's hold goes at the death's report.
+        // Slain with members left: the owner's hold goes at the death's report.
         constexpr uint8_t TASK_MARK_SLAIN = 1u << 5;
         // Its threads are owed a recompute of what the watches on its death lend them
         // (pi_drain_deaths).
@@ -85,8 +85,7 @@ namespace kickos
         // tasks: even idle and root each get one, so nothing here needs domain.cc's immortal arm.
         bool slot_free(Task const& t)
         {
-            return t.refcount == 0 and t.creator_tag == ThreadPool::KILL_TAG_NONE
-                   and t.sweeping == 0 and not retiring(t);
+            return t.refcount == 0 and t.owner == 0 and t.sweeping == 0 and not retiring(t);
         }
 
         // The slots past the declarations' own, which every other task takes.
@@ -155,19 +154,6 @@ namespace kickos
             domain_regions_seat(d, image, &t->set);
         }
 
-        // Nothing of `t` is left to reach its creator's memory. Once: `parent` ends here.
-        void leave_parent(Task* t)
-        {
-            if (t->parent == 0)
-            {
-                return;
-            }
-            TaskLinks& l = task_links()[t->parent - 1u];
-            KICKOS_DEBUG_ASSERT(l.children > 0);
-            l.children--;
-            t->parent = 0;
-        }
-
         // A slot for `d`, running image `image`. On a full pool `d` is released: a domain built
         // by a handoff holds a reference on its DONOR, and an abandoned one pins that donor's
         // space and every frame in it until the slot happens to be reused.
@@ -226,17 +212,37 @@ namespace kickos
             return kernel().notifies.resolve(notify_ref_handle(t->watch_notify));
         }
 
-        // Raise the watch where it asks for any of `marks`, the events just reported.
-        void watch_raise(Task const* t, uint8_t marks)
+        // Raise the watch where it asks for any of `marks`, the events just reported. No switch:
+        // the thread readied, or null, for the caller to reschedule for.
+        [[nodiscard]] Thread* watch_raise(Task const* t, uint8_t marks)
         {
             if (not watch_asks(t, marks))
             {
-                return;
+                return nullptr;
             }
             Notification* const n = watch_target(t);
-            if (n != nullptr)
+            if (n == nullptr)
             {
-                (void)notify_raise(n, watch_mask(t));
+                return nullptr;
+            }
+            return notify_raise_deferred(n, watch_mask(t));
+        }
+
+        // Of two threads readied, the one to reschedule for, either one null for none.
+        [[nodiscard]] Thread* higher(Thread* a, Thread* b, Held held)
+        {
+            if (b != nullptr)
+            {
+                sched::keep_top(b, &a, held);
+            }
+            return a;
+        }
+
+        void pass_for(Thread* top, Held held)
+        {
+            if (top != nullptr)
+            {
+                sched::resched_after_wake(top, held);
             }
         }
 
@@ -268,8 +274,8 @@ namespace kickos
                 (void)task_decl_dying_owe(static_cast<size_t>(decl));
                 lends = true;
             }
-            int const creator = task_creator_decl_of(t);
-            if (creator >= 0 and start_watch_mark_decl(static_cast<size_t>(creator)))
+            int const owner = task_owner_decl_of(t);
+            if (owner >= 0 and start_watch_mark_decl(static_cast<size_t>(owner)))
             {
                 lends = true;
             }
@@ -279,27 +285,15 @@ namespace kickos
             }
         }
 
-        // The task no longer serves the console: it ended, or its slot went back without it ever
-        // ending.
-        void console_leave(Task* t, Held held)
-        {
-            if ((t->marks & TASK_MARK_CONSOLE) == 0)
-            {
-                return;
-            }
-            t->marks = static_cast<uint8_t>(t->marks & ~TASK_MARK_CONSOLE);
-            cap_console_task_ended(held);
-        }
-
-        // A caller that holds no member re-reads `t`'s generation after it: a switch inside can
-        // let `t` die and its slot be seated again.
-        void mark_ended(Task* t, int code, bool latch, Held held)
+        // `t` ends, once: its console with it, then its watch. No switch, since a caller slain
+        // while switched out would leave the rest undone: the highest thread readied, or null, for
+        // the caller to reschedule for.
+        [[nodiscard]] Thread* mark_ended(Task* t, int code, bool latch, Held held)
         {
             if ((t->marks & TASK_MARK_ENDED) != 0)
             {
-                return;
+                return nullptr;
             }
-            uint16_t const gen = t->gen;
             t->marks = static_cast<uint8_t>(t->marks | TASK_MARK_ENDED);
 #if KICKOS_HAVE_ASPACE
             domain_retire_handles(t->domain);
@@ -308,14 +302,14 @@ namespace kickos
             {
                 t->exit_status = code;
             }
-            console_leave(t, held);
-            if (t->gen != gen)
+            Thread* top = nullptr;
+            if ((t->marks & TASK_MARK_CONSOLE) != 0)
             {
-                return;
+                t->marks = static_cast<uint8_t>(t->marks & ~TASK_MARK_CONSOLE);
+                top = cap_console_task_ended(held);
             }
-            // Ahead of the raise, whose wake can switch this thread out.
             lend_on_end(t, held);
-            watch_raise(t, TASK_MARK_ENDED);
+            return higher(top, watch_raise(t, TASK_MARK_ENDED), held);
         }
 
 #ifdef KICKOS_CHIP_PIN_COUNT
@@ -401,16 +395,11 @@ namespace kickos
         // still naming this task from resolving onto its successor.
         void free_task(Task* t, Held held)
         {
-            console_leave(t, held);
+            // The entry thread's end took the console from it.
+            KICKOS_DEBUG_ASSERT((t->marks & TASK_MARK_CONSOLE) == 0);
             pins_release(t);
-            // A member still sweeping keeps the slot from being seated again, and the watch for
-            // the DEAD task_report_death raises at the last sweep, its lend with it.
-            if (t->sweeping == 0)
-            {
-                task_watch_disarm(t, held);
-                watch_clear(t);
-                leave_parent(t);
-            }
+            task_watch_disarm(t, held);
+            watch_clear(t);
 #if KICKOS_HAVE_ASPACE
             if ((t->marks & TASK_MARK_ENDED) == 0)
             {
@@ -430,16 +419,21 @@ namespace kickos
             // reader already handles, rather than a Domain* the pool may have re-handed.
             t->domain = nullptr;
             regions_drop(t);
-            t->creator_tag = ThreadPool::KILL_TAG_NONE;
+            if (t->owner != 0)
+            {
+                TaskLinks& l = task_links()[t->owner - 1u];
+                KICKOS_DEBUG_ASSERT(l.children > 0 and kernel().task_holds > 0);
+                l.children--;
+                kernel().task_holds--;
+                t->owner = 0;
+            }
             t->gen++;
             free_put(t);
         }
     }
 
     static_assert(KICKOS_THREAD_SLOT_CEILING < (1ull << (8 * sizeof(TaskThreads))) - 1u,
-                  "Task::refcount and Task::sweeping must fit every TCB live at once, and a pool "
-                  "slot's kill tag would alias another, or idle's boot tag, once truncated into "
-                  "Task::creator_tag");
+                  "Task::refcount and Task::sweeping must fit every TCB live at once");
 
     int task_pin_claim(Task* t, uint32_t pin, Task const* from)
     {
@@ -546,30 +540,15 @@ namespace kickos
 
     namespace
     {
-        // The creator's hold on `t`, taken before the reservation is visible: a created task
-        // sits at refcount 0 between create and its first spawn, and only this reference stops
-        // the domain pool re-handing the slot underneath it. `t` heads its creator slot's
-        // created list.
-        void task_hold(Task* t, Domain* d, uint16_t creator_tag)
+        // The hold on `t` of the task in pool slot `owner`, taken before the reservation is
+        // visible: a created task sits at refcount 0 between create and its first spawn, and only
+        // this reference stops the domain pool re-handing the slot underneath it.
+        void task_hold(Task* t, Domain* d, int owner)
         {
             domain_ref(d);
-            t->creator_tag = static_cast<TaskThreads>(creator_tag);
-            Kernel& k = kernel();
-            int const ti = slot_of(t);
-            if (ti >= 0 and creator_tag != ThreadPool::KILL_TAG_NONE
-                and creator_tag <= k.threads.count())
-            {
-                ThreadLinks& creator = k.threads.links()[creator_tag - 1];
-                task_links()[ti].created_next = creator.created_head;
-                creator.created_head = static_cast<uint8_t>(ti + 1);
-                int const pi = slot_of(k.threads.slots()[creator_tag - 1].task);
-                if (pi >= 0)
-                {
-                    t->parent = static_cast<uint8_t>(pi + 1);
-                    task_links()[pi].children++;
-                }
-            }
-            k.task_holds++;
+            t->owner = static_cast<uint8_t>(owner + 1);
+            task_links()[owner].children++;
+            kernel().task_holds++;
 #if KICKOS_ARCH_ARENA_DCACHE and not KICKOS_HAVE_ASPACE
             // Not in domain_for, whose spawn chain is the deeper one and whose grant is always
             // Normal.
@@ -595,9 +574,9 @@ namespace kickos
         {
             return nullptr;
         }
-        if (t->creator_tag == ThreadPool::KILL_TAG_NONE)
+        if (t->owner == 0)
         {
-            return nullptr; // a kernel task is unnameable, and a freed slot has no creator
+            return nullptr; // a kernel task is unnameable, and a freed slot has no owner
         }
         return t;
     }
@@ -613,16 +592,12 @@ namespace kickos
         return handle_pack(t->gen, static_cast<uint32_t>(index) + 1u);
     }
 
-    bool task_created_by(Task const* t, uint16_t tag)
+    bool task_owned_by(Task const* t, Task const* by)
     {
-        if (t == nullptr or tag == ThreadPool::KILL_TAG_NONE)
-        {
-            return false;
-        }
-        return t->creator_tag == static_cast<TaskThreads>(tag);
+        return t != nullptr and t->owner != 0 and t->owner == slot_of(by) + 1;
     }
 
-    Task* task_resolve_created(Thread* c, kos_task_t task, int* err)
+    Task* task_resolve_owned(Thread const* c, kos_task_t task, int* err)
     {
         Task* const t = task_resolve(task);
         if (t == nullptr)
@@ -630,7 +605,7 @@ namespace kickos
             *err = KOS_EBADF;
             return nullptr;
         }
-        if (not task_created_by(t, kernel().threads.kill_tag_of(c)))
+        if (not task_owned_by(t, c->task))
         {
             *err = KOS_EPERM;
             return nullptr;
@@ -671,8 +646,9 @@ namespace kickos
         {
             watch_lend_task(t, held);
         }
-        watch_raise(t, static_cast<uint8_t>(t->marks & (TASK_MARK_READY | TASK_MARK_DEAD
-                                                        | TASK_MARK_ENDED)));
+        pass_for(watch_raise(t, static_cast<uint8_t>(t->marks & (TASK_MARK_READY | TASK_MARK_DEAD
+                                                                 | TASK_MARK_ENDED))),
+                 held);
     }
 
     uint8_t task_watch_lend(Task const* t, uint8_t p)
@@ -720,7 +696,7 @@ namespace kickos
         }
         else
         {
-            t = task_resolve_created(sched::current(), task, &err);
+            t = task_resolve_owned(sched::current(), task, &err);
         }
         if (t == nullptr)
         {
@@ -746,35 +722,16 @@ namespace kickos
         }
         // The ending thread is still a member, so a count of one leaves nobody to cancel.
         bool const others = t->refcount > 1;
-        // Marked before mark_ended, whose wakes can switch this thread out.
         if (others)
         {
             task_cancel_mark(t, held);
         }
-        mark_ended(t, code, latch, held);
+        Thread* top = mark_ended(t, code, latch, held);
         if (others)
         {
-            task_cancel_parks(t, held);
+            top = higher(top, task_cancel_wake(t, held), held);
         }
-    }
-
-    namespace
-    {
-        // False when a switch inside let `t` die and its slot go back, maybe seated again.
-        // Inlined: task_stop's only kernel caller is the slay, so an image links this copy alone.
-        inline __attribute__((always_inline)) bool stop_group(Task* t, Held held)
-        {
-            uint16_t const gen = t->gen;
-            // Marked before mark_ended, whose wakes can switch a running caller out.
-            task_cancel_mark(t, held);
-            mark_ended(t, 0, /*latch=*/false, held);
-            if (t->gen != gen)
-            {
-                return false;
-            }
-            task_cancel_parks(t, held);
-            return t->gen == gen;
-        }
+        pass_for(top, held);
     }
 
     void task_stop(Task* t, Held held)
@@ -783,7 +740,9 @@ namespace kickos
         {
             return;
         }
-        (void)stop_group(t, held);
+        task_cancel_mark(t, held);
+        Thread* const top = task_cancel_wake(t, held);
+        pass_for(higher(top, mark_ended(t, 0, /*latch=*/false, held), held), held);
     }
 
     void task_watch_notify_gone(int notify_handle)
@@ -817,9 +776,9 @@ namespace kickos
 
     bool task_console_ending(Task const* ending)
     {
-        Kernel& k = kernel();
+        PoolSpan<Task> const tasks = kernel().tasks();
         Task const* t = nullptr;
-        for (Task const& each : k.tasks())
+        for (Task const& each : tasks)
         {
             if (task_serves_console(&each))
             {
@@ -828,17 +787,11 @@ namespace kickos
         }
         while (t != nullptr and t != ending and not task_ended(t))
         {
-            uint16_t const tag = t->creator_tag;
-            if (tag == ThreadPool::KILL_TAG_NONE or tag > k.threads.count())
+            if (t->owner == 0)
             {
                 return false;
             }
-            Thread const& creator = k.threads.slots()[tag - 1];
-            if (creator.dying)
-            {
-                return true;
-            }
-            t = creator.task;
+            t = &tasks[t->owner - 1];
         }
         return t != nullptr;
     }
@@ -886,69 +839,6 @@ namespace kickos
         return &kernel().tasks()[static_cast<int>(index)];
     }
 
-    namespace
-    {
-        // Each member its create has not started yet is started slain.
-        void start_unstarted_slain(Task* t, Held held)
-        {
-            // Added first: a thread not yet added takes no cancel.
-            for (ListNode* m = t->members.head; m != nullptr; m = m->next)
-            {
-                Thread* const th = KICKOS_CONTAINER_OF(m, Thread, member);
-                if (th->state == ThreadState::INACTIVE)
-                {
-                    sched::add(th, held);
-                    thread_cancel_kind(th, CANCEL_SLAY, held);
-                }
-            }
-        }
-
-        // True when a member still holds the slot. Inlined: a frame here deepens the exit stubs'
-        // teardown chain that the trap stack reservations bound.
-        inline __attribute__((always_inline)) bool release_hold(Task* t, Held held)
-        {
-            if (t == nullptr or t->creator_tag == ThreadPool::KILL_TAG_NONE)
-            {
-                return false;
-            }
-            start_unstarted_slain(t, held);
-            Kernel& kn = kernel();
-            int const ti = slot_of(t);
-            uint16_t const tag = t->creator_tag;
-            if (ti >= 0 and tag <= kn.threads.count())
-            {
-                // Out of the creator slot's created list. O(the tasks that slot holds).
-                TaskLinks* const tl = task_links();
-                uint8_t* at = &kn.threads.links()[tag - 1].created_head;
-                while (*at != 0 and *at != static_cast<uint8_t>(ti + 1))
-                {
-                    at = &tl[*at - 1].created_next;
-                }
-                if (*at != 0)
-                {
-                    *at = tl[ti].created_next;
-                }
-                tl[ti].created_next = 0;
-            }
-            t->creator_tag = ThreadPool::KILL_TAG_NONE;
-            t->marks = static_cast<uint8_t>(t->marks & ~TASK_MARK_SLAIN);
-            // The only place a live creator tag is cleared, which keeps task_holds exact:
-            // free_task sees an already-cleared tag or a task that never held one.
-            Kernel& k = kernel();
-            KICKOS_DEBUG_ASSERT(k.task_holds > 0);
-            k.task_holds--;
-            if (t->refcount == 0)
-            {
-                free_task(t, held);
-                return false;
-            }
-            // The domain reference this drops is the CREATOR's; the members' own, taken by the
-            // first task_ref, keeps the domain alive.
-            domain_release(t->domain);
-            return true;
-        }
-    }
-
     bool task_sweep_done(Task* t)
     {
         if (t == nullptr or t->sweeping == 0)
@@ -973,42 +863,28 @@ namespace kickos
 
     void task_report_death(Task* t, uint16_t gen, Held held)
     {
-        if (t != nullptr and t->refcount == 0)
+        // A kernel task's slot was freed when it emptied, with nobody to tell.
+        if (t != nullptr and t->refcount == 0 and t->gen == gen)
         {
-            // Unequal only for a slot freed during the teardown, which free_task left its watch.
-            bool const freed = t->gen != gen;
 #if KICKOS_HAVE_ASPACE
-            if (not freed)
+            if ((t->marks & TASK_MARK_ENDED) == 0)
             {
-                if ((t->marks & TASK_MARK_ENDED) == 0)
-                {
-                    domain_retire_handles(t->domain);
-                }
-                domain_retire_space(t->domain);
+                domain_retire_handles(t->domain);
             }
+            domain_retire_space(t->domain);
 #endif
-            // Before the watch, whose holder may start the task again with the same pins. A slot
-            // freed during the teardown has released them.
-            if (not freed)
-            {
-                pins_release(t);
-            }
-            leave_parent(t);
+            // Before the watch, whose holder may start the task again with the same pins.
+            pins_release(t);
             uint8_t const fresh =
                 static_cast<uint8_t>(TASK_MARK_DEAD | (~t->marks & TASK_MARK_ENDED));
             t->marks = static_cast<uint8_t>((t->marks & ~TASK_MARK_READY) | TASK_MARK_DEAD
                                             | TASK_MARK_ENDED);
-            watch_raise(t, fresh);
-            if (freed)
-            {
-                watch_clear(t);
-            }
-            else if ((t->marks & TASK_MARK_SLAIN) != 0)
+            pass_for(watch_raise(t, fresh), held);
+            if ((t->marks & TASK_MARK_SLAIN) != 0)
             {
                 task_drop_hold(t, held);
             }
         }
-        // Also for a slot freed during the teardown: its sweep was the last thing in the way.
         start_watch_poke();
     }
 
@@ -1034,7 +910,7 @@ namespace kickos
             return -KOS_EBUSY;
         }
         // An instance whose entry thread has not been seated yet holds the record at refcount 0.
-        if (t.creator_tag != ThreadPool::KILL_TAG_NONE and (t.marks & TASK_MARK_DEAD) == 0)
+        if (t.owner != 0 and (t.marks & TASK_MARK_DEAD) == 0)
         {
             return -KOS_EBUSY;
         }
@@ -1109,18 +985,19 @@ namespace kickos
         return 0;
     }
 
-    Task* task_create_declared(size_t decl, size_t image, uint16_t creator_tag, void* mem_base,
+    Task* task_create_declared(size_t decl, size_t image, Task const* owner, void* mem_base,
                                size_t mem_size, uint32_t mem_attr, Domain* donor, int* err,
                                Held held)
     {
         *err = 0;
-        if (creator_tag == ThreadPool::KILL_TAG_NONE)
+        int const own = slot_of(owner);
+        if (own < 0)
         {
             *err = KOS_EPERM;
             return nullptr;
         }
         Task* const t = &decl_slot(decl);
-        // The dead incarnation's creator hold ends here, and its handle with it, before its
+        // The dead incarnation's hold ends here, and its handle with it, before its
         // successor's domain is claimed: a full domain pool holds the dead one's.
         task_drop_hold(t, held);
 #if not KICKOS_HAVE_ASPACE
@@ -1138,7 +1015,7 @@ namespace kickos
         uint8_t const started = static_cast<uint8_t>(t->marks & TASK_MARK_STARTED);
         task_fill(t, d, image);
         t->marks = started;
-        task_hold(t, d, creator_tag);
+        task_hold(t, d, own);
         return t;
     }
 
@@ -1182,53 +1059,49 @@ namespace kickos
         return notify_raise_deferred(n, watch_mask(t));
     }
 
-    bool task_end_created_by(uint16_t tag, Held held)
+    Task* task_owned_next(Task const* owner)
     {
-        Kernel& k = kernel();
-        if (tag == ThreadPool::KILL_TAG_NONE or tag > k.threads.count())
+        int const own = slot_of(owner);
+        if (own < 0 or task_links()[own].children == 0)
         {
-            return false;
+            return nullptr;
         }
-        uint8_t const first = k.threads.links()[tag - 1].created_head;
-        if (first == 0)
+        for (Task& each : kernel().tasks())
         {
-            return false;
+            if (each.owner == own + 1 and (each.marks & TASK_MARK_SLAIN) == 0)
+            {
+                return &each;
+            }
         }
-        task_drop_hold(&k.tasks()[first - 1], held);
-        return true;
+        return nullptr;
     }
 
     void task_drop_hold(Task* t, Held held)
     {
-        // Last, for it can switch, and also for a task already ended: the walker that marked its
-        // members may never resume to end their parks, and no hold is left for a later slay to name
-        // the task by.
-        if (release_hold(t, held))
-        {
-            (void)stop_group(t, held);
-        }
-    }
-
-    void task_stop_for_slay(Task* t, Held held)
-    {
-        if ((t->marks & TASK_MARK_SLAIN) != 0)
-        {
-            return;
-        }
-        // Marked before the stop, which can switch: a death reported meanwhile drops the hold and
-        // frees the slot, which may be seated again before this resumes.
-        t->marks = static_cast<uint8_t>(t->marks | TASK_MARK_SLAIN);
-        if (not stop_group(t, held))
+        if (t == nullptr or t->owner == 0)
         {
             return;
         }
         if (t->refcount == 0 and t->sweeping == 0)
         {
-            task_drop_hold(t, held);
+            free_task(t, held);
             return;
         }
-        // No walk: the stop's own ended every park, and a marked member parks no more.
-        start_unstarted_slain(t, held);
+        if ((t->marks & TASK_MARK_SLAIN) != 0)
+        {
+            return;
+        }
+        t->marks = static_cast<uint8_t>(t->marks | TASK_MARK_SLAIN);
+        // Added first: a thread not yet added takes no cancel.
+        for (ListNode* m = t->members.head; m != nullptr; m = m->next)
+        {
+            Thread* const th = KICKOS_CONTAINER_OF(m, Thread, member);
+            if (th->state == ThreadState::INACTIVE)
+            {
+                sched::add(th, held);
+            }
+        }
+        task_stop(t, held);
     }
 
     void task_ref(Task* t)
@@ -1479,7 +1352,7 @@ namespace kickos
         }
         for (Task& each : kernel().tasks())
         {
-            if (each.parent == own + 1 and task_ended(&each))
+            if (each.owner == own + 1 and task_ended(&each) and (each.marks & TASK_MARK_DEAD) == 0)
             {
                 task_watch_lend_owe(&each);
                 any = true;
@@ -1488,18 +1361,18 @@ namespace kickos
         return any;
     }
 
-    int task_creator_decl_of(Task const* t)
+    int task_owner_decl_of(Task const* t)
     {
-        if (t == nullptr or t->parent == 0)
+        if (t == nullptr or t->owner == 0)
         {
             return -1;
         }
-        Task const* const creator = &kernel().tasks()[t->parent - 1u];
-        if (not task_ended(creator))
+        Task const* const owner = &kernel().tasks()[t->owner - 1u];
+        if (not task_ended(owner))
         {
             return -1;
         }
-        return task_decl_of(creator);
+        return task_decl_of(owner);
     }
 
 #if KICKOS_KERNEL_CORES > 1
@@ -1686,10 +1559,10 @@ namespace kickos
             }
         }
         regions_drop(t);
-        if (t->creator_tag != ThreadPool::KILL_TAG_NONE)
+        if (t->owner != 0)
         {
-            // Emptied, not freed: the creator's hold keeps the record. Its domain reference
-            // is the creator's now, so the members' is the one released here.
+            // Emptied, not freed: the owner's hold keeps the record and its domain reference, so
+            // the members' is the one released here.
             domain_release(t->domain);
             return true;
         }

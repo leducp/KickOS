@@ -591,12 +591,23 @@ then creates the task. The kernel never does one for the other.
 | --- | --- | --- |
 | `kos_console_publish(ep)` | under one lock, standard output moves to `ep` and `console_tx_deinit` gives up the ring (flush, TX interrupt off, `irq_detach`, disarm), in `HANDING_OFF`; then it waits for the kernel's writers to leave and for the console's line to be free of any other core's dispatch | a refusal changes nothing |
 | the creator claims the driver's lines | an ordinary claim, the console's own line being free by now | the creator undoes the hand-over |
-| `kos_task_create` | refuses `-KOS_EBUSY` a console driver whose creator has no hand-over under way, and `-KOS_EINVAL` one whose ready endpoint is not the published one; else, as its last step before the entry thread can run, marks the new task as the console's, moves the writers parked on the endpoint before to `ep`, and stores `USER_OWNED` | the library undoes the hand-over, whatever the refusal and the program |
+| `kos_task_create` | refuses `-KOS_EBUSY` a console driver where the caller's task has no hand-over under way, and `-KOS_EINVAL` one whose ready endpoint is not the published one; else, as its last step before the entry thread can run, marks the new task as the console's, moves the writers parked on the endpoint before to `ep`, and stores `USER_OWNED` | the refused create undoes the hand-over itself, whatever the refusal; the refusal of a task that takes no console undoes nothing |
+
+**A hand-over belongs to the publisher's task from the return of `kos_console_publish`**: any thread of it
+creates the driver or undoes the hand-over, and the end of the publisher changes nothing. Until the call
+returns, a writer of the kernel may still be inside the device, so the hand-over is the publisher's alone: a
+create of a sibling is refused, and the publisher's end undoes it.
+
+**A create takes the hand-over as soon as it has built the driver's task**, before that task can run. On an
+MMU board the create then maps in passes, and other threads run between two. The hand-over is the new task's
+meanwhile: the undo of a sibling answers `-KOS_EPERM`, its publish and its create `-KOS_EBUSY`, and none of
+them touches it. If the create is refused, or its thread ends, the new task ends and the hand-over is undone.
 
 **Undone, a hand-over leaves the console as it found it**, whichever way: `KOS_CAP_NONE` in place of the
-endpoint, a refused `kos_task_create` of the thread that handed it over, or the end of that thread by any
-cause, a kill or a slay included (`console_handover_undo`, which `exit_current` runs). A create made by a
-bare system call undoes nothing: its caller does.
+endpoint, a refused `kos_task_create` of the console's driver, or the end of the task that handed it over
+(`console_handover_undo`, which the last thread's `exit_current` runs). A create that names no declared task
+never reaches the kernel's checks, so it undoes nothing: a program or an instance the composition does not
+hold, or an argument the library refuses. The caller then undoes the hand-over with `KOS_CAP_NONE`.
 
 | the publish found | undone, the console is | standard output names |
 | --- | --- | --- |
@@ -768,8 +779,8 @@ line, and `krecord_end`, in the thread's exit, ends the record.
   send carries is never split by it. A line a writer splits across sends can be; the banner opens
   with a newline of its own, so a record never shares a line with user bytes.
 - **Kept from a driver about to end.** In the thread's exit, the kernel looks up from the console's
-  task: to the thread that created it, to that thread's task, and so on. Where one of them is dying,
-  or has ended, or is the task this exit ends, the driver ends too, and might not write what it is
+  task to the task that owns it, to the owner of that one, and so on. Where one of them
+  has ended, or is the task this exit ends, the driver ends too, and might not write what it is
   handed: no record goes to it any more. The reclaim writes them, or the system's end where that
   comes first. So the record of the init's own fault, or of a fault in the driver's own task, does
   not depend on the driver. It waits for the driver's end instead: lines the driver takes meanwhile

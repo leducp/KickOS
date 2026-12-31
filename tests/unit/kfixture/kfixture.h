@@ -94,7 +94,9 @@ namespace kickos
         extern uint32_t g_fault_fmts;
         // What console_window_held answers. Reset clears it.
         extern bool g_console_window_held;
-        // The thread console_handed_over_by answers for. Reset clears it.
+        // The thread inside its publish, then the task console_handed_over_by answers for. Reset
+        // clears both.
+        extern Task const* g_handover_task;
         extern Thread const* g_handed_over_by;
         // Run once by the next domain_for, as a sibling on another core would act while a create
         // builds its task. Reset clears it.
@@ -249,17 +251,17 @@ namespace kickos
         void seat_authority(Thread* t, uint32_t auth);
         // The teardown of `t`, dying, as the last thread of its task.
         void sweep(Thread* t);
-        // Use a creator tag outside ThreadPool so test-thread exit cannot orphan tasks.
-        constexpr uint16_t FIXTURE_TASK_TAG = KICKOS_SEAM_THREAD_SLOTS + 1;
-        static_assert(FIXTURE_TASK_TAG < 0xFFu,
-                      "the fixture's creator tag would alias idle's boot tag once truncated "
-                      "into Task::creator_tag, and every arm's exiting thread would orphan "
-                      "the groups task() minted");
+        // The task that owns what no case's thread created: it has no thread, and never ends.
+        Task* fixture_init();
 
-        // Create a task held by `tag` in the lowest-numbered free declaration record, as a
-        // program's create seats one; null and *err KOS_ENOMEM where every record is taken.
+        // Create a task owned by `creator`'s in the lowest-numbered free declaration record, as a
+        // program's create seats one; null and *err KOS_ENOMEM where every record is taken. A
+        // creator in no record of the pool is seated in one of its own first (seat_task).
         // Caller holds the lock `held` names.
-        Task* task_held(uint16_t tag, int* err, Held held);
+        Task* task_held(Thread* creator, int* err, Held held);
+        // `t`'s task, `t` first joined to a free record in the middle of the pool where its task is
+        // in none.
+        Task* seat_task(Thread* t);
         // Create a held task in pool slot `slot`, with real holds and references; fail if that
         // slot is taken.
         Task* task(int slot);

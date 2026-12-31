@@ -83,16 +83,16 @@
  * the console's line write waiting on the kernel lock; 672 on qemu-riscv64 and sv48. */
 #define KICKOS_RV64_TRAP_NESTED_DEPTH 960
 
-/* The fault and slay stubs on the block with an interrupt nested below. 1088 on
- * qemu-riscv64-smp2, the end of a task the dying one created, whose space release unmaps its runs:
- *   kickos_thread_slay_exit[16] -> kickos_thread_fault_exit[16] -> exit_current[96]
- *   -> created_step[32] -> task_end_created_by[32] -> task_drop_hold[32] -> free_task[32]
+/* The fault and slay stubs on the block with an interrupt nested below. 1072 on
+ * qemu-riscv64-smp2, the last exit of a slain task, whose space release unmaps its runs:
+ *   kickos_thread_slay_exit[16] -> kickos_thread_fault_exit[16] -> exit_current[112]
+ *   -> task_report_death[32] -> task_drop_hold[32] -> free_task[32]
  *   -> domain_release[32] -> drop_space[48] -> aspace_release[96] -> aspace_release_runs[64]
  *   -> arch_aspace_unmap[80] -> remove_run[80] -> detach_empty[144]x3
  * Reserved at 2048, as SYSK is; NEST + 2048 = 3328 is the block's deepest need. */
 #define KICKOS_RV64_TRAP_DEPTH_EXITK 2048
 
-/* The same stubs through the switch: 1088, down the same chain, and reserved
+/* The same stubs through the switch: 1072, down the same chain, and reserved
  * at 2048. */
 #define KICKOS_RV64_TRAP_DEPTH_EXITKSW 2048
 

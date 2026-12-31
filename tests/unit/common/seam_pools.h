@@ -13,10 +13,12 @@
 #ifndef KICKOS_SEAM_THREAD_SLOTS
 #define KICKOS_SEAM_THREAD_SLOTS 17
 #endif
+// The task records a case may seat. The pool holds one more, slot 0, which owns them for the
+// fixture (testfix::fixture_init).
 #ifndef KICKOS_SEAM_TASKS
 #define KICKOS_SEAM_TASKS 18
 #endif
-// The declarations a fixture may declare: one per task record.
+// The declarations a fixture may declare: one per record of a case.
 #ifndef KICKOS_SEAM_DECLS
 #define KICKOS_SEAM_DECLS KICKOS_SEAM_TASKS
 #endif

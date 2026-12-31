@@ -45,9 +45,6 @@ namespace kickos
         // How many console handovers a publish began and a create finished.
         extern uint32_t g_handovers_begun;
         extern uint32_t g_handovers_done;
-        // What console_owner_set_user runs once before it counts, a console driver's create at its
-        // last step; null for nothing.
-        extern void (*g_handover_probe)(void);
         // The kernel console's own transmit line, or -1 for none.
         extern int g_console_line;
         // The device apertures arch_window_apertures answers, which hold no console window: one

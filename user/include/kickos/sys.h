@@ -457,7 +457,7 @@ int kos_thread_set_priority(uint8_t priority);
 
 // The core grant of `task`, KOS_TASK_NONE for the caller's own, as its declaration gave it
 // (its creator's grant where it declares none). The mask (non-negative), or -KOS_E*:
-// EBADF, EPERM (a task the caller did not create), ENOSYS (one-core kernel).
+// EBADF, EPERM (a task the caller's does not own), ENOSYS (one-core kernel).
 int kos_task_cores(kos_task_t task);
 
 // Hand the console over ahead of the create of the driver that takes it. From this call on
@@ -465,18 +465,21 @@ int kos_task_cores(kos_task_t task);
 // device: no line of its own goes out, but a panic still does. The kernel's interrupt line is free
 // for this caller to claim. The driver's own create then ends the hand-over, `ep` its declaration's
 // ready endpoint, and only that driver's task is given the console's registers. Until then this
-// thread writes nothing to standard output: it holds KOS_CAP_WAIT on `ep`, so it would wait on
+// task writes nothing to standard output: it holds KOS_CAP_WAIT on `ep`, so it would wait on
 // itself.
-// The hand-over is undone by KOS_CAP_NONE in place of `ep`, by a kos_task_create of this thread
-// that is refused, whatever program it names, or by this thread's death. The console and standard
+// Once this returns the hand-over is the task's: any thread of it creates the driver or undoes it,
+// and the end of this one changes nothing. Until it returns, this thread's death undoes it. It is
+// undone by KOS_CAP_NONE in place of `ep`, by a refused kos_task_create of the task that takes the
+// console, or by the end of the task. While that create is under way the hand-over is its own, and
+// ends with it. The console and standard
 // output are then what they were, a live driver's included, but for the kernel's own console, which
 // writes polled from then on. A writer that waited on `ep` through its standard output goes where
 // that goes: to the endpoint it names again, or awake to write again, its kos_send answering 0.
 // `ep` holds KOS_CAP_WAIT and KOS_CAP_HANDOUT after it: drop WAIT (kos_cap_narrow) once the driver
 // serves, or a sender never learns of its end.
 // Waits for the kernel's writers to leave the device. Returns 0, or the first of: -KOS_EPERM (no
-// KOS_AUTH_CONSOLE, or KOS_CAP_NONE, which asks for no authority, from a thread with no hand-over
-// under way), -KOS_EBADF (no such
+// KOS_AUTH_CONSOLE, or KOS_CAP_NONE, which asks for no authority, from a task with no hand-over
+// under way, or whose hand-over a create has taken), -KOS_EBADF (no such
 // endpoint), -KOS_EACCES (no KOS_CAP_HANDOUT), -KOS_EBUSY (another hand-over under way, a panic, or
 // a live thread, a dying driver's among them, holds the console's registers) or -KOS_EOVERFLOW (the
 // endpoint's counts).
@@ -500,21 +503,25 @@ int kos_instance_find(char const* program, char const* instance);
 // init starts a task declared `start: init`. An instance is live from its create until it is dead.
 // A declaration naming a ready endpoint takes it from params->caps, and a KOS_WATCH_TASK watch
 // reports a first receive on it even when armed after it. A task that takes the
-// console is created by the thread that handed it over (kos_console_publish), on the endpoint it
-// handed it over on. Any refusal of this call, -KOS_EAGAIN included, undoes that thread's hand-over:
-// it hands the console over again before it creates the task again.
+// console is created by a thread of the task that handed it over (kos_console_publish), on the
+// endpoint it was handed over on. Any refusal the kernel gives such a create, -KOS_EAGAIN included,
+// undoes the hand-over: the console is handed over again before the task is created again. A refusal
+// in the caller (below) undoes nothing: kos_console_publish(KOS_CAP_NONE) then does. Nor does the
+// refusal of a task that takes no console, or of a second create of the driver while the first is
+// still under way.
 // The task runs its declaration's own image, whose statics start from the image at every create,
 // and only its own threads add threads to it: kos_thread_create naming it from another task
-// answers -KOS_EPERM. A create ends the dead incarnation's creator hold, whose handle then answers
+// answers -KOS_EPERM. A create ends the hold on the dead incarnation, whose handle then answers
 // -KOS_EBADF. A declaration with neither `restart` nor `start: on_request` starts once: a create
 // of it after its first incarnation started answers -KOS_EPERM.
 // params->pins are pins the creator's task holds and lends the new one, which has them until it,
 // or a task that lent them, is dead: -KOS_EACCES for one the creator's task does not hold.
-// The new task ends with the thread that created it, and so does each task it creates in turn: a
-// thread that dies by any cause ends every task it created, as kos_task_slay does. The init's end
-// is so the end of the system.
+// The caller's task owns the new one: any thread of it may read it, watch it, ask its cores and end
+// it (kos_task_state, kos_watch, kos_task_cores, kos_task_slay), whichever of them created it. The
+// end of the thread that created it ends nothing. The end of the owner, by any cause, ends every
+// task it owns, as kos_task_slay does, and so on down. The init's end is so the end of the system.
 // Never waits: an instance whose last incarnation has ended and is not yet dead, its members
-// still running to their deaths or sweeping, a task the last incarnation created not gone yet, or
+// still running to their deaths or sweeping, a task the last incarnation owned not gone yet, or
 // an IRQ binding it released still retiring, answers -KOS_EAGAIN, and a KOS_WATCH_INSTANCE watch reports when it can start again. A
 // declared line still retiring from its last holder holds the watch back too.
 // The params, the names, argv and its strings are read in the caller, and out_task is cleared there: a
@@ -536,7 +543,7 @@ int kos_instance_find(char const* program, char const* instance);
 //                authority bit, ceiling or core the caller does not hold, a declared device without
 //                KOS_AUTH_MEMORY, line without KOS_AUTH_IRQ or console without KOS_AUTH_CONSOLE.
 //   -KOS_EBUSY   the named instance is live, a window or a pin the init gives is held, a console
-//                driver whose creator has not handed the console over, or the block is mapped
+//                driver whose console the caller's task has not handed over, or the block is mapped
 //                elsewhere with another memory type.
 //   -KOS_ENOMEM  a pool is full.
 //   -KOS_EAGAIN  as above, or a budget.
@@ -560,7 +567,7 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //   -KOS_EINVAL     an unknown kind, an event the kind does not define, an undefined flag bit in the
 //                   raw call, `events` 0 for INSTANCE, a TASK disarm naming a notification.
 //   -KOS_EBADF      a stale task, or a capability naming nothing of the kind.
-//   -KOS_EPERM      TASK: a task the caller did not create. INSTANCE: no KOS_AUTH_TASKS.
+//   -KOS_EPERM      TASK: a task the caller's does not own. INSTANCE: no KOS_AUTH_TASKS.
 //   -KOS_ENOENT     INSTANCE: no declaration of that number. NODE: no such node in the partition,
 //                   as on a build that is no AMP node.
 //   -KOS_EINVAL     NODE: this node itself.
@@ -577,12 +584,13 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //   -KOS_EAGAIN     IRQ: a holding task's notification budget.
 //   -KOS_EOVERFLOW  the notification's reference count.
 //   -KOS_EMFILE     INSTANCE: the task's capability table.
-//   KOS_WATCH_TASK: `source` is a task YOU created. KOS_TASK_ENDED is raised at its end,
+//   KOS_WATCH_TASK: `source` is a task YOURS owns. KOS_TASK_ENDED is raised at its end,
 //     DEAD once every member's teardown is done, and READY the first time a member waits to
 //     receive on the ready endpoint its declaration names. An event reported before the arming is
-//     raised at once. One watch per task: arming replaces it, events 0 with KOS_CAP_NONE disarms
+//     raised at once. One watch per watched task, which the threads of the owner share: the last one
+//     armed replaces the one before, whichever thread armed it, and events 0 with KOS_CAP_NONE disarms
 //     it, and the task's slot being freed ends it, after the DEAD it asks for where a member was
-//     still tearing down. A creator's hold keeps the task's slot: release it with kos_task_slay
+//     still tearing down. An owner's hold keeps the task's slot: release it with kos_task_slay
 //     before creating the next instance.
 //     `out_watch` may be NULL.
 //   KOS_WATCH_IRQ: `source` is a line capability with KOS_CAP_WAIT, the event
@@ -594,7 +602,7 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //   KOS_WATCH_INSTANCE: `source` is the number of a declared task (kos_instance_find)
 //     which the caller may create, the event KOS_INSTANCE_STARTABLE. Raised
 //     ONCE, when nothing of a past incarnation is in the way of a create any more: no member
-//     running or sweeping, no task it created still ending, no IRQ binding or declared line still retiring, no create of it under
+//     running or sweeping, no task it owned still ending, no IRQ binding or declared line still retiring, no create of it under
 //     way. Armed on a live instance it waits out that incarnation. The watch, a capability of
 //     the calling task holding a reference on the notification, lands in
 //     *out_watch; kos_handle_close disarms it, and closes it once raised. The task's end
@@ -614,14 +622,14 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     capability arms and, with events 0, disarms its own bit alone. `out_watch` may be NULL.
 //   A thread parked in kos_notify_wait, or in kos_reply_recv with the notification open, on a bit
 //   a TASK watch asking for KOS_TASK_DEAD or an INSTANCE watch raises lends its priority to the
-//   threads of that task, or of that instance's last incarnation and of the tasks it created,
+//   threads of that task, or of that instance's last incarnation and of the tasks it owned,
 //   once it has ended and until they are gone; never to a task that has not ended.
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
               kos_cap_t* out_watch);
 
 // The enum kos_task_state bits for the task `task` names, KOS_TASK_NONE for your own, or
-// -KOS_EBADF once your hold is gone, which for a task you slew is its death (kos_task_slay),
-// -KOS_EPERM for a task you did not create, -KOS_EINVAL for a misaligned `status`.
+// -KOS_EBADF once your task's hold is gone, which for a task it slew is its death (kos_task_slay),
+// -KOS_EPERM for a task yours does not own, -KOS_EINVAL for a misaligned `status`.
 // ENDED comes first, at the end's cause, with its members stopped and possibly still tearing
 // down; DEAD, not the absence of LIVE, is the death: it is set once every member's teardown is
 // done, and a watch asking for either is raised at it. Where ENDED is set and `status` is not
@@ -771,17 +779,17 @@ _Pragma("GCC diagnostic pop")
 // it withholds) or -KOS_ENOSYS (an arch with no ports).
 int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value);
 
-// End a task YOU created, as a process is killed: every live member is stopped and runs no
+// End a task YOURS owns, as a process is killed: every live member is stopped and runs no
 // further instruction of its own, a member that makes no system call included, without a cleanup
 // window. A task also ENDS when its entry thread dies by any cause, a return, an exit, a fault,
 // or another member's kos_thread_cancel of it, the entry being the first member a non-member seated,
 // or when any member faults: every other member is stopped as here, and it takes no new member.
 // Every other member's own death ends that member alone.
-// It answers 0 at once: the stop is committed, not every member gone. Your hold on the task goes
+// It answers 0 at once: the stop is committed, not every member gone. Your task's hold on it goes
 // at its death, the DEAD a KOS_WATCH_TASK watch reports, and at once where no member is left:
 // until then kos_task_state answers ENDED, and a second slay 0; from then on the handle names
-// nothing. Errors: EBADF for an invalid task, KOS_TASK_NONE included, EPERM for a caller that
-// did not create it, a member of the task included. Error codes are negative.
+// nothing. Errors: EBADF for an invalid task, KOS_TASK_NONE included, EPERM for a caller whose
+// task does not own it, a member of the task included. Error codes are negative.
 int kos_task_slay(kos_task_t task);
 
 // Wait for a thread of the caller's task, until `until`, for it to be gone by any path: its slot

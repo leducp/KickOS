@@ -55,8 +55,8 @@ namespace kickos
                     int err = 0;
                     {
                         IrqLock lock;
-                        task_ = task_held(kernel().threads.kill_tag_of(creator_), &err, lock);
-                        foreign_ = task_held(kernel().threads.kill_tag_of(stranger_), &err, lock);
+                        task_ = task_held(creator_, &err, lock);
+                        foreign_ = task_held(stranger_, &err, lock);
                     }
                     ASSERT_NE(task_, nullptr) << "fixture: no task (" << err << ")";
                     ASSERT_NE(foreign_, nullptr) << "fixture: no foreign task (" << err << ")";

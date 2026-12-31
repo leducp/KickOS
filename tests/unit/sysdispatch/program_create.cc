@@ -1108,6 +1108,16 @@ namespace kickos
             EXPECT_EQ(create("peer0", &again), 0) << "an on-request declaration starts again";
         }
 
+        TEST_F(ProgramCreate, any_thread_of_the_init_starts_what_the_init_alone_may)
+        {
+            creator(AUTH_TASKS, 0, 0);
+            Thread* const sibling = seat_pool(4, PRIO_CREATOR);
+            join_task(sibling, sched::current()->task);
+            kernel().current(kickos_kernel_core()) = sibling;
+            kos_task_t h = KOS_TASK_NONE;
+            EXPECT_EQ(create("main", &h), 0);
+        }
+
         TEST_F(ProgramCreate, an_ended_instance_whose_members_still_die_is_not_started_again)
         {
             creator(AUTH_TASKS);
@@ -1770,7 +1780,7 @@ namespace kickos
             ASSERT_EQ(e_->cancel_kind, CANCEL_SLAY) << "the slay returned before the stop";
             {
                 IrqLock lock;
-                ASSERT_TRUE(task_created_by(record_, kernel().threads.kill_tag_of(c_)))
+                ASSERT_TRUE(task_owned_by(record_, c_->task))
                     << "the slay let go before the death";
             }
             wake_next_park(the_member_dies_watched);
@@ -1779,7 +1789,7 @@ namespace kickos
             EXPECT_EQ(g_lent.member_prio, PRIO_CREATOR);
             {
                 IrqLock lock;
-                EXPECT_FALSE(task_created_by(record_, kernel().threads.kill_tag_of(c_)))
+                EXPECT_FALSE(task_owned_by(record_, c_->task))
                     << "the hold outlived the death";
             }
             kos_task_t next = KOS_TASK_NONE;

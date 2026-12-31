@@ -1,21 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The creator's hold on an EXPLICIT task, and what a creator's
-// death does to it.
-//
-// WHY THIS IS AN AUTHORITY GATE AND NOT A SLOT-LEAK ONE. A kill tag is DERIVED from the pool
-// slot (kill_tag_for_index, thread.h), so the thread that next occupies a dead creator's slot
-// answers kill_tag_of with the dead creator's tag. Every gate over an explicit task reads
-// task_created_by against that tag: killing it, slaying it, and seating a member, which
-// hands that member the group's domain regions. A hold left behind is therefore authority the
-// successor never earned, and the generation bump that kills a stale handle does not reach it:
-// a slot with a live member is not freed.
-//
-// WHAT THIS GATE CANNOT WITNESS: the syscall refusals themselves. syscall_thread.cc is not
-// in the K-seam source set, so the -KOS_EPERM a stranger gets and the -KOS_EBADF a dead
-// group's handle gets are the selftest's. What it does gate is the predicate all three
-// refusal sites read, and the reference and slot bookkeeping under it.
+// What a task owns: the end of one of its threads ends nothing, and the end of the task ends every
+// task it still owns. The refusals of the system calls are the selftest's, syscall_thread.cc not
+// being in this set of sources.
 
 #include <kickos/domain.h>
 #include <kickos/instance.h>
@@ -34,15 +22,15 @@ namespace kickos
     {
         namespace
         {
-            class CreatorHold : public KSeam
+            class OwnerHold : public KSeam
             {
             };
 
-            // Pool slots. The creator is NOT slot 0: root is, and an arm that reuses root's
-            // slot would be about ROOT_INDEX rather than about the tag scheme.
+            // Pool slots. Slot 0 is root's.
             constexpr int SLOT_BYSTANDER = 0;
             constexpr int SLOT_CREATOR = 1;
             constexpr int SLOT_MEMBER = 2;
+            constexpr int SLOT_SIBLING = 3;
 
             constexpr uint8_t PRIO_LOW = 4;
             constexpr uint8_t PRIO_MID = 5;
@@ -58,62 +46,67 @@ namespace kickos
             {
                 int err = 0;
                 IrqLock lock;
-                return task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+                return task_held(creator, &err, lock);
+            }
+
+            void exits(Thread* t)
+            {
+                kernel().current(kickos_kernel_core()) = t;
+                run_exit(0);
             }
         }
 
-        // THE ESCAPE, stated as the predicate. Without the sweep in exit_current the group
-        // keeps its dead creator's tag, and every later thread in that pool slot passes the
-        // creator gate for it.
-        TEST_F(CreatorHold, a_dead_creator_stops_naming_its_group)
+        TEST_F(OwnerHold, the_end_of_the_thread_that_made_a_task_ends_nothing)
         {
             bystander();
             Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
-            uint16_t const tag = kernel().threads.kill_tag_of(creator);
             Task* const group = create_for(creator);
             ASSERT_NE(group, nullptr);
+            Thread* const member = seat_pool(SLOT_MEMBER, PRIO_LOW);
+            join_task(member, group);
+            Thread* const sibling = seat_pool(SLOT_SIBLING, PRIO_LOW);
+            join_task(sibling, creator->task);
+            kos_task_t const handle = task_handle(group);
+
+            exits(creator);
+
+            EXPECT_EQ(member->cancel_kind, CANCEL_NONE);
+            EXPECT_FALSE(task_ended(group));
+            EXPECT_EQ(task_resolve(handle), group);
+            EXPECT_TRUE(task_owned_by(group, sibling->task)) << "a sibling may still end it";
+
+            exits(sibling);
+
+            EXPECT_EQ(member->cancel_kind, CANCEL_SLAY) << "it outlived its owner";
+            EXPECT_TRUE(task_ended(group));
+        }
+
+        // The owner's number is its slot's, so the slot waits for what it owned.
+        TEST_F(OwnerHold, the_slot_of_a_dead_owner_waits_for_the_tasks_it_owned)
+        {
+            bystander();
+            Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
+            Task* const group = create_for(creator);
+            ASSERT_NE(group, nullptr);
+            Task* const owner = creator->task;
+            size_t const decl = static_cast<size_t>(KICKOS_SEAM_TASKS - (owner - kernel().tasks().base));
             Thread* const member = seat_pool(SLOT_MEMBER, PRIO_LOW);
             join_task(member, group);
             kos_task_t const handle = task_handle(group);
-            ASSERT_TRUE(task_created_by(group, tag));
-            ASSERT_EQ(task_resolve(handle), group);
 
-            kernel().current(kickos_kernel_core()) = creator;
-            run_exit(0);
+            exits(creator);
+            EXPECT_EQ(task_member_count(group), 1) << "its live member, slain, is one until it has left";
+            EXPECT_EQ(task_decl_state(decl), -KOS_EAGAIN) << "a successor would own a stranger's task";
 
-            EXPECT_FALSE(task_created_by(group, tag))
-                << "the hold ends with the creator: the tag it was keyed on is a SLOT's";
-            EXPECT_EQ(task_resolve(handle), nullptr)
-                << "and the group is unnameable, so no handle reaches it either";
-            EXPECT_EQ(task_member_count(group), 1)
-                << "its live member, slain, is a member until it has left";
-        }
-
-        // The successor half, and it does not depend on which slot a reclaim happens to
-        // choose: seating the SAME slot is what makes the two tags equal by construction.
-        TEST_F(CreatorHold, the_successor_of_a_dead_creators_slot_inherits_no_authority)
-        {
-            bystander();
-            Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
-            uint16_t const tag = kernel().threads.kill_tag_of(creator);
-            Task* const group = create_for(creator);
-            ASSERT_NE(group, nullptr);
-            Thread* const member = seat_pool(SLOT_MEMBER, PRIO_LOW);
-            join_task(member, group);
-
-            kernel().current(kickos_kernel_core()) = creator;
-            run_exit(0);
-
-            Thread* const successor = seat_pool(SLOT_CREATOR, PRIO_MID);
-            ASSERT_EQ(kernel().threads.kill_tag_of(successor), tag)
-                << "the tag IS the slot, so the successor answers with its predecessor's";
-            EXPECT_FALSE(task_created_by(group, kernel().threads.kill_tag_of(successor)))
-                << "and that is exactly the authority it must not inherit";
+            exits(member);
+            EXPECT_EQ(task_resolve(handle), nullptr);
+            EXPECT_FALSE(task_owned_by(group, owner));
+            EXPECT_EQ(task_decl_state(decl), 0);
         }
 
         // No member to hold it, so the drop frees the slot outright. The generation bump is
         // what stops the handle resolving onto the next task to land here.
-        TEST_F(CreatorHold, an_empty_group_dies_with_its_creator)
+        TEST_F(OwnerHold, an_empty_group_dies_with_its_owner)
         {
             bystander();
             Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
@@ -135,13 +128,10 @@ namespace kickos
                 << "and the stale handle still misses it: the generation moved";
         }
 
-        // The other direction: a death that is not the creator's must leave the hold exactly
-        // where it was.
-        TEST_F(CreatorHold, a_strangers_death_leaves_the_hold_alone)
+        TEST_F(OwnerHold, a_strangers_death_leaves_the_hold_alone)
         {
             bystander();
             Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
-            uint16_t const tag = kernel().threads.kill_tag_of(creator);
             Task* const group = create_for(creator);
             ASSERT_NE(group, nullptr);
             kos_task_t const handle = task_handle(group);
@@ -150,18 +140,14 @@ namespace kickos
             kernel().current(kickos_kernel_core()) = stranger;
             run_exit(0);
 
-            EXPECT_TRUE(task_created_by(group, tag)) << "a stranger's exit is not the creator's";
+            EXPECT_TRUE(task_owned_by(group, creator->task)) << "a stranger's exit is not the owner's";
             EXPECT_EQ(task_resolve(handle), group) << "and the group is still nameable";
         }
 
-        // EMPTIED IS NOT DEAD. The reservation is what lets an explicit task exist with no
-        // member at all, which is the state kos_task_create leaves it in and the state a
-        // group returns to between its last member and its creator's death.
-        TEST_F(CreatorHold, an_emptied_group_outlives_its_members)
+        TEST_F(OwnerHold, an_emptied_group_outlives_its_members)
         {
             bystander();
             Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
-            uint16_t const tag = kernel().threads.kill_tag_of(creator);
             Task* const group = create_for(creator);
             ASSERT_NE(group, nullptr);
             kos_task_t const handle = task_handle(group);
@@ -172,18 +158,18 @@ namespace kickos
             run_exit(0);
 
             ASSERT_EQ(task_member_count(group), 0) << "the group is empty";
-            EXPECT_TRUE(task_created_by(group, tag)) << "and still its creator's to spawn into";
+            EXPECT_TRUE(task_owned_by(group, creator->task)) << "and still its owner's to read";
             EXPECT_EQ(task_resolve(handle), group) << "so the handle still resolves";
 
             kernel().current(kickos_kernel_core()) = creator;
             run_exit(0);
 
-            EXPECT_EQ(task_resolve(handle), nullptr) << "the creator's death is what ends it";
+            EXPECT_EQ(task_resolve(handle), nullptr) << "the owner's end is what lets go of it";
         }
 
-        // The init's end ends every task it created and, once they are gone, the system, with the
+        // The init's end ends every task it owns and, once they are gone, the system, with the
         // init's own status: the last thread out is a slain one.
-        TEST_F(CreatorHold, the_init_s_fault_ends_the_system_with_its_status)
+        TEST_F(OwnerHold, the_init_s_fault_ends_the_system_with_its_status)
         {
             Thread* const init = seat_pool(SLOT_BYSTANDER, PRIO_LOW);
             int err = 0;
@@ -211,44 +197,32 @@ namespace kickos
                 ::testing::ExitedWithCode(1), "kickos_terminate\\(139\\)");
         }
 
-        // Each creator's death ends its own tasks and no other's, the second's as much as the
-        // first's: a hold left behind strands its task with a dead creator's tag.
-        TEST_F(CreatorHold, a_second_creators_hold_outlives_the_first_creators_sweep)
+        TEST_F(OwnerHold, a_second_owners_hold_outlives_the_first_owners_end)
         {
             bystander();
             Thread* const first = seat_pool(SLOT_CREATOR, PRIO_MID);
-            uint16_t const first_tag = kernel().threads.kill_tag_of(first);
             Task* const first_group = create_for(first);
             ASSERT_NE(first_group, nullptr);
             Thread* const second = seat_pool(SLOT_MEMBER, PRIO_MID);
-            uint16_t const second_tag = kernel().threads.kill_tag_of(second);
             Task* const second_group = create_for(second);
             ASSERT_NE(second_group, nullptr);
             ASSERT_NE(first_group, second_group);
-            ASSERT_NE(first_tag, second_tag);
+            kos_task_t const first_handle = task_handle(first_group);
+            kos_task_t const second_handle = task_handle(second_group);
 
-            kernel().current(kickos_kernel_core()) = first;
-            run_exit(0);
+            exits(first);
+            EXPECT_EQ(task_resolve(first_handle), nullptr);
+            EXPECT_EQ(task_resolve(second_handle), second_group) << "it is another task's";
 
-            EXPECT_FALSE(task_created_by(first_group, first_tag))
-                << "the sweep was owed and ran: the precondition does not skip a live hold";
-            EXPECT_TRUE(task_created_by(second_group, second_tag))
-                << "and it took only its own creator's, exactly as a stranger's death would";
-
-            kernel().current(kickos_kernel_core()) = second;
-            run_exit(0);
-
-            EXPECT_FALSE(task_created_by(second_group, second_tag))
-                << "the precondition still owes this one: the count is not one-shot";
+            exits(second);
+            EXPECT_EQ(task_resolve(second_handle), nullptr);
         }
 
-        // Dropping one hold takes that task alone off its creator's list: the others, created
-        // before it and after it, are still there for the creator's death to find.
-        TEST_F(CreatorHold, a_hold_dropped_leaves_the_others_to_the_creators_death)
+        // The tasks owned before and after a dropped one are still there for the owner's end to find.
+        TEST_F(OwnerHold, a_hold_dropped_leaves_the_others_to_the_owners_end)
         {
             bystander();
             Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
-            uint16_t const tag = kernel().threads.kill_tag_of(creator);
             Task* groups[3] = {};
             for (Task*& g : groups)
             {
@@ -261,27 +235,25 @@ namespace kickos
                 IrqLock lock;
                 task_drop_hold(groups[1], lock);
             }
-            ASSERT_TRUE(task_created_by(groups[0], tag));
-            ASSERT_TRUE(task_created_by(groups[2], tag));
+            ASSERT_TRUE(task_owned_by(groups[0], creator->task));
+            ASSERT_FALSE(task_owned_by(groups[1], creator->task));
+            ASSERT_TRUE(task_owned_by(groups[2], creator->task));
+            kos_task_t const last = task_handle(groups[2]);
 
-            kernel().current(kickos_kernel_core()) = creator;
-            run_exit(0);
+            exits(creator);
 
-            EXPECT_FALSE(task_created_by(groups[0], tag))
-                << "the next thread in the creator's slot would inherit this one";
-            EXPECT_FALSE(task_created_by(groups[2], tag));
+            EXPECT_EQ(member->cancel_kind, CANCEL_SLAY);
+            EXPECT_EQ(task_resolve(last), nullptr);
         }
 
-        // The creator hold and the members' hold are TWO references on ONE domain, and
-        // separating them is what keeps a domain alive whichever order the deaths arrive in.
-        TEST_F(CreatorHold, the_creator_hold_is_a_domain_reference_of_its_own)
+        TEST_F(OwnerHold, the_owner_hold_is_a_domain_reference_of_its_own)
         {
             bystander();
             Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
             Task* const group = create_for(creator);
             ASSERT_NE(group, nullptr);
             Domain* const dom = task_domain(group);
-            EXPECT_EQ(domain_refs(dom), 1u) << "the creator's, taken at create";
+            EXPECT_EQ(domain_refs(dom), 1u) << "the owner's, taken at create";
             Thread* const member = seat_pool(SLOT_MEMBER, PRIO_LOW);
             join_task(member, group);
             EXPECT_EQ(domain_refs(dom), 2u) << "the group's, taken when it became non-empty";
@@ -289,9 +261,7 @@ namespace kickos
             kernel().current(kickos_kernel_core()) = creator;
             run_exit(0);
 
-            EXPECT_EQ(domain_refs(dom), 1u)
-                << "the creator's alone is dropped: the member is still running off these "
-                   "regions";
+            EXPECT_EQ(domain_refs(dom), 2u) << "the member is still running off these regions";
             EXPECT_EQ(task_domain(group), dom) << "and the task still names the domain";
 
             kernel().current(kickos_kernel_core()) = member;

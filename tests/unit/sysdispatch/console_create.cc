@@ -2,13 +2,14 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The console handed over and its driver created, over the REAL kernel/init/console.cc: what the
-// console is once the hand-over is undone, by its creator or by each way the creator can end before
-// the driver starts. The device is polled and its bytes are recorded.
+// console is once the hand-over is undone, by a thread of its task, by a refused create or by each
+// way the creator can end before the driver starts. The device is polled and its bytes are recorded.
 
 #include <kickos/console_tx.h>
 #include <kickos/irq.h>
 #include <kickos/task.h>
 
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -23,6 +24,7 @@
 namespace
 {
     std::string g_wire;
+    void (*g_on_write)() = nullptr;
 }
 
 extern "C"
@@ -31,6 +33,12 @@ extern "C"
 
     bool arch_console_write_sync(char const* buf, size_t n)
     {
+        void (*const hook)() = g_on_write;
+        g_on_write = nullptr;
+        if (hook != nullptr)
+        {
+            hook();
+        }
         g_wire.append(buf, n);
         return true;
     }
@@ -100,23 +108,68 @@ namespace kickos
             uintptr_t g_params = 0;
             uintptr_t g_out = 0;
 
-            // The creator killed at its first window past the publish.
+            Thread* driver_entry();
+
+            // The creator killed at its first window past the build of the driver's task.
             void kill_mid_handover(uint32_t)
             {
-                if (running() == g_creator and console_handover_refused() != 0)
+                if (running() == g_creator and driver_entry() != nullptr)
                 {
                     IrqLock lock;
                     (void)thread_cancel_escalate(g_creator, CANCEL_KILL);
                 }
             }
 
+            // The entry thread of the driver's task, or null.
+            Thread* driver_entry()
+            {
+                for (Thread& th : kernel().threads.all())
+                {
+                    if (th.task == task_decl_record(g_decl) and th.task_role == TASK_ROLE_ENTRY)
+                    {
+                        return &th;
+                    }
+                }
+                return nullptr;
+            }
+
+            uint64_t publish_as_current(uint32_t ep)
+            {
+                return syscall_dispatch(KOS_SYS_CONSOLE_PUBLISH, ep, 0, 0, 0, 0);
+            }
+
+            uint64_t create_as_current()
+            {
+                return syscall_dispatch(KOS_SYS_TASK_CREATE, g_decl, g_params, g_out, g_args, NO_ARGS);
+            }
+
+            bool g_switched = false;
+            bool g_started = false;
+            bool g_served = false;
+
+            void slain_while_switched_out()
+            {
+                g_switched = true;
+                Thread const* const entry = driver_entry();
+                g_started = entry != nullptr and entry->state != ThreadState::INACTIVE;
+                Endpoint const* const ep = cap_console_endpoint();
+                g_served = ep != nullptr and ep->console == EP_CONSOLE_SERVED;
+                running() = g_creator;
+                (void)thread_cancel_escalate(g_creator, CANCEL_SLAY);
+                kickos_thread_slay_exit(nullptr);
+            }
+
             class SysConsoleCreate : public SysFixture
             {
               protected:
-                // Outlives the creator, whose space it keeps.
+                // other_ outlives the creator, whose space it keeps; the system outlives both.
                 void seat_others() override
                 {
                     other_ = member(2, 1, task_);
+                    stranger_ = member(3, 1, testfix::task(1));
+                    waiter_ = member(0, MAIN_PRIO + 1, stranger_->task);
+                    detach_ready(waiter_);
+                    seat_blocked(waiter_);
                 }
 
                 void SetUp() override
@@ -161,18 +214,143 @@ namespace kickos
                     EXPECT_EQ(g_wire, "after\n") << "the kernel's line went nowhere";
                 }
 
+                // The end of the thread that handed the console over leaves it handed over; the end
+                // of its task's last thread, other_, undoes it.
+                void expect_the_task_s_until_its_end()
+                {
+                    EXPECT_NE(console_handover_refused(), 0) << "the end of one thread undid it";
+                    EXPECT_EQ(console_owner_is_kernel(), 0);
+                    running() = other_;
+                    run_exit(0);
+                    running() = stranger_;
+                    expect_the_kernel_s();
+                }
+
+                // Runs `t` to its exit, main current again after.
+                void end(Thread* t)
+                {
+                    running() = t;
+                    run_exit(0);
+                    running() = main_;
+                }
+
+                // A create of `pages` whose creator a sibling slays at the first switch it takes,
+                // which is into waiter_, waiting on the console: it started the driver by then, or
+                // nothing ever does.
+                void expect_started_by_the_first_switch(uint32_t pages)
+                {
+                    stage(pages);
+                    ASSERT_EQ(err(publish_as_current(ep_)), 0);
+                    waiter_->wait_kind = WAIT_CONSOLE;
+                    g_started = false;
+                    g_served = false;
+                    g_switched = false;
+                    run_noreturn([]() {
+                        run_at_next_switch(slain_while_switched_out);
+                        printf("the create answered %d\n", err(create_as_current()));
+                    });
+                    ASSERT_TRUE(g_switched) << "fixture: the create never switched";
+                    EXPECT_NE(waiter_->state, ThreadState::BLOCKED) << "fixture: the switch was not the waiter's";
+                    EXPECT_TRUE(g_started) << "the entry thread was not ready at the creator's first switch";
+                    EXPECT_TRUE(g_served) << "standard output had nobody to serve it";
+                    // other_ keeps the owner alive: the driver goes on.
+                    ASSERT_NE(driver_entry(), nullptr);
+                    EXPECT_EQ(driver_entry()->cancel_kind, CANCEL_NONE);
+                    EXPECT_FALSE(task_ended(task_decl_record(g_decl)));
+                }
+
                 uint32_t ep_ = KCAP_INVALID;
                 Thread* other_ = nullptr;
+                Thread* stranger_ = nullptr;
+                Thread* waiter_ = nullptr; // above main, parked
             };
 
-            uint64_t publish_as_current(uint32_t ep)
+            Thread* g_sibling = nullptr;
+            int32_t g_created = 0;
+            int32_t g_undone = 0;
+            int32_t g_published = 0;
+            int32_t g_slain = 0;
+            jmp_buf g_creator_slain;
+
+            // At the first window past the locked pass, which has built the task.
+            bool at_a_pass()
             {
-                return syscall_dispatch(KOS_SYS_CONSOLE_PUBLISH, ep, 0, 0, 0, 0);
+                return g_sibling != nullptr and running() == g_creator and driver_entry() != nullptr;
             }
 
-            uint64_t create_as_current()
+            void set_prio(Thread* t, uint8_t prio)
             {
-                return syscall_dispatch(KOS_SYS_TASK_CREATE, g_decl, g_params, g_out, g_args, NO_ARGS);
+                IrqLock lock;
+                sched::set_prio(t, prio, lock);
+            }
+
+            void meddle_mid_create(uint32_t)
+            {
+                if (at_a_pass())
+                {
+                    Thread* const sibling = g_sibling;
+                    g_sibling = nullptr;
+                    running() = sibling;
+                    // Or the pass a create ends with goes back to the creator inside this one.
+                    uint8_t const was = sibling->prio;
+                    set_prio(sibling, MAIN_PRIO + 1);
+                    g_undone = err(publish_as_current(KOS_CAP_NONE));
+                    g_created = err(create_as_current());
+                    g_published = err(publish_as_current(g_ep));
+                    set_prio(sibling, was);
+                    running() = g_creator;
+                }
+            }
+
+            // As a sibling that gives the page back.
+            void lose_the_out_word_mid_create(uint32_t)
+            {
+                if (at_a_pass())
+                {
+                    g_sibling = nullptr;
+                    refuse_acquire(g_out, 1);
+                }
+            }
+
+            void slay_the_task_mid_create(uint32_t)
+            {
+                if (at_a_pass())
+                {
+                    running() = g_sibling;
+                    g_sibling = nullptr;
+                    g_slain = err(syscall_dispatch(KOS_SYS_TASK_SLAY,
+                                                   task_handle(task_decl_record(g_decl)), 0, 0, 0, 0));
+                    running() = g_creator;
+                }
+            }
+
+            // The entry thread of the creator's task leaves, which ends that task, the creator with it.
+            void end_the_owner_mid_create(uint32_t)
+            {
+                if (at_a_pass())
+                {
+                    running() = g_sibling;
+                    g_sibling = nullptr;
+                    run_exit(0);
+                    longjmp(g_creator_slain, 1);
+                }
+            }
+
+            void sibling_meddles_then_slay(Thread*)
+            {
+                running() = g_sibling;
+                g_created = err(create_as_current());
+                g_undone = err(publish_as_current(KOS_CAP_NONE));
+                running() = g_creator;
+                (void)thread_cancel_escalate(g_creator, CANCEL_SLAY);
+                kickos_thread_slay_exit(nullptr);
+            }
+
+            void publish_past_a_writer()
+            {
+                running() = g_creator;
+                wake_next_park(sibling_meddles_then_slay);
+                printf("the publish answered %d\n", err(publish_as_current(g_ep)));
             }
         }
 
@@ -227,10 +405,68 @@ namespace kickos
             ASSERT_EQ(err(publish_as_current(ep_)), 0);
             host<kos_cap_grant>(uva(MAIN_PARAMS, CAPS_AT))->source_cap = other;
             EXPECT_EQ(err(create_as_current()), -KOS_EINVAL);
-            EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_ENDED) << "a writer is taken as served";
             EXPECT_EQ(task_decl_state(g_decl), 0) << "a task was built";
+            expect_the_kernel_s();
             host<kos_cap_grant>(uva(MAIN_PARAMS, CAPS_AT))->source_cap = ep_;
-            EXPECT_EQ(err(create_as_current()), 0) << "the hand-over did not outlive the refusal";
+            EXPECT_EQ(err(create_as_current()), -KOS_EBUSY) << "the hand-over outlived the refusal";
+            EXPECT_EQ(err(publish_as_current(ep_)), 0);
+            EXPECT_EQ(err(create_as_current()), 0);
+        }
+
+        TEST_F(SysConsoleCreate, a_create_refused_for_its_out_word_undoes_the_hand_over)
+        {
+            for (uintptr_t const out : {uintptr_t{0}, uva(USER_PAGES)})
+            {
+                stage(1);
+                ASSERT_EQ(err(publish_as_current(ep_)), 0);
+                g_out = out;
+                EXPECT_LT(err(create_as_current()), 0);
+                EXPECT_EQ(task_decl_state(g_decl), 0) << "a task was built";
+                expect_the_kernel_s();
+            }
+        }
+
+        // The task was built by then, and has not run.
+        TEST_F(SysConsoleCreate, a_create_refused_at_its_last_step_undoes_the_hand_over)
+        {
+            stage(LONG_PAGES);
+            ASSERT_EQ(err(publish_as_current(ep_)), 0);
+            g_sibling = other_;
+            on_window(lose_the_out_word_mid_create);
+            int32_t const rc = err(create_as_current());
+            on_window(nullptr);
+            EXPECT_EQ(g_sibling, nullptr) << "fixture: the create opened no window";
+            EXPECT_EQ(rc, -KOS_EFAULT);
+            expect_the_kernel_s();
+            ASSERT_NE(driver_entry(), nullptr);
+            EXPECT_EQ(driver_entry()->cancel_kind, CANCEL_SLAY);
+            end(driver_entry());
+            EXPECT_EQ(task_decl_state(g_decl), 0);
+        }
+
+        // Another program's refusal says nothing of the console.
+        TEST_F(SysConsoleCreate, a_refused_create_of_another_program_leaves_the_hand_over)
+        {
+            static ConsoleDecl two;
+            two = CONSOLE;
+            two.decl[0].flags = KOS_DECL_ON_REQUEST;
+            declare(two.decl, 1);
+            stage(1);
+            ASSERT_EQ(err(publish_as_current(ep_)), 0);
+            host<kos_cap_grant>(uva(MAIN_PARAMS, CAPS_AT))->source_cap = KCAP_INVALID;
+            EXPECT_LT(err(create_as_current()), 0);
+            EXPECT_NE(console_handover_refused(), 0) << "it was undone";
+            EXPECT_EQ(err(publish_as_current(KOS_CAP_NONE)), 0);
+        }
+
+        TEST_F(SysConsoleCreate, a_creator_slain_at_its_first_switch_has_started_the_driver)
+        {
+            expect_started_by_the_first_switch(1);
+        }
+
+        TEST_F(SysConsoleCreate, a_creator_slain_at_its_first_switch_past_the_passes_has_started_the_driver)
+        {
+            expect_started_by_the_first_switch(LONG_PAGES);
         }
 
         // The first driver lives, holding no register: a second hand-over may take its console.
@@ -239,32 +475,50 @@ namespace kickos
             stage(1);
             ASSERT_EQ(err(publish_as_current(ep_)), 0);
             ASSERT_EQ(err(create_as_current()), 0);
-            ASSERT_EQ(err(publish_as_current(ep_)), 0);
-            EXPECT_EQ(err(create_as_current()), -KOS_EBUSY) << "fixture: the driver does not live";
-            EXPECT_EQ(err(publish_as_current(KOS_CAP_NONE)), 0);
-            EXPECT_EQ(console_owner_is_kernel(), 0) << "a user write would pass the driver's by";
-            EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_SERVED);
-            kputs("after\n");
-            EXPECT_EQ(g_wire, "") << "the kernel wrote beside the driver";
+            for (bool const by_a_create : {false, true})
+            {
+                ASSERT_EQ(err(publish_as_current(ep_)), 0);
+                if (by_a_create)
+                {
+                    EXPECT_EQ(err(create_as_current()), -KOS_EBUSY) << "fixture: the driver does not live";
+                }
+                else
+                {
+                    EXPECT_EQ(err(publish_as_current(KOS_CAP_NONE)), 0);
+                }
+                EXPECT_EQ(console_handover_refused(), 0) << "still handing over";
+                EXPECT_EQ(console_owner_is_kernel(), 0) << "a user write would pass the driver's by";
+                EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_SERVED);
+                kputs("after\n");
+                EXPECT_EQ(g_wire, "") << "the kernel wrote beside the driver";
+            }
             EXPECT_EQ(err(publish_as_current(ep_)), 0) << "it is handed over again";
         }
 
-        TEST_F(SysConsoleCreate, a_hand_over_is_its_own_thread_s_alone_to_undo)
+        TEST_F(SysConsoleCreate, any_thread_of_the_task_undoes_its_hand_over)
         {
             stage(1);
             ASSERT_EQ(err(publish_as_current(ep_)), 0);
-            // It holds KOS_AUTH_CONSOLE, as its whole task does.
-            EXPECT_EQ(err(call_as(other_, KOS_SYS_CONSOLE_PUBLISH, KOS_CAP_NONE)), -KOS_EPERM);
-            sched::yield();
-            running() = other_;
-            run_exit(0);
-            running() = main_;
-            EXPECT_NE(console_handover_refused(), 0) << "another thread's end undid it";
-            EXPECT_EQ(err(create_as_current()), 0);
+            testfix::seat_authority(stranger_, AUTH_CONSOLE);
+            EXPECT_EQ(err(call_as(stranger_, KOS_SYS_CONSOLE_PUBLISH, KOS_CAP_NONE)), -KOS_EPERM);
+            EXPECT_EQ(err(call_as(other_, KOS_SYS_CONSOLE_PUBLISH, KOS_CAP_NONE)), 0);
+            expect_the_kernel_s();
+        }
+
+        TEST_F(SysConsoleCreate, a_sibling_creates_the_driver_of_a_dead_thread_s_hand_over)
+        {
+            stage(1);
+            run_noreturn([]() {
+                (void)publish_as_current(g_ep);
+                sched::exit_current(0, sched::EXIT_RETURN);
+            });
+            EXPECT_NE(console_handover_refused(), 0) << "the end of one thread undid it";
+            EXPECT_EQ(err(call_as(other_, KOS_SYS_TASK_CREATE, g_decl, g_params, g_out, g_args, NO_ARGS)), 0);
+            EXPECT_EQ(console_handover_refused(), 0) << "still handing over";
         }
 
         // Killed after the hand-over: its next call, the create, is its end.
-        TEST_F(SysConsoleCreate, a_creator_killed_ahead_of_its_create_gives_the_console_back)
+        TEST_F(SysConsoleCreate, a_killed_creator_s_task_gives_the_console_back_at_its_end)
         {
             stage(1);
             run_noreturn([]() {
@@ -279,11 +533,10 @@ namespace kickos
                 (void)create_as_current();
                 printf("the create returned\n");
             });
-            EXPECT_EQ(cap_console_endpoint(), nullptr);
-            expect_the_kernel_s();
+            expect_the_task_s_until_its_end();
         }
 
-        TEST_F(SysConsoleCreate, a_creator_slain_ahead_of_its_create_gives_the_console_back)
+        TEST_F(SysConsoleCreate, a_slain_creator_s_task_gives_the_console_back_at_its_end)
         {
             stage(1);
             run_noreturn([]() {
@@ -291,20 +544,11 @@ namespace kickos
                 (void)thread_cancel_escalate(g_creator, CANCEL_SLAY);
                 kickos_thread_slay_exit(nullptr);
             });
-            expect_the_kernel_s();
+            expect_the_task_s_until_its_end();
         }
 
-        TEST_F(SysConsoleCreate, a_creator_that_exits_ahead_of_its_create_gives_the_console_back)
-        {
-            stage(1);
-            run_noreturn([]() {
-                (void)publish_as_current(g_ep);
-                sched::exit_current(0, sched::EXIT_RETURN);
-            });
-            expect_the_kernel_s();
-        }
-
-        TEST_F(SysConsoleCreate, a_creator_killed_between_two_passes_leaves_the_kernel_its_console)
+        // The hand-over is undone with the task the create built.
+        TEST_F(SysConsoleCreate, a_creator_killed_between_two_passes_undoes_the_hand_over)
         {
             stage(LONG_PAGES);
             on_window(kill_mid_handover);
@@ -314,8 +558,101 @@ namespace kickos
                 sched::exit_current(0, sched::EXIT_RETURN);
             });
             on_window(nullptr);
-            EXPECT_EQ(main_->cancel_kind, CANCEL_KILL) << "fixture: no window past the publish";
+            EXPECT_EQ(main_->cancel_kind, CANCEL_KILL) << "fixture: no window past the build";
+            running() = other_;
+            ASSERT_NE(driver_entry(), nullptr);
+            EXPECT_EQ(driver_entry()->cancel_kind, CANCEL_SLAY);
+            expect_the_kernel_s(); // before the entry has run to its end
+            g_wire.clear();
+            end(driver_entry());
+            running() = other_;
             expect_the_kernel_s();
+        }
+
+        // A sibling's refused create, its undo and its publish leave alone the hand-over a create
+        // of another thread is building the driver over.
+        TEST_F(SysConsoleCreate, a_sibling_cannot_touch_a_hand_over_a_create_is_building_over)
+        {
+            stage(LONG_PAGES);
+            testfix::seat_authority(other_, AUTH_MEMORY | AUTH_TASKS | AUTH_CONSOLE);
+            ASSERT_EQ(err(publish_as_current(ep_)), 0);
+            g_sibling = other_;
+            on_window(meddle_mid_create);
+            int32_t const rc = err(create_as_current());
+            on_window(nullptr);
+            EXPECT_EQ(g_sibling, nullptr) << "fixture: the create opened no window";
+            EXPECT_EQ(g_undone, -KOS_EPERM);
+            EXPECT_EQ(g_created, -KOS_EBUSY);
+            EXPECT_EQ(g_published, -KOS_EBUSY);
+            EXPECT_EQ(rc, 0) << "the sibling undid it";
+            EXPECT_EQ(console_owner_is_kernel(), 0);
+            ASSERT_NE(cap_console_endpoint(), nullptr);
+            EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_SERVED);
+        }
+
+        // The handle of a task under construction can be guessed.
+        TEST_F(SysConsoleCreate, a_sibling_slays_the_driver_s_task_while_it_is_built)
+        {
+            stage(LONG_PAGES);
+            ASSERT_EQ(err(publish_as_current(ep_)), 0);
+            *host<uint32_t>(g_out) = KOS_TASK_NONE;
+            g_sibling = other_;
+            on_window(slay_the_task_mid_create);
+            int32_t const rc = err(create_as_current());
+            on_window(nullptr);
+            EXPECT_EQ(g_sibling, nullptr) << "fixture: the create opened no window";
+            EXPECT_EQ(g_slain, 0);
+            EXPECT_EQ(rc, -KOS_ECANCELED);
+            EXPECT_EQ(*host<uint32_t>(g_out), KOS_TASK_NONE) << "a cancelled create named its task";
+            expect_the_kernel_s();
+            ASSERT_NE(driver_entry(), nullptr);
+            EXPECT_EQ(driver_entry()->cancel_kind, CANCEL_SLAY);
+            end(driver_entry());
+            EXPECT_EQ(task_decl_state(g_decl), 0) << "the slain task keeps its declaration";
+        }
+
+        TEST_F(SysConsoleCreate, an_owner_that_ends_between_two_passes_takes_the_driver_s_task_with_it)
+        {
+            stage(LONG_PAGES);
+            ASSERT_EQ(err(publish_as_current(ep_)), 0);
+            other_->task_role = TASK_ROLE_ENTRY;
+            g_sibling = other_;
+            on_window(end_the_owner_mid_create);
+            if (setjmp(g_creator_slain) == 0)
+            {
+                (void)create_as_current();
+                FAIL() << "the create opened no window";
+            }
+            on_window(nullptr);
+            EXPECT_EQ(main_->cancel_kind, CANCEL_SLAY) << "fixture: the owner did not end";
+            Thread* const entry = driver_entry();
+            ASSERT_NE(entry, nullptr);
+            EXPECT_EQ(entry->state, ThreadState::INACTIVE);
+            end(main_);
+            EXPECT_EQ(entry->cancel_kind, CANCEL_SLAY) << "the unfinished task outlives its owner";
+            EXPECT_NE(entry->state, ThreadState::INACTIVE);
+            end(entry);
+            running() = stranger_;
+            expect_the_kernel_s();
+            EXPECT_EQ(task_decl_state(g_decl), 0);
+        }
+
+        // Until the call returns a kernel writer may still be inside the device: a sibling gets
+        // nothing to create a driver over, and the publisher's death undoes the call.
+        TEST_F(SysConsoleCreate, a_publisher_slain_in_its_wait_leaves_its_task_nothing)
+        {
+            stage(1);
+            g_sibling = other_;
+            g_on_write = publish_past_a_writer;
+            run_noreturn([]() {
+                running() = g_sibling;
+                kputs("inside\n");
+            });
+            EXPECT_EQ(g_created, -KOS_EBUSY) << "a driver created over a writer inside the device";
+            EXPECT_EQ(g_undone, -KOS_EPERM);
+            running() = other_;
+            expect_the_kernel_s();
+            console_chip_writer_leave();
         }
     }
 }

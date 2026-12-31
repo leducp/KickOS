@@ -50,12 +50,6 @@ namespace kickos
     using ThreadLink = uint16_t;
 #endif
 
-    // The first task slot one thread-pool slot's occupant holds as creator, plus one, 0 for none.
-    struct ThreadLinks
-    {
-        uint8_t created_head;
-    };
-
     // One generational pool's side arrays (slotpool.h), whatever it holds: the generations, the
     // object-side refcount, and the node each slot has on the pool's free list.
     struct SlotArrays
@@ -83,7 +77,6 @@ namespace kickos
         Thread* threads;
         uint16_t* thread_gen;
         uint16_t* thread_gen_hi;
-        ThreadLinks* thread_links;
         WordRecord* word_records;
 #if KICKOS_HAVE_ASPACE
         // Null where no system call syncs a frame outside the kernel lock.

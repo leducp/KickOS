@@ -64,7 +64,6 @@ namespace kickos
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, threads);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, thread_gen);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, thread_gen_hi);
-        KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, thread_links);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, word_records);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, cap_dirs);
 #if KICKOS_HAVE_ASPACE
@@ -134,7 +133,6 @@ namespace kickos
         h = pool_layout_type<IrqBinding>(h);
         h = pool_layout_type<WordRecord>(h);
         h = pool_layout_type<CapEntry>(h);
-        h = pool_layout_type<ThreadLinks>(h);
         h = pool_layout_type<TaskLinks>(h);
         h = pool_layout_type<DmaRow>(h);
         h = pool_layout_type<DmaBlock>(h);
@@ -200,7 +198,7 @@ namespace kickos
         static_assert(Tasks >= 2,
                       "the task pool must seat idle's task and root's, which boot cannot refuse");
         static_assert(Tasks <= KICKOS_TASK_SLOT_CEILING and KICKOS_TASK_SLOT_CEILING < UINT8_MAX,
-                      "Task::image holds an image index in a byte, and a creator's list an "
+                      "Task::image holds an image index in a byte, and Task::owner a task "
                       "index plus one");
         static_assert(Decls >= 0 and Decls <= Tasks,
                       "each declaration owns a record of the task pool");
@@ -211,7 +209,7 @@ namespace kickos
                           and KICKOS_SLOT_POOL_CEILING < static_cast<int>(HANDLE_INDEX_MASK),
                       "a domain index must never be all ones");
         static_assert(2ull * Tasks + Domains <= UINT16_MAX,
-                      "Domain::refcount is uint16_t and counts live tasks, creator holds and "
+                      "Domain::refcount is uint16_t and counts live tasks, owners' holds and "
                       "borrowers: twice the task pool plus the domain pool must fit it");
         static_assert(Endpoints <= KICKOS_SLOT_POOL_CEILING and Notifies <= KICKOS_SLOT_POOL_CEILING
                           and KICKOS_SLOT_POOL_CEILING < UINT16_MAX,
@@ -273,7 +271,6 @@ namespace kickos
 #endif
         uint16_t thread_gen[Threads] = {};
         uint16_t thread_gen_hi[Threads] = {};
-        ThreadLinks thread_links[Threads] = {};
         TaskLinks task_links[Tasks] = {};
         uint16_t start_watches[pool_rows(Decls)] = {};
 
@@ -310,7 +307,6 @@ namespace kickos
             d.threads = first->threads;
             d.thread_gen = first->thread_gen;
             d.thread_gen_hi = first->thread_gen_hi;
-            d.thread_links = first->thread_links;
             d.word_records = first->word_records;
             d.cap_dirs = first->cap_dirs;
 #if KICKOS_HAVE_ASPACE

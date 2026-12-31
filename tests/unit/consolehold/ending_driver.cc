@@ -78,7 +78,7 @@ namespace
         Task* t = nullptr;
         {
             IrqLock lock;
-            t = task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+            t = task_held(creator, &err, lock);
         }
         EXPECT_NE(t, nullptr) << err;
         Thread* const member = seat_pool(slot, PRIO);
@@ -241,13 +241,14 @@ TEST_F(ConsoleEnding, another_thread_of_the_driver_faults)
     });
 }
 
-// The creator is slain after its record's last line and before its exit.
+// The creator, its task's entry, is slain after its record's last line and before its exit.
 TEST_F(ConsoleEnding, the_creator_is_slain_between_its_record_and_its_exit)
 {
     run_isolated([]() {
         stage();
         Thread* const creator = created_by(kernel().threads.slots(), SLOT_CREATOR);
         ASSERT_NO_FATAL_FAILURE(stage_driver(creator));
+        creator->task_role = TASK_ROLE_ENTRY;
         run_as(creator);
         print_record();
         kconsole_slain();

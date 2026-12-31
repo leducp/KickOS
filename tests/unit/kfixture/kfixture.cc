@@ -115,6 +115,7 @@ namespace kickos
         uint32_t g_fault_fmts = 0;
         bool g_console_window_held = false;
         Thread const* g_handed_over_by = nullptr;
+        Task const* g_handover_task = nullptr;
         void (*g_domain_for_probe)() = nullptr;
         void (*g_periph_disable_probe)() = nullptr;
         bool g_console_window_served = false;
@@ -501,6 +502,7 @@ namespace kickos
             }
             new (&kernel()) Kernel{};
             pools_reset();
+            fixture_init()->refcount = 1;
             new (&g_fx) Fixture{};
             g_in_isr = false;
             g_in_isr_unmasked = 0;
@@ -534,6 +536,7 @@ namespace kickos
             g_fault_fmts = 0;
             g_console_window_held = false;
             g_handed_over_by = nullptr;
+            g_handover_task = nullptr;
             g_domain_for_probe = nullptr;
             g_periph_disable_probe = nullptr;
             g_console_window_served = false;
@@ -839,23 +842,44 @@ namespace kickos
 
         namespace
         {
-            // Declaration `decl`'s record, by the kernel's own rule, and held by no creator.
+            // Declaration `decl`'s record, by the kernel's own rule, and owned by no task.
             bool record_free(int decl)
             {
-                return kernel().tasks()[KICKOS_SEAM_TASKS - 1 - decl].creator_tag
-                           == ThreadPool::KILL_TAG_NONE
+                return kernel().tasks()[KICKOS_SEAM_TASKS - decl].owner == 0
                        and task_decl_in_the_way(static_cast<size_t>(decl), sched::current()) == 0;
             }
         }
 
-        Task* task_held(uint16_t tag, int* err, Held held)
+        Task* fixture_init()
+        {
+            return &kernel().tasks()[0];
+        }
+
+        Task* seat_task(Thread* t)
+        {
+            PoolSpan<Task> const tasks = kernel().tasks();
+            if (t->task >= tasks.begin() and t->task < tasks.end())
+            {
+                return t->task;
+            }
+            int slot = KICKOS_SEAM_TASKS / 2;
+            while (slot > 0 and not record_free(KICKOS_SEAM_TASKS - 1 - slot))
+            {
+                slot--;
+            }
+            join_task(t, task(slot));
+            return t->task;
+        }
+
+        Task* task_held(Thread* creator, int* err, Held held)
         {
             *err = 0;
+            Task* const owner = seat_task(creator);
             for (int decl = 0; decl < KICKOS_SEAM_TASKS; decl++)
             {
                 if (record_free(decl))
                 {
-                    return task_create_declared(static_cast<size_t>(decl), 0, tag, nullptr, 0,
+                    return task_create_declared(static_cast<size_t>(decl), 0, owner, nullptr, 0,
                                                 0u, nullptr, err, held);
                 }
             }
@@ -878,7 +902,7 @@ namespace kickos
                 exit(1);
             }
             Task* const tk = task_create_declared(static_cast<size_t>(KICKOS_SEAM_TASKS - 1 - slot),
-                                                  0, FIXTURE_TASK_TAG, nullptr, 0, 0u, nullptr,
+                                                  0, fixture_init(), nullptr, 0, 0u, nullptr,
                                                   &err, lock);
             if (tk == nullptr)
             {

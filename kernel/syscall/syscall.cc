@@ -957,12 +957,8 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_TASK_CREATE:
         {
-            int rc = cap_out_check(a2);
-            if (rc != 0)
-            {
-                return static_cast<uint64_t>(rc);
-            }
-            rc = task_create_call(static_cast<uint32_t>(a0), a1, a2, a3, static_cast<uint32_t>(a4));
+            int const rc =
+                task_create_call(static_cast<uint32_t>(a0), a1, a2, a3, static_cast<uint32_t>(a4));
             return created(static_cast<uint64_t>(rc));
         }
         case KOS_SYS_CONSOLE_PUBLISH:
@@ -995,7 +991,7 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_TASK_STATE:
         {
-            // UNGATED by authority, gated by creatorship inside (task.cc) but for the caller's
+            // UNGATED by authority, gated by ownership inside (task.cc) but for the caller's
             // own task. Any int is a status, so it rides the high half beside the bits.
             int32_t status = 0;
             int const state = task_state_call(static_cast<kos_task_t>(a0), &status);
@@ -1041,7 +1037,7 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_TASK_SLAY:
         {
-            // UNGATED by authority, gated by creatorship inside (syscall_thread.cc).
+            // UNGATED by authority, gated by ownership inside (syscall_thread.cc).
             return static_cast<uint64_t>(task_slay(static_cast<kos_task_t>(a0)));
         }
         case KOS_SYS_EXIT:

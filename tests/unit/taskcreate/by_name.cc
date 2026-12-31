@@ -320,35 +320,21 @@ namespace
         }
     }
 
-    // A creator that handed the console over has it back whatever refuses, the library or the
-    // kernel, and whatever program it named: its next line would else wait on itself.
-    TEST_F(ByName, a_refused_create_gives_the_console_back)
+    // The kernel undoes the hand-over of a console driver's refused create. The library cannot tell
+    // whose hand-over it would undo: a sibling's create may be building over it, or have made another.
+    TEST_F(ByName, no_refusal_undoes_a_hand_over_from_the_library)
     {
         for (int const refusal : {-KOS_EBUSY, -KOS_EAGAIN, -KOS_ENOMEM, -KOS_EINVAL})
         {
             SetUp();
             g_answers[3] = refusal;
             EXPECT_EQ(create("uart", nullptr), refusal);
-            EXPECT_EQ(g_undone, 1) << refusal;
+            EXPECT_EQ(create("uart", "con"), refusal);
+            EXPECT_EQ(g_undone, 0) << refusal;
         }
-        SetUp();
-        EXPECT_EQ(create("uart", nullptr), 0);
-        EXPECT_EQ(g_undone, 0) << "a console taken from its driver";
-        EXPECT_EQ(create("uart", "snik"), -KOS_ENOENT);
-        EXPECT_EQ(g_undone, 1);
-        EXPECT_EQ(create("urat", nullptr), -KOS_ENOENT);
-        EXPECT_EQ(g_undone, 2);
         EXPECT_EQ(kos_task_create("uart", nullptr, &task_), -KOS_EINVAL);
-        EXPECT_EQ(g_undone, 3);
-        std::string const past(KICKOS_ARGV_MAX, 'x');
-        char const* const argv[] = {past.c_str(), nullptr};
-        params_.argv = argv;
-        EXPECT_EQ(create("uart", nullptr), -KOS_EINVAL);
-        EXPECT_EQ(g_undone, 4);
-        params_.argv = nullptr;
-        g_answers[1] = -KOS_ENOMEM;
-        EXPECT_EQ(create("peer", "left"), -KOS_ENOMEM);
-        EXPECT_EQ(g_undone, 5);
+        EXPECT_EQ(create("uart", "snik"), -KOS_ENOENT);
+        EXPECT_EQ(g_undone, 0);
     }
 
     TEST_F(ByName, a_named_instance_is_never_passed)

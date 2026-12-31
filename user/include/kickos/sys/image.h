@@ -52,7 +52,7 @@ enum kos_decl_grant_kind
 // kos_task_decl.flags
 enum kos_task_decl_flags
 {
-    KOS_DECL_CONSOLE = 1 << 0, // serves the console its creator handed over
+    KOS_DECL_CONSOLE = 1 << 0, // serves the console that the creating thread's task handed over
     KOS_DECL_ON_REQUEST = 1 << 1, // started by any creator holding KOS_AUTH_TASKS, never the init
     KOS_DECL_RESTARTS = 1 << 2    // declared `restart`: started again once its last start ended
 };

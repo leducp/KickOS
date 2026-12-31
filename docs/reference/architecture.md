@@ -614,7 +614,7 @@ the thread's exit status, worded as `kos_task_state` words a task's, in the join
 the slot may be another thread's by the time the joiner runs. The status comes back beside the
 answer and never as it, any int being a legal exit code. The gate of both is the task: they
 admit the threads of the target's own task alone, whichever of them made it, and refuse any other
-`-KOS_EPERM`, the task's creator included. The join asks it after the exit too, so an exit code
+`-KOS_EPERM`, the task's owner included. The join asks it after the exit too, so an exit code
 reaches only them. Another task ends the target with its whole task (`KOS_SYS_TASK_SLAY`), and learns
 how a TASK ended, by a `KOS_WATCH_TASK` watch and `kos_task_state`. Cancel and join decide ONE state
 oppositely, and that difference is the point -- see `invariants.md` `join-accepts-the-unreclaimed-exit`.
@@ -631,21 +631,27 @@ that is not running runs no further instruction of its own, and one running on a
 runs until that core's next scheduling pass takes it off. No member gets a cleanup window, so a device is left as its
 driver last touched it, and the next start of that driver programs it again. It is DEAD once every
 member's capability sweep is done.
-The gate there is CREATORSHIP rather than possession, and the address space stays on `Domain`.
+The gate there is OWNERSHIP rather than possession, and the address space stays on `Domain`.
 0 from a cancel or from `KOS_SYS_TASK_SLAY` means the stop is COMMITTED and never that the group
 is gone; neither takes a time argument. Waiting for the end is a join of a member, or the task's
 `KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`). The end of another AMP
 node's kernel is the `KOS_NODE_STOPPED` event of a `KOS_WATCH_NODE` watch (`ipc-call-reply.md`, *Watching a
 node*).
 
-**The tasks a thread created end with it.** A thread that dies by any cause ends every task it created, as
-a slay does, on every board (`task_end_created_by`): only a creator lends memory to a task, so no borrower
-is left on memory whose owner is gone. The dying thread ends them one at a time with interrupts open
-between two, so the masked time is that of one slay, O(the members of one task), however many tasks it
-created. A task it created may have created others: those end in the exit of the thread that created them,
-in its own context, so a deep chain of creators adds passes and never a longer one. A task is dead before
-the tasks it created are gone, and its next incarnation waits for them (`TaskLinks::children`): a create
-answers `-KOS_EAGAIN` meanwhile and a `KOS_WATCH_INSTANCE` watch reports when it can start.
+**A task ends with the task that owns it.** A create gives the new task its owner (`Task::owner`): the task
+of the thread that makes the call. Any thread of the owner may read the task, watch it, ask its cores and end it; a thread of
+another task is refused `-KOS_EPERM`. The end of the thread that created it ends nothing. When the owner
+ends, by any cause, its last thread ends every task it still owns, as a slay does, on every board
+(`leavings_step`). That thread ends them one at a time with interrupts open between two, so the masked time
+is that of one slay, O(the task pool and the members of one task), however many tasks it owns. The slay of
+the console's task also refuses every thread parked in a print, at most the thread pool. A task it owns
+may own others: those end in the exit of its own last thread, so a deep chain of owners adds passes and never a
+longer one. A task is dead before the tasks it owned are gone, and its next incarnation waits for them
+(`TaskLinks::children`): a create answers `-KOS_EAGAIN` meanwhile and a `KOS_WATCH_INSTANCE` watch reports
+when it can start. A task a create has not finished building ends with the thread that makes the create, for
+nothing else would finish it. Its handle has been given to nobody, but it can be guessed: a thread of the
+owner may already read, watch or slay the task, and the create of a task slain there answers
+`-KOS_ECANCELED`.
 The init creates every other task, so its end, a fault included, ends them all, and the system then ends
 with the init's own status.
 
@@ -657,9 +663,8 @@ are not, it ends the system. On the other arches the division returns a value an
 **Root's thread slot.** A core's `idle` is the only TCB the thread pool does not seat, and it
 issues no syscall, so every thread that can reach `syscall_dispatch` occupies a `ThreadPool` slot. `kmain`
 claims root's slot through `ThreadPool::alloc` before any spawn can run, so root is slot 0 at
-generation 0. Three mechanisms rest on that and none has a fallback: a reply address names
-its caller by pool slot (`Thread::call_id`); `kill_tag_of` derives the
-identity a created task's creator is known by from its slot index and answers the shared `KILL_TAG_BOOT` for anything off-pool; and
+generation 0. Two mechanisms rest on that and neither has a fallback: a reply address names
+its caller by pool slot (`Thread::call_id`), and
 `ThreadPool::is_root` is the slot comparison `KOS_SYS_EXIT` reads to send root's exit to
 `kickos_terminate`. Root may die by another route (a fault, a cancel by another thread of the init,
 which ends the init and so the system), so what
@@ -1800,8 +1805,8 @@ the arena for each declaration that states some, and it is that task's for the l
   of the range down. Where a region is a power of two, blocks whose rounded sizes add up to the budget
   always fit, in any order.
 - *Reset.* No call frees one block. All of a task's blocks go at once when its next incarnation is
-  created, which waits until every thread of the last one, and every task it created, is gone. Nothing
-  can then reach the range: a memory window is lent only by a creator to a task it creates, a wait or a
+  created, which waits until every thread of the last one, and every task it owned, is gone. Nothing
+  can then reach the range: a memory window is lent only at a create, to a task the lender then owns, a wait or a
   message that names a byte of the range belongs to a thread of one of those tasks, and the kernel writes
   there for one of those threads, under the lock or in the thread's own call. The reset is a walk of the
   task's block records, bounded by its RAM blocks budget.
@@ -2016,8 +2021,8 @@ path via `console_tx_deinit` (flush, disable the TX interrupt, detach/NVIC-mask,
 kernel ref on the userspace driver's stdout endpoint, and drains the chip writers already counted
 (`g_chip_writers`, the publisher parked on the console until the last one's leave wakes it). The
 start of the driver's task then stores USER_OWNED, before its entry thread can run. A refused
-create, or the creator's death in between, undoes the publish, and the console is what it was
-before it, for users too. The publisher names the endpoint through a capability
+create of the driver, or the end of the publisher's task before a create, undoes the publish, and the console
+is what it was before it, for users too. The publisher names the endpoint through a capability
 holding HANDOUT, and the publish seats WAIT on it when it is missing, so the init creates a
 restarted console driver again and repeats the first handover (see [console.md](console.md),
 "Capability handover"). The **field panic path reclaims** the UART:

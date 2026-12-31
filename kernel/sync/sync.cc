@@ -242,7 +242,7 @@ namespace kickos
 
         // What the watches on ended task `r`'s death lend its threads, the highest waiter parked
         // on a bit its TASK watch or an INSTANCE watch armed on its declaration, or on that of
-        // the ended task which created it, raises; 0 for a task that has not ended, after one flag test.
+        // the ended task which owns it, raises; 0 for a task that has not ended, after one flag test.
         __attribute__((always_inline)) inline uint8_t task_lend(Task const* r)
         {
             if (not task_ended(r))
@@ -251,7 +251,7 @@ namespace kickos
             }
             uint8_t p = task_watch_lend(r, 0);
             p = decl_lend(task_decl_of(r), p);
-            return decl_lend(task_creator_decl_of(r), p);
+            return decl_lend(task_owner_decl_of(r), p);
         }
 
         // The task whose ending lends to `t`: its own, or, for the last member's sweep, whose

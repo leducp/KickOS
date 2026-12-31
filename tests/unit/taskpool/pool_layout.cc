@@ -50,7 +50,6 @@ namespace kickos
             EXPECT_EQ(non_zero_byte<WordRecord>(), -1) << "WordRecord";
             EXPECT_EQ(non_zero_byte<CapEntry>(), -1) << "CapEntry";
             EXPECT_EQ(non_zero_byte<ListNode>(), -1) << "ListNode";
-            EXPECT_EQ(non_zero_byte<ThreadLinks>(), -1) << "ThreadLinks";
             EXPECT_EQ(non_zero_byte<TaskLinks>(), -1) << "TaskLinks";
 #if KICKOS_HAVE_ASPACE
             EXPECT_EQ(non_zero_byte<FrameRun>(), -1) << "FrameRun";

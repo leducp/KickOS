@@ -76,7 +76,7 @@ namespace
     void undo()
     {
         IrqLock lock;
-        ASSERT_TRUE(console_handover_undo(g_publisher));
+        ASSERT_TRUE(console_handover_undo(g_publisher, nullptr));
     }
 
     void stage()

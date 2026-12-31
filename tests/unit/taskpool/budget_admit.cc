@@ -122,7 +122,7 @@ namespace kickos
             {
                 IrqLock lock;
                 again = task_create_declared(static_cast<size_t>(KICKOS_SEAM_TASKS - 1), 0,
-                                             FIXTURE_TASK_TAG, nullptr, 0, 0u, nullptr, &err,
+                                             fixture_init(), nullptr, 0, 0u, nullptr, &err,
                                              lock);
             }
             ASSERT_EQ(again, first) << "the record a restart seats again";

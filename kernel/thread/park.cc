@@ -325,15 +325,9 @@ namespace kickos
         }
     }
 
-    void task_cancel_parks(Task* t, Held held)
+    Thread* task_cancel_wake(Task* t, Held held)
     {
-        if (t == nullptr)
-        {
-            return;
-        }
         Thread* top = nullptr;
-        // Every pending claim and not only this call's marks: a walker switched out between its
-        // marks and its aborts may never run again.
         for (ListNode* m = task_members(t); m != nullptr; m = m->next)
         {
             Thread* const p = KICKOS_CONTAINER_OF(m, Thread, member);
@@ -349,15 +343,20 @@ namespace kickos
                 sched::keep_top(p, &top, held);
             }
         }
-        if (top != nullptr)
-        {
-            sched::resched_after_wake(top, held);
-        }
+        return top;
     }
 
     void task_cancel_group(Task* t, Held held)
     {
+        if (t == nullptr)
+        {
+            return;
+        }
         task_cancel_mark(t, held);
-        task_cancel_parks(t, held);
+        Thread* const top = task_cancel_wake(t, held);
+        if (top != nullptr)
+        {
+            sched::resched_after_wake(top, held);
+        }
     }
 }

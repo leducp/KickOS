@@ -1587,11 +1587,16 @@ static int create_declared(char const* program, struct kos_task_params const* pa
     return finish(call, 0);
 }
 
-// user/src/task_create.cc: a refused create undoes its thread's hand-over.
+// kernel/syscall/syscall_thread.cc: a refused create of a console driver undoes the hand-over.
 int kos_task_create(char const* program, struct kos_task_params const* params, kos_task_t* out_task)
 {
     int const rc = create_declared(program, params, out_task);
-    if (rc != 0)
+    int decl = -1;
+    if (params->instance != nullptr)
+    {
+        decl = declaration(params->instance);
+    }
+    if (rc != 0 and decl >= 0 and (table_tasks()[decl].flags & KOS_TABLE_TASK_CONSOLE) != 0u)
     {
         (void)undo_publish();
     }

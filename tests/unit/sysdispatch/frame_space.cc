@@ -892,7 +892,6 @@ namespace kickos
             {
                 Task* const tk = task(1);
                 ASSERT_NE(tk, nullptr);
-                int const slot = slot_index_of<Task>(kernel().tasks().base, kernel().tasks().size(), tk);
                 Thread* const minter = member(2, MAIN_PRIO, tk);
                 uintptr_t const word = reserve(minter, G, 0);
                 ASSERT_NE(word, 0u);
@@ -910,8 +909,8 @@ namespace kickos
                     IrqLock lock;
                     task_drop_hold(tk, lock);
                 }
-                Task* const successor = task(slot);
-                ASSERT_NE(successor, nullptr);
+                Task* const successor = task(1);
+                ASSERT_EQ(successor, tk);
                 EXPECT_FALSE(admits(successor))
                     << "the runs a dead incarnation minted stopped charging its record while held";
                 for (uint32_t cap : kept)

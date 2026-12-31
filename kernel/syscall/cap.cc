@@ -287,16 +287,6 @@ namespace kickos
             waiters_refuse(ep->send_waiters, -KOS_ECONNREFUSED, top, held);
         }
 
-        void refuse_senders(Endpoint* ep, Held held)
-        {
-            Thread* top = nullptr;
-            senders_refuse(ep, &top, held);
-            if (top != nullptr)
-            {
-                sched::resched_after_wake(top, held);
-            }
-        }
-
         // `s`, linked on `to`'s queue now, waits there under its own deadline, its donation with it.
         void sender_seat(Thread* s, Endpoint* to, Held held)
         {
@@ -1792,25 +1782,22 @@ namespace kickos
         }
     }
 
-    void cap_console_serve(Held held)
+    Thread* cap_console_serve(Held held)
     {
         Endpoint* const ep = cap_console_endpoint();
         if (ep == nullptr)
         {
-            return;
+            return nullptr;
         }
         ep->console = EP_CONSOLE_SERVED;
-        Thread* const top = endpoint_pair_waiting(ep, held);
-        if (top != nullptr)
-        {
-            sched::resched_after_wake(top, held);
-        }
+        return endpoint_pair_waiting(ep, held);
     }
 
-    void cap_console_task_ended(Held held)
+    Thread* cap_console_task_ended(Held held)
     {
         Endpoint* ep = cap_console_endpoint();
         uint8_t ended = EP_CONSOLE_ENDED;
+        Thread* top = nullptr;
         // During a hand-over the task served what standard output named before it, whose writers
         // wait for that hand-over to end.
         CapEntry const& before = cap_state().stdout_before;
@@ -1819,8 +1806,6 @@ namespace kickos
             ep = entry_endpoint(before);
             ended = EP_CONSOLE_HELD;
         }
-        // Before the senders are woken, who may run at once, and while the slain receivers still
-        // wait, so no line is handed to one.
         if (ep != nullptr)
         {
             ep->console = ended;
@@ -1832,8 +1817,9 @@ namespace kickos
 #if KICKOS_AMP_NODE
             endpoint_far_held_refuse(ep, held);
 #endif
-            refuse_senders(ep, held);
+            senders_refuse(ep, &top, held);
         }
+        return top;
     }
 
     Endpoint* cap_console_endpoint()

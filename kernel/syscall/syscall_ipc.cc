@@ -1210,16 +1210,16 @@ namespace kickos
         {
             return -err;
         }
-        // A creator watching for this task's readiness is told the first time a member waits
-        // on the endpoint it named, through the deferred wake: switching to it here would
-        // leave wq_block parking the creator instead of this receiver.
+        // Whoever watches for this task's readiness is told the first time a member waits on its
+        // ready endpoint, through the deferred wake: switching to it here would leave wq_block
+        // parking the watcher instead of this receiver.
         if (c->task != nullptr and c->task->watch_ep != 0
             and (c->task->marks & KOS_TASK_READY) == 0)
         {
-            Thread* const creator = task_note_receive(c->task, cap_lookup(c, cap)->obj);
-            if (creator != nullptr)
+            Thread* const watcher = task_note_receive(c->task, cap_lookup(c, cap)->obj);
+            if (watcher != nullptr)
             {
-                dw->offer(creator);
+                dw->offer(watcher);
             }
             // The bit it raised may be one this receive accepts, and nothing raises it again.
             if (accept != 0u)

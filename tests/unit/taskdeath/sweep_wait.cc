@@ -3,12 +3,9 @@
 //
 // A member sweeps its capabilities after it leaves its task, across lock gaps, so the task
 // EMPTY and the task SWEPT are two moments apart. Two things wait for the second:
-//   * the DEAD a watch on the task reports, which a restart follows, also where the creator's
-//     death dropped the hold and the slot was freed under the sweep;
-//   * the creator's hold a slay leaves, which goes with that DEAD;
-//   * the slot itself, which a hold dropped by its creator's death frees at once, while a member
-//     of the old instance still sweeps under its name and so still counts in the budget of
-//     whatever task the slot holds next.
+//   * the DEAD a watch on the task reports, which a restart follows;
+//   * the slot, with the hold a slay or the owner's end leaves on it: a member still sweeping
+//     counts in the budget of whatever task the slot holds next.
 // The other member's whole exit runs inside the first one's sweep gap, as it does on a second
 // core or when a member the sweep wakes outranks the sweeper.
 //
@@ -69,6 +66,7 @@ namespace kickos
                 uint8_t heavy_prio;
                 Thread* creator;
                 int state;
+                uint16_t gen;
             };
             MidSweep g_mid;
 
@@ -82,13 +80,13 @@ namespace kickos
                 g_mid.pending = handed_to(g_mid.waiter);
             }
 
-            // As a creator's death drops the hold while a member still sweeps: the slot is freed
-            // at once.
+            // As the owner lets go while a member still sweeps.
             void light_exits_and_the_hold_goes()
             {
                 light_exits();
                 IrqLock lock;
                 task_drop_hold(g_mid.group, lock);
+                g_mid.gen = task_gen(g_mid.group);
                 g_mid.waiter_parked = (g_mid.waiter->wait_kind == WAIT_NOTIFY);
                 g_mid.pending = handed_to(g_mid.waiter);
             }
@@ -102,8 +100,7 @@ namespace kickos
             // Declaration of the record task(0) seats.
             constexpr size_t DECL_OF_SLOT_0 = KICKOS_SEAM_TASKS - 1;
 
-            // What a creator's death does at any time, or a slay at the death: the hold goes. Then
-            // the two claims on the slot: a create of its declaration, and the next task that takes
+            // The owner lets go mid-sweep, then the two claims on the slot: a create of its declaration, and the next task that takes
             // any free slot.
             void light_exits_and_both_claims_are_made()
             {
@@ -111,6 +108,7 @@ namespace kickos
                 run_exit_in_gap(g_mid.light, 0);
                 IrqLock lock;
                 task_drop_hold(g_mid.group, lock);
+                g_mid.gen = task_gen(g_mid.group);
                 g_mid.decl_state = task_decl_state(DECL_OF_SLOT_0);
                 int err = 0;
                 g_mid.restart = task_for(0, &err);
@@ -189,11 +187,9 @@ namespace kickos
             EXPECT_EQ(task_sweeping(group), 0u);
         }
 
-        // A creator's death drops the hold and the slot is freed while a member still sweeps under
-        // it: the watch outlives the slot until that sweep is done, reports the death then, and
-        // goes with it. Cleared with the slot, the death of a task whose creator died reached
-        // nobody.
-        TEST_F(SweepWait, a_slot_freed_mid_sweep_keeps_its_death_s_watch_until_the_last_sweep)
+        // The owner lets go of a task while a member still sweeps: the slot and the watch stay until
+        // that sweep is done, which reports the death.
+        TEST_F(SweepWait, a_hold_dropped_mid_sweep_keeps_the_slot_and_its_watch_until_the_last_sweep)
         {
             Thread* heavy = nullptr;
             Thread* light = nullptr;
@@ -207,17 +203,16 @@ namespace kickos
             run_exit(0);
 
             ASSERT_TRUE(g_mid.sweep_open) << "the hold went inside the heavy member's sweep";
-            ASSERT_NE(task_gen(group), gen) << "fixture: the dropped hold did not free the slot";
-            EXPECT_TRUE(g_mid.waiter_parked) << "the freed slot woke the waiter";
-            EXPECT_EQ(g_mid.pending, 0u) << "the freed slot raised the death mid-sweep";
+            EXPECT_EQ(g_mid.gen, gen) << "the slot was freed under the sweep";
+            EXPECT_NE(task_gen(group), gen) << "the last sweep did not free the slot";
+            EXPECT_TRUE(g_mid.waiter_parked) << "the dropped hold woke the waiter";
+            EXPECT_EQ(g_mid.pending, 0u) << "the dropped hold raised the death mid-sweep";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "the last sweep did not wake the waiter";
-            EXPECT_EQ(handed_to(waiter), 1u) << "the death of the freed slot was lost";
+            EXPECT_EQ(handed_to(waiter), 1u) << "the death was lost";
             EXPECT_EQ(group->watch_notify, 0) << "the watch outlived the last sweep";
         }
 
-        // The waiter on the freed slot's death keeps lending to the member still sweeping under
-        // it, for as long as the kept watch stands.
-        TEST_F(SweepWait, a_slot_freed_mid_sweep_keeps_the_lend_of_its_death_s_watch)
+        TEST_F(SweepWait, a_hold_dropped_mid_sweep_keeps_the_lend_of_the_death_s_watch)
         {
             Thread* heavy = nullptr;
             Thread* light = nullptr;
@@ -237,9 +232,10 @@ namespace kickos
             run_exit(0);
 
             ASSERT_TRUE(g_mid.sweep_open) << "the hold went inside the heavy member's sweep";
-            ASSERT_NE(task_gen(group), gen) << "fixture: the dropped hold did not free the slot";
-            ASSERT_TRUE(g_mid.waiter_parked) << "fixture: the freed slot woke the waiter";
-            EXPECT_EQ(g_mid.heavy_prio, PRIO_HIGH) << "the freed slot ended the lend while its member swept";
+            EXPECT_EQ(g_mid.gen, gen) << "the slot was freed under the sweep";
+            EXPECT_NE(task_gen(group), gen) << "the last sweep did not free the slot";
+            ASSERT_TRUE(g_mid.waiter_parked) << "fixture: the dropped hold woke the waiter";
+            EXPECT_EQ(g_mid.heavy_prio, PRIO_HIGH) << "the dropped hold ended the lend while a member swept";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "the last sweep did not wake the waiter";
         }
 
@@ -253,7 +249,7 @@ namespace kickos
             {
                 int err = 0;
                 IrqLock lock;
-                group = task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+                group = task_held(creator, &err, lock);
             }
             ASSERT_NE(group, nullptr);
             Thread* heavy = nullptr;
@@ -266,13 +262,13 @@ namespace kickos
             uint16_t const gen = task_gen(group);
             {
                 IrqLock lock;
-                task_stop_for_slay(group, lock);
+                task_drop_hold(group, lock);
             }
             EXPECT_EQ(state_for_creator(group), KOS_TASK_LIVE | KOS_TASK_ENDED)
                 << "the slay let go of a task whose members still run";
             {
                 IrqLock lock;
-                task_stop_for_slay(group, lock);
+                task_drop_hold(group, lock);
             }
             EXPECT_EQ(state_for_creator(group), KOS_TASK_LIVE | KOS_TASK_ENDED)
                 << "a second slay let go of it";
@@ -299,17 +295,20 @@ namespace kickos
             Thread* heavy = nullptr;
             Thread* light = nullptr;
             Task* const group = slain_pair(&heavy, &light);
+            uint16_t const gen = task_gen(group);
             run_in_chunk_gap(light_exits_and_both_claims_are_made, GAP_MID_SWEEP);
 
             run_exit(0);
 
             ASSERT_TRUE(g_mid.sweep_open) << "the restart happened inside the heavy member's sweep";
             ASSERT_NE(g_mid.restart, nullptr) << "a spare slot took the restart";
+            EXPECT_EQ(g_mid.gen, gen) << "the slot was freed under the sweep";
+            EXPECT_NE(task_gen(group), gen) << "the last sweep did not free the slot";
             EXPECT_NE(g_mid.restart, group) << "not the slot the heavy member swept under";
             EXPECT_FALSE(g_mid.straggler) << "so no thread of the old instance counts in it";
             EXPECT_NE(g_mid.decl_state, 0)
                 << "a create of the declaration was let into the swept slot";
-            Task const& slot = kernel().tasks()[0];
+            Task const& slot = kernel().tasks()[KICKOS_SEAM_TASKS - DECL_OF_SLOT_0];
             EXPECT_EQ(slot.sweeping, 0u) << "and the slot is free once the sweep is done";
             EXPECT_EQ(slot.refcount, 0u);
             EXPECT_EQ(task_decl_state(DECL_OF_SLOT_0), 0) << "for its declaration";
@@ -318,7 +317,7 @@ namespace kickos
             EXPECT_EQ(task_for(0, &err), group) << "and for the next task";
         }
 
-        // A creator that lets go of a running task ends it: its members are claimed and their waits
+        // An owner that lets go of a running task ends it: its members are claimed and their waits
         // ended.
         TEST_F(SweepWait, dropping_the_hold_on_a_running_task_ends_it)
         {
