@@ -535,6 +535,7 @@ tests/integration/check_userbench.sh|userbench-average.capture||walk|swap|k=2 35
 tests/integration/check_userbench.sh|userbench.capture||walk|swap|median of 16)|mean of 16)
 tests/integration/check_userbench.sh|userbench.capture||e2e|drop|  e2e-local:|
 tests/integration/check_userbench.sh|userbench.capture||e2e|swap|  e2e-local: 20399/27622/2315224 ns  (p50/p99/max, n=1000)|  e2e-local: 20399 ns avg  (n=1000)
+tests/integration/check_userbench.sh|userbench.capture||notify|drop|  notify poll:|
 tests/integration/check_userbench.sh|userbench.capture||xcore|drop|  xcore-wake 0-1:|
 tests/integration/check_userbench.sh|userbench.capture||xcore|swap|cores 2,|cores 3,|swap|# smp sched: 2|# smp sched: 3
 tests/integration/check_userbench.sh|userbench.capture||workload|drop|  w4-reseat:|

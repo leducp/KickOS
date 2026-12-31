@@ -15,6 +15,7 @@
 
 #include "callreply.h"
 #include "clock.h"
+#include "notify_row.h"
 #include "walk.h"
 
 #ifndef KICKOS_KERNEL_CORES
@@ -1240,6 +1241,7 @@ int main(int, char**)
     (void)rb.join();
 
     e2e_local(tare);
+    bench::notify_rows(g_samples, samples_kept(), SAMPLES, tare, E2E_CORES);
 #if KICKOS_KERNEL_CORES > 1
     xcore_wake();
     w2_pairs();
