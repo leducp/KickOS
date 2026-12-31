@@ -144,7 +144,7 @@ struct kos_table_grant
     uint32_t name;
     uint32_t path;
     uint16_t target; // the served endpoint's task, or the region
-    uint16_t window; // a window-kind grant's place in its holder's spawn list, or KOS_TABLE_NONE
+    uint16_t window; // a window-kind grant's place in its task's window list, or KOS_TABLE_NONE
     // A window's PHYSICAL base, or a port range's first port. For the endpoint of an I2C bus, its uint16_t
     // addresses, in bytes from the header, bit d of a client's badge standing for the d-th.
     uint64_t base;

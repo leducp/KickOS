@@ -86,15 +86,15 @@ the first syscall fail at Stop 8.
 **Try it:** `break kos_send`, `continue`, then `bt`. You stop in the stub, called from the print:
 
 ```
-#0  kos_send (ep=0, buf=0x13603, len=29, until=...) at .../user/src/syscall_stubs.cc:94
-#1  0x00011bae in kickos::stdout_send (s=s@entry=0x13603 "hello from KickOS userspace!\n", n=n@entry=29, nonblock=nonblock@entry=false) at .../emit.h:116
-#2  0x00011bfa in kickos::stdout_write (s=0x13603 "hello from KickOS userspace!\n", total=29) at .../emit.h:133
-#3  kos_print (s=0x13603 "hello from KickOS userspace!\n") at .../user/src/print.cc:11
-#4  0x0001183a in kos::print (s=0x13603 "hello from KickOS userspace!\n") at .../user/include/kickos/kos.h:190
+#0  kos_send (ep=0, buf=0x13083, len=29, until=...) at .../user/src/syscall_stubs.cc:112
+#1  0x00011646 in kickos::stdout_send (s=s@entry=0x13083 "hello from KickOS userspace!\n", n=n@entry=29, nonblock=nonblock@entry=false) at .../emit.h:113
+#2  0x00011690 in kickos::stdout_write (s=0x13083 "hello from KickOS userspace!\n", total=29) at .../emit.h:130
+#3  kos_print (s=0x13083 "hello from KickOS userspace!\n") at .../user/src/print.cc:11
+#4  0x00011302 in kos::print (s=0x13083 "hello from KickOS userspace!\n") at .../user/include/kickos/kos.h:202
 #5  main () at .../user/apps/common/hello/main.cc:51
 ```
 
-`buf=0x13603` is an address in flash, where the string literal lives. `p $control` prints `3`:
+`buf=0x13083` is an address in flash, where the string literal lives. `p $control` prints `3`:
 bit 0 (`nPRIV`) set means unprivileged, bit 1 (`SPSEL`) set means the thread runs on the process
 stack pointer, `PSP`. This is user mode.
 
@@ -156,7 +156,7 @@ memory the caller could change while the kernel reads it.
 ```
 r0             0x32                50
 r1             0x0                 0
-r2             0x13603             79363
+r2             0x13083             77955
 r3             0x1d                29
 ```
 
@@ -198,19 +198,19 @@ The comment at the top of `switch.S` draws the full picture of a switched-out th
 ```
 (gdb) info registers r4 msp psp lr
 r4             0xffffffff
-msp            0x203fff70
-psp            0x2001df10
+msp            0x203fff88
+psp            0x2001df48
 lr             0xfffffffd
 (gdb) p/x $xpsr
 $2 = 0x2100000b
 (gdb) x/8wx $psp
-0x2001df10:    0x00000032    0x00000000    0x00013603    0x0000001d
-0x2001df20:    0xffffffff    0x00011ca5    0x00011ca4    0x21000000
+0x2001df48:    0x00000032    0x00000000    0x00013083    0x0000001d
+0x2001df58:    0xffffffff    0x00011711    0x00011710    0x21000000
 ```
 
-Read the frame left to right: `r0`=50 (the number), `r1`=0 (the handle), `r2`=0x13603 (the
-buffer), `r3`=29 (the length), `r12`=0xffffffff (`a3`), `lr`=0x11ca5 (`.Lsys_back`, with bit 0
-set for Thumb), `pc`=0x11ca4 (the instruction right after the `svc`, which is `.Lsys_back`
+Read the frame left to right: `r0`=50 (the number), `r1`=0 (the handle), `r2`=0x13083 (the
+buffer), `r3`=29 (the length), `r12`=0xffffffff (`a3`), `lr`=0x11711 (`.Lsys_back`, with bit 0
+set for Thumb), `pc`=0x11710 (the instruction right after the `svc`, which is `.Lsys_back`
 itself), `xPSR`=0x21000000 (Thumb bit, thread mode, and the carry flag the caller left). `a4` is
 still in the live `r4`. `xPSR` ends in `0xb`, exception 11, and `EXC_RETURN` 0xfffffffd means
 "return to thread mode, on the `PSP`, with no floating-point state in the frame".
@@ -285,11 +285,11 @@ same task can write that frame.
 (gdb) info registers r0 r1 r2 r3 r12 lr sp
 r0             0x32                50
 r1             0x0                 0
-r2             0x13603             79363
+r2             0x13083             77955
 r3             0x1d                29
 r12            0xffffffff          4294967295
-lr             0x11ca5             72869
-sp             0x20001308          0x20001308 <kickos::(anonymous namespace)::system_pools+1992>
+lr             0x11711             71441
+sp             0x20001108          0x20001108 <kickos::(anonymous namespace)::system_pools+1992>
 (gdb) p $control
 $1 = 2
 ```
@@ -326,21 +326,21 @@ argument, at `[sp]` and `[sp+4]`. From here on the kernel is plain C++.
 **Try it:** `break syscall_dispatch`, `continue`:
 
 ```
-Breakpoint 4, syscall_dispatch (nr=50, a0=0, a1=79363, a2=29, a3=4294967295, a4=4294967295) at .../kernel/syscall/syscall.cc:405
+Breakpoint 4, syscall_dispatch (nr=50, a0=0, a1=77955, a2=29, a3=4294967295, a4=4294967295) at .../kernel/syscall/syscall.cc:733
 (gdb) info registers sp
-sp             0x20001308          0x20001308 <kickos::(anonymous namespace)::system_pools+1992>
+sp             0x20001108          0x20001108 <kickos::(anonymous namespace)::system_pools+1992>
 (gdb) x/6wx $sp
-0x20001308 <...system_pools+1992>:    0xffffffff    0xffffffff    0x00011ca5    0x2001df30
-0x20001318 <...system_pools+2008>:    0x4b53464c    0x4b53464c
+0x20001108 <...system_pools+1992>:    0xffffffff    0xffffffff    0x00011711    0x2001df68
+0x20001118 <...system_pools+2008>:    0x4b53464c    0x4b53464c
 ```
 
-The header reads: `a3` and `a4`, the two halves of the deadline, the return address 0x11ca5
-(`.Lsys_back`), and the user `PSP` 0x2001df30, 32 bytes above the frame the trap pushed. This
+The header reads: `a3` and `a4`, the two halves of the deadline, the return address 0x11711
+(`.Lsys_back`), and the user `PSP` 0x2001df68, 32 bytes above the frame the trap pushed. This
 Cortex-M4 has no stack limit register, so the last two words are not written and hold whatever
 was there. `bt` shows `syscall_dispatch` called from `svc_trampoline`, and nothing above it: the
 user frames are on another stack. While you are stopped privileged,
 `p/x *(struct arch_context*)*(unsigned*)&g_arch_current` prints the running thread's context,
-`kernel_sp = 0x20001320` among it: the header sits 24 bytes below the top.
+`kernel_sp = 0x20001120` among it: the header sits 24 bytes below the top.
 
 **Why, and the contract:** [Book: whoever stacks the trap frame owns the bounds check](../book/whoever-stacks-the-trap-frame-owns-the-bounds-check.md)
 (why a per-thread kernel stack), [Reference: architecture](../reference/architecture.md)
@@ -376,7 +376,7 @@ values (the clock read) and the ones that return a small signed count.
 `IrqLock` is the kernel's critical section: on Cortex-M it raises `BASEPRI` so that interrupts
 which could touch kernel state wait until it is released. You will see one in almost every case.
 
-**Try it:** at the `syscall_dispatch` stop, `info args` prints `nr = 50, a0 = 0, a1 = 79363, a2 = 29,
+**Try it:** at the `syscall_dispatch` stop, `info args` prints `nr = 50, a0 = 0, a1 = 77955, a2 = 29,
 a3 = 4294967295, a4 = 4294967295`: the same six words, now C++ parameters.
 
 **Why, and the contract:** [Book: the syscall path](../book/the-syscall-path-trap-dispatch-return.md)
@@ -409,9 +409,10 @@ have the kernel copy it out. Every pointer a syscall receives is checked against
         }
 ```
 
-`user_readable_ok` asks `user_range_ok`, which walks the caller's own list of memory regions
-(`Thread::mpu`, the same list the MPU is programmed from when the thread runs) and accepts the
-range only if one region with read permission holds all of it. It rejects a range that wraps
+`user_readable_ok` asks `user_range_ok`, which looks at what the caller reaches: its own stack
+block, and the memory regions of its task (`Task::set`, the same list the MPU is programmed from
+when the thread runs). It accepts the range only if the stack, or one region with read permission,
+holds all of it. It rejects a range that wraps
 past the top of the address space, and for a write it also rejects a range that overlaps any
 read-only region. The pointer is not dereferenced here at all; this is pure arithmetic on the
 region table.
@@ -420,17 +421,17 @@ region table.
 `break kickos::user_readable_ok` and `continue`:
 
 ```
-Breakpoint 2, kickos::user_readable_ok (ptr=79363, len=29) at .../kernel/syscall/syscall_mem.cc:409
+Breakpoint 2, kickos::user_readable_ok (ptr=77955, len=29) at .../kernel/syscall/syscall_mem.cc:384
 (gdb) p kickos::sched::current()->name
 $1 = "main", '\000' <repeats 11 times>
-(gdb) p kickos::sched::current()->mpu.regions_[0]
+(gdb) p kickos::sched::current()->task->set.regions_[0]
 $2 = {base = 0, size = 4194304, attr = 5}
-(gdb) p kickos::sched::current()->mpu.regions_[1]
+(gdb) p kickos::sched::current()->task->set.regions_[1]
 $3 = {base = 536936448, size = 32768, attr = 3}
 ```
 
 Region 0 is the 4 MiB of flash with `attr = 5`, which is read plus execute (`ARCH_MPU_R` is 1,
-`ARCH_MPU_W` 2, `ARCH_MPU_X` 4, in `arch/include/kickos/arch/arch.h`). The string at 0x13603 lies
+`ARCH_MPU_W` 2, `ARCH_MPU_X` 4, in `arch/include/kickos/arch/arch.h`). The string at 0x13083 lies
 inside it, so `finish` prints `Value returned is ... = true`.
 
 **Why, and the contract:** [Book: alignment across the syscall boundary](../book/alignment-across-the-syscall-boundary.md)
@@ -495,8 +496,8 @@ the kernel keeps for every thread, filled when a console is published. `hello` p
 **Try it:** `break kickos::cap_resolve_e if cap_handle == 0`, `continue`:
 
 ```
-Breakpoint 1, kickos::cap_resolve_e (c=c@entry=0x200024e8 <...>, cap_handle=cap_handle@entry=0,
-    want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=2 '\002', err=...) at .../kernel/syscall/cap.cc:1240
+Breakpoint 1, kickos::cap_resolve_e (c=c@entry=0x20001fc0 <...>, cap_handle=cap_handle@entry=0,
+    want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=2 '\002', err=...) at .../kernel/syscall/cap.cc:1154
 (gdb) p c->name
 $1 = "main", '\000' <repeats 11 times>
 (gdb) p 'kickos::(anonymous namespace)::g_cap_all'.per_instance[0].stdout_entry
@@ -530,8 +531,8 @@ The `-9` travels back up the same path you will see in Stop 11, and `stdout_writ
 **Try it:** `break kos_send`, `continue`, `finish`:
 
 ```
-0x00011bae in kickos::stdout_send (s=s@entry=0x13603 "hello from KickOS userspace!\n", n=n@entry=29, nonblock=nonblock@entry=false) at .../emit.h:117
-117     }
+0x00011646 in kickos::stdout_send (s=s@entry=0x13083 "hello from KickOS userspace!\n", n=n@entry=29, nonblock=nonblock@entry=false) at .../emit.h:114
+114     }
 Value returned is $1 = -9
 ```
 
@@ -588,11 +589,11 @@ syscall, and it works exactly like the sleep in the next chapter.
 `continue`, `bt 4`:
 
 ```
-#0  kickos::kaccess_from_user (kdst=kdst@entry=0x20001240 <...system_pools+1792>, sspace=sspace@entry=0x0,
-    usrc=usrc@entry=79363, n=n@entry=29) at .../kernel/syscall/syscall_mem.cc:747
-#1  0x000069dc in kickos::(anonymous namespace)::console_write_user (buf=buf@entry=79363, len=len@entry=29, wait=wait@entry=true) at .../syscall.cc:109
-#2  0x00006cd0 in (anonymous namespace)::syscall_body (nr=1, a0=79363, ...) at .../syscall.cc:474
-#3  syscall_dispatch (nr=1, a0=79363, a1=<optimized out>, a2=0, a3=0, a4=0) at .../syscall.cc:431
+#0  kickos::kaccess_from_user (kdst=kdst@entry=0x20001040 <...system_pools+1792>, sspace=sspace@entry=0x0,
+    usrc=usrc@entry=77955, n=n@entry=29) at .../kernel/syscall/syscall_mem.cc:724
+#1  0x00008da4 in kickos::(anonymous namespace)::console_write_user (buf=buf@entry=77955, len=len@entry=29, wait=wait@entry=true) at .../syscall.cc:104
+#2  0x00009064 in (anonymous namespace)::syscall_body (nr=1, a0=77955, ...) at .../syscall.cc:814
+#3  syscall_dispatch (nr=<optimized out>, a0=77955, a1=<optimized out>, a2=0, a3=0, a4=0) at .../syscall.cc:760
 ```
 
 `kdst` is inside `system_pools`, below the header: the chunk buffer lives on `main`'s kernel
@@ -641,15 +642,15 @@ No exception return happens on the way out. The exception ended at Stop 4; this 
 function return in thread mode.
 
 **Try it:** `disassemble kickos_armv7m_svc_drop` and find its final `bx lr`; in this build it is
-at 0xe32. While stopped inside the console write (Stop 10), `delete`, `break *0xe32`, `continue`,
+at 0x328e. While stopped inside the console write (Stop 10), `delete`, `break *0x328e`, `continue`,
 then:
 
 ```
 (gdb) info registers r0 r1 lr sp
 r0             0x1d                29
 r1             0x0                 0
-lr             0x11ca5             72869
-sp             0x2001df30          0x2001df30
+lr             0x11711             71441
+sp             0x2001df68          0x2001df68
 (gdb) p $control
 $2 = 3
 (gdb) stepi
@@ -680,7 +681,7 @@ Stop 11. There is no separate "continuation" object: the call stack is the conti
 [The next chapter](03-sleep.md) follows exactly that, with a sleep.
 
 **Try it:** `break kos_sleep_for`, `continue`, `delete`, then `break PendSV_Handler`, `continue`,
-`info registers psp`. The `PSP` reads 0x20001670, an address inside `system_pools`, not a user
+`info registers psp`. The `PSP` reads 0x20001470, an address inside `system_pools`, not a user
 stack: the thread being switched out was parked in the middle of its syscall.
 
 **Why, and the contract:** [Book: the syscall path](../book/the-syscall-path-trap-dispatch-return.md)
@@ -719,5 +720,5 @@ through semihosting, and on the F411 `arch/arm/chip/stm32f411/chip_stm32f411.cc`
    function that decides it. In gdb, `finish` out of `kickos::user_readable_ok` and read the answer.
 3. At the `svc_trampoline` stop, `x/8wx $sp-32` shows the frame the exception return popped a
    moment ago, the one `SVC_Handler` built on the kernel block. Which word holds
-   `svc_trampoline`'s address (0xe04 in this build), and why does the word before it point into
+   `svc_trampoline`'s address (0x656 in this build), and why does the word before it point into
    `arch_syscall`, not into `kos_send`?

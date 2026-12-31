@@ -57,34 +57,37 @@ namespace kickos
         // RBAR masks the base to a 32-byte boundary and RLAR the limit, so a region PMSAv8
         // cannot name exactly gets RLAR 0 (EN=0) rather than a window rounded outward from
         // what was asked.
+        inline void pmsav8_encode_slot(uintptr_t base, size_t size, uint32_t attr,
+                                       struct arch_mpu_slot* out)
+        {
+            out->rbar = 0;
+            out->rlar = 0;
+            if (not arch_mpu_region_encodable(base, size))
+            {
+                return;
+            }
+            uintptr_t const limit = base + size - 1; // inclusive top
+            out->rbar = (static_cast<uint32_t>(base) & RBAR_BASE_MASK) | pmsav8_rbar_attr(attr);
+            out->rlar = (static_cast<uint32_t>(limit) & RLAR_LIMIT_MASK) | pmsav8_rlar_attr(attr)
+                        | RLAR_EN;
+        }
+
         inline uint32_t pmsav8_encode(struct arch_mpu_region const* regions, size_t n,
                                       struct arch_mpu_encoded* out)
         {
-            if (n > ARCH_MPU_ENCODED_SLOTS)
-            {
-                n = ARCH_MPU_ENCODED_SLOTS;
-            }
             uint32_t seated = 0;
-            size_t i = 0;
-            for (; i < n; i++)
+            for (size_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
             {
-                out->rbar[i] = 0;
-                out->rlar[i] = 0;
-                if (arch_mpu_region_encodable(regions[i].base, regions[i].size))
+                out->slot[i] = {};
+                if (i < n)
                 {
-                    uintptr_t const base = regions[i].base;
-                    uintptr_t const limit = base + regions[i].size - 1; // inclusive top
-                    out->rbar[i] = (static_cast<uint32_t>(base) & RBAR_BASE_MASK)
-                        | pmsav8_rbar_attr(regions[i].attr);
-                    out->rlar[i] = (static_cast<uint32_t>(limit) & RLAR_LIMIT_MASK)
-                        | pmsav8_rlar_attr(regions[i].attr) | RLAR_EN;
+                    pmsav8_encode_slot(regions[i].base, regions[i].size, regions[i].attr,
+                                       &out->slot[i]);
+                }
+                if (arch_mpu_slot_seated(&out->slot[i]))
+                {
                     seated |= static_cast<uint32_t>(1) << i;
                 }
-            }
-            for (; i < ARCH_MPU_ENCODED_SLOTS; i++)
-            {
-                out->rbar[i] = 0;
-                out->rlar[i] = 0;
             }
             return seated;
         }

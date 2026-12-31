@@ -840,17 +840,16 @@ int main(int, char**)
 #else
 #if KICKOS_PSPGUARD_MODE == 1
     // THE INNOCENT FP THREAD, spawned only once the wait above says the wild task is dead, so
-    // the ordering is main's and not a race. It is granted the dead thread's stack as its
-    // DOMAIN region because that is the one way to read the reservation: main has no grant on
-    // it and faults (MMFSR DACCVIOL), the wild thread that owned it is gone, and the
-    // reservation must live where the refused frame put it.
-    kos_window stack_window = {};
-    stack_window.base = reinterpret_cast<uintptr_t>(st);
-    stack_window.size = STACK_BYTES;
-    stack_window.kind = KOS_WINDOW_MEMORY;
-    kos::thread::Handle const fc =
-        kos::thread::create(fpcheck, &g_arm, "fpcheck", 10,
-                            {.windows = &stack_window, .window_count = 1});
+    // the ordering is main's and not a race. main's task takes the dead thread's stack first,
+    // because that is the one way to read the reservation: ungranted it faults (MMFSR DACCVIOL),
+    // the wild thread that owned it is gone, and the reservation must live where the refused
+    // frame put it.
+    if (kos_mem_self_grant(st, STACK_BYTES, 0) != 0)
+    {
+        kos::print("[pspguard] ERROR: the grant of the dead thread's stack was refused\n");
+        return 1;
+    }
+    kos::thread::Handle const fc = kos::thread::create(fpcheck, &g_arm, "fpcheck", 10);
     if (not fc.valid())
     {
         kos::print("[pspguard] ERROR: fpcheck spawn refused\n");

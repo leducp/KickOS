@@ -487,9 +487,7 @@ namespace selftest
 #if KICKOS_MEMORY_ENFORCED
     // --- A forged holder in memory only main's task reaches ----------------------------------
     // The word names a live thread of another task, which cannot write main's block: the
-    // kernel takes the id for a dead holder's, and boosts nobody. A worker of main's task takes
-    // the lock, so its grant of the block dies with it and no descriptor of main's outlives the
-    // arm.
+    // kernel takes the id for a dead holder's, and boosts nobody.
     constexpr uint32_t WFO_WAIT_US = 500000;
 #if KICKOS_SELFTEST_PEER
     int wfo_victim() // caps: E(SIGNAL)@0, its release N(WAIT)@1
@@ -505,7 +503,6 @@ namespace selftest
     {
         kos_mutex_t* m;
         uint32_t id;
-        int32_t granted;
         int rc;
         uint64_t took_us;
         int unlocked;
@@ -514,11 +511,6 @@ namespace selftest
     WfoTake g_wfo = {};
     void wfo_taker(void*)
     {
-        g_wfo.granted = st_self_grant(g_wfo.m, 64, 0);
-        if (g_wfo.granted != 0)
-        {
-            return;
-        }
         g_wfo.m->word = g_wfo.id;
         kos_monotonic_t const t0 = kos_monotonic_now();
         g_wfo.rc = kos_mutex_lock(g_wfo.m, after_us(WFO_WAIT_US));
@@ -528,13 +520,9 @@ namespace selftest
     }
     void t_mutex_forged_foreign()
     {
-        TAP_ASK(.workers = 2, .tasks = 1, .endpoints = 1, .notifies = 1);
-        void* const blk = st_ram<WFO_RAM, 0>();
+        TAP_ASK(.workers = 1, .tasks = 1, .endpoints = 1, .notifies = 1);
+        void* const blk = scratch_block();
         TAP_CHECK(blk != nullptr);
-#if KICKOS_HAVE_ASPACE
-        // A worker's transient stack can share the block's leaf table, which its grant keeps.
-        TAP_CHECK(st_self_grant(blk, 64, 0) == 0);
-#endif
         kos_cap_t ep = KOS_CAP_NONE;
         kos_cap_t park = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;
@@ -547,13 +535,12 @@ namespace selftest
         uint32_t id = 0;
         TAP_CHECK(report_await(ep, &id, sizeof(id)));
         TAP_CHECK(id != 0);
-        g_wfo = {static_cast<kos_mutex_t*>(blk), id, -1, WORD_UNSET, 0, -1, 1u};
+        g_wfo = {static_cast<kos_mutex_t*>(blk), id, WORD_UNSET, 0, -1, 1u};
         w = kos::thread::create(wfo_taker, nullptr, "wfoT", TAP_PRIO_PARKS,
                                 {.core_mask = word_pin()});
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
         (void)kos_notify(park);
-        TAP_CHECK(g_wfo.granted == 0);
         TAP_CHECK(g_wfo.rc == -KOS_EOWNERDEAD);
         // No park, so no boost: the answer came before the deadline it would have waited out.
         TAP_CHECK(g_wfo.took_us < WFO_WAIT_US);
@@ -879,14 +866,18 @@ namespace selftest
         TAP_CHECK(served.rc == 0);
         TAP_CHECK(static_cast<kos_mutex_t*>(vblk)->word == 0);
     }
+#endif
 
+#if KICKOS_MEMORY_ENFORCED
     // --- A removed mapping ends the waits through it -----------------------------------------
-    constexpr uint32_t WRL_WAIT_US = 1000000;
+    // Short of the join's bound, so a wait nothing ends still ends inside it.
+    constexpr uint32_t WRL_WAIT_US = STALL_TOLERANT_US / 5u * 4u;
     Atomic<int32_t, Order::RELAXED> g_wrl_rc{WORD_UNSET};
     void wrl_waiter(void* arg)
     {
         g_wrl_rc = kos_mutex_lock(static_cast<kos_mutex_t*>(arg), after_us(WRL_WAIT_US));
     }
+#if KICKOS_HAVE_ASPACE
     // A frame capability's mapping unmapped by a sibling of the waiter.
     void t_mutex_unmap_ends_wait()
     {
@@ -915,16 +906,23 @@ namespace selftest
         TAP_CHECK(parked == WORD_UNSET and unmapped == 0);
         TAP_CHECK(g_wrl_rc == -KOS_EFAULT);
     }
+#endif
 
     // A reservation retyped uncached by a sibling of the waiter: a self-grant cannot narrow the
     // rights, so the memory type is what it takes.
     void t_mutex_retype_ends_wait()
     {
         TAP_ASK(.workers = 2);
+#if KICKOS_HAVE_ASPACE
         size_t const g = arena_granule();
         void* const blk = st_ram<WRT_RAM, 0>();
         TAP_CHECK(blk != nullptr and g != 0);
         TAP_CHECK(st_self_grant(blk, g, 0) == 0);
+#else
+        size_t const g = SCRATCH_BLK;
+        void* const blk = scratch_block();
+        TAP_CHECK(blk != nullptr);
+#endif
         kos_mutex_t* const m = static_cast<kos_mutex_t*>(blk);
         m->word = 0;
         kos::thread::Handle w;

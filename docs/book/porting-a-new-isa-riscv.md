@@ -239,7 +239,7 @@ has to absorb before an unfamiliar RISC-V core runs:
   access fault* -- the thread cannot even fetch its own code. The fix is a
   single permissive bootstrap PMP entry (all memory, read/write/execute,
   user-accessible) that grants the same "unprivileged but unrestricted" posture
-  ARM gives for free. Real per-task isolation narrows that entry per thread
+  ARM gives for free. Real isolation replaces that entry at the first switch
   ([Chapter 7](memory-protection.md), *Memory protection*); the point here is the *polarity* difference,
   which is easy to forget and produces a baffling first fault.
 - **No hardware float, and that is fine.** RV32IMAC has no F/D extension, so the

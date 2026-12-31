@@ -653,8 +653,8 @@ The id read from the word is only a candidate:
 
 The kernel acts on the id only when its slot holds a live thread that is not on its way out
 (`dying`), with exactly that id (so the generation matches), and that could have written this word
-with its own memory access (`word_could_hold`). On this board that means the thread's MPU regions
-let it write the word. Any other id names no live holder (Stop 8). So a forged word can make the
+with its own memory access (`word_could_hold`). On this board that means its task's MPU regions,
+or its own stack, let it write the word. Any other id names no live holder (Stop 8). So a forged word can make the
 kernel boost only a thread that could have taken the lock itself.
 
 Each task's static data sits in its own image's window, so a word naming a live thread of
@@ -1379,13 +1379,15 @@ It unlinks the waiter first, so the recompute no longer counts it. `word_waiter_
 record if that was its last waiter. Then `pi_settle` recomputes the holder's priority, and the
 holder's own holder after it, down the chain for as long as a priority changes. The word is never touched: a
 waiters bit left set costs the holder one unlock entry, which finds no record and clears the word.
-On a board with address spaces, a waiter whose word leaves its reach (for instance a window
-unmapped or a stack freed) is ended the same way, with `-KOS_EFAULT` (`word_reach_lost`). So a parked waiter can always
-write its word, which the next case relies on.
+A waiter whose word leaves its reach is ended the same way, with `-KOS_EFAULT`
+(`word_reach_lost`): on a board with address spaces, where a mapping is taken away or a stack is
+freed; on an MPU board, where its task makes the block of the word uncached. So a parked waiter
+can always write its word, which the next case relies on.
 
 A **holder that dies** with waiters must not strand them. `exit_current` calls
-`mutex_owner_exit` in the locked section that marks the thread `dying`, after the thread's windows
-and stack are unmapped, so only words that stay are handed over:
+`mutex_owner_exit` as the thread leaves its task (`leave_locked`), after what goes with it is
+unmapped (its stack, and the task's windows where it is the last thread), so only words that stay
+are handed over:
 
 ```cpp
         while (dying->held_list != nullptr)

@@ -49,48 +49,53 @@ namespace
         }
         return rasr;
     }
+
+    // RASR carries ctz(size) and RBAR masks the base down to a 32-byte boundary, so a region
+    // PMSAv7 cannot name would be programmed as a window elsewhere. A privileged thread's non-pow2
+    // whole-arena grant lands here and runs on the PRIVDEFENA background instead.
+    void encode_slot(uintptr_t base, size_t size, uint32_t attr, struct arch_mpu_slot* out)
+    {
+        out->rbar = 0;
+        out->rasr = 0;
+        if (not arch_mpu_region_encodable(base, size))
+        {
+            return;
+        }
+        uint32_t disabled = 0;
+        if (kickos::arm::subregion_run(base, size, arch_mpu_min_region()))
+        {
+            size_t const min = arch_mpu_min_region();
+            disabled = kickos::arm::subregion_disable(base, size, min);
+            base -= base % min;
+            size = min;
+        }
+        out->rbar = static_cast<uint32_t>(base);
+        out->rasr = mpu_rasr(size, attr) | disabled;
+    }
 }
 
 extern "C" uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
                                     struct arch_mpu_encoded* out)
 {
-    if (n > ARCH_MPU_ENCODED_SLOTS)
-    {
-        n = ARCH_MPU_ENCODED_SLOTS;
-    }
     uint32_t seated = 0;
-    size_t i = 0;
-    for (; i < n; i++)
+    for (size_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
     {
-        out->rbar[i] = 0;
-        out->rasr[i] = 0;
-        // RASR carries ctz(size) and RBAR masks the base down to a 32-byte boundary, so a
-        // region PMSAv7 cannot name would be programmed as a window elsewhere. A
-        // privileged thread's non-pow2 whole-arena grant lands here and runs on the
-        // PRIVDEFENA background instead.
-        if (arch_mpu_region_encodable(regions[i].base, regions[i].size))
+        out->slot[i] = {};
+        if (i < n)
         {
-            uintptr_t base = regions[i].base;
-            size_t size = regions[i].size;
-            uint32_t disabled = 0;
-            if (kickos::arm::subregion_run(base, size, arch_mpu_min_region()))
-            {
-                size_t const min = arch_mpu_min_region();
-                disabled = kickos::arm::subregion_disable(base, size, min);
-                base -= base % min;
-                size = min;
-            }
-            out->rbar[i] = static_cast<uint32_t>(base);
-            out->rasr[i] = mpu_rasr(size, regions[i].attr) | disabled;
+            encode_slot(regions[i].base, regions[i].size, regions[i].attr, &out->slot[i]);
+        }
+        if (arch_mpu_slot_seated(&out->slot[i]))
+        {
             seated |= static_cast<uint32_t>(1) << i;
         }
     }
-    for (; i < ARCH_MPU_ENCODED_SLOTS; i++)
-    {
-        out->rbar[i] = 0;
-        out->rasr[i] = 0;
-    }
     return seated;
+}
+
+extern "C" void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out)
+{
+    encode_slot(base, size, ARCH_MPU_R | ARCH_MPU_W, out);
 }
 
 #endif

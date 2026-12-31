@@ -18,34 +18,36 @@
 // SRTADDR/ENDADDR are addr[31:5], so a region whose base or end is not 32-byte aligned would be
 // programmed as a window rounded outward from what was asked; such a region gets WORD2 0
 // instead, which the commit reads as "invalidate this descriptor".
+static inline void sysmpu_encode_slot(uintptr_t base, size_t size, uint32_t attr,
+                                      struct arch_mpu_slot* out)
+{
+    out->word0 = 0;
+    out->word1 = 0;
+    out->word2 = 0;
+    if (arch_mpu_region_encodable(base, size))
+    {
+        out->word0 = static_cast<uint32_t>(base);
+        out->word1 = static_cast<uint32_t>(base + size - 1);
+        out->word2 = sysmpu_word2(attr);
+    }
+}
+
 static inline uint32_t sysmpu_encode(struct arch_mpu_region const* regions, size_t n,
                                      struct arch_mpu_encoded* out)
 {
-    if (n > ARCH_MPU_ENCODED_SLOTS)
-    {
-        n = ARCH_MPU_ENCODED_SLOTS;
-    }
     uint32_t seated = 0;
-    size_t i = 0;
-    for (; i < n; i++)
+    for (size_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
     {
-        out->word0[i] = 0;
-        out->word1[i] = 0;
-        out->word2[i] = 0;
-        if (arch_mpu_region_encodable(regions[i].base, regions[i].size))
+        out->slot[i] = {};
+        if (i < n)
         {
-            uintptr_t const base = regions[i].base;
-            out->word0[i] = static_cast<uint32_t>(base);
-            out->word1[i] = static_cast<uint32_t>(base + regions[i].size - 1);
-            out->word2[i] = sysmpu_word2(regions[i].attr);
+            sysmpu_encode_slot(regions[i].base, regions[i].size, regions[i].attr,
+                               &out->slot[i]);
+        }
+        if (arch_mpu_slot_seated(&out->slot[i]))
+        {
             seated |= static_cast<uint32_t>(1) << i;
         }
-    }
-    for (; i < ARCH_MPU_ENCODED_SLOTS; i++)
-    {
-        out->word0[i] = 0;
-        out->word1[i] = 0;
-        out->word2[i] = 0;
     }
     return seated;
 }

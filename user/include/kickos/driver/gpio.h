@@ -34,16 +34,15 @@ extern "C"
 {
 #endif
 
-    // A closed handle is all zero. A handle is used by the thread that opened it. On a chip whose
-    // unit protects regions the window belongs to that thread and another one faults; on one that
-    // translates, as the i.MX 8M Plus, the whole task reaches it.
+    // A closed handle is all zero. Any thread of the task that opened a handle may use it; two that
+    // use one at once keep their own order.
     //
     // A pin belongs in one handle at a time, and nothing checks it. A second open sets the pin up
     // again as that open says, whatever the first handle made of it, and closing either lets the pin
     // go for both.
     struct kos_gpio
     {
-        uintptr_t regs;    // where the opening thread reaches the group's registers
+        uintptr_t regs;    // where the task reaches the group's registers
         uint32_t mask;     // the group's pins, a bit each, as the hot calls take them
         kos_pin_t first;   // the pin bit 0 stands for
         uint32_t bank;     // which of its window's registers the group is in
@@ -146,8 +145,8 @@ extern "C"
     int32_t kos_gpio_open_pins(struct kos_gpio* g, kos_pin_t const* pins, uint32_t count,
                                struct kos_gpio_mode const* mode);
 
-    // kos_gpio_open_pins for a thread handed its window by its spawn. `window` is the place of the
-    // port's window in the calling thread's spawn list, as kos_window_get takes it: -KOS_EBADF for a
+    // kos_gpio_open_pins for a window named by its place. `window` is the place of the
+    // port's window in the task's window list, as kos_window_get takes it: -KOS_EBADF for a
     // place that holds no device window. That it is the window of these pins' port is not checked:
     // another one's registers would be written as this port's.
     int32_t kos_gpio_open_window(struct kos_gpio* g, uint32_t window, kos_pin_t const* pins,

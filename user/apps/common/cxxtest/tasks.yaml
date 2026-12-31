@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+  # Created by main, which passes it a memory window.
+  - name: peer
+    program: cxxtest_peer
+    stack: @KICKOS_USER_STACK_SIZE@
+    budgets: { threads: 2 }
+    priority: 3
+    ceiling: 10
+    start: on_request

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// One device window a spawn names, and the errno grant_device_window_admit answers it.
+// One device window a task create names, and the errno grant_device_window_admit answers it.
 
 #ifndef KICKOS_TESTS_UNIT_GRANTAPERTURE_APERTURE_CASE_H
 #define KICKOS_TESTS_UNIT_GRANTAPERTURE_APERTURE_CASE_H

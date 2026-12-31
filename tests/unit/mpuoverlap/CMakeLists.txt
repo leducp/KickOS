@@ -33,6 +33,10 @@ int mpu_overlap_rule_${_mo_name}()
 {
     return ARCH_MPU_OVERLAP;
 }
+int mpu_stack_slot_${_mo_name}()
+{
+    return ARCH_MPU_STACK_SLOT;
+}
 ")
 endwhile()
 

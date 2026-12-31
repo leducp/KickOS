@@ -86,13 +86,13 @@ extern "C"
     struct kos_i2c_calls;
 
     // `calls` is null in a closed handle, a zeroed one included, and set in an open one. A handle is used by
-    // the thread that opened it (kos_window_index). Close an open handle before it is opened or connected
+    // the thread that opened it, which its lines wake. Close an open handle before it is opened or connected
     // again: neither call closes it, and an own controller would run on with no handle.
     struct kos_i2c_bus
     {
         struct kos_i2c_calls const* calls;
-        uintptr_t regs;    // where the opening thread reaches the register window, for an own bus
-        uint16_t window;   // that window's place in the opening thread's spawn list, for an own bus
+        uintptr_t regs;    // where the task reaches the register window, for an own bus
+        uint16_t window;   // that window's place in the task's window list, for an own bus
         kos_cap_t ep;      // the endpoint of the service, for a served bus
         uint32_t events;   // kos_i2c_bus_config.events, for an own bus
         void const* board; // private to the engine: the board device row

@@ -30,9 +30,13 @@ namespace kickos
     bool user_range_ok(uintptr_t ptr, size_t len, uint32_t need);
 
 #if not KICKOS_HAVE_ASPACE
-    // The same scan without the len==0 short-circuit: does a region the caller
-    // already carries describe this range with exactly `need`, memory type included?
-    bool user_range_typed_ok(uintptr_t ptr, size_t len, uint32_t need);
+    // Whether a region of the caller's task, so of each of its threads, no stack asked, describes
+    // this range with exactly `need`, memory type included. False for len==0.
+    bool task_range_typed_ok(uintptr_t ptr, size_t len, uint32_t need);
+    // Whether one of them reads and writes it all, whatever its memory type.
+    bool task_range_writable_ok(uintptr_t ptr, size_t len);
+    // Whether one of them is exactly [base, base + extent), of another memory type than `attr`'s.
+    bool task_block_retypes(uintptr_t base, size_t extent, uint32_t attr);
 #endif
 
     // A user READ buffer (name / console text): granted-region OR the app's
@@ -71,12 +75,12 @@ namespace kickos
     bool user_readable_and_writable_ok(uintptr_t ptr, size_t read_len, size_t write_len);
 
     // --- Device windows by place (syscall_mem.cc) -------------------------------
-    // The device region at `place` of the current thread's spawn list, its base the block's
+    // The device region at `place` of the current task's window list, its base the block's
     // physical one on every backend, or null. The whole authorisation of the peripheral calls;
     // no authority bit gates them. Caller holds IrqLock.
     arch_mpu_region const* caller_device_window(uint32_t place);
 
-    // KOS_SYS_WINDOW_GET: writes to `out` the index-th window of the caller's spawn list, its
+    // KOS_SYS_WINDOW_GET: writes to `out` the index-th window of the caller's task, its
     // base where the caller reaches it. 0, or -KOS_EFAULT (`out`), -KOS_EBADF (no window there).
     int window_get_call(uint32_t index, uintptr_t out);
 
@@ -86,9 +90,9 @@ namespace kickos
     // seam's answer, and -KOS_ENOSYS where the arch has no ports.
     int port_reg_write_call(uint32_t place, uint32_t offset, uint32_t value);
 
-    // KOS_SYS_DMA_GET (syscall_dma.cc): maps, or adds to the caller's regions, the DMA memory of the
-    // device at `window`, cleared on a task's first call, and writes a struct kos_dma_block to
-    // `out`. The refusals and their order are kos_dma_get's (<kickos/sys.h>).
+    // KOS_SYS_DMA_GET (syscall_dma.cc): maps, or adds to the regions of the caller's task, the DMA
+    // memory of the device at `window`, cleared on a task's first call, and writes a struct
+    // kos_dma_block to `out`. The refusals and their order are kos_dma_get's (<kickos/sys.h>).
     int dma_get_call(uint32_t window, size_t size, uintptr_t out);
 
 #if KICKOS_HAVE_ASPACE
@@ -271,16 +275,11 @@ namespace kickos
     // An interrupt window between two rounds or passes of a call, and its cancelled caller's
     // death point.
     void presync_yield();
-    // Under the kernel lock, on a spawn's first round: its parameters and window list into the
+    // Under the kernel lock, on a task create's first round: its parameters and window list into the
     // caller's record, which every round's plan and locked pass then read.
-    void spawn_presync_enter(kos_thread_params const* p);
-    // A task create's.
     void task_spawn_presync_enter(uintptr_t params);
-    // Under the kernel lock: what a create will owe a sync and stage, for a call it would not
-    // refuse at once (aspace.h, presync_begin). `decl` is the declaration a task create names.
-#if KICKOS_ARCH_ALIAS_DCACHE
-    void spawn_presync_plan();
-#endif
+    // Under the kernel lock: what a create of declaration `decl` will owe a sync and stage, for a
+    // call it would not refuse at once (aspace.h, presync_begin).
     void task_spawn_presync_plan(uint32_t decl);
 #endif
 

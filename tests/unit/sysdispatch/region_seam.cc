@@ -13,6 +13,10 @@
 
 #include "region_seam.h"
 
+#ifndef KSEAM_REAL_DOMAIN
+#define KSEAM_REAL_DOMAIN 0
+#endif
+
 namespace kickos
 {
     namespace testfix
@@ -28,6 +32,7 @@ namespace kickos
         size_t g_arena_carved = 0;
     }
 
+#if not KSEAM_REAL_DOMAIN
     Domain* domain_kernel(void)
     {
         return nullptr;
@@ -46,6 +51,7 @@ namespace kickos
     {
         return &d->regions[i];
     }
+#endif
 }
 
 extern "C"
@@ -110,12 +116,15 @@ extern "C"
         return ARCH_MPU_NOCACHE_ALREADY;
     }
 
+#if not KSEAM_REAL_DOMAIN
     size_t arch_domain_static_regions(struct arch_mpu_region*, size_t, size_t)
     {
         return 0;
     }
+#endif
 
-    void arch_mpu_apply_now(struct arch_mpu_region const*, size_t, struct arch_mpu_encoded const*)
+    void arch_mpu_apply_now(struct arch_mpu_region const*, size_t, struct arch_mpu_encoded const*,
+                            struct arch_mpu_slot const*)
     {
     }
 }

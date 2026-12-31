@@ -14,7 +14,6 @@
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 #include <kickos/kruntime.h>
-#include <kickos/mpuset.h>
 #include <kickos/ramown.h>
 #include <kickos/sched.h>
 #include <kickos/task.h>
@@ -63,42 +62,33 @@ namespace kickos
     namespace
     {
         // A device region answers no kernel copy: the copy is a privileged access, which would
-        // read or write registers past what the holder itself may, and on a translating backend
-        // the region records the window's physical base, not where its holder reaches it.
+        // read or write registers past what the holder itself may.
+#if not KICKOS_HAVE_ASPACE
         bool region_answers_pointers(arch_mpu_region const& r)
         {
             return (r.attr & ARCH_MPU_DEV) == 0;
         }
 
-#if not KICKOS_HAVE_ASPACE
         __attribute__((always_inline)) inline bool region_denies_write(arch_mpu_region const& r,
                                                                        uintptr_t ptr,
                                                                        uintptr_t end)
         {
             return (r.attr & ARCH_MPU_W) == 0 and ptr < r.base + r.size and end > r.base;
         }
-#endif
 
-        // Whether a region of c's set without W overlaps [ptr, end), so the set answers no
-        // write there: a region backend obeys one of the overlapping regions, PMSAv7 the last,
-        // the PMP the first and PMSAv8 none, so a read-only window over a writable block is
-        // never a way to have the kernel write it. A translating backend's rights are its
-        // mapping's, which the range list carries.
+        // Whether a region of c's task without W overlaps [ptr, end), so nothing answers a
+        // write there, its own stack included: a region backend obeys one of the overlapping
+        // regions, PMSAv7 the last, the PMP the first and PMSAv8 none, so a read-only window over
+        // a writable block is never a way to have the kernel write it.
         bool read_only_overlaps(Thread const* c, uintptr_t ptr, uintptr_t end)
         {
-#if KICKOS_HAVE_ASPACE
-            (void)c;
-            (void)ptr;
-            (void)end;
-#else
-            for (arch_mpu_region const& r : c->mpu)
+            for (arch_mpu_region const& r : thread_regions(c))
             {
                 if (region_denies_write(r, ptr, end))
                 {
                     return true;
                 }
             }
-#endif
             return false;
         }
 
@@ -113,6 +103,29 @@ namespace kickos
             }
             uintptr_t const rend = r.base + r.size;
             return rend >= r.base and ptr >= r.base and end <= rend;
+        }
+
+        // Whether one region of c's task answers `need` across all of [ptr, end).
+        __attribute__((always_inline)) inline bool regions_hold(Thread const* c, uintptr_t ptr,
+                                                                uintptr_t end, uint32_t need)
+        {
+            for (arch_mpu_region const& r : thread_regions(c))
+            {
+                if (region_holds(r, ptr, end, need))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+#endif
+
+        // Whether [ptr, end) lies in c's own stack, which it reads and writes.
+        __attribute__((always_inline)) inline bool stack_holds(Thread const* c, uintptr_t ptr,
+                                                               uintptr_t end)
+        {
+            uintptr_t const lo = reinterpret_cast<uintptr_t>(c->stack_base);
+            return ptr >= lo and end <= lo + c->stack_size;
         }
 
         // On a translating backend a non-null `found` holds what c's range list answers for
@@ -134,17 +147,22 @@ namespace kickos
             {
                 return false; // address-space wrap
             }
+#if not KICKOS_HAVE_ASPACE
             if ((need & ARCH_MPU_W) != 0 and read_only_overlaps(c, ptr, end))
             {
                 return false;
             }
-            for (arch_mpu_region const& r : c->mpu)
+#endif
+            if ((need & ~(ARCH_MPU_R | ARCH_MPU_W)) == 0 and stack_holds(c, ptr, end))
             {
-                if (region_holds(r, ptr, end, need))
-                {
-                    return true;
-                }
+                return true;
             }
+#if not KICKOS_HAVE_ASPACE
+            if (regions_hold(c, ptr, end, need))
+            {
+                return true;
+            }
+#endif
 #if defined(ARCH_MPU_CODE_WINDOW_FIXED) and KICKOS_HAVE_MPU
             if ((need & ~(ARCH_MPU_R | ARCH_MPU_X)) == 0 and arch_mpu_code_window_holds(ptr, len))
             {
@@ -183,7 +201,7 @@ namespace kickos
     }
 
 #if not KICKOS_HAVE_ASPACE
-    bool user_range_typed_ok(uintptr_t ptr, size_t len, uint32_t need)
+    bool task_range_typed_ok(uintptr_t ptr, size_t len, uint32_t need)
     {
         Thread* c = sched::current();
         if (c == nullptr or len == 0)
@@ -195,7 +213,7 @@ namespace kickos
         {
             return false; // address-space wrap
         }
-        for (arch_mpu_region const& r : c->mpu)
+        for (arch_mpu_region const& r : thread_regions(c))
         {
             // Exact, not a superset: a region carrying a memory type the caller did not ask
             // for is a different mapping of the block.
@@ -211,6 +229,27 @@ namespace kickos
         }
         return false;
     }
+
+    bool task_block_retypes(uintptr_t base, size_t extent, uint32_t attr)
+    {
+        for (arch_mpu_region const& r : sched::current()->task->set)
+        {
+            if (r.base == base and r.size == extent
+                and ((r.attr ^ attr) & ARCH_MPU_NOCACHE) != 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool task_range_writable_ok(uintptr_t ptr, size_t len)
+    {
+        Thread const* const c = sched::current();
+        uintptr_t const end = ptr + len;
+        return c != nullptr and end >= ptr and not read_only_overlaps(c, ptr, end)
+               and regions_hold(c, ptr, end, ARCH_MPU_R | ARCH_MPU_W);
+    }
 #endif
 
     arch_mpu_region const* caller_device_window(uint32_t place)
@@ -221,7 +260,7 @@ namespace kickos
             return nullptr;
         }
         uint8_t flags = 0;
-        arch_mpu_region const* const r = c->mpu.window(place, &flags);
+        arch_mpu_region const* const r = thread_regions(c).window(place, &flags);
         if (r == nullptr or (r->attr & ARCH_MPU_DEV) == 0)
         {
             return nullptr;
@@ -231,32 +270,31 @@ namespace kickos
 
     namespace
     {
-        // The window at `index` in c's spawn list, by the place recorded with it at the spawn:
+        // The window at `index` of c's task, by the place recorded with it at the create:
         // in the port set where the arch has ports, in the VR_WINDOW range where a space
         // translates, else in the region set. False past the list. Caller holds IrqLock.
         bool thread_window_at(Thread const* c, uint32_t index, kos_window* w)
         {
 #if KICKOS_ARCH_HAS_PORTS
-            for (uint8_t r = 0; r < c->ctx.port_count; r++)
+            struct arch_port_set const& ports = c->task->ports;
+            for (uint8_t r = 0; r < ports.count; r++)
             {
-                if (((c->ctx.port_places >> (2u * r)) & 3u) != index)
+                if (((ports.places >> (2u * r)) & 3u) != index)
                 {
                     continue;
                 }
-                w->base = c->ctx.ports[r].base;
-                w->size = static_cast<uint32_t>(c->ctx.ports[r].last - c->ctx.ports[r].base) + 1u;
+                w->base = ports.range[r].base;
+                w->size = static_cast<uint32_t>(ports.range[r].last - ports.range[r].base) + 1u;
                 w->kind = KOS_WINDOW_PORTS;
                 return true;
             }
 #endif
 #if KICKOS_HAVE_ASPACE
             VirtualRanges const* const ranges = domain_ranges(thread_domain(c));
-            uint16_t const holder = static_cast<uint16_t>(kernel().threads.index_of(c) + 1);
             for (size_t i = 0; ranges != nullptr and i < VirtualRanges::capacity(); i++)
             {
                 VirtualRange const* const e = ranges->at(i);
-                if (e == nullptr or (e->flags & VR_WINDOW) == 0 or e->holder != holder
-                    or e->place != index)
+                if (e == nullptr or (e->flags & VR_WINDOW) == 0 or e->place != index)
                 {
                     continue;
                 }
@@ -280,7 +318,7 @@ namespace kickos
             return false;
 #else
             uint8_t flags = 0;
-            arch_mpu_region const* const r = c->mpu.window(index, &flags);
+            arch_mpu_region const* const r = thread_regions(c).window(index, &flags);
             if (r == nullptr)
             {
                 return false;
@@ -329,15 +367,15 @@ namespace kickos
             return -KOS_EINVAL;
         }
         IrqLock lock;
-        Thread const* const c = sched::current();
-        for (uint8_t r = 0; c != nullptr and r < c->ctx.port_count; r++)
+        struct arch_port_set const& ports = sched::current()->task->ports;
+        for (uint8_t r = 0; r < ports.count; r++)
         {
-            if (((c->ctx.port_places >> (2u * r)) & 3u) != place)
+            if (((ports.places >> (2u * r)) & 3u) != place)
             {
                 continue;
             }
-            uintptr_t const first = c->ctx.ports[r].base;
-            if (offset > static_cast<uintptr_t>(c->ctx.ports[r].last) - first)
+            uintptr_t const first = ports.range[r].base;
+            if (offset > static_cast<uintptr_t>(ports.range[r].last) - first)
             {
                 return -KOS_EINVAL;
             }
@@ -392,8 +430,8 @@ namespace kickos
         WordReach out;
         uintptr_t const end = va + sizeof(uint32_t);
         bool denied = end < va;
-        bool held = false;
-        for (arch_mpu_region const& r : c->mpu)
+        bool held = end >= va and stack_holds(c, va, end);
+        for (arch_mpu_region const& r : thread_regions(c))
         {
             // No two memory types share a byte, so any region meeting the word decides its type.
             bool const meets = r.size != 0 and va <= r.base + (r.size - 1u)
@@ -439,8 +477,8 @@ namespace kickos
 #if not KICKOS_HAVE_ASPACE
     namespace
     {
-        // Whether one region of c's set answers both a read and a write across [ptr, ptr + len),
-        // no region of the set denying the write. True answers the same for any shorter length.
+        // Whether c's stack or one region of its task answers both a read and a write across
+        // [ptr, ptr + len), no region denying the write. True answers the same for any shorter length.
         [[gnu::hot]]
         bool one_region_reads_and_writes(Thread const* c, uintptr_t ptr, size_t len)
         {
@@ -449,8 +487,8 @@ namespace kickos
             {
                 return false;
             }
-            bool held = false;
-            for (arch_mpu_region const& r : c->mpu)
+            bool held = stack_holds(c, ptr, end);
+            for (arch_mpu_region const& r : thread_regions(c))
             {
                 if (region_denies_write(r, ptr, end))
                 {
@@ -511,7 +549,7 @@ namespace kickos
 #endif
         }
 #elif KICKOS_ARCH_ARENA_DCACHE
-        // Whether [a, a + n) meets a non-cacheable region of the owner's set, which the kernel
+        // Whether [a, a + n) meets a non-cacheable region of the owner's task, which the kernel
         // reaches through the cacheable background map whenever that set is not the one loaded.
         bool region_uncached(UserOwner owner, uintptr_t a, size_t n)
         {
@@ -520,7 +558,7 @@ namespace kickos
                 return false;
             }
             uintptr_t const last = a + n - 1u;
-            for (arch_mpu_region const& r : owner->mpu)
+            for (arch_mpu_region const& r : thread_regions(owner))
             {
                 if ((r.attr & (ARCH_MPU_NOCACHE | ARCH_MPU_DEV)) == ARCH_MPU_NOCACHE
                     and r.size != 0 and a <= r.base + (r.size - 1u) and r.base <= last)

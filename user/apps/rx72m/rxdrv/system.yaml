@@ -8,7 +8,17 @@ ends: rxdrv
 tasks:
   - name: rxdrv
     program: main
+    budgets: { threads: 2 }
     priority: 10
     ceiling: 10
     devices: [/raw/port]
     accepts: [coarse_gate]
+    authority: [tasks]
+
+  # Created by rxdrv; it holds no window.
+  - name: rxpoke
+    program: rxdrv_poke
+    budgets: { threads: 1 }
+    priority: 10
+    ceiling: 10
+    start: on_request

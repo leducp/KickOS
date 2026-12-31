@@ -26,5 +26,5 @@
 [k64drv] tick 8
 [k64drv] tick 9
 [k64drv] tick 10
-[k64drv] a thread holding no window read CNR=137 through the open slot
+[k64drv] a task holding no window read CNR=137 through the open slot
 [k64drv] done

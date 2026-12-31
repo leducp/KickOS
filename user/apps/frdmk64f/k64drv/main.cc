@@ -3,10 +3,11 @@
 //
 // K64F LPTMR0 driver as the task's entry, over the window and line its composition grants: it
 // clocks the timer through kos_periph_enable, counts the 1 kHz LPO to a 250 ms compare for ten
-// ticks on the line, then has a thread holding no window read the counter. The SYSMPU sees no
-// device and the AIPS bridge opens a whole slot to every unprivileged thread, so that read
+// ticks on the line, then has a task holding no window (slot.cc) read the counter. The SYSMPU sees
+// no device and the AIPS bridge opens a whole slot to every unprivileged thread, so that read
 // succeeds: the slot is the gate, not the window.
 
+#include <kickos/apps/peer_run.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/libc/fmt.h>
@@ -20,7 +21,6 @@ namespace
     constexpr uintptr_t CSR_OFFSET = 0x00u;
     constexpr uintptr_t PSR_OFFSET = 0x04u;
     constexpr uintptr_t CMR_OFFSET = 0x08u;
-    constexpr uintptr_t CNR_OFFSET = 0x0Cu;
     constexpr uint32_t WINDOW_BYTES = 0x10u;
 
     constexpr uint32_t CSR_TEN = 1u << 0;
@@ -44,19 +44,6 @@ namespace
         ksnprintf(m, sizeof(m), "[k64drv] ERROR: %s rc %d\n", what, rc);
         kos::print(m);
         exit(1);
-    }
-
-    // Holds no window: the base arrives as a value, never dereferenced as memory.
-    void slot_reader(void* arg)
-    {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(arg);
-        // RM 42.4.5: a write latches the counter into the register the next read returns.
-        r32(win + CNR_OFFSET) = 0u;
-        uint32_t const cnr = r32(win + CNR_OFFSET);
-        char s[96];
-        ksnprintf(s, sizeof(s), "[k64drv] a thread holding no window read CNR=%u through the open slot\n",
-                  static_cast<unsigned>(cnr));
-        kos::print(s);
     }
 }
 
@@ -110,12 +97,17 @@ int main(int, char**)
         kos::print(s);
     }
 
-    auto const reader = kos::thread::create(slot_reader, reinterpret_cast<void*>(win), "k64read", 10);
-    if (not reader.valid())
+    kos_task_params params = {};
+    kos_task_t reader = KOS_TASK_NONE;
+    rc = kickos::apps::create_peer("k64drv_slot", params, &reader);
+    if (rc != 0)
     {
-        give_up("spawn of the windowless reader", reader.error());
+        give_up("create of the windowless reader", rc);
     }
-    (void)reader.join();
+    int status = 0;
+    while (kickos::apps::wait_dead(reader, &status, std::chrono::seconds{1}) == -KOS_ETIMEDOUT)
+    {
+    }
     r32(win + CSR_OFFSET) = 0u;
     kos::print("[k64drv] done\n");
 }

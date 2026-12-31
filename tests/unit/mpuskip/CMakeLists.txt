@@ -18,6 +18,7 @@ endforeach()
 kickos_add_kernel_host_lib(kickos_arm_mpu_pmsav7_host
   SOURCES "${_mpuskip_backend}" "${_mpuskip_pending}" arm_regs_seam.cc
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/arch/arm/common"
+           "${PROJECT_SOURCE_DIR}/arch/common"
   POSTURE KICKOS_HAVE_MPU=1 KICKOS_NUM_CORES=1 KICKOS_ARM_MPU_NONE=0
           KICKOS_ARM_MPU_PMSAV7=1 KICKOS_ARM_MPU_PMSAV8=2 KICKOS_ARM_MPU_SYSMPU=3
           KICKOS_ARM_MPU=1 KICKOS_ARM_REGS_FROM_SEAM=1)

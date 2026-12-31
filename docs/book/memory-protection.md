@@ -81,13 +81,18 @@ fake: it has no way to give two tasks different memory at one address.
 
 **What KickOS chose.** One abstraction, defined by what both kinds of hardware can keep:
 the **memory domain**, the set of memory a task may reach. Threads belong to a task, and a
-task owns one domain that its threads share. On a region part the domain carries a
-**region set**, and every domain lives in the one physical address space. On a
-translating part it carries a **page-table root**, and the domain is a virtual address
-space. The calls a program makes are the same on both: reserve RAM (`kos_ram_alloc`),
-grant it to yourself (`kos_mem_self_grant`), give a child a data region or a window when
-you spawn it (`kos_thread_params`). Above the arch layer the kernel names no register and
-no descriptor format.
+task owns one domain that its threads share. On a region part that is one **region set** per
+task, and every task lives in the one physical address space. On a translating part it is a
+**page-table root**, and the domain is a virtual address space. The calls a program makes are
+the same on both: reserve RAM (`kos_ram_alloc`), grant it to your task (`kos_mem_self_grant`),
+give a new task a data block or a window when you create it (`kos_task_params`). Above the arch
+layer the kernel names no register and no descriptor format.
+
+Rights belong to the task, never to one of its threads. A block a task was granted, a device
+window it was given, are for each of its threads, from the moment the call returns. The
+alternative, a list per thread, looks like finer protection and is not: threads of one task
+share their data, so a thread that holds less can corrupt one that holds more, and act through
+it. A thread that must reach less than its siblings belongs in another task.
 
 Memory a task reserves goes with it on both. Page tables make that easy: drop the space, and every frame
 is free. A region part has no space to drop, so each task gets one range of RAM instead, set aside at
@@ -98,10 +103,10 @@ whether the task uses it or not.
 Memory is lent only one way, from a task to one it creates. So when a task ends, the tasks it created
 end with it, and nobody is left with a window on memory whose owner is gone.
 
-The portable promise is the floor both kinds keep: **a grant reaches its holder, and
-nothing a task was not granted is reachable from it**. Each backend may give more. A
-region unit can fence one thread's stack from its siblings, because the region set is
-reloaded per thread anyway. Page tables give each task private addresses and let a frame
+The portable promise is the floor both kinds keep: **a grant reaches every thread of its task,
+and nothing a task was not granted is reachable from it**. Each backend may give more. A
+region unit can fence one thread's stack from its siblings, for the price of one row that
+changes at each switch. Page tables give each task private addresses and let a frame
 be mapped where its holder chooses. The Reference states the floor and names each
 strengthening; Chapter 1, *[Overview and principles](overview-and-principles.md)*, says
 why one kernel spans the whole range of parts.
@@ -117,7 +122,7 @@ set, never both.
 **From a region unit**, the kernel needs a way to say whether one row can describe a range
 exactly (`arch_mpu_region_encodable`), to encode a whole region set into the unit's own
 words (`arch_mpu_encode`), and to install it. Installing is two steps: `arch_mpu_apply`
-names the incoming thread's set when the scheduler decides, and `kickos_arch_mpu_commit`
+names what the incoming thread may touch when the scheduler decides, and `kickos_arch_mpu_commit`
 writes it into the unit at the physical switch, where the outgoing thread has really
 stopped running. [Chapter 7.5](protection-follows-the-cpu-not-the-schedulers-intent.md) explains why. The arch also rounds every RAM block to a size
 one row can describe (`arch_ram_region_size`) and lists the blocks it owns for life, which
@@ -137,22 +142,23 @@ by every translating backend; each spells only its descriptor format.
 (`FrameAllocator`), frames as kernel objects named by capability (`kos_frame_create`,
 `kos_frame_map`, `kos_frame_unmap`, with `kos_aspace_self` naming the caller's space), and
 a per-task space in the domain. It compiles out the region set's enforcing path, since
-there is no row to seat. A region build is the reverse: the region set (`MpuSet`), the
+there is no row to seat. A region build is the reverse: the region set of a task (`MpuSet`), the
 stash and commit, the rounding of arena blocks, and the record of which task reserved each
 block (`kernel/mem/ramown.cc`), which on a translating build is the space's own range list.
 
 Both meet in one place. When the scheduler picks the next thread, `switch_book`
 (`kernel/sched/sched.cc`) makes the same two calls on every board:
-`aspace_activate_for(next)` and `next->mpu.apply()`. On a region build the first compiles to
-nothing; on a translating build the second does.
+`aspace_activate_for(next)` and `thread_regions_apply(next)`. On a region build the first compiles
+to nothing; on a translating build the second does.
 
 ## Stacks and placement
 
 **Stacks.** Every thread needs a stack of its own, even when it shares everything else with
 its task. On a region part a thread's stack is a block of the user
-RAM arena, rounded and aligned so one row covers it, and a row of that thread's own set.
-Because the set is reloaded on every switch, even between two threads of one task, a
-sibling that writes into another's stack faults. A sync object follows the same rule: a mutex
+RAM arena, rounded and aligned so one row covers it. That row is the one thing in the unit that
+belongs to a thread: the other rows are its task's. A switch between two threads of one task
+changes the stack row and nothing else, and a sibling that writes into another's stack faults. A
+sync object follows the same rule: a mutex
 word or a semaphore on a thread's stack faults any other thread that touches it, one of the
 same task included. An object two threads share belongs in the task's static data or its
 heap. On a translating part a stack is a run of
@@ -161,7 +167,9 @@ frames mapped into the task's space, with one page below it left unmapped as a *
 faults. That stack is mapped task-wide, so a sibling does reach it; the per-thread stack is
 a region-backend strength, not the portable promise. A spawner may also bring the stack
 itself (`stack_base` and `stack_size` in `kos_thread_params`): a block its own task reserved
-with `kos_ram_alloc`, checked like any other grant. Chapter 3.6, *[Thread stacks](thread-stacks-and-the-kiss-tension.md)*, explains who owns a
+with `kos_ram_alloc`, checked like any other grant. If the task has granted itself that block,
+the stack needs no row, and it is no more private than the rest of the block. Chapter 3.6,
+*[Thread stacks](thread-stacks-and-the-kiss-tension.md)*, explains who owns a
 stack under a no-free allocator.
 
 **Placement.** A row with a shape rule makes placement a protection question. If the app's
@@ -226,8 +234,9 @@ hands the kernel a buffer and a length. The
 `KOS_SYS_KCONSOLE_WRITE` case in `kernel/syscall/syscall.cc` clamps the length, asks
 `user_readable_ok` whether the caller may read the whole buffer, and answers `-KOS_EFAULT` if
 not; `console_write_user` then copies the bytes into a kernel buffer with `kaccess_from_user`
-before the console sees them. On a region part the check reads the caller's region set, and a
-plain copy follows, since kernel and caller share addresses. On a translating part every user
+before the console sees them. On a region part the check reads the region set of the caller's task
+and the bounds of its stack, and a plain copy follows, since kernel and caller share addresses. On
+a translating part every user
 access goes through `arch_aspace_acquire`, which walks the caller's own tables and answers
 nothing for an unmapped page. On a part with no unit there is no set to read, so the check
 falls back to the chip's own memories as the linker defines them (`arch_user_text_readable`,
@@ -250,7 +259,7 @@ Each sub-chapter answers one question this overview leaves open.
 - **7.4** *[Privilege is three axes, not one bit](privilege-is-three-axes-not-one-bit.md)*:
   what "privileged" really names (CPU mode, memory posture, authority) and why they come apart.
 - **7.5** *[Protection follows the CPU, not the scheduler's intent](protection-follows-the-cpu-not-the-schedulers-intent.md)*:
-  why the region set is written at the physical switch and not at the scheduler's decision.
+  why the regions are written at the physical switch and not at the scheduler's decision.
 - **7.6** *[The CPU reads ahead](memory-types-and-speculative-access.md)*: why a region's memory
   type matters as much as its rights, and what a permissive background costs.
 - **7.7** *[Whoever stacks the trap frame owns the bounds check](whoever-stacks-the-trap-frame-owns-the-bounds-check.md)*:

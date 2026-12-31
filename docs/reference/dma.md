@@ -33,7 +33,8 @@ regs[RING_BASE] = (uint32_t)block.device;               /* what the device is to
   asks for more than there is gets `-KOS_EINVAL`, and the figure in the composition has to grow.
 - **Holding the device's window is the only right it takes.** `KOS_AUTH_BUS_MASTER` is asked of the task that gives the
   window.
-- **The first call of a task clears the block.** A later one answers the same block and clears nothing.
+- **The first call of a task clears the block, for every thread of it.** A later one, from any of them, answers the same
+  block and clears nothing. One made while another thread's call still clears it answers `-KOS_EAGAIN`.
 
 `<kickos/sys.h>` gives the refusals of `kos_dma_get` and their order.
 
@@ -44,9 +45,9 @@ regs[RING_BASE] = (uint32_t)block.device;               /* what the device is to
 | taken from | the end of the frame pool, side by side, before anything else | the top of the arena, with the tasks' `ram_bytes` |
 | size | whole pages | one region: a power of two, or whole granules (`arch_ram_region_size`) |
 | alignment | 4096 | 4096, or the size rounded up to a power of two if that is smaller; never less than a region's |
-| how a task reaches it | the kernel maps it, 32 pages at a time with interrupts open between | one region added to the calling thread's set |
+| how a task reaches it | the kernel maps it, 32 pages at a time with interrupts open between | one region added to the calling task's set |
 | memory type | uncached; where the chip has no data cache, as it is | uncached, or the same where the chip has no data cache |
-| who else can hold it | no task while another still maps it: `-KOS_EBUSY` | nobody: the region goes with its thread |
+| who else can hold it | no task while another still maps it: `-KOS_EBUSY` | nobody: the region goes with its task |
 
 No budget pays for the block. On a board with an MMU the page tables of its mapping count in the task's PAGES budget.
 
@@ -59,12 +60,10 @@ The composition tool refuses a `dma` line that:
 On a board with an MMU the link refuses a total that the frame pool cannot hold beside the init's blocks and the
 declared stacks. Where the pool is known only at boot, as on x86_64, the boot checks it, and stops.
 
-The kernel finds a block by the exact base and size of the window. A thread given a part of a device's window finds none.
+The kernel finds a block by the exact base and size of the window. A task given a part of a device's window finds none.
 
 ## The limits today
 
-- **Without an MMU, only the thread that calls reaches the block**, because each thread has its own set of regions. A
-  sibling thread does not, and the block cannot be passed to it as a memory window.
 - **A device can use only its own block.** There is no call to give it memory it does not own, such as a client's buffer.
 - **Only the K64F's ENET is confined to its block.** On that chip the boot programs the SYSMPU for it, once, and a transfer
   aimed elsewhere is refused (`ethernet.md`). On every other chip, the address a driver writes to its device is the

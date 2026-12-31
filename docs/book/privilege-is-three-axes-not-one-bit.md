@@ -79,7 +79,7 @@ at `thread_create`, costs nothing on any port -- the machinery to carry it alrea
 exists because the switch has to restore it anyway. *Changing* a running thread's
 mode is a different kind of change: it has to update the saved state that the next
 switch-in will restore, in assembly, on every port, and it opens a window during
-which the thread's mode and its region set disagree. This is why a privilege posture
+which the thread's mode and its regions disagree. This is why a privilege posture
 is a property of a thread's first frame rather than a transition it performs.
 
 **Resting mode and transient mode are different things.** The armv7m frame carries
@@ -96,33 +96,38 @@ all, so it models the transient raise as a per-context counter, incremented on
 syscall entry and decremented on the way out, deliberately per-context so it
 survives a blocking switch.
 
-## Axis 2: memory posture, composed once from the flag
+## Axis 2: memory posture, chosen once from the flag
 
-The region set an MPU (or the sim's `mprotect`) enforces is assembled in
-`thread_create` (`kernel/thread/thread.cc`) and keyed on the same flag:
+What an MPU (or the sim's `mprotect`) enforces for a thread comes from two places: the
+region set of its task, and one region for its own stack. Both follow the same flag:
 
 - **Privileged**: the whole arena, plus the backend's permissive background covering
   code, kernel data and stack. One region suffices.
-- **Unprivileged**: app code (RX) plus app static data (RW, no-execute), the
-  domain's granted region(s), and the thread's own stack -- assembled
-  explicitly, because an unprivileged thread has no background default.
+- **Unprivileged**: app code (RX) plus app static data (RW, no-execute), what the task
+  was granted, and the thread's own stack -- listed explicitly, because an unprivileged
+  thread has no background default.
+
+The set belongs to the task because rights do: a block or a device window that one thread of
+a task may use, each of its threads may use. The kernel fills it when it creates the task
+(`domain_regions_seat`, `kernel/domain/domain.cc`), and adds the stack's region when it
+creates a thread (`thread_stack_seat`, `kernel/thread/thread.cc`).
 
 A word on that stack, because it is easy to read more into it than it promises.
-Because the set is *per thread*, a sibling in the same task faults on it: the region
-is in one thread's set and not the other's. That denial is real, and it is a
-property of *this* mechanism rather than of the operating system. Where memory
-protection is a page table instead of a descriptor list, per-thread tables would buy
+Because its region is *per thread*, a sibling in the same task faults on it. That denial is
+real, and it is a property of *this* mechanism rather than of the operating system. Where
+memory protection is a page table instead of a descriptor list, per-thread tables would buy
 nothing the family asks for, so a task's stacks are mapped once for the whole task
-and a sibling reaches them. What portable code may rely on is the weaker statement
-that holds on both: **a thread-scoped grant guarantees access to its holder.** The
+and a sibling reaches them. The same is true of a stack that lies in a block the task granted
+itself. What portable code may rely on is the weaker statement that holds on both: **a thread
+reaches its own stack, and another task does not, unless it was granted that memory.** The
 same distinction the thread-local carve makes -- naming, not isolation -- and
 Chapter 7.7, *[Whoever stacks the trap frame owns the bounds
 check](whoever-stacks-the-trap-frame-owns-the-bounds-check.md)*, is where it starts
 to matter.
 
-Composed *once*, from a flag that does not change afterwards, which is the axis-1
-argument arriving on the memory side: there is no moment at which the set has to be
-rebuilt, so there is no half-rebuilt set to reason about. *When* that set is loaded
+The *posture* is chosen once, from a flag that does not change afterwards, which is the axis-1
+argument arriving on the memory side: a task's set can gain a region while the task runs, but it
+never turns from an explicit list into the whole arena, or back. *When* the regions are loaded
 into the hardware is its own subtlety, and it is Chapter 7.5,
 *[Protection follows the CPU, not the scheduler's intent](protection-follows-the-cpu-not-the-schedulers-intent.md)*.
 The exact region-set contract is `../reference/architecture.md` ("Memory domains");
@@ -148,7 +153,7 @@ of gates in the syscall surface, each guarding an act with fleet-wide consequenc
 
 | Authority | Guards |
 |---|---|
-| `AUTH_MEMORY` | carving RAM from the shared arena; granting an MMIO window at spawn; self-granting a carved range into the caller's own region set |
+| `AUTH_MEMORY` | carving RAM from the shared arena; giving a new task an MMIO window; granting a carved range to the caller's own task |
 | `AUTH_PINS` | giving a new task its pins, which the init alone does |
 | `AUTH_PSTATE` | retuning the core clock, which retimes every thread's deadlines |
 | `AUTH_IRQ` | binding an interrupt line's dispatch, and arming a controller line |
@@ -202,7 +207,7 @@ the flag.
 | Axis | Carried by | Decided | Can it be dropped? |
 |---|---|---|---|
 | CPU mode | the fabricated first frame (per ISA) | once, at thread creation | no |
-| Memory posture | the thread's composed MPU region set | once, at thread creation | no |
+| Memory posture | the region set of the task, and the thread's stack region | once, at creation | no |
 | Authority | an authority word on the task | at its creation, narrowable | yes |
 
 `Thread::privileged` survives the split with a narrowed meaning. It still selects the
@@ -485,7 +490,7 @@ subject to the protection unit. In KickOS that is
 `kos::thread::create(...)`, which makes nothing else. `cxxtest` does exactly
 this: rather than run the body inline, it spawns `cxx_worker` unprivileged
 (`user/apps/common/cxxtest/main.cc`) and the throw/catch/unwind/RTTI/STL all execute
-there, under the unit, reaching only the worker's granted regions. `selftest`
+there, under the unit, reaching only the regions of its task and its own stack. `selftest`
 (`user/apps/common/selftest/main.cc`) is built the same way: its workers are spawned
 unprivileged, and its `main` is a pure orchestrator that spawns, joins on a semaphore
 and asserts -- it never does the thing it is testing.
@@ -506,28 +511,26 @@ runtime *fits inside* its grants. It does not tell you the **boundary bites**. F
 that you must assert that an **out-of-grant** access **traps**.
 
 KickOS proves this with a dedicated binary, `mpu_fault`
-(`user/apps/common/mpu_fault/main.cc`). An unprivileged domain-A thread writes its own
-granted region (must succeed), then writes domain B's region (must fault). The kernel
-reports `MPU FAULT` and shuts down; the ctest asserts that the fault marker appeared
+(`user/apps/common/mpu_fault/main.cc`). Its `main` reserves one block and grants its task the low
+half. An unprivileged worker writes the granted half (must succeed), then the other half (must
+fault). The kernel reports the fault; the ctest asserts that the fault marker appeared
 -- and negatively asserts that the "cross-domain write completed" wording did **not**
 (that wording is the no-op-unit path on privilege-only boards). It is a *separate*
-binary precisely because proving the negative *ends the process*: you cannot both
-assert-the-trap-fired and continue a test suite in the same image.
+binary precisely because proving the negative *ends the run*: where the unit cannot contain a
+fault to one task, the whole system stops with it.
 
-A subtle detail in `mpu_fault` shows how strict "confined" has to be: the worker
-receives its two region pointers through its **thread argument** (a struct placed in
-region A, which it is granted), never through a file-scope global. Under real
-enforcement an unprivileged thread has **no access to the kernel's `.data`/`.bss`** --
-so a globals-based version of this test could fault reading its own setup before it
-ever attempted the cross-domain write, and you would misread that as the boundary
-biting when it was really the setup misfiring. The only memory the worker touches is
-its code (granted RX), region A (granted), and its own stack. That discipline is what
-makes the trap it does hit *unambiguous*.
+A subtle detail in `mpu_fault` shows how strict the proof has to be. A fault alone is not
+evidence: if the grant had never happened, the worker would fault on its *first* write, the one
+that must succeed, and print the same banner. You would misread that as the boundary biting when
+it was really the setup misfiring. So the worker reads its first write back before it goes on, and
+`main` announces, before the worker runs, the one address that must fault and the one instruction
+that must do it. The test holds the report to both. That discipline is what makes the trap it
+does hit *unambiguous*.
 
 `selftest` carries the positive companion to `mpu_fault`'s negative: `domain_share`
-(two unprivileged threads granted the *same* region read/write it and see each other's
-stores), the confused-deputy check, and the unprivileged IRQ-as-event driver that reads
-only its granted MMIO. What it deliberately does *not* carry is an arm asserting
+(a grant made by one thread reaches a sibling that already runs, which writes the block, and the
+first thread sees the store), the confused-deputy check, and the unprivileged IRQ-as-event driver
+that reads only its granted device block. What it deliberately does *not* carry is an arm asserting
 something about a privileged caller, and the reason is the axis split itself: with the
 privileged population fixed at boot to the one thread that runs no tests, a test needing
 a privileged caller has nobody to run as. The claim it would have made is made from the

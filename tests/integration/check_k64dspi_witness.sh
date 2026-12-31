@@ -4,8 +4,8 @@
 #
 # A silicon capture of the DSPI0 slot witness (user/apps/frdmk64f/k64dspi, witness.cc): a
 # transfer halted under it ends -KOS_EIO and the next one completes, a transfer at the slowest
-# divider pair completes, then the slot is shut. `close`: the bus close shuts it, so a thread of
-# the holder's own task holding no window is killed reading MCR while the holder lives. `death`:
+# divider pair completes, then the slot is shut. `close`: the bus close shuts it, so a second
+# thread of the holder's task is killed reading MCR while the holder lives. `death`:
 # the holder returns with the bus reopened, and its end shuts it, so main's probe from a task of
 # its own is killed. Either way main's probe after the holder's end is killed.
 #
@@ -28,7 +28,7 @@ if has_e '^\[k64dspi\] (ERROR|FAIL)'; then
     jfail error "the witness reported a failure"
 fi
 if has_f 'the slot stayed open'; then
-    jfail open "a thread holding no window read MCR after the slot should have shut"
+    jfail open "MCR was read after the slot should have shut"
 fi
 jafter transfer 1 '[k64dspi] transfer rc=4 (want 4)' "first transfer"
 jafter halted "$AT" '[k64dspi] halted transfer rc=-5 (want -5)' "-KOS_EIO from the halted transfer"
@@ -36,7 +36,7 @@ jafter recovered "$AT" '[k64dspi] transfer after the halt rc=4 (want 4)' "transf
 jafter slowest "$AT" '[k64dspi] slowest-pair transfer rc=2 (want 2)' "slowest-pair transfer"
 jafter close "$AT" '[k64dspi] bus close rc=0 (want 0)' "bus close"
 if [ "$ARM" = close ]; then
-    jafter announce "$AT" '[k64dspi] after the close, a thread holding no window reads MCR' \
+    jafter announce "$AT" '[k64dspi] after the close, another thread of the task reads MCR' \
         "announce of the probe after the close"
     if has_f '[k64dspi] the holder outlived its probe'; then
         jfail killed "the probe after the close faulted nothing: its task lived on"

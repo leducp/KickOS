@@ -163,8 +163,8 @@ dispatch latency).*
 
 2. **Reprogram only what changed.** When the switch also reloads a
    memory-protection unit, doing it unconditionally taxes every switch -- including
-   the common case of two threads in the same protection domain, whose region set is
-   identical. Reload the protection registers only when the incoming region set
+   the common case of two threads in the same protection domain, whose regions differ by
+   one stack at most. Rewrite only the protection registers whose incoming value
    actually differs from what is programmed, and skip the ordering fence when nothing
    changed. (This lever only exists once protection is enforced on the switch; see
    [Chapter 7.5](protection-follows-the-cpu-not-the-schedulers-intent.md).)

@@ -92,6 +92,8 @@ namespace fake
         uint16_t const* cap_dest = nullptr;
         uint8_t cap_count = 0;
         uint32_t authority = 0;
+        kos_window const* windows = nullptr;
+        uint16_t window_count = 0;
     };
 
     struct Thread

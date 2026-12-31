@@ -81,7 +81,7 @@ another test red, or the entry says what is lost.
       console ring cannot take; and a fault handler that reads the clock between the anchor stores of
       a retune reads a torn anchor.
 - [ ] **The PMSAv7 record is per core but its slot base is not.** `mpu_held_invalidate` clears one
-      core's record, while `g_fixed_count` and `g_pend_image` are one per chip
+      core's record, while `g_fixed_count` and `g_mpu_stash` are one per chip
       (`arch/arm/common/arch_arm_mpu_pmsav7.cc`, `arch/common/arch_mpu_stash.cc`). Trigger: a multicore
       PMSAv7 chip with fixed regions. Make both per core, or refuse that build.
 - [ ] **A clock retune is a one-core operation, and nothing refuses it above one core** (`cpu_clock_set`,
@@ -162,9 +162,7 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 
 - [ ] **M11.9.1:**
       - The death of one thread still answers its open call and leaves the endpoints it serves.
-      - The invariants on device windows change, with the pages that explain them.
       - A switch inside one task could load the stack region alone. It needs a change in each MPU backend.
-      - Every thread of a task then reaches its device's DMA memory on an MPU board too (`docs/reference/dma.md`).
 - [ ] **M11.9.2:**
       - Above one core `KOS_TASK_DEAD` waits until the task's last line has retired, and a create moves a line to
         the child instead of copying it.

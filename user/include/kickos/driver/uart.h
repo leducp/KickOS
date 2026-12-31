@@ -55,9 +55,9 @@ extern "C"
     struct kos_uart
     {
         struct kos_uart_calls const* calls;
-        uintptr_t regs;               // where the opening thread reaches the register window, for an own UART
+        uintptr_t regs;               // where the task reaches the register window, for an own UART
         kos_cap_t ep;                 // the endpoint of the service, for a served UART
-        uint16_t window;              // that window's place in the opening thread's spawn list
+        uint16_t window;              // that window's place in the task's window list
         uint16_t engine_word;         // the engine's own, 0 where it keeps nothing here
         struct kos_uart_stats* stats; // never null after open; see kos_uart_config
     };
@@ -183,8 +183,8 @@ extern "C"
     int32_t kos_uart_open(struct kos_uart* u, char const* name,
                           struct kos_uart_config const* cfg);
 
-    // kos_uart_open for a thread handed its window by its spawn. `window` is the place of the channel's
-    // device window in the calling thread's spawn list, as kos_window_get takes it. `device` is that
+    // kos_uart_open for a window named by its place. `window` is the place of the channel's
+    // device window in the task's window list, as kos_window_get takes it. `device` is that
     // window's /raw path, which finds the first board device over it, or the board device's own /dev
     // name, -KOS_ENOENT where an engine that routes pins finds no such name; null for a device no board
     // entry wires.

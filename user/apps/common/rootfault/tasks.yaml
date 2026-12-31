@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+  # Created by main; it holds region A through the window of its create.
+  - name: confined
+    program: rootfault_peer
+    stack: @KICKOS_USER_STACK_SIZE@
+    budgets: { threads: 1 }
+    priority: 10
+    ceiling: 10
+    start: on_request

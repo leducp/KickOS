@@ -47,7 +47,7 @@ namespace k64dspi_witness
         exit(1);
     }
 
-    // Holds no window either; on a closed slot the read faults and the line after it never prints.
+    // On a closed slot the read faults and the line after it never prints.
     inline void probe(void* arg)
     {
         uintptr_t const win = reinterpret_cast<uintptr_t>(arg);

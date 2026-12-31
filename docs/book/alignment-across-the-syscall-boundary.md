@@ -157,8 +157,8 @@ looks complete turns out to be keyed on the wrong thing.
 
 Ownership is asked as two deliberately symmetric predicates -- one for a buffer the kernel will
 **read** on the caller's behalf, one for a buffer it will **write** -- and each is answered in two
-arms. The first arm is the region check: does the range lie inside one of the running thread's
-granted regions, with the permission the access needs? The second arm exists because *a granted
+arms. The first arm is the region check: does the range lie inside the running thread's own stack or
+one of the regions its task was granted, with the permission the access needs? The second arm exists because *a granted
 region set does not describe everything an unprivileged caller can legitimately reach, on every
 backend*. Where the linker carves app code/rodata and app static data as real protection-unit
 regions, the region check alone is complete and the second arm correctly refuses everything. Where

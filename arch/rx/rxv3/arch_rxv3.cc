@@ -11,6 +11,7 @@
 #include "board_pins.h"
 #include "chip_layout.h"
 #include "regs.h"
+#include "mpu_stash.h"
 #include "rx_mpu_encode.h"
 #include <kickos/console_tx.h>
 #include <kickos/diag.h>
@@ -711,7 +712,10 @@ uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
     return kickos::rxv3::rx_mpu_encode(regions, n, out);
 }
 
-extern "C" struct arch_mpu_encoded const* g_pend_image; // arch/common/arch_mpu_stash.cc
+void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out)
+{
+    kickos::rxv3::rx_mpu_encode_slot(base, size, ARCH_MPU_R | ARCH_MPU_W, out);
+}
 
 // The region words the MPU holds, and whether that record may be believed. A commit
 // programs only the slots whose words differ from it, so anything that writes a region or
@@ -721,16 +725,16 @@ extern "C" struct arch_mpu_encoded const* g_pend_image; // arch/common/arch_mpu_
 // A slot the record spells {0, 0} is an INACTIVE one: RSPAGEn keeps whatever it held when V
 // went away, so the record tracks the intent and not the stale start page.
 //
-// Not the pending image POINTER: MpuSet's mutators re-encode in place and thread slots come
-// from a static pool, so the same pointer can address different words later.
-static struct arch_mpu_encoded g_mpu_held;
+// Not the pending image POINTER: MpuSet's mutators re-encode in place and the records come
+// from static pools, so the same pointer can address different words later.
+static struct arch_mpu_slot g_mpu_held[ARCH_MPU_ENCODED_SLOTS];
 static bool g_mpu_held_valid = false;
 static_assert(MPU_REGION_COUNT <= ARCH_MPU_ENCODED_SLOTS,
-              "the record is one cell per encoded slot and the commit indexes it by region");
-// And the other direction: an image slot above the last hardware region would be dropped
+              "the record is one cell per slot and the commit indexes it by region");
+// And the other direction: a slot above the last hardware region would be dropped
 // and its grant silently lost. The region count is a chip constant, so this refuses at build.
 static_assert(ARCH_MPU_ENCODED_SLOTS <= MPU_REGION_COUNT,
-              "this part cannot hold a full per-thread set; refuse, never drop the top slots");
+              "this part cannot hold a stack and a full task set; refuse, never drop the top slots");
 
 // Programs the stashed set after the physical swap. The SWINT path already runs with
 // PSW.I=0; the bracket covers any other caller.
@@ -738,12 +742,13 @@ static_assert(ARCH_MPU_ENCODED_SLOTS <= MPU_REGION_COUNT,
 void kickos_arch_mpu_commit(void)
 {
     arch_irq_state_t const irq = arch_irq_save();
-    struct arch_mpu_encoded const* const img = g_pend_image;
+    struct arch_mpu_encoded const* const img = g_mpu_stash.image;
     if (img == nullptr)
     {
         arch_irq_restore(irq);
         return;
     }
+    struct arch_mpu_slot const* const stack = g_mpu_stash.stack;
     // Overlaps OR their permission bits with the background (UM sec.17.1.4), so MPBAC must
     // stay 0 or every user thread is silently granted. MPOPI.INV clears any stale region V
     // bits. MPEN takes effect on the RTE into user mode (UM sec.17.2.3).
@@ -766,28 +771,26 @@ void kickos_arch_mpu_commit(void)
     {
         uintptr_t const rsp = MPU_RSPAGE_BASE + i * MPU_REGION_STRIDE;
         uintptr_t const rep = MPU_REPAGE_BASE + i * MPU_REGION_STRIDE;
-        uint32_t rspage = 0;
-        uint32_t repage = 0;
-        if (i < ARCH_MPU_ENCODED_SLOTS and (img->repage[i] & MPU_REPAGE_V))
+        struct arch_mpu_slot const* want = stack;
+        if (i != ARCH_MPU_STACK_SLOT)
         {
-            rspage = img->rspage[i];
-            repage = img->repage[i];
+            want = &img->slot[i];
         }
-        if (not total and g_mpu_held.rspage[i] == rspage and g_mpu_held.repage[i] == repage)
+        struct arch_mpu_slot* const held = &g_mpu_held[i];
+        if (not total and held->rspage == want->rspage and held->repage == want->repage)
         {
             continue;
         }
-        if (repage != 0)
+        if (want->repage != 0)
         {
-            r32(rsp) = rspage;
-            r32(rep) = repage;
+            r32(rsp) = want->rspage;
+            r32(rep) = want->repage;
         }
         else
         {
             r32(rep) = 0; // clears V -> slot inactive
         }
-        g_mpu_held.rspage[i] = rspage;
-        g_mpu_held.repage[i] = repage;
+        *held = *want;
         wrote = true;
     }
     g_mpu_held_valid = true;

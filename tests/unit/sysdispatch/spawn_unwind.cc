@@ -53,35 +53,28 @@ namespace kickos
             TEST_F(SpawnUnwind, an_overlap_refusal_hands_back_everything_it_claimed)
             {
                 Kernel& k = kernel();
-                ASSERT_EQ(ARCH_MPU_OVERLAP, ARCH_MPU_OVERLAP_HIGHER);
-
                 Task* const own = task(0);
                 Thread* const spawner = seat_pool(2, 5);
                 join_task(spawner, own);
                 testfix::seat_authority(spawner, AUTH_MEMORY | AUTH_TASKS);
                 k.current(kickos_kernel_core()) = spawner;
-                ASSERT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_block),
+                ASSERT_TRUE(spawner->task->set.add(reinterpret_cast<uintptr_t>(&g_block),
                                              sizeof(g_block), ARCH_MPU_R | ARCH_MPU_W));
 
-                // Slot 1 is reclaimable, with a region set of its own left from its occupant.
+                // Slot 1 is reclaimable, its record left from its occupant.
                 Thread& was = k.threads.slots()[1];
                 k.threads.retire(&was);
-                was.mpu.clear();
                 uintptr_t const mark = reinterpret_cast<uintptr_t>(g_code);
-                ASSERT_TRUE(was.mpu.add(mark, sizeof(g_code), ARCH_MPU_R));
+                was.stack_slot = {mark, sizeof(g_code)};
                 // At the wrap, so the claim carries into the high half the revert must undo too.
                 k.threads.gen()[1] = 0xFFFFu;
                 uint16_t const gen = k.threads.gen()[1];
                 uint16_t const gen_hi = k.threads.gen_hi()[1];
 
-                // The task's data reads the block the child's kernel stack will be: read-only
-                // under a writable stack is decided writable by the higher region.
+                // The task holds the block the child's stack will be read-only.
                 void* const stack = &g_arena[g_arena_used];
-                Domain* const dom = task_domain(own);
-                ASSERT_NE(dom, nullptr);
-                dom->regions[0] = {reinterpret_cast<uintptr_t>(stack),
-                                   arch_ram_region_size(KICKOS_USER_STACK_SIZE), ARCH_MPU_R};
-                dom->region_count = 1;
+                ASSERT_TRUE(own->set.add(reinterpret_cast<uintptr_t>(stack),
+                                         arch_ram_region_size(KICKOS_USER_STACK_SIZE), ARCH_MPU_R));
 
                 kos_thread_params& p = g_block.p;
                 p = {};
@@ -96,8 +89,7 @@ namespace kickos
                 EXPECT_EQ(was.state, ThreadState::EXITED);
                 EXPECT_EQ(k.threads.gen()[1], gen) << "the slot kept the claim's generation";
                 EXPECT_EQ(k.threads.gen_hi()[1], gen_hi) << "the slot kept the claim's high half";
-                ASSERT_EQ(was.mpu.end() - was.mpu.begin(), 1) << "the slot's set was written";
-                EXPECT_EQ(was.mpu.begin()->base, mark);
+                EXPECT_EQ(was.stack_slot.base, mark) << "the slot's record was written";
 
                 EXPECT_EQ(k.threads.stack_pop(), stack) << "the kernel stack was not handed back";
                 EXPECT_EQ(k.threads.stack_pop(), nullptr);

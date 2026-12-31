@@ -145,7 +145,6 @@ namespace
     // File-scope and not a local: the kernel reads this struct out of the caller's memory, and
     // the worker's sp is parked far from its own frames when the trap is taken.
     kos_thread_params g_tn_params = {};
-    kos_window g_tn_window = {};
     kos_thread_t g_tn_out = 0;
 
     void ticker(void*)
@@ -224,18 +223,14 @@ int main(int, char**)
     g_tn_stack_lo = lo + KICKOS_REENT_CARVE;
 
     // WHERE the refusal happens decides the depth reached. A stack under the floor is refused
-    // near the TOP of thread_create_call; an INADMISSIBLE memory window is refused in
-    // the window's ram_region_admit -> grant_region_admissible, the deep end of the
-    // chain rv_trap_stack.h measures the syscall red zone against. So: a kernel-default stack,
-    // and a region outside the arena.
+    // near the TOP of thread_create_call; an INADMISSIBLE one, of a size it takes, is refused in
+    // ram_stack_admit -> ram_region_admit -> grant_region_admissible, the deep end. So: a stack
+    // outside the arena.
     g_tn_params.entry = worker;
     g_tn_params.name = "tndeep";
     g_tn_params.prio = 10;
-    g_tn_window.base = 0x1000u;
-    g_tn_window.size = 64;
-    g_tn_window.kind = KOS_WINDOW_MEMORY;
-    g_tn_params.windows = &g_tn_window;
-    g_tn_params.window_count = 1;
+    g_tn_params.stack_base = reinterpret_cast<void*>(0x1000u);
+    g_tn_params.stack_size = 4096;
 
     // Stop on claim failure or the raises will not exercise the trap path.
     kos_cap_t line = KOS_CAP_NONE;

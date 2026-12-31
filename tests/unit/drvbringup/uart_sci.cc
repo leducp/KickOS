@@ -30,7 +30,7 @@ namespace
     namespace rs = kickos::rx::reg::sci;
 
     constexpr uintptr_t BASE = 0x0008A000u;
-    // The place of the spawn list that holds the window.
+    // The place of the window list that holds the window.
     constexpr uint32_t PLACE = 2u;
     constexpr uint32_t PCLKB_HZ = 60000000u;
     constexpr uint8_t SSR_IDLE = rs::SSR_TDRE | rs::SSR_TEND;

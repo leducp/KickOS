@@ -49,8 +49,8 @@ namespace kickos
         // that reserve() refuses anything landing on either. Neither release arm of the
         // teardown walk may touch it: its frames are ustack_free's.
         VR_USTACK = 1u << 3,
-        // A spawn window, mapped where the kernel chose and held by one thread, named by the
-        // `holder` field; its frames are a device's or a donor space's, so it is borrowed too.
+        // A window of the space's task, mapped where the kernel chose; its frames are a device's or
+        // a donor space's, so it is borrowed too.
         VR_WINDOW = 1u << 4,
         // The partition's user share (kickos/ampshare.h), reserved at boot in root's space. Its
         // frames are no pool's: teardown unmaps them and frees none.
@@ -87,7 +87,7 @@ namespace kickos
         uint32_t pages = 0;
         // The frame run a VR_FRAMECAP range names, as a slot index plus one and not a handle:
         // a handle spends half its word on a generation. A VR_WINDOW range, which names no
-        // run, keeps its place in its holder's spawn list here instead.
+        // run, keeps its place in the task's window list here instead.
         union
         {
             uint32_t run = VR_RUN_NONE;
@@ -100,11 +100,11 @@ namespace kickos
         uint8_t memtype = 0;
         uint8_t flags = 0; // VR_*
         VirtualState state = VirtualState::Free;
-        // A VR_WINDOW range's holder, as a thread slot index plus one (a pending VR_FRAMECAP
-        // range's too: the thread that maps it, or unmaps it), and the domain whose
-        // reservation a memory window maps, as a domain slot index plus one, which the
-        // mapping holds a reference on. Zero for none, as `run` is. A reservation keeps in
-        // `lends` the handoffs and memory windows of other spaces mapping its frames.
+        // The thread that maps or unmaps a pending VR_FRAMECAP range, as a thread slot index
+        // plus one, and the domain whose reservation a memory window maps, as a domain slot index
+        // plus one, which the mapping holds a reference on. Zero for none, as `run` is. A
+        // reservation keeps in `lends` the handoffs and memory windows of other spaces mapping its
+        // frames.
         union
         {
             uint16_t holder = 0;

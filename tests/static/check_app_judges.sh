@@ -91,7 +91,7 @@ tests/integration/check_wallclock.sh|wallclock-nomark0.capture||host-time|swap|1
 tests/integration/check_k64drv.sh|k64drv.capture||tick|drop|[k64drv] tick 7|
 tests/integration/check_k64drv.sh|k64drv.capture||tick|swap|[k64drv] tick 2|[k64drv] tick 22
 tests/integration/check_k64drv.sh|k64drv.capture||tick|order|[k64drv] tick 4|[k64drv] tick 5
-tests/integration/check_k64drv.sh|k64drv.capture||slot-read|drop|a thread holding no window|
+tests/integration/check_k64drv.sh|k64drv.capture||slot-read|drop|a task holding no window|
 tests/integration/check_k64drv.sh|k64drv.capture||done|drop|[k64drv] done|
 tests/integration/check_k64drv.sh|k64drv.capture||fault|after|[k64drv] tick 10|=== THREAD FAULT === thread 'k64read' killed, system continues
 tests/integration/check_k64drv.sh|k64drv.capture||error|after|[k64drv] tick 3|[k64drv] ERROR: planted rc -1
@@ -169,9 +169,9 @@ tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||death-an
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||verdict|drop|PASS: the probe after|
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||reopen|drop|transfer after the reopen|
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||returns|drop|the holder returns with the bus open|
-tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||announce|drop|after the close, a thread holding no window|
+tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||announce|drop|after the close, another thread of the task|
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||killed|drop|thread 'k64cprb' killed|
-tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||killed|after|after the close, a thread holding no window|[k64dspi] the holder outlived its probe
+tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||killed|after|after the close, another thread of the task|[k64dspi] the holder outlived its probe
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||error|after|the holder returns with the bus open|[k64dspi] FAIL: the holder did not end within 30 s
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||bus|drop|bus connect rc=0|
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||error|after|BYTE_TEST attempt 2:|[k64dspi] ERROR: planted
@@ -198,7 +198,9 @@ tests/integration/check_rxdrv.sh|rxdrv.capture||error|swap|PASS periph_enable ho
 tests/integration/check_rxdrv.sh|rxdrv.capture||blink-start|drop|blinking LED6|
 tests/integration/check_rxdrv.sh|rxdrv.capture||blink|drop|PASS (pad tracked|
 tests/integration/check_rxdrv.sh|rxdrv.capture||non-holder|drop|periph_enable non-holder|
-tests/integration/check_rxdrv.sh|rxdrv.capture||non-holder|order|PASS (pad tracked|periph_enable non-holder
+tests/integration/check_rxdrv.sh|rxdrv.capture||non-holder|order|std::thread drives|periph_enable non-holder
+tests/integration/check_rxdrv.sh|rxdrv.capture||sibling|drop|std::thread drives the pad|
+tests/integration/check_rxdrv.sh|rxdrv.capture||error|swap|PASS std::thread drives the pad rc 2|FAIL std::thread drives the pad rc -1
 tests/integration/check_rxdrv.sh|rxdrv.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_rxdrv.sh|rxdrv.capture||killed|swap|thread 'rxpoke'|thread 'rxdrv'
 tests/integration/check_rxdrv.sh|rxdrv.capture||kill-address|swap|ADDR=0x8c199|ADDR=0x8c068
@@ -259,8 +261,10 @@ tests/integration/check_c6blink.sh|c6blink.capture||foreign-signal|drop|out-sel 
 tests/integration/check_c6blink.sh|c6blink.capture||foreign-input|drop|in-sel 9 rc|
 tests/integration/check_c6blink.sh|c6blink.capture||no-signal|drop|no out-sel rc|
 tests/integration/check_c6blink.sh|c6blink.capture||non-holder|drop|periph_enable non-holder|
-tests/integration/check_c6blink.sh|c6blink.capture||non-holder|order|no out-sel rc|periph_enable non-holder
+tests/integration/check_c6blink.sh|c6blink.capture||non-holder|order|std::thread drives|periph_enable non-holder
 tests/integration/check_c6blink.sh|c6blink.capture||cpu-gpio|order|PASS (pad tracked|out-sel 28 rc
+tests/integration/check_c6blink.sh|c6blink.capture||sibling|drop|std::thread drives the pad|
+tests/integration/check_c6blink.sh|c6blink.capture||error|swap|PASS std::thread drives the pad rc 2|FAIL std::thread drives the pad rc -1
 tests/integration/check_c6blink.sh|c6blink.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_c6blink.sh|c6blink.capture||killed|swap|thread 'c6poke'|thread 'c6blink'
 tests/integration/check_c6blink.sh|c6blink.capture||kill-address|swap|ADDR=0x6009157c|ADDR=0x60091040
@@ -363,6 +367,8 @@ tests/integration/check_conreclaim.sh|conreclaim.capture||error|after|[testusic]
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||bus|swap|bus connect|bus open
 tests/integration/check_xmcssc.sh;own|xmcssc_own.capture||bus|swap|bus open|bus connect
 tests/integration/check_xmcssc.sh;own|xmcssc_own.capture||bus|drop|bus open: PASS|
+tests/integration/check_xmcssc.sh;own|xmcssc_own.capture||sibling|drop|std::thread reads the channel|
+tests/integration/check_xmcssc.sh;own|xmcssc_own.capture||sibling|swap|reads the channel: PASS|reads the channel: MISMATCH
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||bus|drop|bus connect: PASS|
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||error|swap|zero-tx loopback: PASS|zero-tx loopback: FAIL
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||case|drop|multi-byte loopback: PASS|
@@ -474,6 +480,8 @@ tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||error|swap|PASS: typeid
 tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||verdict|drop|ALL PASS|
 tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||arm|drop|PASS: a detached thread that starts and detaches threads keeps its own record|
 tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||arm|drop|PASS: exception caught by exact type|
+tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||arm|drop|PASS: a std::thread reaches its task's window|
+tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||PASS|drop|PASS: a std::thread reaches its task's window||swap|mpu     enforce|mpu     off
 tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||arm|drop|PASS: getentropy refuses with ENOSYS|
 tests/integration/check_mutexbench.sh|mutexbench.capture||load|drop|mutexbench: load:|
 tests/integration/check_mutexbench.sh|mutexbench.capture||done|drop|mutexbench: done|

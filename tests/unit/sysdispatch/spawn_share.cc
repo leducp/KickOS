@@ -75,7 +75,7 @@ namespace kickos
             join_task(spawner, own);
             testfix::seat_authority(spawner, AUTH_MEMORY | AUTH_TASKS);
             k.current(kickos_kernel_core()) = spawner;
-            ASSERT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+            ASSERT_TRUE(spawner->task->set.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                          ARCH_MPU_R | ARCH_MPU_W));
             ASSERT_TRUE(ram_owner_seat(own, AMP_SHARE_BASE, AMP_SHARE_SIZE));
             ASSERT_TRUE(ram_owner_seat(own, BESIDE, STACK));

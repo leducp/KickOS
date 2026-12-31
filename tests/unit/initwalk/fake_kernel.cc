@@ -2101,7 +2101,7 @@ int64_t kickos_monotonic_now(void)
 
 int kos_thread_create(struct kos_thread_params const* params, kos_thread_t* out_thread)
 {
-    size_t const call = record("kos_thread_create", {0u, params->window_count});
+    size_t const call = record("kos_thread_create", {0u});
     if (params->name != nullptr)
     {
         g_calls[call].text = params->name;

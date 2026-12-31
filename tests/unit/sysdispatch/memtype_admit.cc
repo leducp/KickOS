@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A spawn's window admission of a memory type, over the REAL system-call and address-space
+// A create's window admission of a memory type, over the REAL system-call and address-space
 // layers at the translating posture: where a page entry carries no type, the frames' own address
 // decides it, and a type the backend cannot give is refused as unsupported, apart from a window
 // the kernel holds or one mapped with another type.
@@ -40,20 +40,20 @@ namespace kickos
                     SysFixture::TearDown();
                 }
 
-                int32_t spawn_device(kos_thread_t* out = nullptr)
+                int32_t create_with_device(Thread** entry = nullptr)
                 {
-                    uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                    // Main's user pages handed over: the entry's calls write them.
+                    kos_task_params* const p = task_params(MAIN_PARAMS, user_, USER_PAGES * G, 0);
                     *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) = {
                         STUB_DEVICE_BASE, static_cast<uint32_t>(STUB_DEVICE_SIZE),
                         KOS_WINDOW_DEVICE, 0u};
-                    params(p)->windows =
-                        reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
-                    params(p)->window_count = 1;
-                    kos_thread_t child = KOS_THREAD_NONE;
-                    int32_t const rc = spawn(main_, p, MAIN_OUT, &child);
-                    if (out != nullptr)
+                    p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
+                    p->window_count = 1;
+                    kos_task_t t = KOS_TASK_NONE;
+                    int32_t const rc = create_staged(main_, MAIN_PARAMS, MAIN_OUT, &t);
+                    if (entry != nullptr)
                     {
-                        *out = child;
+                        *entry = entry_of(t);
                     }
                     return rc;
                 }
@@ -64,62 +64,84 @@ namespace kickos
                 uintptr_t const blk = reserve(main_, G, 0);
                 ASSERT_NE(blk, 0u);
                 untyped_entries(true);
-                kos_thread_t child = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(main_, window_spawn(blk, G), MAIN_OUT, &child), -KOS_ENOTSUP);
-                EXPECT_EQ(child, KOS_THREAD_NONE);
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(main_, blk, G, KOS_WINDOW_UNCACHED, &t), -KOS_ENOTSUP);
+                EXPECT_EQ(t, KOS_TASK_NONE);
             }
 
             TEST_F(MemtypeAdmit, uncached_window_over_cached_ram_is_busy_where_entries_type_it)
             {
                 uintptr_t const blk = reserve(main_, G, 0);
                 ASSERT_NE(blk, 0u);
-                kos_thread_t child = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(main_, window_spawn(blk, G), MAIN_OUT, &child), -KOS_EBUSY);
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(main_, blk, G, KOS_WINDOW_UNCACHED, &t), -KOS_EBUSY);
             }
 
-            // The ABI's refusal order puts the priority, ceiling included, before the windows.
-            TEST_F(MemtypeAdmit, a_priority_above_the_ceiling_answers_before_the_window)
+            // The ABI's refusal order puts the declaration's rights, its ceiling included, before the
+            // windows.
+            TEST_F(MemtypeAdmit, a_ceiling_past_the_creators_answers_before_the_window)
             {
                 uintptr_t const blk = reserve(main_, G, 0);
                 ASSERT_NE(blk, 0u);
-                uintptr_t const p = window_spawn(blk, G);
-                task_->prio_ceiling = MAIN_PRIO;
-                params(p)->prio = MAIN_PRIO + 1;
-                kos_thread_t child = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(main_, p, MAIN_OUT, &child), -KOS_EPERM);
-                EXPECT_EQ(child, KOS_THREAD_NONE);
+                task_->prio_ceiling = 1;
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(main_, blk, G, KOS_WINDOW_UNCACHED, &t), -KOS_EPERM);
+                EXPECT_EQ(t, KOS_TASK_NONE);
             }
 
             TEST_F(MemtypeAdmit, a_device_window_is_admitted_where_the_backend_maps_device_memory)
             {
-                EXPECT_EQ(spawn_device(), 0);
+                EXPECT_EQ(create_with_device(), 0);
+            }
+
+            TEST_F(MemtypeAdmit, a_create_refused_at_a_later_window_holds_none_of_the_earlier_ones)
+            {
+                uintptr_t const blk = reserve(main_, G, 0);
+                ASSERT_NE(blk, 0u);
+                Domain* const own = thread_domain(main_);
+                uint16_t const refs = domain_refcount(own);
+                kos_window const device = {STUB_DEVICE_BASE, static_cast<uint32_t>(STUB_DEVICE_SIZE),
+                                           KOS_WINDOW_DEVICE, 0u};
+                kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
+                kos_window* const list = host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT));
+                list[0] = {blk, static_cast<uint32_t>(G), KOS_WINDOW_MEMORY, 0u};
+                list[1] = device;
+                list[2] = device;
+                p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
+                p->window_count = 3;
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(create_staged(main_, MAIN_PARAMS, MAIN_OUT, &t), -KOS_EBUSY)
+                    << "one list named a device twice";
+                EXPECT_TRUE(dev_window_free(STUB_DEVICE_BASE, STUB_DEVICE_SIZE))
+                    << "a task that never was holds the device";
+                EXPECT_EQ(domain_ranges(own)->at_base(blk)->lends, 0u);
+                EXPECT_EQ(domain_refcount(own), refs) << "the refused task's space holds its creator's";
             }
 
             TEST_F(MemtypeAdmit, a_device_window_needs_a_creator_with_the_memory_authority)
             {
                 testfix::seat_authority(main_, AUTH_TASKS);
-                EXPECT_EQ(spawn_device(), -KOS_EPERM);
+                EXPECT_EQ(create_with_device(), -KOS_EPERM);
             }
 
             TEST_F(MemtypeAdmit, a_device_window_the_backend_cannot_type_is_unsupported)
             {
                 refuse_device_type(true);
-                EXPECT_EQ(spawn_device(), -KOS_ENOTSUP);
+                EXPECT_EQ(create_with_device(), -KOS_ENOTSUP);
             }
 
             TEST_F(MemtypeAdmit, a_device_window_over_the_kernels_own_device_is_not_permitted)
             {
                 g_device_reserved = true;
-                EXPECT_EQ(spawn_device(), -KOS_EPERM);
+                EXPECT_EQ(create_with_device(), -KOS_EPERM);
             }
 
             // The window is reached at an address the kernel chose, and the seams are handed
             // the block's physical base, which is neither that address nor the place.
             TEST_F(MemtypeAdmit, a_peripheral_call_hands_the_seam_the_physical_base)
             {
-                kos_thread_t h = KOS_THREAD_NONE;
-                ASSERT_EQ(spawn_device(&h), 0);
-                Thread* const child = kernel().threads.resolve(h);
+                Thread* child = nullptr;
+                ASSERT_EQ(create_with_device(&child), 0);
                 ASSERT_NE(child, nullptr);
                 ASSERT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, uva(EDIT_OUT))), 0);
                 uintptr_t const win = host<kos_window>(uva(EDIT_OUT))->base;
@@ -151,15 +173,14 @@ namespace kickos
                 EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_ENABLE, STUB_DEVICE_BASE)), -KOS_EBADF);
                 EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_ENABLE, 1)), -KOS_EBADF);
                 EXPECT_EQ(err(call_as(main_, KOS_SYS_PERIPH_ENABLE, 0)), -KOS_EBADF)
-                    << "the spawner holds no window";
+                    << "the creator's task holds no window";
                 EXPECT_EQ(g_periph.enables, 1u);
             }
 
             TEST_F(MemtypeAdmit, a_window_get_tells_an_empty_place_from_a_bad_out_pointer)
             {
-                kos_thread_t h = KOS_THREAD_NONE;
-                ASSERT_EQ(spawn_device(&h), 0);
-                Thread* const child = kernel().threads.resolve(h);
+                Thread* child = nullptr;
+                ASSERT_EQ(create_with_device(&child), 0);
                 ASSERT_NE(child, nullptr);
                 EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, uva(EDIT_OUT))), 0);
                 EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 1, uva(EDIT_OUT))), -KOS_EBADF);
@@ -179,9 +200,8 @@ namespace kickos
 
             TEST_F(MemtypeAdmit, a_device_window_answers_no_kernel_access)
             {
-                kos_thread_t h = KOS_THREAD_NONE;
-                ASSERT_EQ(spawn_device(&h), 0);
-                Thread* const child = kernel().threads.resolve(h);
+                Thread* child = nullptr;
+                ASSERT_EQ(create_with_device(&child), 0);
                 ASSERT_NE(child, nullptr);
                 ASSERT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, uva(EDIT_OUT))), 0);
                 uintptr_t const win = host<kos_window>(uva(EDIT_OUT))->base;

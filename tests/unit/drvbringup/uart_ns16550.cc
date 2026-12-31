@@ -33,7 +33,7 @@ namespace engine = kickos::uart::engine;
 namespace
 {
     constexpr uintptr_t BASE = 0x10000000u;
-    // The place of the spawn list that holds the window.
+    // The place of the window list that holds the window.
     constexpr uint32_t PLACE = 2u;
     using namespace kickos::ns16550;
 

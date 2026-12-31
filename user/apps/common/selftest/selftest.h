@@ -733,12 +733,21 @@ namespace selftest
                  :                                                                          \
                  : "i"(ram_ask_bytes(A)), "i"(ram_ask_align(A)), "i"(ram_ask_bytes(B)),      \
                    "i"(ram_ask_align(B)))
+#define ST_ARM_RECORD3(name, A, B, C)                                                       \
+    asm volatile(".pushsection .kickos_arena_arm,\"\",%%progbits\n\t.asciz " #name          \
+                 "\n\t.byte 3\n\t.asciz \"" #A "\"\n\t.4byte " ST_ASM_INT(0)                 \
+                 "\n\t.4byte " ST_ASM_INT(1) "\n\t.asciz \"" #B "\"\n\t.4byte " ST_ASM_INT(2) \
+                 "\n\t.4byte " ST_ASM_INT(3) "\n\t.asciz \"" #C "\"\n\t.4byte " ST_ASM_INT(4) \
+                 "\n\t.4byte " ST_ASM_INT(5) "\n\t.popsection"                              \
+                 :                                                                          \
+                 : "i"(ram_ask_bytes(A)), "i"(ram_ask_align(A)), "i"(ram_ask_bytes(B)),      \
+                   "i"(ram_ask_align(B)), "i"(ram_ask_bytes(C)), "i"(ram_ask_align(C)))
 #define ST_ARM_RECORD_WIDER(...)                                                            \
-    static_assert(sizeof(#__VA_ARGS__) == 0, "an arm names at most two asks")
-#define ST_ARM_PICK(a, b, c, d, pick, ...) pick
+    static_assert(sizeof(#__VA_ARGS__) == 0, "an arm names at most three asks")
+#define ST_ARM_PICK(a, b, c, d, e, pick, ...) pick
 #define ST_ARM_RECORD(...)                                                                  \
-    ST_ARM_PICK(__VA_ARGS__, ST_ARM_RECORD_WIDER, ST_ARM_RECORD2, ST_ARM_RECORD1,           \
-                ST_ARM_RECORD0, )(__VA_ARGS__)
+    ST_ARM_PICK(__VA_ARGS__, ST_ARM_RECORD_WIDER, ST_ARM_RECORD3, ST_ARM_RECORD2,           \
+                ST_ARM_RECORD1, ST_ARM_RECORD0, )(__VA_ARGS__)
 #else
 #define ST_ARM_RECORD(...) ((void)0)
 #endif
@@ -796,7 +805,7 @@ namespace selftest
     {
         static_assert(N - 1 <= tap::NAME_CHARS_MAX,
                       "a TAP name past NAME_CHARS_MAX voids REASON_CHARS_MAX for every arm");
-        static_assert(sizeof...(A) <= 2, "an arm names at most two asks");
+        static_assert(sizeof...(A) <= 3, "an arm names at most three asks");
         if (st_next_left_out())
         {
             return;
@@ -804,6 +813,13 @@ namespace selftest
         tap::add_named(name, fn);
         (st_ram_note<A>(name), ...);
     }
+
+    // The block main's task grants itself for each arm that needs a small one: a grant stays to
+    // the end of the run, and a region unit has about five for all of main's.
+    constexpr uint32_t SCRATCH_BLK = 64;
+    inline constexpr RamAsk SCRATCH_RAM = {SCRATCH_BLK};
+    // The block, granted cacheable, or null. It holds what the last arm left.
+    KICKOS_SELFTEST_LOCAL void* scratch_block();
 
     // A reservation in a task of the arm's own, which that task's end gives back. A peer the
     // CMakeLists gives no `ram_bytes` holds none where the board does not translate.
@@ -899,7 +915,6 @@ namespace selftest
     KICKOS_SELFTEST_LOCAL void t_cond_timed_wait();
     KICKOS_SELFTEST_LOCAL void t_cond_killed_waiter();
 #if KICKOS_MEMORY_ENFORCED
-    inline constexpr RamAsk WFO_RAM = {64u};
     KICKOS_SELFTEST_LOCAL void t_mutex_forged_foreign();
 #endif
 #if KICKOS_HAVE_ASPACE
@@ -911,13 +926,17 @@ namespace selftest
     KICKOS_SELFTEST_LOCAL void t_mutex_frame_two_addresses();
     KICKOS_SELFTEST_LOCAL void t_mutex_window_forged();
     KICKOS_SELFTEST_LOCAL void t_mutex_unmap_ends_wait();
+#endif
+#if KICKOS_MEMORY_ENFORCED
+#if KICKOS_HAVE_ASPACE
+#define WRT_ASK WRT_RAM
+#else
+#define WRT_ASK SCRATCH_RAM
+#endif
     KICKOS_SELFTEST_LOCAL void t_mutex_retype_ends_wait();
 #endif
 
 #if KICKOS_AMP_NODE
-    constexpr uint32_t AG_BLK = 256;
-    inline constexpr RamAsk AG_RAM = {AG_BLK};
-    inline constexpr RamAsk ASW_RAM = {ST_GRANULES(1)};
     KICKOS_SELFTEST_LOCAL void t_amp_count_reads();
     KICKOS_SELFTEST_LOCAL void t_amp_far_call();
 #if not KICKOS_AMP_OWN_IMAGE

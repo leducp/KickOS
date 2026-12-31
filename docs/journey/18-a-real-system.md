@@ -119,7 +119,7 @@ Read it line by line, because every grant in the rest of the chapter starts here
 - `devices: [/raw/dspi0, /raw/gpio/2]` grants the driver the **register window** of DSPI0, and that of
   GPIO port C, where the bus's chip select is. The chip file gives
   that device its address and size: `dspi0: { window: [0x4002C000, 0x40], ... }`. A window is a
-  range of device addresses a thread is allowed to reach, and a window's path is always under
+  range of device addresses a task is allowed to reach, and a window's path is always under
   `/raw`.
 - `serves: /dev/spi0` makes the driver the receiver of an **endpoint** called `/dev/spi0`, and
   `uses: [{ path: /dev/spi0, chip_selects: [PTC4, none], rights: [transfer] }]` gives the client the right
@@ -294,8 +294,8 @@ receiver. That matters again in Stop 12.
 `Walk::create` turns its grants into one `kos_task_create`: a capability on each of the two endpoints with
 `KOS_CAP_WAIT` alone (the init can hand out a right it does not hold because it kept
 `KOS_CAP_HANDOUT`), the two windows, the task's pins and its `args`. The kernel seats the window
-`{0x4002C000, 0x40}` on the task's entry thread, records the task as the holder of each pin and
-starts the thread at priority 12. The walk then arms its watch.
+`{0x4002C000, 0x40}` in the task's region set, records the task as the holder of each pin and
+starts the entry thread at priority 12. The walk then arms its watch.
 
 That thread runs the program's `main`, along the path [08](08-spawn-and-caps.md) walks from Stop 8 on. It is an
 ordinary one:
@@ -330,7 +330,7 @@ cannot start says why in the init's report.
 `kernel/syscall/syscall_mem.cc`, `caller_device_window`; `arch/arm/chip/mk64f/chip_mk64f.cc`,
 `arch_periph_enable`
 
-The driver is unprivileged, at priority 12, holding two windows and two capabilities. Its first act is the bus
+The driver is unprivileged, at priority 12, and its task holds two windows and two capabilities. Its first act is the bus
 bring-up, through the class:
 
 ```cpp
@@ -355,13 +355,13 @@ This task watches nothing, so it has no notification, and the engine reads no `e
 the name up in the board's devices, and asks for this task's window of the device it is over (`resolve`). A task
 that holds none is refused `-KOS_EACCES`.
 
-The thread holds the window, so this is its **own bus**: the open goes to the engine, and when the engine
+The task holds the window, so this is its **own bus**: the open goes to the engine, and when the engine
 accepts it, stores in the bus a pointer to a small constant table of the engine's functions. Every later
 call on this bus goes through that table. The engine does four things, in this order:
 
 1. **Chip selects released** (`chip_selects_open`). For each chip select the board wires to this bus,
    it opens the pin through the GPIO class (`kos_gpio_open_window`), as an output that starts at 1.
-   The engine finds the window of the pin's port in its thread's own list, and the open answers
+   The engine finds the window of the pin's port in its task's list, and the open answers
    `EACCES` without it. The level is written before the pin becomes an output, so the line never
    drives low for an instant, and one that an earlier run left released stays so. From then on a
    transfer sets and clears it with one store, with no system call. On the K64F the GPIO block sits
@@ -374,7 +374,7 @@ call on this bus goes through that table. The engine does four things, in this o
 3. **Clock and open the controller** (`kos_periph_enable`). Until this returns, DSPI0 is
    unclocked and its bridge slot is supervisor-only: an unprivileged load from `0x4002C000`
    would bus-fault. The syscall's check is **possession**: `caller_device_window` asks
-   whether the place the call names holds a device window in the calling thread's spawn list. No authority bit is
+   whether the place the call names holds a device window in the list the calling task was created with. No authority bit is
    involved. If it does, `arch_periph_enable` sets `reg::sim::SCGC6_SPI0` in the SIM's `SCGC6`
    clock-gate register, then clears the supervisor-protect bit of DSPI0's bridge slot
    (`reg::aips::pacr_of`, `reg::aips::pacr_sp_bit`, slot 44), clock first, so the
@@ -383,7 +383,7 @@ call on this bus goes through that table. The engine does four things, in this o
    makes it a master and flushes both FIFOs, the second releases the halt.
 
 On this chip the window grant has no effect on the bus itself (the SYSMPU never sees it), but it is the only
-thing that lets this thread call `kos_periph_enable`. So the composition grants it all the same. And once the
+thing that lets this task call `kos_periph_enable`. So the composition grants it all the same. And once the
 slot is open, it is open for every unprivileged thread on the chip, which is exactly what `coarse_gate` and
 `device_not_isolated` accepted in Stop 1.
 
@@ -1007,7 +1007,7 @@ module serve both its channels, so `lines: { irq: /raw/usic0/sr1 }` says which o
 chip select is the controller's own `SELO0`, which the board file names as `selo0` where the K64F's names a
 pin. The client says chip select 0 on both. And its protection unit covers devices, so its
 composition needs only `accepts: [coarse_gate]` (USIC0's two channels share one gate, and the
-kernel's console is channel 0): the window there is enforced per thread. Same wire, same program,
+kernel's console is channel 0): the window there is enforced per task. Same wire, same program,
 same client; a different engine and a different isolation ceiling.
 
 ## Where to next

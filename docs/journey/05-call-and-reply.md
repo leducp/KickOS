@@ -124,7 +124,7 @@ generation.
 ### Stop 2: the server uses its task's capability
 
 **Where:** `user/apps/common/selftest/main.cc`, `t_call_from_root`; `kernel/syscall/syscall_thread.cc`,
-`spawn_masked`, `spawn_locked`
+`thread_create_call`, `spawn_locked`
 
 `main` starts the server as a thread of its own task:
 
@@ -294,8 +294,8 @@ list with nobody to wake it.
 `message_move` is the whole transfer, the same whichever side runs it. Its `ep_copy` copies
 `min(send_len, receiver capacity)` bytes from the client's buffer into the
 server's. A shorter receive buffer truncates the request; that is not an error. On this board
-both "address space" arguments are null: an MPU board has one physical address space, and the
-buffers were already checked against each owner's regions.
+both "address space" arguments are null: an MPU board has one physical address space, and each
+buffer was already checked against what its owner reaches.
 
 Then the server is told the call's reply address:
 

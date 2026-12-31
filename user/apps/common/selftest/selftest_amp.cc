@@ -468,74 +468,36 @@ namespace selftest
     }
 #endif
 
-    // Holds main's block for the arm: fills it before the other task runs and reads it after, so
-    // its grant dies with it and no descriptor of main's outlives the arm.
-    struct AgHold
-    {
-        void* blk;
-        kos_cap_t crossing;
-        int32_t granted;
-        int64_t ran;
-        int64_t sent;
-    };
-    AgHold g_ag = {};
-    kos_sem_t g_ag_filled = KOS_SEM_INIT(0);
-    kos_sem_t g_ag_read = KOS_SEM_INIT(0);
-    void amp_crossing_holder(void*)
-    {
-        g_ag.granted = st_self_grant(g_ag.blk, AG_BLK, 0);
-        if (g_ag.granted != 0)
-        {
-            kos_sem_post(&g_ag_filled);
-            return;
-        }
-        volatile int64_t* const out = static_cast<volatile int64_t*>(g_ag.blk);
-        for (int i = 0; i < AG_WORDS; i++)
-        {
-            out[i] = 0;
-        }
-        out[AG_CROSSING] = g_ag.crossing;
-        kos_sem_post(&g_ag_filled);
-        (void)kos_sem_wait(&g_ag_read, KOS_NEVER);
-        g_ag.ran = out[AG_RAN];
-        g_ag.sent = out[AG_SEND];
-    }
-
     void t_amp_crossing_task_local()
     {
         kos_cap_t const crossing = amp_local_cap();
         TAP_SKIP_UNLESS(crossing != KOS_CAP_NONE, "the partition names this node no local port");
-        TAP_ASK(.workers = 2, .tasks = 1);
-        void* const blk = st_ram<AG_RAM, 0>();
+        TAP_ASK(.tasks = 1);
+        void* const blk = scratch_block();
         TAP_CHECK(blk != nullptr);
-#if KICKOS_HAVE_ASPACE
-        // A worker's transient stack can share the block's leaf table, which its grant keeps.
-        TAP_CHECK(st_self_grant(blk, AG_BLK, 0) == 0);
-#endif
-        TAP_CHECK(kos_sem_init(&g_ag_filled, 0) == 0 and kos_sem_init(&g_ag_read, 0) == 0);
-        g_ag = {blk, crossing, -1, -1, -1};
         kos_task_t t = KOS_TASK_NONE;
-        kos::thread::Handle h;
         ArmHold hold;
-        TAP_HOLD(hold.task(&t) and hold.thread(&h));
-        h = kos::thread::create(amp_crossing_holder, nullptr, "agH", 10);
-        TAP_CHECK(h.valid());
-        TAP_CHECK(kos_sem_wait(&g_ag_filled, after_us(STALL_TOLERANT_US)) == 0);
-        TAP_CHECK(g_ag.granted == 0);
+        TAP_HOLD(hold.task(&t));
+        volatile int64_t* const out = static_cast<volatile int64_t*>(blk);
+        for (int i = 0; i < AG_WORDS; i++)
+        {
+            out[i] = 0;
+        }
+        out[AG_CROSSING] = crossing;
         // The control: the same index resolves in main's own table, to a local crossing that
         // carries WAIT and no SIGNAL.
         char body[4] = {};
         int32_t const mine = kos_send(crossing, body, sizeof(body), KOS_POLL);
-        kos_window const w = {reinterpret_cast<uintptr_t>(blk), AG_BLK, KOS_WINDOW_MEMORY, 0};
+        kos_window const w = {reinterpret_cast<uintptr_t>(blk), SCRATCH_BLK, KOS_WINDOW_MEMORY, 0};
         TAP_CHECK(PeerRun("ampgat").windows(&w, 1).start(&t) == 0);
         TAP_CHECK(peer_dead_status(t) == 0);
-        kos_sem_post(&g_ag_read);
-        TAP_CHECK(hold.joined());
+        int64_t const ran = out[AG_RAN];
+        int64_t const sent = out[AG_SEND];
         tap::diag("main's crossing %u: %ld from another task, %ld from main",
-                  static_cast<unsigned>(crossing), static_cast<long>(g_ag.sent),
+                  static_cast<unsigned>(crossing), static_cast<long>(sent),
                   static_cast<long>(mine));
-        TAP_CHECK(g_ag.ran == 1);
-        TAP_CHECK(g_ag.sent == -KOS_EBADF);
+        TAP_CHECK(ran == 1);
+        TAP_CHECK(sent == -KOS_EBADF);
         TAP_CHECK(mine == -KOS_EACCES);
     }
 
@@ -561,31 +523,9 @@ namespace selftest
 #if KICKOS_MEMORY_ENFORCED && KICKOS_AMP_USER_SHARE_SIZE != 0
     constexpr uint32_t AMP_SHARE_OTHER_MEM = KOS_AMP_SHARE_MEM_FLAGS ^ KOS_MEM_NOCACHE;
 
-    void amp_share_child(void*) {}
-
-    // main's task's self-grants, made by a thread of it whose descriptors die with it.
-    struct AswGrants
-    {
-        void* mine;
-        uintptr_t part;
-        size_t g;
-        int32_t mine_rc;
-        int32_t grant;
-        int32_t other;
-    };
-    AswGrants g_asw = {};
-    void amp_share_grants(void*)
-    {
-        g_asw.mine_rc = st_self_grant(g_asw.mine, g_asw.g, 0);
-        g_asw.grant = st_self_grant(reinterpret_cast<void*>(g_asw.part), g_asw.g,
-                                         KOS_AMP_SHARE_MEM_FLAGS);
-        g_asw.other = st_self_grant(reinterpret_cast<void*>(g_asw.part), g_asw.g,
-                                         AMP_SHARE_OTHER_MEM);
-    }
-
     // The share reaches main as the window its composition's partition region opens, in the
     // share's one memory type. main's task holds no reservation of the share, which the init
-    // does, so naming any part of it, as a self-grant or a child's window, is refused.
+    // does, so naming any part of it, as a self-grant or a new task's window, is refused.
     void t_amp_share_window()
     {
         size_t const g = arena_granule();
@@ -594,7 +534,7 @@ namespace selftest
         TAP_CHECK(view != 0);
         TAP_SKIP_UNLESS(g != 0 and size >= amp_share_lines(g) + 2u * g,
                         "main's share holds no two granules past the nodes' lines");
-        TAP_ASK(.workers = 1);
+        TAP_ASK(.tasks = 1);
         auto* const word = reinterpret_cast<Atomic<uint32_t, Order::RELAXED>*>(view + amp_share_lines(g));
         *word = AMP_SHARE_WORD;
         uint32_t const read = *word;
@@ -612,39 +552,25 @@ namespace selftest
             TAP_CHECK(wide_size > 16u * g);
         }
 #endif
-        void* const mine = st_ram<ASW_RAM, 0>();
+        // The authority control: a reservation of main's own task is admitted.
+        void* const mine = scratch_block();
         TAP_CHECK(mine != nullptr);
         uintptr_t const part = KOS_AMP_SHARE_BASE + amp_share_lines(g);
-        g_asw = {mine, part, g, -1, 0, 0};
         kos_window const w = {part, static_cast<uint32_t>(g), KOS_WINDOW_MEMORY,
                               KOS_AMP_SHARE_WINDOW_FLAGS};
-        kos::thread::Handle grants;
-        kos::thread::Handle child;
+        kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&grants) and hold.thread(&child));
-#if KICKOS_HAVE_ASPACE
-        // From main: a worker's transient stack can share the granted block's leaf table, which
-        // the grant keeps.
-        amp_share_grants(nullptr);
-#else
-        grants = kos::thread::create(amp_share_grants, nullptr, "aswG", 10);
-        TAP_CHECK(grants.valid());
-        TAP_CHECK(hold.joined());
-#endif
-        // The authority control: a reservation of main's own task is admitted.
-        TAP_CHECK(g_asw.mine_rc == 0);
-        int32_t const grant = g_asw.grant;
-        int32_t const other = g_asw.other;
-        child = kos::thread::create(amp_share_child, nullptr, "shx", 10,
-                                    {.windows = &w, .window_count = 1});
-        int const window = child.error();
-        tap::diag("share named by main: grant %ld, the other type %ld, a child's window %ld",
+        TAP_HOLD(hold.task(&t));
+        int const grant = st_self_grant(reinterpret_cast<void*>(part), g, KOS_AMP_SHARE_MEM_FLAGS);
+        int const other = st_self_grant(reinterpret_cast<void*>(part), g, AMP_SHARE_OTHER_MEM);
+        int const window = PeerRun("nop").windows(&w, 1).start(&t);
+        tap::diag("share named by main: grant %ld, the other type %ld, a task's window %ld",
                   static_cast<long>(grant), static_cast<long>(other), static_cast<long>(window));
         // A chip that maps no uncached memory says so first, of any block, main's own included.
         int32_t refused = -KOS_EPERM;
         if (other == -KOS_ENOTSUP)
         {
-            refused = st_self_grant(mine, g, KOS_MEM_NOCACHE);
+            refused = st_self_grant(mine, SCRATCH_BLK, KOS_MEM_NOCACHE);
         }
         TAP_CHECK(grant == -KOS_EPERM);
         TAP_CHECK(other == refused);

@@ -77,18 +77,15 @@ namespace kickos
         // sends the call round only where the run is there by then.
         bool staged_short = false;
         bool active = false;
-        // A create's parameters and window list, copied in once when the call enters, and what
+        // A task create's parameters and window list, copied in once when the call enters, and what
         // each copy answered: its plan and its locked pass read these and never the caller's
-        // memory again. A task create builds its entry thread's in `params`.
+        // memory again. It builds its entry thread's in `params`.
         int16_t params_rc = 0;
         int16_t windows_rc = 0;
         // The windows copied: the caller's own count may pass the array.
         uint16_t window_count = 0;
         kos_thread_params params = {};
         kos_window windows[KICKOS_MAX_THREAD_WINDOWS] = {};
-        // The thread a thread create built and has yet to make runnable, as its handle plus
-        // one, or 0: its slot may be freed and seated again across a window.
-        uint32_t building = 0;
         kos_task_params task_params = {};
         // The frame run a create is still clearing the frames of, as its handle plus one, or 0: no
         // capability names it yet, so its creator's death ends it.

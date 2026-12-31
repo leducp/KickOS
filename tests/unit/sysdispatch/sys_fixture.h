@@ -124,6 +124,20 @@ namespace kickos
             return pa != 0 and arch_aspace_map(sp, page, pa, 1, rights, type) == ARCH_ASPACE_OK;
         }
 
+        // Whether `ranges` holds a window.
+        inline bool window_held(VirtualRanges const* ranges)
+        {
+            for (size_t i = 0; ranges != nullptr and i < VirtualRanges::capacity(); i++)
+            {
+                VirtualRange const* const e = ranges->at(i);
+                if (e != nullptr and (e->flags & VR_WINDOW) != 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         struct RunCaps
         {
             int obj = FRAME_RUN_NONE;
@@ -174,7 +188,7 @@ namespace kickos
         }
 
         // A memory window over [base, base + bytes) of its creator's reservation, for a created
-        // task's entry thread.
+        // task.
         struct PeerWindow
         {
             uintptr_t base = 0;
@@ -416,7 +430,7 @@ namespace kickos
             }
 
             // The parameters of a create of `app` on `page`: `base`..`bytes` handed over where
-            // `bytes` is not 0, and the entry thread holding `w`.
+            // `bytes` is not 0, and the task holding `w`.
             kos_task_params* task_params(size_t page, uintptr_t base, size_t bytes,
                                          uintptr_t flags, PeerWindow w = {})
             {
@@ -447,7 +461,7 @@ namespace kickos
             }
 
             // A task `t` creates, an instance of `app` with `base`..`bytes` handed over where
-            // `bytes` is not 0, its entry thread holding `w`. The parameters are on `page`, the
+            // `bytes` is not 0, holding `w`. The parameters are on `page`, the
             // answer on `out_page`.
             int32_t create_task(Thread* t, uintptr_t base, size_t bytes, uintptr_t flags,
                                 kos_task_t* task_out, PeerWindow w = {}, size_t page = MAIN_PARAMS,
@@ -494,27 +508,24 @@ namespace kickos
                 return nullptr;
             }
 
-            // A params block on `page`, with one memory window over [base, base + bytes)
-            // when `bytes` is not 0.
-            uintptr_t spawn_params(size_t page, uintptr_t base, size_t bytes, uint8_t flags)
+            // A task `t` creates holding one memory window over [base, base + bytes) alone, as
+            // create_task.
+            int32_t window_task(Thread* t, uintptr_t base, size_t bytes, uint8_t flags,
+                                kos_task_t* task_out, size_t page = MAIN_PARAMS,
+                                size_t out_page = MAIN_OUT)
+            {
+                return create_task(t, 0, 0, 0, task_out, PeerWindow{base, bytes, flags}, page,
+                                   out_page);
+            }
+
+            // A thread's params block on `page`.
+            uintptr_t spawn_params(size_t page)
             {
                 kos_thread_params* const p = host<kos_thread_params>(uva(page));
                 *p = {};
                 p->entry = entry;
                 p->prio = MAIN_PRIO;
-                if (bytes != 0)
-                {
-                    *host<kos_window>(uva(page, WINDOWS_AT)) = {
-                        base, static_cast<uint32_t>(bytes), KOS_WINDOW_MEMORY, flags};
-                    p->windows = reinterpret_cast<kos_window const*>(uva(page, WINDOWS_AT));
-                    p->window_count = 1;
-                }
                 return uva(page);
-            }
-
-            uintptr_t window_spawn(uintptr_t base, size_t bytes)
-            {
-                return spawn_params(MAIN_PARAMS, base, bytes, KOS_WINDOW_UNCACHED);
             }
 
             static kos_thread_params* params(uintptr_t va)

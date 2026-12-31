@@ -24,10 +24,6 @@ namespace
     // tests/integration/check_stackdepth.sh greps both of these. Change one there too.
     char const SD_RAN[] = "[stackdepth] spawn arm ran\n";
     char const SD_NOT_RUN[] = "[stackdepth] SPAWN ARM DID NOT RUN\n";
-
-    void worker(void*)
-    {
-    }
 #endif
 }
 
@@ -42,7 +38,7 @@ int main(int, char**)
     kos::print("[stackdepth] driving the window-carrying spawn\n");
 
     // The window is what reaches ram_region_admit -> grant_region_admissible ->
-    // grant_hits_reserved. A spawn without one stops short of that subtree.
+    // grant_hits_reserved. A create without one stops short of that subtree.
     void* const block = kos_ram_alloc(SD_GRANT);
     if (block == nullptr)
     {
@@ -51,10 +47,7 @@ int main(int, char**)
         return 1;
     }
 
-    kos_thread_params p = {};
-    p.entry = worker;
-    p.name = "sdw";
-    p.prio = 10;
+    kos_task_params p = {};
     kos_window w = {};
     w.base = reinterpret_cast<uintptr_t>(block);
     w.size = SD_GRANT;
@@ -62,12 +55,19 @@ int main(int, char**)
     p.windows = &w;
     p.window_count = 1;
 
-    kos_thread_t t;
-    int const rc = kos_thread_create(&p, &t);
+    kos_task_t t = KOS_TASK_NONE;
+    int const created = kos_task_create("stackdepth_peer", &p, &t);
     char b[64];
-    ksnprintf(b, sizeof(b), "[stackdepth] spawn rc=%d\n", rc);
+    ksnprintf(b, sizeof(b), "[stackdepth] spawn rc=%d\n", created);
     kos::print(b);
-    if (rc != 0)
+    int granted = 0;
+    if (created == 0)
+    {
+        granted = kos_mem_self_grant(block, SD_GRANT, 0);
+        ksnprintf(b, sizeof(b), "[stackdepth] self-grant rc=%d\n", granted);
+        kos::print(b);
+    }
+    if (created != 0 or granted != 0)
     {
         // The kernel prints its high-water line whatever this arm reached, so an arm that
         // never entered the subtree has to say so itself.

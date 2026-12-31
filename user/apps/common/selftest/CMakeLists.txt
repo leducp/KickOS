@@ -253,7 +253,7 @@ if(KICKOS_ARCH STREQUAL "sim")
 elseif(KICKOS_CHIP STREQUAL "nrf51")
   # Its arena holds little past the default stacks each image's THREADS budgets size: one figure for
   # each image, the bytes its own arms ask.
-  set(_selftest_ram_bytes 0 0 272 32 2048 2768 256)
+  set(_selftest_ram_bytes 0 0 272 64 2064 2256 448)
 elseif(NOT "${KICKOS_QEMU_MACHINE}" STREQUAL "")
   set(_selftest_ram_bytes 32768)
 elseif(KICKOS_CHIP STREQUAL "stm32f411")

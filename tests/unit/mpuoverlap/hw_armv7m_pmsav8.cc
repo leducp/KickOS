@@ -10,6 +10,9 @@
 #define arch_mpu_apply hw_pmsav8_apply_unused
 #define arch_mpu_apply_now hw_pmsav8_apply_now_unused
 #define arch_mpu_encoded hw_pmsav8_encoded
+#define arch_mpu_slot hw_pmsav8_slot
+#define arch_mpu_slot_seated hw_pmsav8_slot_seated
+#define arch_mpu_encode_stack hw_pmsav8_encode_stack
 #define arch_mpu_encoded_seated hw_pmsav8_seated
 #define arch_mpu_region_encodable hw_pmsav8_encodable
 
@@ -23,25 +26,40 @@ extern "C" bool hw_pmsav8_encodable(uintptr_t base, size_t size)
     return hw_encodable(base, size);
 }
 
+bool hw_armv7m_pmsav8_stack_seated(uintptr_t base, size_t size)
+{
+    // Not zeroed: the encoder owes every word.
+    hw_pmsav8_slot own = {~0u, ~0u};
+    kickos::arm::pmsav8_encode_slot(base, size, ARCH_MPU_R | ARCH_MPU_W, &own);
+    return hw_pmsav8_slot_seated(&own) or (own.rlar & 1u) != 0;
+}
+
 HwAccess hw_armv7m_pmsav8(arch_mpu_region const* regions, size_t n, uintptr_t addr,
-                          uint32_t* seated)
+                          uint32_t* seated, arch_mpu_region const* stack)
 {
     hw_pmsav8_encoded img = {};
     *seated = kickos::arm::pmsav8_encode(regions, n, &img);
+    hw_pmsav8_slot own = {};
+    if (stack != nullptr)
+    {
+        kickos::arm::pmsav8_encode_slot(stack->base, stack->size, ARCH_MPU_R | ARCH_MPU_W, &own);
+    }
+    hw_pmsav8_slot slots[ARCH_MPU_ENCODED_SLOTS];
+    hw_slots(img, own, slots);
     unsigned matches = 0;
     uint32_t ap = 0;
     for (unsigned i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
     {
-        if ((img.rlar[i] & 1u) == 0)
+        if ((slots[i].rlar & 1u) == 0)
         {
             continue;
         }
-        uint64_t const base = img.rbar[i] & ~uint32_t(0x1F);
-        uint64_t const limit = img.rlar[i] | uint32_t(0x1F);
+        uint64_t const base = slots[i].rbar & ~uint32_t(0x1F);
+        uint64_t const limit = slots[i].rlar | uint32_t(0x1F);
         if (addr >= base and addr <= limit)
         {
             matches++;
-            ap = (img.rbar[i] >> 1) & 3u;
+            ap = (slots[i].rbar >> 1) & 3u;
         }
     }
     // AP: 1 read/write at any privilege, 3 read-only at any privilege; 0 and 2 privileged-only.

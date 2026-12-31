@@ -16,6 +16,7 @@
 #include <kickos/ramown.h>
 #include <kickos/task.h>
 #include <kickos/reent.h>
+#include <kickos/sync.h>
 #include <kickos/tls.h>
 
 namespace kickos
@@ -108,32 +109,20 @@ namespace kickos
 
     namespace
     {
-        // Whether a live thread of task `task`, or with `by` false of any other, holds a device
-        // window over [base, base + size), matched on RANGES and not on region slots, so equal,
-        // containing and straddling requests all refuse while an adjacent window stays
-        // admissible. A holder counts from its spawn, a deferred start included, until its exit
-        // drops its device regions, before the teardown can wake a supervisor into a respawn. Check
-        // and commit both sit inside thread_create_call's function-scope IrqLock. A null `task`
-        // with `by` false asks about every holder: a thread whose task is gone has already dropped
-        // its device regions.
-        bool dev_window_held(uintptr_t base, size_t size, Task const* task, bool by)
+        // Whether `t` holds a device window over [base, base + size), matched on RANGES and not on
+        // region slots, so equal, containing and straddling requests all refuse while an adjacent
+        // window stays admissible. A task holds its windows from its create until its last thread
+        // lets go of them, before its death is reported. Check and commit both sit inside the
+        // create's one IrqLock hold.
+        bool holds_dev_window(Task const& t, uintptr_t base, size_t size)
         {
             uintptr_t const last = base + size - 1u;
-            Kernel& k = kernel();
-            for (int i = 0; i < k.threads.next; i++)
+            for (arch_mpu_region const& r : t.set)
             {
-                Thread const& t = k.threads.slots()[i];
-                if (t.state == ThreadState::EXITED or (t.task == task) != by)
+                if ((r.attr & ARCH_MPU_DEV) != 0
+                    and grant_ranges_overlap(base, last, r.base, r.base + r.size - 1u))
                 {
-                    continue;
-                }
-                for (arch_mpu_region const& r : t.mpu)
-                {
-                    if ((r.attr & ARCH_MPU_DEV) != 0
-                        and grant_ranges_overlap(base, last, r.base, r.base + r.size - 1u))
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
             return false;
@@ -142,15 +131,35 @@ namespace kickos
 
     bool dev_window_held_by(uintptr_t base, size_t size, Task const* t)
     {
-        return dev_window_held(base, size, t, true);
+        return t != nullptr and holds_dev_window(*t, base, size);
     }
 
     bool dev_window_free(uintptr_t base, size_t size)
     {
-        return not dev_window_held(base, size, nullptr, false);
+        for (Task const& t : kernel().tasks())
+        {
+            if (holds_dev_window(t, base, size))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
-    bool memory_type_free(uintptr_t base, size_t size, uint32_t attr, Thread const* except)
+    namespace
+    {
+        // The bytes a stack's own region covers, 0 for none.
+        size_t stack_extent(size_t stack_size)
+        {
+            if (stack_size == 0)
+            {
+                return 0;
+            }
+            return arch_ram_region_size(stack_size);
+        }
+    }
+
+    bool memory_type_free(uintptr_t base, size_t size, uint32_t attr, Task const* except)
     {
         uintptr_t const last = base + size - 1u;
 #if KICKOS_AMP_SHARE
@@ -179,14 +188,13 @@ namespace kickos
                 }
             }
         }
-        for (int i = 0; i < k.threads.next; i++)
+        for (Task const& t : k.tasks())
         {
-            Thread const& t = k.threads.slots()[i];
-            if (&t == except or t.state == ThreadState::EXITED)
+            if (&t == except or t.domain == domain_kernel())
             {
                 continue;
             }
-            for (arch_mpu_region const& r : t.mpu)
+            for (arch_mpu_region const& r : t.set)
             {
                 if ((r.attr & (ARCH_MPU_DEV | ARCH_MPU_X)) == 0
                     and ((r.attr ^ attr) & ARCH_MPU_NOCACHE) != 0
@@ -196,14 +204,29 @@ namespace kickos
                 }
             }
         }
+        // Every stack is cacheable, those of `except` too.
+        for (int i = 0; (attr & ARCH_MPU_NOCACHE) != 0 and i < k.threads.next; i++)
+        {
+            Thread const& t = k.threads.slots()[i];
+            if (t.state == ThreadState::EXITED or t.stack_size == 0)
+            {
+                continue;
+            }
+            uintptr_t const stack = reinterpret_cast<uintptr_t>(t.stack_base);
+            if (grant_ranges_overlap(base, last, stack,
+                                     stack + stack_extent(t.stack_size) - 1u))
+            {
+                return false;
+            }
+        }
         return true;
     }
 
 #if KICKOS_ARCH_HAS_PORTS
     static_assert(KICKOS_MAX_THREAD_WINDOWS <= KICKOS_ARCH_PORT_RANGES,
-                  "a thread's full window list would not fit its port set");
+                  "a task's full window list would not fit its port set");
     static_assert(KICKOS_MAX_THREAD_WINDOWS <= 4 and KICKOS_ARCH_PORT_RANGES <= 4,
-                  "arch_context::port_places holds each range's place in two bits");
+                  "arch_port_set::places holds each range's place in two bits");
 
     bool port_aperture_ok(uintptr_t base, size_t count)
     {
@@ -220,17 +243,11 @@ namespace kickos
     bool port_window_free(uintptr_t base, size_t count)
     {
         uintptr_t const last = base + count - 1u;
-        Kernel& k = kernel();
-        for (int i = 0; i < k.threads.next; i++)
+        for (Task const& t : kernel().tasks())
         {
-            Thread const& t = k.threads.slots()[i];
-            if (t.state == ThreadState::EXITED)
+            for (uint8_t r = 0; r < t.ports.count; r++)
             {
-                continue;
-            }
-            for (uint8_t r = 0; r < t.ctx.port_count; r++)
-            {
-                if (grant_ranges_overlap(base, last, t.ctx.ports[r].base, t.ctx.ports[r].last))
+                if (grant_ranges_overlap(base, last, t.ports.range[r].base, t.ports.range[r].last))
                 {
                     return false;
                 }
@@ -254,86 +271,46 @@ namespace kickos
         return attr;
     }
 
-    namespace
-    {
-#if KICKOS_ARCH_HAS_PORTS
-        // A port window's record is the context's port set, which the switch loads.
-        void seat_ports(Thread* t, ThreadAttr const& attr)
-        {
-            for (uint16_t i = 0; i < attr.window_count; i++)
-            {
-                kos_window const& w = attr.windows[i];
-                if (w.kind == KOS_WINDOW_PORTS)
-                {
-                    uint8_t const r = t->ctx.port_count;
-                    t->ctx.ports[r].base = static_cast<uint16_t>(w.base);
-                    t->ctx.ports[r].last = static_cast<uint16_t>(w.base + w.size - 1u);
-                    t->ctx.port_places =
-                        static_cast<uint8_t>(t->ctx.port_places | ((i & 3u) << (2u * r)));
-                    t->ctx.port_count++;
-                }
-            }
-        }
+    // Code (unless the unit holds it apart), static data and the task's shared block come first.
+#if not KICKOS_HAVE_ASPACE
+#ifdef ARCH_MPU_CODE_WINDOW_FIXED
+    static_assert(KICKOS_MAX_THREAD_WINDOWS + 2 <= KICKOS_TASK_REGIONS,
+#else
+    static_assert(KICKOS_MAX_THREAD_WINDOWS + 3 <= KICKOS_TASK_REGIONS,
+#endif
+                  "a task's full window list would not fit its region set");
 #endif
 
-        // Adds the spawn's windows to a region set. noinline: the loop's locals would
-        // otherwise widen thread_create's frame, which sits on the armv7m SVC chain.
-        __attribute__((noinline)) bool seat_windows(MpuSet& set, ThreadAttr const& attr)
+    void task_window_seat(Task* t, kos_window const& w, uint8_t place)
+    {
+        if (w.kind == KOS_WINDOW_PORTS)
         {
-            bool fitted = true;
-            for (uint16_t i = 0; i < attr.window_count; i++)
-            {
-                kos_window const& w = attr.windows[i];
 #if KICKOS_ARCH_HAS_PORTS
-                if (w.kind == KOS_WINDOW_PORTS)
-                {
-                    continue;
-                }
+            struct arch_port_set& p = t->ports;
+            p.range[p.count].base = static_cast<uint16_t>(w.base);
+            p.range[p.count].last = static_cast<uint16_t>(w.base + w.size - 1u);
+            p.places = static_cast<uint8_t>(p.places | ((place & 3u) << (2u * p.count)));
+            p.count++;
 #endif
+            return;
+        }
+        // A device window is exact, NEVER rounded: rounding would over-grant the neighbouring
+        // registers. A memory window takes the extent kos_ram_alloc reserved.
+        size_t size = w.size;
+        uint32_t rights = ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV;
+        if (w.kind == KOS_WINDOW_MEMORY)
+        {
 #if KICKOS_HAVE_ASPACE
-                // A memory window's record is its mapping in the range list alone, the region
-                // set here being validation for addresses this thread reaches at their own base.
-                if (w.kind == KOS_WINDOW_MEMORY)
-                {
-                    continue;
-                }
+            return; // its record is its mapping in the range list
+#else
+            size = ram_grant_extent(w.size);
+            rights = window_memory_attr(w.flags);
+            grant_sync(nullptr, w.base, size, rights);
 #endif
-                // A device window is exact, NEVER rounded: rounding would over-grant the
-                // neighbouring registers. A memory window takes the extent kos_ram_alloc
-                // reserved.
-                size_t size = w.size;
-                uint32_t rights = ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV;
-                if (w.kind == KOS_WINDOW_MEMORY)
-                {
-                    size = ram_grant_extent(w.size);
-                    rights = window_memory_attr(w.flags);
-                }
-                fitted = set.add_window(w.base, size, rights, static_cast<uint8_t>(i), w.flags)
-                         and fitted;
-            }
-            return fitted;
         }
-
+        bool const seated = t->set.add_window(w.base, size, rights, place, w.flags);
+        KICKOS_ASSERT(seated);
     }
-
-#if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
-    bool stack_type_free(uintptr_t base, size_t size, kos_window const* list, uint16_t n)
-    {
-        uintptr_t const last = base + size - 1u;
-        for (uint16_t i = 0; i < n; i++)
-        {
-            kos_window const& w = list[i];
-            if (w.kind == KOS_WINDOW_MEMORY
-                and (window_memory_attr(w.flags) & ARCH_MPU_NOCACHE) != 0
-                and grant_ranges_overlap(base, last, w.base,
-                                         w.base + arch_ram_region_size(w.size) - 1u))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-#endif
 
 #if not KICKOS_HAVE_ASPACE
     int ram_region_admit(Thread const* granter, uintptr_t base, size_t size, uint32_t attr,
@@ -358,10 +335,10 @@ namespace kickos
         {
             return -KOS_EPERM;
         }
-        Thread const* except = nullptr;
+        Task const* except = nullptr;
         if (how == RAM_ADMIT_SELF)
         {
-            except = granter;
+            except = granter->task;
         }
         if (not memory_type_free(base, rsz, attr, except))
         {
@@ -381,106 +358,67 @@ namespace kickos
         return ram_region_admit(granter, base, size, ARCH_MPU_R | ARCH_MPU_W, RAM_ADMIT_GRANT);
     }
 
-    int thread_self_grant(Thread* c, uintptr_t base, size_t size, uint32_t attr)
+    int task_self_grant(Thread* c, uintptr_t base, size_t size, uint32_t attr, Held held)
     {
         int const arc = ram_region_admit(c, base, size, attr, RAM_ADMIT_SELF);
         if (arc != 0)
         {
             return arc;
         }
+        MpuSet& set = c->task->set;
         size_t const rsz = ram_grant_extent(size);
-#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU
-        if (not c->mpu.retyping_expressible(base, rsz, attr))
+#if KICKOS_MEMORY_ENFORCED and KICKOS_REGION_UNIT
+        if (not set.retyping_expressible(base, rsz, attr))
         {
             return -KOS_EINVAL;
         }
+        arch_mpu_region const r = {base, rsz, attr};
+        for (ListNode* n = c->task->members.head; n != nullptr; n = n->next)
+        {
+            Thread const* const m = KICKOS_CONTAINER_OF(n, Thread, member);
+            if (not set.admits_stack_beside(reinterpret_cast<uintptr_t>(m->stack_base),
+                                            stack_extent(m->stack_size), r))
+            {
+                return -KOS_EINVAL;
+            }
+        }
 #endif
-        grant_sync(&c->mpu, base, rsz, attr);
-        // Retyped in place: two overlapping descriptors of one block would conflict.
-        if (not c->mpu.add_enforced_retyping(base, rsz, attr))
+        if (not set.has_room(base, rsz))
         {
             return -KOS_ENOMEM;
+        }
+        // Nothing refuses from here on.
+        grant_sync(&set, base, rsz, attr);
+        // Retyped in place: two overlapping descriptors of one block would conflict.
+        bool const seated = set.add_enforced_retyping(base, rsz, attr);
+        KICKOS_ASSERT(seated);
+#if KICKOS_REGION_UNIT
+        for (ListNode* n = c->task->members.head; n != nullptr; n = n->next)
+        {
+            thread_stack_seat(KICKOS_CONTAINER_OF(n, Thread, member));
         }
         // Must be effective BEFORE the return: the caller's next instruction may
         // dereference the region, and on a deferred-switch arch apply() only STASHES.
         // apply_now and NOT apply plus commit: a switch to another thread may already be
         // pended, and the pair would leave its epilogue the caller's image to program.
-        c->mpu.apply_now();
+        set.apply_now(&c->stack_slot);
+#endif
+        // Last: it can switch.
+        if ((attr & ARCH_MPU_NOCACHE) != 0)
+        {
+            word_reach_lost(c->task, base, rsz, held);
+        }
         return 0;
     }
 #endif
 
-#if KICKOS_ARCH_ARENA_DCACHE and not KICKOS_HAVE_ASPACE
-    __attribute__((noinline)) void thread_region_sync(Thread const* t)
+#if KICKOS_REGION_UNIT
+    void thread_stack_seat(Thread* t)
     {
-        for (uint32_t place = 0; place < KICKOS_MAX_THREAD_WINDOWS; place++)
-        {
-            uint8_t flags = 0;
-            arch_mpu_region const* const r = t->mpu.window(place, &flags);
-            if (r != nullptr)
-            {
-                grant_sync(nullptr, r->base, r->size, r->attr);
-            }
-        }
-        // A non-cacheable data region was synced when its task was created, and owes nothing
-        // per member.
-        Domain const* const d = thread_domain(t);
-        if (d != nullptr and d != domain_kernel() and domain_region_count(d) != 0)
-        {
-            arch_mpu_region const* const r = domain_region_at(d, 0);
-            if ((r->attr & ARCH_MPU_NOCACHE) == 0)
-            {
-                grant_sync(nullptr, r->base, r->size, r->attr);
-            }
-        }
-        if (t->stack_base != nullptr and t->stack_size != 0)
-        {
-            grant_sync(nullptr, reinterpret_cast<uintptr_t>(t->stack_base),
-                       arch_ram_region_size(t->stack_size), ARCH_MPU_R | ARCH_MPU_W);
-        }
+        t->task->set.encode_stack(reinterpret_cast<uintptr_t>(t->stack_base),
+                                  stack_extent(t->stack_size), &t->stack_slot);
     }
 #endif
-
-    // Assembles into `set` the region set a thread spawned with `attr` on this stack carries, in
-    // its task's domain `dom`, and answers whether all of it fitted. An unprivileged thread has no
-    // background region, so its set is explicit: app code and static data, its task's domain
-    // regions, its own windows and its own stack, sized to what this MPU can describe.
-    //
-    // Portable code may rely only on the floor, that a thread-scoped grant reaches its HOLDER; a
-    // region backend also makes the stack private, and a translating backend maps it task-wide.
-    static bool thread_regions_assemble(MpuSet& set, Domain const* dom, Task const* task,
-                                        ThreadAttr const& attr, void* stack_base,
-                                        size_t stack_size)
-    {
-        set.clear();
-        if (not attr.privileged)
-        {
-            set.append_statics(task_image(task));
-        }
-        // The whole set MUST fit: a truncated set that drops the thread's own stack would fault
-        // it on its own memory.
-        bool fitted = true;
-        if (dom != nullptr)
-        {
-            size_t const dn = domain_region_count(dom);
-            for (size_t i = 0; i < dn; i++)
-            {
-                arch_mpu_region const* const dr = domain_region_at(dom, i);
-                fitted = set.add(dr->base, dr->size, dr->attr) and fitted;
-            }
-        }
-        if (not attr.privileged)
-        {
-            fitted = seat_windows(set, attr) and fitted;
-        }
-        if (not attr.privileged and stack_base != nullptr and stack_size != 0)
-        {
-            fitted = set.add(reinterpret_cast<uintptr_t>(stack_base),
-                             arch_ram_region_size(stack_size), ARCH_MPU_R | ARCH_MPU_W)
-                     and fitted;
-        }
-        return fitted;
-    }
 
     // idle/root only, and neither can fail here: no grant is requested and both are among the
     // first task-pool slots, so derr is never set.
@@ -494,42 +432,6 @@ namespace kickos
         }
         return task_for(caller, &derr);
     }
-
-#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
-    MpuSet const* thread_regions_stage(Domain const* dom, ThreadAttr const& attr,
-                                       void* stack_base, size_t stack_size)
-    {
-        MpuSet& set = kernel().spawn_regions;
-        bool const fitted
-            = thread_regions_assemble(set, dom, attr.task, attr, stack_base, stack_size);
-        KICKOS_ASSERT(fitted);
-        return &set;
-    }
-
-    void thread_regions_boot(ThreadAttr& attr, void* stack_base, size_t stack_size)
-    {
-        if (attr.task == nullptr)
-        {
-            attr.task = thread_task_resolve(attr);
-        }
-        MpuSet const* const set =
-            thread_regions_stage(task_domain(attr.task), attr, stack_base, stack_size);
-        if (not set->overlaps_expressible())
-        {
-            kpanic(diag::kBootRegionsOverlap);
-        }
-        attr.regions = set;
-    }
-#endif
-
-    // Code (unless the unit holds it apart), static data, the task's data region and the stack
-    // come first.
-#ifdef ARCH_MPU_CODE_WINDOW_FIXED
-    static_assert(KICKOS_MAX_THREAD_WINDOWS + 3 <= KICKOS_MPU_MAX_REGIONS,
-#else
-    static_assert(KICKOS_MAX_THREAD_WINDOWS + 4 <= KICKOS_MPU_MAX_REGIONS,
-#endif
-                  "a thread's full window list would not fit its region set");
 
     void thread_create(Thread* t, void (*entry)(void*), void* arg,
                        void* stack_base, size_t stack_size, ThreadAttr const& attr)
@@ -607,38 +509,33 @@ namespace kickos
         }
 #endif
 
-#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
-        KICKOS_ASSERT(attr.regions != nullptr);
-        t->mpu = *attr.regions;
-#else
-        bool const fitted = thread_regions_assemble(t->mpu, thread_domain(t), t->task, attr,
-                                                    stack_base, stack_size);
-        KICKOS_ASSERT(fitted);
+#if KICKOS_MEMORY_ENFORCED and KICKOS_REGION_UNIT
+        // idle's and root's: no spawn judged them.
+        if (not t->task->set.admits_stack(reinterpret_cast<uintptr_t>(stack_base),
+                                          stack_extent(stack_size)))
+        {
+            kpanic(diag::kBootRegionsOverlap);
+        }
+#endif
+#if KICKOS_REGION_UNIT
+        thread_stack_seat(t);
 #endif
 #if KICKOS_ARCH_HAS_PORTS
-        if (not attr.privileged)
-        {
-            seat_ports(t, attr);
-        }
+        t->ctx.ports = &t->task->ports;
 #endif
-#if KICKOS_ARCH_ARENA_DCACHE and not KICKOS_HAVE_ASPACE
-        if (not attr.privileged)
+        if (not attr.privileged and stack_size != 0)
         {
-            thread_region_sync(t);
-        }
-#endif
-
-        // Rule 7 backstop: no assembled region may overlap a kernel-reserved block.
+            uintptr_t const stack = reinterpret_cast<uintptr_t>(stack_base);
+            size_t const extent = arch_ram_region_size(stack_size);
+            grant_sync(nullptr, stack, extent, ARCH_MPU_R | ARCH_MPU_W);
 #if KICKOS_MEMORY_ENFORCED
-        for (arch_mpu_region const& r : t->mpu)
-        {
-            KICKOS_ASSERT(not grant_hits_reserved(r.base, r.size));
-        }
+            // Rule 7 backstop: no region may overlap a kernel-reserved block.
+            KICKOS_ASSERT(not grant_hits_reserved(stack, extent));
 #endif
+        }
 
-        // The carve comes off the low end of the thread's own stack, inside the region added
-        // above, and raising stack_lo past it keeps the thread's SP out of its own libc state
-        // and thread_local storage.
+        // The carve comes off the low end of the thread's own stack, inside its region, and raising
+        // stack_lo past it keeps the thread's SP out of its own libc state and thread_local storage.
         void* const carve_home = tls_carve(t, stack_base, stack_size);
         void* ustack = stack_base;
         size_t usize = stack_size;

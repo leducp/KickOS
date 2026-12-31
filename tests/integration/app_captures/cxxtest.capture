@@ -19,6 +19,8 @@
 KickOS full-C++ opt-in test
 PASS: app constructors ran in main's thread
 PASS: app statics in the app image's window
+std::thread in a peer: 0
+PASS: a std::thread reaches its task's window
 PASS: two threads' first throws at once are both caught
 PASS: exception caught by exact type
 PASS: exception caught by std::exception base

@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// RX72M (RXv3) LED6 blink: per-thread peripheral isolation on the RX MPU, which is CPU-side and
+// RX72M (RXv3) LED6 blink: per-task peripheral isolation on the RX MPU, which is CPU-side and
 // checks every user-mode access to the whole address space, the SFR aperture included (UM
 // r01uh0804ej0120 sec.17.1, Table 17.1). The task's entry opens P80 through the GPIO class,
 // probes kos_periph_enable as the window's holder, drives and reads back LED6 through the port
-// window its composition grants, then a child thread holding no window probes the same call and
-// writes the console pin's function select in the MPC, which nothing grants: the fault kills the
-// child and ends the task.
+// window its composition grants, and has a std::thread, passed nothing, drive it through the same
+// window. Then the poker, a task holding no window (poke.cc), probes the same call and writes the
+// console pin's function select in the MPC, which nothing grants: the fault kills it.
 //
 // LED6 is P80, active-low (board UM r12uz0098ej0110 Table 5-9).
 
+#include "rxdrv.h"
+
+#include <kickos/apps/peer_run.h>
 #include <kickos/chip_limits.h>
-#include <kickos/chip_mmap.h>
 #include <kickos/driver/gpio.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -22,10 +24,14 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include <thread>
+
 // Without enforcement the ungranted write lands and prints an isolation-failure line.
 #if !KICKOS_HAVE_MPU
 #error "rxdrv requires enforcement: build the board's base variant, not its flat one"
 #endif
+
+using namespace rxdrv;
 
 namespace
 {
@@ -35,52 +41,27 @@ namespace
     // byte but its ASEL bit, [8] the PORTm.PMR bit value, [9] arm the PFS write.
     constexpr uint32_t PINMUX_PMR = 1u << 8;
     constexpr uint32_t PINMUX_PFS_EN = 1u << 9;
-    constexpr uint32_t PFS_PSEL_HIZ = 0x00u; // general I/O
     constexpr uint32_t PFS_ASEL = 0x80u;     // the ADC's or the DAC's pin
-
-    // PB1PFS (UM sec.23.2): PFS block at MPC + 0x40, one byte per pin, eight per port, which is
-    // how the chip file numbers a pin.
-    constexpr uintptr_t PB1PFS = kickos::rx::mmap::MPC + 0x40u + KICKOS_PIN_PB1;
 
     constexpr int DRIVER_BLINKS = 10;
     constexpr uint64_t HALF_PERIOD_NS = 250000000ull;
+    constexpr int64_t SETTLE_NS = 1000000;
 
-    inline volatile uint8_t& r8(uintptr_t a)
+    // Static: a thread's stack is its own. Bit 1 is the pad read after the set, bit 0 after the
+    // clear.
+    struct kos_gpio g_led6;
+    int g_sibling_pad = -1;
+
+    void sibling_drive()
     {
-        return *reinterpret_cast<volatile uint8_t*>(a);
-    }
-
-    void verdict(char const* what, int rc, int want)
-    {
-        char const* v = "FAIL";
-        if (rc == want)
-        {
-            v = "PASS";
-        }
-        char m[80];
-        ksnprintf(m, sizeof(m), "[rxdrv] %s %s rc %d (want %d)\n", v, what, rc, want);
-        kos::print(m);
-    }
-
-    struct PokeArg
-    {
-        uintptr_t win; // never dereferenced as memory by a thread that does not hold it
-        uint32_t place; // where the entry thread holds the window
-    };
-
-    // Holds no window.
-    void poker(void* arg)
-    {
-        PokeArg const* const poke = static_cast<PokeArg const*>(arg);
-        // The refusal contract: the call never reaches the chip for a place that holds no device
-        // window in the calling thread.
-        verdict("periph_enable non-holder", kos_periph_enable(poke->place), -KOS_EBADF);
-
-        // A plain store, so the report names the escalating write: an RMW would fault on its read.
-        kos::print("[rxdrv] poking UNGRANTED MPC PB1PFS @ 0x0008C199 (expect MPU FAULT)\n");
-        r8(PB1PFS) = PFS_PSEL_HIZ;
-
-        kos::print("[rxdrv] UNGRANTED ACCESS DID NOT FAULT (MPU not enforcing)\n");
+        kos_gpio_set(&g_led6, g_led6.mask);
+        kos_sleep_for(kos_ns(SETTLE_NS));
+        int const hi = static_cast<int>(kos_gpio_read(&g_led6));
+        kos_gpio_clear(&g_led6, g_led6.mask);
+        kos_sleep_for(kos_ns(SETTLE_NS));
+        int const lo = static_cast<int>(kos_gpio_read(&g_led6));
+        kos_gpio_set(&g_led6, g_led6.mask);
+        g_sibling_pad = (hi << 1) | lo;
     }
 }
 
@@ -94,12 +75,11 @@ int main(int, char**)
         exit(1);
     }
 
-    struct kos_gpio led6;
     // It starts high, the LED off.
     struct kos_gpio_mode mode = {};
     mode.direction = KOS_GPIO_OUTPUT;
     mode.level = 1;
-    int const opened = kos_gpio_open(&led6, "/dev/gpio0", &mode);
+    int const opened = kos_gpio_open(&g_led6, "/dev/gpio0", &mode);
     char m[64];
     ksnprintf(m, sizeof(m), "[rxdrv] gpio P80 open rc %d\n", opened);
     kos::print(m);
@@ -136,19 +116,19 @@ int main(int, char**)
     verdict("periph_enable holder", kos_periph_enable(kos_window_index(window)), 0);
 
     // The same again, on a pin that already drives.
-    verdict("gpio config", kos_gpio_config(&led6, led6.mask, &mode), 0);
+    verdict("gpio config", kos_gpio_config(&g_led6, g_led6.mask, &mode), 0);
     kos::print("[rxdrv] blinking LED6 (P80) via the port window\n");
 
     // The read is of the pad, not of the latch (UM sec.22.3.3): the console-visible proof the pin moved.
     bool ok = true;
     for (int i = 0; i < DRIVER_BLINKS; i++)
     {
-        kos_gpio_clear(&led6, led6.mask);
+        kos_gpio_clear(&g_led6, g_led6.mask);
         kos_sleep_for(kos_ns(HALF_PERIOD_NS));
-        int const lo = static_cast<int>(kos_gpio_read(&led6));
-        kos_gpio_set(&led6, led6.mask);
+        int const lo = static_cast<int>(kos_gpio_read(&g_led6));
+        kos_gpio_set(&g_led6, g_led6.mask);
         kos_sleep_for(kos_ns(HALF_PERIOD_NS));
-        int const hi = static_cast<int>(kos_gpio_read(&led6));
+        int const hi = static_cast<int>(kos_gpio_read(&g_led6));
 
         char s[64];
         ksnprintf(s, sizeof(s), "[rxdrv] blink %d pad=0/%d pad=1/%d\n", i + 1, lo, hi);
@@ -167,16 +147,30 @@ int main(int, char**)
         kos::print("[rxdrv] FAIL (pad did not track the drive)\n");
     }
 
-    static PokeArg poke;
-    poke.win = win;
-    poke.place = kos_window_index(window);
-    auto const child = kos::thread::create(poker, &poke, "rxpoke", 10);
-    if (not child.valid())
+    std::thread sibling(sibling_drive);
+    sibling.join();
+    verdict("std::thread drives the pad", g_sibling_pad, 2);
+
+    char place[12];
+    ksnprintf(place, sizeof(place), "%x", static_cast<unsigned>(kos_window_index(window)));
+    char const* const argv[] = {"rxpoke", place, nullptr};
+    kos_task_params params = {};
+    params.argv = argv;
+    kos_task_t poker = KOS_TASK_NONE;
+    int const created = kickos::apps::create_peer("rxdrv_poke", params, &poker);
+    if (created != 0)
     {
-        ksnprintf(m, sizeof(m), "[rxdrv] ERROR: poker spawn rc %d\n", child.error());
+        ksnprintf(m, sizeof(m), "[rxdrv] ERROR: poker create rc %d\n", created);
         kos::print(m);
         exit(1);
     }
-    (void)child.join();
-    exit(1);
+    int status = 0;
+    while (kickos::apps::wait_dead(poker, &status, std::chrono::seconds{1}) == -KOS_ETIMEDOUT)
+    {
+    }
+    if (status != KOS_EXIT_FAULT)
+    {
+        exit(1);
+    }
+    return 0;
 }

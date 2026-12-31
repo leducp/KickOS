@@ -93,8 +93,8 @@ Chapter 7.4, *[Privilege is three axes, not one
 bit](privilege-is-three-axes-not-one-bit.md)*, explains why it lives beside the
 table and not in it.
 
-**Memory and device windows, enforced by hardware.** A thread reaches the memory
-and the device registers it was granted, and nothing else; the MPU or MMU checks
+**Memory and device windows, enforced by hardware.** A thread reaches its own stack, and the
+memory and the device registers its task was granted, and nothing else; the MPU or MMU checks
 every load and store. Read, write and execute are therefore not capability
 rights: they live in the protection hardware's descriptors, and a copy in the
 capability would be a second truth. A grant is also **authenticated**: a task may

@@ -121,7 +121,7 @@ namespace kickos
                 static void arm(Thread* t)
                 {
                     testfix::seat_authority(t, AUTH_TASKS | AUTH_MEMORY);
-                    ASSERT_TRUE(t->mpu.add(reinterpret_cast<uintptr_t>(&g_params),
+                    ASSERT_TRUE(t->task->set.add(reinterpret_cast<uintptr_t>(&g_params),
                                            sizeof(g_params), ARCH_MPU_R | ARCH_MPU_W));
                 }
 
@@ -154,7 +154,7 @@ namespace kickos
                         Task* const t = task_resolve(g_params.out);
                         *made = KICKOS_CONTAINER_OF(t->members.head, Thread, member);
                         testfix::seat_authority(*made, AUTH_TASKS | AUTH_MEMORY);
-                        (void)(*made)->mpu.add(reinterpret_cast<uintptr_t>(&g_params),
+                        (void)(*made)->task->set.add(reinterpret_cast<uintptr_t>(&g_params),
                                                sizeof(g_params), ARCH_MPU_R | ARCH_MPU_W);
                     }
                     return rc;
@@ -188,7 +188,7 @@ namespace kickos
 
                 static void hold_device(Thread* t)
                 {
-                    ASSERT_TRUE(t->mpu.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE,
+                    ASSERT_TRUE(t->task->set.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE,
                                                   ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV, PLACE, 0));
                 }
 
@@ -201,7 +201,7 @@ namespace kickos
 
                 static arch_mpu_region const* region_at(Thread const* t, uintptr_t base)
                 {
-                    for (arch_mpu_region const& r : t->mpu)
+                    for (arch_mpu_region const& r : t->task->set)
                     {
                         if (r.base == base)
                         {
@@ -300,6 +300,74 @@ namespace kickos
                 }
             }
 
+            // Every stack is cacheable: a block one lies in is not taken uncached, whichever thread of
+            // the task asks. Taken cacheable, it covers the stack.
+            TEST_F(RamLife, a_block_a_live_stack_lies_in_keeps_its_memory_type)
+            {
+                Thread* t = nullptr;
+                ASSERT_EQ(create(creator_, 0, &t), 0);
+                uintptr_t const blk = reserve(t, 2u * BLOCK);
+                ASSERT_NE(blk, 0u);
+                Thread* const mate = seat_pool(KICKOS_SEAM_THREAD_SLOTS - 1, PRIO_TASK);
+                join_task(mate, t->task);
+                mate->stack_base = reinterpret_cast<void*>(blk + BLOCK);
+                mate->stack_size = BLOCK;
+                {
+                    IrqLock lock;
+                    thread_stack_seat(mate);
+                }
+                ASSERT_EQ(mate->stack_slot.size, BLOCK);
+                for (Thread* const c : {t, mate})
+                {
+                    current(c);
+                    EXPECT_EQ(static_cast<int>(syscall_dispatch(KOS_SYS_MEM_SELF_GRANT, blk, 2u * BLOCK,
+                                                                KOS_MEM_NOCACHE, 0, 0)),
+                              -KOS_EBUSY);
+                    EXPECT_EQ(region_at(c, blk), nullptr) << "a refused grant left a region";
+                    EXPECT_EQ(mate->stack_slot.size, BLOCK);
+                }
+                current(t);
+                EXPECT_EQ(syscall_dispatch(KOS_SYS_MEM_SELF_GRANT, blk, 2u * BLOCK, 0, 0, 0), 0u);
+                EXPECT_NE(region_at(mate, blk), nullptr) << "a sibling is left without the grant";
+                EXPECT_EQ(mate->stack_slot.size, 0u);
+            }
+
+            // This chip's descriptors carry no memory type: the kernel's record alone tells it.
+            TEST_F(RamLife, a_grant_of_another_type_changes_the_record_of_its_own_block)
+            {
+                Thread* t = nullptr;
+                ASSERT_EQ(create(creator_, 0, &t), 0);
+                uintptr_t const blk = reserve(t);
+                ASSERT_NE(blk, 0u);
+                uint32_t const types[] = {0u, KOS_MEM_NOCACHE, 0u};
+                for (uint32_t const type : types)
+                {
+                    current(t);
+                    ASSERT_EQ(syscall_dispatch(KOS_SYS_MEM_SELF_GRANT, blk, BLOCK, type, 0, 0), 0u);
+                    arch_mpu_region const* const r = region_at(t, blk);
+                    ASSERT_NE(r, nullptr);
+                    EXPECT_EQ((r->attr & ARCH_MPU_NOCACHE) != 0, type == KOS_MEM_NOCACHE);
+                    IrqLock lock;
+                    int const stack = ram_stack_admit(t, blk, BLOCK);
+                    if (type == KOS_MEM_NOCACHE)
+                    {
+                        EXPECT_EQ(stack, -KOS_EBUSY);
+                    }
+                    else
+                    {
+                        EXPECT_EQ(stack, 0);
+                    }
+                }
+                // A part of a block held whole is reached as it is.
+                uintptr_t const wide = reserve(t, 2u * BLOCK);
+                ASSERT_NE(wide, 0u);
+                current(t);
+                ASSERT_EQ(syscall_dispatch(KOS_SYS_MEM_SELF_GRANT, wide, 2u * BLOCK, 0, 0, 0), 0u);
+                EXPECT_EQ(syscall_dispatch(KOS_SYS_MEM_SELF_GRANT, wide, BLOCK, KOS_MEM_NOCACHE, 0, 0),
+                          0u);
+                EXPECT_EQ(region_at(t, wide)->attr, ARCH_MPU_R | ARCH_MPU_W);
+            }
+
             // A window lent from the range ends with its borrower, which ends with the lender: the
             // next life waits for the borrower, whatever order the two die in.
             TEST_F(RamLife, a_borrower_keeps_the_range_from_the_next_life_until_it_is_gone)
@@ -311,7 +379,7 @@ namespace kickos
                 Thread* borrower = nullptr;
                 ASSERT_EQ(create(t, 1, &borrower, lent), 0);
                 bool reaches = false;
-                for (arch_mpu_region const& r : borrower->mpu)
+                for (arch_mpu_region const& r : borrower->task->set)
                 {
                     reaches = reaches or r.base == lent;
                 }
@@ -386,16 +454,41 @@ namespace kickos
                 Thread* t = nullptr;
                 ASSERT_EQ(create(creator_, 1, &t), 0);
                 hold_device(t);
-                MpuSet const held = t->mpu;
-                while (t->mpu.add(reinterpret_cast<uintptr_t>(&g_params), sizeof(g_params), ARCH_MPU_R | ARCH_MPU_W))
+                MpuSet const held = t->task->set;
+                while (t->task->set.add(reinterpret_cast<uintptr_t>(&g_params), sizeof(g_params),
+                                        ARCH_MPU_R | ARCH_MPU_W))
                 {
                 }
                 EXPECT_EQ(dma_get(t), -KOS_ENOMEM);
-                t->mpu = held;
+                t->task->set = held;
                 uintptr_t const at = dma_block(0).at;
                 memset(reinterpret_cast<void*>(at), 0xA5, DMA_BYTES);
                 ASSERT_EQ(dma_get(t), 0);
                 EXPECT_TRUE(clear(at, DMA_BYTES));
+            }
+
+            // The clear runs with interrupts open: a sibling may ask in the middle of it.
+            TEST_F(RamLife, a_block_a_live_sibling_clears_is_eagain_and_a_dying_one_s_is_not)
+            {
+                Thread* t = nullptr;
+                ASSERT_EQ(create(creator_, 1, &t), 0);
+                hold_device(t);
+                Thread* const mate = seat_pool(KICKOS_SEAM_THREAD_SLOTS - 1, PRIO_TASK);
+                join_task(mate, t->task);
+                {
+                    IrqLock lock;
+                    dma_block(0).clearing =
+                        kernel().threads.handle_for(kernel().threads.index_of(mate)) + 1u;
+                }
+                memset(reinterpret_cast<void*>(dma_block(0).at), 0xA5, DMA_BYTES);
+                EXPECT_EQ(dma_get(t), -KOS_EAGAIN);
+                EXPECT_EQ(region_at(t, dma_block(0).at), nullptr);
+                mate->dying = true;
+                EXPECT_EQ(dma_get(t), 0);
+                EXPECT_TRUE(clear(dma_block(0).at, DMA_BYTES));
+                EXPECT_EQ(dma_block(0).clearing, 0u);
+                mate->dying = false;
+                EXPECT_EQ(dma_get(mate), 0) << "a sibling's later call answers the same block";
             }
 
             TEST_F(RamLife, a_dma_call_s_refusals_answer_in_the_order_the_header_gives)
@@ -407,7 +500,7 @@ namespace kickos
                 EXPECT_EQ(dma_get(t, 0, PLACE, out + 1u), -KOS_EFAULT);
                 EXPECT_EQ(dma_get(t, 0, PLACE, STUB_DEVICE_BASE), -KOS_EFAULT);
                 EXPECT_EQ(dma_get(t, 0), -KOS_EBADF);
-                ASSERT_TRUE(t->mpu.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE / 2u,
+                ASSERT_TRUE(t->task->set.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE / 2u,
                                               ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV, 0, 0));
                 EXPECT_EQ(dma_get(t, 0, 0), -KOS_ENOENT) << "a part of the window is another window";
                 hold_device(t);

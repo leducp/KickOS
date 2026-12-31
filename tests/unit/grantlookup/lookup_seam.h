@@ -22,7 +22,7 @@
 
 namespace seam
 {
-    // The calling thread's spawn windows, in place order.
+    // The calling task's windows, in place order.
     extern std::vector<kos_window> windows;
     // What a refused kos_window_get leaves in *out, which the kernel never writes.
     extern kos_window stale;

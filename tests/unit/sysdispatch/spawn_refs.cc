@@ -93,7 +93,7 @@ namespace kickos
                     attach_caps(spawner, KICKOS_SEAM_CAP_WIDTH);
                     testfix::seat_authority(spawner, KOS_AUTH_TASKS);
                     k.current(kickos_kernel_core()) = spawner;
-                    EXPECT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_refs),
+                    EXPECT_TRUE(spawner->task->set.add(reinterpret_cast<uintptr_t>(&g_refs),
                                                  sizeof(g_refs), ARCH_MPU_R | ARCH_MPU_W));
                     IrqLock lock;
                     for (int g = 0; g < GRANTS; g++)

@@ -181,7 +181,7 @@ distinct point about the arch/chip seam:
   the ARM core MPU). It is also the chip that proved a protection unit on a *bus-slave*
   port cannot gate peripherals at all (see *Memory domains*).
 - **XMC4800** -- Cortex-M4F, ARMv7-M PMSA: the M2 reference pair's ARM half, and the canonical
-  per-thread peripheral-isolation proof (a granted MMIO window works, an ungranted poke faults).
+  per-task peripheral-isolation proof (a granted MMIO window works, an ungranted poke faults).
 - **RP2040/Pico** -- Cortex-M0+, ARMv6-M PMSA core MPU (8 regions).
 - **RP2350/pizero2350** -- Cortex-M33: ARMv8-M **PMSAv8**, a different descriptor shape
   (`base`+`limit` with MAIR indirection, not pow2 sizes) reached through the same seam.
@@ -574,7 +574,7 @@ privileged over another -- **the tick is not special.**
 6. RR slice expiry (RR only) -> reschedule among equal priority; each RR task has its own
    configurable **time quantum** + a yield-remaining-quantum call.
 
-**Task-switch hook.** The single switch-in path reprograms per-thread MPU regions and updates
+**Task-switch hook.** The single switch-in path loads the MPU regions of the thread's task and stack and updates
 introspection counters in one place, so MPU + stats can't drift from the actual switch. ISR
 posts may run direct (scheduler-locked) or, later, deferred to a handler task.
 
@@ -831,8 +831,8 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
 - **MPU per domain, first-class** (see *Memory domains* below): the running thread's domain
   region set is reloaded on every switch-in (`arch_mpu_apply` stashes it; `kickos_arch_mpu_commit`
   programs the hardware after the physical swap). A thread touching a domain
-  region not granted to it faults -> kernel reports. A thread's stack lives in the arena and is a
-  region of its own set. Under a region backend that set is per-thread, so a
+  region not granted to it faults -> kernel reports. A thread's stack lives in the arena and is the
+  one region a thread does not share with its task under a region backend, so a
   sibling faults on another's stack -- a BACKEND STRENGTHENING, not the portable promise, since a
   translating backend maps a task's stacks task-wide.
 - **Sim isolation**: back "physical RAM" with one `mmap` arena; at every return to user code the
@@ -900,20 +900,22 @@ Model borrowed from
 implied); ThreadX Modules and ChibiOS/SB are the loadable-code cousins.
 
 - **A domain owns a region set** -- code (RX) and data/heap (RW-NX) -- plus a **privilege
-  posture**. A device window is not in it: on a region backend it is a region of the thread
-  that holds it (below).
-- **Threads belong to a TASK, which owns the domain they share** (cooperative within a domain), **and
-  each thread's set carries its own stack region**. So a domain switch reloads the domain regions and
+  posture**. A device window is not in it: it is the task's (below).
+- **Threads belong to a TASK, which owns the domain they share and one set of everything they reach**
+  (cooperative within a domain): code, static data, the shared block, device and memory windows, the
+  blocks it granted itself and its DMA memory, `Task::set` on a region backend and the task's space on
+  a translating one. **A thread adds one region, its stack** (`Thread::stack_slot`). So a switch to
+  another task reloads the task's regions and
   every switch-in also loads the incoming thread's stack region; the MPU is therefore reprogrammed on
   **every** context switch (there is no "same-domain skip": the stack region differs per thread, and
-  the privilege posture can differ moment-to-moment across the syscall boundary). **That per-thread
-  set is what denies a sibling another's stack, and it is a region-backend strengthening rather than
-  the portable contract**: the floor is that a thread-scoped grant guarantees access to its HOLDER,
-  and a translating backend maps a task's stacks task-wide, where a sibling reaches them. A thread's thread-local block is carved from its own stack, so it is
-  private exactly as far as that stack is. A device window follows the same split: on a region
-  backend it is a region of its holder alone, while a translating backend maps it task-wide, so
-  every thread of the task reaches the registers and only the holder has the authority of the
-  peripheral system calls (`invariants.md`, `dev-window-access-is-thread-scoped-its-lifetime-task-scoped`).
+  the privilege posture can differ moment-to-moment across the syscall boundary). **That stack
+  region is what denies a sibling another's stack, and it is a region-backend strengthening rather than
+  the portable contract**: a translating backend maps a task's stacks task-wide, where a sibling
+  reaches them, and a stack that lies whole in a block its task reads and writes takes no region of
+  its own, two overlapping regions faulting on PMSAv8. A thread's thread-local block is carved from its own stack, so it is
+  private exactly as far as that stack is. A window belongs to the whole task on every backend, so
+  each of its threads reaches the registers and has the authority of the
+  peripheral system calls (`invariants.md`, `a-device-window-belongs-to-one-task`).
 - **The kernel is a degenerate, static, privileged domain.** Its real protection is the ARM
   **background region** (`PRIVDEFENA`) / SYSMPU supervisor default, so it spends almost no
   explicit regions; MPU regions are spent describing what *unprivileged* code may reach.
@@ -933,8 +935,8 @@ tasks: a board too small holds one task. Two other shapes were declined:
   free and printf, put the union of every image's libc state in each task's block, and held the
   isolation of libc state by the patch's completeness instead of by separate links.
 
-**Region-set contract (portability keystone).** `arch_mpu_apply(regions, n, image)` **replaces the
-whole active set** for the running thread, and `arch_mpu_region.attr` is the **unprivileged**
+**Region-set contract (portability keystone).** `arch_mpu_apply(regions, n, image, stack)` **replaces the
+whole active set** for the running thread, its task's regions and its own stack, and `arch_mpu_region.attr` is the **unprivileged**
 access (supervisor access comes from the background region / SYSMPU RGD0, not from these
 descriptors). Where two regions of one set overlap, the hardware splits four ways, which each
 backend's `mpu_encoded.h` states as `ARCH_MPU_OVERLAP` (`arch/include/kickos/arch/mpu_overlap.h`):
@@ -950,29 +952,33 @@ type per shared byte on every backend, those with no memory type among them. Exe
 kernel check reading it. `tests/unit/mpuoverlap` runs each backend's own encoder and decodes what its
 hardware grants each shared byte. That is no overlap at all on
 PMSAv8, equal write rights on a union MPU, and on a priority one a deciding region that grants
-read wherever the other does and write only where the other does. The spawn refuses
-`-KOS_EINVAL` a child whose set, assembled as `thread_create` would seat it, breaks it, and a
-self-grant that would break it in the caller's set; idle's or root's set breaking it stops the
-boot (`diag::kBootRegionsOverlap`). So one thread's set holds one memory type per byte, and across holders the type rules
+read wherever the other does and write only where the other does. `-KOS_EINVAL` refuses a task create
+whose block and windows break it, a stack that breaks it with its task's set or that a region of the
+task holds read-only, and a self-grant that would break it in the task's set or with the stack of any
+of its threads; idle's or root's breaking it stops the
+boot (`diag::kBootRegionsOverlap`). The stack's own slot is the one that loses against the task's
+where the slot's number decides (`ARCH_MPU_STACK_SLOT`, 0 on PMSAv7 and 7 on the PMP). So one task's set holds one memory type per byte, and across holders the type rules
 (`memory_type_free`) admit one type per block. The seam signature does not change (RX72M litmus
 preserved).
 
-**Region budget.** A thread's set holds at most `KICKOS_MPU_MAX_REGIONS` (8) descriptors on every
-region board (`cmake/mpu_geometry.cmake`), the ARMv6-M and ARMv7-M units having eight. The kernel
-needs ~0 explicit regions (background map); a thread spends its domain's code and data, its own
-stack and its own device windows. Data/heap placement uses linker sections so a
+**Region budget.** A switch loads at most `KICKOS_MPU_MAX_REGIONS` (8) descriptors on every
+region board (`cmake/mpu_geometry.cmake`), the ARMv6-M and ARMv7-M units having eight: seven of the
+task and the thread's stack. The kernel
+needs ~0 explicit regions (background map); a task spends its code and data, which leaves five for its
+shared block, its windows, the blocks it grants itself and its DMA memory, six on the PMP, whose code
+window has entries of its own. All its threads share them. Data/heap placement uses linker sections so a
 domain's RAM is one region: power-of-two-aligned on a pow2-mode backend, granule-aligned on a
 base+limit one such as the K64F's SYSMPU (`arch_mpu_region_pow2`).
 
-**Peripheral (MMIO) isolation is hardware-bounded.** Per-thread *memory* (SRAM) isolation is
-uniform across the fleet, but per-thread *peripheral* isolation is only as strong as the silicon
-allows, and the fleet splits on one fact: **does the chip's per-thread protection unit sit on the
+**Peripheral (MMIO) isolation is hardware-bounded.** Per-task *memory* (SRAM) isolation is
+uniform across the fleet, but per-task *peripheral* isolation is only as strong as the silicon
+allows, and the fleet splits on one fact: **does the chip's protection unit sit on the
 CPU access path (so it sees MMIO addresses) or on a bus-slave port (so it does not)?** A CPU-side
 unit (ARM PMSA, RISC-V PMP, RX MPU) checks every load/store address including the peripheral
-aperture, so a granted peripheral window is a genuine per-thread capability and an ungranted
+aperture, so a granted peripheral window is a genuine per-task capability and an ungranted
 peripheral access faults. A bus-slave-side unit (K64F SYSMPU) never sees the peripheral bridge, so
 it cannot gate peripherals at all -- a separate, coarser authority does, and that authority is not
-per-thread. (Narrative + the worked K64F bring-up: `../book/peripheral-isolation-and-the-hardware-ceiling.md`.)
+per-task. (Narrative + the worked K64F bring-up: `../book/peripheral-isolation-and-the-hardware-ceiling.md`.)
 
 **A device window lies inside one of the chip's bus apertures on every enforcing backend.** On a
 region chip the apertures are the chip file's `apertures:` rows, the manual's user-peripheral
@@ -984,12 +990,12 @@ one they are its grantable devices' own windows. No aperture holds RAM, so a tas
 that writes memory by physical address is listed and marked. A device window is also never the
 buffer of a kernel copy: a system call's pointer into one answers `-KOS_EFAULT`.
 
-| Chip / unit | MPU covers MMIO? | Separate peripheral gate | Per-thread MMIO isolation | Evidence |
+| Chip / unit | MPU covers MMIO? | Separate peripheral gate | Per-task MMIO isolation | Evidence |
 |---|---|---|---|---|
-| XMC4800 -- ARM v7-M PMSA (CPU-side) | yes | none per-thread (some peripheral registers are PV-write-only at the bus -- a kernel/user split, not a per-master gate) | **yes** | silicon-witnessed: a granted USIC-SSC DEV window works + an ungranted peripheral poke faults MemManage (`pvprobe`, and the `xmcssc` loopback) |
-| RISC-V PMP (qemu-riscv; ESP32-C6) | yes | ESP32-C6 APM/PMS (per security-mode, default-deny user; opened at boot over each device a composition grants) | **yes** (PMP discriminates per thread; APM per node) | PMP path proven on qemu-riscv; **C6 SRAM enforcement + per-thread peripheral isolation witnessed on silicon** (`selftest`, `mpu_fault`; `c6blink` drives GPIO10 through the 64 B pin bank its composition grants, the APM opened over it, and a windowless thread's write to the matrix out-sel past the bank PMP-faults) |
-| RX72M, RXv3 MPU (CPU-side) | yes | none (PRCR is an unrelated write-latch, not a privilege gate) | **yes** | silicon-witnessed: SRAM/domain enforcement (`selftest` + the `mpu_fault` cross-domain trap) AND a real granted peripheral window: `rxdrv` blinks LED6 through the 96-byte port window its composition grants while a windowless thread's write to the console pin's `PB1PFS` in the ungranted MPC faults (thread `rxpoke` killed) |
-| K64F -- SYSMPU (bus-slave-side) | **no** | **AIPS PACR** (by privilege+master, per 4 KB slot, NOT per-thread) | **no** | an unprivileged access to a supervisor-only slot faults via AIPS while SYSMPU latches no error (the Book's K64F bring-up account); a cleared PACR SP bit admits ALL user code, which `k64drv` witnesses on silicon by a windowless thread reading LPTMR0 through the open slot |
+| XMC4800 -- ARM v7-M PMSA (CPU-side) | yes | none per-task (some peripheral registers are PV-write-only at the bus -- a kernel/user split, not a per-master gate) | **yes** | silicon-witnessed: a granted USIC-SSC DEV window works + an ungranted peripheral poke faults MemManage (`pvprobe`, and the `xmcssc` loopback) |
+| RISC-V PMP (qemu-riscv; ESP32-C6) | yes | ESP32-C6 APM/PMS (per security-mode, default-deny user; opened at boot over each device a composition grants) | **yes** (PMP discriminates per task; APM per node) | PMP path proven on qemu-riscv; **C6 SRAM enforcement + per-task peripheral isolation witnessed on silicon** (`selftest`, `mpu_fault`; `c6blink` drives GPIO10 through the 64 B pin bank its composition grants, the APM opened over it, and a windowless task's write to the matrix out-sel past the bank PMP-faults) |
+| RX72M, RXv3 MPU (CPU-side) | yes | none (PRCR is an unrelated write-latch, not a privilege gate) | **yes** | silicon-witnessed: SRAM/domain enforcement (`selftest` + the `mpu_fault` cross-domain trap) AND a real granted peripheral window: `rxdrv` blinks LED6 through the 96-byte port window its composition grants while a windowless task's write to the console pin's `PB1PFS` in the ungranted MPC faults (task `rxpoke` killed) |
+| K64F -- SYSMPU (bus-slave-side) | **no** | **AIPS PACR** (by privilege+master, per 4 KB slot, NOT per-task) | **no** | an unprivileged access to a supervisor-only slot faults via AIPS while SYSMPU latches no error (the Book's K64F bring-up account); a cleared PACR SP bit admits ALL user code, which `k64drv` witnesses on silicon by a windowless task reading LPTMR0 through the open slot |
 
 Each named device app is judged on its bench capture by `tests/integration/check_<app>.sh`
 (`mpu_fault` by `check_mpu_fault.sh`); `boards.md` says which boards have shown it.
@@ -1016,15 +1022,15 @@ peripheral slot is supervisor-only until something clears it, and the coarse gra
 whole 4 KiB slot: `arch_periph_enable` therefore has no PIT entry, because clearing slot 55's `SP`
 for a granted channel-2 window would equally expose the chained ch0+ch1 pair the timebase runs on.
 A cleared `SP` lasts exactly as long as a holder: `arch_periph_disable` sets it back when the
-holder's bus engine closes and when the holder dies (`sched::exit_current`, while the window is
-still held), so a slot admits all user code only while one thread holds its window, and the
+holder's bus engine closes and when the holding task ends (`sched::exit_current`, while the window is
+still held), so a slot admits all user code only while one task holds its window, and the
 `mk64f` table keeps at most one block per slot. The full DSPI0 register map is in `bus-service.md`.
 
 **The ESP32-C6 has TWO units in series, and only the CPU-side one faults.** An HP-CPU access to an
 HP peripheral in user (REE) mode passes PMP first and APM second, and APM is consulted only if PMP
 passed (TRM 16.1, Table 16.1-1) -- over the whole HP peripheral aperture
 `0x6000_0000 .. 0x600A_FFFF` (Table 16.1-1 note 2), and TEE is always R/W/X while every drop to
-user mode is REE (16.3.1). PMP is the per-thread line the MMIO grant programs; **APM
+user mode is REE (16.3.1). PMP is the per-task line the MMIO grant programs; **APM
 (Access Permission Management, TRM chapter 16) is per SECURITY MODE** -- TEE / REE0 / REE1 / REE2 --
 never per thread, and its default posture DENIES every REE mode access to every peripheral
 (16.3.2 Note). So without a one-time APM open a U-mode driver reaches nothing even with a correct
@@ -1052,10 +1058,10 @@ programs each gate's rows into its regions from 1 up and writes its `FILTER_EN` 
 no row names stays off: for REE0 each device node 0's composition grants or lists under
 `dynamic_devices` and nothing else, none in an image linking no composition, so a U-mode task reaches
 through the APM only a device its composition names, and no CPU peripheral and no HP SRAM, which
-PMP alone gates for the HP CPU (Table 16.1-1). A window granted at run time, by a spawn's window
+PMP alone gates for the HP CPU (Table 16.1-1). A window granted at run time, by a task create's window
 list, is therefore over a device of `dynamic_devices`. The kernel refuses with `-KOS_EPERM` every
 device window that no REE0 row opens for reads and writes (`arch_window_gate_open`, asked by
-`grant_device_window_admit` on a spawn's and a task create's window list, on every build):
+`grant_device_window_admit` on a task create's window list, on every build):
 an HP thread runs in user mode, so REE0, whether or not the build enforces the PMP. So
 every PMP entry over a device lies inside a row, and an HP user access the APM would refuse is a
 PMP fault first where the build enforces, and refused at admission where it does not. It is a
@@ -1072,7 +1078,7 @@ words, PMU_LP_INT_ST to PMU_HP_LP_CPU_COMM) and its granted devices. The APM reg
 `0x6009_9000`; the grant path refuses that window anyway (Rule 7 lists HP_APM and HP_TEE).
 
 **An APM refusal does not fault.** Per TRM 16.5 a refused read returns 0 and a refused write is
-dropped; there is no `mcause` 5/7. So per-thread isolation on this chip is proven on the **PMP**
+dropped; there is no `mcause` 5/7. So per-task isolation on this chip is proven on the **PMP**
 fault, and admission keeps every HP user access inside a row and every bus master's window out
 (above). The one accessor left that no PMP covers is the LP CPU of an amp2 partition, which runs in
 machine mode only, and the HP kernel takes the APM's violation interrupt for it. `arch_init`, with
@@ -1153,12 +1159,12 @@ task holds and of no other, and routes no signal of a device that task does not 
 LP_TEE (`0x600B_3400`), which holds the LP CPU's security mode, is kernel-owned as well.
 
 The caveat is what the window's own registers are: `W1TS`/`W1TC` and `ENABLE`/`ENABLE_W1TS` are
-WHOLE-PORT -- bit p addresses pin p -- so a thread holding the bank can toggle the output latch,
-and set the direction, of ANY pin in the port, not only its own. PMP draws the per-thread line at
+WHOLE-PORT -- bit p addresses pin p -- so a task holding the bank can toggle the output latch,
+and set the direction, of ANY pin in the port, not only its own. PMP draws the per-task line at
 the register level and cannot draw it per pin; single-pin isolation would need per-pin ETM or
 dedicated-GPIO features, which is out of scope. What bounds it is that only pins something muxed
 onto the matrix actually drive a pad, and that no other peripheral is reachable from the window at
-all. State this plainly when reasoning about the C6 boundary: the per-thread line is genuine and
+all. State this plainly when reasoning about the C6 boundary: the per-task line is genuine and
 PMP-enforced, but its unit is a register bank, not a pin.
 
 Consequences: on a CPU-side-MPU chip an unprivileged userspace driver can be granted only its own
@@ -1218,9 +1224,9 @@ kernel (one MCU).** The two compose: N simulated MCUs (kernel instances), each i
 partitioned into domains. A slave is a *board*, not a domain.
 
 Status: **per-domain isolation is enforced everywhere it can be.** In the sim the user-RAM
-arena is `mprotect`ed to the running thread's granted region set, and a cross-domain write faults
-(CI-covered by the `selftest` domain stage). The `Domain` object (a shared region set several
-threads reference, plus per-thread private stacks) and the per-**chip** hardware backends are
+arena is `mprotect`ed to the regions of the running thread's task and its stack, and a cross-domain write faults
+(CI-covered by the `selftest` domain stage). The `Domain` object (the region a task's block is, its
+threads' stacks apart) and the per-**chip** hardware backends are
 in, and `mpu_fault`'s cross-domain store faults on SYSMPU, PMSAv6-M/v7/v8, RISC-V PMP and the RX
 MPU (judged by `check_mpu_fault.sh`; the silicon runs are in `boards.md`).
 
@@ -1588,8 +1594,8 @@ feeds the slave app.
   answers `-KOS_EPERM`, on every board. The creator holds
   `AUTH_TASKS` and every authority bit the declaration names (`-KOS_EPERM`, never narrowed), and
   its ceiling and cores. The kernel builds the task with the declaration's ceiling and cores and
-  starts its entry thread at the declared priority, with the declared authority and the caller's
-  `params.caps` and `params.windows` delegated as a spawn's are. The entry is the image header's
+  starts its entry thread at the declared priority, with the declared authority; the caller's
+  `params.caps` and `params.windows` go to the task, for each of its threads. The entry is the image header's
   `decl_start`, `kickos_program_entry`, and its argument is a `struct kos_task_args` at the top of
   its own stack: argc, the declaration's number, the shared block `params.block` names, the argv
   vector and its strings. The library packs argv into bytes, each string named by its offset, at most
@@ -2039,7 +2045,7 @@ structs or a tiny IDL.
 **Silicon (bench steps):**
 
 - **Privilege boundary** -- flash; UART output matches the sim.
-- **Enforcement** -- per-thread MPU regions are loaded on every switch-in, and a wild
+- **Enforcement** -- the MPU regions of a thread's task and stack are loaded on every switch-in, and a wild
   cross-domain user write **traps**: MemManage on the ARM PMSA parts (XMC4800, i.MX RT1062,
   RP2040 v6-M, RP2350 v8-M), a SYSMPU-reported bus fault on K64F, the access exception via
   MPESTS/MPDEA on RX72M, and `mcause=7` under PMP on ESP32-C6. Proving the *negative* is the

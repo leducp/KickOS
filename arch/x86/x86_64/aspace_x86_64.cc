@@ -819,7 +819,7 @@ namespace kickos::x86_64
             if ((image_lo < alias_hi and alias_lo < image_hi)
                 or (image_lo < window_lo + window_size and window_lo < image_hi))
             {
-                refuse("the program's span meets the arena's alias or the spawn windows");
+                refuse("the program's span meets the arena's alias or the task windows");
             }
         }
         uintptr_t const frames_lo = reinterpret_cast<uintptr_t>(__kickos_image0_load_start);
@@ -1058,7 +1058,7 @@ uintptr_t arch_aspace_user_offset(void)
     return g_user_lo;
 }
 
-// Spawn windows sit halfway up the user slot, far above g_user_lo plus every physical frame,
+// A task's windows sit halfway up the user slot, far above g_user_lo plus every physical frame,
 // and 1 GiB of it is theirs.
 void arch_aspace_window_area(uintptr_t* base, size_t* size)
 {

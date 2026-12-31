@@ -928,7 +928,7 @@ def emit_cmake(view):
     facts = ["set(KICKOS_CHIP_NAMESPACE \"%s\")\n" % namespace(view.chip),
              "set(KICKOS_CHIP_MEMORIES \"%s\")\n" % ";".join(memories),
              "set(KICKOS_CHIP_PRIVILEGE %s)\n" % privilege]
-    # A spawn's device window outside every aperture answers -KOS_EINVAL before any reserved-block
+    # A device window outside every aperture answers -KOS_EINVAL before any reserved-block
     # test, so only a block inside one is refused -KOS_EPERM for its overlap.
     inside = [(base, size) for base, size, ref in tables["reserved_blocks"]
               if any(a <= base and base + size <= a + span for a, span, aref in tables["window_apertures"])]

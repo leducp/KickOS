@@ -85,7 +85,7 @@ after it is a matter of what the attacker chooses to overwrite.
 
 And the escalation does not even need a kernel target. Thread stacks come from a bump
 allocator with no padding between equal-sized blocks ([Chapter 3.6](thread-stacks-and-the-kiss-tension.md)), so the memory
-immediately below one thread's stack base is *another thread's granted region*. A frame
+immediately below one thread's stack base is *another thread's stack*. A frame
 that lands there is written into memory a second unprivileged thread can read and write
 with ordinary stores, no privilege required. Two cooperating unprivileged threads are
 enough: one aims its stack pointer to make the kernel deposit a return descriptor in the

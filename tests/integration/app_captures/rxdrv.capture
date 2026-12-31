@@ -35,6 +35,7 @@
 [rxdrv] blink 9 pad=0/0 pad=1/1
 [rxdrv] blink 10 pad=0/0 pad=1/1
 [rxdrv] PASS (pad tracked the drive on every cycle)
+[rxdrv] PASS std::thread drives the pad rc 2 (want 2)
 [rxdrv] PASS periph_enable non-holder rc -9 (want -9)
 [rxdrv] poking UNGRANTED MPC PB1PFS @ 0x0008C199 (expect MPU FAULT)
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The spawn's device-window admission (grant_device_window_admit, kernel/grant/grant.cc) over a
+// A device window's admission (grant_device_window_admit, kernel/grant/grant.cc) over a
 // chip's own tables, which CMake includes ahead of this file with the chip's case list: the host
 // build's own tables are the sim's. A chip that translates is built with KICKOS_HAVE_ASPACE.
 

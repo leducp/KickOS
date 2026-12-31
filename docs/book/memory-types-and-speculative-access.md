@@ -137,9 +137,9 @@ map -- the background must first be corrected to type real memory as Normal and
 everything else as Device.** The way to do that without giving up the
 region-budget win of the background is a set of *chip-invariant* regions that
 re-type the true memory map, programmed once and sitting *beneath* the
-per-thread grants (so a legitimate grant still overrides them; [Chapter 7.5](protection-follows-the-cpu-not-the-schedulers-intent.md) is
-the timing half of why the grant/background ordering matters). The per-thread
-protection story is unchanged; what changes is that the background it rests on
+grants of the running task (so a legitimate grant still overrides them; [Chapter 7.5](protection-follows-the-cpu-not-the-schedulers-intent.md) is
+the timing half of why the grant/background ordering matters). What a task and its threads
+may touch is unchanged; what changes is that the background it rests on
 must now tell the truth about what is really on the bus.
 
 ## The general silicon-contract lesson
@@ -165,7 +165,7 @@ and tells you where. A memory-type bug over unbacked space does not fault at all
   [Chapter 3.5](context-switching-and-the-silicon-contract.md), *Context switching and the silicon contract*.
 - What the protection unit can and cannot enforce, and reading the hardware
   honestly: [Chapter 3.7](peripheral-isolation-and-the-hardware-ceiling.md), *Peripheral isolation and the hardware ceiling*.
-- The ordering between the chip-invariant background and the per-thread grants,
+- The ordering between the chip-invariant background and the grants of a task,
   and why a resource keyed to the current context switches at the physical
   switch: [Chapter 7.5](protection-follows-the-cpu-not-the-schedulers-intent.md), *Protection follows the CPU, not the scheduler's intent*.
 - The exact contract: `../reference/architecture.md` (Memory domains -- the

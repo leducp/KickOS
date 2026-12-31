@@ -192,10 +192,9 @@ site lx6 * ?chip_esp32.cc:bbpll_write@1/1 NONE reason: _regi2c_impl_write, ROM c
 # arch_domain_static_regions, which follows it.
 site lx6 * kickos::domain_for@indirect            NONE reason: no indirect call in the emitted body
 site lx6 * kickos::cap_table_attach@indirect      NONE reason: no indirect call in the emitted body
-site lx6 * kickos::kmain@indirect                 NONE reason: no indirect call in the emitted body
 site lx6 * kickos::task_init@indirect             NONE reason: no indirect call in the emitted body
 site lx6 * kickos::domain_init@indirect           NONE reason: no indirect call in the emitted body
-site lx6 * ?kmain.cc:idle_build@indirect          NONE reason: no indirect call in the emitted body
+site lx6 cores=1 ?kmain.cc:idle_build@indirect    NONE reason: no indirect call in the emitted body
 site rv32imac * ?Reset_Handler@1/1 NONE reason: the walk calls nothing, the MAIN class's init record refusing any constructor no walk reaches
 site rv64imac * ?Reset_Handler@1/1 NONE reason: the walk calls nothing, the MAIN class's init record refusing any constructor no walk reaches
 # selftest_la57, the one image linking the five-level witness, is built only by the presets with

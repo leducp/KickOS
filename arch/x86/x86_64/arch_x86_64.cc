@@ -228,7 +228,7 @@ namespace
     {
         local_state().ctx_current = to;
         kickos::x86_64::tss_set_rsp0(to->kernel_sp);
-        kickos::x86_64::tss_load_ports(to->ports, to->port_count);
+        kickos::x86_64::tss_load_ports(to->ports->range, to->ports->count);
         kickos::x86_64::cpu_set_kernel_sp(to->kernel_sp);
         kickos::x86_64::write_msr(KICKOS_X86_64_MSR_FS_BASE, to->fs_base);
     }

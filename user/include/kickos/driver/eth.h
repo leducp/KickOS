@@ -133,9 +133,9 @@ extern "C"
     struct kos_eth
     {
         uintptr_t regs;
-        unsigned char* memory; // the port's DMA memory, as the thread reaches it
+        unsigned char* memory; // the port's DMA memory, where the task reaches it
         uint32_t device;       // and as the controller does
-        uint16_t window;       // the place of the register window in the thread's spawn list
+        uint16_t window;       // the place of the register window in the task's window list
         uint8_t phy;           // the PHY's MDIO address
         uint8_t mode;          // how the board wires it
         struct kos_eth_ring rx;

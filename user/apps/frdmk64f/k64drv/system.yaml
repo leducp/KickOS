@@ -13,3 +13,12 @@ tasks:
     devices: [/raw/lptmr0]
     lines: { irq: /raw/lptmr0/irq }
     accepts: [coarse_gate, device_not_isolated]
+    authority: [tasks]
+
+  # Created by k64drv; it holds no window.
+  - name: k64read
+    program: k64drv_slot
+    budgets: { threads: 1 }
+    priority: 10
+    ceiling: 10
+    start: on_request

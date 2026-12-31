@@ -394,7 +394,7 @@ namespace kickos
             next->switch_count.store(next->switch_count.load() + 1u);
             // What the incoming thread may touch is installed here and nowhere else.
             (void)aspace_activate_for(next);
-            next->mpu.apply();
+            thread_regions_apply(next);
 #if KICKOS_KERNEL_CORES > 1
             if (displaced != nullptr)
             {
@@ -742,7 +742,7 @@ namespace kickos
             {
                 aspace_install_boot();
             }
-            first->mpu.apply();
+            thread_regions_apply(first);
             if (policy_sliced(first))
             {
                 ktime_slice_start(first, lock);
@@ -936,32 +936,19 @@ namespace kickos
         }
 
 #if KICKOS_HAVE_ASPACE
-        // window_step's unmap, ending the waits on the words it took. noinline: off the donor
-        // release's chain.
-        __attribute__((noinline)) bool window_pass(Thread const* c, uint16_t holder,
-                                                   Domain** lender, uintptr_t* lent, Held lock)
-        {
-            Domain* const d = thread_domain(c);
-            MapPass pass;
-            if (not aspace_window_unmap_pass(domain_space(d), domain_ranges_mut(d), holder, &pass,
-                                             lender, lent))
-            {
-                return false;
-            }
-            word_reach_lost(domain_space(d), pass.base, pass.bytes, lock);
-            return true;
-        }
-
-        // One locked pass of a dying thread's window unmap, the shootdown included, then of the
-        // frame map or unmap it had under way: false once `c` holds neither. Its caller opens the
-        // window between passes, so this frame and the donor release are on neither's chain.
+        // One locked pass of an ending task's window unmap, the shootdown included, once no thread
+        // of it can reach them again, then of the frame map or unmap `c` had under way: false once
+        // neither is left. Its caller opens the window between passes, so this frame and the donor
+        // release are on neither's chain.
         __attribute__((noinline)) bool window_step(Thread const* c)
         {
-            uint16_t const holder = static_cast<uint16_t>(kernel().threads.index_of(c) + 1);
             IrqLock lock;
+            Domain* const d = task_domain(c->task);
             Domain* lender = nullptr;
             uintptr_t lent = 0;
-            if (not window_pass(c, holder, &lender, &lent, lock))
+            if (not task_sheds(c->task)
+                or not aspace_window_unmap_pass(domain_space(d), domain_ranges_mut(d), &lender,
+                                                &lent))
             {
                 return presync_map_unwind_pass(lock);
             }
@@ -987,8 +974,8 @@ namespace kickos
 
 #endif
 
-        // What a dying thread gives back of its space and its devices once its windows are gone.
-        // Inlined: a frame here deepens the exit stubs' teardown chain.
+        // What a dying thread gives back of its space. Inlined: a frame here deepens the exit stubs'
+        // teardown chain.
         inline __attribute__((always_inline)) void leave_locked(Thread* c, Held lock)
         {
 #if KICKOS_HAVE_ASPACE
@@ -1015,23 +1002,6 @@ namespace kickos
             // After the unmaps above, which ended the waits on words leaving with this
             // thread: only words that stay are handed over.
             mutex_owner_exit(c, lock);
-            // Release the device windows before teardown can wake a supervisor into a
-            // respawn that asks for them. No return to user code follows. Each block is
-            // re-gated while its window is still held, so no second holder is admitted first.
-            for (arch_mpu_region const& r : c->mpu)
-            {
-                if ((r.attr & ARCH_MPU_DEV) != 0)
-                {
-                    // -KOS_ENOSYS and -KOS_EINVAL are the answers for a block nothing gates.
-                    (void)arch_periph_disable(r.base);
-                }
-            }
-            c->mpu.drop_devices();
-#if KICKOS_ARCH_HAS_PORTS
-            // Its ports too: the next switch on this core closes them.
-            c->ctx.port_count = 0;
-            c->ctx.port_places = 0;
-#endif
         }
 
         // The dying thread leaves its task. Inlined as leave_locked.
@@ -1136,14 +1106,11 @@ namespace kickos
                     kernel().init_status = c->task->exit_status;
                 }
 #if KICKOS_HAVE_ASPACE
-                // A thread leaving inside a call's work outside the lock: the run it staged and
-                // the thread it built have no other owner.
-                task_abandon_building(lock);
+                // A thread leaving inside a call's work outside the lock: the run it staged has no
+                // other owner.
                 presync_exit();
-                // Its windows and an ended task's space go in passes outside this bracket.
-                uint16_t const holder = static_cast<uint16_t>(slot + 1);
-                split = aspace_window_held(domain_ranges(thread_domain(c)), holder)
-                        or task_ended(c->task) or presync_record()->map_into != nullptr
+                // An ended task's windows and space go in passes outside this bracket.
+                split = task_ended(c->task) or presync_record()->map_into != nullptr
                         or presync_record()->table_count != 0;
 #endif
                 if (not split)
@@ -1161,8 +1128,8 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
             if (split)
             {
-                // Before the device release: a sibling keeps the space and must not keep the
-                // mapping.
+                // Before release_locked, whose last one lets go of the task's devices: the record of
+                // a window goes last.
                 while (window_step(c))
                 {
 #if KICKOS_ARCH_IRQ_WINDOW

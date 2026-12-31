@@ -29,6 +29,7 @@
 #include "regs/pit.h"
 #include "regs/port.h"
 #include "regs/sim.h"
+#include "mpu_stash.h"
 #include "regs/sysmpu.h"
 #include "sysmpu_error.h"
 #include "sysmpu_encode.h"
@@ -478,12 +479,15 @@ int arch_periph_disable(uintptr_t base)
 }
 
 #if KICKOS_HAVE_MPU
-extern "C" struct arch_mpu_encoded const* kickos_arm_mpu_pending(void);
-
 extern "C" uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
                                     struct arch_mpu_encoded* out)
 {
     return sysmpu_encode(regions, n, out);
+}
+
+extern "C" void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out)
+{
+    sysmpu_encode_slot(base, size, ARCH_MPU_R | ARCH_MPU_W, out);
 }
 
 // The RGD words the SYSMPU holds, and whether that record may be believed. A commit programs
@@ -493,9 +497,9 @@ extern "C" uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_
 // ONE record for the chip, not per core: the SYSMPU is a bus-side crossbar unit every master
 // shares.
 //
-// Not the pending image POINTER: MpuSet re-encodes in place and thread slots come from a static
-// pool, so the same pointer can address different words later.
-static struct arch_mpu_encoded g_mpu_held;
+// Not the pending image POINTER: MpuSet re-encodes in place and the records come from static
+// pools, so the same pointer can address different words later.
+static struct arch_mpu_slot g_mpu_held[ARCH_MPU_ENCODED_SLOTS];
 static bool g_mpu_held_valid = false;
 
 // Programs the running thread's USER grants (RGD1..) from the stash; supervisor and DMA stay
@@ -503,11 +507,12 @@ static bool g_mpu_held_valid = false;
 // otherwise preempt a half-written (VLD-cleared) descriptor set.
 extern "C" void kickos_arch_mpu_commit(void)
 {
-    struct arch_mpu_encoded const* const img = kickos_arm_mpu_pending();
+    struct arch_mpu_encoded const* const img = g_mpu_stash.image;
     if (img == nullptr)
     {
         return;
     }
+    struct arch_mpu_slot const* const stack = g_mpu_stash.stack;
     uint32_t primask;
     __asm volatile("mrs %0, primask" : "=r"(primask));
     __asm volatile("cpsid i" ::: "memory");
@@ -544,34 +549,29 @@ extern "C" void kickos_arch_mpu_commit(void)
         }
         // An all-zero triple spells an invalidated descriptor; a seated slot always carries a
         // WORD2.
-        uint32_t word0 = 0;
-        uint32_t word1 = 0;
-        uint32_t word2 = 0;
-        if (img->word2[i] != 0u)
+        struct arch_mpu_slot const* want = stack;
+        if (i != ARCH_MPU_STACK_SLOT)
         {
-            word0 = img->word0[i];
-            word1 = img->word1[i];
-            word2 = img->word2[i];
+            want = &img->slot[i];
         }
-        if (not total and g_mpu_held.word0[i] == word0 and g_mpu_held.word1[i] == word1
-            and g_mpu_held.word2[i] == word2)
+        struct arch_mpu_slot* const held = &g_mpu_held[i];
+        if (not total and held->word0 == want->word0 and held->word1 == want->word1
+            and held->word2 == want->word2)
         {
             continue;
         }
-        if (word2 != 0u)
+        if (want->word2 != 0u)
         {
-            r32(rgd + reg::sysmpu::RGD_WORD0) = word0;
-            r32(rgd + reg::sysmpu::RGD_WORD1) = word1;
-            r32(rgd + reg::sysmpu::RGD_WORD2) = word2;
+            r32(rgd + reg::sysmpu::RGD_WORD0) = want->word0;
+            r32(rgd + reg::sysmpu::RGD_WORD1) = want->word1;
+            r32(rgd + reg::sysmpu::RGD_WORD2) = want->word2;
             r32(rgd + reg::sysmpu::RGD_WORD3) = reg::sysmpu::RGD_WORD3_VLD;
         }
         else
         {
             r32(rgd + reg::sysmpu::RGD_WORD3) = 0u;
         }
-        g_mpu_held.word0[i] = word0;
-        g_mpu_held.word1[i] = word1;
-        g_mpu_held.word2[i] = word2;
+        *held = *want;
     }
     g_mpu_held_valid = true;
     __asm volatile("dsb" ::: "memory");

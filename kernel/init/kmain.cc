@@ -169,9 +169,6 @@ namespace kickos
             idle_attr.prio = KICKOS_PRIO_IDLE;
             idle_attr.policy = Policy::FIFO;
             idle_attr.privileged = true;
-#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
-            thread_regions_boot(idle_attr, stack, KICKOS_IDLE_STACK_SIZE);
-#endif
             thread_create(tcb, idle_entry, nullptr, stack, KICKOS_IDLE_STACK_SIZE, idle_attr);
         }
 
@@ -392,9 +389,6 @@ namespace kickos
         // the kernel's half grants EL0 nothing (<kickos/sys/init.h>).
         void (*const root_entry)(void*)
             = reinterpret_cast<void (*)(void*)>(image_record(0).start);
-#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
-        thread_regions_boot(root_attr, root_stack, root_stack_size);
-#endif
         thread_create(root_tcb, root_entry, nullptr,
                       root_stack, root_stack_size, root_attr);
         // Root's unkillability rests entirely on this default, which nothing above states.

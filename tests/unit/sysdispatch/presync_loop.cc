@@ -248,8 +248,9 @@ namespace kickos
                         }
                         case Edit::FLIP:
                         {
-                            kos_thread_params* const p = params(uva(MAIN_PARAMS));
-                            p->prio = 1;
+                            kos_task_params* const p =
+                                host<kos_task_params>(uva(MAIN_PARAMS, TASK_PARAMS_AT));
+                            p->stack = reinterpret_cast<void*>(UNMAPPED);
                             p->window_count = 0;
                             g_seen.rc = 0;
                             g_seen.live_after = main_record.live;
@@ -344,7 +345,7 @@ namespace kickos
                 // A member of main's task holding AUTH_MEMORY, running.
                 Thread* spawn_member()
                 {
-                    uintptr_t const p = spawn_params(EDIT_PARAMS, 0, 0, 0);
+                    uintptr_t const p = spawn_params(EDIT_PARAMS);
                     kos_thread_t child = KOS_THREAD_NONE;
                     if (spawn(g_main, p, EDIT_OUT, &child) != 0)
                     {
@@ -422,15 +423,15 @@ namespace kickos
                 expect_rounds_dropped(PAGES + SYS_IMAGE_BYTES / G);
             }
 
-            TEST_F(SysPresync, a_window_spawn_whose_record_drops_syncs_again_each_round)
+            TEST_F(SysPresync, a_window_create_whose_record_drops_syncs_again_each_round)
             {
                 uintptr_t const blk = reserve_only(PAGES * G);
                 ASSERT_NE(blk, 0u);
                 drop_records();
-                kos_thread_t child = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(g_main, window_spawn(blk, PAGES * G), MAIN_OUT, &child), 0);
-                EXPECT_NE(child, KOS_THREAD_NONE);
-                expect_rounds_dropped(PAGES);
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(g_main, blk, PAGES * G, KOS_WINDOW_UNCACHED, &t), 0);
+                EXPECT_NE(t, KOS_TASK_NONE);
+                expect_rounds_dropped(PAGES + SYS_IMAGE_BYTES / G);
             }
 
             TEST_F(SysPresync, a_frame_map_completed_in_the_window_sends_a_frame_map_round)
@@ -454,22 +455,22 @@ namespace kickos
                 expect_seen(0, false, 1, "the editor's completed grant dropped it");
             }
 
-            TEST_F(SysPresync, a_window_spawn_completed_in_the_window_sends_a_handoff_round)
+            TEST_F(SysPresync, a_window_create_completed_in_the_window_sends_a_handoff_round)
             {
                 uintptr_t const blk = reserve_only(PAGES * G);
                 ASSERT_NE(blk, 0u);
                 arm(Edit::WINDOW, blk, PAGES * G);
                 EXPECT_NE(new_task(g_main, blk, PAGES * G, KOS_MEM_NOCACHE), KOS_TASK_NONE);
-                expect_seen(0, false, 1, "the editor's completed spawn dropped it");
+                expect_seen(0, false, 1, "the editor's completed create dropped it");
             }
 
-            TEST_F(SysPresync, a_handoff_completed_in_the_window_sends_a_window_spawn_round)
+            TEST_F(SysPresync, a_handoff_completed_in_the_window_sends_a_window_create_round)
             {
                 uintptr_t const blk = reserve_only(PAGES * G);
                 ASSERT_NE(blk, 0u);
                 arm(Edit::HANDOFF, blk, PAGES * G);
-                kos_thread_t child = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(g_main, window_spawn(blk, PAGES * G), MAIN_OUT, &child), 0);
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(g_main, blk, PAGES * G, KOS_WINDOW_UNCACHED, &t), 0);
                 expect_seen(0, false, 1, "the editor's completed handoff dropped it");
             }
 
@@ -521,19 +522,20 @@ namespace kickos
                 }
             }
 
-            TEST_F(SysPresync, params_rewritten_in_the_window_change_nothing_the_spawn_does)
+            TEST_F(SysPresync, params_rewritten_in_the_window_change_nothing_the_create_does)
             {
                 uintptr_t const blk = reserve_only(PAGES * G);
                 ASSERT_NE(blk, 0u);
-                uintptr_t const p = window_spawn(blk, PAGES * G);
                 arm(Edit::FLIP, 0, 0);
-                kos_thread_t child = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(g_main, p, MAIN_OUT, &child), 0);
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(g_main, blk, PAGES * G, KOS_WINDOW_UNCACHED, &t), 0)
+                    << "the create took the stack named after its first copy";
                 EXPECT_TRUE(g_seen.ran);
                 EXPECT_EQ(rounds(), 0u);
-                Thread const* const t = kernel().threads.resolve(child);
-                ASSERT_NE(t, nullptr);
-                EXPECT_EQ(t->base_prio, MAIN_PRIO) << "the child took the priority first named";
+                Thread const* const entry = entry_of(t);
+                ASSERT_NE(entry, nullptr);
+                EXPECT_TRUE(window_held(domain_ranges(thread_domain(entry))))
+                    << "the task lost the window first named";
             }
 
             enum class Slain
@@ -790,22 +792,25 @@ namespace kickos
                 EXPECT_EQ(g_syncs, LONG_PAGES) << "the pages the borrower held uncached went unrecorded";
             }
 
-            // slay_hook once a window of the victim's space holds its first pages.
+            // slay_hook once a window of a new space holds its first pages.
             void slay_windowing_hook(uint32_t at)
             {
-                VirtualRanges const* const r = domain_ranges(thread_domain(g_victim));
-                for (size_t i = 0; running() == g_victim and i < VirtualRanges::capacity(); i++)
+                for (Domain& d : kernel().domains())
                 {
-                    VirtualRange const* const e = r->at(i);
-                    if (vr_pending(e) and (e->flags & VR_WINDOW) != 0)
+                    VirtualRanges const* const r = domain_ranges(&d);
+                    for (size_t i = 0; r != nullptr and i < VirtualRanges::capacity(); i++)
                     {
-                        slay_hook(at);
+                        VirtualRange const* const e = r->at(i);
+                        if (vr_pending(e) and (e->flags & VR_WINDOW) != 0)
+                        {
+                            slay_hook(at);
+                        }
                     }
                 }
             }
 
-            // The child never ran, but its siblings share the space its window was being mapped in.
-            TEST_F(SysPresync, an_uncached_window_its_spawner_s_death_cuts_leaves_the_next_cacheable_a_sync)
+            // The new task never ran, but its block may have been evicted uncached by then.
+            TEST_F(SysPresync, an_uncached_window_its_creator_s_death_cuts_leaves_the_next_cacheable_a_sync)
             {
                 uintptr_t const blk = reserve_only(LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
@@ -815,10 +820,10 @@ namespace kickos
                 on_window(slay_windowing_hook);
                 if (setjmp(g_slain) == 0)
                 {
-                    (void)call_as(g_victim, KOS_SYS_THREAD_CREATE,
-                                  spawn_params(EDIT_PARAMS, blk, LONG_PAGES * G, KOS_WINDOW_UNCACHED),
-                                  uva(EDIT_OUT));
-                    FAIL() << "the spawn opened no window";
+                    kos_task_t t = KOS_TASK_NONE;
+                    (void)window_task(g_victim, blk, LONG_PAGES * G, KOS_WINDOW_UNCACHED, &t,
+                                      EDIT_PARAMS, EDIT_OUT);
+                    FAIL() << "the create opened no window";
                 }
                 on_window(nullptr);
                 running() = g_victim;
@@ -1515,24 +1520,21 @@ namespace kickos
             {
                 uintptr_t const blk = reserve_only(LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
-                kos_thread_t h = KOS_THREAD_NONE;
-                ASSERT_EQ(spawn(g_main, spawn_params(EDIT_PARAMS, blk, LONG_PAGES * G, 0), EDIT_OUT,
-                                &h),
-                          0);
-                Thread* const child = kernel().threads.resolve(h);
+                kos_task_t h = KOS_TASK_NONE;
+                ASSERT_EQ(window_task(g_main, blk, LONG_PAGES * G, 0, &h), 0);
+                Thread* const child = entry_of(h);
                 ASSERT_NE(child, nullptr);
-                Domain* const d = thread_domain(g_main);
-                uint16_t const holder = static_cast<uint16_t>(kernel().threads.index_of(child) + 1);
+                Domain* const d = thread_domain(child);
                 uintptr_t wva = 0;
                 for (size_t i = 0; i < VirtualRanges::capacity(); i++)
                 {
                     VirtualRange const* const e = d->ranges.at(i);
-                    if (e != nullptr and (e->flags & VR_WINDOW) != 0 and e->holder == holder)
+                    if (e != nullptr and (e->flags & VR_WINDOW) != 0)
                     {
                         wva = e->base;
                     }
                 }
-                ASSERT_NE(wva, 0u) << "fixture: the spawn mapped no window";
+                ASSERT_NE(wva, 0u) << "fixture: the create mapped no window";
                 ASSERT_EQ(space_mapped(d, wva), LONG_PAGES);
                 watch_span(child, d, wva);
                 exit_as(child);
@@ -1541,7 +1543,69 @@ namespace kickos
                 EXPECT_EQ(g_span.most, ASPACE_MAP_PASS_PAGES);
                 EXPECT_EQ(space_mapped(d, wva), 0u);
                 EXPECT_EQ(d->ranges.at_base(wva), nullptr);
-                EXPECT_EQ(d->ranges.at_base(blk)->lends, 0u) << "the window kept its lend";
+                EXPECT_EQ(domain_ranges(thread_domain(g_main))->at_base(blk)->lends, 0u)
+                    << "the window kept its lend";
+            }
+
+            Thread* g_turning = nullptr;
+
+            void turn_to_exit()
+            {
+                g_turning->dying = true;
+            }
+
+            // Two threads of an ended task leave together: the second turns to its own exit in each
+            // gap of the first one's in turn, and first after it: until then it may run on another
+            // core, and loses nothing. Whenever the first is done with pages of a window still
+            // mapped, the task still holds its device.
+            TEST_F(SysPresync, a_device_is_let_go_only_once_no_page_of_a_window_is_mapped)
+            {
+                constexpr uint32_t WIDE = ASPACE_MAP_PASS_PAGES + 3u;
+                uint32_t left_mapped = 0;
+                for (uint32_t gap = 0; gap <= 4; gap++)
+                {
+                    running() = g_main;
+                    uintptr_t const blk = reserve_only(WIDE * G);
+                    ASSERT_NE(blk, 0u);
+                    kos_task_t h = KOS_TASK_NONE;
+                    ASSERT_EQ(window_task(g_main, blk, WIDE * G, 0, &h), 0);
+                    Thread* const entry = entry_of(h);
+                    ASSERT_NE(entry, nullptr);
+                    Task* const t = entry->task;
+                    ASSERT_TRUE(t->set.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE,
+                                                  ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV, 1, 0));
+                    Thread* const mate = member(8 + static_cast<int>(gap), MAIN_PRIO, t);
+                    {
+                        IrqLock lock;
+                        task_stop(t, lock);
+                    }
+                    g_turning = entry;
+                    if (gap != 0)
+                    {
+                        run_in_chunk_gap(turn_to_exit, gap);
+                    }
+                    running() = mate;
+                    run_exit(KOS_EXIT_CANCELLED);
+                    run_in_chunk_gap(nullptr, 0);
+                    bool const mapped = window_held(domain_ranges(task_domain(t)));
+                    bool const held = not dev_window_free(STUB_DEVICE_BASE, STUB_DEVICE_SIZE);
+                    if (gap == 0)
+                    {
+                        EXPECT_TRUE(mapped) << "a thread not dying yet lost its task's window";
+                    }
+                    if (mapped)
+                    {
+                        left_mapped++;
+                        EXPECT_TRUE(held) << "another task may take the device, gap " << gap;
+                    }
+                    entry->dying = false;
+                    running() = entry;
+                    run_exit(KOS_EXIT_CANCELLED);
+                    running() = g_main;
+                    EXPECT_TRUE(dev_window_free(STUB_DEVICE_BASE, STUB_DEVICE_SIZE)) << gap;
+                    EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, h), 0u);
+                }
+                EXPECT_GT(left_mapped, 1u) << "fixture: no gap left a window mapped";
             }
 
             // What the last member's exit leaves its space to trim: a reservation of its own, its
@@ -1647,10 +1711,6 @@ namespace kickos
                             continue;
                         }
                         *in = &d;
-                        if ((e->flags & VR_WINDOW) != 0)
-                        {
-                            return &kernel().threads.slots()[e->holder - 1u];
-                        }
                         for (Thread& th : kernel().threads.all())
                         {
                             if (thread_domain(&th) == &d and th.task_role == TASK_ROLE_ENTRY)
@@ -1755,24 +1815,21 @@ namespace kickos
                 EXPECT_EQ(host_pool_double_frees(), doubles);
             }
 
-            TEST_F(SysPresync, a_long_window_spawn_names_and_starts_its_child_after_its_passes)
+            TEST_F(SysPresync, a_long_window_create_names_and_starts_its_task_after_its_passes)
             {
                 uintptr_t const blk = reserve_only(LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
                 watch_create(blk, uva(MAIN_OUT), false);
-                kos_thread_t h = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(g_main, spawn_params(EDIT_PARAMS, blk, LONG_PAGES * G, 0), MAIN_OUT,
-                                &h),
-                          0);
+                kos_task_t h = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(g_main, blk, LONG_PAGES * G, 0, &h), 0);
                 on_window(nullptr);
                 EXPECT_EQ(g_create.windows, 2u) << "a window after each pass";
                 EXPECT_EQ(g_create.most, ASPACE_MAP_PASS_PAGES);
-                EXPECT_TRUE(g_create.hidden) << "the child ran or was named before its maps";
-                Thread* const child = kernel().threads.resolve(h);
+                EXPECT_TRUE(g_create.hidden) << "the entry ran or the task was named before its maps";
+                Thread* const child = entry_of(h);
                 ASSERT_NE(child, nullptr);
                 EXPECT_NE(child->state, ThreadState::INACTIVE);
                 EXPECT_EQ(create_mapped(blk), LONG_PAGES);
-                EXPECT_EQ(record_of(g_main).building, 0u);
             }
 
             TEST_F(SysPresync, a_long_handoff_create_names_and_starts_its_task_after_its_passes)
@@ -1800,9 +1857,9 @@ namespace kickos
                 ASSERT_NE(blk, 0u);
                 watch_create(blk, uva(MAIN_OUT), false);
                 g_create.drop_at_first = true;
-                kos_thread_t h = KOS_THREAD_NONE;
+                kos_task_t h = KOS_TASK_NONE;
                 alarm(10u); // a create that notes no window goes round for good: end it red
-                EXPECT_EQ(spawn(g_main, window_spawn(blk, LONG_PAGES * G), MAIN_OUT, &h), 0);
+                EXPECT_EQ(window_task(g_main, blk, LONG_PAGES * G, KOS_WINDOW_UNCACHED, &h), 0);
                 alarm(0u);
                 on_window(nullptr);
                 EXPECT_FALSE(g_create.drop_at_first) << "fixture: no pass opened a window";
@@ -1810,24 +1867,22 @@ namespace kickos
                 EXPECT_EQ(create_mapped(blk), LONG_PAGES);
             }
 
-            TEST_F(SysPresync, a_window_spawn_refused_mid_passes_fails_unnamed_and_leaves_nothing)
+            TEST_F(SysPresync, a_window_create_refused_mid_passes_fails_unnamed_and_leaves_nothing)
             {
                 uintptr_t const blk = reserve_only(LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
+                int const tasks = created_tasks();
                 watch_create(blk, uva(MAIN_OUT), true);
-                kos_thread_t h = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(g_main, spawn_params(EDIT_PARAMS, blk, LONG_PAGES * G, 0), MAIN_OUT,
-                                &h),
-                          -KOS_ENOMEM);
+                kos_task_t h = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(g_main, blk, LONG_PAGES * G, 0, &h), -KOS_ENOMEM);
                 refuse_map(false);
                 on_window(nullptr);
-                EXPECT_EQ(h, KOS_THREAD_NONE) << "a refused create named its child";
+                EXPECT_EQ(h, KOS_TASK_NONE) << "a refused create named its task";
+                EXPECT_EQ(created_tasks(), tasks) << "the refused create kept its creator hold";
                 Domain* d = nullptr;
                 Thread* const child = building_over(blk, &d);
                 ASSERT_NE(child, nullptr);
-                EXPECT_EQ(child->cancel_kind, CANCEL_SLAY) << "the child was left runnable";
-                EXPECT_EQ(child->task_role, TASK_ROLE_MEMBER);
-                EXPECT_EQ(record_of(g_main).building, 0u);
+                EXPECT_EQ(child->cancel_kind, CANCEL_SLAY) << "the entry was left runnable";
                 expect_create_gone(child, blk, host_pool_double_frees());
             }
 
@@ -1862,7 +1917,7 @@ namespace kickos
                 }
             }
 
-            TEST_F(SysPresync, a_spawner_slain_mid_passes_leaves_its_child_to_die_unrun)
+            TEST_F(SysPresync, a_creator_slain_mid_window_passes_leaves_its_task_to_die_unrun)
             {
                 uintptr_t const blk = reserve_only(LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
@@ -1873,10 +1928,9 @@ namespace kickos
                 on_window(slay_built_hook);
                 if (setjmp(g_slain) == 0)
                 {
-                    (void)call_as(g_victim, KOS_SYS_THREAD_CREATE,
-                                  spawn_params(EDIT_PARAMS, blk, LONG_PAGES * G, 0),
-                                  uva(EDIT_OUT));
-                    FAIL() << "the spawn opened no window";
+                    kos_task_t t = KOS_TASK_NONE;
+                    (void)window_task(g_victim, blk, LONG_PAGES * G, 0, &t, EDIT_PARAMS, EDIT_OUT);
+                    FAIL() << "the create opened no window";
                 }
                 on_window(nullptr);
                 Domain* d = nullptr;
@@ -1887,68 +1941,9 @@ namespace kickos
                 running() = g_victim;
                 run_exit(KOS_EXIT_CANCELLED);
                 running() = g_main;
-                EXPECT_EQ(child->cancel_kind, CANCEL_SLAY) << "the spawner's death left its child";
+                EXPECT_EQ(child->cancel_kind, CANCEL_SLAY) << "the creator's death left its task";
                 EXPECT_NE(child->state, ThreadState::INACTIVE);
                 expect_create_gone(child, blk, doubles);
-            }
-
-            kos_task_t g_stop_handle = KOS_TASK_NONE;
-
-            // The create's own task slain at its first window past the bracket, its creator
-            // then dying there.
-            void stop_built_hook(uint32_t at)
-            {
-                Domain* d = nullptr;
-                if (running() != g_victim or building_over(g_slay_blk, &d) == nullptr)
-                {
-                    return;
-                }
-                // Slain by main, its creator, through the handle main already holds.
-                EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, g_stop_handle), 0u);
-                running() = g_victim;
-                slay_hook(at);
-            }
-
-            TEST_F(SysPresync, a_spawn_whose_task_is_slain_mid_passes_leaves_its_child_once)
-            {
-                // Main's user pages handed to the creator, whose calls read and write them.
-                kos_task_t const h = new_task(g_main, user_, USER_PAGES * G, 0);
-                ASSERT_NE(h, KOS_TASK_NONE);
-                g_victim = entry_of(h);
-                ASSERT_NE(g_victim, nullptr);
-                {
-                    IrqLock lock;
-                    testfix::seat_authority(g_victim, AUTH_MEMORY | AUTH_TASKS);
-                }
-                g_stop_handle = h;
-                uintptr_t const blk = call_as(g_victim, KOS_SYS_RAM_ALLOC, LONG_PAGES * G);
-                ASSERT_NE(blk, 0u);
-                running() = g_main;
-                sys_seam_reset();
-                g_slay_blk = blk;
-                on_window(stop_built_hook);
-                if (setjmp(g_slain) == 0)
-                {
-                    (void)call_as(g_victim, KOS_SYS_THREAD_CREATE,
-                                  spawn_params(EDIT_PARAMS, blk, LONG_PAGES * G, 0),
-                                  uva(EDIT_OUT));
-                    FAIL() << "the spawn opened no window";
-                }
-                on_window(nullptr);
-                Domain* d = nullptr;
-                Thread* const child = building_over(blk, &d);
-                ASSERT_NE(child, nullptr);
-                EXPECT_EQ(child->state, ThreadState::READY) << "the slay left the child unadded";
-                EXPECT_EQ(child->cancel_kind, CANCEL_SLAY);
-                running() = g_victim;
-                run_exit(KOS_EXIT_CANCELLED);
-                running() = g_main;
-                size_t const doubles = host_pool_double_frees();
-                running() = child;
-                run_exit(KOS_EXIT_CANCELLED);
-                running() = g_main;
-                EXPECT_EQ(building_over(blk, &d), nullptr) << "a mapping of the create stayed";
-                EXPECT_EQ(host_pool_double_frees(), doubles);
             }
 
             Task* g_gap_task = nullptr;
@@ -2006,6 +2001,7 @@ namespace kickos
                 uintptr_t other_blk = 0;
                 uintptr_t plain = 0;
                 uintptr_t other_params = 0;
+                uintptr_t no_args = 0;
                 uintptr_t out = 0;
                 Thread* other = nullptr;
                 int slot = -1;
@@ -2016,7 +2012,9 @@ namespace kickos
 
             void other_slain_hook(uint32_t)
             {
-                if (running() == g_recycle.other)
+                Domain* d = nullptr;
+                if (running() == g_recycle.other
+                    and building_over(g_recycle.other_blk, &d) != nullptr)
                 {
                     longjmp(g_slain, 1);
                 }
@@ -2062,8 +2060,10 @@ namespace kickos
                 on_window(other_slain_hook);
                 if (setjmp(g_slain) == 0)
                 {
-                    (void)call_as(g_recycle.other, KOS_SYS_THREAD_CREATE, g_recycle.other_params,
-                                  g_recycle.out);
+                    // The last declaration: main's create under way took the first free one.
+                    (void)call_as(g_recycle.other, KOS_SYS_TASK_CREATE, PEERS - 1u,
+                                  g_recycle.other_params, g_recycle.out, g_recycle.no_args,
+                                  NO_ARGS);
                 }
                 on_window(nullptr);
                 running() = g_main;
@@ -2083,9 +2083,11 @@ namespace kickos
                 ASSERT_NE(g_recycle.other_blk, 0u);
                 g_recycle.other = spawn_member();
                 ASSERT_NE(g_recycle.other, nullptr);
-                g_recycle.plain = spawn_params(MAIN_PARAMS, 0, 0, 0);
-                g_recycle.other_params =
-                    spawn_params(EDIT_PARAMS, g_recycle.other_blk, SHORT_PAGES * G, 0);
+                g_recycle.plain = spawn_params(MAIN_PARAMS);
+                (void)task_params(EDIT_PARAMS, 0, 0, 0,
+                                  PeerWindow{g_recycle.other_blk, SHORT_PAGES * G, 0});
+                g_recycle.other_params = uva(EDIT_PARAMS, TASK_PARAMS_AT);
+                g_recycle.no_args = uva(MAIN_OUT, NO_ARGS_AT);
                 g_recycle.out = uva(EDIT_OUT);
                 running() = g_main;
                 sys_seam_reset();
@@ -2488,19 +2490,13 @@ namespace kickos
 
                 void undo_long_map(uint32_t named, RunCaps const& run)
                 {
-                    if (mapper() == Mapper::HANDOFF)
+                    if (mapper() != Mapper::FRAME_MAP)
                     {
                         Thread* const entry = entry_of(static_cast<kos_task_t>(named));
                         ASSERT_NE(entry, nullptr);
                         ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, named), 0u);
                         running() = entry;
                         run_exit(KOS_EXIT_CANCELLED);
-                    }
-                    else if (mapper() == Mapper::WINDOW)
-                    {
-                        running() = kernel().threads.resolve(static_cast<int>(named));
-                        ASSERT_NE(running(), nullptr);
-                        run_exit(0);
                     }
                     else
                     {
@@ -2547,10 +2543,9 @@ namespace kickos
                     }
                     else if (mapper() == Mapper::WINDOW)
                     {
-                        kos_thread_t h = KOS_THREAD_NONE;
-                        rc = spawn(g_main, spawn_params(EDIT_PARAMS, blk, LONG_PAGES * G, 0),
-                                   MAIN_OUT, &h);
-                        named = h;
+                        kos_task_t t = KOS_TASK_NONE;
+                        rc = window_task(g_main, blk, LONG_PAGES * G, 0, &t);
+                        named = t;
                     }
                     else
                     {
@@ -2580,7 +2575,7 @@ namespace kickos
                     EXPECT_EQ(space_mapped(thread_domain(g_main), RUN_VA), 0u) << "take " << nth;
                     EXPECT_EQ(loose_frames(), used) << "take " << nth << " kept frames";
                     EXPECT_EQ(tables_reserved(), 0u) << "take " << nth;
-                    EXPECT_TRUE(named == KOS_TASK_NONE or named == KOS_THREAD_NONE);
+                    EXPECT_EQ(named, KOS_TASK_NONE);
                 }
                 EXPECT_TRUE(done) << "fixture: no take let the call through";
                 EXPECT_EQ(tables_reserved(), 0u);
@@ -2778,25 +2773,25 @@ namespace kickos
                 EXPECT_EQ(space_mapped(thread_domain(g_main), RUN_VA), 0u);
             }
 
-            TEST_F(SysWideTables, a_long_window_spawn_takes_its_tables_before_it_builds_in_bounded_passes)
+            TEST_F(SysWideTables, a_long_window_create_takes_its_tables_before_it_builds_in_bounded_passes)
             {
                 uintptr_t const blk = reserve_only(LONG_PAGES * G);
                 ASSERT_NE(blk, 0u);
                 size_t const used = loose_frames();
                 watch_tables(g_main, blk);
-                kos_thread_t h = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(g_main, spawn_params(EDIT_PARAMS, blk, LONG_PAGES * G, 0), MAIN_OUT,
-                                &h),
-                          0);
+                kos_task_t h = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(g_main, blk, LONG_PAGES * G, 0, &h), 0);
                 on_window(nullptr);
                 EXPECT_LE(g_tables.most, ASPACE_TABLE_PASS_FRAMES) << "one pass moved more tables";
                 EXPECT_TRUE(g_tables.short_unmapped) << "no window inside the take";
                 EXPECT_FALSE(g_tables.taken_after_build) << "a table taken once the build began";
                 EXPECT_EQ(record_of(g_main).table_count, 0u);
                 EXPECT_EQ(tables_reserved(), 0u);
-                running() = kernel().threads.resolve(static_cast<int>(h));
-                ASSERT_NE(running(), nullptr);
-                run_exit(0);
+                Thread* const entry = entry_of(h);
+                ASSERT_NE(entry, nullptr);
+                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, h), 0u);
+                running() = entry;
+                run_exit(KOS_EXIT_CANCELLED);
                 running() = g_main;
                 EXPECT_EQ(loose_frames(), used) << "a reserved table frame leaked";
             }
@@ -3013,7 +3008,7 @@ namespace kickos
                 ASSERT_EQ(create_task(g_main, grant, G, 0, &t), 0);
                 EXPECT_EQ(g_context_entry, reinterpret_cast<uintptr_t>(kickos_task_start));
                 EXPECT_EQ(g_second_arg, reinterpret_cast<uintptr_t>(&entry));
-                uintptr_t const q = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                uintptr_t const q = spawn_params(MAIN_PARAMS);
                 kos_thread_t child = KOS_THREAD_NONE;
                 ASSERT_EQ(spawn(g_main, q, MAIN_OUT, &child), 0);
                 EXPECT_EQ(g_context_entry, reinterpret_cast<uintptr_t>(kickos_task_start))
@@ -3025,7 +3020,7 @@ namespace kickos
             {
                 uintptr_t const grant = reserve_only(G);
                 ASSERT_NE(grant, 0u);
-                uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                uintptr_t const p = spawn_params(MAIN_PARAMS);
                 sys_seam_reset();
                 kos_task_t t = KOS_TASK_NONE;
                 testfix::seat_authority(g_main, AUTH_MEMORY);
@@ -3036,12 +3031,6 @@ namespace kickos
                 EXPECT_EQ(err(call_as(g_main, KOS_SYS_THREAD_CREATE, p, 0)), -KOS_EINVAL);
                 EXPECT_EQ(host_pool_attempts(), 0u) << "a refused call took a run";
                 EXPECT_EQ(g_windows, 0u);
-            }
-
-            void unmapped_window_list(kos_thread_params* p, uintptr_t)
-            {
-                p->windows = reinterpret_cast<kos_window const*>(UNMAPPED);
-                p->window_count = 1;
             }
 
             void undefined_flag(kos_thread_params* p, uintptr_t)
@@ -3072,14 +3061,13 @@ namespace kickos
                 uintptr_t const grant = reserve_only(G);
                 ASSERT_NE(grant, 0u);
                 Malformed const cases[] = {
-                    {"window list", -KOS_EFAULT, unmapped_window_list},
                     {"flag", -KOS_EINVAL, undefined_flag},
                     {"policy", -KOS_EINVAL, unknown_policy},
                     {"stack", -KOS_EINVAL, misaligned_stack},
                 };
                 for (Malformed const& m : cases)
                 {
-                    uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                    uintptr_t const p = spawn_params(MAIN_PARAMS);
                     m.shape(params(p), grant);
                     sys_seam_reset();
                     kos_thread_t child = KOS_THREAD_NONE;
@@ -3302,18 +3290,17 @@ namespace kickos
                 EXPECT_EQ(call_as(g_main, KOS_SYS_FRAME_UNMAP, run.fcap, run.acap, RUN_VA), 0u);
             }
 
-            TEST_F(SysPresync, a_spawn_window_or_stack_over_a_frame_capability_s_mapping_is_eperm)
+            TEST_F(SysPresync, a_window_or_stack_over_a_frame_capability_s_mapping_is_eperm)
             {
                 RunCaps const run = mint(PAGES);
                 ASSERT_NE(run.obj, FRAME_RUN_NONE);
                 ASSERT_EQ(call_as(g_main, KOS_SYS_FRAME_MAP, run.fcap, run.acap,
                                   va_word(RUN_VA), 0), 0u);
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(g_main, RUN_VA, PAGES * G, 0, &t), -KOS_EPERM)
+                    << "a window over a frame capability's mapping was admitted";
                 kos_thread_t child = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(g_main, spawn_params(MAIN_PARAMS, RUN_VA, PAGES * G, 0),
-                                MAIN_OUT, &child),
-                          -KOS_EPERM)
-                    << "a spawn window over a frame capability's mapping was admitted";
-                uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                uintptr_t const p = spawn_params(MAIN_PARAMS);
                 params(p)->stack_base = reinterpret_cast<void*>(RUN_VA);
                 params(p)->stack_size = PAGES * G;
                 EXPECT_EQ(spawn(g_main, p, MAIN_OUT, &child), -KOS_EPERM)
@@ -3343,7 +3330,7 @@ namespace kickos
                 for (auto const& c : cases)
                 {
                     EXPECT_NE(ustack_kptr(c.base), nullptr) << c.what;
-                    uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                    uintptr_t const p = spawn_params(MAIN_PARAMS);
                     params(p)->stack_base = reinterpret_cast<void*>(c.base);
                     params(p)->stack_size = CALLER_STACK;
                     kos_thread_t child = KOS_THREAD_NONE;
@@ -3385,7 +3372,7 @@ namespace kickos
                 ASSERT_TRUE(r->reserve(va, CALLER_PAGES, VR_SHARE));
                 ASSERT_TRUE(r->grant(va, CALLER_PAGES, ARCH_MAP_R | ARCH_MAP_W, ARCH_MAP_NORMAL));
                 ASSERT_EQ(ustack_kptr(va + 64u), nullptr);
-                uintptr_t const p = spawn_params(MAIN_PARAMS, 0, 0, 0);
+                uintptr_t const p = spawn_params(MAIN_PARAMS);
                 params(p)->stack_base = reinterpret_cast<void*>(va + 64u);
                 params(p)->stack_size = CALLER_STACK;
                 sys_seam_reset();
@@ -3406,8 +3393,8 @@ namespace kickos
                                   KOS_MEM_NOCACHE),
                           0u);
                 EXPECT_EQ(g_syncs, WIDE) << "self-grant";
-                kos_thread_t child = KOS_THREAD_NONE;
-                EXPECT_EQ(spawn(g_main, window_spawn(wide, WIDE * G), MAIN_OUT, &child), 0);
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(window_task(g_main, wide, WIDE * G, KOS_WINDOW_UNCACHED, &t), 0);
                 EXPECT_EQ(g_syncs, 2u * WIDE) << "window";
                 EXPECT_NE(new_task(g_main, wide, WIDE * G, KOS_MEM_NOCACHE), KOS_TASK_NONE);
                 EXPECT_EQ(g_syncs, 3u * WIDE) << "task data";

@@ -12,6 +12,7 @@
 #include <kickos/klink.h>
 
 #include "mpu.h"
+#include "mpu_stash.h"
 #include "pmsav8_encode.h"
 #include "regs_v8m.h"
 
@@ -35,18 +36,15 @@ extern unsigned char __kickos_code_start[] KICKOS_LINK_BOUND;
 extern unsigned char __kickos_code_end[] KICKOS_LINK_BOUND;
 #endif
 
-// The shared stash arch_mpu_apply writes (arch/common/arch_mpu_stash.cc).
-struct arch_mpu_encoded const* kickos_arm_mpu_pending(void);
-
 // The descriptor words this core's MPU holds, and whether that record may be believed.
 // A commit programs only the slots whose words differ from it, so anything that writes a
 // descriptor outside the loop below must invalidate it first: a partial commit leaves a
 // disagreement standing where a total one erased it. The MPU is per-core banked, hence one
 // record per core rather than one per image.
 //
-// Not the pending image POINTER: MpuSet re-encodes in place and thread slots come from a
-// static pool, so a pointer that was programmed once can address different words later.
-static struct arch_mpu_encoded g_mpu_held[KICKOS_NUM_CORES];
+// Not the pending image POINTER: MpuSet re-encodes in place and the records come from
+// static pools, so a pointer that was programmed once can address different words later.
+static struct arch_mpu_slot g_mpu_held[KICKOS_NUM_CORES][ARCH_MPU_ENCODED_SLOTS];
 static bool g_mpu_held_valid[KICKOS_NUM_CORES];
 #if ARCH_USER_STORE_CHECKED
 static_assert(ARCH_MPU_ENCODED_SLOTS <= 32, "one bit per slot in g_mpu_held_ro");
@@ -144,6 +142,11 @@ uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
     return pmsav8_encode(regions, n, out);
 }
 
+void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out)
+{
+    pmsav8_encode_slot(base, size, ARCH_MPU_R | ARCH_MPU_W, out);
+}
+
 // Programs the running thread's regions from the stash into RBAR/RLAR and disables the rest up
 // to MPU_TYPE.DREGION. Runs AFTER the physical swap. cpsid brackets the disable/reprogram/
 // re-enable: PendSV is lowest priority, so a device IRQ could otherwise preempt a
@@ -152,13 +155,14 @@ uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
 [[gnu::hot]]
 void kickos_arch_mpu_commit(void)
 {
-    struct arch_mpu_encoded const* const img = kickos_arm_mpu_pending();
+    struct arch_mpu_encoded const* const img = g_mpu_stash.image;
     if (img == nullptr)
     {
         return;
     }
     uint32_t const core = arch_cpu_id();
-    struct arch_mpu_encoded* const held = &g_mpu_held[core];
+    struct arch_mpu_slot* const held = g_mpu_held[core];
+    struct arch_mpu_slot const* const stack = g_mpu_stash.stack;
     bool const total = not g_mpu_held_valid[core];
     uint32_t primask;
     __asm volatile("mrs %0, primask" : "=r"(primask));
@@ -190,20 +194,24 @@ void kickos_arch_mpu_commit(void)
             reg32(MPU_RLAR) = 0; // EN=0: disable the descriptor
             continue;
         }
-        if (not total and held->rbar[i] == img->rbar[i] and held->rlar[i] == img->rlar[i])
+        struct arch_mpu_slot const* want = stack;
+        if (i != ARCH_MPU_STACK_SLOT)
+        {
+            want = &img->slot[i];
+        }
+        if (not total and held[i].rbar == want->rbar and held[i].rlar == want->rlar)
         {
             continue;
         }
         reg32(MPU_RNR) = static_cast<uint32_t>(i);
-        reg32(MPU_RBAR) = img->rbar[i];
-        reg32(MPU_RLAR) = img->rlar[i];
-        held->rbar[i] = img->rbar[i];
-        held->rlar[i] = img->rlar[i];
+        reg32(MPU_RBAR) = want->rbar;
+        reg32(MPU_RLAR) = want->rlar;
+        held[i] = *want;
 #if ARCH_USER_STORE_CHECKED
         uint32_t const bit = 1u << i;
         g_mpu_held_ro[core] = g_mpu_held_ro[core] & ~bit;
-        if ((img->rlar[i] & RLAR_EN) != 0
-            and (img->rbar[i] & (RBAR_AP_RO | RBAR_XN)) == (RBAR_AP_RO | RBAR_XN))
+        if ((want->rlar & RLAR_EN) != 0
+            and (want->rbar & (RBAR_AP_RO | RBAR_XN)) == (RBAR_AP_RO | RBAR_XN))
         {
             g_mpu_held_ro[core] = g_mpu_held_ro[core] | bit;
         }
@@ -233,14 +241,14 @@ bool arch_mpu_loaded_writable(uintptr_t base, size_t n)
     bool writable = true;
     arch_irq_state_t const irq = arch_irq_save();
     uint32_t const core = arch_cpu_id();
-    struct arch_mpu_encoded const* const held = &g_mpu_held[core];
+    struct arch_mpu_slot const* const held = g_mpu_held[core];
     uint32_t ro = g_mpu_held_ro[core];
     while (ro != 0)
     {
         uint32_t const i = static_cast<uint32_t>(__builtin_ctz(ro));
         ro = ro & (ro - 1u);
-        uintptr_t const lo = held->rbar[i] & RBAR_BASE_MASK;
-        uintptr_t const hi = (held->rlar[i] & RLAR_LIMIT_MASK) | ~RLAR_LIMIT_MASK;
+        uintptr_t const lo = held[i].rbar & RBAR_BASE_MASK;
+        uintptr_t const hi = (held[i].rlar & RLAR_LIMIT_MASK) | ~RLAR_LIMIT_MASK;
         if (base <= hi and lo <= last)
         {
             writable = false;

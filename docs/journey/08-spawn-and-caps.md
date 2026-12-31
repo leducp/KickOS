@@ -502,6 +502,10 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
    (`domain_default_user`); on a board with page tables it would get an address space of its
    own ([The MMU](10-the-mmu.md)). Back in `task_build`, `task_sched_inherit` copies the
    creator's scheduling grant and the declaration narrows it to its own ceiling and cores.
+   The create then gives the task its pins and its windows (`pins_give`, `windows_give`), each
+   checked against what the creator may hand over. A window becomes a region of the task's own set,
+   beside its code and its static data, so every thread the task will have reaches it. `sink` gets
+   none.
 6. **Spawn the entry thread** with `spawn_locked` (Stops 8 to 10), at the declared priority. This
    also fills the task's capability table with the grants staged above. The declaration's authority
    goes into the task's record.
@@ -602,19 +606,19 @@ kernel picks theirs. Before each of these, `stack_pop` finds the free list empty
 
 ### Stop 8: the spawn checks everything before it claims anything
 **Where:** `kernel/syscall/syscall_thread.cc`, `spawn_locked`, `spawn_admit`, `spawn_stack_admit`,
-`spawn_windows_admit`, `task_caps_give`, `spawn_masked`, `spawn_params_in`
+`task_caps_give`, `thread_create_call`, `spawn_params_in`
 
 Every thread is made by `spawn_locked`. A task create calls it for the entry thread, with the
-grants it already staged. `kos_thread_create` reaches it through `thread_create_call` and
-`spawn_masked`, which first copies the `kos_thread_params` into a kernel copy
-(`spawn_params_in`) and the name byte by byte, so the caller cannot change a field after it
-was checked. The whole spawn runs under one `IrqLock`. Its first half only reads and checks.
+grants it already staged. `kos_thread_create` reaches it through `thread_create_call`, which first
+copies the `kos_thread_params` into a kernel copy (`spawn_params_in`) and the name byte by byte, so
+the caller cannot change a field after it was checked. The whole spawn runs under one `IrqLock`. Its first half only reads and checks.
 Nothing is claimed until every check that can be done up front has passed, so a refused spawn
 leaves nothing behind.
 
 1. **`spawn_admit`.** The priority is in range (priority 0 is idle's alone). The stack, if
    given, is large enough, aligned, and (with the MPU enforcing) a block the caller may grant
-   (`spawn_stack_admit`). The device windows are admissible (`spawn_windows_admit`).
+   (`spawn_stack_admit`). There is no window to check: windows belong to a task, and its create gave
+   them already.
 2. **The grant list, for a task's entry thread alone.** A thread added to a running task is given no
    capability: it shares the task's table. A create copied the list in one pass (`grants_in`); here
    it is checked entry by entry (`grants_admit`):
@@ -651,9 +655,10 @@ leaves nothing behind.
    the priority must not exceed the task's ceiling (`-KOS_EPERM`).
 
 Only then does it claim: a thread slot
-(`ThreadPool::alloc`, charged to the task), a stack (Stop 7), the argument block at the top of
-the stack for a create's entry thread, the MPU region set (`thread_regions_stage`), and last, for an entry
-thread, the task's table (`task_caps_give`): the grants are checked against the
+(`ThreadPool::alloc`, charged to the task), a stack (Stop 7) and the argument block at the top of
+the stack for a create's entry thread. It asks whether the MPU can hold that stack beside the
+regions of the task (`MpuSet::admits_stack`). Last, for an entry thread, comes the task's table
+(`task_caps_give`): the grants are checked against the
 task's object budgets (`task_object_admit_grants`), the table is taken from the slab
 (`task_caps_attach`), and each granted object gets one more reference (`obj_ref_inc`) and its slot
 (`cap_install_at`). Each failure undoes what was claimed before it
@@ -666,7 +671,7 @@ staged:
 (gdb) break kickos::thread_create if $_streq(attr.name, "sink")
 (gdb) continue
 (gdb) p attr.task->caps
-$1 = {chunks = 0x200036cc <...>, free_head = 3, width = 24 '\030', irq_live = 0 '\000'}
+$1 = {chunks = 0x2000330c <...>, free_head = 3, width = 24 '\030', irq_live = 0 '\000'}
 (gdb) p attr.task->refcount
 $2 = 0 '\000'
 (gdb) p stack_base
@@ -676,7 +681,7 @@ $4 = 8192
 (gdb) p arg
 $5 = (void *) 0x20027fe0
 (gdb) finish
-kickos::spawn_locked (...) at .../kernel/syscall/syscall_thread.cc:1148
+kickos::spawn_locked (...) at .../kernel/syscall/syscall_thread.cc:1036
 (gdb) p $k->dest_stage[0]
 $6 = 1
 (gdb) p/x $k->grant_stage[0].rights_mask
@@ -696,8 +701,7 @@ has three references: `main`'s, the published console's and the one taken for `s
 (where a spawn grant lands, and delegation), [Reference: invariants, "Syscall, privilege & the user/kernel boundary"](../reference/invariants.md#syscall-privilege--the-userkernel-boundary)
 
 ### Stop 9: thread_create builds the TCB and a first frame
-**Where:** `kernel/thread/thread.cc`, `thread_create`, `tls_carve`;
-`kernel/syscall/syscall_thread.cc`, `thread_regions_stage`;
+**Where:** `kernel/thread/thread.cc`, `thread_create`, `tls_carve`, `thread_stack_seat`;
 `arch/arm/common/arch_arm_common.cc`, `arch_context_init`
 
 `thread_create` fills the thread control block (TCB) from the staged `ThreadAttr`. It zeroes
@@ -705,9 +709,10 @@ the TCB first, copies the name, sets the priority and policy, and takes a refere
 task (`task_ref`): a thread holds its task for its whole life, and `task_ref` takes the
 domain reference when the group goes from empty to one member.
 
-On this board the MPU region set was staged by `spawn_locked` (`thread_regions_stage`) and is
-copied in whole: the code every unprivileged thread may run, the static data of the task's own
-image, the thread's own device windows, and its own stack. The kernel then carves the thread's
+On this board the thread adds one thing to what its task reaches: `thread_stack_seat` encodes its
+stack as an MPU descriptor, kept in the TCB (`stack_slot`). The rest is the task's region set
+(`Task::set`), filled when the task was made: the code every unprivileged thread may run, the
+static data of the task's own image, and the windows it was given. The kernel then carves the thread's
 C library state and thread-local storage off the low end of the stack and seats the thread's
 private kernel stack (`ctx.kernel_sp`, one block per pool slot).
 
@@ -727,28 +732,30 @@ stack, and `npriv = 1` makes the thread unprivileged.
 (gdb) set $t = t
 (gdb) finish
 (gdb) p/x $t->ctx
-$1 = {sp = 0x20027fa0, npriv = 0x1, resting_npriv = 0x1, stack_lo = 0x20026180, stack_hi = 0x20027fe0, kernel_sp = 0x20001660, exc_return = 0xfffffffd}
+$1 = {sp = 0x20027fa0, npriv = 0x1, resting_npriv = 0x1, stack_lo = 0x20026180, stack_hi = 0x20027fe0, kernel_sp = 0x20001510, exc_return = 0xfffffffd}
 (gdb) x/16wx $t->ctx.sp
 0x20027fa0:	0x00000000	0x00000000	0x00000000	0x00000000
 0x20027fb0:	0x00000000	0x00000000	0x00000000	0x00000000
 0x20027fc0:	0x20027fe0	0x00000000	0x00000000	0x00000000
-0x20027fd0:	0x00000000	0x000158c7	0x00015a18	0x01000000
-(gdb) info symbol 0x158c6
+0x20027fd0:	0x00000000	0x00015bf5	0x00015d5e	0x01000000
+(gdb) info symbol 0x15bf4
 kickos_user_thread_return in section .kickos_image2_text
-(gdb) info symbol 0x15a18
+(gdb) info symbol 0x15d5e
 kickos_program_entry in section .kickos_image2_text
-(gdb) p $t->mpu.regions_
-$2 = {{base = 0, size = 4194304, attr = 5}, {base = 536969216, size = 32768, attr = 3}, {base = 537026560, size = 8192, attr = 3}, {base = 0, size = 0, attr = 0}, ...}
+(gdb) p $t->task->set.regions_
+$2 = {{base = 0, size = 4194304, attr = 5}, {base = 536969216, size = 32768, attr = 3}, {base = 0, size = 0, attr = 0}, ...}
+(gdb) p/x $t->stack_slot
+$3 = {rbar = 0x20026000, rasr = 0x13030019}
 ```
 
 Read the frame from the bottom up: eight zeros for r4-r11, r0 = `0x20027fe0` (the argument
-block), three zeros and r12, LR = `0x158c7` (the image's `kickos_user_thread_return`, Thumb
-bit set), PC = `0x15a18` (`kickos_program_entry`, which calls the program's `main`), and xPSR
+block), three zeros and r12, LR = `0x15bf5` (the image's `kickos_user_thread_return`, Thumb
+bit set), PC = `0x15d5e` (`kickos_program_entry`, which calls the program's `main`), and xPSR
 with only the Thumb bit. The usable stack starts at `0x20026180`, above the carve, and ends at
-`0x20027fe0`, below the argument block. The MPU set has three regions: flash, read and execute
-(`0x0`, 4 MiB); the static data of `sink`'s image, read and write (`0x20018000`, 32 KiB); and
-the stack, read and write (`0x20026000`, 8 KiB). [Shared memory](06-shared-memory.md) follows
-how those are committed at the context switch.
+`0x20027fe0`, below the argument block. `sink` reaches three regions. Two are its task's: flash,
+read and execute (`0x0`, 4 MiB), and the static data of its image, read and write (`0x20018000`,
+32 KiB). The third is its own: the stack, read and write (`0x20026000`, 8 KiB).
+[Shared memory](06-shared-memory.md) follows how those are committed at the context switch.
 
 **Why, and the contract:** [Book: Context switching and the silicon contract](../book/context-switching-and-the-silicon-contract.md),
 [Reference: invariants, "Context switch & FP save/restore"](../reference/invariants.md#context-switch--fp-saverestore)
@@ -1084,8 +1091,7 @@ then the reference.
 - [2. The first syscall](02-first-syscall.md), Stop 8: the resolve chokepoint in full.
 - [5. Call and reply](05-call-and-reply.md): how a server answers the call it took, with no
   capability at all.
-- [6. Shared memory](06-shared-memory.md): the MPU region set staged in Stop 9, committed at
-  the switch.
+- [6. Shared memory](06-shared-memory.md): the regions of Stop 9, committed at the switch.
 - [10. The MMU](10-the-mmu.md): the same spawn on `qemu-arm64`, where a task gets its own
   address space and the stack comes from page frames (`ustack_alloc`).
 

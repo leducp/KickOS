@@ -23,7 +23,7 @@ namespace kickos::driver::front
     struct Named
     {
         char const* device; // the board row's /raw path
-        uint32_t window;    // the place of its window in the calling thread's spawn list
+        uint32_t window;    // the place of its window in the task's window list
     };
 
     // The board device `name` names within the class whose names start with `prefix`

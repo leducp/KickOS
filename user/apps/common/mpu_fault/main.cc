@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Memory-isolation gate, in its own binary because the run ends in a trap: a thread holding a
-// window on region A writes it (OK), then writes the block's other half, which must fault.
+// Memory-isolation gate, in its own binary because the run ends in a trap: a thread writes
+// region A, which its task was granted (OK), then the block's other half, which must fault.
 // What the trap DOES depends on the posture (KICKOS_FAULT_OUTCOME): with no fault isolation
 // the kernel reports "MPU FAULT: thread 'domainA'" and shuts down; where the arch opted in,
 // the thread is killed ("=== THREAD FAULT === thread 'domainA' killed").
 //
-// The worker takes region A as its own window, a block main is not granted, and reads its
-// base with kos_window_get. It runs below main and spins, with no system call, until main has
-// run, so the forbidden store follows a preemption in user code rather than a system call.
+// main grants its task region A with kos_mem_self_grant before the worker exists. The worker runs
+// below main and spins, with no system call, until main has run, so the forbidden store follows
+// a preemption in user code rather than a system call.
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -19,7 +19,7 @@
 
 namespace
 {
-    constexpr uint32_t REGION = 4096; // granted to the worker
+    constexpr uint32_t REGION = 4096; // granted to the task
     constexpr uint32_t BLOCK = REGION * 2;
 
     // armv6m reports the faulting instruction and no address, so its judge holds the fault's PC
@@ -36,15 +36,9 @@ namespace
     std::atomic<bool> g_spinning{false};
     std::atomic<bool> g_go{false};
 
-    void domainA_worker(void*)
+    void domainA_worker(void* arg)
     {
-        kos_window w = {};
-        if (kos_window_get(0, &w) != 0)
-        {
-            kos::print("[domain] ERROR: the window is unreadable\n");
-            return;
-        }
-        char* base = reinterpret_cast<char*>(w.base);
+        char* const base = static_cast<char*>(arg);
         kos::print("[domain] A: writing my own region\n");
         volatile int* own = reinterpret_cast<volatile int*>(base + 64); // granted -> ok
         *own = 0x1111;
@@ -87,12 +81,12 @@ int main(int, char**)
               static_cast<char*>(rA) + REGION, reinterpret_cast<void*>(g_poke));
     kos::print(msg);
 
-    kos_window win = {};
-    win.base = reinterpret_cast<uintptr_t>(rA);
-    win.size = REGION;
-    win.kind = KOS_WINDOW_MEMORY;
-    auto w = kos::thread::create(domainA_worker, nullptr, "domainA", 1,
-                                 {.windows = &win, .window_count = 1});
+    if (kos_mem_self_grant(rA, REGION, 0) != 0)
+    {
+        kos::print("[domain] ERROR: the grant of region A was refused\n");
+        return 1;
+    }
+    auto w = kos::thread::create(domainA_worker, rA, "domainA", 1);
     while (not g_spinning)
     {
         kos::sleep_for(std::chrono::milliseconds{1});

@@ -22,7 +22,7 @@
 #include <kickos/sys/image.h>
 #include <kickos/libc/fmt.h>
 
-#if KICKOS_HAVE_ASPACE
+#if KICKOS_HAVE_ASPACE || KICKOS_HAVE_MPU
 #include <kickos/apps/peer_run.h>
 
 #include "peer.h"
@@ -251,10 +251,7 @@ namespace
         report("random_device refuses to construct with no source", refused);
     }
 
-#if KICKOS_HAVE_ASPACE
-    constexpr uint32_t TK_FILL = 0x5AA5C33Cu;
-    constexpr uint32_t TK_STACK_MAX = KICKOS_MIN_STACK_SIZE + 1024u;
-
+#if KICKOS_HAVE_ASPACE || KICKOS_HAVE_MPU
     // One incarnation of the peer; its exit status, or a value no status takes.
     int run_peer(kos_task_params const& p)
     {
@@ -272,6 +269,33 @@ namespace
         }
         return status;
     }
+
+    // A std::thread of a task holding a memory window reaches it, with no right passed to it.
+    void test_thread_window()
+    {
+        constexpr uint32_t WINDOW = 4096;
+        void* const blk = kos_ram_alloc(WINDOW);
+        static char const* const window_argv[] = {"peer", "window", nullptr};
+        kos_window const w = {reinterpret_cast<uintptr_t>(blk), WINDOW, KOS_WINDOW_MEMORY, 0};
+        kos_task_params p = {};
+        p.argv = window_argv;
+        p.windows = &w;
+        p.window_count = 1;
+        int status = -KOS_ENOMEM;
+        if (blk != nullptr)
+        {
+            status = run_peer(p);
+        }
+        char b[48];
+        ksnprintf(b, sizeof(b), "std::thread in a peer: %d\n", status);
+        kos::print(b);
+        report("a std::thread reaches its task's window", status == 0);
+    }
+#endif
+
+#if KICKOS_HAVE_ASPACE
+    constexpr uint32_t TK_FILL = 0x5AA5C33Cu;
+    constexpr uint32_t TK_STACK_MAX = KICKOS_MIN_STACK_SIZE + 1024u;
 
     // Each task a create builds starts from the image's pristine data and runs the image's
     // startup on its own stack: the unwind tables and the constructors, before its entry.
@@ -386,6 +410,9 @@ int main(int, char**)
     test_own_startup();
 #if KICKOS_HAVE_ASPACE
     test_task_start();
+#endif
+#if KICKOS_HAVE_ASPACE || KICKOS_HAVE_MPU
+    test_thread_window();
 #endif
 
     // Default spawn => UNPRIVILEGED (privileged=false). prio 10 sits above main's 2, so the

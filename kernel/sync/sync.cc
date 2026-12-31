@@ -1115,13 +1115,21 @@ namespace kickos
         }
     }
 
-#if KICKOS_HAVE_ASPACE
     namespace
     {
+        WordReachOwner reach_owner(Thread const* t)
+        {
+#if KICKOS_HAVE_ASPACE
+            return domain_space(thread_domain(t));
+#else
+            return t->task;
+#endif
+        }
+
         // Readies and never switches: a switch here lets other threads unpark, free and reuse
         // what the walk's saved pointers name before it resumes on them.
-        void reach_lost_scan(struct arch_aspace* space, uintptr_t base, size_t bytes,
-                             Thread** top, Held held)
+        void reach_lost_scan(WordReachOwner owner, uintptr_t base, size_t bytes, Thread** top,
+                             Held held)
         {
             WordRecord* m = kernel().word_active;
             while (m != nullptr)
@@ -1133,7 +1141,7 @@ namespace kickos
                 {
                     ListNode* const after = n->next;
                     Thread* const t = thread_of(n);
-                    if (domain_space(thread_domain(t)) == space and t->wait_va >= base
+                    if (reach_owner(t) == owner and t->wait_va >= base
                         and t->wait_va - base < bytes)
                     {
                         if (thread_abort_park_no_resched(t, -KOS_EFAULT, held))
@@ -1148,15 +1156,14 @@ namespace kickos
         }
     }
 
-    void word_reach_lost(struct arch_aspace* space, uintptr_t base, size_t bytes, Held held)
+    void word_reach_lost(WordReachOwner owner, uintptr_t base, size_t bytes, Held held)
     {
         Thread* top = nullptr;
-        reach_lost_scan(space, base, bytes, &top, held);
+        reach_lost_scan(owner, base, bytes, &top, held);
         if (top != nullptr)
         {
             sched::resched_after_wake(top, held);
         }
     }
 
-#endif
 }

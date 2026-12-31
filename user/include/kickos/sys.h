@@ -374,15 +374,16 @@ int32_t kos_console_flush(kos_monotonic_t until);
 // KOS_CAP_FIRST_DYNAMIC, the kernel's seat).
 int kos_handle_close(kos_cap_t cap);
 
-// Start a thread in the caller's task, whose capabilities and authority it shares. A thread handle
+// Start a thread in the caller's task, whose capabilities, authority, windows and memory it shares,
+// each stack aside, which only its own thread reaches on an MPU. A thread handle
 // spends the whole 32-bit word (abi.h, kos_thread_t) and cannot share a return value with an
 // errno: this returns 0 and writes the child's handle to `*out_thread`, or a negative -KOS_E* (EINVAL/EFAULT malformed params or out-pointer,
-// EPERM authority, ownership or a priority ceiling, EBUSY an MMIO window a live thread holds or a
-// task that has ended, ENOMEM thread pool / stack arena, EAGAIN the task at its THREADS or PAGES
-// budget, ENOTSUP a RAM range, stack or memory window whose memory type this chip cannot honour).
-// Across arguments the first refusal answers, in the order: priority, the stack, the windows. A RAM
-// range, be it stack or memory window, answers ENOTSUP for its memory type, then EINVAL where no
-// one region descriptor names it, then EPERM, then EBUSY.
+// EPERM ownership or a priority ceiling, EBUSY a task that has ended or a stack held with another
+// memory type, ENOMEM thread pool / stack arena, EAGAIN the task at its THREADS or PAGES
+// budget, ENOTSUP a stack whose memory type this chip cannot honour).
+// Across arguments the first refusal answers, in the order: priority, the stack. A RAM range, a
+// stack or a memory window of kos_task_create, answers ENOTSUP for its memory type, then EINVAL
+// where no one region descriptor names it, then EPERM, then EBUSY.
 // `*out_thread` is ALWAYS written, KOS_THREAD_NONE on every failure, and the out-pointer is
 // validated BEFORE the child is created.
 int kos_thread_create(struct kos_thread_params const* params, kos_thread_t* out_thread);
@@ -487,10 +488,10 @@ int kos_console_publish(kos_cap_t ep);
 int kos_instance_find(char const* program, char const* instance);
 
 // Create an instance of `program` and start its entry thread at the declared priority, with the
-// declaration's ceiling, cores and authority; params->caps go to the task's table, for each of its
-// threads, and params->windows to the entry thread as a spawn's do. `program` is spelled as the composition spells it: the program a task
-// runs, "main" for the executable's own. params->instance names the declared
-// task to start; NULL tries each task of the program in table order and starts the first the kernel
+// declaration's ceiling, cores and authority; params->caps go to the task's table and
+// params->windows to the task, both for each of its threads. `program` is spelled as the
+// composition spells it: the program a task runs, "main" for the executable's own.
+// params->instance names the declared task to start; NULL tries each task of the program in table order and starts the first the kernel
 // takes, so two creators at once may each get a later one than the first free. Only an instance that
 // is itself in the way, live, dying, started for good or not this caller's, sends on to the next: any
 // other refusal is the answer, and so is one of an instance that came free meanwhile. The creator holds
@@ -523,7 +524,9 @@ int kos_instance_find(char const* program, char const* instance);
 // refusal answers, in the order: in the caller, `program` or the params NULL, the params misaligned,
 // no such program or instance, argv past its bounds; then in the kernel, out_task, no
 // KOS_AUTH_TASKS, the declaration's own rights, an instance in the way, a console not handed over,
-// the capabilities, the ready endpoint, the block, the pins, then as kos_thread_create.
+// the capabilities, the ready endpoint, the block, the pins, the windows, then as kos_thread_create.
+// A region board refuses (-KOS_EINVAL) a task whose data, windows and stack overlap in a way its MPU
+// cannot decide as the kernel does: any overlap on ARMv8-M.
 //   -KOS_EFAULT  a pointer in the params that the kernel reads: caps, cap_dest, windows or pins.
 //   -KOS_EBADF   a grant naming no live capability.
 //   -KOS_EACCES  a grant whose source lacks KOS_CAP_TRANSFER or a right it asks to pass on.
@@ -630,9 +633,9 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
 // for a task that has ended, so one you cannot write goes unnoticed before.
 int kos_task_state(kos_task_t task, int* status);
 
-// The index-th window of the list the calling thread was spawned with, its size, kind and
-// flags as spawned. A memory window's size is its block's extent: rounded up to the region
-// unit on a region board and to whole pages on a translating one. Its base is where this thread
+// The index-th window of the list the calling task was created with, its size, kind and flags as
+// given, the same in each of its threads. A memory window's size is its block's extent: rounded up to the region
+// unit on a region board and to whole pages on a translating one. Its base is where the task
 // reaches it: the physical base on a region board, the address the kernel chose on a
 // translating one, the first port of a port window. Returns 0 with *out set, or -KOS_EFAULT for
 // a null, misaligned or unwritable `out`, -KOS_EBADF for an index that holds no window.
@@ -640,10 +643,9 @@ int kos_window_get(uint32_t index, struct kos_window* out);
 
 // --- Lookups ------------------------------------------------------------------------------
 // What the init gave a task, found by name among the grants of the caller's declaration (kos_self):
-// the path, or the name its program renamed it to. Capabilities are the task's, so a lookup of one answers in every
-// thread. Windows are per thread, so a lookup of one answers for the task's entry thread, the one the init spawned: a
-// thread the task creates holds only the windows its own spawn lists. An absent grant, a grant of another kind, a
-// caller outside a declared task, or a window this thread does not hold with the grant's kind, size and flags
+// the path, or the name its program renamed it to. Capabilities and windows are the task's, so a lookup
+// answers the same in every thread. An absent grant, a grant of another kind, a
+// caller outside a declared task, or a window the task does not hold with the grant's kind, size and flags
 // answers an invalid handle: KOS_CAP_NONE, a window of null address and size 0 at KOS_TABLE_NONE,
 // a line of KOS_CAP_NONE at KOS_TABLE_NONE.
 
@@ -651,7 +653,7 @@ typedef struct
 {
     void* addr;
     uint32_t size;
-    uint16_t index; // its place in the calling thread's spawn list, KOS_TABLE_NONE for none
+    uint16_t index; // its place in the task's window list, KOS_TABLE_NONE for none
 } kos_window_t; // read through kos_window_addr, kos_window_size and kos_window_index
 
 typedef struct
@@ -692,7 +694,7 @@ kos_window_t kos_grant_mmio(char const* name);  // a device window
 kos_window_t kos_grant_mem(char const* name);   // a shared region
 kos_window_t kos_grant_ports(char const* name); // address: the first port
 kos_line_t kos_grant_irq(char const* name);
-// Where this thread reaches the window: the physical base on a region board, where the kernel
+// Where the task reaches the window: the physical base on a region board, where the kernel
 // mapped it on a translating one.
 static inline void* kos_window_addr(kos_window_t window)
 {
@@ -703,9 +705,8 @@ static inline uint32_t kos_window_size(kos_window_t window)
 {
     return window.size;
 }
-// Its place in the calling thread's spawn list, which kos_window_get and the peripheral calls
-// take. A place, like the address it answers for, is the calling thread's: it means another
-// window, or none, in another thread, so a class handle is used by the thread that opened it.
+// Its place in the task's window list, which kos_window_get and the peripheral calls take. A place,
+// like the address it answers for, is the task's: the same window in each of its threads.
 static inline uint32_t kos_window_index(kos_window_t window)
 {
     return window.index;
@@ -726,8 +727,8 @@ _Pragma("GCC diagnostic pop")
 
 // Write `value` through the kernel to the port at `offset` of a port window, for a port the
 // window covers but the chip keeps closed to its holder, such as the CMOS index, whose NMI-mask
-// bit the chip withholds. `window` is the place of the port window in the list the calling
-// thread was spawned with, as kos_window_get takes it. Returns 0, -KOS_EBADF (the place holds no
+// bit the chip withholds. `window` is the place of the port window in the task's
+// window list, as kos_window_get takes it. Returns 0, -KOS_EBADF (the place holds no
 // port window), -KOS_EINVAL (an offset past the window, a port the chip does not keep, or a bit
 // it withholds) or -KOS_ENOSYS (an arch with no ports).
 int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value);
@@ -864,9 +865,9 @@ int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits);
 // On x86_64, the timestamp counter's rate.
 uint64_t kos_cpu_clock_hz(void);
 
-// The peripheral calls name a block by `window`, the place of a device window in the list the
-// calling thread was spawned with, as kos_window_get takes it, and act on the block that window
-// covers. None takes an address, and holding the window is the whole authorisation.
+// The peripheral calls name a block by `window`, the place of a device window in the task's window
+// list, as kos_window_get takes it, and act on the block that window covers. None takes an address,
+// and the task holding the window is the whole authorisation.
 
 // The branch (peripheral) clock in Hz feeding the block. Returns 0 when the chip does not know
 // this block's clock, when the place holds no device window, or on the host sim. The value is a
@@ -883,20 +884,20 @@ int kos_periph_enable(uint32_t window);
 
 // Undo kos_periph_enable's supervisor-protect drop; the clock stays, except on a chip whose one
 // gate is the block's own clock. Where the bus gates the block, it is unreachable from user mode
-// afterwards, its holder included, until the next kos_periph_enable. The holder's death does the
-// same. Idempotent. Returns 0 (also with nothing to undo), -KOS_EBADF, -KOS_EBUSY, -KOS_EIO (a
+// afterwards, its holder included, until the next kos_periph_enable. The end of the holder's task
+// does the same. Idempotent. Returns 0 (also with nothing to undo), -KOS_EBADF, -KOS_EBUSY, -KOS_EIO (a
 // block that would not stop) or -KOS_ENOTSUP, as kos_periph_enable does.
 int kos_periph_disable(uint32_t window);
 
-// The DMA memory of the device window the caller holds at place `window`: the memory the device may
+// The DMA memory of the device window the caller's task holds at place `window`: the memory the device may
 // read and write by itself. The composition sets it aside (`dma: { /raw/enet1: 32768 }`), and it
 // belongs to the device: no other task is given it when a driver dies, and the next task that holds
 // the window finds it at the same device address. It is one contiguous run, aligned on 4096, or on its
 // size rounded up to a power of two if that is smaller. `size` is what the caller needs; the block
 // may be larger, and a program divides it as it likes.
 // STOP THE DEVICE FIRST. The kernel stops no DMA: a device still running writes over the zeroes this
-// call leaves. The first call of a task clears the block. A later one answers the same block and
-// clears nothing. Interrupts stay open while it clears and maps.
+// call leaves. The first call of a task clears the block, for every thread of it. A later one answers
+// the same block and clears nothing. Interrupts stay open while it clears and maps.
 // Returns 0, or the first refusal in this order:
 //   -KOS_ENOSYS  a chip with no such device a task can hold.
 //   -KOS_EFAULT  a null, misaligned or unwritable `out`.
@@ -904,7 +905,8 @@ int kos_periph_disable(uint32_t window);
 //   -KOS_ENOENT  the composition gives this device no DMA memory.
 //   -KOS_EINVAL  `size` is 0, or more than the block.
 //   -KOS_EBUSY   another task still maps the block, one that is dying included.
-//   -KOS_EAGAIN  on MMU systems, the page tables the map needs pass the task's PAGES budget.
+//   -KOS_EAGAIN  another thread of the task is clearing or mapping the block, or on MMU systems, the
+//                page tables the map needs pass the task's PAGES budget.
 //   -KOS_ENOMEM  no region descriptor, or on MMU systems no address range, is left for it.
 int kos_dma_get(uint32_t window, size_t size, struct kos_dma_block* out);
 
@@ -987,8 +989,8 @@ uint64_t kos_cpu_clock_set(kos_pstate_t pstate);
 // device.
 void* kos_ram_alloc(size_t size);
 
-// Grant access to RAM reserved by the caller's task. Requires AUTH_MEMORY.
-// Without an MMU, add a per-thread region, rounded to arch_ram_region_size
+// Grant access to RAM reserved by the caller's task, to every thread of it before the call returns.
+// Requires AUTH_MEMORY. Without an MMU, add a region to the task, rounded to arch_ram_region_size
 // on MPU systems; the range so committed must fit one owned reservation. On MMU systems, map
 // the whole reservation into the task's shared address space.
 // flags selects memory type. A type change must update the descriptor even
@@ -1001,10 +1003,11 @@ void* kos_ram_alloc(size_t size);
 // Returns 0 or -KOS_E*:
 //   EPERM: missing authority, or an unowned/invalid range.
 //   ENOTSUP: a memory type this chip cannot honour.
-//   EBUSY: the range is mapped elsewhere, a window over it included, with another type, or a
-//          grant of it with another type is unfinished.
+//   EBUSY: the range is mapped elsewhere, a window over it included, or holds a thread's stack, with
+//          another type, or a grant of it with another type is unfinished.
 //   EINVAL: zero size, wraparound, unknown flags, bad MPU region alignment, or a range overlapping
-//           the caller's own regions in a way its MPU cannot decide (any overlap on ARMv8-M).
+//           the task's regions or a stack of its threads in a way its MPU cannot decide: on
+//           ARMv8-M any overlap, but of a stack that lies whole in the range.
 //   ENOMEM: descriptor budget exhausted.
 //   EAGAIN: on MMU systems, the page tables the map needs pass the task's PAGES budget.
 int kos_mem_self_grant(void* base, size_t size, uint32_t flags);

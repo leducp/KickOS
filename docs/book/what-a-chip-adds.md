@@ -105,14 +105,14 @@ software programs that route.
 
 [Chapter 3.7](peripheral-isolation-and-the-hardware-ceiling.md) develops this; the short form belongs here because it is a chip fact.
 A unit on the **CPU side** sees every access the core makes, so it can confine a
-thread to its own device registers: the F411's PMSAv7 MPU. A unit on the
+task to its own device registers: the F411's PMSAv7 MPU. A unit on the
 **bus-slave side** sees only the traffic to what it guards: the K64F's SYSMPU never
 sees the peripheral bridge, so the bridge gates devices per 4 KiB slot and per
 privilege, and an open slot is open to every unprivileged thread. The ESP32-C6 has
-both in series: a CPU-side PMP that faults per thread, and a bus-side APM set once per
+both in series: a CPU-side PMP that faults per task, and a bus-side APM set once per
 security mode that, on a denial, reads zero or drops the write instead of trapping.
-One kernel promise, "this thread may touch this device and nothing else", is
-enforced on the first chip, unenforceable per thread on the second, and split
+One kernel promise, "this task may touch this device and nothing else", is
+enforced on the first chip, unenforceable per task on the second, and split
 across two units on the third.
 
 ### Reset and the boot ROM

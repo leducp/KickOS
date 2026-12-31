@@ -120,11 +120,11 @@ so on. Those are the SIMD registers, and gdb will print a register instead of yo
 | Reset loads SP and PC from the vector table | `_start` sets SP itself; the level it entered at is checked |
 | One flat physical address space | Two halves: kernel high (TTBR1), user low (TTBR0, per task) |
 | The kernel reaches all RAM through the privileged background region | The kernel reaches all RAM through a direct map in the high half |
-| A thread's region set, encoded and stashed | A task's page-table root |
-| The region set is committed in `PendSV_Handler` | `TTBR0_EL1` is written in `switch_book` |
+| A task's region set and the thread's stack row, encoded and stashed | A task's page-table root |
+| The regions are committed in `PendSV_Handler` | `TTBR0_EL1` is written in `switch_book` |
 | `SVC_Handler` and `svc_trampoline` | Vector slot 0x400, `kickos_armv8a_el0_sync_entry` |
 | The kernel copies with a plain `memcpy` | The kernel copies through `arch_aspace_acquire`, a kernel alias |
-| A self-grant adds a region for the calling thread | A self-grant maps pages for the whole task |
+| A self-grant adds a region to the task's set | A self-grant maps pages in the task's space |
 
 ### Stop 1: entered at EL1, the MMU off
 **Where:** `arch/arm64/chip/virt_arm64/startup.S`, `_start`; `arch/arm64/common/boot_el1.inc`,
@@ -327,7 +327,7 @@ That is `0x40323000` and `0x40324000`: the level-2 and level-3 tables for root's
 `arch_aspace_create`; `kernel/mem/aspace.cc`, `aspace_image_seed`; `kernel/mem/ustack.cc`,
 `ustack_alloc`
 
-On the Cortex-M walk a task's domain carries a region set. Here it carries a page-table root.
+On the Cortex-M walk a task holds a region set. Here its domain carries a page-table root.
 `kmain` asks for root's task through `task_for`, which reaches `claim_slot`, and on a translating
 build `claim_slot` does three things:
 
@@ -480,15 +480,15 @@ incoming thread may touch with two lines, the same two lines on every board:
 ```
             // What the incoming thread may touch is installed here and nowhere else.
             (void)aspace_activate_for(next);
-            next->mpu.apply();
+            thread_regions_apply(next);
 ```
 
 `sched::start` has the same pair for the first thread. On the Cortex-M build,
-`aspace_activate_for` is an inline that returns null, and `next->mpu.apply()` reaches
-`arch_mpu_apply`, which stashes the thread's encoded region set. The hardware is programmed later,
-in `PendSV_Handler`, by `kickos_arch_mpu_commit`: at the physical switch, not at the decision.
-On this build it is the other way round. `MpuSet::apply` compiles to nothing, because
-`KICKOS_HAVE_MPU` is 0 (the arch links `arch/common/arch_mpu_none.cc`), and
+`aspace_activate_for` is an inline that returns null, and `thread_regions_apply` reaches
+`arch_mpu_apply`, which stashes the task's encoded region set and the thread's stack row. The
+hardware is programmed later, in `PendSV_Handler`, by `kickos_arch_mpu_commit`: at the physical
+switch, not at the decision. On this build it is the other way round. `thread_regions_apply`
+compiles to nothing, because the board has no region unit to drive (`KICKOS_REGION_UNIT` is 0), and
 `aspace_activate_for` does the work.
 
 `aspace_activate_for` finds the thread's task space. `seat` compares it with the space this core
@@ -787,8 +787,8 @@ The first bytes the kernel takes from the init are the parameters of its first c
 `kernel-alias-maintained-over-uncached-memory`), [Book: Alignment across the syscall boundary](../book/alignment-across-the-syscall-boundary.md)
 
 ### Stop 11: one kernel call, two backends
-**Where:** `kernel/syscall/syscall.cc`, the `KOS_SYS_MEM_SELF_GRANT` case;
-`kernel/mem/aspace.cc`, `aspace_self_grant`; `kernel/thread/thread.cc`, `thread_self_grant`;
+**Where:** `kernel/syscall/syscall.cc`, the `KOS_SYS_MEM_SELF_GRANT` case and `self_grant_pass`;
+`kernel/mem/aspace.cc`, `aspace_self_grant`; `kernel/thread/thread.cc`, `task_self_grant`;
 `user/include/kickos/sys.h`, `kos_ram_alloc`, `kos_mem_self_grant`
 
 [Chapter 6](06-shared-memory.md) follows memory from a reservation to a grant on the Cortex-M.
@@ -798,24 +798,20 @@ backend:
 
 ```
 #if KICKOS_HAVE_ASPACE
-            // ...
-            int const grc = aspace_self_grant(domain_payer(thread_domain(c)), space, ranges, base,
-                                              size, ARCH_MAP_R | ARCH_MAP_W, type);
-            // ...
-            return static_cast<uint64_t>(grc);
+            return static_cast<uint64_t>(self_grant_call(a0, static_cast<size_t>(a1), a2));
 #else
             // ...
-            return static_cast<uint64_t>(thread_self_grant(c, base, size, attr));
+            return static_cast<uint64_t>(task_self_grant(c, base, size, attr, lock));
 #endif
 ```
 
-On the region backend, `thread_self_grant` adds one region to the CALLING THREAD's set and loads
-the set at once with `MpuSet::apply_now` (not the stash of Stop 7: the caller's next instruction
-may touch the memory). On this backend, `aspace_self_grant` checks that the range is one this
-task reserved, then calls `arch_aspace_map` on the TASK's space, which edits the page tables of
-Stop 6. The mapping is task-wide, so every thread of the task reaches it. The Reference states
-the portable floor: a grant is guaranteed to reach its holder, and a region backend is stricter
-than that floor.
+On the region backend, `task_self_grant` adds one region to the task's set and loads it at once
+with `MpuSet::apply_now` (not the stash of Stop 7: the caller's next instruction may touch the
+memory). On this backend, `self_grant_call` works in passes, so that a large grant does not hold
+interrupts off for long. In each pass `aspace_self_grant` checks that the range is one this task reserved, then
+calls `arch_aspace_map` on the task's space, which edits the page tables of Stop 6. The result is
+the same on both: when the call returns, every thread of the task reaches the memory, and no thread
+of another task does.
 
 The frame calls go further and exist only here. `KOS_SYS_FRAME_CREATE`, `KOS_SYS_FRAME_MAP`
 and `KOS_SYS_FRAME_UNMAP` (`kos_frame_map` in user code) name a run of frames by capability and
@@ -823,30 +819,33 @@ map it into a space named by another capability, through `aspace_cap_map`. A reg
 not compile them, because there is no translation to map into.
 
 **Try it:** run `hello` on both builds and stop at the init's first self-grant, 64 bytes. On
-`qemu-arm64`: `break arch_aspace_map if pages == 1`, `continue`, `bt 4`, `finish`, then
+`qemu-arm64`: `break arch_aspace_map if pages == 1`, `continue`, `bt 7`, `finish`, then
 `uwalk base`. On the reference `qemu` build (launched as in [Setup](00-setup.md)):
-`break kickos::thread_self_grant`, `continue`, `bt 4`. You should see, on arm64:
+`break kickos::task_self_grant`, `continue`, `bt 4`. You should see, on arm64:
 
 ```
-arch_aspace_map (space=0xffffff8040322000, va=1077137408, pa=1077137408, pages=1, rights=3, type=ARCH_MAP_NORMAL)
-#1  ... in kickos::aspace_self_grant (..., base=base@entry=1077137408, size=size@entry=64, rights=rights@entry=3, ...)
-#2  ... in (anonymous namespace)::syscall_body (nr=37, a0=1077137408, a1=64, a2=0, a3=0, a4=0)
-#3  syscall_dispatch (nr=37, a0=1077137408, a1=64, a2=0, a3=0, a4=0)
+arch_aspace_map (space=0xffffff8040b20000, va=1085280256, pa=1085280256, pages=1, rights=3, type=ARCH_MAP_NORMAL)
+#1  ... in kickos::(anonymous namespace)::map_pass (...)
+#2  ... in kickos::aspace_self_grant (..., base=base@entry=1085280256, size=size@entry=64, rights=rights@entry=3, ...)
+#3  ... in (anonymous namespace)::self_grant_pass (base=base@entry=1085280256, size=size@entry=64, flags=flags@entry=0)
+#4  ... in (anonymous namespace)::self_grant_call (base=base@entry=1085280256, size=size@entry=64, flags=flags@entry=0)
+#5  ... in (anonymous namespace)::syscall_body (nr=37, a0=1085280256, a1=64, a2=0, a3=0, a4=0)
+#6  syscall_dispatch (nr=37, a0=1085280256, a1=64, a2=0, a3=0, a4=0)
 ...
-L3[317] = 0x006000004033df43
+L3[257] = 0x0060000040b01f43
 ```
 
 and on the Cortex-M4F:
 
 ```
-kickos::thread_self_grant (c=c@entry=0x20002370 <kickos::(anonymous namespace)::system_pools+6192>, base=base@entry=536970752, size=size@entry=64, attr=attr@entry=3)
+kickos::task_self_grant (c=c@entry=0x20001ef0 <kickos::(anonymous namespace)::system_pools+5552>, base=base@entry=536970752, size=size@entry=64, attr=attr@entry=3, held=...)
 #1  ... in (anonymous namespace)::syscall_body (nr=<optimized out>, a0=536970752, a1=64, ...)
 #2  syscall_dispatch (nr=<optimized out>, a0=536970752, a1=64, ...)
-#3  0x00000e0e in svc_trampoline () at .../arch/arm/armv7m/switch.S:690
+#3  0x00000660 in svc_trampoline () at .../arch/arm/armv7m/switch.S:710
 ```
 
-Same call number (37), same 64-byte grant. On one build it becomes a page-table leaf for a task,
-on the other a region for a thread.
+Same call number (37), same 64-byte grant to the same task, the init's. On one build it becomes a
+page-table leaf, on the other a region.
 
 **Why, and the contract:** [Reference: Memory domains](../reference/architecture.md#memory-domains-the-isolation-unit),
 [Book: The machine underneath](../book/the-machine-underneath.md)
@@ -931,8 +930,8 @@ that stays inside one task.
 `arch/arm64/armv8a/aspace_armv8a.cc`, `arch_aspace_unmap`, `invalidate_page`, `invalidate_all`,
 `edits_done`, `arch_aspace_destroy`; `kernel/mem/ustack.cc`, `ustack_free`
 
-On the Cortex-M, taking memory away from a thread means rebuilding its region set; the next
-commit replaces the whole set in the MPU. A page table needs two more steps, because the TLB and
+On the Cortex-M, a region that leaves a set is gone from the MPU once the next commit has run: the
+unit remembers nothing else. A page table needs two more steps, because the TLB and
 the walk caches remember. After the descriptor store, the stale translation must be dropped:
 
 ```

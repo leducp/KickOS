@@ -92,54 +92,36 @@ namespace kickos
     void thread_create(Thread* t, void (*entry)(void*), void* arg,
                        void* stack_base, size_t stack_size, ThreadAttr const& attr);
 
-#if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
-    struct Domain;
-
-    // The region set thread_create would seat, assembled into the kernel's one spawn staging
-    // set for the caller to judge and hand thread_create through ThreadAttr::regions. Caller
-    // holds IrqLock until thread_create.
-    MpuSet const* thread_regions_stage(Domain const* dom, ThreadAttr const& attr,
-                                       void* stack_base, size_t stack_size);
-
-    // For idle and root, which no spawn judges. Panics where this MPU would decide one of its
-    // overlaps otherwise than the kernel. No spawn may stage between this and thread_create.
-    void thread_regions_boot(ThreadAttr& attr, void* stack_base, size_t stack_size);
-#endif
-
-    // True iff NO thread holds a DEV region overlapping [base, base+size). A thread holds its
-    // windows from its spawn, before it is added, until its exit releases them. Callers pass a
-    // non-wrapping window.
+    // Whether no task holds a device window overlapping [base, base+size), which does not wrap.
+    // Caller holds IrqLock.
     bool dev_window_free(uintptr_t base, size_t size);
-    // Whether a live thread of task `t` holds a device window over [base, base + size). Caller
+    // Whether task `t` holds a device window over [base, base + size). Null-safe: false. Caller
     // holds IrqLock.
     bool dev_window_held_by(uintptr_t base, size_t size, Task const* t);
 
-    // Whether no held task domain and no thread but `except` holds a data region over
-    // [base, base+size) whose memory type differs from `attr`'s: one block cacheable for one
-    // thread and not for another is incoherent. Caller holds IrqLock.
-    bool memory_type_free(uintptr_t base, size_t size, uint32_t attr, Thread const* except);
+    // Whether no held task domain, no task but `except` and no live thread's stack holds a data
+    // region over [base, base+size) whose memory type differs from `attr`'s: one block cacheable
+    // in one map and not in another is incoherent. Caller holds IrqLock.
+    bool memory_type_free(uintptr_t base, size_t size, uint32_t attr, Task const* except);
 
-#if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
-    // Whether a cacheable stack over [base, base + size) meets no non-cacheable memory window of
-    // the spawn's own list, which no thread holds yet.
-    bool stack_type_free(uintptr_t base, size_t size, kos_window const* list, uint16_t n);
-#endif
+    // Records the admitted window `w` at `place` of `t`, which its create has not started yet.
+    // Caller holds IrqLock.
+    void task_window_seat(Task* t, kos_window const& w, uint8_t place);
 
 #if not KICKOS_HAVE_ASPACE
-    // Seat a self-grant in `c`'s own region set, live before the return: 0, or the refusal.
-    // Caller holds IrqLock.
-    int thread_self_grant(Thread* c, uintptr_t base, size_t size, uint32_t attr);
+    // Seat a self-grant of `c` in its task's region set, live for each of its threads before the
+    // return: 0, or a refusal that changed nothing. Caller holds IrqLock.
+    int task_self_grant(Thread* c, uintptr_t base, size_t size, uint32_t attr, Held held);
 #endif
 
-#if KICKOS_ARCH_ARENA_DCACHE and not KICKOS_HAVE_ASPACE
-    // The sync a new unprivileged thread's memory windows, its task's data and its stack owe
-    // the kernel's cacheable view of their blocks (grant_sync). Caller holds IrqLock.
-    void thread_region_sync(Thread const* t);
+#if KICKOS_REGION_UNIT
+    // `t`'s own descriptor, its stack's: none where its task's regions cover the stack.
+    void thread_stack_seat(Thread* t);
 #endif
 
 #if KICKOS_ARCH_HAS_PORTS
     // Whether ports [base, base+count) lie inside one chip-stated aperture, and whether no
-    // thread holds any of them, as dev_window_free asks.
+    // task holds any of them, as dev_window_free asks.
     bool port_aperture_ok(uintptr_t base, size_t count);
     bool port_window_free(uintptr_t base, size_t count);
 #endif

@@ -5,12 +5,14 @@
 
 #include "arm_regs_seam.h"
 
+#include "mpu_stash.h"
+
 #include <kickos/arch/arch.h>
 
 #include "regs.h"
 
-extern "C" void kickos_arm_mpu_program(struct arch_mpu_encoded const* img);
-extern "C" struct arch_mpu_encoded const* kickos_arm_mpu_pending(void);
+extern "C" void kickos_arm_mpu_program(struct arch_mpu_encoded const* img,
+                                       struct arch_mpu_slot const* stack);
 
 namespace kickos
 {
@@ -144,7 +146,7 @@ extern "C" size_t kickos_arm_mpu_fixed(struct kickos_arm_mpu_fixed_region const*
 extern "C" void kickos_arch_mpu_commit(void)
 {
     kickos::testfix::g_mpu.commit_irq_depth = kickos::testfix::g_mpu.irq_depth;
-    kickos_arm_mpu_program(kickos_arm_mpu_pending());
+    kickos_arm_mpu_program(g_mpu_stash.image, g_mpu_stash.stack);
 }
 
 // Nesting depth rather than a flag: the restore must put back what its own save found, and

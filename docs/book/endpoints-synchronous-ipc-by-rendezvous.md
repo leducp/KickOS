@@ -52,12 +52,15 @@ seL4 endpoint shape.
 KickOS uses the synchronous rendezvous, for one decisive reason: **the parked side's
 own buffer is the storage.** A blocked thread is not running, so its message buffer does
 not change, and its memory cannot be taken away underneath the copy either. That second
-half rests on a property of the region set worth stating exactly ([Chapter 7](memory-protection.md)): a thread's
-regions only ever **grow**, and only by a syscall the thread makes *itself*. Nothing
-shrinks a live thread's window, and no other thread can edit it. A parked thread makes no
-syscalls, so for as long as it sits on a queue its region set is frozen, and a buffer that
-was inside it when the park began is inside it when the copy runs. The kernel needs no
-message memory of its own; it needs only two wait queues and a small count. That matches the
+half rests on a property of the region set worth stating exactly ([Chapter 7](memory-protection.md)). The
+regions belong to the thread's **task**, so while one thread is parked, a sibling may run and
+change them. But it can only add to them. As long as the task has a thread that can still run
+user code, its set only ever **grows**: no call takes RAM away from it, and its device windows
+close only when every one of its threads is ending. A parked thread is one that can still run, so a
+buffer that was inside the set when the park began is inside it when the copy runs. Its own stack,
+the other place a buffer can lie, is there as long as the thread is. (Where memory is translated, a
+sibling can unmap a page. There the copy looks up each page as it goes, and answers an error for one
+that is gone.) The kernel needs no message memory of its own; it needs only two wait queues and a small count. That matches the
 minimalism of the two-object synchronization surface ([Chapter 2.3](priority-inheritance-lending-urgency.md)) and reuses the
 blocking substrate wholesale.
 
@@ -101,9 +104,8 @@ Why this is safe is the elegant part. At the moment of copy, both buffers are st
 - The **running** thread's buffer is stable because it is the one running -- nothing
   else can touch it.
 - The **parked** thread's buffer is stable because that thread is `BLOCKED` (it is not
-  running, so it can neither mutate the buffer nor issue the one syscall that could
-  change its own region set), and no other thread can shrink or move that set for it, so
-  the memory cannot go away underneath the copy.
+  running, so it does not mutate the buffer), and because its siblings can add regions to
+  their task's set but never remove one, so the memory cannot go away underneath the copy.
 
 There is no time-of-check-to-time-of-use gap, either, and the reason is the lock rather
 than any promise about who may end a park. A park *can* be ended from outside: a deadline
@@ -182,7 +184,7 @@ only thing that says which queue to unlink it from and which donation to unwind.
 cannot be named cannot be undone from outside.
 
 The bound-checks run **up front, in the caller's context**, before the lock -- each
-buffer checked against *its own owner's* regions: the sender's buffer for read, the
+buffer checked against what *its own owner* reaches: the sender's buffer for read, the
 receiver's buffer (and any badge-out pointer) for write. An unchecked receive buffer
 would be a privileged-write oracle; the check is what closes it. (This is the
 syscall-argument validation floor -- [Chapter 7.1](alignment-across-the-syscall-boundary.md) and the Reference's "Syscall-argument
@@ -307,7 +309,7 @@ intended client/server topology but worth naming:
 One property of the rendezvous reaches down into the arch layer and must be stated as a
 porting requirement. When the arriving thread copies into a *parked* peer's buffer, it
 writes memory belonging to a **different protection domain** -- the peer's -- while the
-*running* thread's MPU regions are the ones loaded, not the peer's. This is the first
+regions loaded in the MPU are the *running* thread's, not the peer's. This is the first
 and only place the kernel writes user memory outside the current domain (a syscall
 normally touches only the caller's own memory).
 

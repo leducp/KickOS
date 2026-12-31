@@ -20,7 +20,7 @@ namespace kickos::eth
 
 namespace kickos::eth::engine
 {
-    // `window` is the place of the port's registers in the thread's spawn list, `name` its board row's.
+    // `window` is the place of the port's registers in the task's window list, `name` its board row's.
     // `e` is all zero, and the front zeroes it again after a refusal.
     int32_t open(struct kos_eth* e, uint32_t window, char const* name, struct kos_eth_config* cfg);
 

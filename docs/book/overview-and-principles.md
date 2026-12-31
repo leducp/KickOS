@@ -52,8 +52,8 @@ different APIs, different isolation models and different bugs. Another answer is
 target only one class, and leave the other to someone else.
 
 **What KickOS chose.** One kernel, with **one address-space abstraction over two
-kinds of protection hardware**. The unit of isolation is the **memory domain**. On a
-region MPU, a domain is a set of regions, and every domain lives in one physical
+kinds of protection hardware**. The unit of isolation is the **memory domain**, one per
+task. On a region MPU, a domain is a set of regions, and every domain lives in one physical
 address space. On an MMU, a domain owns its own page tables, and the boundary is a
 virtual address space. The kernel above the arch layer makes the same calls on both;
 only the arch layer knows how to program the hardware. A chip declares which kind it

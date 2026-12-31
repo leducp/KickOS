@@ -35,7 +35,7 @@ namespace engine = kickos::uart::engine;
 namespace
 {
     constexpr uintptr_t BASE = 0x7F000000u; // where the thread reaches the window
-    constexpr uint32_t PLACE = 2u;          // the window's place in the thread's spawn list
+    constexpr uint32_t PLACE = 2u;          // the window's place in the task's window list
     constexpr uint32_t NO_PLACE = 0xFFFFFFFFu;
     using namespace kickos::pl011;
     constexpr uint32_t CR_LBE = 1u << 7; // Table 3-12

@@ -119,7 +119,7 @@ before one is asked for. Then `kickos_rv32_init` sets up the core, one CSR at a 
 
 `pmpcfg0` = `0x0F` is entry 0's configuration byte: mode TOR ("top of range", the entry covers
 everything below `pmpaddr0 << 2`) plus read, write and execute. The first context switch
-replaces it with the thread's real regions (Stop 10).
+replaces it with what the thread may really touch (Stop 10).
 
 **Try it:** `break kickos_rv32_init`, `continue`, `finish`:
 ```
@@ -427,11 +427,15 @@ $1 = 0x80000007
 
 ### Stop 10: PMP, programmed whole on every switch
 **Where:** `arch/riscv/rv32imac/arch_rv32imac.cc`, `kickos_arch_mpu_commit`,
-`arch_mpu_region_encodable`; `arch/riscv/rv32imac/pmp_encode.h`, `pmp_encode`,
-`pmp_napot_addr`; `arch/riscv/rv32imac/include/kickos/arch/mpu_encoded.h`
+`arch_mpu_region_encodable`, `pmp_code_window_seat`; `arch/riscv/rv32imac/pmp_encode.h`,
+`pmp_encode`, `pmp_encode_stack`, `pmp_napot_addr`;
+`arch/riscv/rv32imac/include/kickos/arch/mpu_encoded.h`
 
-PMP has numbered entries, each an address CSR (`pmpaddr0`-`pmpaddr7` here) plus one
-configuration byte, packed four to a `pmpcfg` CSR. KickOS uses **NAPOT** entries ("naturally
+PMP has numbered entries, each an address CSR (`pmpaddr0`, `pmpaddr1` ...) plus one configuration
+byte, packed four to a `pmpcfg` CSR. A switch programs entries 0 to 7: the regions of the task in 0
+to 6, in order, and the stack of the thread in 7. Entries 8 and 9 are written once at boot
+(`pmp_code_window_seat`). They are the code of every image, which every thread may read and
+execute, so no task spends a region on it. For entries 0 to 7 KickOS uses **NAPOT** ("naturally
 aligned power of two"): the size is encoded in the address itself, as a run of trailing one
 bits, so a region must be a power of two of at least 8 bytes, aligned to its size. Where two
 entries match, the lowest-numbered one decides. Machine mode is not checked against these
@@ -447,22 +451,27 @@ load and a branch.
 `continue`, `finish`:
 ```
 (gdb) p *g_arch_current.v_._M_b._M_p
-$1 = {sp = 2147876736, stack_lo = 2147868672, stack_hi = 2147876864, kernel_sp = 2147748240, tls_base = 2147868672}
-(gdb) info registers pmpcfg0 pmpcfg1 pmpaddr0 pmpaddr1 pmpaddr2 pmpaddr3
-pmpcfg0   0x1b1b1d
-pmpcfg1   0x0
-pmpaddr0  0x20007fff
-pmpaddr1  0x20014fff
-pmpaddr2  0x20017bff
-pmpaddr3  0x0
+$1 = {sp = 2147579376, stack_lo = 2147664256, stack_hi = 2147672032, kernel_sp = 2147579504, tls_base = 2147664256}
+(gdb) info registers pmpcfg0 pmpcfg1 pmpaddr0 pmpaddr1 pmpaddr7
+pmpcfg0   0x1b
+pmpcfg1   0x1b000000
+pmpaddr0  0x20008fff
+pmpaddr1  0x0
+pmpaddr7  0x2000b3ff
+(gdb) info registers pmpaddr8 pmpaddr9 pmpcfg2
+pmpaddr8  0x20004400
+pmpaddr9  0x20005800
+pmpcfg2   0xd00
 ```
-Decode the configuration bytes from the low end: entry 0 is `0x1d` (NAPOT, execute, read),
-entries 1 and 2 are `0x1b` (NAPOT, write, read), and entry 3 is 0, off. Decode an address by
+Decode the configuration bytes from the low end: entry 0 is `0x1b` (NAPOT, write, read), entries 1
+to 6 are 0, off, and entry 7, the top byte of `pmpcfg1`, is `0x1b` too. Decode an address by
 counting its trailing ones *n*: the size is 2^(n+3) bytes, and the base is the address with
-those bits cleared, shifted left by 2. Entry 0, 15 ones: 256 KiB at `0x8000_0000`, the code.
-Entry 1, 12 ones: 32 KiB at `0x8005_0000`, the application's data. Entry 2, 10 ones: 8 KiB at
-`0x8005_e000`, which is `stack_lo` in the context above: the thread's own stack. The bootstrap
-entry of Stop 2 is gone.
+those bits cleared, shifted left by 2. Entry 0, 12 ones: 32 KiB at `0x8002_0000`, the
+application's data. Entry 7, 10 ones: 8 KiB at `0x8002_c000`, the thread's own stack; `stack_lo` in
+the context above, `0x8002_c180`, lies past the C library state at the base of the block. Entries 8
+and 9 are a pair: 8 is off and only holds a base, and 9 is `0x0d` (TOR, execute, read), the range
+from that base to its own address, `0x8001_1000` to `0x8001_6000`: the code. The bootstrap entry of
+Stop 2 is gone.
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
 [Reference: invariants, `mpu-apply-on-every-switch-in`](../reference/invariants.md)
@@ -481,10 +490,10 @@ true, and `.Lfault` `mret`s there instead of printing a dump.
 **Try it:** launch `build/qemu-riscv/user/apps/common/mpu_fault/mpu_fault`
 stopped, `break kickos_rv_fault_report`, `continue`:
 ```
-Breakpoint 1, kickos_rv_fault_report (mcause=7, mepc=2147483736, mtval=2147880960, mstatus=128, frame=0x80040db0 <...g_kstacks+3424>)
+Breakpoint 1, kickos_rv_fault_report (mcause=7, mepc=2147564792, mtval=2155859968, mstatus=128, frame=0x80017a90 <...system_pools+3424>)
 ```
 A store access fault (7) from user mode (`mstatus` = `0x80`, `MPP` = 0) at `mtval` =
-`0x80061000`. After `continue` the console prints `=== THREAD FAULT === thread 'domainA' killed,
+`0x807fd000`. After `continue` the console prints `=== THREAD FAULT === thread 'domainA' killed,
 system continues`.
 
 **Why, and the contract:** [Book: Interrupts and traps](../book/interrupts-and-traps.md),
@@ -589,9 +598,9 @@ The dispatch is called from the trap vector itself, with no trampoline between.
 1. Stop 6 says one frame serves every switch. Catch the msip trap from a thread preempted in
    user code (not one blocked in a syscall): what are `MPP` and `mepc` now, and which stack is
    the frame on? Use `break trap_entry if $mcause == 0x80000003 && ($mstatus & 0x1800) == 0`.
-2. In Stop 10, entry 0 is 256 KiB. Find the image's code size (`riscv64-none-elf-size` on the
-   ELF) and explain why the region is larger than the code. What does the thread gain access to
-   that it did not need?
+2. In Stop 10, the code window holds the code of every image, the init's and the application's.
+   What does a thread gain access to that it did not need? Then compute the smallest NAPOT entry
+   that would cover the same range, and say what a TOR pair saves.
 3. Stop 5 refuses a user `sp` outside the thread's stack. Predict what happens if a thread sets
    `sp` to a kernel address and then traps: is anything written through that `sp`, and who
    keeps running? Check it with the `faultsurvive_kwrite` image
