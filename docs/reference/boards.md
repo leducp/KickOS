@@ -332,7 +332,7 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   data caches are not coherent, so no kernel runs on both cores. The second core has an interrupt controller of its
   own, where most devices have another line number and some have none (`platform/cv1800b/chip.yaml`). Of the pair:
   - U-Boot loads both images as one, and node 0's kernel starts the second core. Loaded alone, node 0 finds no mark
-    at the start of node 1's slice, says so and leaves the core off.
+    at the start of node 1's slice, says so and leaves the core off, and every call to node 1 answers `-KOS_EPIPE`.
   - The window the nodes share is uncached on both. A load of it takes 0.2 us and a store 0.07.
   - They ring each other by the chip's mailbox: a channel for each, and one by which the second core says that its
     boot was refused before its kernel ran. Node 0 then prints that node 1 stopped, as for a panic there.

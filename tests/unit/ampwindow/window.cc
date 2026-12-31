@@ -2869,6 +2869,20 @@ namespace
         EXPECT_EQ(1u << NODE_B, fix::g_stopped);
     }
 
+    // Node 0 writes it before it releases any node, so there is nobody to ring.
+    TEST_F(AmpWindow, a_node_never_loaded_is_told_to_every_other_node_and_rings_none)
+    {
+        amp::absent_tell(NODE_C);
+        EXPECT_EQ(0u, fix::g_sends);
+        for (uint32_t to : {NODE_A, NODE_B, NODE_D})
+        {
+            EXPECT_EQ(amp::NODE_ABSENT, notice_to(to, NODE_C).stopped.load()) << "node " << to;
+        }
+        amp::window_init();
+        EXPECT_EQ(1u << NODE_C, fix::g_absent);
+        EXPECT_EQ(0u, fix::g_stopped);
+    }
+
     TEST_F(AmpWindow, only_the_notice_word_stops_a_node)
     {
         for (uint32_t word : {1u, amp::NODE_STOPPED + 1u, ~0u})

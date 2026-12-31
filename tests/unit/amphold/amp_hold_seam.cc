@@ -6,6 +6,9 @@
 
 #include "amp_hold_seam.h"
 
+#include <stdarg.h>
+#include <stdio.h>
+
 #include <kickos/arch/arch.h>
 #include <kickos/console_tx.h>
 #include <kickos/kernel.h>
@@ -21,9 +24,20 @@ namespace kickos
         void (*g_after_snapshot)() = nullptr;
         uint32_t g_snapshot_hooks = 0;
         std::string g_printed;
+        std::string g_kprinted;
         uint32_t g_offers = 0;
         uint32_t g_offers_again = 0;
         bool g_console_full = false;
+    }
+
+    void kprintf(char const* fmt, ...)
+    {
+        char line[128];
+        va_list args;
+        va_start(args, fmt);
+        (void)vsnprintf(line, sizeof(line), fmt, args);
+        va_end(args);
+        amphold::g_kprinted.append(line);
     }
 
     int kconsole_isr_record(char const* buf, size_t n, bool again)

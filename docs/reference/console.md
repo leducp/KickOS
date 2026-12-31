@@ -186,6 +186,9 @@ between two nodes such a line is lost. The calls to that peer answer `-KOS_EPIPE
 entry is `none` prints nothing, as for its other lines: it does not use its tasks' relay, which may be on the
 node that stopped.
 
+**Node 0's kernel prints `KickOS: node <n> has no image, its core stays off`** as it boots, for each node that was
+never loaded. No node prints that such a node stopped.
+
 A node's tasks write their own UART, or another node's console as an ordinary cross-node service:
 
 - The owner node's composition runs the stock relay, the program `amprelay`

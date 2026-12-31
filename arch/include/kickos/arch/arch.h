@@ -243,6 +243,8 @@ void arch_ipi_raise(uint32_t cores);
 
 // Primary AMP node only: start the other nodes at their partition image bases.
 // Do not zero shared memory here; reset cleared it before nodes published data.
+// A node whose slice holds no image is not started: kickos_amp_node_absent names it, ahead of the
+// release of any other.
 #if KICKOS_AMP_OWN_IMAGE
 void arch_amp_release_peers(void);
 #else
@@ -1087,6 +1089,10 @@ uint32_t kickos_amp_node_core(uint32_t node);
 void kickos_amp_node_stopped(uint32_t node);
 
 #if KICKOS_AMP_OWN_IMAGE
+// Node `node` was never loaded: on every node it counts as stopped from the start. For
+// arch_amp_release_peers, before it releases any node: a node released earlier may miss it.
+void kickos_amp_node_absent(uint32_t node);
+
 // Nonzero while a peer's kernel has started and has not said that it stopped. For an arch_shutdown
 // that ends more than its own node, an emulator's.
 int kickos_amp_peer_runs(void);

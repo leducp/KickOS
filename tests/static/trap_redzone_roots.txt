@@ -553,6 +553,7 @@ init    armv8a __init_array_start __init_array_end reason: Reset_Handler@1/1 is 
 asmcall armv8a kickos_arm64_bad_el reason: a chip's startup.S, the refusal of an entry at an exception level it does not take, on the boot stack at the entry level before any vector is seated; it never returns
 level   armv8a EL2 trap reason: el2_drop.S, the one slot of the EL2 vector table that calls C, entered at the top of the core's own EL2 stack after its register save; every other slot spins on itself
 root    armv8a EL2 kickos_arm64_el2_trap level=trap
+asmcall armv8a kickos_virt_arm64_find_nodes reason: virt_arm64's startup.S on node 0 of a partition, on the boot stack with DAIF masked from reset, before any vector is seated
 asmcall armv8a kickos_arm64_el2_open reason: el2_drop.S under its 16-byte push on the core's EL2 stack, or a chip's EL3 handover on the boot stack, before any trap can use either; el2_drop.S holds it to the EL2 class's figure
 
 recurse armv8a aspace_armv8a.cc:free_subtree 3 reason: levels 1 to 3, the leaf level recursing no further

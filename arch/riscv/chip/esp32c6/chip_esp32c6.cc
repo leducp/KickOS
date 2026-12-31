@@ -31,6 +31,7 @@
 #include <kickos/diag.h>
 #include "clint_rv32.h"
 #include "crt_tail.h"
+#include <amp_mark.ld.h>
 #include <amp_partition.ld.h>
 #include <kickos/arch/amp_shared.h>
 #include <kickos/arch/rv_trap_ids.h>
@@ -148,6 +149,10 @@ namespace
 
     using kickos::esp32c6::mtime_ns_to_ticks;
     using kickos::esp32c6::mtime_ticks_to_ns;
+
+#if KICKOS_AMP_OWN_IMAGE
+    bool g_node_1_loaded = false;
+#endif
 
     // MTIME's rate as MTIME_TOP_HZ >> g_mtime_shift, set before the constructors run.
     uint32_t g_mtime_shift = 0u;
@@ -911,6 +916,12 @@ void Reset_Handler(void)
 #if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID == 0
     // Every reset but a system reset leaves the LP CPU running (TRM 8.1.3), and with it the last boot's node 1.
     kickos::esp32c6::apm::lp_cpu_stop();
+    // THE MARK IS TAKEN: SRAM outlives a reset, and a later load of node 0 alone must not start the image
+    // this one leaves.
+    uint64_t volatile* const mark
+        = reinterpret_cast<uint64_t volatile*>(KICKOS_AMP_IMAGE_END + KICKOS_RV_AMP_MARK_AT);
+    g_node_1_loaded = *mark == KICKOS_RV_AMP_MARK;
+    *mark = 0u;
     arch_amp_shared_zero();
 #endif
     wdt_disable_all(); // or the ROM-armed watchdogs reset the part in seconds
@@ -936,15 +947,17 @@ void arch_amp_release_peers(void)
 {
     uintptr_t const stub_begin = reinterpret_cast<uintptr_t>(kickos_c6_amp_lp_stub_start);
     uintptr_t const stub_end = reinterpret_cast<uintptr_t>(kickos_c6_amp_lp_stub_end);
-    // Node 1's slice begins where node 0's, this image's, ends.
-    uintptr_t const image_base = KICKOS_AMP_IMAGE_END;
     uintptr_t const stub_size = stub_end - stub_begin;
+    if (not g_node_1_loaded)
+    {
+        kickos_amp_node_absent(kickos::esp32c6::apm::LP_NODE);
+        return;
+    }
     // The ROM placed both nodes' LOAD segments; node 0 copies only the reset vector to LP SRAM.
-    if (r32(image_base) == 0u or stub_size == 0u or stub_size > 1024u
-        or (stub_size & 3u) != 0u)
+    if (stub_size == 0u or stub_size > 1024u or (stub_size & 3u) != 0u)
     {
         kpanic_enter();
-        kickos::kputs("KickOS: ESP32-C6 AMP LP segment absent or stub invalid\n");
+        kickos::kputs("KickOS: ESP32-C6 AMP LP stub invalid\n");
         arch_shutdown(1);
     }
     // The LP RTC rate depends on the ROM's clock selection and oscillator trim.

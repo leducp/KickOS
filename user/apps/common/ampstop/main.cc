@@ -6,6 +6,7 @@
 // runs has calls and sends with no deadline parked on it (caller.cc) and a task asleep that watches it
 // (watcher.cc). Each call and send must end with -KOS_EPIPE, each later one must be refused the same way,
 // the watcher must be woken, and the next node to stop still answers.
+// A node that was never loaded reads as stopped from the start: its watcher is told, and nobody parks on it.
 // Each node leaves a send and, where the lane has room, a call behind on the last one, which nobody
 // there receives before the stop: the send must still be taken afterwards, and the call must be gone.
 
@@ -82,10 +83,48 @@ namespace
                static_cast<unsigned>(victim));
     }
 
+    void expect_refused(uint32_t victim)
+    {
+        kos_cap_t const ep = crossing(victim);
+        kos_monotonic_t const deadlines[] = {KOS_NEVER, KOS_POLL};
+        bool const kinds[] = {false, true};
+        for (bool const send : kinds)
+        {
+            for (kos_monotonic_t const until : deadlines)
+            {
+                int32_t const rc = keep(ep, send, until, 0);
+                if (rc != -KOS_EPIPE)
+                {
+                    give_up("a later call was not refused, rc", rc);
+                }
+            }
+        }
+    }
+
+    // A node that runs stops only once this one is parked on it.
+    bool never_loaded(uint32_t victim)
+    {
+        while (get(&g_rows[victim].serving) == 0u)
+        {
+            if ((get(&g_rows[SELF].told) & (1u << victim)) != 0u)
+            {
+                return true;
+            }
+            kos_sleep_for(kos_ns(POLL_NS));
+        }
+        return false;
+    }
+
     void outlive(uint32_t victim)
     {
+        if (never_loaded(victim))
+        {
+            expect_refused(victim);
+            printf("ampstop: node %u was told that node %u was never loaded, and its calls are refused\n",
+                   static_cast<unsigned>(SELF), static_cast<unsigned>(victim));
+            return;
+        }
         // After its first call to keep, the victim answers nobody.
-        wait_bit(&g_rows[victim].serving, 1u);
         if (SELF == LAST)
         {
             unsigned char msg[4] = {OP_ECHO, 7, 8, 9};
@@ -139,20 +178,7 @@ namespace
         }
         printf("ampstop: node %u's watcher was told that node %u stopped\n", static_cast<unsigned>(SELF),
                static_cast<unsigned>(victim));
-        kos_cap_t const ep = crossing(victim);
-        kos_monotonic_t const deadlines[] = {KOS_NEVER, KOS_POLL};
-        bool const kinds[] = {false, true};
-        for (bool const send : kinds)
-        {
-            for (kos_monotonic_t const until : deadlines)
-            {
-                int32_t const rc = keep(ep, send, until, 0);
-                if (rc != -KOS_EPIPE)
-                {
-                    give_up("a later call was not refused, rc", rc);
-                }
-            }
-        }
+        expect_refused(victim);
         printf("ampstop: node %u outlived node %u: %u parked callers ended, later ones refused\n",
                static_cast<unsigned>(SELF), static_cast<unsigned>(victim), static_cast<unsigned>(CALLERS));
         if (SELF == LAST)

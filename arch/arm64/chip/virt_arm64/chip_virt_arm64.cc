@@ -21,6 +21,7 @@
 #include <kickos/config/limits.h>
 #include <kickos/sys/abi.h>
 #include <kickos/sys/atomic.h>
+#include <kickos/sys/image.h>
 
 #include "a53.h"
 #include "gic.h"
@@ -78,6 +79,12 @@ extern "C"
 #if defined(KICKOS_WITNESS_DOORBELL) && KICKOS_WITNESS_DOORBELL
     void kickos_doorbell_boot_check(void);
 #endif
+#endif
+
+#if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID == 0
+    // Node n's bit: its slice holds an image. startup.S writes it ahead of Reset_Handler, which
+    // clears .bss: a value of its own keeps it out of there.
+    uint32_t volatile kickos_virt_arm64_loaded = 1u;
 #endif
 }
 
@@ -227,8 +234,25 @@ namespace
     char const BAD_ENTRY[] = "KickOS: qemu-arm64 secondary entry is not identity-linked: 0x%lx\n";
     char const BAD_CPU_ON[] = "KickOS: qemu-arm64 PSCI CPU_ON refused core %x%x, status 0x%lx\n";
 
-#if KICKOS_AMP_OWN_IMAGE
+#if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID == 0
     char const BAD_NODE_ON[] = "KickOS: PSCI CPU_ON refused for AMP node %x%x, status 0x%lx\n";
+
+    struct NodeBases
+    {
+        uintptr_t of[KICKOS_AMP_NODES];
+    };
+
+    constexpr NodeBases node_bases()
+    {
+        NodeBases bases = {};
+        for (uint32_t node = 0; node < KICKOS_AMP_NODES; node++)
+        {
+            bases.of[node] = kickos::amp_slices::base(node);
+        }
+        return bases;
+    }
+
+    KICKOS_BOOT_RODATA constexpr NodeBases NODE_BASE = node_bases();
 
     // The partition primary starts every other node at its image base, the partition's base plus
     // the slices below it.
@@ -237,20 +261,25 @@ namespace
     // would publish into bytes its starter is about to clear.
     void release_partition_peers(void)
     {
-        if (KICKOS_AMP_NODE_ID != 0)
-        {
-            return;
-        }
         uint64_t mpidr = 0;
         __asm volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
         uint64_t const cluster = mpidr & MPIDR_AFFINITY & ~uint64_t(0xFF);
 
+        uint32_t const loaded = kickos_virt_arm64_loaded;
+        for (uint32_t node = 1; node < KICKOS_AMP_NODES; node++)
+        {
+            if ((loaded & (1u << node)) == 0u)
+            {
+                kickos_amp_node_absent(node);
+            }
+        }
+
         // Every write this node made for a peer, before the release that lets it read them.
         __asm volatile("dsb sy" ::: "memory");
 
-        for (uint32_t node = 0; node < KICKOS_AMP_NODES; node++)
+        for (uint32_t node = 1; node < KICKOS_AMP_NODES; node++)
         {
-            if (node == KICKOS_AMP_NODE_ID)
+            if ((loaded & (1u << node)) == 0u)
             {
                 continue;
             }
@@ -396,7 +425,9 @@ int arch_reboot(uint32_t outcome)
 #if KICKOS_AMP_OWN_IMAGE
 void arch_amp_release_peers(void)
 {
+#if KICKOS_AMP_NODE_ID == 0
     release_partition_peers();
+#endif
 }
 #endif
 
@@ -500,6 +531,24 @@ KICKOS_BOOT_TEXT void kickos_arm64_bad_el(unsigned long el)
     kickos::arm64::bad_el_exit(el, boot_console_write, BAD_EL_HEAD, sizeof(BAD_EL_HEAD) - 1,
                                BAD_EL_TAIL, sizeof(BAD_EL_TAIL) - 1);
 }
+
+#if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID == 0
+// Runs untranslated, in the boot span. `own` is this image's header: one linker script places it as far
+// into every node's slice.
+KICKOS_BOOT_TEXT uint32_t kickos_virt_arm64_find_nodes(uintptr_t own)
+{
+    uintptr_t const header = own - NODE_BASE.of[0];
+    uint32_t loaded = 0;
+    for (uint32_t node = 0; node < KICKOS_AMP_NODES; node++)
+    {
+        if (*reinterpret_cast<uint32_t const volatile*>(NODE_BASE.of[node] + header) == KOS_IMAGE_MAGIC)
+        {
+            loaded |= 1u << node;
+        }
+    }
+    return loaded;
+}
+#endif
 
 // Anchors this archive member (arch/CMakeLists.txt, "Seam fallbacks"): startup.S branches
 // here, so the link extracts this object while scanning the chip archive, before the arch

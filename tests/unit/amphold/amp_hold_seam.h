@@ -22,6 +22,7 @@ namespace kickos
         extern uint32_t g_snapshot_hooks;
         // What an interrupt printed, and what it offered the console a second time.
         extern std::string g_printed;
+        extern std::string g_kprinted;
         extern uint32_t g_offers;
         extern uint32_t g_offers_again;
         extern bool g_console_full;

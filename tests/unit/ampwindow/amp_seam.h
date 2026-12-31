@@ -52,6 +52,8 @@ namespace kickos
 
         // The nodes the window reported stopped, and g_replies as the last report found it.
         extern uint32_t g_stopped;
+        // The nodes it reported never loaded.
+        extern uint32_t g_absent;
         extern uint32_t g_replies_at_stop;
         // Calls of endpoint_far_stopped_say.
         extern uint32_t g_says;

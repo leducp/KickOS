@@ -201,10 +201,48 @@ namespace selftest
         return cap;
     }
 
+#if KICKOS_AMP_OWN_IMAGE
+    // Node 0 looks for every peer's image before it starts one: a peer whose kernel never ran was not
+    // loaded, and counts as stopped.
+    void amp_absent_refused()
+    {
+        kos_cap_t note = KOS_CAP_NONE;
+        kos_cap_t bit = KOS_CAP_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.bound(&note) and hold.cap(&bit));
+        TAP_CHECK(kos_notify_create(&note) == 0 and kos_notify_bind(note) == 0);
+        TAP_CHECK(kos_notify_badge(note, 0u, &bit) == 0);
+        for (uint32_t n = 0; n < static_cast<uint32_t>(KICKOS_AMP_NODES); n++)
+        {
+            bool answered = false;
+            kos_cap_t const ep = amp_peer_crossing(n, &answered);
+            if (ep == KOS_CAP_NONE)
+            {
+                continue;
+            }
+            char buf[AMP_FAR_LEN] = {};
+            int32_t const called = amp_echo_call(ep, buf, sizeof(buf));
+            int32_t const sent = kos_send(ep, buf, sizeof(buf), after_us(STALL_TOLERANT_US));
+            uint32_t bits = 0;
+            int const armed = kos_watch(KOS_WATCH_NODE, KOS_NODE_STOPPED, n, bit, nullptr);
+            int const told = kos_notify_wait(1u, KOS_POLL, &bits);
+            tap::diag("node %u was never loaded: call %ld, send %ld, watch %d, told %d",
+                      static_cast<unsigned>(n), static_cast<long>(called), static_cast<long>(sent),
+                      armed, told);
+            TAP_CHECK(called == -KOS_EPIPE);
+            TAP_CHECK(sent == -KOS_EPIPE);
+            TAP_CHECK(armed == 0 and told == 0 and bits == 1u);
+        }
+    }
+#endif
+
     // Every peer main holds a crossing to takes a call and answers it with the request's own
     // bytes, each over its own pair of rings.
     void t_amp_far_call()
     {
+#if KICKOS_AMP_OWN_IMAGE
+        TAP_ASK(.notifies = 1, .caps = 1);
+#endif
         kos_cap_t eps[KICKOS_AMP_NODES];
         unsigned named = 0;
         unsigned live = 0;
@@ -231,6 +269,13 @@ namespace selftest
         }
         if (live == 0)
         {
+#if KICKOS_AMP_OWN_IMAGE
+            if (KOS_AMP_SELF_NODE == 0u and named != 0)
+            {
+                amp_absent_refused();
+                return;
+            }
+#endif
             tap::skip("no peer answers a far call on this partition");
             return;
         }

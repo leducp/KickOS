@@ -57,12 +57,13 @@ void arch_amp_release_peers(void)
 #if KICKOS_AMP_NODE_ID == 0
     if (kickos_cv1800b_node1_loaded == 0u)
     {
-        kickos::kprintf("KickOS: node 1 has no image, its core stays off\n");
+        kickos_amp_node_absent(1u);
         return;
     }
     if (not kickos::cv1800b::second_core::start(DEV_VA, kickos::amp_slices::base(1)))
     {
         kickos::kprintf("KickOS: the loader started the second core, so node 1 does not run\n");
+        kickos_amp_node_stopped(1u);
     }
 #endif
 }

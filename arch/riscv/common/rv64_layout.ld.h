@@ -29,6 +29,7 @@
 
 #include <board_pins.h>
 #include <chip_layout.h>
+#include <amp_mark.ld.h>
 
 /* The image's share of the part's DRAM: an AMP node's is its slice of the partition. */
 #if KICKOS_AMP_OWN_IMAGE
@@ -39,11 +40,6 @@
 #define KICKOS_RV64_DRAM_BASE KICKOS_LAYOUT_DRAM_BASE
 #define KICKOS_RV64_DRAM_SIZE KICKOS_LAYOUT_DRAM_SIZE
 #endif
-
-/* What an own-image AMP node's image begins with, this far into its slice: a slice without it holds no
- * image, node 0 having been loaded alone. */
-#define KICKOS_RV64_AMP_MARK_AT 8
-#define KICKOS_RV64_AMP_MARK    0x31534f6b63694b7f
 
 /* VA = PA + this, so kernel text links at 0xFFFFFFFF_80000000. The top 2 GiB is the one base
  * the prebuilt medlow libc and libgcc multilibs link against, and it is canonical at every

@@ -1629,15 +1629,40 @@ namespace kickos
         far_slot_wake(1u, held);
     }
 
+    namespace
+    {
+        // Node `node`'s bit, 0 where it had ended before.
+        uint32_t far_node_ends(uint32_t node, Held)
+        {
+            FarSendWaits& w = kernel().far_send;
+            uint32_t const bit = (1u << node) & ~w.stopped;
+            w.stop_owed = w.stop_owed | bit;
+            w.stopped = w.stopped | bit;
+            return bit;
+        }
+    }
+
     extern "C" void kickos_amp_node_stopped(uint32_t node)
     {
         IrqLock lock;
         FarSendWaits& w = kernel().far_send;
-        uint32_t const bit = 1u << node;
-        w.stop_owed = w.stop_owed | (bit & ~w.stopped);
-        w.stop_unsaid = w.stop_unsaid | (bit & ~w.stopped);
-        w.stopped = w.stopped | bit;
+        w.stop_unsaid = w.stop_unsaid | far_node_ends(node, lock);
     }
+
+    void endpoint_far_node_absent(uint32_t node)
+    {
+        IrqLock lock;
+        (void)far_node_ends(node, lock);
+    }
+
+#if KICKOS_AMP_OWN_IMAGE
+    extern "C" void kickos_amp_node_absent(uint32_t node)
+    {
+        endpoint_far_node_absent(node);
+        amp::absent_tell(node);
+        kprintf("KickOS: node %u has no image, its core stays off\n", static_cast<unsigned>(node));
+    }
+#endif
 
     bool endpoint_far_node_stopped(uint32_t node)
     {

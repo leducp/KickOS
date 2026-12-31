@@ -1602,6 +1602,21 @@ what belongs to the partition (how many nodes, which core carries one, where the
 never be read out of what belongs to the image (its core count, its base). The mistake is right on node 0
 and wrong on every other, and only two live kernels show it.
 
+### Starting the other nodes (`arch_amp_release_peers`, `kickos_amp_node_absent`)
+
+Node 0 starts every other node, before any thread exists. It first looks for that node's image, since node 0
+can be loaded alone, and calls `kickos_amp_node_absent` for each one it does not find, ahead of the first start:
+a node that runs reads those notices once, as it boots. What it looks for must be a fact of the image, and must
+not outlive the image:
+
+| chip | what node 0 reads | what the memory holds without the image |
+|---|---|---|
+| `virt_arm64` | the magic of the image header, with the MMU off: the tables map no other node's slice | QEMU's memory, zero |
+| `virt_rv64` | the mark an RV64 or C6 node's image begins with (`amp_mark.ld.h`), in machine mode, ahead of the PMP entries that close the slice | QEMU's memory, zero |
+| `cv1800b` | the same mark, erased once read | DRAM, random at power on, what the last load left after a reset |
+| `esp32c6` | the same mark, erased once read. The ROM loads both nodes again at each reset | SRAM, random at power on, what the last load left after a reset |
+| `rp2350` | the node's vector table: a stack in its RAM slice, an entry in its text slice | flash, 0xFF once erased. A node 1 flashed earlier and never erased is still an image there, and is started |
+
 ### The cross-core doorbell (`arch_ipi_send`, `arch_ipi_wait`, `arch_ipi_answered`, `arch_ipi_raise`)
 
 **A port of one core owes nothing here:** at `KICKOS_NUM_CORES == 1`, and outside an AMP partition, both are

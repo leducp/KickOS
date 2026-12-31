@@ -49,7 +49,7 @@ if(KICKOS_AMP_NODE AND KICKOS_AMP_OWN_IMAGE)
   math(EXPR KICKOS_AMP_USER_SHARE_BYTES "${_amp_user_share}" OUTPUT_FORMAT HEXADECIMAL)
 
   add_compile_definitions(KICKOS_AMP_NODE_CORE_LIST={${KICKOS_AMP_NODE_CORES}}
-                          KICKOS_AMP_SLICE_LIST={${KICKOS_AMP_SLICE_LIST}}
+                          KICKOS_AMP_SLICE_LIST=${KICKOS_AMP_SLICE_LIST}
                           KICKOS_AMP_CONSOLE_UART_LIST={${KICKOS_AMP_CONSOLE_UART_LIST}})
   add_compile_definitions(KICKOS_AMP_SELF_CORE=${KICKOS_AMP_SELF_CORE})
   # The geometry reaches a chip's startup ASSEMBLY too: its translation tables map the

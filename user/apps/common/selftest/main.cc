@@ -12238,7 +12238,8 @@ int main(int, char**)
     TAP_ADD("amp_far_call_refused", t_amp_far_call_refused);
 #endif
 #if KICKOS_AMP_OWN_IMAGE
-    // Each needs a peer that is running, and skips by name where none answers.
+    // Each needs a peer that is running, and skips by name where none answers. On node 0 loaded alone the
+    // first checks that its calls are refused.
     TAP_ADD("amp_far_call", t_amp_far_call);
     TAP_ADD("amp_far_call_held", t_amp_far_call_held);
     TAP_ADD("amp_far_call_pool", t_amp_far_call_pool);

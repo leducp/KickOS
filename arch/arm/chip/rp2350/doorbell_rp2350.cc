@@ -11,6 +11,9 @@
 
 #include "../rp2xxx/rp2xxx.h"
 #include "accessctrl_rows.h"
+#if KICKOS_AMP_OWN_IMAGE
+#include "amp_slices.h"
+#endif
 #include "board_pins.h"
 #include "regs/accessctrl.h"
 #include "regs/sio_mc.h"
@@ -55,8 +58,7 @@ namespace
     constexpr uint32_t FIFO_ST_VLD = 1u << 0;
     constexpr uint32_t FIFO_ST_RDY = 1u << 1;
 
-    // Bounded: a partition whose second image was never flashed leaves core 1 in the bootrom's
-    // wait, echoing nothing.
+    // Bounded: a core 1 that is not in the bootrom's wait echoes nothing.
     constexpr uint32_t LAUNCH_SPINS = 4000000u;
     constexpr uint32_t LAUNCH_RESTARTS = 16u;
 
@@ -96,6 +98,17 @@ namespace
             }
         }
         return false;
+    }
+
+    // Whether the vector table at `vtor` is one of node `node`'s: its stack in that node's RAM slice, its
+    // entry in its text slice. Erased flash reads 0xFFFFFFFF.
+    bool node_loaded(uint32_t node, uintptr_t vtor)
+    {
+        namespace slices = kickos::amp_slices;
+        uint32_t const sp = r32(vtor);
+        uint32_t const entry = r32(vtor + 4u);
+        return sp > slices::base(node) and sp <= slices::base(node) + slices::SIZE[node]
+               and (entry & 1u) != 0u and entry > vtor and entry < vtor + KICKOS_AMP_TEXT_SHARE;
     }
 
     [[noreturn]] void launch_failed(uint32_t node, char const* fmt)
@@ -270,6 +283,11 @@ void arch_amp_release_peers(void)
         uintptr_t const vtor = static_cast<uintptr_t>(KICKOS_AMP_TEXT_BASE)
                                + static_cast<uintptr_t>(node)
                                      * static_cast<uintptr_t>(KICKOS_AMP_TEXT_SHARE);
+        if (not node_loaded(node, vtor))
+        {
+            kickos_amp_node_absent(node);
+            continue;
+        }
         uint32_t const words[6] = {0u,
                                    0u,
                                    1u,

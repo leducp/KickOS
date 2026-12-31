@@ -957,6 +957,13 @@ itself, as the ESP32-C6's HP node does, calls `kickos_amp_node_stopped` instead 
 hold: the window is in the HP SRAM, which the stop leaves as it was, and a slot counts only once the head
 index past it is written, so a node stopped in the middle of a publication has published nothing.
 
+**A node that was never loaded.** Node 0 looks for the image of every other node before it starts any of them.
+One whose slice holds none is not started, and counts as stopped from the start, on every node: each call and
+send to it answers `-KOS_EPIPE` at once, and a task that watches it is told as its watch starts. Node 0 prints
+`KickOS: node <n> has no image, its core stays off`, once, and nobody prints that it stopped. The chip says so
+with `kickos_amp_node_absent` (`porting.md`, *Starting the other nodes*), whose notice, `amp::NODE_ABSENT`,
+is the same word as above with another value.
+
 An answer to a stopped node, a refusal or the count of a send, is written while its reply ring has room,
 and nobody reads it. Past that it is dropped, so the call slot always comes back and every send left in
 the ring is taken in.
@@ -1095,6 +1102,7 @@ A caller is answered exactly once per park:
 | `kos_call` deadline expires in `CALL_REPLY_WAIT` | timer unwinds the donor list, reverts D3 | woken, `-KOS_ETIMEDOUT`; the server still keeps the address |
 | the thread that received the calls ends with some unanswered (fault -> exit) | `cap_teardown` answers each one on `reply_waiters`, and each far record it took | every one woken, `-KOS_EPIPE`; a far one, an empty answer |
 | the far server's node stops | its notice in the window, the doorbell service (`endpoint_far_stopped_abort`) | woken, `-KOS_EPIPE`, unless its reply was already in the ring |
+| the far server's node was never loaded | node 0 looks for its image at boot (`kickos_amp_node_absent`) | refused at once, `-KOS_EPIPE` |
 | server dies while caller still in `CALL_SEND_WAIT`, a `CAP_WAIT` or `KOS_CAP_HANDOUT` holder remaining, its own task included | nothing: the endpoint can still be served | stays parked under its deadline |
 | the last `CAP_WAIT` and `KOS_CAP_HANDOUT` holder goes while caller still in `CALL_SEND_WAIT` | the drop drains `send_waiters` | woken, `-KOS_ECONNREFUSED` |
 | endpoint destroyed while a reply is outstanding | nothing -- the address names the CALLER, not the endpoint | server can still reply; woken normally |

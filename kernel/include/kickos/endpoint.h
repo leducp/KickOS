@@ -148,7 +148,7 @@ namespace kickos
         uint16_t waiting[KICKOS_AMP_NODES][KOS_AMP_RING_SLOTS] = {};
         uint32_t seen[KICKOS_AMP_NODES][KOS_AMP_RING_SLOTS] = {};
         uint32_t ticket = 0;
-        // Bit n: node n is stopped for good, and a far send or call to it fails.
+        // Bit n: node n is stopped for good or was never loaded, and a far send or call to it fails.
         uint32_t stopped = 0;
         // Bit n: node n's parked callers and senders are still to be told.
         uint32_t stop_owed = 0;
@@ -171,6 +171,8 @@ namespace kickos
     void endpoint_far_send_seat(Thread* t, uint32_t node, uint32_t lane, uint32_t tail);
     // Take `t` out of that count, on any unpark.
     void endpoint_far_send_leave(Thread const* t);
+    // `node` was never loaded: it is stopped for good, and node 0 has printed why.
+    void endpoint_far_node_absent(uint32_t node);
     // Whether `node` is stopped for good.
     bool endpoint_far_node_stopped(uint32_t node);
     // Fail with -KOS_EPIPE every far call and send parked on a node stopped since the last pass,
