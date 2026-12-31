@@ -19,6 +19,8 @@
 //                                           // right after it hands the controller that byte
 //       void late_reader(uint32_t reads, int64_t ns);   // and right after it takes that byte
 //                                           // from the controller, a dummy read counted
+//       void allow_endless_park();          // the caller gives KOS_NEVER; else such a park is a
+//                                           // violation
 //       int64_t open_wait_ns();             // the waiting its header bounds an open by
 //       int64_t close_wait_ns();            // a close by
 //       int64_t cleanup_ns(struct kos_i2c_device const&); // and a transfer past `until`
@@ -38,6 +40,7 @@
 
 #include <stdint.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -347,6 +350,95 @@ namespace kickos::test::i2c
         unsigned char buf[3] = {0x01u, 0x02u, 0x03u};
         EXPECT_EQ(this->write(buf, 3u), 3);
         EXPECT_EQ(this->xferred, 3u);
+    }
+
+    // The limits of a served bus, KOS_I2C_SERVED_LEN_MAX and KOS_I2C_SERVED_DEADLINE_MAX_MS, are not an own one's.
+    TYPED_TEST_P(I2cContract, an_own_bus_takes_the_longest_segment_with_no_deadline)
+    {
+        constexpr uint32_t LONGEST = UINT16_MAX;
+        for (uint32_t const n : {uint32_t{KOS_I2C_SERVED_LEN_MAX} + 1u, 256u, LONGEST})
+        {
+            SCOPED_TRACE(n);
+            this->bring_up();
+            this->bench.allow_endless_park();
+            std::vector<uint8_t> out(n);
+            std::vector<uint8_t> back(n);
+            for (uint32_t i = 0u; i < n; i++)
+            {
+                out[i] = static_cast<uint8_t>(i * 7u + (i >> 8));
+                back[i] = static_cast<uint8_t>(i * 5u + (i >> 8) + 1u);
+            }
+            this->wire().targets[0].reply = back;
+            std::vector<unsigned char> buf(out);
+            buf.resize(2u * n);
+            struct kos_bus_seg seg[2] = {};
+            seg[0].len = static_cast<uint16_t>(n);
+            seg[1].len = static_cast<uint16_t>(n);
+            seg[1].flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP;
+            EXPECT_EQ(kos_i2c_transfer(&this->device, seg, 2u, buf.data(), 2u * n, KOS_NEVER, &this->xferred),
+                      static_cast<int32_t>(2u * n));
+            EXPECT_EQ(this->xferred, 2u * n);
+            EXPECT_TRUE(this->wire().targets[0].received == out);
+            EXPECT_TRUE(std::vector<uint8_t>(buf.begin() + n, buf.end()) == back);
+            std::string const& log = this->wire().log;
+            EXPECT_EQ(std::count(log.begin(), log.end(), '-'), 1) << "a byte ahead of the last is refused";
+            EXPECT_TRUE(this->ends_with_stop());
+        }
+    }
+
+    TYPED_TEST_P(I2cContract, an_own_bus_waits_out_a_stretch_of_seconds)
+    {
+        constexpr int64_t SERVED_NS = int64_t{KOS_I2C_SERVED_DEADLINE_MAX_MS} * 1000000;
+        for (int never = 0; never < 2; never++)
+        {
+            SCOPED_TRACE(never);
+            this->bring_up();
+            Target& here = this->wire().targets[0];
+            here.stretch_at = 1u;
+            here.stretch_ns = 3 * SERVED_NS;
+            kos_monotonic_t until = {this->bench.now() + 4 * SERVED_NS};
+            if (never == 1)
+            {
+                this->bench.allow_endless_park();
+                until = KOS_NEVER;
+            }
+            unsigned char buf[3] = {0x01u, 0x02u, 0x03u};
+            struct kos_bus_seg seg = {};
+            seg.len = 3u;
+            seg.flags = KOS_BUS_SEG_STOP;
+            EXPECT_EQ(kos_i2c_transfer(&this->device, &seg, 1u, buf, 3u, until, &this->xferred), 3);
+            EXPECT_EQ(here.received.size(), 3u);
+        }
+
+        this->bring_up();
+        this->wire().targets[0].stretch_at = 1u;
+        this->wire().targets[0].stretch_ns = FOREVER_NS;
+        int64_t const until = this->bench.now() + 2 * SERVED_NS;
+        unsigned char buf[3] = {0x01u, 0x02u, 0x03u};
+        struct kos_bus_seg seg = {};
+        seg.len = 3u;
+        seg.flags = KOS_BUS_SEG_STOP;
+        EXPECT_EQ(kos_i2c_transfer(&this->device, &seg, 1u, buf, 3u, kos_monotonic_t{until}, &this->xferred),
+                  -KOS_ETIMEDOUT);
+        EXPECT_GE(this->bench.now(), until);
+        EXPECT_LE(this->bench.now(), until + this->bench.cleanup_ns(this->device) + SAMPLE_NS)
+            << "the cleanup does not grow with the deadline";
+    }
+
+    TYPED_TEST_P(I2cContract, a_passed_deadline_is_etimedout_with_the_bus_untouched)
+    {
+        this->bring_up();
+        uint32_t const accesses = this->bench.accesses();
+        unsigned char buf[1] = {0x01u};
+        struct kos_bus_seg seg = {};
+        seg.len = 1u;
+        seg.flags = KOS_BUS_SEG_STOP;
+        for (kos_monotonic_t const until : {KOS_POLL, kos_monotonic_t{this->bench.now()}})
+        {
+            EXPECT_EQ(kos_i2c_transfer(&this->device, &seg, 1u, buf, 1u, until, &this->xferred), -KOS_ETIMEDOUT);
+            EXPECT_EQ(this->xferred, 0u);
+        }
+        EXPECT_EQ(this->bench.accesses(), accesses);
     }
 
     TYPED_TEST_P(I2cContract, a_stretch_past_until_is_etimedout_and_clocks_no_recovery)
@@ -725,6 +817,9 @@ namespace kickos::test::i2c
                                 a_held_line_is_ebusy_at_once_with_nothing_sent,
                                 back_to_back_transactions_meet_a_free_bus,
                                 a_stretch_inside_until_is_waited_out,
+                                an_own_bus_takes_the_longest_segment_with_no_deadline,
+                                an_own_bus_waits_out_a_stretch_of_seconds,
+                                a_passed_deadline_is_etimedout_with_the_bus_untouched,
                                 a_stretch_past_until_is_etimedout_and_clocks_no_recovery,
                                 a_deadline_passing_in_a_healthy_transfer_ends_in_a_stop,
                                 lost_arbitration_is_eagain_with_a_lower_bound,

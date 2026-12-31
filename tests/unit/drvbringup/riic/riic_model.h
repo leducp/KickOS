@@ -49,6 +49,8 @@ namespace kickos::test::riic
         bool enabled = false;
         uint32_t accesses = 0u;
         uint32_t parks = 0u;
+        // The caller gave no deadline, so a park may have none.
+        bool endless_park = false;
         // What the manual forbids and the driver did.
         std::vector<std::string> violations;
         // The driver thread loses the CPU for `preempt_ns` right after it hands the controller

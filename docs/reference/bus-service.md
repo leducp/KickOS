@@ -78,8 +78,9 @@ A transfer is `kos_bus_req` (12 B) + `kos_bus_deadline` (8 B) + the payload byte
 `KOS_EP_MSG_MAX` (256). For SPI that leaves 236 B of data, `KOS_SPI_SERVED_LEN_MAX`. The class refuses a longer
 transfer on a served bus with `-KOS_EMSGSIZE`, before it sends anything. A longer exchange under one chip select is a
 transaction of several transfers. A bus the task drives itself has no limit: its bytes go in no message. There is
-no shared-buffer path. An I2C transfer has its segments too, 8 * 4 B at most, so it is 204 B at most
-(`KOS_I2C_XFER_MAX`), on an own bus as on a served one.
+no shared-buffer path. An I2C transfer has its segments too, 8 * 4 B at most, so on a served bus it is 204 B at most,
+`KOS_I2C_SERVED_LEN_MAX`, its reads included, and a longer one is `-KOS_EMSGSIZE` too. On an own bus the width of
+`kos_bus_seg.len` is the one limit: 65535 B in a segment, and eight of those in a transfer.
 
 A client must size `recv_cap` (its `kos_call` reply capacity) at least
 `sizeof(kos_bus_rsp) + expected_rx`.
@@ -303,7 +304,7 @@ What is per device depends on where the controller keeps each field, because the
 for the bus, then the bytes.
 
 **On an own bus it is the caller's alone.** Any deadline goes, `KOS_NEVER` included, and any length. Nobody else waits
-for that bus. An engine still ends a transfer whose controller stopped (`-KOS_EIO`, above).
+for that bus. An SPI engine still ends a transfer whose controller stopped (`-KOS_EIO`, above).
 
 **On a served bus it is mandatory**, because the other clients wait meanwhile. One more than
 `KOS_SPI_SERVED_DEADLINE_MAX_MS` (1000) out, `KOS_NEVER` included, is `-KOS_EINVAL`, for a transfer of one byte as for the
@@ -315,12 +316,15 @@ the bytes when its client does.
 `KOS_NEVER` on both kinds of bus. On a served bus the service alone applies the transfer's own, and the call
 itself waits to the deadline of the transaction: both sides then agree on whether the transaction goes on.
 
-**`kos_i2c_transfer` takes one**, `KOS_I2C_DEADLINE_MAX_MS` (1000) out at most, because a device can hold the clock.
-It travels with the request, as an instant of the one monotonic clock, and covers the wait for a turn too. The
-service runs the transfer under it, so a client that gives up does not leave the service, and every client behind it,
-waiting on that device. A request whose deadline passed in the queue is answered `-KOS_ETIMEDOUT` with the bus untouched. So
-the longest a client keeps the others waiting is its deadline, plus the engine's cleanup (the table above), and
-the recovery of a held bus.
+**`kos_i2c_transfer` takes one too**, and follows the same rule: any deadline on an own bus, and on a served one
+`KOS_I2C_SERVED_DEADLINE_MAX_MS` (1000) out at most, which the class and the service both check. But no I2C engine
+ends a transfer by itself: it cannot tell a device that stretches the clock from one that holds it for good. So on an
+own bus `KOS_NEVER` waits for such a device until the thread is cancelled. On a served bus the deadline travels with
+the request, as an instant of the one monotonic clock, and covers the wait for a turn too. The service runs the
+transfer under it, so a client that gives up does not leave the service, and every client behind it, waiting on that
+device. A request whose deadline passed in the queue is answered `-KOS_ETIMEDOUT` with the bus untouched. So the
+longest a client keeps the others waiting is its deadline, plus the engine's cleanup (the table above), and the
+recovery of a held bus.
 
 An SPI deadline meets a transfer in one of two ways, and the answer is `-KOS_ETIMEDOUT` in both:
 

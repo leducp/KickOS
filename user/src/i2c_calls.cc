@@ -42,13 +42,25 @@ int32_t kos_i2c_device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b,
 int32_t kos_i2c_transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_t nseg,
                          unsigned char* buf, uint32_t len, kos_monotonic_t until, uint32_t* xferred)
 {
-    int32_t const bad = kos_i2c_transfer_check(d, seg, nseg, buf, len, until, kos_monotonic_now(),
-                                               xferred);
+    int32_t const bad = kos_i2c_transfer_check(d, seg, nseg, buf, len, xferred);
     if (bad != 0)
     {
         return bad;
     }
-    return d->bus->calls->transfer(d, seg, nseg, buf, len, until, xferred);
+    struct kos_i2c_calls const* const calls = d->bus->calls;
+    if (calls->served and len > static_cast<uint32_t>(KOS_I2C_SERVED_LEN_MAX))
+    {
+        return -KOS_EMSGSIZE;
+    }
+    if (calls->served and kickos::i2c::served_deadline_too_far(until))
+    {
+        return -KOS_EINVAL;
+    }
+    if (until.ns <= kos_monotonic_now().ns)
+    {
+        return -KOS_ETIMEDOUT;
+    }
+    return calls->transfer(d, seg, nseg, buf, len, until, xferred);
 }
 
 int32_t kos_i2c_bus_close(struct kos_i2c_bus* b)

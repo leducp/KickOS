@@ -156,6 +156,8 @@ namespace
             g_host->model.preempt_ns = ns;
         }
 
+        void allow_endless_park() { g_host->model.endless_park = true; }
+
         int64_t open_wait_ns() { return engine::OPEN_WAIT_NS; }
 
         int64_t close_wait_ns() { return 0; }

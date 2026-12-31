@@ -176,6 +176,7 @@ namespace
     }
 
     constexpr struct kos_i2c_calls ENGINE = {
+        .served = false,
         .device_open = device_open,
         .transfer = transfer,
         .bus_close = bus_close,
@@ -454,27 +455,53 @@ namespace
         EXPECT_EQ(data(0u), (Bytes{0xA0u, 0xA1u, 0xA2u, 0xA3u, 0xA4u})) << "the reads alone come back";
     }
 
+    // The bus of the program is its own, which has no limit: a client that goes round the class meets one here.
+    TEST_F(I2cProgram, a_transfer_past_the_limits_of_a_served_bus_reaches_no_device)
+    {
+        Segments const halves = {R(KOS_I2C_SERVED_LEN_MAX, false), R(KOS_I2C_SERVED_LEN_MAX)};
+        Segments most(KOS_I2C_SEG_MAX, R(UINT16_MAX, false));
+        most.back() = R(UINT16_MAX);
+        Bytes never = transfer_request({}, {W(1u, true)}, {1u});
+        struct kos_bus_deadline const no_deadline = {0xFFFFFFFFu, 0x7FFFFFFFu};
+        memcpy(never.data() + sizeof(struct kos_bus_req), &no_deadline, sizeof(no_deadline));
+        // One segment leaves room in the message for more bytes than the class takes.
+        Bytes const long_write = transfer_request({}, {W(KOS_I2C_SERVED_LEN_MAX + 1, true)},
+                                                  Bytes(KOS_I2C_SERVED_LEN_MAX + 1, 5u));
+        ASSERT_LE(long_write.size(), static_cast<size_t>(KOS_EP_MSG_MAX));
+        EXPECT_EQ(run({{A, transfer_request({}, {R(KOS_I2C_SERVED_LEN_MAX + 1)}, {})},
+                       {A, long_write},
+                       {A, transfer_request({}, halves, {})},
+                       {A, transfer_request({}, most, {})},
+                       {A, transfer_request({}, {W(1u, true)}, {1u}, KOS_I2C_SERVED_DEADLINE_MAX_MS + 1)},
+                       {A, never}}),
+                  -1);
+        EXPECT_EQ(statuses(), (Statuses{-KOS_EMSGSIZE, -KOS_EMSGSIZE, -KOS_EMSGSIZE, -KOS_EMSGSIZE, -KOS_EINVAL,
+                                        -KOS_EINVAL}));
+        EXPECT_EQ(g.calls, (Calls{"open", "answer", "answer", "answer", "answer", "answer", "answer"}));
+
+        g = Model();
+        EXPECT_EQ(run({{A, transfer_request({}, {W(1u, true)}, {1u}, KOS_I2C_SERVED_DEADLINE_MAX_MS)}}), -1);
+        EXPECT_EQ(statuses(), (Statuses{0}));
+        EXPECT_EQ(g.until.ns, START + KOS_I2C_SERVED_DEADLINE_MAX_MS * MS);
+    }
+
     TEST_F(I2cProgram, the_longest_transfer_passes_whole_in_each_shape)
     {
-        Bytes sent(KOS_I2C_XFER_MAX);
+        Bytes sent(KOS_I2C_SERVED_LEN_MAX);
         for (size_t i = 0u; i < sent.size(); i++)
         {
             sent[i] = static_cast<unsigned char>(i * 7u);
         }
         Segments eight(KOS_I2C_SEG_MAX - 1, W(1u));
-        eight.push_back(W(KOS_I2C_XFER_MAX - (KOS_I2C_SEG_MAX - 1), true));
+        eight.push_back(W(KOS_I2C_SERVED_LEN_MAX - (KOS_I2C_SEG_MAX - 1), true));
         EXPECT_EQ(run({{A, transfer_request({}, eight, sent)}}), -1);
         EXPECT_EQ(g.written, sent);
 
         g = Model();
-        EXPECT_EQ(run({{A, transfer_request({}, {R(KOS_I2C_XFER_MAX)}, {})}}), -1);
-        EXPECT_EQ(reply(0u).len, KOS_I2C_XFER_MAX);
-        EXPECT_EQ(data(0u).size(), static_cast<size_t>(KOS_I2C_XFER_MAX));
-        EXPECT_EQ(data(0u).back(), static_cast<unsigned char>(0xA0u + KOS_I2C_XFER_MAX - 1));
-
-        g = Model();
-        EXPECT_EQ(run({{A, transfer_request({}, {R(KOS_I2C_XFER_MAX + 1)}, {})}}), -1);
-        EXPECT_EQ(statuses(), (Statuses{-KOS_EINVAL}));
+        EXPECT_EQ(run({{A, transfer_request({}, {R(KOS_I2C_SERVED_LEN_MAX)}, {})}}), -1);
+        EXPECT_EQ(reply(0u).len, KOS_I2C_SERVED_LEN_MAX);
+        EXPECT_EQ(data(0u).size(), static_cast<size_t>(KOS_I2C_SERVED_LEN_MAX));
+        EXPECT_EQ(data(0u).back(), static_cast<unsigned char>(0xA0u + KOS_I2C_SERVED_LEN_MAX - 1));
     }
 
     TEST_F(I2cProgram, a_failure_carries_the_count_and_no_byte)
@@ -498,10 +525,6 @@ namespace
         EXPECT_EQ(run({{A, transfer_request({}, {W(1u, true)}, {1u}, 7)}}), -1);
         EXPECT_EQ(g.until.ns, START + 7 * MS);
         EXPECT_EQ(statuses(), (Statuses{0}));
-
-        g = Model();
-        EXPECT_EQ(run({{A, transfer_request({}, {W(1u, true)}, {1u}, KOS_I2C_DEADLINE_MAX_MS + 1)}}), -1);
-        EXPECT_EQ(statuses(), (Statuses{-KOS_EINVAL}));
     }
 
     TEST_F(I2cProgram, a_request_whose_deadline_passed_in_the_queue_leaves_the_bus_untouched)

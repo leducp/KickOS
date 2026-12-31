@@ -120,6 +120,8 @@ namespace
             g_host->model.preempt_ns = ns;
         }
 
+        void allow_endless_park() { g_host->model.endless_park = true; }
+
         int64_t open_wait_ns() { return 0; }
 
         int64_t close_wait_ns() { return 0; }
@@ -151,7 +153,7 @@ namespace
 
         int32_t write_until(uint32_t n, int64_t until)
         {
-            unsigned char buf[KOS_I2C_XFER_MAX] = {};
+            unsigned char buf[40] = {};
             struct kos_bus_seg seg = {};
             seg.len = static_cast<uint16_t>(n);
             seg.flags = KOS_BUS_SEG_STOP;
@@ -385,9 +387,9 @@ TEST_F(DwI2c, a_failed_open_leaves_the_block_as_a_close_does)
 
 TEST_F(DwI2c, a_transfer_past_the_fifo_is_refilled_both_ways)
 {
-    static_assert(static_cast<uint32_t>(KOS_I2C_XFER_MAX) > 2u * reg::FIFO_DEPTH);
+    constexpr uint32_t BYTES = 4u * reg::FIFO_DEPTH;
     bring_up();
-    unsigned char out[KOS_I2C_XFER_MAX];
+    unsigned char out[BYTES];
     std::vector<uint8_t> expected;
     for (uint32_t i = 0u; i < sizeof(out); i++)
     {
@@ -405,7 +407,7 @@ TEST_F(DwI2c, a_transfer_past_the_fifo_is_refilled_both_ways)
     EXPECT_EQ(model().most_queued, engine::QUEUE) << "no more than the engine states its cleanup for";
 
     model().wire.targets[0].reply = expected;
-    unsigned char in[KOS_I2C_XFER_MAX] = {};
+    unsigned char in[BYTES] = {};
     seg.flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP;
     uint32_t const parks = model().parks;
     ASSERT_EQ(kos_i2c_transfer(&device, &seg, 1u, in, sizeof(in), kos_monotonic_t{model().now + span}, &xferred),

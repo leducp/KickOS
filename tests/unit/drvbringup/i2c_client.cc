@@ -26,6 +26,7 @@ namespace
     // Past 32 bits, so that the wire carries both words of a deadline.
     constexpr int64_t NOW = 0x500000007;
     constexpr kos_monotonic_t UNTIL = {NOW + 1000000};
+    constexpr kos_monotonic_t FURTHEST = {NOW + int64_t{KOS_I2C_SERVED_DEADLINE_MAX_MS} * 1000000};
 
     uint32_t g_calls = 0u;
     int64_t g_until = 0;
@@ -254,19 +255,48 @@ namespace
     TEST_F(I2cProxy, a_refused_deadline_sends_nothing)
     {
         EXPECT_EQ(transfer({NOW}), -KOS_ETIMEDOUT);
+        EXPECT_EQ(transfer(KOS_POLL), -KOS_ETIMEDOUT);
         EXPECT_EQ(transfer(KOS_NEVER), -KOS_EINVAL);
+        EXPECT_EQ(transfer({FURTHEST.ns + 1}), -KOS_EINVAL);
+        EXPECT_EQ(xferred, 0u);
+        EXPECT_EQ(g_calls, 0u);
+
+        reply(0, 3u, {0xA1u, 0xA2u, 0xA3u});
+        EXPECT_EQ(transfer(FURTHEST), 6);
+        EXPECT_EQ(g_calls, 1u);
+
+        bus = {};
+        EXPECT_EQ(transfer({NOW}), -KOS_EBADF) << "a closed bus outranks the deadline";
+    }
+
+    TEST_F(I2cProxy, a_transfer_no_message_holds_sends_nothing)
+    {
+        unsigned char bytes[KOS_I2C_SERVED_LEN_MAX + 1] = {};
+        struct kos_bus_seg seg = {sizeof(bytes), KOS_BUS_SEG_STOP, 0u};
+        for (int reads = 0; reads < 2; reads++)
+        {
+            SCOPED_TRACE(reads);
+            if (reads == 1)
+            {
+                seg.flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP;
+            }
+            EXPECT_EQ(kos_i2c_transfer(&dev, &seg, 1u, bytes, sizeof(bytes), UNTIL, &xferred), -KOS_EMSGSIZE);
+            EXPECT_EQ(xferred, 0u);
+            EXPECT_EQ(kos_i2c_transfer(&dev, &seg, 1u, bytes, sizeof(bytes), {NOW}, &xferred), -KOS_EMSGSIZE)
+                << "the length outranks the deadline";
+        }
         EXPECT_EQ(g_calls, 0u);
     }
 
     TEST_F(I2cProxy, the_longest_transfer_fills_one_message)
     {
-        unsigned char bytes[KOS_I2C_XFER_MAX] = {};
+        unsigned char bytes[KOS_I2C_SERVED_LEN_MAX] = {};
         struct kos_bus_seg seg[KOS_I2C_SEG_MAX] = {};
-        seg[0].len = KOS_I2C_XFER_MAX;
+        seg[0].len = KOS_I2C_SERVED_LEN_MAX;
         seg[KOS_I2C_SEG_MAX - 1].flags = KOS_BUS_SEG_STOP;
         reply(0, 0u);
         EXPECT_EQ(kos_i2c_transfer(&dev, seg, KOS_I2C_SEG_MAX, bytes, sizeof(bytes), UNTIL, &xferred),
-                  KOS_I2C_XFER_MAX);
+                  KOS_I2C_SERVED_LEN_MAX);
         EXPECT_EQ(g_request.size(), static_cast<size_t>(KOS_EP_MSG_MAX));
     }
 

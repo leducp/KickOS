@@ -43,6 +43,8 @@ namespace kickos::test::dw
         bool running = false;
         uint32_t accesses = 0u;
         uint32_t parks = 0u;
+        // The caller gave no deadline, so a park may have none.
+        bool endless_park = false;
         uint32_t clock_reads = 0u;
         // Times the block was put in reset.
         uint32_t resets = 0u;

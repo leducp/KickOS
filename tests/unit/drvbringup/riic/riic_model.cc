@@ -725,7 +725,7 @@ namespace kickos::test::riic
             {
                 violation("a park with no interrupt request enabled");
             }
-            if (until == INT64_MAX)
+            if (until == INT64_MAX and not endless_park)
             {
                 violation("a park with no limit");
             }

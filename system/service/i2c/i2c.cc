@@ -6,6 +6,7 @@
 // device, an address its client's badge grants. It ends, with the errno as its status, where it cannot start.
 
 #include <kickos/driver/i2c.h>
+#include <kickos/driver/i2c_calls.h> // served_deadline_too_far
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
@@ -24,7 +25,7 @@ namespace
 
     // Where a transfer's bytes lie in the message while the bus runs it: past the longest framing, so that
     // laying them out from the last segment to the first writes over none still to move.
-    constexpr size_t STREAM = KOS_EP_MSG_MAX - KOS_I2C_XFER_MAX;
+    constexpr size_t STREAM = KOS_EP_MSG_MAX - KOS_I2C_SERVED_LEN_MAX;
 
     [[noreturn]] void end(int32_t error)
     {
@@ -127,9 +128,18 @@ namespace
             {
                 return -KOS_EINVAL;
             }
+            // The bus of the program is its own, which has no limit, and `msg` holds no more.
+            if (total > static_cast<uint32_t>(KOS_I2C_SERVED_LEN_MAX))
+            {
+                return -KOS_EMSGSIZE;
+            }
 
             kos_monotonic_t until;
             until.ns = static_cast<int64_t>((static_cast<uint64_t>(deadline.hi) << 32) | deadline.lo);
+            if (kickos::i2c::served_deadline_too_far(until))
+            {
+                return -KOS_EINVAL;
+            }
             // Ahead of the device, which opens a closed bus.
             if (until.ns <= kos_monotonic_now().ns)
             {

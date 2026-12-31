@@ -168,6 +168,7 @@ namespace
     }
 
     constexpr struct kos_i2c_calls SERVICE = {
+        .served = true,
         .device_open = device_open,
         .transfer = transfer,
         .bus_close = bus_close,
