@@ -64,6 +64,7 @@ while (rc >= 0)
 An image links the class with `kickos_link_class_backends(<app> eth)`. There is no driver task and no service: the
 engine runs in the thread that calls it.
 
+- `kos_eth_name(i)` lists the ports whose device the task holds, for a program that takes the name from its user.
 - A frame has no FCS, either way: the controller adds it and checks it. A received one keeps its padding.
 - `kos_eth_send` and `kos_eth_receive` copy. They never wait: a full ring and an empty one answer `-KOS_EAGAIN`.
 - `cfg.mac` all zero takes the address the controller holds, which a boot loader or the last driver left there. A

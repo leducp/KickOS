@@ -26,6 +26,27 @@ namespace kickos::driver::front
         uint32_t window;    // the place of its window in the task's window list
     };
 
+    // The name of the i-th board row within the class whose names start with `prefix` and whose raw device
+    // the caller holds a grant of, or nullptr past the last.
+    inline char const* name_at(char const* prefix, uint32_t i)
+    {
+        for (uint32_t row = 0u; row < board::device_count; row++)
+        {
+            board::device const& device = board::devices[row];
+            if (not board_text_starts(device.name, prefix)
+                or kos_window_addr(kos_grant_mmio(device.device)) == nullptr)
+            {
+                continue;
+            }
+            if (i == 0u)
+            {
+                return device.name;
+            }
+            i--;
+        }
+        return nullptr;
+    }
+
     // The board device `name` names within the class whose names start with `prefix`
     // ("/dev/uart"), and the window the caller's grant of its raw device gives. Returns 0 with
     // *out set, -KOS_ENOENT for a name of another class or one no board row carries, or

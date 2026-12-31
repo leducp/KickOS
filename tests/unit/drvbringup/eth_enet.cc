@@ -130,6 +130,24 @@ TEST_F(EthEnet, gigabit_is_offered_and_run_where_the_controller_and_the_wiring_h
     EXPECT_EQ(mac.reg[0x24] & 1u << 5, 0u);
 }
 
+TEST_F(EthEnet, the_ports_whose_device_the_task_holds_are_named_in_order)
+{
+    char const* const held[] = {"/dev/eth0", "/dev/eth1", "/dev/eth3", "/dev/eth4"};
+    for (uint32_t i = 0u; i < 4u; i++)
+    {
+        EXPECT_STREQ(kos_eth_name(i), held[i]);
+    }
+    EXPECT_EQ(kos_eth_name(4u), nullptr);
+    EXPECT_EQ(kos_eth_name(UINT32_MAX), nullptr);
+
+    kickos::test::g_window.granted = "/raw/enet2";
+    EXPECT_STREQ(kos_eth_name(0u), "/dev/eth2");
+    EXPECT_EQ(kos_eth_name(1u), nullptr);
+
+    kickos::test::g_window = {};
+    EXPECT_EQ(kos_eth_name(0u), nullptr);
+}
+
 TEST_F(EthEnet, a_restart_for_another_speed_keeps_what_is_lent)
 {
     for (uint32_t kept = 0; kept <= 4u; kept++)
