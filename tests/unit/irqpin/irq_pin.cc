@@ -68,11 +68,8 @@ namespace
     {
         Thread* const t = seat_pool(slot, PRIO_DRIVER);
         attach_caps(t, KICKOS_SEAM_CAP_WIDTH);
+        (void)testfix::seat_task(t);
         IrqLock lock;
-        int err = 0;
-        Task* const task = task_held(kernel().threads.kill_tag_of(t), &err, lock);
-        EXPECT_NE(task, nullptr);
-        join_task(t, task);
         policy_on_remove(t);
         seat_blocked(t);
 #if KICKOS_KERNEL_CORES > 1
@@ -401,7 +398,7 @@ TEST_F(IrqPin, a_lent_pin_loses_its_trigger_as_the_borrower_starts_and_not_befor
         {
             IrqLock lock;
             int err = 0;
-            Task* const mate = task_held(kernel().threads.kill_tag_of(w.t), &err, lock);
+            Task* const mate = task_held(w.t, &err, lock);
             ASSERT_NE(mate, nullptr);
             ASSERT_EQ(task_pin_claim(mate, PIN, w.t->task), 0);
             EXPECT_EQ(g_channel[PIN].trigger, KOS_PIN_TRIGGER_RISE);
@@ -441,7 +438,7 @@ TEST_F(IrqPin, a_pin_whose_holder_died_or_lent_it_on_raises_nothing_whoever_has_
         {
             IrqLock lock;
             int err = 0;
-            Task* const mate = task_held(kernel().threads.kill_tag_of(w.t), &err, lock);
+            Task* const mate = task_held(w.t, &err, lock);
             ASSERT_NE(mate, nullptr);
             ASSERT_EQ(task_pin_claim(mate, PIN, nullptr), 0);
             task_mark_started(mate);

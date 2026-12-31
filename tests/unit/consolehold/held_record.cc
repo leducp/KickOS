@@ -233,9 +233,9 @@ TEST(ConsoleHeld, ARecordEndingInsideAnotherCoresPanicReclaimsNothing)
     });
 }
 
-// A create refused past the hand-over notes the death of the task that was to serve. It is not the
-// death of the driver the next create starts.
-TEST(ConsoleHeld, ARefusedCreateSNoteIsNotTheNextDriversDeath)
+// A driver that dies while its console is handed over again leaves its note. It is not the death of
+// the driver the next create starts.
+TEST(ConsoleHeld, ADeathNotedInAHandOverIsNotTheNextDrivers)
 {
     run_isolated([]() {
         consoleseam::reset(kRing);
@@ -245,7 +245,6 @@ TEST(ConsoleHeld, ARefusedCreateSNoteIsNotTheNextDriversDeath)
         }
         task_ends();
         EXPECT_EQ(consoleseam::g_reclaims, 0u) << "a device handed over to nobody was reclaimed";
-        uint32_t const wakes = consoleseam::g_wakes;
         console_owner_set_user();
         {
             // What every thread's exit runs.
@@ -253,7 +252,6 @@ TEST(ConsoleHeld, ARefusedCreateSNoteIsNotTheNextDriversDeath)
             console_on_driver_death();
         }
         EXPECT_EQ(consoleseam::g_reclaims, 0u) << "the console was taken from a live driver";
-        EXPECT_GT(consoleseam::g_wakes, wakes) << "the writers parked before the hand-off slept on";
         task_ends();
         EXPECT_EQ(consoleseam::g_reclaims, 1u);
     });

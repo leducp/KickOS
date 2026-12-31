@@ -1021,19 +1021,40 @@ namespace kickos
             }
         }
 
-        // One locked pass ending a task `c` created: false once `c` holds none. Its caller opens
-        // the window between passes, as window_step's does.
-        __attribute__((noinline)) bool created_step(Thread const* c)
+        // One locked pass over what the dying thread leaves with no holder: the task of a create it
+        // did not finish, then, for the last thread of `emptied`, its console hand-over and each
+        // task it owns. False once nothing is left. Its caller opens the window between passes, as
+        // window_step's does.
+        __attribute__((noinline)) bool leavings_step(Task const* emptied)
         {
             IrqLock lock;
-            return task_end_created_by(kernel().threads.kill_tag_of(c), lock);
+            Task* left = nullptr;
+            kos_task_t built = KOS_TASK_NONE;
+#if KICKOS_HAVE_ASPACE
+            left = presync_building_take();
+            built = task_handle(left);
+#endif
+            if (left == nullptr)
+            {
+                if (console_handover_undo(nullptr, emptied))
+                {
+                    return true;
+                }
+                left = task_owned_next(emptied);
+            }
+            // Not from a callee: it may release a space, the deepest chain of the exit stubs, which
+            // the trap stack reservations bound.
+            task_drop_hold(left, lock);
+            // The console waits for no thread of a driver that never ran.
+            (void)console_handover_undo(nullptr, task_resolve(built));
+            return left != nullptr;
         }
 
         void exit_current(int code, ExitCause cause, IrqLock* held)
         {
             Thread* c = nullptr;
             // Save the task pointer across preemptible teardown. Identity remains valid
-            // because task_resolve rejects slots without a creator.
+            // because task_resolve rejects slots without an owner.
             Task* left_task = nullptr;
             uint16_t left_gen = 0;
             bool emptied_task = false;
@@ -1064,7 +1085,7 @@ namespace kickos
                     c->ipc.exit_status = KOS_EXIT_CANCELLED;
                 }
                 // It hands the console to nobody any more.
-                (void)console_handover_undo(c);
+                (void)console_handover_undo(c, nullptr);
                 // A fault or a task-scope exit ends the group (task_end), and so does the entry's
                 // death by any cause. A cancelled entry latches nothing: the task keeps
                 // KOS_EXIT_CANCELLED. An essential thread's death latches a fault, which a task
@@ -1151,18 +1172,17 @@ namespace kickos
                 }
             }
 #endif
-            // The tasks a thread created end with it, before its own task can be reported dead. It
-            // creates nothing more.
-            while (created_step(c))
-            {
-#if KICKOS_ARCH_IRQ_WINDOW
-                arch_irq_window();
-#endif
-            }
             Task* emptied = nullptr;
             if (emptied_task)
             {
                 emptied = left_task;
+            }
+            // Before its task can be reported dead. It creates nothing more.
+            while (leavings_step(emptied))
+            {
+#if KICKOS_ARCH_IRQ_WINDOW
+                arch_irq_window();
+#endif
             }
             // The last thread of its task closes every cap the task holds, else object references
             // leak (destroy-on-last-close).

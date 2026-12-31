@@ -41,7 +41,7 @@ namespace
     {
         IrqLock lock;
         int err = 0;
-        return task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+        return task_held(creator, &err, lock);
     }
 
     void stop(Task* t)

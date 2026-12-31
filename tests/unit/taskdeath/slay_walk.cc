@@ -4,7 +4,8 @@
 // The group walk against the first switch it can take. A member switched in before it carries
 // the claim runs its own code after the slay, and a walker switched out before it has ended
 // every park leaves members parked for good. So each arm reads the group at the first switch out
-// of the walker: every live member marked, none still parked, and an incoming member claimed.
+// of the walker: every live member marked, none still parked, and an incoming member claimed. The
+// end is told by then too: a walker slain while switched out tells nobody.
 // The fixture books a switch and returns, as a deferred backend does, and runs the park waker the
 // moment a parked thread is switched out, as an inline backend does.
 
@@ -49,18 +50,17 @@ namespace kickos
                 Thread* member[MEMBERS_MAX];
                 uint8_t kind[MEMBERS_MAX];
                 ThreadState state[MEMBERS_MAX];
-                // Set by an arm's action that ends the walk's work for it.
-                ThreadState left_state;
+                bool watcher_told;
             };
             Snap g_snap;
             Task* g_group;
-            Thread* g_left;
+            Thread* g_watcher;
 
             void watch(Task* group, Thread* const* members, int n)
             {
                 g_snap = Snap{};
                 g_group = group;
-                g_left = nullptr;
+                g_watcher = nullptr;
                 g_snap.members = n;
                 for (int i = 0; i < n; i++)
                 {
@@ -78,6 +78,7 @@ namespace kickos
                 Thread* const in = sched::current();
                 g_snap.incoming = in;
                 g_snap.incoming_claimed = in->task != g_group or in->dying;
+                g_snap.watcher_told = g_watcher != nullptr and g_watcher->state != ThreadState::BLOCKED;
                 for (int i = 0; i < g_snap.members; i++)
                 {
                     g_snap.kind[i] = g_snap.member[i]->cancel_kind;
@@ -112,7 +113,7 @@ namespace kickos
             {
                 IrqLock lock;
                 int err = 0;
-                return task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+                return task_held(creator, &err, lock);
             }
 
             uint32_t g_word = 0;
@@ -124,8 +125,7 @@ namespace kickos
             }
 
             // A dying entry whose task serves the published console, with a sender parked on it
-            // above the entry: mark_ended's refusal of that sender is a wake that outranks the
-            // walker, the first switch an end can take.
+            // above the entry: the refused sender outranks the walker, so the end switches.
             struct ConsoleEnd
             {
                 Task* group;
@@ -160,21 +160,6 @@ namespace kickos
                 return e;
             }
 
-            void group_cancel_in_switch()
-            {
-                take_snapshot();
-                IrqLock lock;
-                task_cancel_group(g_group, lock);
-                g_snap.left_state = g_left->state;
-            }
-
-            void drop_hold_in_switch()
-            {
-                take_snapshot();
-                IrqLock lock;
-                task_drop_hold(g_group, lock);
-                g_snap.left_state = g_left->state;
-            }
         }
 
         // Arm C: a dying entry's walk, the aborted member outranking it.
@@ -200,26 +185,25 @@ namespace kickos
             EXPECT_EQ(g_snap.incoming, above) << "fixture: the pass took another thread";
         }
 
-        // The end's own wakes come before the walk: every member is marked ahead of them.
-        TEST_F(SlayWalk, an_end_s_first_wake_finds_every_member_marked)
+        TEST_F(SlayWalk, an_end_has_ended_every_park_by_its_first_switch)
         {
             ConsoleEnd const e = console_end(1, 3);
-            Thread* const later = seat_pool(2, PRIO_BELOW);
-            join_task(later, e.group);
-            Thread* const members[] = {later};
+            Thread* const parked = seat_pool(2, PRIO_BELOW);
+            join_task(parked, e.group);
+            park_on_word(parked);
+            Thread* const members[] = {parked};
             watch(e.group, members, 1);
             run_at_next_switch(take_snapshot);
 
             run_exit(0);
 
-            ASSERT_TRUE(g_snap.taken);
-            EXPECT_EQ(g_snap.incoming, e.sender) << "fixture: the first switch is not the refusal";
-            EXPECT_EQ(g_snap.kind[0], CANCEL_SLAY) << "a member is unmarked at the end's first wake";
+            expect_walk_done_at_first_switch();
+            EXPECT_EQ(g_snap.incoming, e.sender) << "fixture: the pass took another thread";
         }
 
-        // A walker switched out between its marks and its aborts may not run again soon: any
-        // later walk ends the parks of members marked before it, not only of those it marks.
-        TEST_F(SlayWalk, a_later_walk_ends_the_parks_an_earlier_walker_left)
+        // A thread that ends a task its own task owns may be slain at the first switch of the walk,
+        // and nobody ends then the parks it left.
+        TEST_F(SlayWalk, a_slayer_has_ended_every_park_by_its_first_switch)
         {
             ConsoleEnd const e = console_end(1, 3);
             Thread* const parked = seat_pool(2, PRIO_BELOW);
@@ -227,37 +211,40 @@ namespace kickos
             park_on_word(parked);
             Thread* const members[] = {parked};
             watch(e.group, members, 1);
-            g_left = parked;
-            run_at_next_switch(group_cancel_in_switch);
-
-            run_exit(0);
-
-            ASSERT_TRUE(g_snap.taken);
-            ASSERT_EQ(g_snap.kind[0], CANCEL_SLAY) << "fixture: the end's first wake came first";
-            ASSERT_EQ(g_snap.state[0], ThreadState::BLOCKED) << "fixture: the end walked already";
-            EXPECT_NE(g_snap.left_state, ThreadState::BLOCKED)
-                << "a marked member stays parked behind a walker that has not resumed";
+            Thread* const slayer = seat_pool(4, PRIO_WALKER);
+            kernel().current(kickos_kernel_core()) = slayer;
+            run_at_next_switch(take_snapshot);
+            {
+                IrqLock lock;
+                task_drop_hold(e.group, lock);
+            }
+            expect_walk_done_at_first_switch();
+            EXPECT_EQ(g_snap.incoming, e.sender) << "fixture: the pass took another thread";
         }
 
-        // The hold dropped while the walker is out, as its creator's death drops it: nothing else
-        // is left to end those parks.
-        TEST_F(SlayWalk, a_dropped_hold_ends_the_parks_of_an_ended_task)
+        // A sibling that asks for the end alone hears of it at no later event.
+        TEST_F(SlayWalk, a_slayer_has_told_the_end_by_its_first_switch)
         {
             ConsoleEnd const e = console_end(1, 3);
-            Thread* const parked = seat_pool(2, PRIO_BELOW);
-            join_task(parked, e.group);
-            park_on_word(parked);
-            Thread* const members[] = {parked};
-            watch(e.group, members, 1);
-            g_left = parked;
-            run_at_next_switch(drop_hold_in_switch);
-
-            run_exit(0);
-
-            ASSERT_TRUE(g_snap.taken);
-            EXPECT_NE(g_snap.left_state, ThreadState::BLOCKED)
-                << "the hold went with a member still parked in an ended task";
-            EXPECT_EQ(parked->cancel_kind, CANCEL_SLAY);
+            watch(e.group, nullptr, 0);
+            g_watcher = seat_pool(2, PRIO_BELOW);
+            int obj = 0;
+            Notification* const n = notification_for(g_watcher->task, &obj);
+            {
+                IrqLock lock;
+                task_watch_arm(e.group, obj, 0u, KOS_TASK_ENDED, lock);
+            }
+            park_on_notification(g_watcher, n, 1u);
+            Thread* const slayer = seat_pool(4, PRIO_WALKER);
+            kernel().current(kickos_kernel_core()) = slayer;
+            run_at_next_switch(take_snapshot);
+            {
+                IrqLock lock;
+                task_drop_hold(e.group, lock);
+            }
+            ASSERT_TRUE(g_snap.taken) << "fixture: the slayer never switched";
+            EXPECT_EQ(g_snap.incoming, e.sender) << "fixture: the pass took another thread";
+            EXPECT_TRUE(g_snap.watcher_told) << "a slayer slain here leaves the end untold";
         }
 
 #if KICKOS_KERNEL_CORES > 1
@@ -276,8 +263,8 @@ namespace kickos
         }
 
         // A member running on a peer core is asked off it before a RUNNING walker can be
-        // switched out: the end's first wake may keep that walker off its core for long.
-        TEST_F(SlayWalk, a_member_on_a_peer_is_asked_off_before_the_end_s_first_wake)
+        // switched out: that switch may keep the walker off its core for long.
+        TEST_F(SlayWalk, a_member_on_a_peer_is_asked_off_before_the_end_s_first_switch)
         {
             ConsoleEnd const e = console_end(1, 3);
             e.entry->affinity = 1u;

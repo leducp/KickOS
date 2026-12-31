@@ -95,13 +95,13 @@ namespace kickos
                 EXPECT_EQ(k.threads.stack_pop(), nullptr);
 
                 // Liveness is intrinsic on a region backend: a task nobody holds is a free slot.
-                for (int i = 0; i < KICKOS_SEAM_TASKS; i++)
+                for (int i = 1; i <= KICKOS_SEAM_TASKS; i++)
                 {
                     Task const& t = k.tasks()[i];
                     if (&t != own)
                     {
                         EXPECT_EQ(t.refcount, 0u) << "task " << i << " is held";
-                        EXPECT_EQ(t.creator_tag, ThreadPool::KILL_TAG_NONE) << "task " << i;
+                        EXPECT_EQ(t.owner, 0) << "task " << i;
                     }
                 }
             }

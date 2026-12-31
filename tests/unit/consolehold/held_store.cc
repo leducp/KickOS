@@ -346,28 +346,36 @@ TEST(ConsoleHeldStore, TheConsoleWindowIsWithheldFromOtherTasksWhilePublished)
         kickos::Task const* const other = nullptr;
         EXPECT_FALSE(kickos::console_window_withheld(0x40000080u, 0x10u, other))
             << "withheld before any publish";
+        kickos::Task handing = {};
+        kickos::Task stranger = {};
+        kickos::Task driver = {};
         consoleseam::g_current = thread(2);
+        thread(2)->task = &handing;
+        thread(1)->task = &stranger;
         {
             kickos::IrqLock lock;
             console_handover_begin();
         }
+        consoleseam::g_declares_console = true;
+        EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
+            << "given while the publish still waits for the kernel's writers";
+        consoleseam::g_declares_console = false;
+        kickos::console_publish_settle(thread(2));
         consoleseam::g_serves_console = true;
         EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, other))
             << "given to the driver the hand-over replaces";
         consoleseam::g_serves_console = false;
         consoleseam::g_declares_console = true;
-        kickos::Task driver = {};
         EXPECT_FALSE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
-            << "withheld from the task its publisher creates for it";
-        kickos::Thread* const publisher = consoleseam::g_current;
+            << "withheld from the task its publisher's creates for it";
         consoleseam::g_current = thread(1);
         EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
-            << "given to a console driver another thread creates";
-        consoleseam::g_current = publisher;
-        publisher->task = &driver;
-        EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
+            << "given to a console driver another task creates";
+        consoleseam::g_current = thread(2);
+        EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &handing))
             << "given to a thread of the publisher's own task";
-        publisher->task = nullptr;
+        thread(2)->task = nullptr;
+        thread(1)->task = nullptr;
         console_owner_set_user();
         EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, other));
         consoleseam::g_declares_console = false;

@@ -97,8 +97,11 @@ namespace kickos
     {
         namespace
         {
-            // What the handover probe saw: the console task's entry thread not yet started.
+            // What the creator's first switch saw: whether there was one, and the console task's
+            // entry thread not yet started.
+            bool g_switched = false;
             bool g_saw_pending = false;
+            Thread* g_creator = nullptr;
 
             bool console_entry_pending()
             {
@@ -123,8 +126,10 @@ namespace kickos
             // The creator's resume is claimed by a slay, as a switch into it redirects it.
             void slay_the_creator()
             {
+                g_switched = true;
                 g_saw_pending = console_entry_pending();
-                (void)thread_cancel_escalate(sched::current(), CANCEL_SLAY);
+                kernel().current(kickos_kernel_core()) = g_creator;
+                (void)thread_cancel_escalate(g_creator, CANCEL_SLAY);
                 kickos_thread_slay_exit(nullptr);
             }
 
@@ -138,8 +143,10 @@ namespace kickos
                                         reinterpret_cast<uintptr_t>(g_block.args), lens);
             }
 
+            // Slain at its first switch, into a thread that waits on the console.
             void create_con()
             {
+                run_at_next_switch(slay_the_creator);
                 (void)create_block(decl_named("con"));
             }
 
@@ -154,7 +161,7 @@ namespace kickos
                     declare(g_decls.decl, 3);
                     decl_start(reinterpret_cast<uintptr_t>(&decl_entry));
                     g_block = {};
-                    g_handover_probe = nullptr;
+                    g_switched = false;
                     g_saw_pending = false;
                 }
 
@@ -300,6 +307,17 @@ namespace kickos
                     kernel().current(kickos_kernel_core()) = c;
                 }
 
+                // A thread above the creator, parked on the console.
+                void console_waiter()
+                {
+                    g_creator = sched::current();
+                    Thread* const w = seat_pool(4, PRIO_ROOT + 1);
+                    join_task(w, task(1));
+                    detach_ready(w);
+                    seat_blocked(w);
+                    w->wait_kind = WAIT_CONSOLE;
+                }
+
                 int publish()
                 {
                     return console_publish_call(g_block.caps[0].source_cap);
@@ -418,26 +436,26 @@ namespace kickos
             EXPECT_EQ(publish(), 0);
         }
 
-        // Two creators: the one that did not hand the console over neither starts the driver nor
+        // Of two tasks, the one that did not hand the console over neither starts the driver nor
         // undoes it, on any core.
-        TEST_F(DriverCreate, only_the_thread_that_handed_the_console_over_starts_its_driver)
+        TEST_F(DriverCreate, only_the_task_that_handed_the_console_over_starts_its_driver)
         {
             root(AUTH_TASKS | AUTH_CONSOLE);
             console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
             Thread* const c = sched::current();
+            task_ = task(1);
             Thread* const other = creator(3, AUTH_TASKS | AUTH_CONSOLE);
             ASSERT_EQ(publish(), 0);
             kernel().current(kickos_kernel_core()) = other;
-            refused("con", -KOS_EBUSY, "a console another thread handed over");
+            refused("con", -KOS_EBUSY, "a console another task handed over");
             EXPECT_EQ(console_publish_call(KOS_CAP_NONE), -KOS_EPERM);
             kernel().current(kickos_kernel_core()) = c;
             kos_task_t h = KOS_TASK_NONE;
             EXPECT_EQ(create("con", &h), 0);
         }
 
-        // The hand-over outlives the refusal, for its creator to undo or to try again, and the
-        // task that was to serve it is no console's any more.
-        TEST_F(DriverCreate, a_create_refused_past_the_hand_over_leaves_it_to_its_creator)
+        // Its creator would wait on its own next line, standard output having nobody to serve it.
+        TEST_F(DriverCreate, a_refused_create_of_the_driver_undoes_the_hand_over)
         {
             root(AUTH_TASKS | AUTH_CONSOLE);
             console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
@@ -446,14 +464,26 @@ namespace kickos
             g_block.p.windows = &g_block.window;
             g_block.p.window_count = 1;
             refused("con", -KOS_EPERM, "a window without the memory authority");
-            Endpoint const* const ep = cap_console_endpoint();
-            ASSERT_NE(ep, nullptr);
-            EXPECT_EQ(ep->console, EP_CONSOLE_ENDED);
             EXPECT_EQ(g_handovers_done, 0u);
+            EXPECT_EQ(console_publish_call(KOS_CAP_NONE), -KOS_EPERM) << "the hand-over outlived the refusal";
             g_block.p.window_count = 0;
+            refused("con", -KOS_EBUSY, "the kernel's console again");
+            ASSERT_EQ(publish(), 0);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("con", &h), 0);
-            EXPECT_EQ(ep->console, EP_CONSOLE_SERVED);
+            EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_SERVED);
+        }
+
+        TEST_F(DriverCreate, a_refused_create_of_another_task_leaves_the_hand_over)
+        {
+            root(AUTH_TASKS | AUTH_CONSOLE);
+            console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
+            ASSERT_EQ(publish(), 0);
+            g_block.window = {STUB_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
+            g_block.p.windows = &g_block.window;
+            g_block.p.window_count = 1;
+            refused("peer", -KOS_EPERM, "a window without the memory authority");
+            EXPECT_EQ(console_publish_call(KOS_CAP_NONE), 0) << "it was undone";
         }
 
         TEST_F(DriverCreate, an_undone_hand_over_starts_no_driver)
@@ -484,25 +514,23 @@ namespace kickos
                 << "the task's ready endpoint was not seated";
         }
 
-        // The last step lets the console's waiters run, and one of them slays the creator. The
-        // declaration starts once and its entry thread never ran.
-        TEST_F(DriverCreate, a_creator_slain_before_its_console_driver_starts_ends_the_task)
+        // The last step lets the console's waiters run, and one of them slays the creator: the
+        // entry thread is ready by then, or nothing ever starts it.
+        TEST_F(DriverCreate, a_creator_slain_at_its_first_switch_has_started_its_console_driver)
         {
             root(AUTH_TASKS | AUTH_CONSOLE);
             console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
-            g_decls.decl[2].flags = KOS_DECL_CONSOLE;
+            // A sibling that keeps the owner alive.
+            (void)creator(3, AUTH_TASKS | AUTH_CONSOLE);
             ASSERT_EQ(publish(), 0);
-            // The creator and a thread that outlives the arm.
-            kernel().live = 2;
-            g_handover_probe = slay_the_creator;
+            kernel().live = 3;
+            console_waiter();
             run_noreturn(create_con);
-            EXPECT_TRUE(g_saw_pending) << "fixture: the probe ran outside the handover";
-            Thread* const e = slain_entry();
-            ASSERT_NE(e, nullptr) << "the unstarted entry thread is not slain";
-            EXPECT_NE(e->state, ThreadState::INACTIVE) << "the entry thread was never started";
-            end(e);
-            IrqLock lock;
-            EXPECT_EQ(task_decl_state(2), 0) << "the declaration never starts again";
+            ASSERT_TRUE(g_switched) << "fixture: the create never switched";
+            EXPECT_FALSE(g_saw_pending) << "the entry thread was not ready at the first switch";
+            EXPECT_FALSE(console_entry_pending());
+            EXPECT_EQ(slain_entry(), nullptr) << "the creator's end ended the driver";
+            EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_SERVED);
         }
 
         // The same end with another console before it: standard output is the new endpoint's alone by
@@ -522,8 +550,9 @@ namespace kickos
             ASSERT_NE(first, second);
             ASSERT_EQ(first->console, EP_CONSOLE_HELD) << "fixture: no hand-over from another console";
             kernel().live = 2;
-            g_handover_probe = slay_the_creator;
+            console_waiter();
             run_noreturn(create_con);
+            ASSERT_TRUE(g_switched) << "fixture: the create never switched";
             Thread* const e = slain_entry();
             ASSERT_NE(e, nullptr);
             end(e);

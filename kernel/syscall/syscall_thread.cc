@@ -1372,7 +1372,7 @@ namespace kickos
             {
                 return -KOS_EBADF;
             }
-            if (not task_created_by(t, kernel().threads.kill_tag_of(c)))
+            if (not task_owned_by(t, c->task))
             {
                 return -KOS_EPERM;
             }
@@ -1448,7 +1448,7 @@ namespace kickos
 #endif
             int derr = 0;
             Task* const t = task_create_declared(decl, image_of_decl(decl),
-                                                 kernel().threads.kill_tag_of(c), mem_base,
+                                                 c->task, mem_base,
                                                  mem_size, mem_attr, thread_domain(c), &derr,
                                                  lock);
             if (t == nullptr)
@@ -1531,7 +1531,8 @@ namespace kickos
         // Whether the caller may start declaration `d`.
         int decl_admit(Thread* c, kos_task_decl const& d)
         {
-            if ((d.flags & KOS_DECL_ON_REQUEST) == 0 and not kernel().threads.is_root(c))
+            Task const* const init = kernel().threads.slots()[ThreadPool::ROOT_INDEX].task;
+            if ((d.flags & KOS_DECL_ON_REQUEST) == 0 and c->task != init)
             {
                 return -KOS_EPERM;
             }
@@ -1603,22 +1604,11 @@ namespace kickos
 
     namespace
     {
-        // What a create leaves the caller once the lock is dropped.
-        // Handles, not pointers: the slots may be freed and seated again across a window.
-        struct Created
+        // Every check of an instance's create, then its task with its entry thread not started, in
+        // *built. A refusal leaves nothing built.
+        inline __attribute__((always_inline)) int task_create_build(ArgBlock& args, uintptr_t pu,
+                                                                    Thread** built, Held lock)
         {
-            int entry = -1;
-            kos_task_t task = KOS_TASK_NONE;
-        };
-
-        int task_name_and_start(Task* t, Thread* entry, uintptr_t uout, Held lock);
-
-        // The locked pass of an instance's create, which writes the task's handle to the
-        // caller's word at `uout` before its entry runs, a refused write ending the task.
-        __attribute__((noinline)) int task_create_locked(ArgBlock& args, uintptr_t pu,
-                                                         uintptr_t uout, Created* out)
-        {
-            IrqLock lock;
             Thread* const c = sched::current();
 #if KICKOS_HAVE_ASPACE
             // Both copies in the caller's record, off the syscall descent the trap red zone prices.
@@ -1645,8 +1635,8 @@ namespace kickos
             }
             kos_task_decl const& d = *image_decl(args.decl);
             bool const console = (d.flags & KOS_DECL_CONSOLE) != 0;
-            // The kernel holds the console until this creator hands it over.
-            if (console and not console_handed_over_by(c))
+            // The kernel holds the console until a thread of the caller's task hands it over.
+            if (console and not console_handed_over_by(c->task))
             {
                 return -KOS_EBUSY;
             }
@@ -1694,7 +1684,6 @@ namespace kickos
                 return rc;
             }
             cap_seat_authority(t, d.authority);
-            Thread* held = nullptr;
             rc = pins_give(c, tp, t);
             if (rc == 0)
             {
@@ -1702,7 +1691,7 @@ namespace kickos
             }
             if (rc == 0)
             {
-                rc = spawn_locked(&p, image_decl_name(&d), &args, t, 0, lock, &held);
+                rc = spawn_locked(&p, image_decl_name(&d), &args, t, 0, lock, built);
             }
             if (rc != 0)
             {
@@ -1718,16 +1707,21 @@ namespace kickos
             {
                 task_ready_seat(t, ready);
             }
-            out->entry = kernel().threads.handle_for(kernel().threads.index_of(held));
-#if KICKOS_HAVE_ASPACE
-            if (aspace_create_pending(domain_ranges(task_domain(t))))
+            if (console)
             {
-                out->task = task_handle(t);
-                return SPAWN_PENDING;
+                // A sibling can neither undo it nor create over it while this create is in passes.
+                console_handover_pass(c->task, t);
             }
-#endif
-            presync_commit();
-            return task_name_and_start(t, held, uout, lock);
+            return 0;
+        }
+
+        // Ends the task a refused create built, and undoes the hand-over it was built for.
+        void task_unbuild(Task* t, Held lock)
+        {
+            kos_task_t const named = task_handle(t);
+            task_drop_hold(t, lock);
+            // `t` may be gone since, and has then undone it.
+            (void)console_handover_undo(nullptr, task_resolve(named));
         }
 
         // The create's last step: its handle into the caller's word, the console to the task that
@@ -1737,7 +1731,7 @@ namespace kickos
             kos_task_t const named = task_handle(t);
             if (not kaccess_to_user(user_space_of(sched::current()), uout, &named, sizeof(named)))
             {
-                task_drop_hold(t, lock);
+                task_unbuild(t, lock);
                 return -KOS_EFAULT;
             }
             bool const console = task_declares_console(t);
@@ -1749,37 +1743,69 @@ namespace kickos
             }
             task_mark_started(t);
             sched::add(entry, lock);
-            // Last: a sender it hands to the driver may take this core.
+            // One switch, last: a caller slain while switched out runs nothing past it.
             if (console)
             {
-                cap_console_serve(lock);
+                console_wake(lock, cap_console_serve(lock));
             }
             return 0;
+        }
+
+        // The locked pass of an instance's create, which writes the task's handle to the
+        // caller's word at `uout` before its entry runs, a refused write ending the task. A
+        // handle to that entry goes to *built, for the passes a create leaves pending.
+        __attribute__((noinline)) int task_create_locked(ArgBlock& args, uintptr_t pu,
+                                                         uintptr_t uout, int* built)
+        {
+            IrqLock lock;
+            Thread* entry = nullptr;
+            int rc = cap_out_check(uout);
+            if (rc == 0)
+            {
+                rc = task_create_build(args, pu, &entry, lock);
+            }
+            if (rc != 0)
+            {
+                kos_task_decl const* const d = image_decl(args.decl);
+                if (d != nullptr and (d->flags & KOS_DECL_CONSOLE) != 0)
+                {
+                    // In the lock that refused: a hand-over made later is another create's.
+                    (void)console_handover_undo(nullptr, sched::current()->task);
+                }
+                return rc;
+            }
+            *built = kernel().threads.handle_for(kernel().threads.index_of(entry));
+#if KICKOS_HAVE_ASPACE
+            if (aspace_create_pending(domain_ranges(task_domain(entry->task))))
+            {
+                presync_record()->building = task_handle(entry->task);
+                return SPAWN_PENDING;
+            }
+#endif
+            presync_commit();
+            return task_name_and_start(entry->task, entry, uout, lock);
         }
 
 #if KICKOS_HAVE_ASPACE
         // A task create's maps, then its handle and its start; a refusal ends the task before
         // the handle is written. The entry stays its task's member until it starts.
-        __attribute__((noinline)) int task_finish(Created const& made, uintptr_t uout)
+        __attribute__((noinline)) int task_finish(int built, uintptr_t uout)
         {
-            int rc = create_passes(made.entry);
+            int rc = create_passes(built);
             IrqLock lock;
-            Thread* const entry = task_built(made.entry);
+            Thread* const entry = task_built(built);
             if (rc == 0 and (entry == nullptr or task_ended(entry->task)))
             {
                 rc = -KOS_ECANCELED;
             }
+            Task* const t = presync_building_take();
             if (rc != 0)
             {
-                Task* const t = task_resolve(made.task);
-                if (t != nullptr)
-                {
-                    task_drop_hold(t, lock);
-                }
+                task_unbuild(t, lock);
                 return rc;
             }
             presync_commit();
-            return task_name_and_start(entry->task, entry, uout, lock);
+            return task_name_and_start(t, entry, uout, lock);
         }
 #endif
     }
@@ -1944,15 +1970,15 @@ namespace kickos
         {
             args.decl = static_cast<uint16_t>(decl);
         }
-        Created made;
+        int built = -1;
 #if KICKOS_HAVE_ASPACE
         create_tables_take(args.decl);
 #endif
-        int rc = task_create_locked(args, pu, out, &made);
+        int rc = task_create_locked(args, pu, out, &built);
 #if KICKOS_HAVE_ASPACE
         if (rc == SPAWN_PENDING)
         {
-            rc = task_finish(made, out);
+            rc = task_finish(built, out);
         }
         create_tables_release();
 #endif
@@ -1967,8 +1993,8 @@ namespace kickos
             Thread* const c = sched::current();
             if (ep == KOS_CAP_NONE)
             {
-                // Its own hand-over, whatever authority it still holds.
-                if (not console_handover_undo(c))
+                // Its task's own hand-over, whatever authority it still holds.
+                if (not console_handover_undo(nullptr, c->task))
                 {
                     return -KOS_EPERM;
                 }
@@ -2001,6 +2027,7 @@ namespace kickos
             arch_irq_window();
 #endif
         }
+        console_publish_settle(sched::current());
         return 0;
     }
 
@@ -2026,18 +2053,18 @@ namespace kickos
         return 0;
     }
 
-    // Every member is slain, a member running no system call included. The creator's hold goes
+    // Every member is slain, a member running no system call included. The owner's hold goes
     // with the death's report, at once for a task with no member left, and the slot with it.
     int task_slay(kos_task_t task)
     {
         IrqLock lock;
         int err = 0;
-        Task* const t = task_resolve_created(sched::current(), task, &err);
+        Task* const t = task_resolve_owned(sched::current(), task, &err);
         if (t == nullptr)
         {
             return -err;
         }
-        task_stop_for_slay(t, lock);
+        task_drop_hold(t, lock);
         return 0;
     }
 

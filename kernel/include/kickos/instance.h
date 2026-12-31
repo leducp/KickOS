@@ -238,7 +238,7 @@ namespace kickos
         uint16_t trace_probe_overhead = 0; // measured once at ktrace_init (SESSION)
 #endif
 
-        // Tasks currently holding a creator hold (task.cc). Declared here, away from the
+        // Tasks that another one owns (task.cc). Declared here, away from the
         // task pool below, because the two bytes before `sleepqs` are padding on every
         // 32-bit target regardless of telemetry posture: microbit's `_ebss` is its arena
         // base, so a byte that grows the struct costs a whole allocation granule.
@@ -339,7 +339,7 @@ namespace kickos
         // The domain pool's free list, the slot freed last first (domain.cc).
         HeadList domain_free;
         // Task pool (see task.h): the groups that hold those domains. A slot is free iff its
-        // refcount is 0, it has no creator and no member still sweeps under it. All access via
+        // refcount is 0, it has no owner and no member still sweeps under it. All access via
         // task_*().
         PoolSpan<Task> tasks() const
         {

@@ -44,10 +44,10 @@ namespace kickos
             {
                 Kernel& k = kernel();
                 int n = 0;
-                for (int i = 0; i < KICKOS_SEAM_TASKS; i++)
+                for (int i = 1; i <= KICKOS_SEAM_TASKS; i++)
                 {
                     if (k.tasks()[i].refcount == 0
-                        and k.tasks()[i].creator_tag == ThreadPool::KILL_TAG_NONE)
+                        and k.tasks()[i].owner == 0)
                     {
                         n++;
                     }
@@ -115,7 +115,7 @@ namespace kickos
             int err = 0;
             ASSERT_EQ(spawn_task(&err), nullptr);
 
-            task_drop_hold(&kernel().tasks()[KICKOS_SEAM_TASKS - 1], kickos::IrqLock());
+            task_drop_hold(&kernel().tasks()[KICKOS_SEAM_TASKS], kickos::IrqLock());
             ASSERT_EQ(free_task_slots(), 1);
 
             Task* const tk = spawn_task(&err);

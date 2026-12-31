@@ -117,7 +117,6 @@ namespace kickos
         bool g_kconsole_waits = false;
         uint32_t g_handovers_begun = 0;
         uint32_t g_handovers_done = 0;
-        void (*g_handover_probe)(void) = nullptr;
         int g_console_line = -1;
         uint32_t g_kconsole_writes = 0;
         uint32_t g_console_drains = 0;
@@ -276,7 +275,7 @@ extern "C"
 #if not KSEAM_REAL_CONSOLE
     int console_handover_refused(void)
     {
-        if (kickos::testfix::g_handed_over_by != nullptr)
+        if (kickos::testfix::g_handed_over_by != nullptr or kickos::testfix::g_handover_task != nullptr)
         {
             return 1;
         }
@@ -293,13 +292,7 @@ extern "C"
 
     void console_owner_set_user(void)
     {
-        void (*const probe)(void) = kickos::testfix::g_handover_probe;
-        kickos::testfix::g_handover_probe = nullptr;
-        if (probe != nullptr)
-        {
-            probe();
-        }
-        kickos::testfix::g_handed_over_by = nullptr;
+        kickos::testfix::g_handover_task = nullptr;
         kickos::testfix::g_handovers_done++;
     }
 

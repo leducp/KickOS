@@ -114,9 +114,10 @@ namespace
     // nothing increments after that flip, which is what chip_writer_enter enforces.
     constinit kickos::InstanceLocal<Atomic<int, Order::RELAXED>> g_chip_writers = {0};
 
-    // The thread handing the console over, from its publish to the start of the driver's task, and
-    // the state its publish found.
+    // The thread inside its publish, then the task the hand-over belongs to, the driver's own once
+    // a create has built it, until the driver starts; and the state the publish found.
     constinit kickos::InstanceLocal<kickos::Thread*> g_publisher = {nullptr};
+    constinit kickos::InstanceLocal<kickos::Task const*> g_handover_task = {nullptr};
     constinit kickos::InstanceLocal<ConsoleState> g_before_publish = {ConsoleState::KERNEL_OWNED};
 
     // An ISR's bracket closes before any switch; a thread's can be ended by a slay, whose exit
@@ -373,18 +374,18 @@ extern "C" void console_handover_begin(void)
 // The driver's task starts: the device is its own. A writer still counted here is one the drain
 // was meant to wait for, and it would finish its message on the driver's UART. A panic since the
 // publish keeps the device. A death noted before this is the last driver's, never this task's.
+// The writers waiting on the console are the caller's to wake (console_wake).
 extern "C" void console_owner_set_user(void)
 {
     KICKOS_ASSERT(console_chip_writers() == 0);
     kickos::IrqLock lock;
-    g_publisher.get() = nullptr;
+    g_handover_task.get() = nullptr;
     if (g_console_state.get() != ConsoleState::HANDING_OFF)
     {
         return;
     }
     g_console_driver_died.get() = false;
     g_console_state.get() = ConsoleState::USER_OWNED;
-    kickos::console_wake(lock);
 }
 
 // Every access to the chip-writer count, mutators and reader alike, MUST run under IrqLock:
@@ -998,19 +999,41 @@ namespace kickos
 #endif
     }
 
-    bool console_handed_over_by(Thread const* t)
-    {
-        return g_publisher.get() == t and g_console_state.get() == ConsoleState::HANDING_OFF;
-    }
-
-    bool console_handover_undo(Thread const* t)
+    void console_publish_settle(Thread const* t)
     {
         IrqLock lock;
-        if (not console_handed_over_by(t))
+        if (g_publisher.get() == t)
+        {
+            g_publisher.get() = nullptr;
+            g_handover_task.get() = t->task;
+        }
+    }
+
+    bool console_handed_over_by(Task const* t)
+    {
+        return t != nullptr and g_handover_task.get() == t
+               and g_console_state.get() == ConsoleState::HANDING_OFF;
+    }
+
+    void console_handover_pass(Task const* from, Task const* to)
+    {
+        if (console_handed_over_by(from))
+        {
+            g_handover_task.get() = to;
+        }
+    }
+
+    bool console_handover_undo(Thread const* publisher, Task const* t)
+    {
+        IrqLock lock;
+        bool const publishing = publisher != nullptr and g_publisher.get() == publisher
+                                and g_console_state.get() == ConsoleState::HANDING_OFF;
+        if (not publishing and not console_handed_over_by(t))
         {
             return false;
         }
         g_publisher.get() = nullptr;
+        g_handover_task.get() = nullptr;
         g_console_state.get() = g_before_publish.get();
         bool const served = g_before_publish.get() == ConsoleState::USER_OWNED and not g_console_driver_died.get();
         if (g_before_publish.get() != ConsoleState::USER_OWNED)
@@ -1050,7 +1073,7 @@ namespace kickos
         {
             // Another task than its caller's: the task a create builds, no other spawn names one.
             Thread const* const c = sched::current();
-            taker = console_handed_over_by(c) and t != c->task and task_declares_console(t);
+            taker = console_handed_over_by(c->task) and t != c->task and task_declares_console(t);
         }
         return not taker and console_window_overlaps(base, size);
     }

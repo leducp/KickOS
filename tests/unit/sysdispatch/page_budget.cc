@@ -229,7 +229,7 @@ namespace kickos
                     {
                         IrqLock lock;
                         int err = 0;
-                        t = task_create_declared(decl, image_of_decl(decl), FIXTURE_TASK_TAG,
+                        t = task_create_declared(decl, image_of_decl(decl), fixture_init(),
                                                  reinterpret_cast<void*>(base), bytes, 0u, donor,
                                                  &err, lock);
                         presync_commit();

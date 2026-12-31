@@ -81,7 +81,7 @@ namespace kickos
                 int n = 0;
                 for (Task const& t : kernel().tasks())
                 {
-                    if (t.creator_tag != ThreadPool::KILL_TAG_NONE)
+                    if (t.owner != 0)
                     {
                         n++;
                     }
@@ -1878,12 +1878,12 @@ namespace kickos
                 refuse_map(false);
                 on_window(nullptr);
                 EXPECT_EQ(h, KOS_TASK_NONE) << "a refused create named its task";
-                EXPECT_EQ(created_tasks(), tasks) << "the refused create kept its creator hold";
                 Domain* d = nullptr;
                 Thread* const child = building_over(blk, &d);
                 ASSERT_NE(child, nullptr);
                 EXPECT_EQ(child->cancel_kind, CANCEL_SLAY) << "the entry was left runnable";
                 expect_create_gone(child, blk, host_pool_double_frees());
+                EXPECT_EQ(created_tasks(), tasks) << "the refused create kept its hold";
             }
 
             TEST_F(SysPresync, a_handoff_create_refused_mid_passes_fails_unnamed_and_leaves_nothing)
@@ -1897,12 +1897,12 @@ namespace kickos
                 refuse_map(false);
                 on_window(nullptr);
                 EXPECT_EQ(t, KOS_TASK_NONE) << "a refused create named its task";
-                EXPECT_EQ(created_tasks(), tasks) << "the refused create kept its creator hold";
                 Domain* d = nullptr;
                 Thread* const entry = building_over(blk, &d);
                 ASSERT_NE(entry, nullptr);
                 EXPECT_EQ(entry->cancel_kind, CANCEL_SLAY) << "the entry was left runnable";
                 expect_create_gone(entry, blk, host_pool_double_frees());
+                EXPECT_EQ(created_tasks(), tasks) << "the refused create kept its hold";
             }
 
             uintptr_t g_slay_blk = 0;
@@ -1953,7 +1953,7 @@ namespace kickos
             void slay_at_gap()
             {
                 IrqLock lock;
-                task_stop_for_slay(g_gap_task, lock);
+                task_drop_hold(g_gap_task, lock);
             }
 
             void slay_past_last_pass_hook(uint32_t)
@@ -2031,7 +2031,7 @@ namespace kickos
                 g_recycle.slot = kernel().threads.index_of(entry);
                 {
                     IrqLock lock;
-                    task_stop_for_slay(entry->task, lock);
+                    task_drop_hold(entry->task, lock);
                 }
                 running() = entry;
                 run_exit(KOS_EXIT_CANCELLED);
@@ -2135,9 +2135,9 @@ namespace kickos
                 running() = g_victim;
                 run_exit(KOS_EXIT_CANCELLED);
                 running() = g_main;
-                EXPECT_EQ(created_tasks(), tasks) << "the creator's death kept its hold";
                 EXPECT_EQ(entry->cancel_kind, CANCEL_SLAY) << "the creator's death left its task";
                 expect_create_gone(entry, blk, doubles);
+                EXPECT_EQ(created_tasks(), tasks) << "the unfinished task's hold outlived it";
             }
 
             // The frames of `blk` still taken, and what `d`'s space maps of them.

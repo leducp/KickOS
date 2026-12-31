@@ -331,7 +331,7 @@ namespace kickos
 #if KICKOS_KERNEL_CORES > 1
     // Placement, and the task's core read: each answers a mask, which cannot reach bit 31, or
     // -KOS_E*. The thread call sets the mask it answers, or reads it for KOS_AFFINITY_QUERY,
-    // over a thread of the caller's task; the task read reaches a task the caller created,
+    // over a thread of the caller's task; the task read reaches a task the caller's owns,
     // KOS_TASK_NONE naming the caller's own task.
     int thread_affinity_call(kos_thread_t thread, uint32_t core_mask);
     int task_cores(kos_task_t task);
@@ -339,8 +339,8 @@ namespace kickos
     // The caller's own base priority. Wider than the library's uint8_t, so a value that would
     // truncate into range is refused rather than read.
     int thread_set_priority(uint32_t priority);
-    // Cancels a task's whole group and drops the creator's hold, gated on the creator being the
-    // caller. Never waits.
+    // Cancels a task's whole group and drops the owner's hold, gated on the owner being the
+    // caller's task. Never waits.
     int task_slay(kos_task_t task);
 }
 

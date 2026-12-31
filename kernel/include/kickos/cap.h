@@ -581,8 +581,9 @@ namespace kickos
     void cap_console_taken(Held held);
 
     // The published endpoint takes sends until the task marked to serve it (task_console_serve)
-    // ends. After cap_console_taken.
-    void cap_console_serve(Held held);
+    // ends. After cap_console_taken. No switch: the highest thread readied, or null, for the caller
+    // to reschedule for.
+    [[nodiscard]] Thread* cap_console_serve(Held held);
 
     // Whether standard output names endpoint `obj_handle`.
     bool cap_console_is(int obj_handle);
@@ -594,8 +595,9 @@ namespace kickos
     [[nodiscard]] Thread* cap_stdout_restore(bool served, Held held);
 
     // The task serving the published console ended: no send is taken there from here on, the
-    // death is noted, the reclaim tried, and every parked sender answered.
-    void cap_console_task_ended(Held held);
+    // death is noted, the reclaim tried, and every parked sender answered. No switch: the highest
+    // thread readied, or null, for the caller to reschedule for.
+    [[nodiscard]] Thread* cap_console_task_ended(Held held);
 
     // The published console endpoint, or null where nothing is published.
     Endpoint* cap_console_endpoint();

@@ -109,7 +109,7 @@ TEST_F(PlacementRead, a_task_the_caller_did_not_create_is_eperm)
     Task* made = nullptr;
     {
         IrqLock lock;
-        made = task_held(kernel().threads.kill_tag_of(main_), &err, lock);
+        made = task_held(main_, &err, lock);
     }
     ASSERT_NE(made, nullptr) << err;
     {

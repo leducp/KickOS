@@ -8781,11 +8781,11 @@ namespace
         TAP_CHECK(thread_end(&w) == 0);
     }
 
-    // --- Tasks: the handle codec, the creator gate, and the group kill ----------
+    // --- Tasks: the handle codec, the owner gate, and the group kill ----------
     //
     // A task handle carries a generation over a BIASED index, so the all-zero word is
-    // KOS_TASK_NONE and no live task is ever named by it. The gate is CREATORSHIP and takes
-    // a second thread to witness, so this arm covers what one thread can see: every refusal
+    // KOS_TASK_NONE and no live task is ever named by it. The gate is the owner's and takes
+    // a second task to witness, so this arm covers what one thread can see: every refusal
     // the codec produces, that a slay answers at once and keeps the hold until the death a watch
     // armed before it waits for, and that the handle names nothing once that death arrives.
     void t_task_handles()
@@ -8834,57 +8834,150 @@ namespace
         TAP_CHECK(kos_task_slay(killed) == -KOS_EBADF);
     }
 
-    // The creator gate, and it takes a second thread to witness at all: only the thread that
-    // created a task may end it. Possession of the handle is deliberately not enough, the codec
-    // being guessable. The stranger reports over an ENDPOINT and main receives with a DEADLINE:
-    // a stranger that never answers must fail this arm rather than hang it.
-    void task_stranger(void* arg) // caps: E@0
+    // The gate is the owner task: a handle is no secret, the codec being guessable, and a thread of
+    // another task that holds it is refused. It answers with a bit per refusal.
+    constexpr int OG_SLAY = 1 << 0;
+    constexpr int OG_STATE = 1 << 1;
+    constexpr int OG_WATCH = 1 << 2;
+#if KICKOS_KERNEL_CORES > 1
+    constexpr int OG_CORES = 1 << 3;
+#else
+    constexpr int OG_CORES = 0; // no call to refuse
+#endif
+#if KICKOS_SELFTEST_PEER
+    int og_stranger(char const* handle)
     {
-        kos_task_t const t = static_cast<kos_task_t>(reinterpret_cast<uintptr_t>(arg));
-        unsigned char answer[2] = {0u, 0u};
+        kos_task_t const t = static_cast<kos_task_t>(peer_word(handle));
+        int refused = 0;
         if (kos_task_slay(t) == -KOS_EPERM)
         {
-            answer[0] = 1u;
+            refused |= OG_SLAY;
         }
-        // Nor watch it or read its state: both reports are the creator's.
-        if (kos_watch(KOS_WATCH_TASK, 0, t, KOS_CAP_NONE, nullptr) == -KOS_EPERM
-            and kos_task_state(t, nullptr) == -KOS_EPERM)
+        if (kos_task_state(t, nullptr) == -KOS_EPERM)
         {
-            answer[1] = 1u;
+            refused |= OG_STATE;
         }
-        (void)kos_send(handed(0), answer, sizeof(answer), after_us(STALL_TOLERANT_US));
-        kos_exit(0);
+        if (kos_watch(KOS_WATCH_TASK, 0, t, KOS_CAP_NONE, nullptr) == -KOS_EPERM)
+        {
+            refused |= OG_WATCH;
+        }
+#if KICKOS_KERNEL_CORES > 1
+        if (kos_task_cores(t) == -KOS_EPERM)
+        {
+            refused |= OG_CORES;
+        }
+#endif
+        return refused;
+    }
+#endif
+    void t_task_owner_gate()
+    {
+        TAP_ASK(.tasks = 2);
+        kos_task_t task = KOS_TASK_NONE;
+        kos_task_t stranger = KOS_TASK_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.task(&task) and hold.task(&stranger));
+        TAP_CHECK(PeerRun("hold").start(&task) == 0);
+        PeerHex const handle = peer_hex(task);
+        TAP_CHECK(PeerRun("og", handle.s).start(&stranger) == 0);
+        TAP_CHECK(peer_dead_status(stranger) == (OG_SLAY | OG_STATE | OG_WATCH | OG_CORES));
+        TAP_CHECK(kos_task_state(task, nullptr) == KOS_TASK_LIVE);
+        TAP_CHECK(task_end(&task) == 0);
     }
 
-    void t_task_creator_gate()
+    // The end of the thread that made a task ends nothing: the task goes on, and any other thread
+    // of the owner reads it, watches it and ends it.
+    struct OmRun
     {
-        TAP_ASK(.workers = 1, .tasks = 1, .endpoints = 1);
-        kos_cap_t ep = KOS_CAP_NONE;
-        kos_task_t task = KOS_TASK_NONE;
-        kos::thread::Handle stranger;
-        ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.task(&task) and hold.thread(&stranger));
-        TAP_CHECK(kos_endpoint_create(&ep) == 0);
-        TAP_CHECK(PeerRun("hold").start(&task) == 0);
-        hand(ep);
-        stranger = kos::thread::create(task_stranger,
-                                       reinterpret_cast<void*>(static_cast<uintptr_t>(task)),
-                                       "tstr", 10);
-        TAP_CHECK(stranger.valid());
-        unsigned char answer[2] = {0u, 0u};
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, 0, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, answer, kos_call_lens_pack(0, sizeof(answer)),
-                                 &opts)
-                  == 2);
-        TAP_CHECK(answer[0] == 1u); // a stranger cannot end the task
-        TAP_CHECK(answer[1] == 1u); // nor watch it
-        TAP_CHECK(hold.joined());
-        // Still ours, so still killable: the refusals above cost the task nothing.
-        TAP_CHECK(slay_dead(task, after_us(ARM_SLAY_US)) == 0);
-        task = KOS_TASK_NONE;
-        TAP_CHECK(hold.close(&ep) == 0);
+        kos_task_t task;
+        kos_cap_t note;
+        int started, state, watched, cores, slain;
+    };
+    void om_maker(void* arg)
+    {
+        OmRun* const r = static_cast<OmRun*>(arg);
+        r->started = PeerRun("hold").start(&r->task);
     }
+    void om_sibling(void* arg)
+    {
+        OmRun* const r = static_cast<OmRun*>(arg);
+        r->state = kos_task_state(r->task, nullptr);
+        r->watched = kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, r->task, r->note, nullptr);
+#if KICKOS_KERNEL_CORES > 1
+        r->cores = kos_task_cores(r->task);
+#endif
+        r->slain = kos_task_slay(r->task);
+    }
+    void t_task_outlives_its_maker()
+    {
+        TAP_ASK(.workers = 1, .tasks = 1, .notifies = 1);
+        static OmRun r;
+        r = {KOS_TASK_NONE, KOS_CAP_NONE, -99, -99, -99, 1, -99};
+        kos::thread::Handle w;
+        ArmHold hold;
+        TAP_HOLD(hold.notify(&r.note) and hold.task(&r.task) and hold.thread(&w));
+        TAP_CHECK(kos_notify_create(&r.note) == 0);
+        w = kos::thread::create(om_maker, &r, "ommk", 10);
+        TAP_CHECK(w.valid());
+        TAP_CHECK(thread_end(&w) == 0);
+        TAP_CHECK(r.started == 0);
+        w = kos::thread::create(om_sibling, &r, "omsb", 10);
+        TAP_CHECK(w.valid());
+        TAP_CHECK(thread_end(&w) == 0);
+        TAP_CHECK(r.state == KOS_TASK_LIVE);
+        TAP_CHECK(r.watched == 0 and r.cores > 0 and r.slain == 0);
+        uint32_t bits = 0;
+        TAP_CHECK(kos_notify_wait(r.note, 1u, after_us(ARM_SLAY_US), &bits) == 0 and bits == 1u);
+        TAP_CHECK(kos_task_state(r.task, nullptr) == -KOS_EBADF);
+        r.task = KOS_TASK_NONE;
+    }
+
+#if KICKOS_HAVE_MPU || defined(KICKOS_SELFTEST_SPARE_DEV)
+    // The end of a task ends the tasks it owns, whichever of its threads made them. peer0's worker
+    // starts peer1 and ends; peer1 lives on until peer0 ends.
+#if KICKOS_SELFTEST_PEER
+    int32_t g_eo_started = -99;
+    void eo_maker(void*)
+    {
+        kos_task_t t = KOS_TASK_NONE;
+        g_eo_started = PeerRun("hold").try_start("peer1", &t);
+    }
+    int eo_owner() // caps: E(SIGNAL)@0, its release N(WAIT)@1
+    {
+        auto const w = kos::thread::create(eo_maker, nullptr, "eomk", 10);
+        if (w.valid())
+        {
+            (void)w.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
+        }
+        (void)kos_send(child_cap(0), &g_eo_started, sizeof(g_eo_started), after_us(STALL_TOLERANT_US));
+        peer_park(child_cap(1));
+        return 0;
+    }
+#endif
+    void t_task_ends_with_its_owner()
+    {
+        TAP_ASK(.tasks = 2, .endpoints = 1, .notifies = 2, .peer_workers = 1);
+        kos_cap_t ep = KOS_CAP_NONE;
+        kos_cap_t release = KOS_CAP_NONE;
+        kos_task_t owner = KOS_TASK_NONE;
+        kos_task_t next = KOS_TASK_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&ep) and hold.cap(&release) and hold.task(&owner) and hold.task(&next));
+        TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_notify_create(&release) == 0);
+        kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}, {release, KOS_CAP_WAIT}};
+        TAP_CHECK(PeerRun("eo").caps(caps, 2).start(&owner) == 0);
+        int32_t started = -99;
+        TAP_CHECK(report_await(ep, &started, sizeof(started)));
+        TAP_CHECK(started == 0);
+        PeerRun again("nop");
+        TAP_CHECK(again.try_start("peer1", &next) == -KOS_EBUSY);
+        TAP_CHECK(kos_notify(release) == 0);
+        TAP_CHECK(peer_dead_status(owner) == 0);
+        again.p.instance = "peer1";
+        TAP_CHECK(again.start(&next) == 0);
+        TAP_CHECK(peer_dead_status(next) == 0);
+    }
+#endif
 
     // --- The creator's reports: the end, and the death ------------------------------------
     // A worker holding the task authority is the creator, so the reports go to whoever armed
@@ -9033,7 +9126,7 @@ namespace
     }
     constexpr int TX_ENTRY_EXIT = -3;
     constexpr int TX_SIBLING_EXIT = 7;
-    Atomic<int32_t, Order::RELAXED> g_tx_stranger{-99};
+    Atomic<int32_t, Order::RELAXED> g_tx_sibling{-99};
     // Bounded: true once kos_task_state(t) carries every bit of `bits`.
     bool tx_await_until(kos_task_t t, int bits, kos_monotonic_t give_up)
     {
@@ -9073,11 +9166,11 @@ namespace
         kos_exit(TX_SIBLING_EXIT);
     }
 #endif
-    void tx_stranger(void* arg)
+    void tx_sibling(void* arg)
     {
         uintptr_t const t = reinterpret_cast<uintptr_t>(arg);
         int status = 0;
-        g_tx_stranger = kos_task_state(static_cast<kos_task_t>(t), &status);
+        g_tx_sibling = kos_task_state(static_cast<kos_task_t>(t), &status);
     }
     // Tells main on `ep` whether the spinner had spun.
     constexpr uint64_t TX_SPIN_NS = 5000000ull;
@@ -9126,10 +9219,10 @@ namespace
         kos_cap_t ready = KOS_CAP_NONE;
         kos_cap_t n = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;
-        kos::thread::Handle stranger;
+        kos::thread::Handle sibling;
         ArmHold hold;
         TAP_HOLD(hold.cap(&ready) and hold.notify(&n) and hold.task(&t)
-                 and hold.thread(&stranger));
+                 and hold.thread(&sibling));
         TAP_CHECK(kos_endpoint_create(&ready) == 0);
         TAP_CHECK(kos_notify_create(&n) == 0);
         kos_cap_grant const caps[] = {{ready, KOS_CAP_SIGNAL}};
@@ -9142,12 +9235,12 @@ namespace
             armed = tw_watch_ends(t, badged);
         }
         (void)kos_handle_close(badged);
-        g_tx_stranger = -99;
-        stranger = kos::thread::create(tx_stranger,
-                                       reinterpret_cast<void*>(static_cast<uintptr_t>(t)), "txx",
-                                       10);
-        TAP_CHECK(stranger.valid());
-        TAP_CHECK(thread_end(&stranger, TX_WAIT_US) == 0);
+        g_tx_sibling = -99;
+        sibling = kos::thread::create(tx_sibling,
+                                      reinterpret_cast<void*>(static_cast<uintptr_t>(t)), "txx",
+                                      10);
+        TAP_CHECK(sibling.valid());
+        TAP_CHECK(thread_end(&sibling, TX_WAIT_US) == 0);
         int live_status = -99;
         int const live = kos_task_state(t, &live_status);
         int status = -99;
@@ -9163,7 +9256,7 @@ namespace
         TAP_CHECK(armed == 0);
         // A live task leaves the status untouched.
         TAP_CHECK(live >= 0 and (live & KOS_TASK_ENDED) == 0 and live_status == -99);
-        TAP_CHECK(g_tx_stranger == -KOS_EPERM);
+        TAP_CHECK(g_tx_sibling == live);
         TAP_CHECK(heard);
         if (spun != 's')
         {
@@ -10706,37 +10799,6 @@ namespace
         TAP_CHECK(kos_task_slay(slain) == -KOS_EBADF);
     }
 
-    void task_slay_stranger(void* arg)
-    {
-        kos_task_t const task = static_cast<kos_task_t>(reinterpret_cast<uintptr_t>(arg));
-        char c = 'x';
-        if (kos_task_slay(task) == -KOS_EPERM)
-        {
-            c = 'P';
-        }
-        log_put(c);
-    }
-
-    void t_task_slay_gate()
-    {
-        TAP_ASK(.workers = 1, .tasks = 1);
-        log_reset();
-        kos_task_t task = KOS_TASK_NONE;
-        kos::thread::Handle s;
-        ArmHold hold;
-        TAP_HOLD(hold.task(&task) and hold.thread(&s));
-        TAP_CHECK(kos_task_slay(KOS_TASK_NONE) == -KOS_EBADF);
-        TAP_CHECK(PeerRun("hold").start(&task) == 0);
-        s = kos::thread::create(task_slay_stranger,
-                                reinterpret_cast<void*>(static_cast<uintptr_t>(task)), "tsst", 10);
-        TAP_CHECK(s.valid());
-        TAP_CHECK(hold.joined());
-        TAP_CHECK(log_eq("P")); // creatorship
-        kos_task_t const slain = task;
-        TAP_CHECK(task_end(&task) == 0);
-        TAP_CHECK(kos_task_slay(slain) == -KOS_EBADF);
-    }
-
     // --- Slay: condemned is not yet gone ----------------------------------------
     // The cancel answers once raised, and a join bounded below the victim's death times out. It
     // needs a victim that CANNOT be scheduled while the join's deadline runs, so a higher-priority
@@ -11515,6 +11577,16 @@ namespace
         {
             return td_entry();
         }
+        if (argc == 3 and peer_is(role, "og"))
+        {
+            return og_stranger(a0);
+        }
+#if KICKOS_HAVE_MPU || defined(KICKOS_SELFTEST_SPARE_DEV)
+        if (argc == 2 and peer_is(role, "eo"))
+        {
+            return eo_owner();
+        }
+#endif
         if (argc == 2 and peer_is(role, "tgk"))
         {
             return task_member();
@@ -12207,7 +12279,7 @@ int main(int, char**)
     TAP_ADD("prio_ceiling_refused", t_prio_ceiling_refused);
     TAP_ADD("task_dead_after_sweep", t_task_dead_after_sweep);
     TAP_ADD("task_handles", t_task_handles);
-    TAP_ADD("task_creator_gate", t_task_creator_gate);
+    TAP_ADD("task_outlives_its_maker", t_task_outlives_its_maker);
     TAP_ADD_PINNED("task_group_kill", t_task_group_kill);
     TAP_ADD("prio_self_ceiling", t_prio_self_ceiling);
     TAP_ADD("thread_slay_window", t_thread_slay_window);
@@ -12218,7 +12290,6 @@ int main(int, char**)
     TAP_ADD("thread_slay_gate", t_thread_slay_gate);
     TAP_ADD("thread_slay_timeout", t_thread_slay_timeout);
     TAP_ADD("task_slay_group", t_task_slay_group);
-    TAP_ADD("task_slay_gate", t_task_slay_gate);
     TAP_ADD_PINNED("arm_hold", t_arm_hold);
     TAP_ADD_IRQ("irq_thread_ctx", t_irq);
     TAP_ADD_IRQ("irq_as_event", t_irqdrv, SCRATCH_RAM);
@@ -12250,6 +12321,7 @@ int main(int, char**)
     // Before any arm that grants CSTK_RAM's block.
     TAP_ADD("domain_share", t_domain_share, CSTK_RAM);
     TAP_ADD("cross_task_block", t_cross_task_block, CSTK_RAM);
+    TAP_ADD("task_owner_gate", t_task_owner_gate);
     TAP_ADD("mmio_grant", t_mmio_grant);
 #if KICKOS_FAULT_ISOLATION
     TAP_ADD("task_exit_driver_trap", t_task_exit_driver_trap);
@@ -12266,6 +12338,8 @@ int main(int, char**)
 #if KICKOS_HAVE_MPU || defined(KICKOS_SELFTEST_SPARE_DEV)
     TAP_ADD("window_get", t_window_get, WG_RAM);
     TAP_ADD("window_task_wide", t_window_task_wide, WG_RAM);
+    // Two tasks of two threads, which only the parts that run the arm above have the RAM for.
+    TAP_ADD("task_ends_with_its_owner", t_task_ends_with_its_owner);
 #endif
 #if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
     TAP_ADD_PINNED("window_ro_store", t_window_ro_store, RS_RAM);

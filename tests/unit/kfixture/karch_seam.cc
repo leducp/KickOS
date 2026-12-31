@@ -386,20 +386,36 @@ namespace kickos
 
     extern "C" __attribute__((weak)) int console_handover_refused(void)
     {
-        return static_cast<int>(testfix::g_handed_over_by != nullptr);
+        return static_cast<int>(testfix::g_handed_over_by != nullptr or testfix::g_handover_task != nullptr);
     }
 
-    bool console_handed_over_by(Thread const* t)
+    void console_publish_settle(Thread const* t)
     {
-        return t != nullptr and testfix::g_handed_over_by == t;
+        testfix::g_handed_over_by = nullptr;
+        testfix::g_handover_task = t->task;
     }
 
-    bool console_handover_undo(Thread const* t)
+    bool console_handed_over_by(Task const* t)
     {
-        bool const undone = console_handed_over_by(t);
+        return t != nullptr and testfix::g_handover_task == t;
+    }
+
+    void console_handover_pass(Task const* from, Task const* to)
+    {
+        if (console_handed_over_by(from))
+        {
+            testfix::g_handover_task = to;
+        }
+    }
+
+    bool console_handover_undo(Thread const* publisher, Task const* t)
+    {
+        bool const undone = console_handed_over_by(t)
+                            or (publisher != nullptr and testfix::g_handed_over_by == publisher);
         if (undone)
         {
             testfix::g_handed_over_by = nullptr;
+            testfix::g_handover_task = nullptr;
         }
         return undone;
     }

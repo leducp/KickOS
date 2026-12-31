@@ -66,7 +66,7 @@ TEST_F(TaskStop, a_kill_ends_the_console_task_before_its_member_runs)
     Task* served = nullptr;
     {
         IrqLock lock;
-        served = kickos::testfix::task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+        served = kickos::testfix::task_held(creator, &err, lock);
     }
     ASSERT_NE(served, nullptr) << "fixture: the create refused (" << err << ")";
     Thread* const member = seat_pool(1, PRIO_MEMBER);
@@ -102,7 +102,7 @@ TEST_F(TaskStop, a_slay_ends_every_park_and_keeps_the_hold_until_the_death)
     Task* group = nullptr;
     {
         IrqLock lock;
-        group = kickos::testfix::task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+        group = kickos::testfix::task_held(creator, &err, lock);
     }
     ASSERT_NE(group, nullptr) << "fixture: the create refused (" << err << ")";
     Thread* const parked = seat_pool(1, PRIO_MEMBER);
@@ -126,7 +126,7 @@ TEST_F(TaskStop, a_slay_ends_every_park_and_keeps_the_hold_until_the_death)
     EXPECT_EQ(task_state_call(handle, &status), -KOS_EBADF) << "the hold outlived the death";
     EXPECT_EQ(task_slay(handle), -KOS_EBADF);
     IrqLock lock;
-    EXPECT_FALSE(task_created_by(group, kernel().threads.kill_tag_of(creator)));
+    EXPECT_FALSE(task_owned_by(group, creator->task));
 }
 
 // No member left: the death is already reported, so the hold goes with the slay.
@@ -143,7 +143,7 @@ TEST_F(TaskStop, a_slay_of_a_task_with_no_member_drops_the_hold_at_once)
     Task* group = nullptr;
     {
         IrqLock lock;
-        group = kickos::testfix::task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+        group = kickos::testfix::task_held(creator, &err, lock);
     }
     ASSERT_NE(group, nullptr) << "fixture: the create refused (" << err << ")";
     kos_task_t const handle = task_handle(group);
@@ -170,7 +170,7 @@ TEST_F(TaskStop, a_running_slayer_marks_every_member_before_the_end_s_first_wake
     Task* served = nullptr;
     {
         IrqLock lock;
-        served = kickos::testfix::task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+        served = kickos::testfix::task_held(creator, &err, lock);
     }
     ASSERT_NE(served, nullptr) << "fixture: the create refused (" << err << ")";
     Endpoint* const ep = endpoint();
@@ -229,7 +229,7 @@ namespace
         kernel().current(kickos_kernel_core()) = incoming;
         IrqLock lock;
         int err = 0;
-        g_reuse.seated = task_held(kernel().threads.kill_tag_of(g_reuse.creator), &err, lock);
+        g_reuse.seated = task_held(g_reuse.creator, &err, lock);
         if (g_reuse.seated != g_reuse.slain or g_reuse.bare)
         {
             return;
@@ -250,7 +250,7 @@ namespace
         IrqLock lock;
         sched::reschedule(nullptr, lock);
         int err = 0;
-        g_reuse.slain = task_held(kernel().threads.kill_tag_of(g_reuse.creator), &err, lock);
+        g_reuse.slain = task_held(g_reuse.creator, &err, lock);
         g_reuse.victim = seat_pool(1, victim_prio);
         join_task(g_reuse.victim, g_reuse.slain);
     }
@@ -266,7 +266,7 @@ namespace
                 << "the slay cancelled a member of the new task";
         }
         IrqLock lock;
-        EXPECT_TRUE(task_created_by(g_reuse.seated, kernel().threads.kill_tag_of(g_reuse.creator)))
+        EXPECT_TRUE(task_owned_by(g_reuse.seated, g_reuse.creator->task))
             << "the slay dropped the new task's hold";
     }
 }
@@ -323,9 +323,8 @@ TEST_F(TaskStop, a_slay_switched_out_by_a_member_s_abort_leaves_a_reused_slot_al
     expect_seated_untouched();
 }
 
-// The tasks a thread created end with it: every member is claimed at the creator's exit, the group
-// is ended and named by nobody.
-TEST_F(TaskStop, a_creators_death_ends_the_tasks_it_created)
+// The creator is the only thread of its task, which owns two: every member is claimed at its exit.
+TEST_F(TaskStop, the_end_of_a_task_ends_the_tasks_it_owns)
 {
     Thread* const creator = seat_pool(0, PRIO_CREATOR);
     attach_caps(creator, KICKOS_SEAM_CAP_WIDTH);
@@ -339,7 +338,7 @@ TEST_F(TaskStop, a_creators_death_ends_the_tasks_it_created)
     for (Task*& g : groups)
     {
         IrqLock lock;
-        g = kickos::testfix::task_held(kernel().threads.kill_tag_of(creator), &err, lock);
+        g = kickos::testfix::task_held(creator, &err, lock);
         ASSERT_NE(g, nullptr) << "fixture: the create refused (" << err << ")";
     }
     Thread* const first = seat_pool(1, PRIO_MEMBER);
@@ -355,7 +354,7 @@ TEST_F(TaskStop, a_creators_death_ends_the_tasks_it_created)
 
     for (Thread const* th : {first, second})
     {
-        EXPECT_EQ(th->cancel_kind, kickos::CANCEL_SLAY) << "a task outlived its creator";
+        EXPECT_EQ(th->cancel_kind, kickos::CANCEL_SLAY) << "a task outlived its owner";
     }
     kernel().current(kickos_kernel_core()) = first;
     EXPECT_EQ(task_state_call(KOS_TASK_NONE, &status), KOS_TASK_LIVE | KOS_TASK_ENDED);

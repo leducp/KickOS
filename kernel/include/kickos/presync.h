@@ -90,6 +90,9 @@ namespace kickos
         // The frame run a create is still clearing the frames of, as its handle plus one, or 0: no
         // capability names it yet, so its creator's death ends it.
         uint32_t minting = 0;
+        // The task a create under way has built and not named to its caller yet, KOS_TASK_NONE for
+        // none: this thread's death ends it, for no other thread would finish it.
+        kos_task_t building = KOS_TASK_NONE;
         // Set when the first span is noted, cleared by a completed call of another thread
         // that mapped a noted frame: only a live record excuses the locked pass.
         bool live = false;

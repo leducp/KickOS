@@ -220,6 +220,9 @@ namespace kickos
     void presync_release(bool succeeded);
     // The calling thread is leaving inside a call: drop its record and free its stage.
     void presync_exit();
+    // The task the calling thread's create under way has built (PresyncRecord::building), which
+    // the record names no more: null where there is none. Caller holds IrqLock.
+    Task* presync_building_take();
     // One locked pass taking back the frame mapping the calling thread holds in flight, ending the
     // waits on the words it unmapped: false once none is left.
     bool presync_map_unwind_pass(Held held);

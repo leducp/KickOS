@@ -7,16 +7,15 @@
 # type and never by a pool's count. The export manifest carries the per-pool ceilings, which the
 # composer refuses a sum of budgets past, naming the ceiling.
 
-# The most thread-pool slots a system may have. A task counts its members in one byte, and a
-# slot's kill tag is kept in one byte as a task's creator.
+# The most thread-pool slots a system may have. A task counts its members in one byte.
 set(KICKOS_THREAD_SLOT_CEILING 254)
 
 # The index half of the handle every generational pool shares. The generation takes the rest of
 # the 32 bits.
 set(KICKOS_HANDLE_INDEX_BITS 16)
 
-# The most task records: a free-list link and a creator's list link are an index plus one in a
-# byte, and Task::image an image index.
+# The most task records: Task::owner is an index plus one in a byte, and Task::image an image
+# index.
 set(KICKOS_TASK_SLOT_CEILING 254)
 
 # The most slots a generational pool may have: an index plus one is a uint16_t link below the

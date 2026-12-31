@@ -229,11 +229,11 @@ namespace
             console_handover_begin();
             {
                 kickos::IrqLock lock;
-                EXPECT_TRUE(kickos::console_handover_undo(&g_writer[1]));
+                EXPECT_TRUE(kickos::console_handover_undo(&g_writer[1], nullptr));
             }
             EXPECT_NE(console_owner_is_kernel(), 0);
             instance_select(0u);
-            EXPECT_TRUE(kickos::console_handover_undo(&g_writer[0]));
+            EXPECT_TRUE(kickos::console_handover_undo(&g_writer[0], nullptr));
             write_on(0u, 0);
         });
     }

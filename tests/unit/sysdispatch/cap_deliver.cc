@@ -256,7 +256,6 @@ namespace kickos
                 kos_task_t t = KOS_TASK_NONE;
                 EXPECT_EQ(create_granted(main_, {note_, KOS_CAP_SIGNAL}, &t, EDIT_OUT), -KOS_EFAULT);
                 EXPECT_EQ(t, KOS_TASK_NONE);
-                EXPECT_EQ(kernel().task_holds, holds) << "the unnamed task kept its creator's hold";
                 Thread* entry = nullptr;
                 for (Thread& th : kernel().threads.all())
                 {
@@ -270,6 +269,7 @@ namespace kickos
                 EXPECT_EQ(entry->cancel_kind, CANCEL_SLAY) << "the unnamed task's entry runs";
                 exit_as(entry);
                 running() = main_;
+                EXPECT_EQ(kernel().task_holds, holds) << "the unnamed task kept its owner's hold";
                 EXPECT_EQ(note_refs(), refs) << "the unnamed task kept its grant's reference";
 
                 ASSERT_EQ(create_task(main_, 0, 0, 0, &t, {}, MAIN_PARAMS, EDIT_OUT), 0);

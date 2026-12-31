@@ -10,7 +10,7 @@
 // may rely on neither.
 //
 // Non-immortal domains are refcounted by the live tasks holding them, plus one reference per
-// explicit task's creator hold, and returned to the pool at zero.
+// owned task's hold, and returned to the pool at zero.
 
 #ifndef KICKOS_DOMAIN_H
 #define KICKOS_DOMAIN_H
@@ -59,7 +59,7 @@ namespace kickos
         // by claim_slot's reinitialisation, which would defeat it. A handle carries its low 16
         // bits and a CAP_ASPACE entry all 32.
         uint32_t generation = 0;
-        // Live tasks holding this domain, plus one per explicit task's creator hold and one per
+        // Live tasks holding this domain, plus one per owned task's hold and one per
         // borrower; 0 and not immortal => free slot. A CAP_ASPACE capability holds none.
         uint16_t refcount = 0;
         uint8_t region_count = 0;
@@ -218,7 +218,7 @@ namespace kickos
 #endif
 
     // Held by the task, not by each of its threads. Three kinds of holder call these outside
-    // domain_init: task_ref/task_release, the explicit task's creator hold, and the handoff's
+    // domain_init: task_ref/task_release, the owner's hold on a task, and the handoff's
     // hold on the donor, which drop_space hands back for its caller to release.
     void domain_ref(Domain* d);     // a task joins the domain
     void domain_release(Domain* d); // a task leaves; frees the slot at zero

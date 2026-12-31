@@ -375,7 +375,7 @@ enum kos_task_state
 // the kind's events in 15-0.
 enum kos_watch_kind
 {
-    KOS_WATCH_TASK = 1,    // source: a kos_task_t you created; events: KOS_TASK_READY, DEAD, ENDED
+    KOS_WATCH_TASK = 1,    // source: a kos_task_t your task owns; events: KOS_TASK_READY, DEAD, ENDED
     KOS_WATCH_IRQ = 2,     // source: a line capability with KOS_CAP_WAIT; events: KOS_IRQ_FIRED
     KOS_WATCH_INSTANCE = 3, // source: a declaration's number (kos_instance_find); events:
                             // KOS_INSTANCE_STARTABLE

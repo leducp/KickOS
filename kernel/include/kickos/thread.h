@@ -637,19 +637,7 @@ namespace kickos
                       "KOS_THREAD_NONE must carry the reserved all-ones index");
 
         static_assert(KICKOS_THREAD_SLOT_CEILING < HANDLE_INDEX_MASK,
-                      "a slot would seat the index KOS_THREAD_NONE reserves, or carry idle's kill "
-                      "tag");
-
-        // The identity a created task's creator is known by, DERIVED from the slot index.
-        // KILL_TAG_BOOT names idle and only idle, the one TCB outside the pool: every other
-        // thread, root included, has a slot and so a tag of its own.
-        static constexpr uint16_t KILL_TAG_NONE = 0;
-        static constexpr uint16_t KILL_TAG_BOOT = 0xFFFFu;
-
-        static constexpr uint16_t kill_tag_for_index(int index)
-        {
-            return static_cast<uint16_t>(index + 1);
-        }
+                      "a slot would seat the index KOS_THREAD_NONE reserves");
 
         // The TCBs.
         Thread* slots() const
@@ -708,12 +696,6 @@ namespace kickos
             return block;
         }
 
-        // Each slot's created-task head.
-        ThreadLinks* links() const
-        {
-            return pool_local(kickos_kernel_pools.thread_links);
-        }
-
         // Publish `t` EXITED, which makes its slot reclaimable, root's excepted. EXITED is the
         // only admissible key: published with the kernel lock held through the swap that parks
         // the dying thread's frame, so a holder of that lock reads it only with the occupant
@@ -722,8 +704,8 @@ namespace kickos
         {
             t->state.to<ThreadState::EXITED>();
             int const s = index_of(t);
-            // Root's slot is retired, not free. Reclaiming it would hand root's index-derived
-            // kill tag and its is_root identity to a stranger, and would push root's
+            // Root's slot is retired, not free. Reclaiming it would hand root's
+            // is_root identity to a stranger, and would push root's
             // KICKOS_ROOT_STACK_SIZE block onto a free list whose one size class is
             // KICKOS_USER_STACK_SIZE.
             if (s < 0 or s == ROOT_INDEX)
@@ -810,18 +792,6 @@ namespace kickos
         bool is_root(Thread const* t) const
         {
             return t == &slots()[ROOT_INDEX];
-        }
-
-        // The kill tag naming `t`: kill_tag_for_index of its slot if it is one of ours, else
-        // the boot tag. Never KILL_TAG_NONE, so a task no thread created matches nobody.
-        __attribute__((noinline, noclone)) uint16_t kill_tag_of(Thread const* t) const
-        {
-            int const index = index_of(t);
-            if (index < 0)
-            {
-                return KILL_TAG_BOOT;
-            }
-            return kill_tag_for_index(index);
         }
 
         // The opaque handle for a live slot index, carrying its current generation.

@@ -365,7 +365,7 @@ namespace kickos
     }
 
     // kernel/notify/watch.cc's TASK half: no task is nameable here.
-    Task* task_resolve_created(Thread*, kos_task_t, int* err)
+    Task* task_resolve_owned(Thread const*, kos_task_t, int* err)
     {
         *err = KOS_EBADF;
         return nullptr;

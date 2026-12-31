@@ -457,10 +457,9 @@ namespace kickos
             }
         }
 
-        // A task whose slot goes back without it ever ending, a start that failed before its
-        // first thread, is the console's death too. A sender parked on it waits while a WAIT
-        // holder outside that task can still serve it, and is refused once none can.
-        TEST_F(CapSweep, the_consoles_task_slot_going_back_is_its_death)
+        // A sender parked on the console waits past the end of its task while a WAIT holder
+        // outside that task can still serve it, and is refused once none can.
+        TEST_F(CapSweep, a_sender_outwaits_the_consoles_task_while_another_can_serve_it)
         {
             g_closer = spawn(0, PRIO_PEER);
             attach_caps(g_closer, KICKOS_CAP_FIRST_DYNAMIC + 1);
@@ -470,7 +469,7 @@ namespace kickos
             park_plain_sender(sender, kernel().endpoints.resolve(handle));
             {
                 IrqLock lock;
-                task_drop_hold(served, lock);
+                task_end(served, 0, true, lock);
             }
             EXPECT_EQ(g_console_noted, 1u);
             EXPECT_EQ(g_console_reclaimed, 1u);
