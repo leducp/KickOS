@@ -270,7 +270,7 @@ extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t sent, size_t, kos_mo
             rsp.len = static_cast<uint16_t>(g_payload.size());
         }
         // The bytes come back as they were sent.
-        memmove(static_cast<unsigned char*>(buf) + sizeof(rsp), g_payload.data(), rsp.len);
+        std::copy_n(g_payload.begin(), rsp.len, static_cast<unsigned char*>(buf) + sizeof(rsp));
         memcpy(buf, &rsp, sizeof(rsp));
         return static_cast<int32_t>(sizeof(rsp) + rsp.len);
     }
