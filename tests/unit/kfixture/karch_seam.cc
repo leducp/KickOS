@@ -553,6 +553,14 @@ namespace kickos
         policy_on_switch_in(t, testfix::g_now_ns);
     }
 
+    void ktime_seat(Thread* t, Held held)
+    {
+        if (policy_sliced(t))
+        {
+            ktime_slice_start(t, held);
+        }
+    }
+
     void ktime_land(Held held)
     {
         if (kernel().switch_landing_owed[kickos_kernel_core()] == 0)
@@ -560,7 +568,7 @@ namespace kickos
             return;
         }
         kernel().switch_landing_owed[kickos_kernel_core()] = 0;
-        ktime_slice_start(kernel().current(kickos_kernel_core()), held);
+        ktime_seat(kernel().current(kickos_kernel_core()), held);
     }
 
     void ktime_land_at_isr_exit()

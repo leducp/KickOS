@@ -1013,7 +1013,15 @@ uint64_t syscall_body(uintptr_t nr,
 #endif
         case KOS_SYS_THREAD_SET_PRIORITY:
         {
-            return static_cast<uint64_t>(thread_set_priority(static_cast<uint32_t>(a0)));
+            return static_cast<uint64_t>(thread_set_priority(static_cast<kos_thread_t>(a0),
+                                                             static_cast<uint32_t>(a1)));
+        }
+        case KOS_SYS_THREAD_SET_POLICY:
+        {
+            return static_cast<uint64_t>(thread_set_policy(
+                static_cast<kos_thread_t>(a0), static_cast<uint32_t>(a1),
+                static_cast<int64_t>(
+                    kos_u64_join(static_cast<uint32_t>(a2), static_cast<uint32_t>(a3)))));
         }
         case KOS_SYS_THREAD_CANCEL:
         {

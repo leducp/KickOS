@@ -549,15 +549,16 @@ sole effective-priority writer):
   trailing `reschedule()` the CPU goes straight to the server.
 - **D2 -- boost on enqueue.** A caller parking on `send_waiters` while the server is busy
   boosts `Endpoint::server` NOW (not at the next recv), so the driver does not serve a
-  low-priority transaction at low priority while a high-priority caller queues. A server parked
-  on a mutex passes the boost on to its holder, along the whole chain (`pi_raise`). A receive that
+  low-priority transaction at low priority while a high-priority caller queues. A server that
+  itself waits, on a mutex or in a call of its own, passes the boost on to that mutex's holder or
+  that call's server, along the whole chain (`pi_raise`). A receive that
   changes `Endpoint::server` recomputes both threads (`endpoint_recv_locked`): the callers still
   queued lend to the new server from there on, and the server before keeps nothing of theirs.
 - **D3 -- revert by recompute, through ONE funnel.** On reply, and when a caller stops waiting, the kernel
   recomputes the priority of the thread that received the call (`thread_effective_prio`). It never restores
   the base priority. When another thread of the task answers, that one keeps its own priority; the receiver's
-  new one counts at once wherever it runs, and passes on to the holder of a mutex it waits for
-  (`pi_settle`). `mutex_unlock`'s revert is rebased onto the SAME funnel -- two live
+  new one counts at once wherever it runs, and passes on along the same chain
+  (`pi_settle`), as a change of a caller's own priority by `kos_thread_set_priority` does. `mutex_unlock`'s revert is rebased onto the SAME funnel -- two live
   recomputes would let a driver that unlocks a mutex mid-transaction deflate below its call
   donation.
 - **D4 -- the return handoff.** `kos_reply` deflates (D3) then wakes the caller; the caller
@@ -1121,14 +1122,9 @@ walks a shorter chain and never a torn one.
 
 ## Documented limits
 
-- **Single-level donation only.** A nested call (service A `kos_call`s service B while
-  serving C) does NOT propagate C's boost through A to B. The chain walk follows the
-  `WAIT_MUTEX` edge only; a `WAIT_EP_REPLY` park names its server but no walk consumes that
-  edge yet. No current consumer nests calls (SPI/I2C services call no one). The revert when a
-  mutex waiter stops waiting (expiry or cancel) walks the same edges and stops at the same
-  place, so a mutex owner parked in a call does not lower the server it donates to until that
-  server's own next recompute. The same holds for a thread that waits in a call of its own while another
-  thread of its task answers a call it received.
+- **A cycle keeps its highest priority.** Threads that wait for each other in a ring, by calls or
+  by calls and mutexes, share the highest priority lent to any of them. Lowering one of them with
+  `kos_thread_set_priority` counts only once one of the waits ends.
 - **An UNTIMED call still parks indefinitely.** A `kos_call` of `KOS_NEVER` has no
   deadline, and an endpoint that can still be served keeps it parked, whether or not a server
   ever comes back; a finite timeout is the bounded form, and its deadline covers both phases (the wait on `send_waiters` and

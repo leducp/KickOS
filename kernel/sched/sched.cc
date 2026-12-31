@@ -270,6 +270,13 @@ namespace kickos
                     {
                         k.seated_prio[me] = t->rq_prio;
                     }
+                    // A sliced thread runs with no slice only once set_policy ended it, or until
+                    // its landing starts one.
+                    if (policy_sliced(t) and t->slice_left_ns == 0
+                        and k.switch_landing_owed[me] == 0)
+                    {
+                        ktime_slice_start(t, held);
+                    }
                     return;
                 }
                 if (place_it)
@@ -743,14 +750,7 @@ namespace kickos
                 aspace_install_boot();
             }
             thread_regions_apply(first);
-            if (policy_sliced(first))
-            {
-                ktime_slice_start(first, lock);
-            }
-            else
-            {
-                ktime_rearm(first, lock);
-            }
+            ktime_seat(first, lock);
 #if KICKOS_KERNEL_CORES > 1
             // A core that starts declines what it holds below `first`, and its level falls from
             // nothing to `first`.
@@ -856,6 +856,20 @@ namespace kickos
             pick_and_seat(t, held);
         }
 
+        void resched_after_lend(Thread* top, Held held)
+        {
+            if (top != nullptr)
+            {
+                resched_after_wake(top, held);
+            }
+            // A dying current is not left for a wake at or below it, and may be for a loan.
+            Thread const* const c = current();
+            if (c != nullptr and c->state == ThreadState::RUNNING)
+            {
+                reschedule(nullptr, held);
+            }
+        }
+
 #if KICKOS_KERNEL_CORES > 1
         void place_ready(Thread* t, Held held)
         {
@@ -933,6 +947,34 @@ namespace kickos
             // prio-ordered: wq_pop_highest rescans at pop, the timer list is deadline-sorted.
             t->prio = p;
 #endif
+        }
+
+        void set_policy(Thread* t, Policy policy, uint32_t quantum_ns, Held held)
+        {
+            KICKOS_ASSERT_EXCLUSION_HELD();
+            if (t->policy == policy and t->quantum_ns == quantum_ns)
+            {
+                return;
+            }
+            t->policy = policy;
+            t->quantum_ns = quantum_ns;
+            t->slice_left_ns = 0;
+            if (t->state != ThreadState::RUNNING)
+            {
+                return;
+            }
+            // Here and not by the core that runs `t`: a switch it takes before it reads the
+            // request must not put the rest of the old slice back in slice_left_ns.
+            kernel().slice_end_ns[queue_core_of(t)] = 0;
+#if KICKOS_KERNEL_CORES > 1
+            KernelCore const me = kickos_kernel_core();
+            if (t->queue_core != me)
+            {
+                ring_reseat(t, me);
+                return;
+            }
+#endif
+            ktime_seat(t, held);
         }
 
 #if KICKOS_HAVE_ASPACE

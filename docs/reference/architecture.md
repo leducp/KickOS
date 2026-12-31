@@ -555,11 +555,38 @@ the core owns the clock and the policy owns the deadline. The set also holds, ab
 quantum); **EDF / rate-monotonic** would supply the same functions without touching
 `reschedule()`, IPC, or the arch layer.
 
+**Changing a thread's scheduling.** Any thread of a task may set the priority, the policy and the
+quantum of any thread of the task, itself (`kos_thread_self()`) or a sibling:
+
+| POSIX | KickOS | what it does |
+| --- | --- | --- |
+| `pthread_setschedprio` | `kos_thread_set_priority(thread, priority)` | sets the base priority, up to the task's ceiling |
+| `pthread_setschedparam`, the policy | `kos_thread_set_policy(thread, policy, quantum)` | FIFO, or RR with the thread's own quantum |
+
+`EINVAL` is a value out of range and `EPERM` a priority above the ceiling, as in POSIX; another
+task's thread is `EPERM` and a stale handle `EBADF`, as for every other call on a thread. A
+`std::thread`'s `native_handle()` is the handle both take. As with `pthread_setschedprio`, a lowered
+thread goes ahead of its new equals and a raised one behind them. Two lowered ones go behind them: a
+caller that lowers itself, and an RR thread with a quantum that is not inside a slice it began at its own
+priority (`policy_on_ready`). A new priority goes through the paths a lent one uses: `pi_settle` recomputes the
+target and what it lends on, along the whole chain, and `sched::set_prio` re-seats each thread where
+it stands, a peer core being asked through its ring. A new policy ends the slice in progress
+(`sched::set_policy`): the core that runs the thread, asked the same way when it is another one,
+starts a whole new slice or none.
+
+**Cancelling.** `kos_thread_cancel(thread, KOS_CANCEL_KILL)` is `pthread_cancel` with the deferred
+type, the thread's next system call being its cancellation point. The caller may name itself, as
+`pthread_cancel(pthread_self())` does. A slay (`KOS_CANCEL_SLAY`) has no POSIX form and is refused
+`EINVAL` for the caller, which ends itself at once with `kos_exit`.
+
 **`pick_and_seat()`** is the scheduling pass: ask the policy for `policy_pick_next()`;
 if != current, call `arch_switch(from, to)` (which may defer). `sched::reschedule(woken)` and
 `sched::resched_after_wake(woken)` both enter it with the thread just made ready, so above one
 core a pass that does not take that thread places it. `resched_after_wake` takes no pass from a
-current thread that has parked, so that thread's own reschedule is its one switch away. The
+current thread that has parked, so that thread's own reschedule is its one switch away. A span that
+can move a loan and ready nobody ends with `sched::resched_after_lend`: a capability's close or narrow,
+a console hand-over undone, a watch armed on an ended task, the end of a watched one. Any thread along
+the chain may be the current one, or a ready one that now runs first. The
 IPC fastpath and wild-stack containment book their switch outside it (guiding invariant 2). No caller is
 privileged over another -- **the tick is not special.**
 

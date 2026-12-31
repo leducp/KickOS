@@ -216,6 +216,16 @@ namespace kickos
         }
     }
 
+    void ktime_seat(Thread* t, Held held)
+    {
+        if (policy_sliced(t))
+        {
+            ktime_slice_start(t, held);
+            return;
+        }
+        ktime_rearm(t, held);
+    }
+
     void ktime_land(Held held)
     {
         KernelCore const me = kickos_kernel_core();
@@ -224,7 +234,12 @@ namespace kickos
             return;
         }
         kernel().switch_landing_owed[me] = 0;
+#if KICKOS_KERNEL_CORES > 1
+        // Another core may have taken its slicing away since the switch was booked.
+        ktime_seat(sched::current(), held);
+#else
         ktime_slice_start(sched::current(), held);
+#endif
     }
 
     [[gnu::hot]]

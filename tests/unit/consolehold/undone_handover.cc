@@ -202,6 +202,65 @@ TEST_F(ConsoleUndone, a_restarting_console_gets_its_endpoint_and_its_writers_bac
     });
 }
 
+namespace
+{
+    constexpr uint8_t PRIO_READY = 10;
+    constexpr uint8_t PRIO_CALLER = 14;
+
+    // A caller through the standard output, waiting on the hand-over's endpoint.
+    Thread* calling_stdout(int slot)
+    {
+        Thread* const t = seat_pool(slot, PRIO_CALLER);
+        park_plain_sender(t, g_ep);
+        t->sent_to_stdout = 1u;
+        t->call_state = CALL_SEND_WAIT;
+        return t;
+    }
+}
+
+// The caller lent to the thread serving the hand-over's endpoint and, through a call of that thread,
+// to the one that undoes it: moved, it lends there no more, and nobody is woken.
+TEST_F(ConsoleUndone, the_thread_that_undoes_it_and_loses_a_loan_leaves_the_core)
+{
+    run_isolated([]() {
+        (void)stage_live_driver();
+        end_driver();
+        hand_over(g_ep);
+        Thread* const server = seat_pool(2, PRIO_BESIDE);
+        testfix::seat_blocked(server);
+        detach_ready(server);
+        server->call_state = CALL_REPLY_WAIT;
+        reply_donor_park(g_writer, server);
+        endpoint_server_set(g_ep, server);
+        Thread* const caller = calling_stdout(3);
+        {
+            IrqLock lock;
+            pi_raise(server, PRIO_CALLER, lock);
+        }
+        ASSERT_EQ(g_writer->prio, PRIO_CALLER) << "fixture: the caller lends down the chain";
+        Thread* const ready = seat_pool(4, PRIO_READY);
+        undo();
+        EXPECT_EQ(caller->state, ThreadState::BLOCKED);
+        EXPECT_EQ(g_writer->prio, PRIO_WRITER);
+        EXPECT_EQ(sched::current(), ready) << "it keeps the core below a ready thread";
+    });
+}
+
+TEST_F(ConsoleUndone, a_ready_server_the_moved_caller_raises_takes_the_core)
+{
+    run_isolated([]() {
+        Endpoint* const old = stage_live_driver();
+        end_driver();
+        Thread* const server = seat_pool(2, PRIO_BESIDE);
+        endpoint_server_set(old, server);
+        hand_over(g_ep);
+        (void)calling_stdout(3);
+        undo();
+        EXPECT_EQ(server->prio, PRIO_CALLER);
+        EXPECT_EQ(sched::current(), server);
+    });
+}
+
 // The creator lets go of the first endpoint once it published the second: the writers of the first
 // are no less the console's, and come ahead of those of the second.
 TEST_F(ConsoleUndone, writers_of_the_console_before_wait_the_hand_over_out_and_go_first)

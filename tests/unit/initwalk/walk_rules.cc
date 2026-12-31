@@ -125,9 +125,10 @@ namespace
     {
         use("golden_arm64");
         expect_idle(run());
-        ASSERT_FALSE(fake::calls().empty());
-        EXPECT_EQ(fake::calls()[0].fn, "kos_thread_set_priority");
-        EXPECT_EQ(fake::calls()[0].args, (std::vector<uint64_t>{2u}));
+        ASSERT_GE(fake::calls().size(), 2u);
+        EXPECT_EQ(fake::calls()[0].fn, "kos_thread_self");
+        EXPECT_EQ(fake::calls()[1].fn, "kos_thread_set_priority");
+        EXPECT_EQ(fake::calls()[1].args.at(1), 2u);
         EXPECT_EQ(fake::calls_of("kos_thread_set_priority").size(), 1u);
     }
 
@@ -135,16 +136,15 @@ namespace
     {
         use("init_priority");
         expect_idle(run());
-        ASSERT_FALSE(fake::calls().empty());
-        EXPECT_EQ(fake::calls()[0].fn, "kos_thread_set_priority");
-        EXPECT_EQ(fake::calls()[0].args, (std::vector<uint64_t>{7u}));
+        ASSERT_EQ(fake::calls_of("kos_thread_set_priority").size(), 1u);
+        EXPECT_EQ(fake::calls_of("kos_thread_set_priority")[0].args.at(1), 7u);
 
         harness::Patched patched(systems::find("golden_arm64"));
         patched.header().init_priority = 9u;
         use(patched);
         expect_idle(run());
-        ASSERT_FALSE(fake::calls().empty());
-        EXPECT_EQ(fake::calls()[0].args, (std::vector<uint64_t>{9u}));
+        ASSERT_EQ(fake::calls_of("kos_thread_set_priority").size(), 1u);
+        EXPECT_EQ(fake::calls_of("kos_thread_set_priority")[0].args.at(1), 9u);
     }
 
     TEST_F(Walk, a_refused_lowering_panics_holding_nothing)
@@ -154,8 +154,8 @@ namespace
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::PANIC);
         EXPECT_NE(outcome.message.find("kos_thread_set_priority"), std::string::npos) << outcome.message;
-        ASSERT_EQ(fake::calls().size(), 2u);
-        EXPECT_EQ(fake::calls()[1].fn, "kos_panic");
+        ASSERT_EQ(fake::calls().size(), 3u);
+        EXPECT_EQ(fake::calls()[2].fn, "kos_panic");
     }
 
     // --- the scan ----------------------------------------------------------------------------
@@ -1419,6 +1419,7 @@ namespace
             {"kos_watch", "kos_thread_self", "kos_thread_affinity", "kos_irq_claim", "kos_task_create",
              "kos_handle_close"});
         std::vector<std::string> const expected = {
+            "kos_thread_self", // the lowering's
             "kos_thread_self", "kos_thread_affinity", "kos_irq_claim", "kos_task_create", "kos_handle_close",
             "kos_thread_self", "kos_thread_affinity", "kos_watch", "kos_handle_close"};
         ASSERT_GE(seen.size(), expected.size());

@@ -109,9 +109,11 @@ namespace kickos
     // death lend them. Caller holds IrqLock.
     void watch_lend_settle(Held held);
     // `o` raised to `p`, or its effective priority recomputed, and the change passed on along
-    // what it waits on: a mutex's holder, and the threads of an ended task a watch it waits on
-    // names. A raise for a waiter is made once the waiter is on the queue it waits on, or the
-    // recomputes do not count it. Caller holds IrqLock.
+    // what it waits on: a mutex's holder, the server of its call, and the threads of an ended task
+    // a watch it waits on names. A raise for a waiter is made once the waiter is on the queue it
+    // waits on, or the recomputes do not count it. Any thread of the chain may be the current one,
+    // so a span that neither parks nor wakes ends with sched::resched_after_lend. Caller holds
+    // IrqLock.
     void pi_raise(Thread* o, uint8_t p, Held held);
     void pi_settle(Thread* o, Held held);
 

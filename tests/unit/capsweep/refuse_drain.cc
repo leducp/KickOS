@@ -102,6 +102,45 @@ namespace kickos
             EXPECT_EQ(g_searches, 0u) << "every sender is refused, so none is searched for";
         }
 
+        namespace
+        {
+            Task const* g_payer = nullptr;
+
+            void read_the_payer()
+            {
+                g_payer = cap_drop_payer();
+            }
+        }
+
+        // The thread a sweep wakes may release a line of its own before the sweep goes on.
+        TEST_F(RefuseDrain, a_sweep_that_is_switched_out_pays_for_no_release_of_another_task)
+        {
+            Thread* const dying = spawn(0, PRIO_SERVER);
+            {
+                IrqLock lock;
+                sched::reschedule(nullptr, lock);
+            }
+            ASSERT_EQ(sched::current(), dying) << "fixture: the sweeper runs";
+            dying->dying = true;
+            attach_caps(dying, KICKOS_CAP_FIRST_DYNAMIC + 1);
+            Endpoint* const ep = endpoint();
+            cap_install_at(&dying->task->caps, KICKOS_CAP_FIRST_DYNAMIC, handle_of(ep), CapType::CAP_ENDPOINT,
+                           CAP_WAIT, KCAP_BADGE_NONE);
+            ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, handle_of(ep), CAP_WAIT))
+                << "fixture: the cap took its references";
+            Thread* const woken = spawn(1, PRIO_PLAIN);
+            park_plain_sender(woken, ep);
+            Task const* const emptied = dying->task;
+            ASSERT_NE(woken->task, emptied) << "fixture: another task's thread";
+            g_payer = emptied;
+            run_at_next_switch(read_the_payer);
+
+            sweep(dying);
+
+            ASSERT_EQ(g_switches, 2u) << "fixture: the woken thread ran ahead of the sweep";
+            EXPECT_NE(g_payer, emptied);
+        }
+
         TEST_F(RefuseDrain, a_receive_refusing_calls_searches_the_queue_once)
         {
             Thread* const r = seat_pool(0, PRIO_SERVER);

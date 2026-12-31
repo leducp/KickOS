@@ -121,22 +121,22 @@ namespace selftest
 
     bool others_parked()
     {
-        if (kos_thread_set_priority(KICKOS_PRIO_MIN) != 0)
+        if (kos_thread_set_priority(kos_thread_self(), KICKOS_PRIO_MIN) != 0)
         {
             return false;
         }
         kos_yield();
-        return kos_thread_set_priority(g_self->priority) == 0;
+        return kos_thread_set_priority(kos_thread_self(), g_self->priority) == 0;
     }
 
     bool main_above(uint8_t prio)
     {
-        return kos_thread_set_priority(prio) == 0;
+        return kos_thread_set_priority(kos_thread_self(), prio) == 0;
     }
 
     bool main_back()
     {
-        return kos_thread_set_priority(g_self->priority) == 0;
+        return kos_thread_set_priority(kos_thread_self(), g_self->priority) == 0;
     }
 
     // Above every batch an arm asks for: a crowd of one per kernel core plus one, or four.
@@ -876,7 +876,7 @@ namespace selftest
         {
             (void)kos_thread_affinity(kos_thread_self(), core_mask);
         }
-        (void)kos_thread_set_priority(prio);
+        (void)kos_thread_set_priority(kos_thread_self(), prio);
     }
 
     void peer_park(kos_cap_t n)

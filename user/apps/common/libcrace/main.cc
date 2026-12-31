@@ -671,7 +671,7 @@ int main(int, char**)
     report_heap_end();
     // Above the racers while the ballast holds the heap: a racer that cannot allocate polls, and a
     // poller above main keeps main from ever releasing it.
-    (void)kos_thread_set_priority(WORKER_PRIO + 1);
+    (void)kos_thread_set_priority(kos_thread_self(), WORKER_PRIO + 1);
     int started = 0;
     if (kos_notify_create(&g_meet_own) != 0 or kos_notify_create(&g_meet_other) != 0)
     {

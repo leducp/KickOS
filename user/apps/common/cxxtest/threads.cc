@@ -724,6 +724,18 @@ namespace
         return gone and heap_in_use() == before;
     }
 
+    kos::Semaphore g_sched_go;
+
+    bool native_handle_sets_scheduling()
+    {
+        std::thread t([] { g_sched_go.wait(); });
+        int const lowered = kos_thread_set_priority(t.native_handle(), 1);
+        int const sliced = kos_thread_set_policy(t.native_handle(), KOS_POLICY_RR, kos_ms(1));
+        g_sched_go.post();
+        t.join();
+        return lowered == 0 and sliced == 0;
+    }
+
     // Each thread holds a caught exception while the other throws, catches and rethrows its own,
     // and each counts only its own uncaught exception.
     constexpr std::chrono::seconds HOLD_BOUND{2};
@@ -1016,6 +1028,8 @@ void cxxtest_threads(void (*report)(char const*, bool))
                detached_parent_keeps_its_record());
         report("a detached thread that returned leaves no record behind",
                detached_leave_no_record());
+        report("a std::thread's native_handle takes a new priority and policy",
+               native_handle_sets_scheduling());
         {
             int const mask = kos_task_cores(KOS_TASK_NONE);
             unsigned cores = 1u;

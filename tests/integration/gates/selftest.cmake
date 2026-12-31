@@ -39,7 +39,7 @@ if(KICKOS_KERNEL_CORES GREATER 1)
     mutex_pi_donation mutex_chain_boost mutex_deadlock
     prio_self_raise_lower prio_self_boosted
     call_timeout_revert call_infoless_revert
-    call_donation_hold call_donation_slow call_donation_pending
+    call_donation_hold call_donation_slow call_donation_pending narrow_ends_own_loan
     reply_recv_notify reply_recv_notify_park
     thread_slay_timeout
     mutex_owner_died_nowaiter image_preempts_creator)

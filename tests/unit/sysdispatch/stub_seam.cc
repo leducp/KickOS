@@ -79,10 +79,12 @@ namespace kickos
         unreached("cpu_clock_set");
     }
 
+#ifndef KFIXTURE_REAL_TIME
     int ktime_sleep(uint64_t, uint32_t)
     {
         unreached("ktime_sleep");
     }
+#endif
 
 #if not KSEAM_REAL_CONSOLE
     int kconsole_write_user(char const*, size_t n, bool wait)
@@ -183,10 +185,12 @@ extern "C"
     void kickos_task_start(void*, void (*)(void*)) {}
 #endif
 
+#ifndef KFIXTURE_REAL_TIME
     uint64_t arch_clock_now(void)
     {
         return kickos::testfix::g_clock_now;
     }
+#endif
 
     void* kmemcpy(void* dst, void const* src, size_t n)
     {

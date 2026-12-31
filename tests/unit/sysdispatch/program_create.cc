@@ -2105,6 +2105,22 @@ namespace kickos
             EXPECT_EQ(create("peer0", &next), 0);
         }
 
+        // The waiter is there before the watch: arming it lends, with nothing woken.
+        TEST_F(WatchLend, an_instance_watch_armed_under_a_waiter_runs_the_member_it_lifts)
+        {
+            dying_with_spinner();
+            note_ = note_for(c_, BIT, &base_);
+            Thread* const waiter = seat_pool(SLOT_OWNER + 1, PRIO_CREATOR + 2u);
+            attach_caps(waiter, KICKOS_SEAM_CAP_WIDTH);
+            join_task(waiter, c_->task);
+            park_on(waiter, base_, 1u << BIT);
+            c_->state.to<ThreadState::RUNNING>();
+            ASSERT_EQ(kernel().current(kickos_kernel_core()), c_) << "fixture: the creator runs";
+            ASSERT_GE(watch("peer0", note_), 0);
+            EXPECT_EQ(e_->prio, PRIO_CREATOR + 2u);
+            EXPECT_EQ(kernel().current(kickos_kernel_core()), e_) << "the lifted member waits for an unrelated pass";
+        }
+
         // What is in the way of a restart is a task its last life created: the wait lends to that
         // task's thread, or a spinner between the two holds the restart off for good.
         TEST_F(WatchLend, a_wait_on_a_restart_lends_to_the_tasks_the_last_life_created)

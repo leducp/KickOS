@@ -238,9 +238,10 @@ holders before it parks. The chain starts at the word's holder. If that holder i
 on another mutex, the next link is that mutex's holder, and so on. The kernel follows each hop
 through the parked
 thread's **wait edge**: two fields on each thread naming what kind of thing it waits for and
-which object. The walk asks the edge for a mutex record. A thread that waits on anything else,
-such as a plain word, an endpoint or a sleep, answers none, and the walk stops there, since
-such a wait has no holder to lend to.
+which object. A thread that waits for the answer to a call has a next link too, the server of that
+call ([Chapter 8.5](synchronous-call-and-reply.md)). A thread that waits on anything else, such as
+a plain word, a plain send or a sleep, has none, and the walk stops there, since such a wait has no
+holder to lend to.
 
 Two things can go wrong on that walk, and they force it to be **two passes**:
 
@@ -274,7 +275,7 @@ o = t
 while o != nullptr:
     if o->prio >= c->prio:  break     // the chain is already at or above our urgency
     set_prio(o, c->prio)
-    o = the holder of the mutex o waits on, or nullptr
+    o = the holder of the mutex o waits on, or the server of the call o waits in, or nullptr
 
 arm the deadline, unless it is never
 park c on r's queue                   // parks AND seats the wait edge
@@ -323,10 +324,10 @@ nobody has a deadline is refused.
 
 Three subtleties are worth keeping in mind:
 
-- **The walks end.** Every cycle holds a wait with a deadline, since pass 1 refused the others, and
-  pass 1 stops there. Pass 2 may go once round a cycle: every thread in it is then at the
-  caller's priority, which is where it stops. The threads of a cycle are all parked, so they share
-  the highest priority lent to any of them until the wait with the deadline ends.
+- **The walks end.** Every cycle of mutexes holds a wait with a deadline, since pass 1 refused the
+  others, and pass 1 stops there. Pass 2 may go once round a cycle, of mutexes or of calls: every
+  thread in it is then at the caller's priority, which is where it stops. The threads of a cycle are
+  all parked, so they share the highest priority lent to any of them until one of the waits ends.
 - **The early stop at an equal or higher priority is sound.** Inheritance only ever raises a
   holder toward a waiter's priority. Once a holder in the chain is already at or above the
   caller's priority, every holder past it was raised to at least that level when its own
@@ -337,9 +338,8 @@ Three subtleties are worth keeping in mind:
   PI, so state it and do not try to "fix" it. The plain records and the mutex records are the
   same structure, keyed the same way, but each record is one kind, and a word that has
   waiters of one kind refuses a wait of the other. The same is
-  true of a thread parked on an endpoint: its edge names an endpoint, not a holder. Call/reply
-  donation is a separate mechanism that reaches the same priority function, not an extension of
-  this walk.
+  true of a thread parked in a plain send or a receive: nobody owes it an answer. A thread parked in
+  a call is not such a stop: its server owes it one, so the walk goes on to that server.
 
 ## Reverting: the unlock path
 

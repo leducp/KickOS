@@ -550,6 +550,20 @@ namespace kickos
             return 0;
         }
 
+        int policy_admit(uint32_t policy, int64_t quantum_ns)
+        {
+            if (policy != KOS_POLICY_FIFO and policy != KOS_POLICY_RR)
+            {
+                return -KOS_EINVAL;
+            }
+            // Refused, never narrowed into the thread's 32-bit slice.
+            if (quantum_ns < 0 or quantum_ns > static_cast<int64_t>(UINT32_MAX))
+            {
+                return -KOS_EINVAL;
+            }
+            return 0;
+        }
+
         // The flags, the policy and the quantum.
         int spawn_policy_admit(kos_thread_params const* p)
         {
@@ -557,16 +571,7 @@ namespace kickos
             {
                 return -KOS_EINVAL;
             }
-            if (p->policy != KOS_POLICY_FIFO and p->policy != KOS_POLICY_RR)
-            {
-                return -KOS_EINVAL;
-            }
-            // Refused, never narrowed into the thread's 32-bit slice.
-            if (p->quantum.ns < 0 or p->quantum.ns > static_cast<int64_t>(UINT32_MAX))
-            {
-                return -KOS_EINVAL;
-            }
-            return 0;
+            return policy_admit(p->policy, p->quantum.ns);
         }
 
         // Before any claim. Caller holds IrqLock.
@@ -1255,34 +1260,35 @@ namespace kickos
 
     namespace
     {
-        // The refusals both kinds share, under the caller's lock: 0 with *out the live target.
-        int cancel_target(Thread* c, kos_thread_t thread, Thread** out)
+        // A thread of `c`'s task that has not exited, under the caller's lock: 0 with it in *out.
+        int thread_target(Thread const* c, kos_thread_t thread, Thread** out)
         {
             Thread* const t = kernel().threads.resolve(thread);
-            if (t == nullptr)
+            if (t == nullptr or t->state == ThreadState::EXITED
+                or t->state == ThreadState::INACTIVE)
             {
                 return -KOS_EBADF;
             }
-            // Nothing left to cancel.
-            if (t->state == ThreadState::EXITED or t->state == ThreadState::INACTIVE)
-            {
-                return -KOS_EBADF;
-            }
-            if (t == c)
-            {
-                return -KOS_EINVAL; // ending yourself is kos_exit; this path must return
-            }
-            // Cancelling idle ends the scheduler's fallback.
-            if (sched::is_idle(t))
-            {
-                return -KOS_EINVAL;
-            }
-            if (t->task != c->task)
+            // Self needs no clause of its own: a thread is in its own group.
+            if (not task_same_group(c, t))
             {
                 return -KOS_EPERM;
             }
             *out = t;
             return 0;
+        }
+
+        // The thread `c` may cancel by `cancel`, a CancelKind, under the caller's lock: 0 with it in
+        // *out.
+        int cancel_target(Thread const* c, kos_thread_t thread, uint8_t cancel, Thread** out)
+        {
+            int const rc = thread_target(c, thread, out);
+            // The call returns to its caller, which a slay lets run no further.
+            if (rc == 0 and *out == c and cancel == CANCEL_SLAY)
+            {
+                return -KOS_EINVAL;
+            }
+            return rc;
         }
     }
 
@@ -1307,7 +1313,7 @@ namespace kickos
         }
         IrqLock lock;
         Thread* t = nullptr;
-        int const rc = cancel_target(sched::current(), thread, &t);
+        int const rc = cancel_target(sched::current(), thread, cancel, &t);
         if (rc != 0)
         {
             return rc;
@@ -1323,21 +1329,11 @@ namespace kickos
     int thread_affinity_call(kos_thread_t thread, uint32_t core_mask)
     {
         IrqLock lock;
-        Thread* const c = sched::current();
-        Thread* const t = kernel().threads.resolve(thread);
-        if (t == nullptr)
+        Thread* t = nullptr;
+        int const rc = thread_target(sched::current(), thread, &t);
+        if (rc != 0)
         {
-            return -KOS_EBADF;
-        }
-        // Nothing left to place.
-        if (t->state == ThreadState::EXITED or t->state == ThreadState::INACTIVE)
-        {
-            return -KOS_EBADF;
-        }
-        // Self needs no clause of its own: a thread is in its own group.
-        if (not task_same_group(c, t))
-        {
-            return -KOS_EPERM;
+            return rc;
         }
         if (core_mask == KOS_AFFINITY_QUERY)
         {
@@ -1381,7 +1377,7 @@ namespace kickos
     }
 #endif
 
-    int thread_set_priority(uint32_t priority)
+    int thread_set_priority(kos_thread_t thread, uint32_t priority)
     {
         // prio indexes the ready lists and a 1u<<prio bitmap shift, as at spawn.
         if (priority < KICKOS_PRIO_MIN or priority > KICKOS_PRIO_MAX)
@@ -1391,23 +1387,42 @@ namespace kickos
         uint8_t const p = static_cast<uint8_t>(priority);
         IrqLock lock;
         Thread* const c = sched::current();
-        if (p > task_prio_ceiling(c->task))
+        Thread* t = nullptr;
+        int const rc = thread_target(c, thread, &t);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        if (p > task_prio_ceiling(t->task))
         {
             return -KOS_EPERM;
         }
-        c->base_prio = p;
-        // A boost the caller holds stays: the funnel answers the base or the boost above it.
-        uint8_t const was = c->prio;
-        uint8_t const now = thread_effective_prio(c);
-        if (now != was)
+        t->base_prio = p;
+        uint8_t const was = t->prio;
+        pi_settle(t, lock);
+        if (t == c and t->prio < was)
         {
-            sched::set_prio(c, now, lock);
-            if (now < was)
-            {
-                policy_on_yield(c);
-                sched::reschedule(nullptr, lock);
-            }
+            policy_on_yield(c);
         }
+        sched::reschedule(nullptr, lock);
+        return 0;
+    }
+
+    int thread_set_policy(kos_thread_t thread, uint32_t policy, int64_t quantum_ns)
+    {
+        int rc = policy_admit(policy, quantum_ns);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        IrqLock lock;
+        Thread* t = nullptr;
+        rc = thread_target(sched::current(), thread, &t);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        sched::set_policy(t, static_cast<Policy>(policy), static_cast<uint32_t>(quantum_ns), lock);
         return 0;
     }
 

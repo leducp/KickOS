@@ -44,7 +44,7 @@ namespace
         }
         kos_handle_close(endpoint);
         say("[testcon] the entry thread holds the console registers\n");
-        (void)kos_thread_set_priority(KICKOS_PRIO_MIN);
+        (void)kos_thread_set_priority(kos_thread_self(), KICKOS_PRIO_MIN);
         auto const release = kickos::apps::memory<uint32_t volatile>("/shm/release");
         while (*release == 0u)
         {

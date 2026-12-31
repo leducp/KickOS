@@ -835,7 +835,7 @@ returns `-142`, `-KOS_EOWNERDEAD`, and the word now holds `main`'s id, 2.
 
 When a live thread holds the word, the caller must wait, and it lends its priority down the chain
 of holders (Stops 11 and 12). The walk follows `wait_mutex()`: for a thread parked on a mutex it
-returns that record, and for every other kind of wait it returns null, which ends the walk. It runs
+returns that record, and for every other kind of wait it returns null. It runs
 twice. Pass 1 only reads, before anything is written: if the chain leads back to the caller and no
 wait on it has a deadline, the caller's included, locking would deadlock, and the call returns
 `-KOS_EDEADLK` having written nothing. Then the
@@ -1133,8 +1133,8 @@ liked: that is **priority inversion**. Pass 2, `pi_raise(t, c->prio, lock)`, pre
 ```
 
 `t` is the holder: the record's owner, or the live thread `owner_resolve` found in the word.
-`pi_next` is the next hop: the owner of the record `o` waits on, or null when `o` waits on no
-mutex. `lender_moved` marks a parked thread whose priority moved, so that `pi_raise` can then settle what
+`pi_next` is the next hop: the owner of the record `o` waits on, the server of the call `o` waits
+in, or null when `o` waits for neither. `lender_moved` marks a parked thread whose priority moved, so that `pi_raise` can then settle what
 such a thread lends, through a watch, to a task that has ended (`pi_drain_deaths`).
 `sched::set_prio` is the only function that writes an effective priority. On this single-core
 build, its job is to keep the ready list consistent: a ready list is filed by priority, so a
@@ -1206,17 +1206,20 @@ M1's holder, `chB`: it is below 20, so it is boosted. It is itself parked on M2,
 returns M2's record and the walk moves to that record's owner, `chC`, and boosts it too. Without
 that second hop, `chD` (15) would run ahead of `chC`, and `chA` would wait behind `chD`.
 
-The walk ends when a holder is not parked on a mutex (`wait_mutex()` returns null), or when a
+The walk ends when a holder is parked neither on a mutex nor in a call (`pi_next` returns null), or when a
 holder is already at the caller's priority or above. That early stop is safe: every holder further
-along was boosted at least that high when its own waiter blocked. A thread parked on a
-**semaphore**'s word (`WAIT_WORD`) answers null too, so inheritance stops there: a semaphore has
+along was boosted at least that high when its own waiter blocked. For a thread parked on a
+**semaphore**'s word (`WAIT_WORD`) it returns null too, so inheritance stops there: a semaphore has
 no owner to boost.
-Pass 1 follows the same edges first, read-only, and only for a caller with no deadline. If they lead
-back to the caller, the lock would deadlock. It is refused before pass 2 has boosted anyone, so a
-refused lock leaves no boost behind. A wait with a deadline ends any cycle it is in by giving up, so
-pass 1 stops at the first one it meets and the caller parks. Every cycle the kernel holds therefore
-has such a wait in it, and no walk of pass 1 goes round one. In pass 2 the early stop does that work:
-after one turn every thread of the cycle is at the caller's priority.
+Pass 1 comes first, read-only, and only for a caller with no deadline. It follows the mutexes alone
+(`wait_mutex()`) and stops at a thread that waits in a call. If the mutexes lead back to the caller,
+the lock would deadlock. It is refused before pass 2 has boosted anyone, so a refused lock leaves no
+boost behind. A wait with a deadline ends any cycle it is in by giving up, so pass 1 stops at the
+first one it meets and the caller parks. Every cycle of mutexes alone therefore has such a wait in
+it, and no walk of pass 1 goes round one. Nothing refuses a cycle that goes through a call: with no
+deadline in it, it lasts until one of its threads is cancelled. Pass 2 can go round a cycle of either
+kind, and there the early stop ends it: after one turn every thread of the cycle is at the caller's
+priority.
 
 **Try it:** on `selftest`, stop only at a boost of a thread that is itself waiting on a mutex:
 

@@ -83,7 +83,7 @@ namespace
         {
             give_up("slow device open", rc);
         }
-        int const lowered = kos_thread_set_priority(HOLDER_RUN_PRIO);
+        int const lowered = kos_thread_set_priority(kos_thread_self(), HOLDER_RUN_PRIO);
         if (lowered != 0)
         {
             give_up("lowering the holder", lowered);

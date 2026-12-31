@@ -297,7 +297,9 @@ enum kos_syscall_nr
     KOS_SYS_TASK_STATE = 76,     // (kos_task_t) -> enum kos_task_state bits in the low half, with the
                                  //   status the task ended with in the high half where ENDED is
                                  //   set, or status
-    KOS_SYS_THREAD_SET_PRIORITY = 77, // (priority) -> status
+    KOS_SYS_THREAD_SET_PRIORITY = 77, // (kos_thread_t, priority) -> status
+    KOS_SYS_THREAD_SET_POLICY = 78, // (kos_thread_t, enum kos_policy, quantum lo, quantum hi)
+                                 //   -> status
     KOS_SYS_PERIPH_DISABLE = 79, // (window place) -> status
     KOS_SYS_WITNESS_UACCESS = 80, // RESERVED for the uaccess witness (<kickos/sys/witness.h>):
                                  //   (op, uaddr, ns) -> the byte read, 0 after a write, or

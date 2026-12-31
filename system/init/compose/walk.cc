@@ -183,7 +183,8 @@ namespace kickos::init
 
     void Walk::boot()
     {
-        check(kos_thread_set_priority(header_->init_priority), "kos_thread_set_priority", KOS_TABLE_NONE);
+        check(kos_thread_set_priority(kos_thread_self(), header_->init_priority),
+              "kos_thread_set_priority", KOS_TABLE_NONE);
         uint16_t const count = header_->task_count;
         for (uint16_t i = 0; i < count; i++)
         {

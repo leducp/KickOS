@@ -157,12 +157,12 @@ namespace
         {
             return 0;
         }
-        (void)kos_thread_set_priority(TIMED_PRIO);
+        (void)kos_thread_set_priority(kos_thread_self(), TIMED_PRIO);
         (void)kos_sem_post(&g_od_die);
         (void)holder.join();
         uint64_t const t1 = bench::stamp();
         *ns = bench::span_ns(g_od_exit_t0, t1);
-        (void)kos_thread_set_priority(MAIN_PRIO);
+        (void)kos_thread_set_priority(kos_thread_self(), MAIN_PRIO);
         od_join_waiters(seated);
         return seated;
     }
@@ -196,12 +196,12 @@ namespace
             seated++;
         }
         od_settle(seated);
-        (void)kos_thread_set_priority(TIMED_PRIO);
+        (void)kos_thread_set_priority(kos_thread_self(), TIMED_PRIO);
         uint64_t const t0 = bench::stamp();
         int const woken = kos_word_wake(&g_ww_word, 0xFFFFFFFFu, 0u);
         uint64_t const t1 = bench::stamp();
         *ns = bench::span_ns(t0, t1);
-        (void)kos_thread_set_priority(MAIN_PRIO);
+        (void)kos_thread_set_priority(kos_thread_self(), MAIN_PRIO);
         if (woken != static_cast<int>(seated))
         {
             g_od_odd = g_od_odd + 1u;
@@ -242,12 +242,12 @@ namespace
         g_od_hold_count = 1;
         kos::thread::Handle holder;
         uint32_t const seated = od_seat(od_lost_waiter, want, &holder);
-        (void)kos_thread_set_priority(TIMED_PRIO);
+        (void)kos_thread_set_priority(kos_thread_self(), TIMED_PRIO);
         uint64_t const t0 = bench::stamp();
         int const rc = kos_frame_unmap(g_od_frame, g_od_space, va);
         uint64_t const t1 = bench::stamp();
         *ns = bench::span_ns(t0, t1);
-        (void)kos_thread_set_priority(MAIN_PRIO);
+        (void)kos_thread_set_priority(kos_thread_self(), MAIN_PRIO);
         if (rc != 0)
         {
             g_od_odd = g_od_odd + 1u;

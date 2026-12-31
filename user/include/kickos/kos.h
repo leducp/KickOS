@@ -635,6 +635,14 @@ namespace kos::thread
         {
             return kos_thread_cancel(id_, kind);
         }
+        int set_priority(uint8_t prio) const
+        {
+            return kos_thread_set_priority(id_, prio);
+        }
+        int set_policy(enum kos_policy policy, std::chrono::nanoseconds quantum = {}) const
+        {
+            return kos_thread_set_policy(id_, policy, to_kos(quantum));
+        }
         // Wait for the thread, of the caller's task, to be gone, its exit status in *status (see
         // kos_thread_join): 0 also for a thread that had already exited, and -KOS_EBADF on a
         // failed create.

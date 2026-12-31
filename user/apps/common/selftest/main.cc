@@ -2186,10 +2186,10 @@ namespace
     void sp_self(void*)
     {
         stage_wait();
-        g_sp_raise = kos_thread_set_priority(SP_HIGH);
+        g_sp_raise = kos_thread_set_priority(kos_thread_self(), SP_HIGH);
         kos_sem_post(&g_sp_go);
         log_put('r');
-        g_sp_lower = kos_thread_set_priority(SP_LOW);
+        g_sp_lower = kos_thread_set_priority(kos_thread_self(), SP_LOW);
         log_put('l');
     }
     void sp_peer(void*)
@@ -2249,7 +2249,7 @@ namespace
         kos_mutex_lock(mtx_arg(arg), KOS_NEVER);
         log_put('l');
         kos_sem_post(&g_pb_go);
-        g_pb_set = kos_thread_set_priority(PB_BASE);
+        g_pb_set = kos_thread_set_priority(kos_thread_self(), PB_BASE);
         log_put('u');
         kos_mutex_unlock(mtx_arg(arg));
         log_put('z');
@@ -5528,7 +5528,7 @@ namespace
         size_t const n = strlen(ZA_MSG);
         size_t sent = 0;
         int sends = 0;
-        g_za_raised = kos_thread_set_priority(ZA_WRITER_PRIO);
+        g_za_raised = kos_thread_set_priority(kos_thread_self(), ZA_WRITER_PRIO);
         while (sent < n)
         {
             int32_t const rc = kos_send(g_ep, ZA_MSG + sent, n - sent, KOS_NEVER);
@@ -7618,6 +7618,82 @@ namespace
         TAP_CHECK(dh_rc == 2);
         TAP_CHECK(count('a') == 1 and count('r') == 1 and count('m') == 1);
         TAP_CHECK(nth('r', 1) < nth('m', 1));
+    }
+
+    // --- A narrow that ends the narrower's own loan ------------------------------
+    // The caller(20) waits on E, which the middle(10) served last, and the middle waits for the
+    // server(8): the loan reaches the server through both. The server gives up the right to receive
+    // on E, so it falls to the middle's priority while the caller waits on, and nobody is woken: the
+    // spoiler(12) runs before the narrow returns.
+    kos_cap_t g_ln_ep = KOS_CAP_NONE;
+    kos_sem_t g_ln_call = KOS_SEM_INIT(0);
+    Atomic<int, Order::RELAXED> g_ln_narrowed{-99};
+    Atomic<int32_t, Order::RELAXED> g_ln_polled{-99};
+    Atomic<int32_t, Order::RELAXED> g_ln_middle{-99};
+    void ln_server(void*)
+    {
+        char buf[4];
+        struct kos_reply_recv_opts opts;
+        kos_reply_recv_opts_init(&opts, g_ln_ep, 0, KOS_NEVER);
+        kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+        kos_sem_post(&g_ln_call); // the caller parks on E before this returns
+        kos_sem_post(&g_don_go);  // the spoiler is ready from here
+        log_put('a');
+        g_ln_narrowed = kos_cap_narrow(g_ep, EP_HANDOUT_ONLY);
+        log_put('n');
+        kos_reply(opts.info.reply_to, buf, 1);
+        (void)kos_handle_close(g_ep); // ends the caller's wait
+        g_ep = KOS_CAP_NONE;
+    }
+    void ln_middle(void*)
+    {
+        char buf[4] = {};
+        struct kos_reply_recv_opts opts;
+        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_POLL);
+        g_ln_polled =
+            kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+        g_ln_middle = kos_call(g_ln_ep, buf, 1, sizeof(buf), KOS_NEVER);
+    }
+    void ln_caller(void*)
+    {
+        char buf[4] = {};
+        kos_sem_wait(&g_ln_call, KOS_NEVER);
+        g_don_rc = kos_call(g_ep, buf, 1, sizeof(buf), KOS_NEVER);
+    }
+    void t_narrow_ends_own_loan()
+    {
+        TAP_SKIP_ONE_CORE_ORDER();
+        TAP_ASK(.workers = 4, .endpoints = 2);
+        log_reset();
+        g_don_rc = -99;
+        g_ln_narrowed = -99;
+        g_ln_polled = -99;
+        g_ln_middle = -99;
+        kos::thread::Handle sv;
+        kos::thread::Handle md;
+        kos::thread::Handle cl;
+        kos::thread::Handle sp;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_ep) and hold.cap(&g_ln_ep) and hold.thread(&sv) and hold.thread(&md)
+                 and hold.thread(&cl) and hold.thread(&sp));
+        TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
+        TAP_CHECK(kos_endpoint_create(&g_ln_ep) == 0);
+        TAP_CHECK(kos_sem_init(&g_don_go, 0) == 0);
+        TAP_CHECK(kos_sem_init(&g_ln_call, 0) == 0);
+        cl = kos::thread::create(ln_caller, nullptr, "lnC", 20);
+        sp = kos::thread::create(don_spoiler, nullptr, "lnP", 12);
+        md = kos::thread::create(ln_middle, nullptr, "lnM", 10);
+        sv = kos::thread::create(ln_server, nullptr, "lnS", 8);
+        TAP_CHECK(cl.valid() and sp.valid() and md.valid() and sv.valid());
+        TAP_CHECK(hold.joined());
+        TAP_CHECK(hold.close(&g_ln_ep) == 0);
+        TAP_CHECK(g_ln_polled.load() == -KOS_EAGAIN);
+        TAP_CHECK(g_ln_narrowed.load() == 0);
+        TAP_CHECK(g_ln_middle.load() == 1);
+        TAP_CHECK(g_don_rc.load() == -KOS_ECONNREFUSED);
+        TAP_CHECK(count('a') == 1 and count('m') == 1 and count('n') == 1);
+        TAP_CHECK(nth('a', 1) < nth('m', 1)); // the loan reached the server
+        TAP_CHECK(nth('m', 1) < nth('n', 1)); // and its end let the spoiler in at once
     }
 
 #if KICKOS_HAVE_MPU
@@ -10389,30 +10465,30 @@ namespace
     void sc_worker(void*)
     {
         int wrong = 0;
-        if (kos_thread_set_priority(SC_CEILING) != 0)
+        if (kos_thread_set_priority(kos_thread_self(), SC_CEILING) != 0)
         {
             wrong |= 1 << 0;
         }
-        if (kos_thread_set_priority(SC_CEILING + 1) != -KOS_EPERM)
+        if (kos_thread_set_priority(kos_thread_self(), SC_CEILING + 1) != -KOS_EPERM)
         {
             wrong |= 1 << 1;
         }
-        if (kos_thread_set_priority(0) != -KOS_EINVAL)
+        if (kos_thread_set_priority(kos_thread_self(), 0) != -KOS_EINVAL)
         {
             wrong |= 1 << 2;
         }
-        if (kos_thread_set_priority(KICKOS_PRIO_MAX + 1) != -KOS_EINVAL)
+        if (kos_thread_set_priority(kos_thread_self(), KICKOS_PRIO_MAX + 1) != -KOS_EINVAL)
         {
             wrong |= 1 << 3;
         }
         // A word whose low byte is in range.
-        if (static_cast<int32_t>(
-                arch_syscall(KOS_SYS_THREAD_SET_PRIORITY, 0x100u | SC_START, 0, 0, 0, 0))
+        if (static_cast<int32_t>(arch_syscall(KOS_SYS_THREAD_SET_PRIORITY, kos_thread_self(),
+                                              0x100u | SC_START, 0, 0, 0))
             != -KOS_EINVAL)
         {
             wrong |= 1 << 4;
         }
-        if (kos_thread_set_priority(KICKOS_PRIO_MIN) != 0)
+        if (kos_thread_set_priority(kos_thread_self(), KICKOS_PRIO_MIN) != 0)
         {
             wrong |= 1 << 5;
         }
@@ -10432,15 +10508,95 @@ namespace
         {
             above = -KOS_EINVAL;
         }
-        int const at = kos_thread_set_priority(g_self->ceiling);
-        int const past = kos_thread_set_priority(static_cast<uint8_t>(g_self->ceiling + 1u));
-        int const back = kos_thread_set_priority(g_self->priority);
+        int const at = kos_thread_set_priority(kos_thread_self(), g_self->ceiling);
+        int const past = kos_thread_set_priority(kos_thread_self(),
+                                                 static_cast<uint8_t>(g_self->ceiling + 1u));
+        int const back = kos_thread_set_priority(kos_thread_self(), g_self->priority);
         TAP_CHECK(at == 0);
         TAP_CHECK(past == above);
         TAP_CHECK(back == 0);
         // A peer's ceiling is its declaration's.
         TAP_CHECK(PeerRun("scself").start(&t) == 0);
         TAP_CHECK(peer_dead_status(t) == 0);
+    }
+
+    // --- A thread changes how another of its task is scheduled ------------------------------
+    // S spins and W is ready behind it on the same core, main's or another one. W runs only once
+    // main has changed S, which makes no system call.
+    constexpr uint8_t SB_MAIN = 12;
+    constexpr uint8_t SB_PRIO = 8;
+    constexpr uint8_t SB_UNDER = 6;
+    constexpr uint8_t SB_LOW = 4;
+    constexpr uint32_t SB_CORE = 1u << (KICKOS_KERNEL_CORES - 1);
+    Atomic<uint32_t, Order::RELAXED> g_sb_spins{0};
+    Atomic<uint32_t, Order::RELAXED> g_sb_ran{0};
+    Atomic<uint32_t, Order::RELAXED> g_sb_stop{0};
+    void sb_spinner(void*)
+    {
+        g_sb_spins = 1;
+        while (g_sb_stop.load() == 0 and g_sb_ran.load() == 0)
+        {
+        }
+    }
+    void sb_waiter(void*)
+    {
+        g_sb_ran = 1;
+    }
+    void sibling_change(uint8_t waiter_prio, int (*change)(kos::thread::Handle const& spinner))
+    {
+        g_sb_spins = 0;
+        g_sb_ran = 0;
+        g_sb_stop = 0;
+        kos::thread::Handle s;
+        kos::thread::Handle w;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&s) and hold.thread(&w));
+        bool const above = main_above(SB_MAIN);
+        s = kos::thread::create(sb_spinner, nullptr, "sbS", SB_PRIO, {.core_mask = SB_CORE});
+        w = kos::thread::create(sb_waiter, nullptr, "sbW", waiter_prio, {.core_mask = SB_CORE});
+        bool const spins = s.valid() and w.valid() and flag_await(g_sb_spins, 1);
+        (void)kos_sleep_for(kos_ms(5));
+        uint32_t const early = g_sb_ran.load();
+        int const changed = change(s);
+        bool const ran = flag_await(g_sb_ran, 1);
+        g_sb_stop = 1;
+        bool const back = main_back();
+        TAP_CHECK(above and back);
+        TAP_CHECK(spins);
+        TAP_CHECK(hold.joined());
+        TAP_CHECK(early == 0);
+        TAP_CHECK(changed == 0);
+        TAP_CHECK(ran);
+    }
+    int sb_lower(kos::thread::Handle const& spinner)
+    {
+        return spinner.set_priority(SB_LOW);
+    }
+    int sb_slice(kos::thread::Handle const& spinner)
+    {
+        return spinner.set_policy(KOS_POLICY_RR, std::chrono::milliseconds{1});
+    }
+    void t_prio_sibling_lowered()
+    {
+        TAP_ASK(.workers = 2);
+        sibling_change(SB_UNDER, sb_lower);
+    }
+    void t_policy_sibling_sliced()
+    {
+        TAP_ASK(.workers = 2);
+        sibling_change(SB_PRIO, sb_slice);
+    }
+
+    // The init's first thread, slot 0 at generation 0, is of another task.
+    void t_sched_sibling_refused()
+    {
+        TAP_CHECK(kos_thread_set_priority(0, KICKOS_PRIO_MIN) == -KOS_EPERM);
+        TAP_CHECK(kos_thread_set_policy(0, KOS_POLICY_FIFO, kos_ns(0)) == -KOS_EPERM);
+        TAP_CHECK(kos_thread_set_priority(KOS_THREAD_NONE, KICKOS_PRIO_MIN) == -KOS_EBADF);
+        TAP_CHECK(kos_thread_set_policy(KOS_THREAD_NONE, KOS_POLICY_FIFO, kos_ns(0)) == -KOS_EBADF);
+        TAP_CHECK(kos_thread_set_policy(g_main, static_cast<enum kos_policy>(2), kos_ns(0))
+                  == -KOS_EINVAL);
+        TAP_CHECK(kos_thread_set_policy(g_main, KOS_POLICY_RR, kos_ns(-1)) == -KOS_EINVAL);
     }
 
     // --- Slay: the cleanup window a kill leaves and a slay denies ---------------
@@ -10557,6 +10713,57 @@ namespace
         TAP_CHECK(victim.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) == 0);
         TAP_CHECK(g_slay_window == 0);
         victim = kos::thread::Handle();
+    }
+
+    // --- A thread cancels itself ------------------------------------------------------------
+    // The call returns 0, plain code runs on, and the next system call ends the thread.
+    Atomic<int, Order::RELAXED> g_cs_rc{-99};
+    Atomic<int, Order::RELAXED> g_cs_after{0};
+    void cancel_self_worker(void*)
+    {
+        g_cs_rc = kos_thread_cancel(kos_thread_self(), KOS_CANCEL_KILL);
+        g_cs_after = 1;
+        (void)kos_yield();
+        g_cs_after = 2;
+    }
+    void t_thread_cancel_self()
+    {
+        TAP_ASK(.workers = 1);
+        g_cs_rc = -99;
+        g_cs_after = 0;
+        kos::thread::Handle h;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&h));
+        h = kos::thread::create(cancel_self_worker, nullptr, "slfc", 10);
+        TAP_CHECK(h.valid());
+        int status = 0;
+        TAP_CHECK(h.join_for(std::chrono::microseconds{STALL_TOLERANT_US}, &status) == 0);
+        h = kos::thread::Handle();
+        TAP_CHECK(g_cs_rc.load() == 0);
+        TAP_CHECK(g_cs_after.load() == 1);
+        TAP_CHECK(status == KOS_EXIT_CANCELLED);
+    }
+
+    // A task's first thread: its end is its task's.
+#if KICKOS_SELFTEST_PEER
+    int cancel_self_entry()
+    {
+        if (kos_thread_cancel(kos_thread_self(), KOS_CANCEL_KILL) != 0)
+        {
+            return 1;
+        }
+        (void)kos_yield();
+        return 2;
+    }
+#endif
+    void t_task_cancel_self_entry()
+    {
+        TAP_ASK(.tasks = 1);
+        kos_task_t t = KOS_TASK_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.task(&t));
+        TAP_CHECK(PeerRun("cself").start(&t) == 0);
+        TAP_CHECK(peer_dead_status(t) == KOS_EXIT_CANCELLED);
     }
 
     // --- An own-id read is no death point ----------------------------------------------------
@@ -10744,8 +10951,8 @@ namespace
         TAP_HOLD(hold.thread(&probe) and hold.thread(&victim) and hold.thread(&s));
         TAP_CHECK(kos_thread_cancel(KOS_THREAD_NONE, KOS_CANCEL_SLAY) == -KOS_EBADF);
         TAP_CHECK(kos_thread_cancel(0x7fffffffu, KOS_CANCEL_SLAY) == -KOS_EBADF);
-        // Not -KOS_EDEADLK as join answers: ending yourself is kos_exit, and this call has
-        // to be able to return to its caller.
+        // Not -KOS_EDEADLK as join answers: this call returns to its caller, which a slay lets
+        // run no further.
         TAP_CHECK(kos_thread_cancel(g_main, KOS_CANCEL_SLAY) == -KOS_EINVAL);
         // An EXITED-but-unreclaimed slot, which join deliberately ACCEPTS and every cancel
         // deliberately refuses: there is nothing left in it to condemn.
@@ -11555,6 +11762,10 @@ namespace
         {
             sc_worker(nullptr);
         }
+        if (argc == 2 and peer_is(role, "cself"))
+        {
+            return cancel_self_entry();
+        }
         if (argc == 3 and peer_is(role, "xd"))
         {
             xd_worker(at);
@@ -12237,6 +12448,7 @@ int main(int, char**)
     TAP_ADD("call_donation_hold", t_call_donation_hold);
     TAP_ADD("call_donation_slow", t_call_donation_slow);
     TAP_ADD("call_donation_pending", t_call_donation_pending);
+    TAP_ADD("narrow_ends_own_loan", t_narrow_ends_own_loan);
     TAP_ADD("endpoint_crossdomain", t_endpoint_crossdomain, XD_RAM);
     TAP_ADD_PINNED("endpoint_handout", t_endpoint_handout);
     TAP_ADD("cap_dest", t_cap_dest);
@@ -12281,8 +12493,13 @@ int main(int, char**)
     TAP_ADD("task_outlives_its_maker", t_task_outlives_its_maker);
     TAP_ADD_PINNED("task_group_kill", t_task_group_kill);
     TAP_ADD("prio_self_ceiling", t_prio_self_ceiling);
+    TAP_ADD("prio_sibling_lowered", t_prio_sibling_lowered);
+    TAP_ADD("policy_sibling_sliced", t_policy_sibling_sliced);
+    TAP_ADD("sched_sibling_refused", t_sched_sibling_refused);
     TAP_ADD("thread_slay_window", t_thread_slay_window);
     TAP_ADD_PINNED("thread_slay_raise", t_thread_slay_raise);
+    TAP_ADD("thread_cancel_self", t_thread_cancel_self);
+    TAP_ADD("task_cancel_self_entry", t_task_cancel_self_entry);
     TAP_ADD("thread_self_after_kill", t_thread_self_after_kill);
     TAP_ADD("user_clock_agrees", t_user_clock_agrees);
     TAP_ADD("clock_after_kill", t_clock_after_kill);

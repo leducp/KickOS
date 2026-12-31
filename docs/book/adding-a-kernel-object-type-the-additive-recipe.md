@@ -83,8 +83,8 @@ the small `CapType` enum:
 void obj_ref_drop(CapEntry const& e);
 
 // The type-specific release protocol, run BEFORE the ref drop. It never refuses.
-// `owed` notes the switch it makes due.
-void obj_release_protocol(Task const* closer, CapEntry& e, ReleaseOwed* owed);
+// `top` notes the highest thread it wakes.
+void obj_release_protocol(Task const* closer, CapEntry& e, Thread** top);
 ```
 
 Each is a switch whose arms are the object types, with a debug-trapping `default`:
@@ -132,17 +132,18 @@ ends, release an entry the same way:
 entry_release(task, index, entry):
     detached = copy of *entry
     empty the slot                // bump cap-gen: the handle is stale from here on
-    obj_release_protocol(task, detached, &owed)
+    obj_release_protocol(task, detached, &top)
     obj_ref_drop(detached)
-    settle(owed)                  // the switch, if one is due, comes last
+    settle(top)                   // the scheduler pass comes last
 ```
 
 - **The slot goes first.** The table is shared by the threads of the task, and the last step
   may let one of them run. It must find the slot free and the handle dead.
 - **The protocol comes before the reference drop**, because it needs the object.
 - **The switch comes last.** The protocol may wake a thread, or take back the priority a
-  server was lent through what the task closes. It only notes that a switch is due. A caller
-  that is ended at that point then leaves nothing half done.
+  server was lent through what the task closes. That server may pass a loan on, so the thread that
+  loses one may be the caller itself, with nobody woken: the release always ends with a scheduler
+  pass. A caller that is ended at that point leaves nothing half done.
 
 The protocol never refuses a close: once it has run, the handle is gone.
 
