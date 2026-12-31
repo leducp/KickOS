@@ -650,7 +650,7 @@ Owed to a real part:
 
 ### Milk-V Duo (milkv-duo), CV1800B
 
-- [ ] The devices past UART0, the GPIO ports, the I2C and SPI controllers, the USB core and the Ethernet MAC: each names its PLIC source in
+- [ ] The devices past UART0 and UART1, the GPIO ports, the I2C and SPI controllers, the USB core and the Ethernet MAC: each names its PLIC source in
       `platform/cv1800b/chip.yaml` (Table 3-5).
 - [ ] **What answers at 0x57 on I2C0**, inside the chip: a read gives 32 bits of 0, then 1s, and it refuses
       a 4-byte address in both byte orders. If it is the debug port's way to the registers or the memory, `bus_master`

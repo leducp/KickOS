@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Captured on esp32c6-wroom from its reset on, the cut lines of the boot before it left out.
+# Captured on esp32c6-wroom from its reset on, the cut lines of the boot before it left out. The words of its
+# verdicts are the program's of today, by hand.
 ESP-ROM:esp32c6-20220919
 Build:Sep 19 2022
 rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)
@@ -25,12 +26,12 @@ entry 0x40800000
    kstack  1184 B x 5 = 5920 B
 
 [uartecho] PASS bind (0)
-[uartecho] PASS RXD on the TXD pad before the open (0)
+[uartecho] PASS the loop on before the open (0)
 [uartecho] PASS open (115190)
-[uartecho] PASS the open gave the TXD pad its row's word (0)
-[uartecho] PASS RXD on the TXD pad (0)
-[uartecho] PASS the line heard on its own pad (31)
-[uartecho] PASS the TXD pad alone (0)
+[uartecho] PASS the open took the loop off (0)
+[uartecho] PASS the loop on (0)
+[uartecho] PASS the line heard through the loop (31)
+[uartecho] PASS the loop off (0)
 [uartecho] PASS the line heard no more (0)
 [uartecho] PASS receive errors (0)
 [uartecho] PASS

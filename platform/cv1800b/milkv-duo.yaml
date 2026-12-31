@@ -33,6 +33,8 @@ devices:
   /dev/gpio1: { device: /raw/gpio2, pins: [PAD_AUD_AOUTR] } # the blue LED
   /dev/eth0: { device: /raw/eth0, phy: { address: 0, mode: rmii } } # the PHY inside the chip, which the header does not carry
   /dev/uart0: { device: /raw/uart0, pins: { tx: UART0_TX, rx: UART0_RX } } # the console
+  # GP0 and GP1, which are the pads of /dev/i2c0 too: two tasks cannot hold one device each.
+  /dev/uart1: { device: /raw/uart1, pins: { tx: IIC0_SCL, rx: { pin: IIC0_SDA, pull: up } } }
 
 leds:
   blue: { pin: PAD_AUD_AOUTR, active: high, diagnostic: true }
