@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+version: 1
+board: milkv-duo
+stdout: /amp/6
+ends: never
+heap: 0
+
+shared:
+  - name: /shm/meet
+    size: 64
+    partition: true
+  - name: /shm/lives
+    size: 4096
+    cache: uncached
+
+# main keeps its core for five seconds, so what it needs is started ahead of it.
+tasks:
+  - name: driver
+    program: duoswitch_driver
+    args: [/raw/i2c4]
+    stack: 8192
+    priority: 6
+    devices: [/raw/i2c4]
+    maps: { /shm/lives: rw }
+    restart: { max: 2 }
+
+  - name: main
+    program: main
+    args: [/raw/i2c2]
+    stack: 8192
+    priority: 5
+    devices: [/raw/i2c2]
+    maps: { /shm/meet: rw, /shm/lives: rw }

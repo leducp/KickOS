@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# GP14 and GP15, with nothing wired to them. The port drives the pins of node 0's console too.
+
+version: 1
+board: milkv-duo
+stdout: /amp/6
+ends: never
+heap: 16384
+
+tasks:
+  - name: main
+    program: main
+    stack: 8192
+    priority: 10
+    devices: [/raw/gpio0]
+    accepts: [coarse_gate]
+    pins: [SD0_PWR_EN, SPK_EN]
+    lines: { a: /pin/SD0_PWR_EN, b: /pin/SPK_EN }

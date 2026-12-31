@@ -61,6 +61,60 @@ function(kickos_app_system app)
   set_target_properties(${app} PROPERTIES KICKOS_APP_SYSTEM ${_system})
 endfunction()
 
+# kickos_app_partition(<app> <node0> <node1>...)
+#   Links <app>, the image of every node of an own-image partition, against this node's of the
+#   compositions. Node 0's build gets the target amp_partition_<app>, which builds the other nodes'
+#   images and merges all of them into kickos-partition-<app>.elf.
+function(kickos_app_partition app)
+  kickos_app_system(${app} PARTITION ${ARGN})
+  if(NOT KICKOS_AMP_NODE_ID EQUAL 0)
+    return()
+  endif()
+  set(_peers "")
+  math(EXPR _last "${KICKOS_AMP_NODES} - 1")
+  foreach(_node RANGE 1 ${_last})
+    list(APPEND _peers ${app})
+  endforeach()
+  set(_artefact "${PROJECT_BINARY_DIR}/kickos-partition-${app}.elf")
+  add_custom_command(OUTPUT "${_artefact}"
+    COMMAND "${PROJECT_SOURCE_DIR}/tools/amp/build-partition.sh"
+            "${CMAKE_COMMAND}" "${CMAKE_GENERATOR}" "${PROJECT_SOURCE_DIR}"
+            "${PROJECT_BINARY_DIR}/amp-peers-${app}"
+            "${CMAKE_OBJCOPY}" "${CMAKE_LINKER}" "${CMAKE_READELF}" "${CMAKE_OBJDUMP}"
+            "${CMAKE_TOOLCHAIN_FILE}" "${CMAKE_BUILD_TYPE}"
+            "${_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"
+            "$<TARGET_FILE:${app}>" ${_peers}
+    DEPENDS ${app}
+    COMMENT "assembling the partition of ${app}" VERBATIM)
+  add_custom_target(amp_partition_${app} DEPENDS "${_artefact}")
+endfunction()
+
+# kickos_app_board_system(<app> [<form>])
+#   Composes <app> from its systems/<board><form>.yaml. In a pair of own images it is the program of
+#   node 1, of systems/<board>/<variant>/node1<form>.yaml, and node 0 writes what it prints.
+function(kickos_app_board_system app)
+  if(NOT KICKOS_AMP_NODE)
+    kickos_app_system(${app} COMPOSITION systems/${KICKOS_BOARD}${ARGN}.yaml)
+    return()
+  endif()
+  set(_pair "systems/${KICKOS_BOARD}/${KICKOS_CONFIG_VARIANT}")
+  kickos_app_partition(${app} "${PROJECT_SOURCE_DIR}/user/apps/common/ampping/${_pair}/relay0.yaml"
+                       ${_pair}/node1${ARGN}.yaml)
+endfunction()
+
+# kickos_app_has_system(<out> <dir> [<form>])
+#   ON where kickos_app_board_system has a composition for the app in <dir>.
+function(kickos_app_has_system out dir)
+  set(_file "${dir}/systems/${KICKOS_BOARD}${ARGN}.yaml")
+  if(KICKOS_AMP_NODE)
+    set(_file "${dir}/systems/${KICKOS_BOARD}/${KICKOS_CONFIG_VARIANT}/node1${ARGN}.yaml")
+  endif()
+  set(${out} OFF PARENT_SCOPE)
+  if(EXISTS "${_file}")
+    set(${out} ON PARENT_SCOPE)
+  endif()
+endfunction()
+
 # kickos_app_ram(<out> <bytes> [<lead>])
 #   Sets <out> to <lead> and `ram_bytes: <bytes>`, the budget a composition states for a task that
 #   calls kos_ram_alloc, or to nothing where the board translates: there a block is whole pages and

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# Node 0 of a pair whose program runs on node 1: it writes what node 1 prints on this node's console, each
+# message whole.
+
+version: 1
+board: milkv-duo
+stdout: kernel
+ends: never
+# Node 1 may have I2C0, which counts as a bus master.
+accepts: [peer_bus_master]
+heap: 0
+
+tasks:
+  - name: relay
+    program: amprelay
+    stack: 8192
+    priority: 5
+    serves: /amp/6
+    budgets: { threads: 1 }

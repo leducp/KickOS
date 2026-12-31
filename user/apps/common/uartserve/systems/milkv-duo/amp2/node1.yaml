@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The uart program serving UART1 on GP0 and GP1, on node 1. GP0 IS DRIVEN: take off
+# the wire of i2cloop from it to GP9, a chip select from power-up, so an output.
+
+version: 1
+board: milkv-duo
+stdout: /amp/6
+ends: never
+heap: 16384
+
+tasks:
+  - name: uart1
+    program: uart
+    args: [/dev/uart1, /dev/uart1]
+    devices: [/raw/uart1]
+    watches: [/dev/uart1]
+    serves: /dev/uart1
+    stack: 8192
+    priority: 12
+    budgets: { threads: 1 }
+
+  - name: main
+    program: main
+    stack: 8192
+    priority: 2
+    uses: [{ path: /dev/uart1, rights: [write, read, config] }]
+    watches: [/dev/uart1]

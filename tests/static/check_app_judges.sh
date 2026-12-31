@@ -721,6 +721,9 @@ tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||error|swap|ok - an
 tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||arms|drop|[dmawit] ok - clear again|
 tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||verdict|swap|PASS (12 arms)|PASS (11 arms)
 tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||verdict|drop|[dmawit] PASS|
+tests/integration/check_app_arms.sh;duoswitch;16|duoswitch.capture||error|swap|ok - node 1 loses no enable|ERROR: node 1 loses no enable
+tests/integration/check_app_arms.sh;duoswitch;16|duoswitch.capture||arms|drop|[duoswitch] ok - node 0 ends|
+tests/integration/check_app_arms.sh;duoswitch;16|duoswitch.capture||verdict|swap|PASS (16 arms)|PASS (15 arms)
 tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||error|swap|ok - and the memory there is unchanged|ERROR: and the memory there is unchanged
 tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||arms|drop|[k64eth] ok - and none from outside it|
 tests/integration/check_app_arms.sh;k64eth;22|k64eth.capture||verdict|swap|PASS (22 arms)|PASS (21 arms)
