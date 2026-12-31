@@ -167,8 +167,7 @@ namespace kickos
             ASSERT_EQ(k.notifies.alloc(nullptr), slot);
             Notification* const n = k.notifies.at(slot);
             n->pending = 0;
-            n->bound = nullptr;
-            n->accept = 0;
+            n->waiters = nullptr;
             n->signallers = NOTIFY_SIGNALLER_NONE;
             k.notifies.refs()[slot] = 1;
             release(k.notifies, others);

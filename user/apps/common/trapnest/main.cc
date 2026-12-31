@@ -169,12 +169,6 @@ namespace
                   static_cast<unsigned>(low), static_cast<unsigned>(g_tn_stack_lo),
                   static_cast<unsigned>(TN_PARK_ROOM));
         kos::print(msg);
-        // Bind delivery to this worker before waiting.
-        if (kos_notify_bind(g_tn_note) != 0)
-        {
-            kos::print("[trapnest] ERROR: notify_bind refused the delegated object\n");
-            return;
-        }
         for (uint32_t i = 0; i < TN_RAISES; i++)
         {
             if (call_from(low, KOS_SYS_IRQ_RAISE, static_cast<uint32_t>(g_tn_line), 0, 0) != 0u)
@@ -183,7 +177,11 @@ namespace
                 return;
             }
             // Consume and rearm after each raise; the ISR leaves the line masked.
-            (void)kos_notify_wait(1u, KOS_NEVER, nullptr);
+            if (kos_notify_wait(g_tn_note, 1u, KOS_NEVER, nullptr) != 0)
+            {
+                kos::print("[trapnest] ERROR: the wait was refused\n");
+                return;
+            }
             kos_irq_ack(g_tn_line);
         }
         // The DEEPEST syscall an unprivileged thread can reach, and the chain rv_trap_stack.h

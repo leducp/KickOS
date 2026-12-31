@@ -1386,19 +1386,11 @@ uint64_t syscall_body(uintptr_t nr,
             return static_cast<uint64_t>(
                 notify_signal(sched::current(), static_cast<uint32_t>(a0)));
         }
-        case KOS_SYS_NOTIFY_BIND:
-        {
-            return static_cast<uint64_t>(
-                notify_bind(sched::current(), static_cast<uint32_t>(a0)));
-        }
-        case KOS_SYS_NOTIFY_UNBIND:
-        {
-            return static_cast<uint64_t>(notify_unbind(sched::current()));
-        }
         case KOS_SYS_NOTIFY_WAIT:
         {
             return static_cast<uint64_t>(
-                notify_wait(sched::current(), static_cast<uint32_t>(a0), ktime_limit_word(a1, a2)));
+                notify_wait(sched::current(), static_cast<uint32_t>(a0), static_cast<uint32_t>(a1),
+                            ktime_limit_word(a2, a3)));
         }
         case KOS_SYS_IRQ_CLAIM:
         {

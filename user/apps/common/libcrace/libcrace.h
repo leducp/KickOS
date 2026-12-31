@@ -106,13 +106,8 @@ namespace libcrace
             kos_sem_wait(&g_gates->begun, KOS_NEVER);
             return;
         }
-        uint32_t bits = 0;
         (void)kos_notify(g_meet_other);
-        if (kos_notify_bind(g_meet_own) == 0)
-        {
-            (void)kos_notify_wait(1u, KOS_NEVER, &bits);
-            (void)kos_notify_unbind();
-        }
+        (void)kos_notify_wait(g_meet_own, 1u, KOS_NEVER, nullptr);
         for (uint32_t k = 1; k < TASK_RACERS; k++)
         {
             kos_sem_post(&g_gates->begun);

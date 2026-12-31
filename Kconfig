@@ -630,8 +630,8 @@ config KICKOS_BUDGET_NOTIFICATIONS
 	range 0 65533
 	default 7
 	help
-	  As KICKOS_BUDGET_ENDPOINTS, over the notification pool. A notification bound to a
-	  thread or raised by a held IRQ binding counts as held.
+	  As KICKOS_BUDGET_ENDPOINTS, over the notification pool. A notification that a
+	  held IRQ binding raises counts as held.
 
 config KICKOS_BUDGET_IRQ_BINDINGS
 	int "Tier-1 IRQ bindings a task may hold"

@@ -230,7 +230,7 @@ extern "C"
         return -KOS_EINVAL;
     }
 
-    int kos_notify_wait(uint32_t, kos_monotonic_t, uint32_t*)
+    int kos_notify_wait(kos_cap_t, uint32_t, kos_monotonic_t, uint32_t*)
     {
         ADD_FAILURE() << "the engine polls";
         return -KOS_EINVAL;

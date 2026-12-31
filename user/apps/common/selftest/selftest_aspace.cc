@@ -799,13 +799,12 @@ namespace selftest
     // grandchild: nothing is left to hold either space, or the run but main.
     void sd_grandchild(void*) // caps: report E(SIGNAL)@0, gate@1, run@2, space@3, held@4
     {
-        (void)kos_notify_bind(child_cap(1));
         uintptr_t at = 0;
         int32_t rep = kos_frame_map(child_cap(2), child_cap(3), &at, 0);
         (void)kos_send(child_cap(0), &rep, sizeof(rep), after_us(STALL_TOLERANT_US));
         (void)kos_notify(child_cap(4));
         uint32_t bits = 0;
-        (void)kos_notify_wait(~0u, KOS_NEVER, &bits);
+        (void)kos_notify_wait(child_cap(1), ~0u, KOS_NEVER, &bits);
     }
 
     // The grandchild is a peer of the child's making.
@@ -813,8 +812,7 @@ namespace selftest
     {
         kos_cap_t space = KOS_CAP_NONE;
         kos_cap_t held = KOS_CAP_NONE;
-        if (kos_aspace_self(&space) != 0 or kos_notify_create(&held) != 0
-            or kos_notify_bind(held) != 0)
+        if (kos_aspace_self(&space) != 0 or kos_notify_create(&held) != 0)
         {
             return;
         }
@@ -832,13 +830,13 @@ namespace selftest
         if (kos_task_create(PEER_PROGRAM, &p, &t) == 0)
         {
             uint32_t bits = 0;
-            (void)kos_notify_wait(~0u, KOS_NEVER, &bits);
+            (void)kos_notify_wait(held, ~0u, KOS_NEVER, &bits);
         }
     }
 
-    // Woken through the caller's binding by its watch of `t`, which is raised at its end and
-    // again at its death.
-    bool task_dead(kos_task_t t)
+    // Woken through `note` by the caller's watch of `t`, which is raised at its end and again at
+    // its death.
+    bool task_dead(kos_task_t t, kos_cap_t note)
     {
         kos_monotonic_t const deadline = after_us(STALL_TOLERANT_US);
         while (true)
@@ -853,7 +851,7 @@ namespace selftest
                 return false;
             }
             uint32_t bits = 0;
-            (void)kos_notify_wait(~0u, deadline, &bits);
+            (void)kos_notify_wait(note, ~0u, deadline, &bits);
         }
     }
 
@@ -867,21 +865,21 @@ namespace selftest
         kos_cap_t note = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.cap(&gate) and hold.cap(&run) and hold.bound(&note)
+        TAP_HOLD(hold.cap(&ep) and hold.cap(&gate) and hold.cap(&run) and hold.notify(&note)
                   and hold.task(&t));
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
         TAP_CHECK(kos_notify_create(&gate) == 0);
         TAP_CHECK(kos_frame_create(MINT_BYTES, &run) == 0);
-        TAP_CHECK(kos_notify_create(&note) == 0 and kos_notify_bind(note) == 0);
+        TAP_CHECK(kos_notify_create(&note) == 0);
         kos_cap_grant caps[] = {{ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER},
                                 {gate, KOS_CAP_WAIT | KOS_CAP_TRANSFER},
                                 {run, KOS_CAP_TRANSFER}};
-        TAP_CHECK(PeerRun("sdc").caps(caps, 3).bound(note).start(&t) == 0);
+        TAP_CHECK(PeerRun("sdc").caps(caps, 3).notify(note).start(&t) == 0);
         TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_ENDED | KOS_TASK_DEAD, t, note, nullptr)
                   == 0);
         int32_t alive = 1;
         bool const heard_alive = report_await(ep, &alive, sizeof(alive));
-        bool const ended = heard_alive and task_dead(t);
+        bool const ended = heard_alive and task_dead(t, note);
         TAP_CHECK(task_end(&t, STALL_TOLERANT_US, note) == 0);
         // main never opens the gate: only the child's death ends the grandchild.
         bool const gone = spaces_back(spaces0);
@@ -1976,19 +1974,19 @@ namespace selftest
         kos_task_t ta = KOS_TASK_NONE;
         kos_task_t tb = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.bound(&seated) and hold.task(&ta) and hold.task(&tb));
+        TAP_HOLD(hold.cap(&ep) and hold.notify(&seated) and hold.task(&ta) and hold.task(&tb));
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
-        TAP_CHECK(kos_notify_create(&seated) == 0 and kos_notify_bind(seated) == 0);
+        TAP_CHECK(kos_notify_create(&seated) == 0);
         kos_cap_grant const scaps[2] = {{ep, KOS_CAP_WAIT}, {seated, KOS_CAP_SIGNAL}};
         kos_cap_grant const ccaps[1] = {{ep, KOS_CAP_SIGNAL}};
         PeerHex const at_a = peer_hex(reinterpret_cast<uintptr_t>(ba));
         PeerHex const at_b = peer_hex(reinterpret_cast<uintptr_t>(bb));
-        TAP_CHECK(PeerRun(server, at_a.s).caps(scaps, 2).block(ba, PI_BLK).bound(seated).start(&ta)
+        TAP_CHECK(PeerRun(server, at_a.s).caps(scaps, 2).block(ba, PI_BLK).notify(seated).start(&ta)
                   == 0);
         uint32_t bits = 0;
-        TAP_CHECK(kos_notify_wait(~0u, after_us(STALL_TOLERANT_US), &bits) == 0);
+        TAP_CHECK(kos_notify_wait(seated, ~0u, after_us(STALL_TOLERANT_US), &bits) == 0);
         TAP_CHECK(await_pinned_park());
-        TAP_CHECK(PeerRun(client, at_b.s).caps(ccaps, 1).block(bb, PI_BLK).bound(seated).start(&tb)
+        TAP_CHECK(PeerRun(client, at_b.s).caps(ccaps, 1).block(bb, PI_BLK).notify(seated).start(&tb)
                   == 0);
         TAP_CHECK(peer_dead_status(ta) == 0 and peer_dead_status(tb) == 0);
         TAP_CHECK(task_end(&ta, STALL_TOLERANT_US, seated) == 0
@@ -2369,13 +2367,12 @@ namespace selftest
         uintptr_t addr;
     };
     uintptr_t g_wa_addr = 0; // the holder's task's copy, which its sibling reads
-    // A bound notification's wait: the gate main raises across tasks without a window, which
+    // A notification's wait: the gate main raises across tasks without a window, which
     // would change the lists the holder reads back.
     void wa_gate(kos_cap_t note)
     {
         uint32_t bits = 0;
-        (void)kos_notify_bind(note);
-        (void)kos_notify_wait(~0u, KOS_NEVER, &bits);
+        (void)kos_notify_wait(note, ~0u, KOS_NEVER, &bits);
     }
     void wa_holder(void*) // caps: E(SIGNAL)@0, hold@1
     {

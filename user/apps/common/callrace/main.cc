@@ -92,11 +92,9 @@ namespace
 
     void waker(void*)
     {
-        kos_notify_bind(g_note);
         g_callrace_armed = 1;
-        while (g_stop == 0)
+        while (g_stop == 0 and kos_notify_wait(g_note, NOTE_ALL, KOS_NEVER, nullptr) == 0)
         {
-            kos::notify_wait(NOTE_ALL);
             g_wakes = g_wakes + 1;
         }
     }

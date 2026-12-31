@@ -423,22 +423,12 @@ int kos_notify(kos_cap_t notify_cap)
         arch_syscall(KOS_SYS_NOTIFY, static_cast<uintptr_t>(notify_cap), 0, 0, 0, 0));
 }
 
-int kos_notify_bind(kos_cap_t notify_cap)
-{
-    return static_cast<int>(
-        arch_syscall(KOS_SYS_NOTIFY_BIND, static_cast<uintptr_t>(notify_cap), 0, 0, 0, 0));
-}
-
-int kos_notify_unbind(void)
-{
-    return static_cast<int>(arch_syscall(KOS_SYS_NOTIFY_UNBIND, 0, 0, 0, 0, 0));
-}
-
-int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
+int kos_notify_wait(kos_cap_t notify_cap, uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
 {
     uint64_t const limit = kos_limit_word(until.ns);
-    uint64_t const r = arch_syscall64(KOS_SYS_NOTIFY_WAIT, static_cast<uintptr_t>(mask),
-                                      kos_u64_lo(limit), kos_u64_hi(limit), 0, 0);
+    uint64_t const r = arch_syscall64(KOS_SYS_NOTIFY_WAIT, static_cast<uintptr_t>(notify_cap),
+                                      static_cast<uintptr_t>(mask), kos_u64_lo(limit),
+                                      kos_u64_hi(limit), 0);
     int const rc = static_cast<int32_t>(kos_u64_lo(r));
     if (out_bits != nullptr)
     {

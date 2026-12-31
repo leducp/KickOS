@@ -650,8 +650,7 @@ namespace
     void irq_waiter(void*) // caps: line(WAIT)@0, note@1
     {
         kos_cap_t const note = handed(1);
-        kos_notify_bind(note);
-        kos::notify_wait(NOTE_ALL);
+        kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
         log_put('W');
     }
     int g_irq_raised = -99;
@@ -1176,12 +1175,11 @@ namespace
     {
         kos_cap_t const irq = handed(0);
         kos_cap_t const note = handed(1);
-        kos_notify_bind(note);
         volatile int* const dev = static_cast<volatile int*>(mmio);
-        kos_sem_post(irqdrv_sem(mmio, IRQDRV_READY)); // bound to the object + about to park
+        kos_sem_post(irqdrv_sem(mmio, IRQDRV_READY)); // about to park
         for (int i = 0; i < 3; i++)
         {
-            kos::notify_wait(NOTE_ALL);
+            kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
             dev[1 + i] = dev[0];
             kos_irq_ack(irq);
             kos_sem_post(irqdrv_sem(mmio, IRQDRV_DONE));
@@ -1274,11 +1272,10 @@ namespace
     {
         kos_cap_t const irq = handed(0);
         kos_cap_t const note = handed(1);
-        kos_notify_bind(note);
         kos_sem_post(&g_irq_ready);
         for (int i = 0; i < 3; i++)
         {
-            kos::notify_wait(NOTE_ALL);
+            kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
             g_mask_serviced++;
             kos_sem_post(&g_done);  // phase A: serviced, line still MASKED, not yet acked
             kos_sem_wait(&g_irq_ready, KOS_NEVER); // main holds the masked window open
@@ -1302,7 +1299,7 @@ namespace
         hand(irq, note);
         drv = irq_spawn(mask_driver, nullptr, "maskdrv", IRQ_DRV_PRIO);
         TAP_CHECK(drv.valid());
-        // Driver is bound to the object, about to wait
+        // Driver is about to wait
         TAP_CHECK(kos_sem_wait(&g_irq_ready, after_us(STALL_TOLERANT_US)) == 0);
 
         TAP_CHECK(kos_irq_raise(irq) == 0);
@@ -1377,11 +1374,10 @@ namespace
     {
         kos_cap_t const irq = handed(0);
         kos_cap_t const note = handed(1);
-        kos_notify_bind(note);
         kos_sem_post(&g_irq_ready);
         for (int i = 0; i < 2; i++)
         {
-            kos::notify_wait(NOTE_ALL);
+            kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
             g_disc_serviced++;
             kos_sem_post(&g_done);  // phase A: serviced, MASKED, nothing retired yet
             kos_sem_wait(&g_irq_ready, KOS_NEVER); // main holds the masked window open
@@ -1458,11 +1454,11 @@ namespace
         // No Irq cap at all: this driver cannot ack even if it wanted to, so the rearm under
         // test can only be the one the wait issues over the bindings CHAINED on the object.
         kos_cap_t const note = handed(0);
-        kos_notify_bind(note);
         kos_sem_post(&g_irq_ready);
         for (int i = 0; i < 3; i++)
         {
-            kos::notify_wait(NOTE_ALL); // no ack: the next wait re-arms the chained line
+            // no ack: the next wait re-arms the chained line
+            kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
             g_autorearm_seen++;
             kos_sem_post(&g_done);
         }
@@ -1508,16 +1504,16 @@ namespace
     {
         kos_cap_t const irq = handed(0);
         kos_cap_t const note = handed(1);
-        kos_notify_bind(note);
         kos_sem_post(&g_irq_ready);
-        kos::notify_wait(NOTE_ALL);
+        kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
         kos_irq_ack(irq);
         kos_sem_post(&g_done); // acked; main raises the one mid-compute event
         kos_sem_wait(&g_irq_ready, KOS_NEVER); // main holds the compute until it has raised
-        kos::notify_wait(NOTE_ALL);
+        kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
         g_phantom_seen++;
         kos_sem_post(&g_done);
-        kos::notify_wait(NOTE_ALL);   // MUST block: only one event was raised, no phantom
+        // MUST block: only one event was raised, no phantom
+        kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
         g_phantom_seen++;      // reached only on a phantom wake (the bug)
         kos_sem_post(&g_done);
     }
@@ -2021,7 +2017,7 @@ namespace
         kos::thread::Handle last;
         {
             ArmHold hold;
-            TAP_HOLD(hold.cap(&ep) and hold.owned(m) and hold.bound(&note)
+            TAP_HOLD(hold.cap(&ep) and hold.owned(m) and hold.notify(&note)
                       and hold.task(&task) and hold.thread(&locker) and hold.thread(&last));
 #if KICKOS_HAVE_ASPACE
             TAP_HOLD(hold.mapped(&frame, &space, &va));
@@ -2031,8 +2027,8 @@ namespace
 #endif
             TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_sem_init(&g_ah_gate, 0) == 0);
             TAP_CHECK(kos_mutex_lock(m, KOS_NEVER) == 0);
-            TAP_CHECK(kos_notify_create(&note) == 0 and kos_notify_bind(note) == 0);
-            TAP_CHECK(PeerRun("hold").bound(note).start(&task) == 0);
+            TAP_CHECK(kos_notify_create(&note) == 0);
+            TAP_CHECK(PeerRun("hold").notify(note).start(&task) == 0);
             held_task = task;
             {
                 ArmHold quick(AH_PARK_US);
@@ -2059,15 +2055,6 @@ namespace
         TAP_CHECK(frame == KOS_CAP_NONE and space == KOS_CAP_NONE);
         TAP_CHECK(frames1 == frames0 and ranges1 == ranges0);
 #endif
-        kos_cap_t again = KOS_CAP_NONE;
-        TAP_CHECK(kos_notify_create(&again) == 0);
-        int const rebound = kos_notify_bind(again);
-        if (rebound == 0)
-        {
-            (void)kos_notify_unbind();
-        }
-        (void)kos_handle_close(again);
-        TAP_CHECK(rebound == 0);
     }
 
     // B(6) holds M1 and M2 while D(12) waits on M2 and H(20) on M1. Handing M2 to D, B must keep
@@ -2336,8 +2323,8 @@ namespace
         kos_cap_t note = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.bound(&note) and hold.task(&t));
-        TAP_CHECK(kos_notify_create(&note) == 0 and kos_notify_bind(note) == 0);
+        TAP_HOLD(hold.notify(&note) and hold.task(&t));
+        TAP_CHECK(kos_notify_create(&note) == 0);
         kos_cap_grant const caps[] = {{note, KOS_CAP_SIGNAL}, {note, KOS_CAP_SIGNAL}};
 
         // Two grants naming one slot: the second install would overwrite the first and
@@ -2365,37 +2352,275 @@ namespace
         // child_cap(1).
         uint16_t const at3[] = {CAPDEST_AT};
         PeerRun placed("cdest");
-        placed.bound(note).caps(caps, 1).p.cap_dest = at3;
+        placed.notify(note).caps(caps, 1).p.cap_dest = at3;
         TAP_CHECK(placed.start(&t) == 0);
         uint32_t bits = 0;
-        TAP_CHECK(kos_notify_wait(1u, after_us(STALL_TOLERANT_US), &bits) == 0 and bits == 1u);
+        TAP_CHECK(kos_notify_wait(note, 1u, after_us(STALL_TOLERANT_US), &bits) == 0
+                  and bits == 1u);
     }
 
-    // --- kos_notify_wait answers on the caller's binding ---------------------------------
+    // --- kos_notify_wait answers on the notification it names ---------------------------------
     // A refusal reports no bit and takes none: the raise is still pending after both.
-    void t_notify_wait_binding()
+    void t_notify_wait_answers()
     {
         TAP_ASK(.notifies = 1);
         kos_cap_t note = KOS_CAP_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.bound(&note));
+        TAP_HOLD(hold.notify(&note));
         uint32_t bits = NOTE_ALL;
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, KOS_POLL, &bits) == -KOS_EPERM and bits == 0u);
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, KOS_POLL, &bits) == -KOS_EBADF and bits == 0u);
         TAP_CHECK(kos_notify_create(&note) == 0);
+        TAP_CHECK(kos_notify(note) == 0 and kos_notify(note) == -KOS_EALREADY);
+        bits = NOTE_ALL;
+        TAP_CHECK(kos_notify_wait(note, 0u, KOS_POLL, &bits) == -KOS_EINVAL and bits == 0u);
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, KOS_POLL, &bits) == 0 and bits == 1u);
+        bits = NOTE_ALL;
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, KOS_POLL, &bits) == -KOS_EAGAIN and bits == 0u);
         TAP_CHECK(kos_notify(note) == 0);
-        // Holding the raised object is not being bound to it.
-        bits = NOTE_ALL;
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, KOS_POLL, &bits) == -KOS_EPERM and bits == 0u);
-        TAP_CHECK(kos_notify_bind(note) == 0);
-        bits = NOTE_ALL;
-        TAP_CHECK(kos_notify_wait(0u, KOS_POLL, &bits) == -KOS_EINVAL and bits == 0u);
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, KOS_POLL, &bits) == 0 and bits == 1u);
-        bits = NOTE_ALL;
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, KOS_POLL, &bits) == -KOS_EAGAIN and bits == 0u);
-        TAP_CHECK(kos_notify(note) == 0);
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, KOS_POLL, nullptr) == 0);
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, KOS_POLL, &bits) == -KOS_EAGAIN);
-        TAP_CHECK(kos_notify_unbind() == 0);
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, KOS_POLL, nullptr) == 0);
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, KOS_POLL, &bits) == -KOS_EAGAIN);
+    }
+
+    // --- Several threads wait on one notification ---------------------------------------
+    // Every thread on one core and above main, so a raise lets the thread it wakes run until it
+    // parks again before main goes on. Each appends its letter and the bits it got, or '!' and its
+    // letter where its wait was refused.
+    constexpr uint32_t NW_A = 1u << 0;
+    constexpr uint32_t NW_B = 1u << 1;
+    struct NwWaiter
+    {
+        char name;
+        uint32_t mask;
+        kos_monotonic_t until;
+        int32_t rc;
+    };
+    char g_nw_log[32];
+    uint32_t g_nw_n = 0;
+    kos_cap_t g_nw_note = KOS_CAP_NONE;
+    kos_cap_t g_nw_b = KOS_CAP_NONE;
+    void nw_put(char first, char second)
+    {
+        if (g_nw_n + 2u < sizeof(g_nw_log))
+        {
+            g_nw_log[g_nw_n] = first;
+            g_nw_log[g_nw_n + 1u] = second;
+            g_nw_n = g_nw_n + 2u;
+        }
+    }
+    void nw_waiter(void* arg)
+    {
+        NwWaiter* const w = static_cast<NwWaiter*>(arg);
+        uint32_t bits = 0;
+        while (true)
+        {
+            w->rc = kos_notify_wait(g_nw_note, w->mask, w->until, &bits);
+            if (w->rc != 0)
+            {
+                nw_put('!', w->name);
+                return;
+            }
+            nw_put(w->name, static_cast<char>('0' + bits));
+        }
+    }
+    kos::thread::Handle nw_start(NwWaiter* w, uint8_t prio)
+    {
+        return irq_spawn(nw_waiter, w, "nwait", prio);
+    }
+    // What was appended since the last call.
+    bool nw_logged(char const* want)
+    {
+        g_nw_log[g_nw_n] = '\0';
+        bool const same = strlen(want) == g_nw_n and memcmp(g_nw_log, want, g_nw_n) == 0;
+        if (not same)
+        {
+            tap::diag("waiters: got %s, wanted %s", g_nw_log, want);
+        }
+        g_nw_n = 0;
+        return same;
+    }
+    bool nw_open()
+    {
+        g_nw_n = 0;
+        return kos_notify_create(&g_nw_note) == 0
+               and kos_notify_badge(g_nw_note, 1u, &g_nw_b) == 0;
+    }
+
+    void t_notify_waiters_order()
+    {
+        kos::thread::Handle h[3];
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_nw_note) and hold.cap(&g_nw_b) and hold.thread(&h[0])
+                 and hold.thread(&h[1]) and hold.thread(&h[2]));
+        TAP_ASK(.workers = 3, .notifies = 1);
+        TAP_CHECK(nw_open());
+        static NwWaiter x = {};
+        static NwWaiter y = {};
+        static NwWaiter top = {};
+        x = {'x', NW_B, KOS_NEVER, 0};
+        y = {'y', NW_B, KOS_NEVER, 0};
+        top = {'T', NW_A, KOS_NEVER, 0};
+        h[0] = nw_start(&x, 12);
+        h[1] = nw_start(&y, 12);
+        h[2] = nw_start(&top, 13);
+        TAP_CHECK(h[0].valid() and h[1].valid() and h[2].valid());
+        // Equals take turns, the first parked first, and the higher thread that does not wait for
+        // the bit is left alone.
+        TAP_CHECK(kos_notify(g_nw_b) == 0);
+        TAP_CHECK(kos_notify(g_nw_b) == 0);
+        TAP_CHECK(kos_notify(g_nw_b) == 0);
+        TAP_CHECK(nw_logged("x2y2x2"));
+        TAP_CHECK(kos_notify(g_nw_note) == 0);
+        TAP_CHECK(nw_logged("T1"));
+        // A poll finds nothing where others wait, and takes no turn: the next raise is y's.
+        uint32_t bits = NOTE_ALL;
+        TAP_CHECK(kos_notify_wait(g_nw_note, NOTE_ALL, KOS_POLL, &bits) == -KOS_EAGAIN);
+        TAP_CHECK(bits == 0u and nw_logged(""));
+        TAP_CHECK(kos_notify(g_nw_b) == 0);
+        TAP_CHECK(nw_logged("y2"));
+        TAP_CHECK(h[2].cancel(KOS_CANCEL_KILL) == 0 and thread_end(&h[2]) == 0);
+        TAP_CHECK(nw_logged("!T") and top.rc == -KOS_ECANCELED);
+        // Parked last, and the highest: it goes first.
+        top.mask = NW_A | NW_B;
+        h[2] = nw_start(&top, 13);
+        TAP_CHECK(h[2].valid());
+        TAP_CHECK(kos_notify(g_nw_b) == 0);
+        TAP_CHECK(nw_logged("T2"));
+        TAP_CHECK(hold.close(&g_nw_b) == 0 and hold.close(&g_nw_note) == 0);
+        TAP_CHECK(thread_end(&h[0]) == 0 and thread_end(&h[1]) == 0 and thread_end(&h[2]) == 0);
+        TAP_CHECK(x.rc == -KOS_EBADF and y.rc == -KOS_EBADF and top.rc == -KOS_EBADF);
+    }
+
+    // A waiter that leaves by its deadline, a cancel or a slay takes nothing along.
+    kos::thread::Handle g_nw_victim;
+    int32_t g_nw_polled = 0;
+    void nw_slayer(void*)
+    {
+        // Above the waiter: the raise chooses it, and it is slain before it runs. Its bit is not
+        // there for a poll meanwhile.
+        (void)kos_notify(g_nw_b);
+        g_nw_polled = kos_notify_wait(g_nw_note, NW_B, KOS_POLL, nullptr);
+        (void)g_nw_victim.cancel(KOS_CANCEL_SLAY);
+    }
+    void t_notify_waiters_leave()
+    {
+        kos::thread::Handle h[3];
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_nw_note) and hold.cap(&g_nw_b) and hold.thread(&h[0])
+                 and hold.thread(&h[1]) and hold.thread(&h[2]));
+        TAP_ASK(.workers = 3, .notifies = 1);
+        TAP_CHECK(nw_open());
+        static NwWaiter late = {};
+        static NwWaiter gone = {};
+        static NwWaiter stays = {};
+        late = {'l', NW_B, after_us(20000), 0};
+        gone = {'g', NW_B, KOS_NEVER, 0};
+        stays = {'s', NW_B, KOS_NEVER, 0};
+        h[0] = nw_start(&stays, 12);
+        h[1] = nw_start(&late, 14);
+        h[2] = nw_start(&gone, 13);
+        TAP_CHECK(h[0].valid() and h[1].valid() and h[2].valid());
+        TAP_CHECK(thread_end(&h[1]) == 0);
+        TAP_CHECK(nw_logged("!l") and late.rc == -KOS_ETIMEDOUT);
+        TAP_CHECK(h[2].cancel(KOS_CANCEL_KILL) == 0 and thread_end(&h[2]) == 0);
+        TAP_CHECK(nw_logged("!g") and gone.rc == -KOS_ECANCELED);
+        TAP_CHECK(kos_notify(g_nw_b) == 0);
+        TAP_CHECK(nw_logged("s2"));
+
+        // Chosen and slain before it ran: the bit goes to the thread that still waits.
+        h[2] = nw_start(&gone, 13);
+        TAP_CHECK(h[2].valid());
+        g_nw_victim = h[2];
+        h[1] = irq_spawn(nw_slayer, nullptr, "nwslay", 14);
+        TAP_CHECK(h[1].valid() and thread_end(&h[1]) == 0 and thread_end(&h[2]) == 0);
+        TAP_CHECK(g_nw_polled == -KOS_EAGAIN);
+        TAP_CHECK(nw_logged("s2"));
+        // With nobody left, it is pending.
+        g_nw_victim = h[0];
+        h[1] = irq_spawn(nw_slayer, nullptr, "nwslay", 14);
+        TAP_CHECK(h[1].valid() and thread_end(&h[1]) == 0 and thread_end(&h[0]) == 0);
+        uint32_t bits = 0;
+        TAP_CHECK(nw_logged(""));
+        TAP_CHECK(kos_notify_wait(g_nw_note, NOTE_ALL, KOS_POLL, &bits) == 0 and bits == NW_B);
+    }
+
+    // A receive that accepts bits is one waiter among others. caps: the endpoint is main's.
+    kos_cap_t g_nw_ep = KOS_CAP_NONE;
+    int32_t volatile g_nw_recv = 0;
+    void nw_receiver(void*)
+    {
+        struct kos_reply_recv_opts opts;
+        kos_reply_recv_opts_init(&opts, g_nw_ep, KOS_RECV_NO_INFO, KOS_NEVER);
+        opts.notify_cap = g_nw_note;
+        char msg[4];
+        while (true)
+        {
+            opts.notify = NW_A | NW_B;
+            int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg,
+                                             kos_call_lens_pack(0, sizeof(msg)), &opts);
+            g_nw_recv = n;
+            if (n < 0 and n != -KOS_ENOTIFY)
+            {
+                nw_put('!', 'r');
+                return;
+            }
+            nw_put('r', static_cast<char>('0' + opts.notify));
+        }
+    }
+    void t_notify_waiters_recv()
+    {
+        kos::thread::Handle h[2];
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&g_nw_note) and hold.cap(&g_nw_b) and hold.cap(&g_nw_ep)
+                 and hold.thread(&h[0]) and hold.thread(&h[1]));
+        TAP_ASK(.workers = 2, .endpoints = 1, .notifies = 1);
+        TAP_CHECK(nw_open());
+        TAP_CHECK(kos_endpoint_create(&g_nw_ep) == 0);
+        static NwWaiter plain = {};
+        plain = {'p', NW_B, KOS_NEVER, 0};
+        h[0] = nw_start(&plain, 12);
+        h[1] = irq_spawn(nw_receiver, nullptr, "nwrecv", 13);
+        TAP_CHECK(h[0].valid() and h[1].valid());
+        TAP_CHECK(kos_notify(g_nw_b) == 0);
+        TAP_CHECK(nw_logged("r2"));
+        // Off its endpoint and back on it: a message still finds it, and so does a bit after that.
+        TAP_CHECK(kos_send(g_nw_ep, "m", 1, after_us(STALL_TOLERANT_US)) == 1);
+        TAP_CHECK(nw_logged("r0"));
+        TAP_CHECK(kos_notify(g_nw_note) == 0);
+        TAP_CHECK(nw_logged("r1"));
+        TAP_CHECK(h[1].cancel(KOS_CANCEL_KILL) == 0 and thread_end(&h[1]) == 0);
+        TAP_CHECK(nw_logged("!r") and g_nw_recv == -KOS_ECANCELED);
+        TAP_CHECK(kos_notify(g_nw_b) == 0);
+        TAP_CHECK(nw_logged("p2"));
+        TAP_CHECK(hold.close(&g_nw_b) == 0 and hold.close(&g_nw_note) == 0);
+        TAP_CHECK(thread_end(&h[0]) == 0);
+        TAP_CHECK(nw_logged("!p") and plain.rc == -KOS_EBADF);
+    }
+
+    // The last capability to wait ends the waits, with an attached line and a capability to signal
+    // still there.
+    void t_notify_waiters_end()
+    {
+        kos_cap_t line = KOS_CAP_NONE;
+        kos::thread::Handle h[2];
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&line) and hold.cap(&g_nw_note) and hold.cap(&g_nw_b)
+                 and hold.cap(&g_nw_ep) and hold.thread(&h[0]) and hold.thread(&h[1]));
+        TAP_ASK_LINE(&line, .workers = 2, .endpoints = 1, .notifies = 1, .irq_line = IRQ_CTX_LINE);
+        TAP_CHECK(nw_open());
+        TAP_CHECK(kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, g_nw_note, nullptr) == 0);
+        TAP_CHECK(kos_endpoint_create(&g_nw_ep) == 0);
+        static NwWaiter plain = {};
+        plain = {'p', NW_B, KOS_NEVER, 0};
+        h[0] = nw_start(&plain, 13);
+        h[1] = irq_spawn(nw_receiver, nullptr, "nwrecv", 12);
+        TAP_CHECK(h[0].valid() and h[1].valid());
+        TAP_CHECK(kos_cap_narrow(g_nw_b, KOS_CAP_SIGNAL) == 0);
+        TAP_CHECK(nw_logged(""));
+        TAP_CHECK(hold.close(&g_nw_note) == 0);
+        TAP_CHECK(thread_end(&h[0]) == 0 and thread_end(&h[1]) == 0);
+        TAP_CHECK(nw_logged("!p!r"));
+        TAP_CHECK(plain.rc == -KOS_EBADF and g_nw_recv == -KOS_EBADF);
+        TAP_CHECK(kos_notify(g_nw_b) == 0);
     }
 
     // --- One driver per line: a second claim on a bound line is refused --------
@@ -2421,31 +2646,29 @@ namespace
         kos_cap_t note = KOS_CAP_NONE;
         kos_cap_t other = KOS_CAP_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&line) and hold.bound(&note) and hold.cap(&other));
+        TAP_HOLD(hold.cap(&line) and hold.notify(&note) and hold.cap(&other));
         TAP_ASK_LINE(&line, .notifies = 1, .irq_line = DISCARD_LINE);
         note = notify_for_line(line);
         TAP_CHECK(note != KOS_CAP_NONE);
         TAP_CHECK(kos_notify_badge(note, 1, &other) == 0);
-        TAP_CHECK(kos_notify_bind(note) == 0);
         uint32_t first = 0;
         uint32_t before = 0;
         uint32_t after = 0;
         uint32_t acked = 0;
         TAP_CHECK(kos_irq_ack(line) == 0);
         TAP_CHECK(kos_irq_raise(line) == 0);
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, after_us(STALL_TOLERANT_US), &first) == 0
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, after_us(STALL_TOLERANT_US), &first) == 0
                   and first == 1u);
         TAP_CHECK(kos_irq_raise(line) == 0);
         TAP_CHECK(kos_notify(other) == 0);
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, after_us(STALL_TOLERANT_US), &before) == 0
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, after_us(STALL_TOLERANT_US), &before) == 0
                   and before == 2u);
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, after_us(STALL_TOLERANT_US), &after) == 0
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, after_us(STALL_TOLERANT_US), &after) == 0
                   and after == 1u);
         TAP_CHECK(kos_irq_raise(line) == 0);
         TAP_CHECK(kos_irq_ack(line) == 0);
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, after_us(STALL_TOLERANT_US), &acked) == 0
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, after_us(STALL_TOLERANT_US), &acked) == 0
                   and acked == 1u);
-        TAP_CHECK(kos_notify_unbind() == 0);
     }
 
     // --- The tier-1 mint is gated on KOS_AUTH_IRQ ------------------------------
@@ -2532,40 +2755,34 @@ namespace
         TAP_CHECK(hold.close(&second) == 0);
     }
 
-    // Notification handover across a death: the first server binds, takes a raise it never
-    // consumes, and dies. The pending bits live in the object, not the TCB, so the
-    // successor's bind finds them. main's capability keeps the object and the line alive
-    // across the gap.
+    // Notification handover across a death: the first server takes one event and ends, and the
+    // next event finds nobody waiting. The pending bits live in the object, not the TCB, so the
+    // successor's wait finds them. main's capability keeps the object and the line alive across
+    // the gap.
     constexpr int HANDOVER_LINE = CLAIM_GATE_LINE;
     Atomic<int32_t, Order::RELAXED> g_ho_first{-99}; // event inherited from the first server
     Atomic<int32_t, Order::RELAXED> g_ho_second{-99}; // event after rearming
-    Atomic<uint32_t, Order::RELAXED> g_ho_bound{0};
-    kos_sem_t g_ho_release = KOS_SEM_INIT(0);
+    Atomic<int32_t, Order::RELAXED> g_ho_left{-99}; // the first server's own event
 
     // caps: note@0. The LINE is not delegated: the successor's own wait is what rearms it,
     // which is the second half of this arm.
     void ho_leaver(void*)
     {
-        g_ho_bound = static_cast<uint32_t>(kos_notify_bind(handed(0)) == 0);
-        kos_sem_post(&g_irq_ready); // bound; main may raise
-        // exit with the raise unconsumed and the binding still held
-        kos_sem_wait(&g_ho_release, KOS_NEVER);
+        g_ho_left = kos_notify_wait(handed(0), NOTE_ALL, after_us(STALL_TOLERANT_US), nullptr);
     }
     void ho_successor(void*)
     {
-        (void)kos_notify_bind(handed(0));
         uint32_t bits = 0;
-        // main raises nothing between binds, so this must be the pending raise the leaver
-        // left behind.
-        g_ho_first = kos_notify_wait(NOTE_ALL, after_us(STALL_TOLERANT_US), &bits);
+        // main raises nothing before this wait returns, so it is the raise nobody waited for.
+        g_ho_first = kos_notify_wait(handed(0), NOTE_ALL, after_us(STALL_TOLERANT_US), &bits);
         kos_sem_post(&g_irq_ready); // main may raise the second event
-        g_ho_second = kos_notify_wait(NOTE_ALL, after_us(STALL_TOLERANT_US), &bits);
+        g_ho_second = kos_notify_wait(handed(0), NOTE_ALL, after_us(STALL_TOLERANT_US), &bits);
     }
     void t_irq_server_handover()
     {
         g_ho_first = -99;
         g_ho_second = -99;
-        g_ho_bound = 0;
+        g_ho_left = -99;
         kos_cap_t line = KOS_CAP_NONE;
         kos_cap_t note = KOS_CAP_NONE;
         kos::thread::Handle first;
@@ -2579,15 +2796,14 @@ namespace
         // Arm the claimed line before the raise.
         TAP_CHECK(kos_irq_ack(line) == 0);
         TAP_CHECK(kos_sem_init(&g_irq_ready, 0) == 0);
-        TAP_CHECK(kos_sem_init(&g_ho_release, 0) == 0);
         hand(note);
         first = irq_spawn(ho_leaver, nullptr, "hoL", 15);
         TAP_CHECK(first.valid());
-        // first server is bound
-        TAP_CHECK(kos_sem_wait(&g_irq_ready, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(kos_irq_raise(line) == 0);
-        kos_sem_post(&g_ho_release); // exit with the event pending
         TAP_CHECK(thread_end(&first) == 0);
+        // Reopened by main, the line fires with nobody waiting.
+        TAP_CHECK(kos_irq_ack(line) == 0);
+        TAP_CHECK(kos_irq_raise(line) == 0);
         hand(note);
         second = irq_spawn(ho_successor, nullptr, "hoS", 15);
         TAP_CHECK(second.valid());
@@ -2595,11 +2811,11 @@ namespace
         TAP_CHECK(kos_sem_wait(&g_irq_ready, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(kos_irq_raise(line) == 0);
         TAP_CHECK(hold.joined());
-        tap::diag("handover: bound %u, inherited %d, next raise %d",
-                  static_cast<unsigned>(g_ho_bound.load()),
+        tap::diag("handover: first server %d, inherited %d, next raise %d",
+                  static_cast<int>(g_ho_left.load()),
                   static_cast<int>(g_ho_first.load()),
                   static_cast<int>(g_ho_second.load()));
-        TAP_CHECK(g_ho_bound.load() == 1u);
+        TAP_CHECK(g_ho_left.load() == 0);
         TAP_CHECK(g_ho_first.load() == 0);
         TAP_CHECK(g_ho_second.load() == 0);
         TAP_CHECK(hold.close(&line) == 0);
@@ -2618,9 +2834,9 @@ namespace
     void stale_driver(void*) // caps: line(WAIT)@0, note@1
     {
         kos_cap_t const note = handed(1);
-        kos_notify_bind(note);
         kos_sem_post(&g_irq_ready);
-        kos::notify_wait(NOTE_ALL);    // first arm discards the latch, then MUST block
+        // first arm discards the latch, then MUST block
+        kos_notify_wait(note, NOTE_ALL, KOS_NEVER, nullptr);
         g_stale_seen++;         // only after main raises a REAL event
     }
     void t_irq_stale_register()
@@ -2642,7 +2858,7 @@ namespace
         hand(irq, note);
         drv = irq_spawn(stale_driver, nullptr, "staleirq", IRQ_DRV_PRIO);
         TAP_CHECK(drv.valid());
-        // Driver is bound, about to take its first wait
+        // Driver is about to take its first wait
         TAP_CHECK(kos_sem_wait(&g_irq_ready, after_us(STALL_TOLERANT_US)) == 0);
         bool no_phantom = true;
 #if KICKOS_KERNEL_CORES > 1
@@ -4533,7 +4749,7 @@ namespace
     void cd_kid_await()
     {
         uint32_t bits = 0;
-        (void)kos_notify_wait(NOTE_ALL, KOS_NEVER, &bits);
+        (void)kos_notify_wait(g_cd_kidnote, NOTE_ALL, KOS_NEVER, &bits);
     }
     void cd_worker(void*) // UNPRIVILEGED
     {
@@ -4544,7 +4760,6 @@ namespace
         write_rest(CD_LIT, lit_len, lit_took);
 
         (void)kos_notify_create(&g_cd_kidnote);
-        (void)kos_notify_bind(g_cd_kidnote);
         // A child NAMED from .rodata: the kernel bounds + copies the string. Userspace
         // cannot read a TCB name back, so acceptance shows as the child running.
         // Each grandchild is joined before the next spawn: it holds a slot and a stack the next spawn
@@ -4582,7 +4797,6 @@ namespace
             g_cd_neg_ran[i] = 1;
         }
 #endif
-        (void)kos_notify_unbind();
         (void)kos_handle_close(g_cd_kidnote);
     }
 
@@ -4621,7 +4835,7 @@ namespace
         kos_cap_t line = KOS_CAP_NONE;
         kos_cap_t note = KOS_CAP_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&line) and hold.bound(&note));
+        TAP_HOLD(hold.cap(&line) and hold.notify(&note));
         TAP_ASK_LINE(&line, .notifies = 1, .irq_line = CLAIM_GATE_LINE);
         int named = 0;
         [[maybe_unused]] bool timer_named = false;
@@ -4685,14 +4899,13 @@ namespace
         // CLAIM_GATE_LINE, free outside its own arm: attached, armed, fired and closed here.
         note = notify_for_line(line);
         TAP_CHECK(note != KOS_CAP_NONE);
-        TAP_CHECK(kos_notify_bind(note) == 0);
         TAP_CHECK(kos_irq_ack(line) == 0); // a claim leaves the line masked
         // The control for the refusal above: an ordinary line is claimed, raised and delivered.
         TAP_CHECK(kos_irq_raise(line) == 0);
         uint32_t bits = 0;
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, after_us(STALL_TOLERANT_US), &bits) == 0 and bits != 0);
+        TAP_CHECK(kos_notify_wait(note, NOTE_ALL, after_us(STALL_TOLERANT_US), &bits) == 0
+                  and bits != 0);
         TAP_CHECK(kos_irq_ack(line) == 0);
-        TAP_CHECK(kos_notify_unbind() == 0);
         TAP_CHECK(hold.close(&note) == 0);
         TAP_CHECK(hold.close(&line) == 0);
     }
@@ -5006,7 +5219,6 @@ namespace
         TAP_CHECK(w.valid());
         TAP_CHECK(thread_end(&w) == 0);
         TAP_CHECK(kos_notify(handed(0)) == 0);
-        TAP_CHECK(kos_notify_bind(handed(0)) == 0);
         g_ht_seen = -99;
         g_ht_closed = -99;
         g_ht_stale = -99;
@@ -5018,16 +5230,11 @@ namespace
         TAP_CHECK(g_ht_stale == -KOS_EBADF);
         TAP_CHECK(kos_notify(handed(0)) == -KOS_EBADF);
         TAP_CHECK(kos_handle_close(handed(0)) == -KOS_EBADF);
-        TAP_CHECK(kos_notify_unbind() == 0);
-        TAP_CHECK(kos_notify_unbind() == -KOS_EPERM);
         TAP_CHECK(kos_notify_create(&g_handed[0]) == 0);
-        TAP_CHECK(kos_notify_bind(handed(0)) == 0);
-        TAP_CHECK(kos_notify_unbind() == 0);
     }
 
-    // What a worker opened outlives it: its line still raises its notification, which main can bind
-    // once the worker's binding went with it, and its endpoint, which it served, takes main as its
-    // next server.
+    // What a worker opened outlives it: its line still raises its notification, which main waits on,
+    // and its endpoint, which it served, takes main as its next server.
     int g_wl_rc = -99;
     void wl_opener(void*) // leaves line@0, note@1, E@2
     {
@@ -5037,11 +5244,6 @@ namespace
             return;
         }
         g_handed[1] = notify_for_line(handed(0));
-        g_wl_rc = kos_notify_bind(handed(1));
-        if (g_wl_rc != 0)
-        {
-            return;
-        }
         g_wl_rc = kos_endpoint_create(&g_handed[2]);
         if (g_wl_rc != 0)
         {
@@ -5059,7 +5261,7 @@ namespace
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.cap(&line) and hold.cap(&g_handed[0]) and hold.cap(&g_handed[2])
-                 and hold.bound(&g_handed[1]) and hold.thread(&w));
+                 and hold.notify(&g_handed[1]) and hold.thread(&w));
         TAP_ASK_LINE(&line, .workers = 1, .endpoints = 1, .notifies = 1, .irq_line = HANDOVER_LINE);
         // The worker claims it for itself.
         TAP_CHECK(hold.close(&line) == 0);
@@ -5068,11 +5270,10 @@ namespace
         TAP_CHECK(w.valid());
         TAP_CHECK(thread_end(&w) == 0);
         TAP_CHECK(g_wl_rc == -KOS_EAGAIN); // its last call, a receive that found nothing
-        TAP_CHECK(kos_notify_bind(handed(1)) == 0);
         TAP_CHECK(kos_irq_ack(handed(0)) == 0);
         TAP_CHECK(kos_irq_raise(handed(0)) == 0);
         uint32_t bits = 0;
-        TAP_CHECK(kos_notify_wait(NOTE_ALL, after_us(STALL_TOLERANT_US), &bits) == 0
+        TAP_CHECK(kos_notify_wait(handed(1), NOTE_ALL, after_us(STALL_TOLERANT_US), &bits) == 0
                   and bits == 1u);
         g_ep = handed(2);
         g_ep_sn = -99;
@@ -5105,8 +5306,9 @@ namespace
         uint32_t buf = 0;
         struct kos_reply_recv_opts o;
         kos_reply_recv_opts_init(&o, handed(0), 0, KOS_NEVER);
-        if (reinterpret_cast<uintptr_t>(arg) == RE_NOTIFY_OPEN and kos_notify_bind(handed(1)) == 0)
+        if (reinterpret_cast<uintptr_t>(arg) == RE_NOTIFY_OPEN)
         {
+            o.notify_cap = handed(1);
             o.notify = NOTE_ALL;
         }
         g_re_rc = kos_reply_recv(KOS_REPLY_NONE, &buf, kos_call_lens_pack(0, sizeof(buf)), &o);
@@ -6660,7 +6862,7 @@ namespace
         TAP_CHECK(g_f4_served.load() == F4_CALLS);
     }
 
-    // Raise two bound IRQs, consume both bits, then repeat to verify rearming.
+    // Raise two watched IRQs, consume both bits, then repeat to verify rearming.
     // Use a deadline so a failure reports instead of hanging. These lines are
     // not held by other tests while this test runs.
     constexpr uint32_t FRN_WAIT_US = STALL_TOLERANT_US;
@@ -6686,10 +6888,6 @@ namespace
     void frr_notify_server(void*) // caps: E(WAIT)@0, note@1
     {
         char buf[16];
-        if (kos_notify_bind(handed(1)) != 0)
-        {
-            return;
-        }
         uint32_t const m1 = FRN_BIT1;
         uint32_t const m2 = FRN_BIT2;
         g_frn_mask = m1 | m2;
@@ -6698,6 +6896,7 @@ namespace
         struct kos_reply_recv_opts opts;
         memset(&opts, 0, sizeof(opts));
         opts.ep = handed(0);
+        opts.notify_cap = handed(1);
         for (int round = 0; round < 3; round++)
         {
             // Wait on a semaphore while main raises both IRQs. Semaphore waits
@@ -6745,12 +6944,8 @@ namespace
     void irqto_worker(void*) // caps: note(FULL)@0
     {
         kos_cap_t const note = handed(0);
-        if (kos_notify_bind(note) != 0)
-        {
-            return;
-        }
         uint32_t bits = 0;
-        g_irqto_rc = kos::notify_wait_for(NOTE_ALL, std::chrono::milliseconds{20}, &bits);
+        g_irqto_rc = kos_notify_wait(note, NOTE_ALL, after_us(20000), &bits);
     }
     void t_irq_wait_timeout()
     {
@@ -6779,15 +6974,12 @@ namespace
     void frp_server(void*) // caps: E(WAIT)@0, note@1
     {
         char buf[16];
-        if (kos_notify_bind(handed(1)) != 0)
-        {
-            return;
-        }
         uint32_t const mask = FRN_BIT1; // main attached the line through an unbadged copy
         g_frp_mask = mask;
         struct kos_reply_recv_opts opts;
         memset(&opts, 0, sizeof(opts));
         opts.ep = handed(0);
+        opts.notify_cap = handed(1);
         opts.notify = mask; // no event pending; this receive must park
         opts.until = after_us(FRN_WAIT_US);
         g_frp_rc =
@@ -7816,7 +8008,7 @@ namespace
         }
         // An object cap narrows too: the notification keeps SIGNAL and gives up the rest.
         if (kos_cap_narrow(child_cap(0), KOS_CAP_SIGNAL) != 0 or kos_notify(child_cap(0)) != 0
-            or kos_notify_bind(child_cap(0)) != -KOS_EACCES)
+            or kos_notify_wait(child_cap(0), NOTE_ALL, KOS_POLL, nullptr) != -KOS_EACCES)
         {
             return 3;
         }
@@ -8602,7 +8794,7 @@ namespace
         kos_task_t task = KOS_TASK_NONE;
         kos_cap_t n = KOS_CAP_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.task(&task) and hold.bound(&n));
+        TAP_HOLD(hold.task(&task) and hold.notify(&n));
         // The out-pointer is validated BEFORE the task exists: a null one is malformed and a
         // misaligned one would take a privileged store the kernel must not make. Checked first,
         // because a create that cannot deliver its handle leaves a task nothing can name.
@@ -8624,7 +8816,7 @@ namespace
         // the arena.
         TAP_CHECK(kos_task_slay(1u) == -KOS_EBADF);
         TAP_CHECK(kos_task_slay(2u) == -KOS_EBADF);
-        TAP_CHECK(kos_notify_create(&n) == 0 and kos_notify_bind(n) == 0);
+        TAP_CHECK(kos_notify_create(&n) == 0);
         TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, task, n, nullptr) == 0);
         kos_task_t const killed = task;
         TAP_CHECK(kos_task_slay(task) == 0);
@@ -8635,7 +8827,7 @@ namespace
                    and (right_after & KOS_TASK_DEAD) == 0)
                   or right_after == -KOS_EBADF);
         uint32_t bits = 0;
-        TAP_CHECK(kos_notify_wait(1u, after_us(ARM_SLAY_US), &bits) == 0 and bits == 1u);
+        TAP_CHECK(kos_notify_wait(n, 1u, after_us(ARM_SLAY_US), &bits) == 0 and bits == 1u);
         // Dead, the handle names nothing, to a read as to a second slay, which is not idempotent
         // and must not be.
         TAP_CHECK(kos_task_state(killed, nullptr) == -KOS_EBADF);
@@ -8697,8 +8889,8 @@ namespace
     // --- The creator's reports: the end, and the death ------------------------------------
     // A worker holding the task authority is the creator, so the reports go to whoever armed
     // and never to main by name.
-    // It arms the watch with a badged copy of a notification it binds and closes the copy: the
-    // watch names the object, and the binding still receives through it. The entry waits on an
+    // It arms the watch with a badged copy of its notification and closes the copy: the watch
+    // names the object, and the worker still waits on it through its own capability. The entry waits on an
     // endpoint, which reports nothing; its exit reports the end and then the death. The
     // "nothing" is read with no wait once the creator's send was taken, the entry then held on
     // the endpoint until the creator's next send there. The state follows each step, and a
@@ -8748,7 +8940,7 @@ namespace
         uint32_t bits = 0;
         kos_cap_grant const caps[] = {{ep, KOS_CAP_WAIT}, {other, KOS_CAP_WAIT}};
         kos_task_t t = KOS_TASK_NONE;
-        r->setup = PeerRun("tw").caps(caps, 2).bound(n).start(&t, "stserve");
+        r->setup = PeerRun("tw").caps(caps, 2).notify(n).start(&t, "stserve");
         if (r->setup != 0)
         {
             return;
@@ -8763,21 +8955,21 @@ namespace
         r->closed = kos_handle_close(badged);
         r->before = kos_task_state(t, nullptr);
         (void)kos_send(other, "x", 1, until);
-        r->quiet = kos_notify_wait(mask, KOS_POLL, &bits);
+        r->quiet = kos_notify_wait(n, mask, KOS_POLL, &bits);
         r->quiet_state = kos_task_state(t, nullptr);
         (void)kos_send(other, "x", 1, until);
-        r->ready = kos_notify_wait(mask, until, &r->ready_bits);
+        r->ready = kos_notify_wait(n, mask, until, &r->ready_bits);
         r->ready_state = kos_task_state(t, nullptr);
         (void)kos_send(ep, "x", 1, until);
         (void)kos_send(ep, "x", 1, until);
-        r->again = kos_notify_wait(mask, KOS_POLL, &bits);
+        r->again = kos_notify_wait(n, mask, KOS_POLL, &bits);
         (void)kos_send(other, "x", 1, until);
-        r->ended = kos_notify_wait(mask, until, &r->ended_bits);
+        r->ended = kos_notify_wait(n, mask, until, &r->ended_bits);
         r->ended_state = kos_task_state(t, nullptr);
         r->dead = 0;
         if (r->ended_state >= 0 and (r->ended_state & KOS_TASK_DEAD) == 0)
         {
-            r->dead = kos_notify_wait(mask, until, &bits);
+            r->dead = kos_notify_wait(n, mask, until, &bits);
         }
         r->dead_state = kos_task_state(t, nullptr);
         r->killed = kos_task_slay(t);
@@ -8789,11 +8981,9 @@ namespace
         kos_cap_t ep = KOS_CAP_NONE;
         kos_cap_t other = KOS_CAP_NONE;
         if (kos_notify_create(&n) == 0
-            and kos_endpoint_create(&ep) == 0 and kos_endpoint_create(&other) == 0
-            and kos_notify_bind(n) == 0)
+            and kos_endpoint_create(&ep) == 0 and kos_endpoint_create(&other) == 0)
         {
             tw_play(n, ep, other, &g_tw, deadline_in(TW_CHAIN * STALL_TOLERANT_US));
-            (void)kos_notify_unbind();
         }
         (void)kos_handle_close(n);
         (void)kos_handle_close(ep);
@@ -8938,7 +9128,7 @@ namespace
         kos_task_t t = KOS_TASK_NONE;
         kos::thread::Handle stranger;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ready) and hold.bound(&n) and hold.task(&t)
+        TAP_HOLD(hold.cap(&ready) and hold.notify(&n) and hold.task(&t)
                  and hold.thread(&stranger));
         TAP_CHECK(kos_endpoint_create(&ready) == 0);
         TAP_CHECK(kos_notify_create(&n) == 0);
@@ -8946,7 +9136,6 @@ namespace
         TAP_CHECK(PeerRun("txret").caps(caps, 1).start(&t) == 0);
         constexpr uint32_t mask = 1u << TW_BIT;
         kos_cap_t badged = KOS_CAP_NONE;
-        int const bound = kos_notify_bind(n);
         int armed = kos_notify_badge(n, TW_BIT, &badged);
         if (armed == 0)
         {
@@ -8965,13 +9154,13 @@ namespace
         char spun = 0;
         bool const heard = report_await(ready, &spun, 1);
         uint32_t bits = 0;
-        int const ended = kos_notify_wait(mask, after_us(TX_WAIT_US), &bits);
+        int const ended = kos_notify_wait(n, mask, after_us(TX_WAIT_US), &bits);
         int const state = kos_task_state(t, nullptr);
         bool const dead = tx_await(t, KOS_TASK_DEAD);
         int const later = kos_task_state(t, &status);
         kos_task_t const stale = t;
         int const slain = task_end(&t, TX_WAIT_US, n);
-        TAP_CHECK(bound == 0 and armed == 0);
+        TAP_CHECK(armed == 0);
         // A live task leaves the status untouched.
         TAP_CHECK(live >= 0 and (live & KOS_TASK_ENDED) == 0 and live_status == -99);
         TAP_CHECK(g_tx_stranger == -KOS_EPERM);
@@ -9065,13 +9254,12 @@ namespace
         kos_task_t t = KOS_TASK_NONE;
         kos_task_t next = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.bound(&n) and hold.task(&t) and hold.task(&next));
+        TAP_HOLD(hold.notify(&n) and hold.task(&t) and hold.task(&next));
         TAP_CHECK(kos_notify_create(&n) == 0);
         TAP_CHECK(PeerRun("pdslow").start(&t) == 0);
         constexpr uint32_t mask = 1u << TW_BIT;
         constexpr uint32_t startable = 1u << PEER_START_BIT;
         kos_cap_t badged = KOS_CAP_NONE;
-        int const bound = kos_notify_bind(n);
         int armed = kos_notify_badge(n, TW_BIT, &badged);
         if (armed == 0)
         {
@@ -9079,7 +9267,7 @@ namespace
         }
         (void)kos_handle_close(badged);
         uint32_t bits = 0;
-        int const ended = kos_notify_wait(mask, after_us(TX_WAIT_US), &bits);
+        int const ended = kos_notify_wait(n, mask, after_us(TX_WAIT_US), &bits);
         int const state = kos_task_state(t, nullptr);
         PeerRun spawn("pdspawn");
         int const refused = spawn.try_start("peer0", &next);
@@ -9103,7 +9291,7 @@ namespace
             (void)kos_handle_close(badged);
             if (watch == 0)
             {
-                waited = kos_notify_wait(startable, after_us(TX_WAIT_US), &woke);
+                waited = kos_notify_wait(n, startable, after_us(TX_WAIT_US), &woke);
                 (void)kos_handle_close(watch_cap);
                 started = spawn.try_start("peer0", &next);
             }
@@ -9119,7 +9307,7 @@ namespace
         {
             status = peer_dead_status(next);
         }
-        TAP_CHECK(bound == 0 and armed == 0 and ended == 0 and bits == mask);
+        TAP_CHECK(armed == 0 and ended == 0 and bits == mask);
         if (state < 0 or (state & KOS_TASK_DEAD) != 0)
         {
             TAP_SKIP_VACUOUS("peer0 was dead before the next start");
@@ -9797,7 +9985,7 @@ namespace
         kos_task_t t = KOS_TASK_NONE;
         kos_task_t next = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.cap(&release) and hold.bound(&note) and hold.task(&t)
+        TAP_HOLD(hold.cap(&ep) and hold.cap(&release) and hold.notify(&note) and hold.task(&t)
                  and hold.task(&next));
         kos_window dev = {};
         int const found = device_find(&dev, &t);
@@ -9807,21 +9995,21 @@ namespace
             return;
         }
         TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_notify_create(&release) == 0
-                  and kos_notify_create(&note) == 0 and kos_notify_bind(note) == 0);
+                  and kos_notify_create(&note) == 0);
         kos_window const list[] = {
             dev, {reinterpret_cast<uintptr_t>(blk), static_cast<uint32_t>(arena_granule()),
                   KOS_WINDOW_MEMORY, 0}};
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}, {release, KOS_CAP_WAIT}};
-        TAP_CHECK(PeerRun("wt").bound(note).caps(caps, 2).windows(list, 2).start(&t) == 0);
+        TAP_CHECK(PeerRun("wt").notify(note).caps(caps, 2).windows(list, 2).start(&t) == 0);
         uint32_t seen = 0;
         TAP_CHECK(report_await(ep, &seen, sizeof(seen)));
         tap::diag("a worker's places: 0x%x", static_cast<unsigned>(seen));
         TAP_CHECK(seen == (WT_GOT_OK | WT_BYTE_OK | WT_KEPT_OK | WT_REG_OK));
-        TAP_CHECK(PeerRun("nop").bound(note).windows(&dev, 1).start(&next) == -KOS_EBUSY);
+        TAP_CHECK(PeerRun("nop").notify(note).windows(&dev, 1).start(&next) == -KOS_EBUSY);
         TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, t, note, nullptr) == 0);
         TAP_CHECK(kos_notify(release) == 0);
         uint32_t bits = 0;
-        int const told = kos_notify_wait(1u, after_us(STALL_TOLERANT_US), &bits);
+        int const told = kos_notify_wait(note, 1u, after_us(STALL_TOLERANT_US), &bits);
         int const taken = PeerRun("nop").windows(&dev, 1).try_start("peer1", &next);
         TAP_CHECK(told == 0);
         TAP_CHECK(taken == 0);
@@ -10504,12 +10692,12 @@ namespace
         kos_task_t task = KOS_TASK_NONE;
         kos_cap_t announced = KOS_CAP_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.task(&task) and hold.bound(&announced));
-        TAP_CHECK(kos_notify_create(&announced) == 0 and kos_notify_bind(announced) == 0);
+        TAP_HOLD(hold.task(&task) and hold.notify(&announced));
+        TAP_CHECK(kos_notify_create(&announced) == 0);
         kos_cap_grant const caps[] = {{announced, KOS_CAP_SIGNAL}};
-        TAP_CHECK(PeerRun("tsly").caps(caps, 1).bound(announced).start(&task) == 0);
+        TAP_CHECK(PeerRun("tsly").caps(caps, 1).notify(announced).start(&task) == 0);
         uint32_t bits = 0;
-        TAP_CHECK(kos_notify_wait(~0u, after_us(STALL_TOLERANT_US), &bits) == 0);
+        TAP_CHECK(kos_notify_wait(announced, ~0u, after_us(STALL_TOLERANT_US), &bits) == 0);
         kos_task_t const slain = task;
         // Every member is gone once the death watch reports it.
         TAP_CHECK(task_end(&task, STALL_TOLERANT_US, announced) == 0);
@@ -11429,10 +11617,9 @@ namespace
                 return PEER_NB_LEAKED;
             }
             pa_nonblock_set(true);
-            (void)kos_notify_bind(KOS_SPAWN_DELEGATED_CAP0 + 1);
             (void)kos_notify(KOS_SPAWN_DELEGATED_CAP0);
             uint32_t bits = 0;
-            (void)kos_notify_wait(0xFFFFFFFFu, KOS_NEVER, &bits);
+            (void)kos_notify_wait(KOS_SPAWN_DELEGATED_CAP0 + 1, 0xFFFFFFFFu, KOS_NEVER, &bits);
             if (not pa_nonblocking())
             {
                 return PEER_NB_LOST;
@@ -11449,10 +11636,9 @@ namespace
         if (argc == 3 and peer_is(argv[1], "mine"))
         {
             g_pa_data = static_cast<uint32_t>(peer_word(argv[2]));
-            (void)kos_notify_bind(KOS_SPAWN_DELEGATED_CAP0 + 1);
             (void)kos_notify(KOS_SPAWN_DELEGATED_CAP0);
             uint32_t bits = 0;
-            (void)kos_notify_wait(0xFFFFFFFFu, KOS_NEVER, &bits);
+            (void)kos_notify_wait(KOS_SPAWN_DELEGATED_CAP0 + 1, 0xFFFFFFFFu, KOS_NEVER, &bits);
             if (g_pa_data != static_cast<uint32_t>(peer_word(argv[2])))
             {
                 return PEER_DATA;
@@ -11485,10 +11671,9 @@ namespace
             {
                 return libc;
             }
-            (void)kos_notify_bind(KOS_SPAWN_DELEGATED_CAP0 + 1);
             (void)kos_notify(KOS_SPAWN_DELEGATED_CAP0);
             uint32_t bits = 0;
-            (void)kos_notify_wait(0xFFFFFFFFu, KOS_NEVER, &bits);
+            (void)kos_notify_wait(KOS_SPAWN_DELEGATED_CAP0 + 1, 0xFFFFFFFFu, KOS_NEVER, &bits);
             return PEER_OK;
         }
         return peer_roles_arms(argc, argv);
@@ -11513,7 +11698,7 @@ namespace
     {
         TAP_ASK(.tasks = 2, .notifies = 2, .caps = 4);
         kos_cap_t n = KOS_CAP_NONE;
-        TAP_CHECK(kos_notify_create(&n) == 0 and kos_notify_bind(n) == 0);
+        TAP_CHECK(kos_notify_create(&n) == 0);
         kos_cap_t release = KOS_CAP_NONE;
         TAP_CHECK(kos_notify_create(&release) == 0);
 
@@ -11557,7 +11742,7 @@ namespace
         p.cap_count = 2;
         TAP_CHECK(kos_task_create(PEER_PROGRAM, &p, &t) == 0);
         uint32_t bits = 0;
-        TAP_CHECK(kos_notify_wait(0xFFFFFFFFu, after_us(STALL_TOLERANT_US), &bits) == 0);
+        TAP_CHECK(kos_notify_wait(n, 0xFFFFFFFFu, after_us(STALL_TOLERANT_US), &bits) == 0);
 
         // Live: by name it is busy, and once every other instance is live too none is left to
         // this creator.
@@ -11583,7 +11768,6 @@ namespace
         TAP_CHECK(peer_dead_status(t) == 0);
         TAP_CHECK(kos_task_slay(t) == 0);
         TAP_CHECK(kos_handle_close(release) == 0);
-        TAP_CHECK(kos_notify_unbind() == 0);
         TAP_CHECK(kos_handle_close(n) == 0);
     }
 
@@ -11700,12 +11884,12 @@ namespace
     {
         TAP_ASK(.tasks = 2, .notifies = 3, .caps = 5);
         kos_cap_t n = KOS_CAP_NONE;
-        TAP_CHECK(kos_notify_create(&n) == 0 and kos_notify_bind(n) == 0);
+        TAP_CHECK(kos_notify_create(&n) == 0);
         kos_cap_t raised[2] = {KOS_CAP_NONE, KOS_CAP_NONE};
         kos_cap_t release[2] = {KOS_CAP_NONE, KOS_CAP_NONE};
         kos_task_t t[2] = {KOS_TASK_NONE, KOS_TASK_NONE};
         ArmHold hold;
-        TAP_HOLD(hold.bound(&n) and hold.cap(&raised[0]) and hold.cap(&raised[1])
+        TAP_HOLD(hold.notify(&n) and hold.cap(&raised[0]) and hold.cap(&raised[1])
                  and hold.cap(&release[0]) and hold.cap(&release[1]) and hold.task(&t[0])
                  and hold.task(&t[1]));
         char const* const values[2] = {"a1", "b2"};
@@ -11721,7 +11905,7 @@ namespace
             p.cap_count = 2;
             TAP_CHECK(peer_start(p, &t[i], PEER_PROGRAM, n) == 0);
             uint32_t bits = 0;
-            TAP_CHECK(kos_notify_wait(1u << i, after_us(STALL_TOLERANT_US), &bits) == 0);
+            TAP_CHECK(kos_notify_wait(n, 1u << i, after_us(STALL_TOLERANT_US), &bits) == 0);
         }
         int status[2] = {PEER_UNDEAD, PEER_UNDEAD};
         for (int i = 0; i < 2; i++)
@@ -11740,7 +11924,7 @@ namespace
     {
         TAP_ASK(.tasks = 1, .notifies = 2, .caps = 2);
         kos_cap_t n = KOS_CAP_NONE;
-        TAP_CHECK(kos_notify_create(&n) == 0 and kos_notify_bind(n) == 0);
+        TAP_CHECK(kos_notify_create(&n) == 0);
         kos_cap_t release = KOS_CAP_NONE;
         TAP_CHECK(kos_notify_create(&release) == 0);
         char const* argv[] = {"peer0", "nonblock", nullptr};
@@ -11755,7 +11939,7 @@ namespace
         kos_task_t t = KOS_TASK_NONE;
         TAP_CHECK(peer_start(p, &t, PEER_PROGRAM, n) == 0);
         uint32_t bits = 0;
-        TAP_CHECK(kos_notify_wait(0xFFFFFFFFu, after_us(STALL_TOLERANT_US), &bits) == 0);
+        TAP_CHECK(kos_notify_wait(n, 0xFFFFFFFFu, after_us(STALL_TOLERANT_US), &bits) == 0);
         pa_nonblock_set(false);
         TAP_CHECK(not pa_nonblocking());
         TAP_CHECK(kos_notify(release) == 0);
@@ -11763,7 +11947,6 @@ namespace
         TAP_CHECK(not pa_nonblocking());
         TAP_CHECK(kos_task_slay(t) == 0);
         TAP_CHECK(kos_handle_close(release) == 0);
-        TAP_CHECK(kos_notify_unbind() == 0);
         TAP_CHECK(kos_handle_close(n) == 0);
     }
 
@@ -11885,7 +12068,11 @@ int main(int, char**)
     TAP_ADD_PINNED("utrap_cleared", t_utrap_cleared);
 #endif
     TAP_ADD("periph_clock_hz", t_periph_clock_hz);
-    TAP_ADD("notify_wait_binding", t_notify_wait_binding);
+    TAP_ADD("notify_wait_answers", t_notify_wait_answers);
+    TAP_ADD_IRQ("notify_waiters_order", t_notify_waiters_order);
+    TAP_ADD_IRQ("notify_waiters_leave", t_notify_waiters_leave);
+    TAP_ADD_IRQ("notify_waiters_recv", t_notify_waiters_recv);
+    TAP_ADD_IRQ("notify_waiters_end", t_notify_waiters_end);
     TAP_ADD("cpu_clock_set", t_cpu_clock_set);
     TAP_ADD("rr_interleave", t_rr);
     TAP_ADD("task_watch_reports", t_task_watch_reports);

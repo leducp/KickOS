@@ -25,7 +25,6 @@ entry 0x40800000
    heap    30 KiB available
    kstack  1184 B x 5 = 5920 B
 
-[uartecho] PASS bind (0)
 [uartecho] PASS the loop on before the open (0)
 [uartecho] PASS open (115190)
 [uartecho] PASS the open took the loop off (0)

@@ -125,7 +125,8 @@ namespace
     // No mix has an overload: a system_clock point is no monotonic deadline, and neither kos
     // instant converts to the other.
     constexpr auto sleeps_until = [](auto t) -> decltype(kos::sleep_until(t)) {};
-    constexpr auto notify_waits_until = [](auto t) -> decltype(kos::notify_wait_until(1u, t)) {
+    constexpr auto notify_waits_until =
+        [](auto t) -> decltype(std::declval<kos::Notification&>().wait_until(1u, t)) {
         return 0;
     };
     static_assert(std::is_invocable_v<decltype(sleeps_until), steady_clock::time_point>);

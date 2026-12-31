@@ -473,6 +473,7 @@ namespace
     {
         kos_reply_recv_opts_init(&g_opts, g_wait_cap, 0u, g_until);
         g_opts.notify = g_admit;
+        g_opts.notify_cap = g_note;
         g_own_rc = endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_own_buf),
                                        kos_call_lens_pack(0, sizeof(g_own_buf)),
                                        reinterpret_cast<uintptr_t>(&g_opts));
@@ -529,7 +530,6 @@ TEST_F(ConsoleLive, a_receive_again_answers_a_notification_raised_before_it)
 {
     ASSERT_NO_FATAL_FAILURE(stage_own_receiver());
     ASSERT_EQ(notify_create(g_live.writer, &g_note), 0);
-    ASSERT_EQ(notify_bind(g_live.writer, g_note), 0);
     g_admit = 1u;
     wake_next_park([](Thread* parked) {
         serve_unmapped();
@@ -540,6 +540,43 @@ TEST_F(ConsoleLive, a_receive_again_answers_a_notification_raised_before_it)
     EXPECT_EQ(g_own_rc, -KOS_ENOTIFY);
     EXPECT_EQ(g_opts.notify, 1u);
     EXPECT_EQ(g_queued->wait_kind, WAIT_EP_SEND) << "the line was taken over a notification";
+}
+
+// The last capability to wait on the notification went while the receiver was woken: nothing could
+// raise a bit it accepts any more, and it answers so rather than park again.
+void receive_again_without_its_notification(bool freed)
+{
+    ASSERT_EQ(notify_create(g_live.writer, &g_note), 0);
+    if (not freed)
+    {
+        uint32_t signaller = KCAP_INVALID;
+        ASSERT_EQ(notify_badge(g_live.writer, g_note, 1u, &signaller), 0);
+        IrqLock lock;
+        ASSERT_EQ(cap_narrow(g_live.writer, signaller, CAP_SIGNAL, lock), 0);
+    }
+    g_admit = 1u;
+    wake_next_park([](Thread* parked) {
+        serve_unmapped();
+        IrqLock lock;
+        ASSERT_EQ(handle_close(parked, g_note, lock), 0);
+    });
+    own_receive();
+    ASSERT_NE(g_queued, nullptr) << "the receive never parked";
+    EXPECT_EQ(g_own_rc, -KOS_EBADF);
+    EXPECT_EQ(g_opts.notify, 0u);
+    EXPECT_EQ(g_queued->wait_kind, WAIT_EP_SEND) << "the line was taken over the refusal";
+}
+
+TEST_F(ConsoleLive, a_receive_again_answers_ebadf_once_its_notification_is_freed)
+{
+    ASSERT_NO_FATAL_FAILURE(stage_own_receiver());
+    receive_again_without_its_notification(true);
+}
+
+TEST_F(ConsoleLive, a_receive_again_answers_ebadf_once_nobody_can_wait_on_its_notification)
+{
+    ASSERT_NO_FATAL_FAILURE(stage_own_receiver());
+    receive_again_without_its_notification(false);
 }
 
 // A receive again whose own map refuses the store too answers -KOS_EFAULT, as a receive does;

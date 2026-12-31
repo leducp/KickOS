@@ -1769,12 +1769,7 @@ namespace selftest
         {
             return rc;
         }
-        rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, *irq, *note, nullptr);
-        if (rc != 0)
-        {
-            return rc;
-        }
-        return kos_notify_bind(*note);
+        return kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, *irq, *note, nullptr);
     }
 
     kos::thread::Handle xirq_spawn(void (*entry)(void*), void* arg, char const* name, uint32_t core)
@@ -1844,11 +1839,11 @@ namespace selftest
             if (r.valid())
             {
                 uint32_t bits = 0;
-                g_xw_first = kos_notify_wait(XIRQ_ALL, after_us(STALL_TOLERANT_US), &bits);
+                g_xw_first = kos_notify_wait(note, XIRQ_ALL, after_us(STALL_TOLERANT_US), &bits);
                 g_xw_core = pl_core();
                 g_xw_bits = bits;
                 bits = 0;
-                g_xw_second = kos_notify_wait(XIRQ_ALL, after_us(XIRQ_QUIET_US), &bits);
+                g_xw_second = kos_notify_wait(note, XIRQ_ALL, after_us(XIRQ_QUIET_US), &bits);
                 g_xw_raise = xirq_raiser_join(r);
                 g_xw_raise_core = g_xr_core.load();
             }
@@ -1933,12 +1928,12 @@ namespace selftest
         if (g_xs_own[leg].load() == 0)
         {
             uint32_t bits = 0;
-            g_xs_first[leg] = kos_notify_wait(XIRQ_ALL, after_us(XIRQ_QUIET_US), &bits);
+            g_xs_first[leg] = kos_notify_wait(note, XIRQ_ALL, after_us(XIRQ_QUIET_US), &bits);
             auto const r = xirq_raiser_spawn(irq, XIRQ_OTHER_CORE);
             if (r.valid())
             {
                 bits = 0;
-                g_xs_second[leg] = kos_notify_wait(XIRQ_ALL, after_us(STALL_TOLERANT_US), &bits);
+                g_xs_second[leg] = kos_notify_wait(note, XIRQ_ALL, after_us(STALL_TOLERANT_US), &bits);
                 g_xs_core[leg] = pl_core();
                 g_xs_raise[leg] = xirq_raiser_join(r);
             }
@@ -2115,7 +2110,7 @@ namespace selftest
     int ir_round(kos_cap_t n, kos_cap_t release, PeerRun& next, kos_task_t* t, IrRound* out)
     {
         uint32_t bits = 0;
-        out->claimed = kos_notify_wait(IR_CLAIMED, after_us(IR_UP_US), &bits);
+        out->claimed = kos_notify_wait(n, IR_CLAIMED, after_us(IR_UP_US), &bits);
         if (out->claimed != 0)
         {
             return out->claimed;
@@ -2135,7 +2130,7 @@ namespace selftest
         {
             return out->watch;
         }
-        out->fired = kos_notify_wait(1u << PEER_START_BIT, after_us(STALL_TOLERANT_US),
+        out->fired = kos_notify_wait(n, 1u << PEER_START_BIT, after_us(STALL_TOLERANT_US),
                                      &out->bits);
         (void)kos_handle_close(out->watch_cap);
         if (out->fired != 0)
@@ -2160,10 +2155,6 @@ namespace selftest
         }
         if (pre == 0)
         {
-            pre = kos_notify_bind(n);
-        }
-        if (pre == 0)
-        {
             busy = kos::thread::create(ir_busy, nullptr, "irB", IR_BUSY_PRIO,
                                        {.core_mask = 1u << XIRQ_OTHER_CORE});
             pre = busy.error();
@@ -2178,7 +2169,7 @@ namespace selftest
         }
         kos_cap_grant const caps[] = {{n, KOS_CAP_SIGNAL}, {release, KOS_CAP_WAIT}};
         PeerRun holder("irhold");
-        holder.caps(caps, 2).bound(n);
+        holder.caps(caps, 2).notify(n);
         holder.p.instance = "peer0";
         if (pre == 0)
         {
@@ -2204,7 +2195,6 @@ namespace selftest
         {
             (void)slay_dead(t, after_us(STALL_TOLERANT_US), n);
         }
-        (void)kos_notify_unbind();
         (void)kos_handle_close(n);
         (void)kos_handle_close(release);
     }

@@ -64,7 +64,8 @@ namespace
 
     int wait_event()
     {
-        return kos_notify_wait(kos_grant_watch(NAME), kos::after(LONGEST), nullptr);
+        return kos_notify_wait(kos_grant_notify("/self/events"), kos_grant_watch(NAME),
+                               kos::after(LONGEST), nullptr);
     }
 
     unsigned char byte_at(uint32_t i)
@@ -155,9 +156,7 @@ namespace
 
 int main(int, char**)
 {
-    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
-    verdict("bind", rc == 0, rc);
-    rc = connect();
+    int32_t rc = connect();
     verdict("open", rc == BAUD, rc);
     rc = round_trip(TOTAL);
     verdict("sent and received", rc == static_cast<int32_t>(TOTAL), rc);

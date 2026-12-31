@@ -340,9 +340,10 @@ int kos_reply(kos_reply_t reply_to, void const* buf, size_t len);
 // KOS_REPLY_NONE skips the reply. Returns received bytes, -KOS_ENOTIFY for an
 // accepted IRQ without a message, or -KOS_E*: -KOS_EAGAIN under KOS_POLL with nothing to receive,
 // -KOS_ETIMEDOUT for any other deadline that passed with none, -KOS_ECANCELED, EINVAL (`opts`
-// misaligned, an undefined flag or `rsv0` not 0), EFAULT (`opts` or `buf` out of reach, or a copy
-// refused), EBADF/EACCES (bad endpoint cap / no WAIT; EBADF also ends the wait once the last capability
-// to receive there goes), EPERM (`opts->notify` accepts a line claimed on
+// misaligned, or an undefined flag), EFAULT (`opts` or `buf` out of reach, or a copy
+// refused), EBADF/EACCES (bad endpoint cap / no WAIT, and the same of `opts->notify_cap` where
+// `opts->notify` is not 0; EBADF also ends the wait once the last capability to wait on either
+// goes), EPERM (`opts->notify` accepts a line claimed on
 // a core the caller is not pinned to) or, on an AMP node, EPIPE (a far call whose slot a
 // resynchronisation took back while it was being received). A reply's EFAULT aborts
 // receiving; its ESRCH does not, that call having ended already, and is not reported.
@@ -587,8 +588,8 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //   KOS_WATCH_IRQ: `source` is a line capability with KOS_CAP_WAIT, the event
 //     KOS_IRQ_FIRED. The ISR raises the bit, one signaller among others on the object, so badge
 //     the capability first if the object carries more than one source. `notify_cap` needs
-//     KOS_CAP_WAIT beside KOS_CAP_SIGNAL: a line wakes the object's waiter at its own rate and
-//     ties it to the line's core, so a holder of a signal copy may not attach one. ONE-WAY and
+//     KOS_CAP_WAIT beside KOS_CAP_SIGNAL: a line wakes the object's waiters at its own rate and
+//     ties them to the line's core, so a holder of a signal copy may not attach one. ONE-WAY and
 //     once per line; the binding holds a reference on the notification. `out_watch` may be NULL.
 //   KOS_WATCH_INSTANCE: `source` is the number of a declared task (kos_instance_find)
 //     which the caller may create, the event KOS_INSTANCE_STARTABLE. Raised
@@ -824,8 +825,9 @@ void kos_panic(char const* msg) __attribute__((noreturn));
 
 // Tier-1 IRQ-as-event. The line IS a capability: claiming it needs KOS_AUTH_IRQ, and the
 // resulting cap is delegable to the task of an unprivileged driver. The first-level ISR masks
-// the line and posts the bound notification; the holder waits in thread context and unmasks
-// once serviced. Possession of the cap, not an authority bit, authorises wait/ack/notify.
+// the line and raises its bit in the notification it is attached to; the holder waits in thread
+// context and unmasks once serviced. Possession of the cap, not an authority bit, authorises
+// wait/ack/notify.
 // `flags` is a kos_irq_claim_flags set; the trigger type is fixed for the line's life.
 // The line of pin n is KICKOS_MAX_IRQ + n, claimed with `flags` 0 by a task that holds the pin, or by a
 // holder of KOS_AUTH_PINS while the pin is free: -KOS_EACCES otherwise, -KOS_ENOTSUP for a pin that raises
@@ -862,11 +864,22 @@ int kos_irq_discard(kos_cap_t irq_cap); // 0, or -KOS_EBADF/-KOS_EACCES/-KOS_EPE
 int kos_irq_raise(kos_cap_t irq_cap);
 
 // --- Notifications -----------------------------------------------------------------------
-// A notification is a word of 32 badge bits with at most one bound waiter. An IRQ line
+// A notification is a word of 32 badge bits that any number of threads may wait on. An IRQ line
 // watched with KOS_WATCH_IRQ is one signaller; a holder of a KOS_CAP_SIGNAL copy calling
 // kos_notify is another. Nothing here needs an authority bit or a line: a
 // notification with no line attached is a complete object, and the badge on a capability is
 // what confines its holder to one bit.
+//
+// A raised bit goes to ONE waiter: the highest-priority thread that waits for it, the first come
+// among equals. A bit nobody waits for stays pending until a wait takes it. A bit given to a thread
+// that ends before it runs again goes to the next waiter, or back to pending.
+//
+// Two pieces of advice for a level-triggered line that several threads wait for:
+//   - A wait by one thread while another still serves the device reopens the line, and it fires
+//     again at once. Use one thread for each line, which hands out the work, or a lock.
+//   - The line stays closed until a thread starts a new wait for that bit or acks the line. A thread
+//     already asleep on the bit does not reopen it. So the thread that took the event waits again
+//     or acks once the device is served, also when it hands the device over or ends.
 //
 // Create one and install a full-rights capability naming it. 0, or -KOS_E* (ENOMEM pool,
 // EMFILE cap table, EAGAIN this TASK's ceiling of notifications, EINVAL out-ptr).
@@ -880,25 +893,17 @@ int kos_notify_create(kos_cap_t* out_cap);
 int kos_notify_badge(kos_cap_t source_cap, uint32_t bit, kos_cap_t* out_cap);
 // Raise this capability's badge bit. Needs KOS_CAP_SIGNAL; touches no controller, so the
 // waiter must be idempotent about finding no work. -KOS_EALREADY where the bit was already
-// set: the notification stays pending and retrying is unnecessary. Also -KOS_EBADF or -KOS_EACCES.
+// pending: it stays so and retrying is unnecessary. Also -KOS_EBADF or -KOS_EACCES.
 int kos_notify(kos_cap_t notify_cap);
-// Become the object's one waiter. Needs KOS_CAP_WAIT. -KOS_EBUSY where another thread is
-// bound, or where the caller is already bound to a different object. The bind holds a
-// reference of its own, so closing the last capability does not free the object under it. Also
-// -KOS_EBADF, -KOS_EACCES (no KOS_CAP_WAIT) or -KOS_EOVERFLOW (the object's reference count).
-int kos_notify_bind(kos_cap_t notify_cap);
-// Give up the calling thread's binding, also where another thread closed the capability it was
-// made through. Unconsumed bits are LEFT pending for the next server, which is how a driver hands
-// its device over. 0, or -KOS_EPERM where the caller is bound to nothing.
-int kos_notify_unbind(void);
-// Wait on the notification the caller is bound to (kos_notify_bind), the bind being the authority
-// to receive, for any bit of `mask`, consuming them and returning them in *out_bits where it is
-// not NULL. Every attached line whose badge is in `mask` is rearmed on entry, so a driver that
-// never acks still receives every later interrupt.
-// 0, or -KOS_E*: EINVAL (an empty mask), EPERM (the caller is bound to nothing, or its own core
-// mask is not exactly the core the attached lines were claimed on), EAGAIN (KOS_POLL with no bit
-// of `mask` pending), ETIMEDOUT, ECANCELED. *out_bits reads 0 on every error.
-int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits);
+// Wait on the notification `notify_cap` names (needs KOS_CAP_WAIT) for any bit of `mask`,
+// consuming them and returning them in *out_bits where it is not NULL. Every attached line whose
+// badge is in `mask` is rearmed on entry, so a driver that never acks still receives every later
+// interrupt.
+// 0, or -KOS_E*: EINVAL (an empty mask), EBADF (also ends the wait once the last capability to wait
+// on the notification goes), EACCES (no KOS_CAP_WAIT), EPERM (the caller's own core mask is not
+// exactly the core the attached lines were claimed on), EAGAIN (KOS_POLL with no bit of `mask`
+// pending), ETIMEDOUT, ECANCELED. *out_bits reads 0 on every error.
+int kos_notify_wait(kos_cap_t notify_cap, uint32_t mask, kos_monotonic_t until, uint32_t* out_bits);
 
 // Running core clock in Hz. 0 if the backend has no silicon core clock (host sim, QEMU virt).
 // On x86_64, the timestamp counter's rate.

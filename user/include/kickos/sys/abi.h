@@ -246,15 +246,14 @@ enum kos_syscall_nr
     KOS_SYS_MONOTONIC_NOW = 12,  // () -> ns (u64)
     KOS_SYS_RAM_ALLOC = 13,      // (size) -> pointer
     KOS_SYS_IRQ_CLAIM = 14,      // (line, flags) -> VALUE kos_cap_t
-    KOS_SYS_NOTIFY_WAIT = 15,    // (accept mask, deadline lo, deadline hi) -> status in the low half
-                                 //   and the consumed bits in the high half of the 64-bit result
+    KOS_SYS_NOTIFY_WAIT = 15,    // (notify_cap, mask, deadline lo, deadline hi) -> status in the
+                                 //   low half and the consumed bits in the high half of the 64-bit result
     KOS_SYS_IRQ_ACK = 16,        // (irq_cap) -> status
     KOS_SYS_HANDLE_CLOSE = 17,   // (cap) -> status
     KOS_SYS_CPU_CLOCK_HZ = 22,   // () -> Hz (u64)
     KOS_SYS_MUTEX_LOCK = 24,     // (kos_mutex_t*, limit lo, limit hi, enum kos_limit_kind) -> status
     KOS_SYS_MUTEX_UNLOCK = 25,   // (kos_mutex_t*, 0, or 1 for kickos_mutex_unlock_dead) -> status
     KOS_SYS_ENDPOINT_CREATE = 26, // () -> VALUE kos_cap_t
-    KOS_SYS_NOTIFY_BIND = 28,    // (notify_cap) -> status
     KOS_SYS_CONSOLE_PUBLISH = 29, // (endpoint cap, or KOS_CAP_NONE to undo one) -> status
     KOS_SYS_CPU_CLOCK_SET = 30,  // (kos_pstate_t as u32) -> Hz (u64)
     KOS_SYS_PERIPH_CLOCK_HZ = 32, // (window place) -> Hz (u32)
@@ -271,7 +270,6 @@ enum kos_syscall_nr
     KOS_SYS_IRQ_DISCARD = 44,    // (irq_cap) -> status
     KOS_SYS_CALL = 46,           // (ep_cap, buf, kos_call_lens_pack(send_len, recv_cap), deadline lo,
                                  //   deadline hi) -> reply bytes or status
-    KOS_SYS_NOTIFY_UNBIND = 47,  // () -> status
     KOS_SYS_THREAD_JOIN = 48,    // (kos_thread_t, deadline lo, deadline hi) -> VALUE the exit status
     KOS_SYS_SEND = 50,           // (cap, buf, len, deadline lo, deadline hi) -> bytes or status
     KOS_SYS_THREAD_CANCEL = 53,  // (kos_thread_t, enum kos_cancel) -> status
@@ -499,9 +497,10 @@ KOS_STATIC_ASSERT(sizeof(struct kos_recv_info) == 16, "kos_recv_info must stay 1
 #define KOS_RECV_NO_INFO 0x1u
 
 // Arguments for KOS_SYS_REPLY_RECV. ep selects the receive endpoint.
-// notify supplies the accepted badge bits on input and consumed bits on output, over
-// whatever notification the caller is bound to. Zero accepts none; unaccepted bits remain
-// pending. Restore the accepted mask before each call because the kernel overwrites it.
+// notify supplies the accepted badge bits on input and consumed bits on output, over the
+// notification notify_cap names (needs CAP_WAIT). Zero accepts none and reads no notify_cap;
+// unaccepted bits remain pending. Restore the accepted mask before each call because the kernel
+// overwrites it.
 // With a mask accepted, the kernel writes 0 to notify before anything else is done
 // (-KOS_EFAULT, nothing done, where it cannot), then writes the consumed bits over it and
 // takes a bit only once written. A write of the consumed bits refused mid-call takes none:
@@ -516,7 +515,7 @@ struct kos_reply_recv_opts
     uint32_t flags;            // IN: KOS_RECV_NO_INFO, or 0
     uint32_t notify;           // IN: accepted badge bits; zero accepts none
                                // OUT: consumed bits; unaccepted bits remain pending
-    uint32_t rsv0;             // IN: 0, else -KOS_EINVAL
+    kos_cap_t notify_cap;      // IN: the notification `notify` is accepted on
     struct kos_recv_info info; // OUT: the arrival, whole-struct
 };
 KOS_STATIC_ASSERT(sizeof(struct kos_reply_recv_opts) == 40,
@@ -527,13 +526,13 @@ KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, flags) == 12,
                   "flags must sit at offset 12 (ABI)");
 KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, notify) == 16,
                   "notify must sit at offset 16 (ABI)");
-KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, rsv0) == 20,
-                  "rsv0 must sit at offset 20 (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, notify_cap) == 20,
+                  "notify_cap must sit at offset 20 (ABI)");
 KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, info) == 24,
                   "the nested kos_recv_info must sit at offset 24 (ABI)");
 
 // Initialize receive options and clear outputs. No IRQ notifications are accepted
-// by default; set notify before each call that should accept them.
+// by default; set notify_cap once and notify before each call that should accept them.
 static inline void kos_reply_recv_opts_init(struct kos_reply_recv_opts* o, kos_cap_t ep,
                                             uint32_t flags, kos_monotonic_t until)
 {
@@ -541,7 +540,7 @@ static inline void kos_reply_recv_opts_init(struct kos_reply_recv_opts* o, kos_c
     o->ep = ep;
     o->flags = flags;
     o->notify = 0u;
-    o->rsv0 = 0u;
+    o->notify_cap = KOS_CAP_NONE;
     o->info.reply_to = KOS_REPLY_NONE;
     o->info.badge = KOS_BADGE_NONE;
     o->info.rsv0 = 0u;

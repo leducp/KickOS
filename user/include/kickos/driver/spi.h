@@ -51,9 +51,11 @@ extern "C"
     // The bus's identity is an argument of the open, never a field here.
     struct kos_spi_bus_config
     {
-        // The bits the lines of the bus raise in the notification the calling thread has bound
-        // (kos_notify_bind): kos_grant_watch(name) for a bus the task watches. A transfer
-        // waits for any of them and takes it. An engine that polls needs none: leave it 0.
+        // The notification the lines of the bus raise in, needing KOS_CAP_WAIT, and their bits
+        // there: kos_grant_watch(name) for a bus the task watches. A transfer waits for any of
+        // them and takes it. An engine that polls needs neither: leave them 0. WITH `events`,
+        // FILL `notify`: left at 0, the open answers -KOS_EBADF.
+        kos_cap_t notify;
         uint32_t events;
     };
 
@@ -62,7 +64,7 @@ extern "C"
     struct kos_spi_device;
 
     // `calls` is null in a CLOSED HANDLE, a zero-initialised one included, and set in an open one. A
-    // HANDLE IS USED BY THE THREAD THAT OPENED IT (kos_window_index). CLOSE AN OPEN HANDLE BEFORE IT IS
+    // HANDLE IS THE TASK'S: any thread of it may use one, ONE THREAD AT A TIME. CLOSE AN OPEN HANDLE BEFORE IT IS
     // OPENED OR CONNECTED AGAIN: neither call closes it, and an own controller would run on with no handle.
     struct kos_spi_bus
     {
@@ -72,7 +74,8 @@ extern "C"
         kos_cap_t ep;    // the endpoint of the service, for a served bus
         kos_cap_t hold;  // the one it takes a transaction's transfers on, KOS_CAP_NONE for none
         void const* board; // IMPLEMENTATION-PRIVATE: the engine's board device row, or null
-        uint32_t events; // kos_spi_bus_config.events, for an own bus
+        kos_cap_t notify;  // kos_spi_bus_config.notify, for an own bus
+        uint32_t events;   // kos_spi_bus_config.events, for an own bus
         // IMPLEMENTATION-PRIVATE: the open transaction. Its device, null for none, its deadline, and the
         // error that ended it before its kos_spi_end, 0 while it runs.
         struct kos_spi_device* held;
@@ -106,17 +109,19 @@ extern "C"
     //
     // The board device of that name gives the raw device, and the caller's grant of that device the window
     // (kos_grant_mmio). NOTHING ELSE IS TRIED: a bus of that name another task serves is kos_spi_bus_connect's.
-    // Only the task's entry thread opens by name.
+    // Any thread of the task may open it.
     //
     // The engine does its whole bring-up here, so the caller already holds the window grant and, where the
-    // engine is interrupt-paced, has bound the notification its lines raise. The open arms those lines first,
-    // so no event of the controller comes before its line is armed. It takes the bits of `events` that are up.
+    // engine is interrupt-paced, has attached its lines to the notification. The open arms those
+    // lines first, so no event of the controller comes before its line is armed. It takes the bits
+    // of `events` that are up.
     //
     //   -KOS_EINVAL   a null argument, or no `events` for an engine that waits on them.
     //   -KOS_ENOENT   a name no SPI row of the board carries.
     //   -KOS_EACCES   a row whose raw device the caller does not hold, or one of its pins, or the port of
-    //                 a GPIO chip select that the engine drives itself.
-    //   -KOS_EPERM    `events` in a thread that has bound no notification, or a bring-up store the platform
+    //                 a GPIO chip select that the engine drives itself, or a `notify` with no KOS_CAP_WAIT.
+    //   -KOS_EBADF    `events` with a `notify` that names no notification.
+    //   -KOS_EPERM    a thread whose core mask is not the lines' core, or a bring-up store the platform
     //                 refused or discarded.
     //   -KOS_EBUSY    a block the kernel holds.
     //   -KOS_EIO      a block that never left reset, or never finished the frames a dead driver left.
@@ -137,7 +142,7 @@ extern "C"
 
     // Bind the object to the bus ANOTHER TASK SERVES under `path`, any path the composition gives the
     // caller a use of ("/dev/spi1", "/svc/sensors"). Returns 0, or a negative kos_errno. A window the
-    // caller holds is never tried. Only the task's entry thread connects by path.
+    // caller holds is never tried. Any thread of the task may connect.
     //
     // WHAT A SERVED BUS COSTS:
     //   - Every kos_spi_device_open, kos_spi_transfer, kos_spi_begin and kos_spi_end is one IPC round trip,

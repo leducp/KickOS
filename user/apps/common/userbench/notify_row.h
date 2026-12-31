@@ -23,17 +23,16 @@ namespace bench
         Series wake = {};
         bool volatile timed = false; // the waiter samples its wakes
         uint32_t volatile woken = 0;
-        int32_t volatile rc = 0;
     };
 
     inline void note_waiter(void* arg)
     {
         NotePair* const p = static_cast<NotePair*>(arg);
-        p->rc = kos_notify_bind(p->note);
-        while (p->rc == 0)
+        kos_cap_t const note = p->note;
+        while (true)
         {
             p->parks = stamp();
-            if (kos_notify_wait(NOTE_BIT, KOS_NEVER, nullptr) != 0)
+            if (kos_notify_wait(note, NOTE_BIT, KOS_NEVER, nullptr) != 0)
             {
                 return; // cancelled
             }
@@ -57,15 +56,11 @@ namespace bench
     inline void note_poller(void* arg)
     {
         NotePoll* const p = static_cast<NotePoll*>(arg);
-        p->rc = kos_notify_bind(p->note);
-        if (p->rc != 0)
-        {
-            return;
-        }
+        kos_cap_t const note = p->note;
         for (uint32_t i = 0; i < p->n; i++)
         {
             uint64_t const t0 = stamp();
-            p->rc = kos_notify_wait(NOTE_BIT, KOS_POLL, nullptr);
+            p->rc = kos_notify_wait(note, NOTE_BIT, KOS_POLL, nullptr);
             uint64_t const t1 = stamp();
             p->series.add(span_ns(t0, t1));
         }
@@ -90,7 +85,7 @@ namespace bench
                                     {.core_mask = cores});
         }
         // Above this thread, the waiter has parked by now.
-        if (made != 0 or not w.valid() or pair.rc != 0)
+        if (made != 0 or not w.valid())
         {
             kos::print("  notify: SKIP (no notification or no waiter)\n");
         }

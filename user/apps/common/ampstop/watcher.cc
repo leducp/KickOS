@@ -11,7 +11,7 @@ using namespace ampstop;
 int main()
 {
     Row* const region = rows();
-    if (region == nullptr or kos_notify_bind(kos_grant_notify("/self/events")) != 0)
+    if (region == nullptr)
     {
         return 1;
     }
@@ -30,11 +30,12 @@ int main()
             return 1;
         }
     }
+    kos_cap_t const events = kos_grant_notify("/self/events");
     set(&region[SELF].watching, 1u);
     while (true)
     {
         uint32_t bits = 0;
-        if (kos_notify_wait(~0u, KOS_NEVER, &bits) != 0)
+        if (kos_notify_wait(events, ~0u, KOS_NEVER, &bits) != 0)
         {
             return 1;
         }

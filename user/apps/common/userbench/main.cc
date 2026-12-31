@@ -277,20 +277,15 @@ namespace
     Series g_e2e;
     // Bumped by the waiter after its sample.
     Atomic<uint32_t, Order::RELAXED> g_e2e_done{0};
-    Atomic<int32_t, Order::RELAXED> g_e2e_rc{0};
 
     // Its argument is the notification the line signals.
     void e2e_waiter(void* arg)
     {
-        g_e2e_rc = kos_notify_bind(static_cast<kos_cap_t>(reinterpret_cast<uintptr_t>(arg)));
+        kos_cap_t const note = static_cast<kos_cap_t>(reinterpret_cast<uintptr_t>(arg));
         kos_sem_post(&g_e2e_ready);
-        if (g_e2e_rc != 0)
-        {
-            return;
-        }
         while (true)
         {
-            if (kos_notify_wait(E2E_LINE_BIT, KOS_NEVER, nullptr) != 0)
+            if (kos_notify_wait(note, E2E_LINE_BIT, KOS_NEVER, nullptr) != 0)
             {
                 break; // cancelled: nothing left to wake for
             }
@@ -365,11 +360,6 @@ namespace
         if (rc == 0)
         {
             kos_sem_wait(&g_e2e_ready, KOS_NEVER);
-            rc = g_e2e_rc;
-            if (rc != 0)
-            {
-                e2e_skip("the waiter could not bind the notification", rc);
-            }
         }
         if (rc == 0)
         {

@@ -68,10 +68,6 @@ int main(int, char**)
     rc = kos_notify_create(&note);
     if (rc == 0)
     {
-        rc = kos_notify_bind(note);
-    }
-    if (rc == 0)
-    {
         rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line.cap, note, nullptr);
     }
     if (rc != 0)
@@ -88,7 +84,11 @@ int main(int, char**)
 
     for (int tick = 1; tick <= TICKS; tick++)
     {
-        (void)kos_notify_wait(1u, KOS_NEVER, nullptr);
+        rc = kos_notify_wait(note, 1u, KOS_NEVER, nullptr);
+        if (rc != 0)
+        {
+            give_up("the wait for the line", rc);
+        }
         // TCF is a level: cleared before the next wait rearms the line, with the
         // other CSR bits written as they stand.
         r32(win + CSR_OFFSET) = CSR_TCF | CSR_TIE | CSR_TEN;

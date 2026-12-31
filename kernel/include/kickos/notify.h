@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The notification object: a word of pending bits, at most one bound waiter, the mask that
-// waiter currently accepts, and the chain of signallers that raise into it. A CAP_NOTIFY
+// The notification object: a word of pending bits, the threads parked on it, each with the mask
+// it accepts, and the chain of signallers that raise into it. A raised bit is handed to the
+// highest-priority waiter that accepts it, the first parked among equals, and to no other; one
+// nobody accepts stays pending. So no pending bit is ever one a parked thread accepts. A CAP_NOTIFY
 // carries a badge, which is the bit a signal through that capability sets; an IRQ binding
 // attached with a KOS_WATCH_IRQ watch is one signaller among others, and a CAP_SIGNAL holder
 // calling kos_notify is another. An object with no line attached is a complete notification.
 //
-// Rights: CAP_WAIT to bind, unbind and wait; CAP_SIGNAL to signal and to be installed as a
-// signaller; both to attach a line. Claiming a line still needs AUTH_IRQ.
+// Rights: CAP_WAIT to wait; CAP_SIGNAL to signal and to be installed as a signaller; both to
+// attach a line. Claiming a line still needs AUTH_IRQ.
 
 #ifndef KICKOS_NOTIFY_H
 #define KICKOS_NOTIFY_H
@@ -45,42 +47,34 @@ namespace kickos
         return static_cast<int>(ref) - 1;
     }
 
-    // "This thread is bound to nothing", in Thread::notify_bound, which stores the object's
-    // generational handle biased by one. The unbiased zero would be slot 0 at generation 0,
-    // the first handle the pool ever hands out, so a freshly zeroed TCB would read as bound
-    // to it. Only the all-ones handle biases to zero, and SlotPool's reserved index keeps it
-    // unmintable.
-    static constexpr int32_t KOS_NOTIFY_UNBOUND = 0;
-
-    inline int32_t notify_bound_store(int handle)
+    // A task's watch stores a notification's generational handle biased by one.
+    // The unbiased zero would be slot 0 at generation 0, the first handle the pool ever hands out.
+    // Only the all-ones handle biases to zero, and SlotPool's reserved index keeps it unmintable.
+    inline int32_t notify_ref_store(int handle)
     {
         return static_cast<int32_t>(static_cast<uint32_t>(handle) + 1u);
     }
-    inline int notify_bound_handle(int32_t stored)
+    inline int notify_ref_handle(int32_t stored)
     {
         return static_cast<int>(static_cast<uint32_t>(stored) - 1u);
     }
 
     // A freed slot keeps its last contents (slotpool.h), so notify_create seats every field but
-    // hold_mark; none of them is a live default. `bound == nullptr` and `accept == 0` are the
-    // null cases and carry no sentinel beside them.
+    // hold_mark; none of them is a live default.
     struct Notification
     {
-        // Raised bits nothing has consumed. Survives the bound thread's death, for the next
-        // server.
+        // The parked waiters, linked through Thread::notify_next, the last parked first.
+        Thread* waiters = nullptr;
+        // Raised bits nothing has consumed, none of them accepted by a waiter.
         uint32_t pending = 0;
-        // The one waiter. A second bind is refused while this is set to another thread.
-        Thread* bound = nullptr;
-        // What the current wait may be woken by. Set at wait entry and cleared at its exit,
-        // under IrqLock. A bit raised outside it stays pending and wakes nobody.
-        uint32_t accept = 0;
         // Head of the signaller chain, a biased binding pool index, or NOTIFY_SIGNALLER_NONE.
         uint8_t signallers = NOTIFY_SIGNALLER_NONE;
         // Non-zero once an ended task may have a watch on its death raising here, so a wait
-        // parking or woken finds what it lends to; cleared by a look that finds none. In the
-        // padding before hold_mark.
+        // parking or woken finds what it lends to; cleared by a look that finds none.
         uint8_t lend_mark = 0;
-        // The holdings epoch that last counted this slot (cap.cc), in the padding behind lend_mark.
+        // The capabilities that carry CAP_WAIT; the last to go ends every wait.
+        uint8_t wait_holders = 0;
+        // The holdings epoch that last counted this slot (cap.cc).
         uint16_t hold_mark = 0;
 #if KICKOS_AMP_NODE
         // The bits the NODE watches on each node raise here.
@@ -88,11 +82,11 @@ namespace kickos
 #endif
     };
 #if KICKOS_AMP_NODE
-    static_assert(offsetof(Notification, node_bits) == 2 * sizeof(void*) + 8,
-                  "lend_mark and hold_mark sit in padding");
+    static_assert(offsetof(Notification, node_bits) == sizeof(void*) + 12,
+                  "the small fields fill two words");
 #else
     static_assert(sizeof(Notification) == 2 * sizeof(void*) + 8,
-                  "lend_mark and hold_mark sit in padding: 16 bytes at 32 bits, 24 at 64");
+                  "16 bytes at 32 bits, 24 at 64");
 #endif
 
     // Create a notification and install a full-rights CAP_NOTIFY naming it. 0 with the cap in
@@ -113,100 +107,83 @@ namespace kickos
     // -KOS_EBADF / -KOS_EACCES. An unbadged capability raises bit 0.
     int notify_signal(Thread* c, uint32_t cap_handle);
 
-    // Bind the calling thread to the object. Requires CAP_WAIT. 0, -KOS_EBUSY (another
-    // thread is bound, or `c` is already bound to a different object), or -KOS_EBADF /
-    // -KOS_EACCES. Rebinding the same thread to the same object succeeds. Takes a reference of
-    // its own, so closing the last capability while a thread is bound keeps the object alive.
-    // A waiter cannot learn its signallers' badges; the accept mask is an argument of the wait.
-    int notify_bind(Thread* c, uint32_t cap_handle);
+    // The notification `cap_handle` names, for a wait. Requires CAP_WAIT. Null with *err a
+    // KOS_E*: EBADF, EACCES, or above one kernel core EPERM, `c`'s own mask not being exactly its
+    // lines' claim core. Caller holds IrqLock.
+    Notification* notify_named(Thread* c, uint32_t cap_handle, int* err);
 
-    // Release `c`'s binding and drop the reference it took. Unconsumed bits stay pending for
-    // the next server. 0, or -KOS_EPERM (`c` is bound to nothing).
-    int notify_unbind(Thread* c);
-
-    // Wait for any bit of `mask` on the notification `c` is bound to, until the monotonic
-    // `deadline`. On entry
-    // every chained signaller whose badge is in `mask` and which owes a rearm is rearmed, so a
-    // driver that never acks cannot deadlock its line. The bits taken are cleared from pending,
-    // their signallers owing a rearm at the next wait, and answered in the high half:
-    // notify_wait_bits. Else -KOS_E*: EINVAL (an empty mask, which could only ever block
-    // forever), EPERM (`c` is bound to nothing, or above one kernel core its own mask is not
-    // exactly its lines' claim core), EAGAIN (KOS_POLL with no bit of `mask` pending),
-    // ETIMEDOUT, ECANCELED.
-    int64_t notify_wait(Thread* c, uint32_t mask, uint64_t deadline);
+    // Wait for any bit of `mask` on the notification `cap_handle` names, until the monotonic
+    // `deadline`. On entry every chained signaller whose badge is in `mask` and which owes a rearm
+    // is rearmed, so a driver that never acks cannot deadlock its line. The answer is the bits
+    // handed to this thread and those of `mask` pending when it runs, in the high half
+    // (notify_wait_bits), their signallers owing a rearm at the next wait. Else -KOS_E*: EINVAL (an
+    // empty mask, which could only ever block forever), what notify_named refuses, EAGAIN
+    // (KOS_POLL with no bit of `mask` pending), ETIMEDOUT, ECANCELED, or EBADF where the last
+    // capability to wait went under the wait.
+    int64_t notify_wait(Thread* c, uint32_t cap_handle, uint32_t mask, uint64_t deadline);
     // The answer of a wait that took `bits`: 0 in the low half, the bits in the high one.
     constexpr int64_t notify_wait_bits(uint32_t bits)
     {
         return static_cast<int64_t>(static_cast<uint64_t>(bits) << 32);
     }
 
-    // Drop `c`'s binding at its death: clear bound and accept, drop the bind's reference, and
-    // leave pending untouched. Runs in exit_current's first locked block, separately from
-    // cap_teardown, whose sweep releases IrqLock every KCAP_TEARDOWN_CHUNK slots: an object
-    // still naming a thread across one of those gaps would wake a thread already mid-teardown.
-    // Caller holds IrqLock.
-    void notify_unbind_self(Thread* c, Held held);
+    // `t`, listed, left its park by a wake other than a raise: off the waiters, handed nothing.
+    // Settles what it lent through a watch. Caller holds IrqLock.
+    void notify_waiter_left(Thread* t, Held held);
 
-    // Drop one reference to notification `obj_handle`; free the slot at refs -> 0. Caller
-    // holds IrqLock. A parked waiter is the bound thread, whose bind holds a reference of its
-    // own, so refs cannot reach 0 under it.
+    // `c` ends: the bits it was handed and never answered go to the next waiter or back to
+    // pending. Can switch. Runs in exit_current's first locked block, once a death that ends the
+    // task has ended every member's wait, and before the capability sweep. Caller holds IrqLock.
+    void notify_thread_ended(Thread* c, Held held);
+
+    // A capability that carried CAP_WAIT went, or lost that right. The last one ends every wait on
+    // the object with -KOS_EBADF, the highest thread readied kept in *top (sched::keep_top). Caller
+    // holds IrqLock.
+    void notify_wait_dropped(int obj_handle, Thread** top, Held held);
+
+    // Drop one reference to notification `obj_handle`; free the slot at refs -> 0, O(the thread
+    // pool) then. Caller holds IrqLock.
     void notify_ref_drop(int obj_handle);
 
-    // Raise `bit` in `n` and wake the bound thread if its wait accepts that bit. False where
-    // the bit was already set. ISR-safe: it resolves nothing, allocates nothing and walks no
-    // chain. Takes IrqLock; the signal syscalls nest it.
+    // Raise `bit`, one bit, in `n`: handed to its waiter, which is woken, or left pending. False
+    // where it was pending already. ISR-safe: it resolves nothing and allocates nothing. O(the
+    // waiters of `n`), and where `n` is marked (notify_lend_mark), the cost of notify_lend_owe and
+    // of the lends it moves too. Takes IrqLock; the signal syscalls nest it.
     bool notify_raise(Notification* n, uint32_t bit);
 
     // The same raise from a path that may not reschedule yet: the waiter is woken without a
-    // switch, and returned when it should run before the caller, for the caller's deferred
-    // wake to take. Null otherwise.
+    // switch, and returned for the caller's deferred wake to take. Null where there is none.
     Thread* notify_raise_deferred(Notification* n, uint32_t bit);
 
     // The bit INDEX a CAP_NOTIFY capability raises: its badge's, or 0 unbadged.
     uint32_t notify_cap_bit(CapEntry const& e);
 
-    // The fused receive's two halves, over whatever object `c` is bound to. enter() opens
-    // `mask` (rearming the signallers it covers) and answers the bits the wait may take, 0 for
-    // a thread bound to nothing; the receive's park then calls notify_lend_window. leave()
-    // closes the window and writes the pending bits within `opened` to `c`'s word at `out`,
-    // taking them only once written: 0, or -KOS_EFAULT with none taken. Bound to nothing, it
-    // writes nothing. leave()'s caller holds IrqLock.
-    uint32_t notify_wait_enter(Thread* c, uint32_t mask, Held held);
-    int notify_wait_leave(Thread* c, uint32_t opened, uintptr_t out, Held held);
-    // `c` parked, ahead of its switch: where a window on its bound notification is open, what it
-    // lends through a watch on an ended task is recomputed (notify_lend_owe). Caller holds IrqLock.
-    void notify_lend_window(Thread* c, Held held);
-    // `t` left a park, by whatever wake: where a window on its bound notification is still open,
-    // what it lent through that window is owed a recompute (notify_lend_owe), which the caller
-    // settles (watch_lend_settle) before `t` runs. Whether one was owed. One byte test where no
-    // ended task is watched into the object. Caller holds IrqLock.
-    bool notify_lend_woken(Thread* t);
-
-    // The pending word of whatever `c` is bound to, or 0. Caller holds IrqLock.
-    uint32_t notify_pending_of(Thread* c);
+    // The fused receive's window. open() names the notification and rearms the signallers `mask`
+    // covers: true where a bit of it is pending, and nothing parks. again() asks before a
+    // second park: 0 to park, -KOS_ENOTIFY with a bit pending, or -KOS_EBADF where nobody can wait
+    // on the notification any more. park() lists `c`, parked on its endpoint
+    // in the caller's span. leave() closes the window and writes `handed`, the notify_bits of a
+    // park that ended, with the pending bits of `mask` to `c`'s word at `out`, consuming them only
+    // once written: 0, or -KOS_EFAULT with none consumed. Caller holds IrqLock.
+    bool notify_window_open(Thread* c, Notification* n, uint32_t mask, Held held);
+    int notify_window_again(Thread const* c, uint32_t mask);
+    void notify_window_park(Thread* c, uint32_t mask, Held held);
+    int notify_window_leave(Thread* c, uint32_t handed, uint32_t mask, uintptr_t out, Held held);
 
     // An ended task's watch on its death raises into `n`. Null-safe. Caller holds IrqLock.
     void notify_lend_mark(Notification* n);
-    // The priority of the thread parked on `n` with a window open on a bit of `mask`, in
-    // kos_notify_wait or a fused receive, else 0. Caller holds IrqLock.
+    // The highest priority of the threads parked for a bit of `mask`, else 0. Caller holds IrqLock.
     uint8_t notify_lender_prio(Notification const* n, uint32_t mask);
-    // `w` parked or left its park with a window open on its bound notification, or its priority
-    // moved while parked: every task a watch on whose death raises there is owed a recompute
-    // (task_watch_lend_owe), and the mark goes where there is none. Whether one was owed. O(the
-    // task pool + the declarations + the INSTANCE watches armed on the dying ones) where the
-    // object is marked, else O(1). Caller holds IrqLock.
+    // `w`'s priority moved: where it is parked on a notification, every task a watch on whose
+    // death raises there is owed a recompute (task_watch_lend_owe), and the mark goes where there
+    // is none. Whether one was owed. O(the task pool + the declarations + the INSTANCE watches
+    // armed on the dying ones) where the object is marked, else O(1). Caller holds IrqLock.
     bool notify_lend_owe(Thread* w);
 
 #if KICKOS_AMP_NODE
     // Raise the bits of every NODE watch on a node of the set `nodes`. O(the notification pool) for
     // each of them. Caller holds IrqLock, in an interrupt.
     void notify_nodes_stopped(uint32_t nodes, Held held);
-#endif
-
-#if KICKOS_KERNEL_CORES > 1
-    // irq_admit_signallers over whatever `c` is bound to, and 0 where it is bound to nothing.
-    // Caller holds IrqLock.
-    int notify_wait_admit(Thread* c);
 #endif
 }
 

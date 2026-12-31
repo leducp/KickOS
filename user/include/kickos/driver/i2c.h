@@ -76,24 +76,27 @@ extern "C"
     // The bus's identity is an argument of the open, never a field here.
     struct kos_i2c_bus_config
     {
-        // The bits the lines of the bus raise in the notification the calling thread has bound
-        // (kos_notify_bind): kos_grant_watch(name) for a bus the task watches. A transfer
-        // waits for any of them and takes it. An engine that polls needs none: leave it 0.
+        // The notification the lines of the bus raise in, needing KOS_CAP_WAIT, and their bits
+        // there: kos_grant_watch(name) for a bus the task watches. A transfer waits for any of
+        // them and takes it. An engine that polls needs neither: leave them 0. WITH `events`,
+        // FILL `notify`: left at 0, the open answers -KOS_EBADF.
+        kos_cap_t notify;
         uint32_t events;
     };
 
     // Private to the implementation: what the bus runs its calls on.
     struct kos_i2c_calls;
 
-    // `calls` is null in a closed handle, a zeroed one included, and set in an open one. A handle is used by
-    // the thread that opened it, which its lines wake. Close an open handle before it is opened or connected
-    // again: neither call closes it, and an own controller would run on with no handle.
+    // `calls` is null in a closed handle, a zeroed one included, and set in an open one. A handle is the
+    // task's: any thread of it may use one, one thread at a time. Close an open handle before it is opened or
+    // connected again: neither call closes it, and an own controller would run on with no handle.
     struct kos_i2c_bus
     {
         struct kos_i2c_calls const* calls;
         uintptr_t regs;    // where the task reaches the register window, for an own bus
         uint16_t window;   // that window's place in the task's window list, for an own bus
         kos_cap_t ep;      // the endpoint of the service, for a served bus
+        kos_cap_t notify;  // kos_i2c_bus_config.notify, for an own bus
         uint32_t events;   // kos_i2c_bus_config.events, for an own bus
         void const* board; // private to the engine: the board device row
     };
@@ -121,13 +124,14 @@ extern "C"
     //
     // The board device of that name gives the raw device, and the caller's grant of that device the window
     // (kos_grant_mmio). Nothing else is tried: a bus of that name another task serves is
-    // kos_i2c_bus_connect's. Only the task's entry thread opens by name.
+    // kos_i2c_bus_connect's. Any thread of the task may open it.
     //
     // The engine does its whole bring-up here, pins included, so the caller already holds the window grant,
-    // with it the row's pins, and has bound the notification the bus's lines raise. The open arms those
-    // lines first, so no event of the controller comes before its line is armed, and takes the bits of
-    // `events` that are up. The engine routes the row's pins itself: pins[0] is SCL, pins[1] is SDA, and
-    // each `select` is the whole word kos_pinmux_set takes. A caller never routes a bus pin.
+    // with it the row's pins, and has attached the bus's lines to the notification. The open arms
+    // those lines first, so no event of the controller comes before its line is armed, and takes
+    // the bits of `events` that are up. The engine routes the row's pins itself: pins[0] is SCL,
+    // pins[1] is SDA, and each `select` is the whole word kos_pinmux_set takes. A caller never
+    // routes a bus pin.
     //
     // The line recovery runs here and nowhere else: at most nine SCL pulses while SDA reads low,
     // and a STOP each time SDA reads high, until both lines stay released. Another master may
@@ -142,9 +146,10 @@ extern "C"
     // Errors:
     //   -KOS_EINVAL   a null argument, or no `events` for an engine that waits on them.
     //   -KOS_ENOENT   no I2C bus of the board carries that name on a block this engine drives.
-    //   -KOS_EACCES   the thread lacks the grant of the bus's device, or its task one of the
-    //                 bus's pins.
-    //   -KOS_EPERM    `events` in a thread that has bound no notification.
+    //   -KOS_EACCES   the task lacks the grant of the bus's device or one of its pins, or `notify`
+    //                 has no KOS_CAP_WAIT.
+    //   -KOS_EBADF    `events` with a `notify` that names no notification.
+    //   -KOS_EPERM    a thread whose core mask is not the lines' core.
     //   -KOS_EBUSY    a line is still held after the recovery.
     //   -KOS_EIO      the controller did not take its bring-up.
     //   -KOS_ENOTSUP  the platform gives the controller no clock this engine can run it at.
@@ -156,7 +161,7 @@ extern "C"
 
     // Bind the object to the bus another task serves under `path`, any path the composition gives the
     // caller a use of ("/svc/i2c"). Returns 0, or a negative kos_errno. A window the caller holds is never
-    // tried. Only the task's entry thread connects by path.
+    // tried. Any thread of the task may connect.
     //
     // What a served bus costs:
     //   - Every kos_i2c_device_open and kos_i2c_transfer is one IPC round trip, and the bytes are copied
@@ -385,8 +390,9 @@ extern "C"
     //   -KOS_EBADF      a closed handle: zeroed, or on a bus that is closed.
     //   -KOS_ECANCELED  the thread was cancelled in a wait. The transaction was abandoned as on
     //                   expiry.
-    //   -KOS_EPERM      a wait refused the thread, which is not the one that opened the bus.
-    //                   The transaction was abandoned as on expiry.
+    //   -KOS_EPERM      a wait was refused: the thread's core mask is not the lines' core, or the
+    //                   notification is gone or may not be waited on any more. The transaction
+    //                   was abandoned as on expiry.
     //   -KOS_EPIPE      a service that died with the request in hand, which says nothing of what
     //                   reached the device. A served bus also adds what kos_i2c_device_open says
     //                   of it, and -KOS_EACCES for a segment that writes with no `write` right or

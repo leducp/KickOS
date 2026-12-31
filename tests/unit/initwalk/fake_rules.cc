@@ -246,19 +246,18 @@ namespace
         EXPECT_EQ(spawn(params(foreign)), -KOS_EPERM);
     }
 
-    TEST_F(Fake, a_notification_raised_needs_signal_and_waited_on_needs_its_binding)
+    TEST_F(Fake, a_notification_raised_needs_signal_and_waited_on_needs_a_name)
     {
         kos_cap_t note = KOS_CAP_NONE;
         ASSERT_EQ(kos_notify_create(&note), 0);
         uint32_t bits = 0;
-        EXPECT_EQ(kos_notify_wait(1u, KOS_POLL, &bits), -KOS_EPERM) << "not bound";
+        EXPECT_EQ(kos_notify_wait(KOS_CAP_NONE, 1u, KOS_POLL, &bits), -KOS_EBADF);
         kos_cap_t raiser = KOS_CAP_NONE;
         ASSERT_EQ(kos_notify_badge(note, 3u, &raiser), 0);
         ASSERT_EQ(kos_cap_narrow(raiser, KOS_CAP_WAIT), 0);
         EXPECT_EQ(kos_notify(raiser), -KOS_EACCES);
-        ASSERT_EQ(kos_notify_bind(note), 0);
-        EXPECT_EQ(kos_notify_wait(0u, KOS_POLL, &bits), -KOS_EINVAL) << "an empty mask";
-        EXPECT_EQ(kos_notify_wait(1u, KOS_POLL, &bits), -KOS_EAGAIN) << "nothing pending";
+        EXPECT_EQ(kos_notify_wait(note, 0u, KOS_POLL, &bits), -KOS_EINVAL) << "an empty mask";
+        EXPECT_EQ(kos_notify_wait(note, 1u, KOS_POLL, &bits), -KOS_EAGAIN) << "nothing pending";
     }
 
     TEST_F(Fake, an_instance_watch_arms_only_with_a_past_incarnation_in_the_way_and_raises_once)
@@ -266,7 +265,6 @@ namespace
         with(harness::config(systems::find("golden_arm64")));
         kos_cap_t note = KOS_CAP_NONE;
         ASSERT_EQ(kos_notify_create(&note), 0);
-        ASSERT_EQ(kos_notify_bind(note), 0);
         kos_cap_t copy = KOS_CAP_NONE;
         ASSERT_EQ(kos_notify_badge(note, 5u, &copy), 0);
         size_t const object = static_cast<size_t>(fake::object_of(note));
@@ -290,13 +288,13 @@ namespace
         EXPECT_EQ(fake::objects()[object].refs, refs + 1u);
         EXPECT_EQ(kos_handle_close(copy), 0) << "the watch holds a reference of its own";
         uint32_t bits = 0;
-        EXPECT_EQ(kos_notify_wait(1u << 5, KOS_POLL, &bits), -KOS_EAGAIN);
+        EXPECT_EQ(kos_notify_wait(note, 1u << 5, KOS_POLL, &bits), -KOS_EAGAIN);
         fake::retired("sensor");
-        EXPECT_EQ(kos_notify_wait(1u << 5, KOS_POLL, &bits), 0);
+        EXPECT_EQ(kos_notify_wait(note, 1u << 5, KOS_POLL, &bits), 0);
         EXPECT_EQ(bits, 1u << 5);
         fake::retire("sensor");
         fake::retired("sensor");
-        EXPECT_EQ(kos_notify_wait(1u << 5, KOS_POLL, &bits), -KOS_EAGAIN) << "raised once";
+        EXPECT_EQ(kos_notify_wait(note, 1u << 5, KOS_POLL, &bits), -KOS_EAGAIN) << "raised once";
         EXPECT_EQ(kos_handle_close(watch), 0);
         EXPECT_EQ(fake::objects()[object].refs, refs - 1u) << "the copy and the watch gone";
     }
@@ -396,7 +394,6 @@ namespace
         with(c);
         kos_cap_t note = KOS_CAP_NONE;
         ASSERT_EQ(kos_notify_create(&note), 0);
-        ASSERT_EQ(kos_notify_bind(note), 0);
         kos_cap_t copy = KOS_CAP_NONE;
         ASSERT_EQ(kos_notify_badge(note, 3u, &copy), 0);
         kos_task_t const t = task();
@@ -407,14 +404,14 @@ namespace
         EXPECT_EQ(kos_task_slay(t), 0);
         EXPECT_EQ(fake::now(), before) << "the slay waited";
         uint32_t bits = 0;
-        EXPECT_EQ(kos_notify_wait(1u << 3, KOS_POLL, &bits), -KOS_EAGAIN) << "dead mid-sweep";
+        EXPECT_EQ(kos_notify_wait(note, 1u << 3, KOS_POLL, &bits), -KOS_EAGAIN) << "dead mid-sweep";
         EXPECT_FALSE(fake::tasks().at(0).released) << "a member still sweeping";
         EXPECT_EQ(kos_task_state(t, nullptr), static_cast<int>(KOS_TASK_ENDED))
             << "the hold went before the death";
         EXPECT_EQ(kos_task_slay(t), 0) << "a second slay before the death";
         EXPECT_NE(task(), t) << "its handle is not handed out again yet";
         fake::sweep("t");
-        EXPECT_EQ(kos_notify_wait(1u << 3, KOS_POLL, &bits), 0) << "the death went unreported";
+        EXPECT_EQ(kos_notify_wait(note, 1u << 3, KOS_POLL, &bits), 0) << "the death went unreported";
         EXPECT_TRUE(fake::tasks().at(0).released);
         EXPECT_EQ(kos_task_state(t, nullptr), -KOS_EBADF) << "the hold outlived the death";
         EXPECT_EQ(kos_task_slay(t), -KOS_EBADF);
@@ -553,14 +550,13 @@ namespace
     {
         kos_cap_t note = KOS_CAP_NONE;
         ASSERT_EQ(kos_notify_create(&note), 0);
-        ASSERT_EQ(kos_notify_bind(note), 0);
         std::string message;
         try
         {
             while (true)
             {
                 uint32_t bits = 0;
-                (void)kos_notify_wait(1u, soon(), &bits);
+                (void)kos_notify_wait(note, 1u, soon(), &bits);
             }
         }
         catch (fake::Panic const& panic)

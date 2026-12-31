@@ -67,10 +67,10 @@ namespace
 
     // Blocks until the init reports the driver's death: bit 0, the console being the one task main
     // watches.
-    bool wait_driver_death()
+    bool wait_driver_death(kos_cap_t events)
     {
         uint32_t bits = 0;
-        return kos_notify_wait(1u, KOS_NEVER, &bits) == 0 and (bits & 1u) != 0;
+        return kos_notify_wait(events, 1u, KOS_NEVER, &bits) == 0 and (bits & 1u) != 0;
     }
 }
 
@@ -200,12 +200,6 @@ namespace
 int main(int, char**)
 {
     kos_cap_t const events = kos_grant_notify("/self/events");
-    if (kos_notify_bind(events) != 0)
-    {
-        kos::print("[drvdeath] ERROR: no /self/events to wait the driver's death on\n");
-        exit(9);
-    }
-
     int32_t const before_rc =
         kconsole_raw("[drvdeath] kernel console BEFORE death (must NOT reach the wire)\n");
 
@@ -244,7 +238,7 @@ int main(int, char**)
     *static_cast<uint32_t volatile*>(kos_window_addr(kos_grant_mem("/shm/release"))) = 1u;
 #endif
 
-    if (not wait_driver_death())
+    if (not wait_driver_death(events))
     {
         exit(2);
     }

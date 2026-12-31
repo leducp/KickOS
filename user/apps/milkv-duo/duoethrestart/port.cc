@@ -60,8 +60,8 @@ int main(int, char**)
     {
         lives->busy = lives->busy + 1u;
     }
-    if (kos_notify_bind(kos_grant_notify("/self/events")) != 0 or g_eth.open_looped(0u, FRAMES, FRAMES) != 0
-        or not g_eth.send(100u, life) or not g_eth.comes(100u, life))
+    if (g_eth.open_looped(0u, FRAMES, FRAMES) != 0 or not g_eth.send(100u, life)
+        or not g_eth.comes(100u, life))
     {
         harness.check(false, "a life has its port back");
         return 1;

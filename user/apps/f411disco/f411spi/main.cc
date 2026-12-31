@@ -105,10 +105,6 @@ int main(int, char**)
     rc = kos_notify_create(&note);
     if (rc == 0)
     {
-        rc = kos_notify_bind(note);
-    }
-    if (rc == 0)
-    {
         rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line.cap, note, nullptr);
     }
     if (rc != 0)
@@ -148,7 +144,11 @@ int main(int, char**)
         }
         *dr = tx;
 
-        (void)kos_notify_wait(1u, KOS_NEVER, nullptr);
+        rc = kos_notify_wait(note, 1u, KOS_NEVER, nullptr);
+        if (rc != 0)
+        {
+            give_up("the wait for the line", rc);
+        }
         // The only way to clear RXNE: without it the level storms once the next wait rearms the line.
         uint32_t const rx = *dr & 0xFFu;
 

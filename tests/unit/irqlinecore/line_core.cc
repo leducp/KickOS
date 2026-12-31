@@ -99,7 +99,7 @@ namespace
     {
         Thread* t;
         uint32_t note;
-        uint32_t line; // LINE_ONE's capability, claimed on CORE_A and bound to `note`
+        uint32_t line; // LINE_ONE's capability, claimed on CORE_A and attached to `note`
     };
 
     Chained chain_on_core_a()
@@ -109,7 +109,6 @@ namespace
         EXPECT_EQ(notify_create(c.t, &c.note), 0);
         c.line = claim_on(c.t, LINE_ONE, CORE_A);
         EXPECT_EQ(watch_call(c.t, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), c.line, c.note, 0), 0);
-        EXPECT_EQ(notify_bind(c.t, c.note), 0);
         return c;
     }
 
@@ -206,7 +205,7 @@ TEST_F(IrqLineCore, a_wait_refuses_a_waiter_whose_own_mask_excludes_the_claim_co
     raise_on(LINE_ONE, CORE_A);
     c.t->affinity = 1u << CORE_B;
 
-    EXPECT_EQ(notify_wait(c.t, ALL_BITS, KOS_LIMIT_NONE), -KOS_EPERM);
+    EXPECT_EQ(notify_wait(c.t, c.note, ALL_BITS, KOS_LIMIT_NONE), -KOS_EPERM);
     EXPECT_EQ(pending_of(c.t, c.note), 1u) << "a refused wait consumed the raise";
     EXPECT_EQ(c.t->affinity, 1u << CORE_B) << "the admission rewrote the waiter's mask";
 }
@@ -217,7 +216,7 @@ TEST_F(IrqLineCore, a_wait_admits_a_waiter_pinned_to_the_claim_core)
     raise_on(LINE_ONE, CORE_A);
 
     c.t->affinity = 1u << CORE_A;
-    EXPECT_EQ(notify_wait(c.t, ALL_BITS, KOS_LIMIT_NONE), notify_wait_bits(1u));
+    EXPECT_EQ(notify_wait(c.t, c.note, ALL_BITS, KOS_LIMIT_NONE), notify_wait_bits(1u));
 }
 
 TEST_F(IrqLineCore, a_wait_refuses_a_waiter_whose_mask_merely_contains_the_claim_core)
@@ -226,7 +225,7 @@ TEST_F(IrqLineCore, a_wait_refuses_a_waiter_whose_mask_merely_contains_the_claim
     raise_on(LINE_ONE, CORE_A);
 
     c.t->affinity = BOTH;
-    EXPECT_EQ(notify_wait(c.t, ALL_BITS, KOS_LIMIT_NONE), -KOS_EPERM);
+    EXPECT_EQ(notify_wait(c.t, c.note, ALL_BITS, KOS_LIMIT_NONE), -KOS_EPERM);
     EXPECT_EQ(pending_of(c.t, c.note), 1u) << "a refused wait consumed the raise";
     EXPECT_EQ(c.t->affinity, BOTH) << "the admission rewrote the waiter's mask";
 }
@@ -238,7 +237,7 @@ TEST_F(IrqLineCore, a_wait_is_done_before_a_task_mate_can_re_mask_its_waiter)
     c.t->affinity = 1u << CORE_A;
     remask_at_first_release_of(c.t);
 
-    ASSERT_EQ(notify_wait(c.t, ALL_BITS, KOS_LIMIT_NONE), notify_wait_bits(1u));
+    ASSERT_EQ(notify_wait(c.t, c.note, ALL_BITS, KOS_LIMIT_NONE), notify_wait_bits(1u));
     EXPECT_EQ(c.t->affinity, 1u << CORE_B) << "fixture: the re-mask never landed";
     EXPECT_TRUE(g_armed_at_gap)
         << "the wait's admission dropped the lock before its rearm, so a waiter re-masked off "

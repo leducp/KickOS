@@ -205,16 +205,5 @@ namespace kickos
             }
             EXPECT_EQ(members, 1u);
         }
-
-        TEST_F(PoolLists, a_bound_notification_and_a_capability_on_it_count_once)
-        {
-            Task* const group = task(0);
-            Thread* const a = member_of(group, 1);
-            int const bound = notification();
-            hold(a, bound);
-            a->notify_bound = notify_bound_store(bound);
-            hold(a, notification());
-            EXPECT_TRUE(admits_a_notification(group));
-        }
     }
 }

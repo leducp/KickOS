@@ -118,7 +118,6 @@ namespace
         EXPECT_EQ(notify_create(w.t, &w.note), 0);
         EXPECT_EQ(claim(w.t, pin, &w.line, core), 0);
         EXPECT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
-        EXPECT_EQ(notify_bind(w.t, w.note), 0);
         EXPECT_EQ(trigger(w.t, pin, what), 0);
         EXPECT_EQ(irq_ack(w.t, w.line), 0);
         return w;
@@ -133,7 +132,7 @@ namespace
     // Takes the event, as a wait that finds it does, the line still waiting for its ack.
     void take(Watch const& w)
     {
-        EXPECT_EQ(notify_wait(w.t, ALL_BITS, KOS_LIMIT_NONE), notify_wait_bits(1u));
+        EXPECT_EQ(notify_wait(w.t, w.note, ALL_BITS, KOS_LIMIT_NONE), notify_wait_bits(1u));
         EXPECT_EQ(pending(w), 0u);
     }
 
@@ -313,7 +312,6 @@ TEST_F(IrqPin, an_edge_between_the_trigger_and_the_first_wait_is_kept)
     drive(PIN, true);
     EXPECT_EQ(deliver(), 0);
     ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
-    ASSERT_EQ(notify_bind(w.t, w.note), 0);
     EXPECT_EQ(irq_ack(w.t, w.line), 0);
     EXPECT_EQ(deliver(), 1);
     EXPECT_EQ(pending(w), 1u);
@@ -439,7 +437,6 @@ TEST_F(IrqPin, a_pin_whose_holder_died_or_lent_it_on_raises_nothing_whoever_has_
         ASSERT_EQ(notify_create(w.t, &w.note), 0);
         ASSERT_EQ(claim(w.t, PIN, &w.line), 0);
         ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
-        ASSERT_EQ(notify_bind(w.t, w.note), 0);
         Thread* const o = holder(1, CORE_A);
         {
             IrqLock lock;

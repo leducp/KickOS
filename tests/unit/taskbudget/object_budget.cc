@@ -321,56 +321,6 @@ namespace kickos
                     << "and allocated nothing in the pool";
             }
 
-            // A thread binding keeps its notification charged after the capability closes.
-            TEST_F(TaskBudget, a_bound_object_stays_charged_after_its_capability_closes)
-            {
-                Thread* const c = creator_in_task(SLOT_FIRST, 0);
-                uint32_t bound = KCAP_INVALID;
-                ASSERT_EQ(notify_create(c, &bound), 0);
-                ASSERT_EQ(notify_bind(c, bound), 0);
-                ASSERT_EQ(handle_close(c, bound, kickos::IrqLock()), 0);
-                ASSERT_EQ(live_notifies(), 1)
-                    << "fixture: the bind's own reference keeps the slot allocated";
-
-                for (int i = 1; i < KICKOS_SEAM_BUDGET_NOTIFICATIONS; i++)
-                {
-                    uint32_t cap = KCAP_INVALID;
-                    ASSERT_EQ(notify_create(c, &cap), 0)
-                        << "create " << i << " is inside the ceiling, the bound object being "
-                                             "the first of the four";
-                }
-
-                uint32_t refused = KCAP_INVALID;
-                EXPECT_EQ(notify_create(c, &refused), -KOS_EAGAIN)
-                    << "the object no capability names is still this task's, and the ceiling "
-                       "counts it";
-                EXPECT_EQ(refused, KCAP_INVALID) << "a refused create discloses no capability";
-                EXPECT_EQ(live_notifies(), KICKOS_SEAM_BUDGET_NOTIFICATIONS);
-                EXPECT_GT(KICKOS_SEAM_NOTIFY - live_notifies(), 0)
-                    << "the pool still has slots to spare, so this was not exhaustion";
-            }
-
-            // Without a capability, the thread releases its binding through the exit path.
-            TEST_F(TaskBudget, a_bindings_release_gives_the_hold_back)
-            {
-                Thread* const c = creator_in_task(SLOT_FIRST, 0);
-                uint32_t bound = KCAP_INVALID;
-                ASSERT_EQ(notify_create(c, &bound), 0);
-                ASSERT_EQ(notify_bind(c, bound), 0);
-                ASSERT_EQ(handle_close(c, bound, kickos::IrqLock()), 0);
-
-                notify_unbind_self(c, kickos::IrqLock());
-                EXPECT_EQ(live_notifies(), 0)
-                    << "the bind held the last reference, so its release frees the slot";
-
-                for (int i = 0; i < KICKOS_SEAM_BUDGET_NOTIFICATIONS; i++)
-                {
-                    uint32_t cap = KCAP_INVALID;
-                    EXPECT_EQ(notify_create(c, &cap), 0)
-                        << "create " << i << " lands on a budget the release gave back";
-                }
-            }
-
             // A held IRQ keeps its attached notification charged after the capability closes.
             TEST_F(TaskBudget, an_irq_bindings_object_is_charged_to_the_task_holding_the_line)
             {
@@ -400,7 +350,7 @@ namespace kickos
                     << "the pool still has slots to spare, so this was not exhaustion";
             }
 
-            // Capabilities, thread bindings, and IRQ bindings to one notification count once.
+            // Capabilities and IRQ bindings to one notification count once.
             TEST_F(TaskBudget, the_several_ways_to_hold_one_object_cost_one_slot)
             {
                 Thread* const c = creator_in_task(SLOT_FIRST, 0);
@@ -409,7 +359,8 @@ namespace kickos
                 uint32_t line = KCAP_INVALID;
                 ASSERT_EQ(irq_claim(c, LINE_A, 0, &line), 0);
                 ASSERT_EQ(watch_call(c, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, held, 0), 0);
-                ASSERT_EQ(notify_bind(c, held), 0);
+                uint32_t badged = KCAP_INVALID;
+                ASSERT_EQ(notify_badge(c, held, 1u, &badged), 0);
 
                 for (int i = 1; i < KICKOS_SEAM_BUDGET_NOTIFICATIONS; i++)
                 {

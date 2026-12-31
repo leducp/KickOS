@@ -72,8 +72,7 @@ int main(int, char**)
     say(m);
     kos_cap_t note = KOS_CAP_NONE;
     if (mux != 0 or kos_notify_create(&note) != 0
-        or kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, kos_grant_irq("irq15").cap, note, nullptr) != 0
-        or kos_notify_bind(note) != 0)
+        or kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, kos_grant_irq("irq15").cap, note, nullptr) != 0)
     {
         say("[rxirq] ERROR: the line could not be bound to a notification\n");
         exit(1);
@@ -92,14 +91,15 @@ int main(int, char**)
         r8(podr) = static_cast<uint8_t>(r8(podr) & ~PIN);
         int const pad_lo = static_cast<int>((r8(pidr) >> P07) & 1u);
         uint32_t bits = 0;
-        int const woke = kos_notify_wait(1u, kos_after(kos_monotonic_now(), kos_ms(WAKE_WAIT_MS)),
-                                         &bits);
+        int const woke = kos_notify_wait(
+            note, 1u, kos_after(kos_monotonic_now(), kos_ms(WAKE_WAIT_MS)), &bits);
         kos_sleep_for(kos_ms(HOLD_MS));
 
         r8(podr) = static_cast<uint8_t>(r8(podr) | PIN);
         int const pad_hi = static_cast<int>((r8(pidr) >> P07) & 1u);
         int const quiet =
-            kos_notify_wait(1u, kos_after(kos_monotonic_now(), kos_ms(QUIET_WAIT_MS)), nullptr);
+            kos_notify_wait(note, 1u, kos_after(kos_monotonic_now(), kos_ms(QUIET_WAIT_MS)),
+                            nullptr);
 
         ksnprintf(m, sizeof(m),
                   "[rxirq] cycle %d: pad %d/%d, low woke rc %d bits 0x%x, high rc %d\n", i,

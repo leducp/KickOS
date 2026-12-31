@@ -104,7 +104,7 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
     // The first wait forgets what an edge line raised before it, so it comes ahead of the open.
     if (cfg->events != 0u)
     {
-        int const armed = kos_notify_wait(cfg->events, KOS_POLL, nullptr);
+        int const armed = kos_notify_wait(cfg->notify, cfg->events, KOS_POLL, nullptr);
         if (armed != 0 and armed != -KOS_EAGAIN)
         {
             return armed;

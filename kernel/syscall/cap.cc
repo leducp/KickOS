@@ -478,9 +478,10 @@ namespace kickos
             }
             case CapType::CAP_NOTIFY:
             {
-                // NOTHING, and not an oversight: the BIND holds a reference of its own, so
-                // the object outlives its last capability, and the bound thread is released
-                // by its own kos_notify_unbind or by notify_unbind_self at its death.
+                if ((e.rights & CAP_WAIT) != 0)
+                {
+                    notify_wait_dropped(cap_obj(e), &owed->top, held);
+                }
                 return;
             }
             case CapType::CAP_WATCH:
@@ -545,11 +546,11 @@ namespace kickos
         }
 
         // Locate every counter one cap naming `obj_handle` moves: the object-side refcount,
-        // plus recv_holders for a WAIT-bearing endpoint cap and handout_holders for one
-        // carrying the handout right. False = nothing to move (a poolless type, or a handle
-        // that no longer resolves). ONE locator serves both directions, so obj_ref_inc and
-        // obj_ref_undo cannot drift apart and cannot move one endpoint counter without the
-        // others.
+        // plus recv_holders for a WAIT-bearing endpoint cap, wait_holders for a WAIT-bearing
+        // notification cap, and handout_holders for an endpoint cap carrying the handout right.
+        // False = nothing to move (a poolless type, or a handle that no longer resolves). ONE
+        // locator serves both directions, so obj_ref_inc and obj_ref_undo cannot drift apart and
+        // cannot move one endpoint counter without the others.
         bool ref_counters(CapType type, int obj_handle, uint8_t rights,
                           uint8_t** refs, uint8_t** holders, uint8_t** handouts)
         {
@@ -575,6 +576,10 @@ namespace kickos
                 {
                     *handouts = &ep->handout_holders;
                 }
+            }
+            if (type == CapType::CAP_NOTIFY and (rights & CAP_WAIT) != 0)
+            {
+                *holders = &kernel().notifies.slot(idx)->wait_holders;
             }
             return true;
         }
@@ -915,25 +920,15 @@ namespace kickos
             }
         }
 
-        // Count the task's objects from its table and its members' bindings, each pool slot
-        // once however many references keep it alive: thread and IRQ bindings retain
-        // notifications after their capabilities close. Marks with `epoch`, and counts each kind
-        // up to the budgets holds_begin seated in `out`. O(t's capability slots, plus its
-        // members).
+        // Count the task's objects from its table, each pool slot once however many references
+        // keep it alive: IRQ bindings retain notifications after their capabilities close. Marks
+        // with `epoch`, and counts each kind up to the budgets holds_begin seated in `out`. O(t's
+        // capability slots).
         void task_object_holds(Task const* t, uint16_t epoch, TaskObjectHolds* out)
         {
             if (t == nullptr)
             {
                 return;
-            }
-            for (ListNode* m = task_members(t); m != nullptr; m = m->next)
-            {
-                Thread* const th = KICKOS_CONTAINER_OF(m, Thread, member);
-                if (th->notify_bound != KOS_NOTIFY_UNBOUND)
-                {
-                    (void)stage_object(CapType::CAP_NOTIFY, notify_bound_handle(th->notify_bound),
-                                       epoch, out);
-                }
             }
             for (uint32_t e = 0; e < t->caps.width; e++)
             {
@@ -1241,14 +1236,19 @@ namespace kickos
         uint8_t const kept = static_cast<uint8_t>(e->rights & mask);
         uint8_t const dropped = static_cast<uint8_t>(e->rights & ~kept);
         e->rights = kept;
-        // An endpoint counts its receivers and its handout holders by right, so a right
-        // given up here leaves them as a close of a cap carrying it would.
+        // An endpoint counts its receivers and its handout holders by right, and a notification its
+        // waiters' capabilities, so a right given up here leaves them as a close of a cap carrying
+        // it would.
+        ReleaseOwed owed;
         if (static_cast<CapType>(e->type) == CapType::CAP_ENDPOINT and dropped != 0)
         {
-            ReleaseOwed owed;
             endpoint_rights_dropped(c->task, cap_obj(*e), dropped, &owed, held);
-            release_settle(owed, held);
         }
+        if (static_cast<CapType>(e->type) == CapType::CAP_NOTIFY and (dropped & CAP_WAIT) != 0)
+        {
+            notify_wait_dropped(cap_obj(*e), &owed.top, held);
+        }
+        release_settle(owed, held);
         return 0;
     }
 

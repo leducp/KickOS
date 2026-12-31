@@ -75,7 +75,7 @@ namespace
         std::vector<int64_t> untils; // of every receive, -1 for none
         std::vector<uint32_t> masks;
         bool armed = false;
-        int bind = 0;
+        int arming = -KOS_EAGAIN; // what the wait that arms the line answers
         std::vector<uint32_t> watchers;
         std::vector<uint32_t> told; // the watchers told, by place
         uint16_t flags = 0u;
@@ -408,12 +408,6 @@ extern "C"
         return static_cast<kos_cap_t>(100u + i);
     }
 
-    int kos_notify_bind(kos_cap_t cap)
-    {
-        EXPECT_EQ(cap, EVENTS);
-        return g.bind;
-    }
-
     int kos_notify(kos_cap_t cap)
     {
         g.told.push_back(static_cast<uint32_t>(cap) - 100u);
@@ -421,12 +415,13 @@ extern "C"
     }
 
     // The poll that arms the line: the program waits nowhere but in its receive.
-    int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t*)
+    int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
     {
+        EXPECT_EQ(notify, EVENTS);
         EXPECT_EQ(mask & LINE, LINE);
         EXPECT_EQ(until.ns, kos_monotonic_t(KOS_POLL).ns);
         g.armed = true;
-        return -KOS_EAGAIN;
+        return g.arming;
     }
 
     int kos_reply(kos_reply_t client, void const* buf, size_t len)
@@ -453,6 +448,7 @@ extern "C"
         }
         g.untils.push_back(until);
         g.masks.push_back(opts->notify);
+        EXPECT_EQ(opts->notify_cap, EVENTS);
         opts->notify = 0u;
         if (g.script.empty())
         {
@@ -512,7 +508,7 @@ namespace
             EXPECT_EQ(g.status, KOS_EACCES);
         });
         alone([] {
-            g.bind = -KOS_EBADF;
+            g.arming = -KOS_EBADF;
             run({});
             EXPECT_EQ(g.status, KOS_EBADF);
             EXPECT_FALSE(g.brought_up);
@@ -522,6 +518,16 @@ namespace
             run({});
             EXPECT_EQ(g.status, KOS_ETIMEDOUT);
             EXPECT_FALSE(g.attached);
+        });
+    }
+
+    TEST(UsbconProgram, ABitAlreadyUpDoesNotKeepItFromStarting)
+    {
+        alone([] {
+            g.arming = 0;
+            run({call(1u, request(KOS_UART_STATS))});
+            EXPECT_TRUE(g.brought_up);
+            EXPECT_EQ(status_of(1u), 0);
         });
     }
 

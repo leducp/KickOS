@@ -23,6 +23,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <chrono>
@@ -38,6 +39,7 @@ namespace
     struct kos_eth g_port;
     uint8_t g_mac[KOS_ETH_ADDR_LEN];
     uint8_t g_copy[KOS_ETH_FRAME_MAX];
+    kos_cap_t g_events = KOS_CAP_NONE;
     uint32_t g_event = 0; // what the port raises
     uint32_t g_lent = 0;
     uint32_t g_copied = 0;
@@ -47,7 +49,12 @@ namespace
     void wait()
     {
         g_waits++;
-        (void)kos_notify_wait(g_event, KOS_NEVER, nullptr);
+        int const rc = kos_notify_wait(g_events, g_event, KOS_NEVER, nullptr);
+        if (rc != 0)
+        {
+            printf("[ethecho] ERROR: kos_notify_wait: %d\n", rc);
+            exit(1);
+        }
     }
 
     // The addresses of an answer to the frame at `from`, then what is behind them.
@@ -267,17 +274,12 @@ namespace
 
 int main(int, char**)
 {
-    int32_t rc = kos_notify_bind(kos_grant_notify("/self/events"));
-    if (rc != 0)
-    {
-        printf("[ethecho] ERROR: kos_notify_bind: %d\n", static_cast<int>(rc));
-        return 1;
-    }
+    g_events = kos_grant_notify("/self/events");
     g_event = kos_grant_watch("/dev/eth0");
     struct kos_eth_config cfg = {};
     cfg.rx_count = DEPTH;
     cfg.tx_count = DEPTH;
-    rc = kos_eth_open(&g_port, "/dev/eth0", &cfg);
+    int32_t rc = kos_eth_open(&g_port, "/dev/eth0", &cfg);
     if (rc == -KOS_EINVAL)
     {
         // The controller holds no address: neither a boot loader nor a last driver left it one.

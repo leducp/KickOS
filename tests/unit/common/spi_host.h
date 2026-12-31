@@ -231,6 +231,7 @@ namespace kickos::test::spi
     inline kos_pin_t g_refused_pin = NO_PIN;
     inline int64_t g_wake_latency = 0;
     inline uint32_t g_late_events = 0u; // waits that expire just before their interrupt
+    constexpr kos_cap_t NOTE = 0x51; // the notification a test's bus names
     inline uint32_t g_banked = 0u;
     inline uint32_t g_waits = 0u;
     inline uint32_t g_dies_at_wait = 0u;
@@ -378,9 +379,13 @@ extern "C"
         kickos::test::spi::advance(kickos::test::spi::g_now + d.ns);
     }
 
-    int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t*)
+    int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
     {
         using namespace kickos::test::spi;
+        if (notify != NOTE)
+        {
+            return -KOS_EBADF;
+        }
         if (until.ns <= g_now)
         {
             if ((g_banked & mask) != 0u)

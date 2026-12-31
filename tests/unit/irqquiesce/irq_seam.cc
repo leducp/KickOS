@@ -324,7 +324,7 @@ namespace kickos
         IrqLock lock;
         bool const changed = (n->pending & bit) == 0u;
         n->pending = n->pending | bit;
-        return changed; // no bound thread here: nothing to wake
+        return changed; // no waiter here: nothing to wake
     }
 
     void notify_ref_drop(int)

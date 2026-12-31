@@ -1198,8 +1198,9 @@ namespace kickos
     // must run wq_confirm_resume before reading wait_result.
     [[gnu::hot]]
     int32_t endpoint_recv_locked(ParkToken const& ask, Thread* c, uint32_t cap, uintptr_t buf,
-                                 size_t cap_len, uintptr_t badge_out, WaitLimit const& limit,
-                                 DeferredWake* dw, bool* parked, uint32_t* epoch)
+                                 size_t cap_len, uintptr_t badge_out, uint32_t accept,
+                                 WaitLimit const& limit, DeferredWake* dw, bool* parked,
+                                 uint32_t* epoch)
     {
         *parked = false;
         int err = 0;
@@ -1209,20 +1210,29 @@ namespace kickos
         {
             return -err;
         }
-        Thread* const before = e->server;
-        endpoint_server_set(e, c);
         // A creator watching for this task's readiness is told the first time a member waits
         // on the endpoint it named, through the deferred wake: switching to it here would
         // leave wq_block parking the creator instead of this receiver.
-        Thread* creator = nullptr;
-        if (c->task != nullptr and c->task->watch_ep != 0)
+        if (c->task != nullptr and c->task->watch_ep != 0
+            and (c->task->marks & KOS_TASK_READY) == 0)
         {
-            creator = task_note_receive(c->task, cap_lookup(c, cap)->obj);
+            Thread* const creator = task_note_receive(c->task, cap_lookup(c, cap)->obj);
+            if (creator != nullptr)
+            {
+                dw->offer(creator);
+            }
+            // The bit it raised may be one this receive accepts, and nothing raises it again.
+            if (accept != 0u)
+            {
+                int const raised = notify_window_again(c, accept);
+                if (raised != 0)
+                {
+                    return raised;
+                }
+            }
         }
-        if (creator != nullptr)
-        {
-            dw->offer(creator);
-        }
+        Thread* const before = e->server;
+        endpoint_server_set(e, c);
         // Defer rescheduling: changing current() here would make wq_block park the
         // woken caller instead of this receiver.
         int32_t const took = endpoint_take(e, c, user_space_of(c), buf, cap_len, badge_out, false,
@@ -1254,9 +1264,9 @@ namespace kickos
         ktime_limit_arm(c, limit, dw->held());
         *epoch = wq_park(ask)(e->recv_waiters, WAIT_EP_RECV, e, dw->held());
         // Before the switch, which on an inline swap returns only at the wake.
-        if (c->notify_bound != KOS_NOTIFY_UNBOUND)
+        if (accept != 0u)
         {
-            notify_lend_window(c, dw->held());
+            notify_window_park(c, accept, dw->held());
         }
         // Transfer the pending wake to the park's reschedule, including peer notification.
         sched::reschedule(dw->take(), dw->held());
@@ -1454,7 +1464,7 @@ namespace kickos
             }
         }
         int leave_rc = 0;
-        if ((in.flags & ~KOS_RECV_NO_INFO) != 0 or in.rsv0 != 0u)
+        if ((in.flags & ~KOS_RECV_NO_INFO) != 0)
         {
             return -KOS_EINVAL;
         }
@@ -1475,7 +1485,6 @@ namespace kickos
         uint32_t epoch = 0;
         bool parked = false;
         int32_t rc = 0;
-        uint32_t opened = 0;
         bool reply_refused = false;
         {
             IrqLock lock;
@@ -1484,17 +1493,17 @@ namespace kickos
             {
                 sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN, &lock);
             }
-#if KICKOS_KERNEL_CORES > 1
             // Before the reply, so a refused wait leaves nothing half done.
+            Notification* named = nullptr;
             if (admit != 0u)
             {
-                int const arc = notify_wait_admit(c);
-                if (arc != 0)
+                int nerr = 0;
+                named = notify_named(c, in.notify_cap, &nerr);
+                if (named == nullptr)
                 {
-                    return arc;
+                    return -nerr;
                 }
             }
-#endif
             {
                 // Complete the wake while IrqLock is held.
                 DeferredWake dw(lock);
@@ -1510,11 +1519,7 @@ namespace kickos
                 }
                 if (not reply_refused)
                 {
-                    // Open the mask on whatever notification this thread is bound to and
-                    // rearm the signallers it covers. The matching leave consumes bits and
-                    // marks them for the next rearm.
-                    opened = notify_wait_enter(c, admit, lock);
-                    if ((notify_pending_of(c) & opened) != 0u)
+                    if (admit != 0u and notify_window_open(c, named, admit, lock))
                     {
                         // Return the notification now; a queued message can be received next
                         // time.
@@ -1522,23 +1527,28 @@ namespace kickos
                     }
                     else
                     {
-                        rc = endpoint_recv_locked(ask, c, in.ep, buf, recv_cap, badge_out,
+                        rc = endpoint_recv_locked(ask, c, in.ep, buf, recv_cap, badge_out, admit,
                                                   WaitLimit(kos_limit_word(in.until.ns)), &dw,
                                                   &parked, &epoch);
                     }
                     if (not parked and admit != 0u)
                     {
-                        leave_rc = notify_wait_leave(c, opened, notify_out, lock);
+                        leave_rc = notify_window_leave(c, 0u, admit, notify_out, lock);
                     }
                 }
             }
         }
         bool resumed = false;
+        uint32_t handed = 0;
         while (parked)
         {
             wq_confirm_resume(c, epoch);
             resumed = true;
             parked = false;
+            if (admit != 0u)
+            {
+                handed = c->notify_bits;
+            }
             rc = static_cast<int32_t>(c->wait_result);
             if (rc == RECV_AGAIN)
             {
@@ -1549,10 +1559,14 @@ namespace kickos
                     sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN, &lock);
                 }
                 DeferredWake dw(lock);
-                rc = -KOS_ENOTIFY;
-                if ((notify_pending_of(c) & opened) == 0u)
+                rc = 0;
+                if (admit != 0u)
                 {
-                    rc = endpoint_recv_locked(ask, c, in.ep, buf, recv_cap, badge_out,
+                    rc = notify_window_again(c, admit);
+                }
+                if (rc == 0)
+                {
+                    rc = endpoint_recv_locked(ask, c, in.ep, buf, recv_cap, badge_out, admit,
                                               WaitLimit(kos_limit_word(in.until.ns)), &dw,
                                               &parked, &epoch);
                 }
@@ -1569,7 +1583,7 @@ namespace kickos
             // After the resume barrier: a deferred switch may not have run when
             // the park returns, and the barrier needs interrupts enabled.
             IrqLock lock;
-            leave_rc = notify_wait_leave(c, opened, notify_out, lock);
+            leave_rc = notify_window_leave(c, handed, admit, notify_out, lock);
         }
         if (leave_rc != 0 and rc < 0)
         {

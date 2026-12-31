@@ -656,13 +656,11 @@ namespace
     void waker(void* arg)
     {
         kos_cap_t const note = static_cast<kos_cap_t>(reinterpret_cast<uintptr_t>(arg));
-        if (kos_notify_bind(note) != 0)
+        if (kos_notify_wait(note, 1u, KOS_NEVER, nullptr) != 0)
         {
-            kos::print("[pspguard] ERROR: the waker cannot bind the notification\n");
+            kos::print("[pspguard] ERROR: the waker cannot wait on the notification\n");
             return;
         }
-        uint32_t bits = 0;
-        (void)kos_notify_wait(1u, KOS_NEVER, &bits);
         g_woke = 1u;
     }
 }

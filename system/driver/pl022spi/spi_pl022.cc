@@ -263,9 +263,9 @@ namespace
             {
                 stall = kos_after(kos_monotonic_now(), bound);
             }
-            int const waited = kos_notify_wait(b->events, stall, nullptr);
+            int const waited = kos_notify_wait(b->notify, b->events, stall, nullptr);
             // The interrupt may have raced the expiry.
-            if (waited != 0 and kos_notify_wait(b->events, KOS_POLL, nullptr) != 0)
+            if (waited != 0 and kos_notify_wait(b->notify, b->events, KOS_POLL, nullptr) != 0)
             {
                 if (waited == -KOS_ETIMEDOUT)
                 {
@@ -365,6 +365,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     found.regs = regs;
     found.window = static_cast<uint16_t>(window);
     found.board = row;
+    found.notify = cfg->notify;
     found.events = cfg->events;
     if (not settle(&found))
     {

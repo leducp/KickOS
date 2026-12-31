@@ -483,8 +483,6 @@ has been popped.
 `cause = EXIT_FAULTED`. The first block runs under `IrqLock`:
 
 - `c->dying = true`. From here a second fault panics (Stop 3).
-- `notify_unbind_self`: if the thread was bound to a notification, unbind it, so no wake can
-  land on a thread already in teardown.
 - **End the task.**
 
 ```
@@ -506,6 +504,8 @@ has been popped.
   parks. A faulting thread takes the rest of its task with it. `faulter` is alone in its task,
   so nobody else is cancelled here.
 
+- `notify_thread_ended`: the notification bits the thread was handed and never answered go back, to
+  the next waiter or to pending.
 - `mutex_owner_exit` hands over the mutexes it holds (Stop 7).
 - `task_release`: the thread leaves its task. The last one to leave lets go of the task's device
   windows, so a supervisor that restarts a driver can claim the device again. As long as one

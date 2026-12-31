@@ -284,6 +284,15 @@ namespace kickos
         // of `t` raises, `t` marked ended with its members' waits left standing, a state no
         // syscall reaches: lending nothing yet, the next recompute of `t`'s threads lends.
         void park_watch_waiter(Thread* w, Task* t);
+        // A notification of `t`'s with one capability to wait counted and none installed, its
+        // object handle in *obj.
+        Notification* notification_for(Task const* t, int* obj);
+        // `w`, not current, parked on `n` for the bits of `mask`, lending nothing.
+        void park_on_notification(Thread* w, Notification* n, uint32_t mask);
+        // The pending bits of the notification `cap` names in `t`'s table.
+        uint32_t pending_on(Thread* t, uint32_t cap);
+        // The bits a raise handed `w` that its wait has not answered.
+        uint32_t handed_to(Thread const* w);
         // At a translating posture every hold of word_seam.cc fails while set, as a vanished
         // page's does. Reset clears it.
         extern bool g_word_fault;

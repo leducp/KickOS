@@ -44,10 +44,9 @@ namespace
 
 int main(int, char**)
 {
-    int rc = kos_notify_bind(kos_grant_notify("/self/events"));
-    need("bind", rc == 0, rc);
+    kos_cap_t const events = kos_grant_notify("/self/events");
     kos::print("[uartdeath] served by the first\n");
-    rc = kos_console_flush(kos::after(LONGEST));
+    int rc = kos_console_flush(kos::after(LONGEST));
     need("the first drained", rc == 0, rc);
 
     kos::print(STOP);
@@ -65,7 +64,7 @@ int main(int, char**)
     rc = 0;
     while (rc == 0 and st.deaths == 0u)
     {
-        rc = kos_notify_wait(CONSOLE_EVENT, kos::after(LONGEST), nullptr);
+        rc = kos_notify_wait(events, CONSOLE_EVENT, kos::after(LONGEST), nullptr);
         (void)kos_task_status(0, &st);
     }
     need("told of its end", rc == 0 and st.deaths == 1u, rc);

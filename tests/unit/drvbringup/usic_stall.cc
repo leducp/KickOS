@@ -66,6 +66,7 @@ namespace
     bool g_dies = false;
 
     constexpr char DEVICE[] = "/raw/usic0/ch1";
+    constexpr kos_cap_t NOTE = 0x51;
     constexpr uint32_t EVENTS = 1u << 2;
 
     // The frames MSLS brackets, each as its words, and whether the last one is still open.
@@ -115,6 +116,7 @@ namespace
         int32_t open_bus(struct kos_spi_bus* b)
         {
             struct kos_spi_bus_config cfg = {};
+            cfg.notify = NOTE;
             cfg.events = EVENTS;
             return kos_spi_bus_open_window(b, PLACE, DEVICE, &cfg);
         }
@@ -204,8 +206,9 @@ extern "C"
         return g_now;
     }
 
-    int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t*)
+    int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
     {
+        EXPECT_EQ(notify, NOTE);
         EXPECT_EQ(mask, EVENTS);
         if (g_banked)
         {

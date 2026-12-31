@@ -20,6 +20,7 @@
 #include <kickos/klock.h>
 #include <kickos/sched.h>
 #include <kickos/sync.h>
+#include <kickos/task.h>
 #include <kickos/thread.h>
 #include <kickos/watch.h>
 
@@ -147,7 +148,7 @@ namespace
         clear_peer_ask();
     }
 
-    // Server bound to one IRQ, with no event pending.
+    // Server of one IRQ, with no event pending.
     struct Line
     {
         Thread* server;
@@ -156,9 +157,9 @@ namespace
         uint32_t bit;
     };
 
-    // Use a real attached line and a real bind, so the kernel can rearm and consume its bit.
+    // Use a real attached line, so the kernel can rearm and consume its bit.
     // l->server is seated, running and pinned to ON_ME.
-    void bind_a_line(Line* l)
+    void attach_a_line(Line* l)
     {
         l->irq = KCAP_INVALID;
         l->note = KCAP_INVALID;
@@ -166,8 +167,7 @@ namespace
         ASSERT_EQ(irq_claim(l->server, 5, 0, &l->irq), 0);
         ASSERT_EQ(notify_create(l->server, &l->note), 0);
         ASSERT_EQ(watch_call(l->server, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), l->irq, l->note, 0), 0);
-        ASSERT_EQ(notify_bind(l->server, l->note), 0);
-        ASSERT_EQ(notify_pending_of(l->server), 0u);
+        ASSERT_EQ(pending_on(l->server, l->note), 0u);
     }
 
     void seat_server_with_a_line(Line* l)
@@ -181,7 +181,7 @@ namespace
             IrqLock lock;
             sched::reschedule(nullptr, lock);
         }
-        ASSERT_NO_FATAL_FAILURE(bind_a_line(l));
+        ASSERT_NO_FATAL_FAILURE(attach_a_line(l));
     }
 
     // Combine a valid flag with an unknown bit to test unknown-bit rejection.
@@ -246,10 +246,11 @@ TEST_F(FusedWake, a_refused_receive_reports_no_notification_consumed)
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, 0, KOS_NEVER);
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
               -KOS_EBADF);
     EXPECT_EQ(opts.notify, 0u) << "the accepted mask was reported back as consumed";
-    EXPECT_EQ(kernel().notifies.resolve(notify_bound_handle(l.server->notify_bound))->accept, 0u)
+    EXPECT_EQ(l.server->notify_on, nullptr)
         << "the window outlived the receive that opened it";
 }
 
@@ -290,8 +291,8 @@ TEST_F(FusedWake, a_reply_alone_from_a_refused_buffer_spends_the_address_and_fau
         << "the address outlived the refusal";
 }
 
-// Unknown flags and a reserved word must still write back zero after opts validation succeeds.
-TEST_F(FusedWake, an_undefined_flag_bit_or_reserved_word_reports_no_notification_consumed)
+// Unknown flags must still write back zero after opts validation succeeds.
+TEST_F(FusedWake, an_undefined_flag_bit_reports_no_notification_consumed)
 {
     Line l{};
     ASSERT_NO_FATAL_FAILURE(seat_server_with_a_line(&l));
@@ -299,16 +300,10 @@ TEST_F(FusedWake, an_undefined_flag_bit_or_reserved_word_reports_no_notification
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, FLAGS_WITH_AN_UNDEFINED_BIT, KOS_NEVER);
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
               -KOS_EINVAL);
     EXPECT_EQ(opts.notify, 0u) << "the accepted mask was reported back as consumed";
-
-    kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, 0, KOS_NEVER);
-    opts.rsv0 = 1u;
-    opts.notify = l.bit;
-    EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
-              -KOS_EINVAL);
-    EXPECT_EQ(opts.notify, 0u);
 }
 
 // Reject buf while accepting opts to isolate payload validation.
@@ -321,6 +316,7 @@ TEST_F(FusedWake, an_unusable_payload_buffer_reports_no_notification_consumed)
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, 0, KOS_NEVER);
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     g_ipc_seam_refuse_rw = reinterpret_cast<uintptr_t>(payload);
     int32_t const rc = endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(payload),
                                            kos_call_lens_pack(0, sizeof(payload)),
@@ -339,6 +335,7 @@ TEST_F(FusedWake, a_refused_write_back_of_the_consumed_mask_answers_efault)
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, FLAGS_WITH_AN_UNDEFINED_BIT, KOS_NEVER);
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(&opts.notify);
     int32_t const rc = endpoint_reply_recv(KOS_REPLY_NONE, 0, 0,
                                            reinterpret_cast<uintptr_t>(&opts));
@@ -352,11 +349,12 @@ TEST_F(FusedWake, a_consumed_notification_is_still_reported)
     Line l{};
     ASSERT_NO_FATAL_FAILURE(seat_server_with_a_line(&l));
     ASSERT_EQ(notify_signal(l.server, l.note), 0);
-    ASSERT_EQ(notify_pending_of(l.server) & l.bit, l.bit);
+    ASSERT_EQ(pending_on(l.server, l.note) & l.bit, l.bit);
 
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, 0, KOS_NEVER);
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
               -KOS_ENOTIFY);
     EXPECT_EQ(opts.notify, l.bit);
@@ -374,13 +372,15 @@ TEST_F(FusedWake, a_fused_wait_over_a_line_refuses_a_server_not_pinned_to_its_cl
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, 0, KOS_NEVER);
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
               -KOS_EPERM);
     EXPECT_EQ(opts.notify, 0u);
-    EXPECT_EQ(notify_pending_of(l.server) & l.bit, l.bit) << "the refused wait consumed the bit";
+    EXPECT_EQ(pending_on(l.server, l.note) & l.bit, l.bit) << "the refused wait consumed the bit";
 
     l.server->affinity = ON_ME;
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
               -KOS_ENOTIFY);
     EXPECT_EQ(opts.notify, l.bit);
@@ -413,7 +413,7 @@ TEST_F(FusedWake, a_signal_raised_at_the_park_wakes_the_waiter_with_its_bit)
     g_signalled_note = l.note;
     wake_next_park(signal_the_parked_server);
 
-    ASSERT_EQ(notify_wait(l.server, l.bit, KOS_LIMIT_NONE), notify_wait_bits(l.bit));
+    ASSERT_EQ(notify_wait(l.server, l.note, l.bit, KOS_LIMIT_NONE), notify_wait_bits(l.bit));
 }
 
 // A mask word the kernel cannot write takes none of the pending bits.
@@ -426,17 +426,19 @@ TEST_F(FusedWake, a_refused_write_back_leaves_the_consumed_notification_pending)
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, 0, KOS_NEVER);
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(&opts.notify);
     int32_t const rc = endpoint_reply_recv(KOS_REPLY_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts));
     g_ipc_seam_refuse_write = 0;
     EXPECT_EQ(rc, -KOS_EFAULT);
-    EXPECT_EQ(notify_pending_of(l.server) & l.bit, l.bit) << "the refused write-back took the bit";
+    EXPECT_EQ(pending_on(l.server, l.note) & l.bit, l.bit) << "the refused write-back took the bit";
 
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
               -KOS_ENOTIFY);
     EXPECT_EQ(opts.notify, l.bit);
-    EXPECT_EQ(notify_pending_of(l.server) & l.bit, 0u);
+    EXPECT_EQ(pending_on(l.server, l.note) & l.bit, 0u);
 }
 
 // A mask word unwritable from the start refuses the call before its reply or its receive.
@@ -466,11 +468,12 @@ TEST_F(FusedWake, a_refused_write_back_still_answers_the_received_message)
     ASSERT_NO_FATAL_FAILURE(stage(&f, PRIO_HIGH, ON_ME, PRIO_LOW, ON_ME));
     Line l{};
     l.server = f.server;
-    ASSERT_NO_FATAL_FAILURE(bind_a_line(&l));
+    ASSERT_NO_FATAL_FAILURE(attach_a_line(&l));
 
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, f.ep_cap, 0, KOS_NEVER);
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     g_ipc_seam_refuse_write_from_copy = reinterpret_cast<uintptr_t>(&opts.notify);
     int32_t const rc = endpoint_reply_recv(f.reply_to, reinterpret_cast<uintptr_t>(f.server_buf),
                                            kos_call_lens_pack(0, sizeof(f.server_buf)),
@@ -528,6 +531,7 @@ TEST_F(FusedWake, a_parked_receive_whose_write_back_is_refused_leaves_the_bit_pe
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, ep_cap, 0, KOS_NEVER);
     opts.notify = l.bit;
+    opts.notify_cap = l.note;
     g_word_refused_at_park = reinterpret_cast<uintptr_t>(&opts.notify);
     int32_t const rc = endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(buf),
                                            kos_call_lens_pack(0, sizeof(buf)),
@@ -535,7 +539,7 @@ TEST_F(FusedWake, a_parked_receive_whose_write_back_is_refused_leaves_the_bit_pe
     g_ipc_seam_refuse_write = 0;
     g_word_refused_at_park = 0;
     EXPECT_EQ(rc, -KOS_EFAULT);
-    EXPECT_EQ(notify_pending_of(l.server) & l.bit, l.bit)
+    EXPECT_EQ(pending_on(l.server, l.note) & l.bit, l.bit)
         << "the refused write-back took the bit the receive woke for";
     EXPECT_EQ(opts.notify, 0u) << "the accepted mask reads as consumed bits";
 }
@@ -740,4 +744,146 @@ TEST_F(FusedWake, a_created_endpoint_counts_its_creator_s_rights)
     ASSERT_NE(ep, nullptr);
     EXPECT_EQ(ep->recv_holders, 1u);
     EXPECT_EQ(ep->handout_holders, 1u);
+}
+
+namespace
+{
+    constexpr uint32_t READY_BIT_INDEX = 4;
+    constexpr uint32_t READY_BIT = 1u << READY_BIT_INDEX;
+
+    // A server whose own first receive raises, through its creator's watch on its readiness, a bit
+    // that receive accepts.
+    struct Told
+    {
+        Thread* server;
+        Task* task;
+        int ep_obj;
+        int note_obj;
+        kos_reply_recv_opts opts;
+    };
+    Told g_told;
+    // The accepted bits found pending at a park, which nothing would raise again.
+    uint32_t g_slept_over = 0;
+
+    void watch_readiness()
+    {
+        IrqLock lock;
+        task_ready_seat(g_told.task, g_told.ep_obj);
+        task_watch_arm(g_told.task, g_told.note_obj, READY_BIT_INDEX, KOS_TASK_READY, lock);
+    }
+
+    void end_the_park(Thread* parked)
+    {
+        g_slept_over = kernel().notifies.resolve(g_told.note_obj)->pending & READY_BIT;
+        IrqLock lock;
+        thread_abort_park(parked, -KOS_ETIMEDOUT, lock);
+    }
+
+    void watch_then_receive_again(Thread* parked)
+    {
+        watch_readiness();
+        {
+            IrqLock lock;
+            thread_abort_park(parked, RECV_AGAIN, lock);
+        }
+        wake_next_park(end_the_park);
+    }
+
+    void seat_told_server()
+    {
+        g_told = Told{};
+        g_slept_over = 0;
+        g_told.server = seat_on_me(0, PRIO_SERVER);
+        attach_caps(g_told.server, KICKOS_SEAM_CAP_WIDTH);
+        g_told.task = g_told.server->task;
+        Endpoint* const ep = endpoint();
+        g_told.ep_obj = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
+        uint32_t ep_cap = KCAP_INVALID;
+        {
+            IrqLock lock;
+            ASSERT_EQ(cap_install(g_told.server, g_told.ep_obj, CapType::CAP_ENDPOINT, CAP_WAIT,
+                                  &ep_cap),
+                      0);
+            sched::reschedule(nullptr, lock);
+        }
+        ASSERT_EQ(sched::current(), g_told.server);
+        uint32_t note = KCAP_INVALID;
+        ASSERT_EQ(notify_create(g_told.server, &note), 0);
+        g_told.note_obj = cap_obj(*cap_lookup(g_told.server, note));
+        kos_reply_recv_opts_init(&g_told.opts, ep_cap, 0, KOS_NEVER);
+        g_told.opts.notify = READY_BIT;
+        g_told.opts.notify_cap = note;
+    }
+
+    int32_t told_receive()
+    {
+        static uint8_t buf[4];
+        return endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(buf),
+                                   kos_call_lens_pack(0, sizeof(buf)),
+                                   reinterpret_cast<uintptr_t>(&g_told.opts));
+    }
+}
+
+TEST_F(FusedWake, a_receive_that_raises_a_bit_it_accepts_answers_it_and_does_not_park)
+{
+    ASSERT_NO_FATAL_FAILURE(seat_told_server());
+    watch_readiness();
+    wake_next_park(end_the_park);
+
+    EXPECT_EQ(told_receive(), -KOS_ENOTIFY);
+    EXPECT_EQ(g_slept_over, 0u) << "the server sleeps over a bit it waits for";
+    EXPECT_EQ(g_told.opts.notify, READY_BIT);
+    EXPECT_EQ(kernel().notifies.resolve(g_told.note_obj)->pending, 0u);
+}
+
+TEST_F(FusedWake, a_receive_made_again_answers_a_bit_it_raised_and_does_not_park)
+{
+    ASSERT_NO_FATAL_FAILURE(seat_told_server());
+    wake_next_park(watch_then_receive_again);
+
+    EXPECT_EQ(told_receive(), -KOS_ENOTIFY);
+    EXPECT_EQ(g_slept_over, 0u) << "the server sleeps over a bit it waits for";
+    EXPECT_EQ(g_told.opts.notify, READY_BIT);
+    EXPECT_EQ(kernel().notifies.resolve(g_told.note_obj)->pending, 0u);
+}
+
+// A notification the thread may not wait on refuses the whole call: the reply half has not run,
+// so the caller still waits and its address still answers.
+TEST_F(FusedWake, a_refused_notification_leaves_the_call_open)
+{
+    Fused f{};
+    ASSERT_NO_FATAL_FAILURE(stage(&f, PRIO_LOW, ON_ME, PRIO_LOW, ON_ME));
+    uint32_t note = KCAP_INVALID;
+    ASSERT_EQ(notify_create(f.server, &note), 0);
+    uint32_t signal_only = KCAP_INVALID;
+    {
+        IrqLock lock;
+        ASSERT_EQ(cap_install_copy(f.server, cap_obj(*cap_lookup(f.server, note)),
+                                   CapType::CAP_NOTIFY, CAP_SIGNAL, 0u, &signal_only),
+                  0);
+    }
+    struct
+    {
+        uint32_t cap;
+        int32_t error;
+    } const refused[] = {{KOS_CAP_NONE, -KOS_EBADF},
+                         {f.ep_cap, -KOS_EBADF},
+                         {signal_only, -KOS_EACCES}};
+    for (auto const& r : refused)
+    {
+        kos_reply_recv_opts opts{};
+        kos_reply_recv_opts_init(&opts, f.ep_cap, 0, KOS_NEVER);
+        opts.notify = 1u;
+        opts.notify_cap = r.cap;
+        EXPECT_EQ(endpoint_reply_recv(f.reply_to, reinterpret_cast<uintptr_t>(f.server_buf),
+                                      kos_call_lens_pack(0, sizeof(f.server_buf)),
+                                      reinterpret_cast<uintptr_t>(&opts)),
+                  r.error);
+        EXPECT_EQ(opts.notify, 0u);
+        EXPECT_EQ(f.answered->call_state, CALL_REPLY_WAIT) << "the refused call replied";
+        EXPECT_EQ(f.sender->wait_kind, WAIT_EP_SEND) << "the refused call received";
+    }
+
+    EXPECT_EQ(endpoint_reply(f.reply_to, reinterpret_cast<uintptr_t>(f.server_buf), 0u), 0);
+    EXPECT_EQ(f.answered->wait_result, 0);
 }

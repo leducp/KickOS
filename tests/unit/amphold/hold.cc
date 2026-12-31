@@ -3906,13 +3906,12 @@ namespace kickos
                 return watch_call(c, spec, node, cap, &unused);
             }
 
-            // A thread with a notification of its own, bound to it.
+            // A thread with a notification of its own.
             Thread* seat_watcher(int slot, uint8_t prio, uint32_t* out_note)
             {
                 Thread* const t = seat_pool(slot, prio);
                 attach_caps(t, KICKOS_SEAM_CAP_WIDTH);
                 EXPECT_EQ(notify_create(t, out_note), 0);
-                EXPECT_EQ(notify_bind(t, *out_note), 0);
                 return t;
             }
 
@@ -3923,15 +3922,9 @@ namespace kickos
                 return copy;
             }
 
-            uint32_t pending(Thread* t)
+            int64_t taken_now(Thread* t, uint32_t note)
             {
-                IrqLock lock;
-                return notify_pending_of(t);
-            }
-
-            int64_t taken_now(Thread* t)
-            {
-                return notify_wait(t, ~0u, DEADLINE_POLL);
+                return notify_wait(t, note, ~0u, DEADLINE_POLL);
             }
 
             void peer_dies_under_a_watcher(Thread* parked)
@@ -3958,14 +3951,14 @@ namespace kickos
                 IrqLock lock;
                 ASSERT_EQ(handle_close(t, copy, lock), 0);
             }
-            EXPECT_EQ(taken_now(t), -KOS_EAGAIN) << "raised with every node running";
+            EXPECT_EQ(taken_now(t, note), -KOS_EAGAIN) << "raised with every node running";
             wake_next_park(peer_dies_under_a_watcher);
-            EXPECT_EQ(notify_wait(t, 1u << 5, KOS_LIMIT_NONE), notify_wait_bits(1u << 5));
+            EXPECT_EQ(notify_wait(t, note, 1u << 5, KOS_LIMIT_NONE), notify_wait_bits(1u << 5));
 
             doorbell();
             kickos_amp_node_stopped(PEER);
             doorbell();
-            EXPECT_EQ(taken_now(t), -KOS_EAGAIN) << "one stop raised twice";
+            EXPECT_EQ(taken_now(t, note), -KOS_EAGAIN) << "one stop raised twice";
         }
 
         TEST_F(AmpHold, a_watch_on_a_node_never_loaded_is_raised_as_it_starts_and_once)
@@ -3975,10 +3968,10 @@ namespace kickos
             Thread* const t = seat_watcher(1, PRIO_RECEIVER, &note);
             EXPECT_EQ(watch_with(t, STOPPED, PEER, badged(t, note, 5u)), 0);
             EXPECT_EQ(watch_with(t, STOPPED, OTHER, badged(t, note, 6u)), 0);
-            EXPECT_EQ(pending(t), 1u << 5);
-            EXPECT_EQ(taken_now(t), notify_wait_bits(1u << 5));
+            EXPECT_EQ(testfix::pending_on(t, note), 1u << 5);
+            EXPECT_EQ(taken_now(t, note), notify_wait_bits(1u << 5));
             doorbell();
-            EXPECT_EQ(pending(t), 0u) << "raised twice";
+            EXPECT_EQ(testfix::pending_on(t, note), 0u) << "raised twice";
         }
 
         TEST_F(AmpHold, a_node_its_chip_stopped_raises_the_watch_on_it)
@@ -3988,7 +3981,7 @@ namespace kickos
             run_above_the_waiters();
             ASSERT_EQ(watch_with(t, STOPPED, PEER, note), 0);
             node_stops(nullptr);
-            EXPECT_EQ(pending(t), 1u);
+            EXPECT_EQ(testfix::pending_on(t, note), 1u);
         }
 
         TEST_F(AmpHold, a_watch_armed_after_the_stop_is_raised_at_once)
@@ -3998,14 +3991,14 @@ namespace kickos
             run_above_the_waiters();
             peer_dies(nullptr);
             ASSERT_EQ(watch_with(t, STOPPED, OTHER, note), 0);
-            EXPECT_EQ(pending(t), 0u) << "another node's stop raised it";
+            EXPECT_EQ(testfix::pending_on(t, note), 0u) << "another node's stop raised it";
             uint32_t const copy = badged(t, note, 3u);
             ASSERT_EQ(watch_with(t, STOPPED, PEER, copy), 0);
-            EXPECT_EQ(pending(t), 1u << 3);
-            EXPECT_EQ(taken_now(t), notify_wait_bits(1u << 3));
+            EXPECT_EQ(testfix::pending_on(t, note), 1u << 3);
+            EXPECT_EQ(taken_now(t, note), notify_wait_bits(1u << 3));
             // As the next incarnation of a restarted watcher is armed.
             ASSERT_EQ(watch_with(t, STOPPED, PEER, copy), 0);
-            EXPECT_EQ(pending(t), 1u << 3);
+            EXPECT_EQ(testfix::pending_on(t, note), 1u << 3);
         }
 
         TEST_F(AmpHold, each_watcher_is_told_of_the_node_it_watches_on_its_own_bit)
@@ -4019,11 +4012,34 @@ namespace kickos
             ASSERT_EQ(watch_with(a, STOPPED, OTHER, badged(a, note_a, 2u)), 0);
             ASSERT_EQ(watch_with(b, STOPPED, PEER, badged(b, note_b, 31u)), 0);
             peer_dies(nullptr);
-            EXPECT_EQ(pending(a), 1u << 1);
-            EXPECT_EQ(pending(b), 1u << 31);
+            EXPECT_EQ(testfix::pending_on(a, note_a), 1u << 1);
+            EXPECT_EQ(testfix::pending_on(b, note_b), 1u << 31);
             both_peers_die(nullptr);
-            EXPECT_EQ(pending(a), (1u << 1) | (1u << 2));
-            EXPECT_EQ(pending(b), 1u << 31);
+            EXPECT_EQ(testfix::pending_on(a, note_a), (1u << 1) | (1u << 2));
+            EXPECT_EQ(testfix::pending_on(b, note_b), 1u << 31);
+        }
+
+        // One stop raises three bits at once: each goes to the highest thread that waits for it,
+        // and the one nobody waits for stays.
+        TEST_F(AmpHold, a_stop_that_raises_several_bits_hands_each_to_its_own_waiter)
+        {
+            uint32_t note = KCAP_INVALID;
+            Thread* const high = seat_watcher(1, PRIO_RECEIVER, &note);
+            Thread* const low = seat_pool(2, PRIO_BELOW);
+            run_above_the_waiters();
+            for (uint32_t bit = 1u; bit <= 3u; bit++)
+            {
+                ASSERT_EQ(watch_with(high, STOPPED, PEER, badged(high, note, bit)), 0);
+            }
+            Notification* const n = kernel().notifies.resolve(cap_lookup(high, note)->obj);
+            testfix::park_on_notification(high, n, 1u << 1);
+            testfix::park_on_notification(low, n, (1u << 1) | (1u << 2));
+            peer_dies(nullptr);
+            EXPECT_EQ(testfix::handed_to(high), 1u << 1);
+            EXPECT_EQ(testfix::handed_to(low), 1u << 2);
+            EXPECT_EQ(high->wait_kind, WAIT_NONE);
+            EXPECT_EQ(low->wait_kind, WAIT_NONE);
+            EXPECT_EQ(n->pending, 1u << 3) << "a bit nobody waits for was lost, or a taken one kept";
         }
 
         TEST_F(AmpHold, a_capability_disarms_its_own_bit_and_no_other_holders)
@@ -4037,7 +4053,7 @@ namespace kickos
             ASSERT_EQ(watch_with(t, STOPPED, PEER, theirs), 0);
             ASSERT_EQ(watch_with(t, DISARM, PEER, theirs), 0);
             peer_dies(nullptr);
-            EXPECT_EQ(pending(t), 1u << 1);
+            EXPECT_EQ(testfix::pending_on(t, note), 1u << 1);
         }
 
         // The slot of a dead watcher's notification keeps its fields, and the next one takes it.
@@ -4052,7 +4068,6 @@ namespace kickos
             {
                 IrqLock lock;
                 freed = kernel().notifies.resolve(cap_lookup(t, note)->obj);
-                notify_unbind_self(t, lock);
                 ASSERT_EQ(handle_close(t, note, lock), 0);
             }
             peer_dies(nullptr);
@@ -4096,7 +4111,7 @@ namespace kickos
             ASSERT_EQ(cap_install(t, obj, CapType::CAP_NOTIFY, CAP_WAIT, &wait_only), 0);
             EXPECT_EQ(watch_with(t, STOPPED, PEER, wait_only), -KOS_EACCES);
             peer_dies(nullptr);
-            EXPECT_EQ(notify_pending_of(t), 0u) << "a refused watch was armed";
+            EXPECT_EQ(testfix::pending_on(t, note), 0u) << "a refused watch was armed";
         }
     }
 }

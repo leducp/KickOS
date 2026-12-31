@@ -11,7 +11,7 @@ truth: `kernel/syscall/syscall_ipc.cc` (`endpoint_call` / `endpoint_reply` /
 (`cap_teardown`, a server's death),
 `kernel/sync/sync.cc` (`thread_effective_prio`), `kernel/thread/park.cc`
 (`thread_abort_park`), `kernel/amp/ampwindow.cc` (the far reply's route),
-`kernel/irq/irq.cc` (the notification word, its bind and its post),
+`kernel/irq/irq.cc` (a line raising its notification), `kernel/notify/notify.cc` (the notification, its waits and its raises),
 `user/include/kickos/sys/abi.h` (numbers + `kos_recv_info` + `kos_reply_recv_opts`),
 `user/include/kickos/sys.h` (the C stubs). If a page and the code disagree, the page is
 the bug.
@@ -221,7 +221,7 @@ the tree open-code that adjacency; the fused form pays one trap, one `IrqLock`, 
         uint32_t  flags;           // IN:  KOS_RECV_NO_INFO, or 0
         uint32_t  notify;          // IN:  the notification bits this wait accepts
                                    // OUT: the bits it consumed
-        uint32_t  rsv0;            // IN:  0, else -KOS_EINVAL
+        kos_cap_t notify_cap;      // IN:  the notification they are accepted on (CAP_WAIT)
         struct kos_recv_info info; // OUT: the arrival, whole-struct
     };
 
@@ -234,11 +234,11 @@ write-back stays a whole-struct copy at
 nesting because only this syscall reads or writes it.
 
 **`notify` is IN-OUT, and the input half is the WHOLE opt-in**: there is no flag beside it, and
-a zero mask accepts nothing. The call takes an endpoint and no IRQ capability, so with an
-OUT-only field nothing at the call site would say the wait can be ended by a line at all, the
-link being the per-thread bind and nothing else. The input mask puts the link where the call is
-written, and it lets a thread bound to several lines wait on one of them. **A bit the caller did
-not accept is LEFT STANDING** for a later wait, never consumed and dropped.
+a zero mask accepts nothing, and `notify_cap` is then not read. `notify_cap` names the
+notification the mask is about. `kos_reply_recv_opts_init` sets it to `KOS_CAP_NONE`, so a server
+sets it once after that, and `notify` before each call. The mask lets a server whose notification
+carries several lines wait on one of them. **A bit the caller did not accept is LEFT STANDING** for
+a later wait, never consumed and dropped.
 
 **The endpoint has to be passed, and that is not redundant.** A reply address names the CALLER
 and not the endpoint, so the receive half has no way to derive where to listen from it.
@@ -251,8 +251,8 @@ the concatenation of its two halves.**
 | `-KOS_EFAULT` | does NOT run: the code has to reach the server, and a receive on top of it would overwrite the code with its own |
 | `-KOS_ESRCH` | DOES run, and the code is not reported: no caller waits for that reply, which says nothing about this server's ability to receive. A server that has to know answers with `kos_reply` |
 
-A refused `opts` (misaligned, not accessible, an undefined flag, or an entry write to
-`opts->notify` refused) is answered before the reply half runs, and the call stays open. A `buf`
+A refused `opts` (misaligned, not accessible, an undefined flag, an entry write to
+`opts->notify` refused, or a non-zero `notify` with a `notify_cap` it cannot wait on) is answered before the reply half runs, and the call stays open. A `buf`
 the server cannot read for `reply_len` or write for `recv_cap` is a reply-half `-KOS_EFAULT`: the
 caller is answered `-KOS_EFAULT`, as `kos_reply` does for a `buf` it
 cannot read.
@@ -274,7 +274,7 @@ Receive-half returns, the whole set a receive can answer:
 | `-KOS_ENOTIFY` | no message; an accepted notification ended the wait and `opts->notify` carries its bits. NOT spelled EAGAIN: a code reading as "try again" invites a loop that never services the device |
 | `-KOS_EINVAL` | `opts` misaligned, or an undefined `flags` bit. NOT a length: both halves of `lens` clamp |
 | `-KOS_EFAULT` | `opts` or `buf` not accessible, or a copy was refused |
-| `-KOS_EBADF` / `-KOS_EACCES` | bad endpoint cap, or missing `CAP_WAIT` |
+| `-KOS_EBADF` / `-KOS_EACCES` | bad endpoint cap, or missing `CAP_WAIT`; the same for `notify_cap` where `notify` is not zero. `-KOS_EBADF` also ends a parked receive once the last capability to wait on one of the two goes |
 | `-KOS_EPERM` | above one kernel core, `opts->notify` accepts a line and the caller's core mask is not exactly the line's claim core (see **The notification** below); nothing has happened |
 | `-KOS_EAGAIN` | `KOS_POLL`, and nothing to receive |
 | `-KOS_ETIMEDOUT` | any other deadline, `opts->until`, passed |
@@ -302,8 +302,8 @@ remember: an exit added anywhere after it leaves 0 or the consumed bits, never t
 **CONSUMING A NOTIFICATION REARMS ITS LINE, and that is not bookkeeping.** The first-level ISR
 masks the line, and only a `needs_rearm` flag set in thread context lets a later `kos_irq_ack`,
 or the next accepting wait's own entry, lift that mask. So this call does both of the things
-`kos_notify_wait` does around a line: on ENTRY it rearms every SIGNALLER CHAINED ON THE BOUND
-OBJECT whose badge the accept mask covers, which is what keeps `kos_irq_ack` OPTIONAL, and on
+`kos_notify_wait` does around a line: on ENTRY it rearms every SIGNALLER CHAINED ON THAT
+NOTIFICATION whose badge the accept mask covers, which is what keeps `kos_irq_ack` OPTIONAL, and on
 consuming a bit it flags that signaller so a later ack can lift the mask early. Without the
 second, a driver takes exactly ONE interrupt per line and then goes silent with no error on any
 path.
@@ -324,7 +324,7 @@ announced there.
 ## The notification, and which waits admit one
 
 An interrupt is delivered as ONE BIT of a NOTIFICATION OBJECT (`kickos/notify.h`) the serving
-thread is bound to. The object is first-class: nothing about it is an IRQ concept, and one with
+thread waits on. The object is first-class: nothing about it is an IRQ concept, and one with
 no line attached is a complete notification.
 
 - **The badge belongs to the CAPABILITY and is set at the copy.** `kos_notify_badge(src, bit,
@@ -337,7 +337,7 @@ no line attached is a complete notification.
 - **A line is one signaller among others.** `kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, irq_cap,
   notify_cap, 0, NULL)` attaches the line, copying that capability's badge INTO the binding, because ISR context may resolve
   no capability, walk no pool and allocate nothing. The capability needs `CAP_WAIT` beside
-  `CAP_SIGNAL`: a line wakes the waiter at its own rate and ties its waits to one core, which a
+  `CAP_SIGNAL`: a line wakes the waiters at its own rate and ties their waits to one core, which a
   holder of a signal copy may not impose. It is ONE-WAY: nothing detaches a live
   binding, which is what makes the binding's raw pointer to the object sound. A holder of a
   `CAP_SIGNAL` copy calling `kos_notify` is another signaller, and it touches no controller.
@@ -351,38 +351,37 @@ no line attached is a complete notification.
   containing it included, even where its task's grant reaches it. The mask is never clamped or
   rewritten: the thread pins itself with `kos_thread_self` and `kos_thread_affinity`, or is
   spawned pinned.
-- **The bind is explicit and it is the WAITER's.** `kos_notify_bind(notify_cap)` says "this
-  thread is this object's one waiter". It cannot be done at the claim: a driver's lines are
-  claimed by the task's CREATOR, which needs `KOS_AUTH_IRQ`, delegated to the task it creates, and
-  then closed, so the claiming thread is neither the waiter nor in a task that holds the line.
-- **It returns NOTHING.** A waiter cannot learn its signallers' badges, so the honest accept-all
-  mask is an ordinary argument of the wait rather than a value the bind could pretend to know.
-- **A second thread binding the same object is refused `-KOS_EBUSY`**, and so is a thread
-  already bound to a different one: the TCB names exactly one.
-- **A raise arriving before any bind LATCHES IN THE OBJECT** and the next wait takes it. That is
-  what keeps a doorbell rung before the server's first wait from being dropped, which is the
-  startup race the doorbell exists to win. It needs no transfer: the bits were never in a TCB.
-- **A raise onto a bit already set answers `-KOS_EALREADY`.** The raise is absorbed, as it must
+- **The wait names its notification.** `kos_notify_wait(notify_cap, mask, until, &bits)` needs
+  `KOS_CAP_WAIT` on the capability, and refuses `-KOS_EBADF` for one that names no notification and
+  `-KOS_EACCES` for one without the right. A driver's lines are claimed by the task's CREATOR, which
+  needs `KOS_AUTH_IRQ`, so the driver holds the line and the notification as capabilities it is given.
+- **Several threads may wait on one notification.** A raised bit goes to ONE of them: the
+  highest-priority thread whose mask accepts it, the first come among equals. That thread is woken
+  with the bit in hand, and no other thread can take it. So wait only for your own bits: a thread
+  that waits with a wide mask can take the bit that a driver call waits for in another thread. This is
+  advice, the kernel does not check it.
+- **A bit nobody waits for LATCHES IN THE OBJECT**, and the next wait that accepts it takes it. That
+  is what keeps a doorbell rung before the server's first wait from being dropped.
+- **A bit given to a thread that ends before it runs again goes back**: to the next waiter that
+  accepts it, or to pending. So a server that dies loses no bit for the server after it.
+- **The last capability to wait ends every wait.** Once the last one with `KOS_CAP_WAIT` is closed or
+  narrowed, each thread parked on the notification answers `-KOS_EBADF`. A wait holds no reference of
+  its own.
+- **A raise onto a bit already pending answers `-KOS_EALREADY`.** The raise is absorbed, as it must
   be, one bit carrying no count; the code says the doorbell is working and the consumer has not
   drained it yet, never that the ring was lost. A signaller that treats it as a failure and
   retries is reading it backwards.
-- **A raise the server never consumed STAYS pending when its bind ends**, which is the same
-  startup race read from the other end, and it is the whole of a driver handover. The object
-  outlives the server because the BIND held a reference of its own: leaning on the binder's
-  capability would hand a stranger the object the moment that capability closed.
-- **`kos_notify_wait` takes no capability: it waits on the notification the caller is bound to**,
-  the bind being its authority, and refuses `-KOS_EPERM` from a thread bound to none, there
-  being no wait edge for an object to deliver along. A pending cancel still answers
-  `-KOS_ECANCELED` first: a killed thread is owed that code from every later wait.
+- **A pending cancel answers `-KOS_ECANCELED` first**: a killed thread is owed that code from every
+  later wait.
 - **A `kos_notify_wait` under `KOS_POLL` with no bit of its mask pending answers
   `-KOS_EAGAIN`**; any other deadline already passed answers `-KOS_ETIMEDOUT`.
 - **Which waits ACCEPT a notification**: `KOS_SYS_NOTIFY_WAIT`, for the bits its mask names, and
   `KOS_SYS_REPLY_RECV`, for the bits its `notify` mask names. Nothing else. A bit set on a
   thread parked in a mutex, a plain word wait or a call's reply wait is NOT a wake: those parks
   have no result channel for it, and the bits are collected by the thread's next accepting wait.
-- **The mask is not an authority test.** Every bit of the object belongs to its bound waiter, so
-  a mask is what that waiter is willing to be woken for and nothing else; the BADGE on a
-  signaller's capability is what confines a signaller to one bit.
+- **`KOS_CAP_WAIT` says who may take a bit, and the mask which ones it takes now.** A holder of the
+  right may accept any bit of the object. The mask is what this wait is willing to be woken for, and
+  the BADGE on a signaller's capability is what confines a signaller to one bit.
 - **A message and a notification are additive, not alternative.** `opts->notify` is non-zero
   iff at least one accepted bit fired and was consumed by this wait, and the return value says
   separately whether a message arrived. A notification-only return is `-KOS_ENOTIFY`, which
@@ -424,7 +423,7 @@ the mechanism.** Both arms that exercise the notification, the one whose bits ar
 standing and the one that wakes a server parked in the wait, rest on one thread's progress
 against another's and so carry `TAP_SKIP_ONE_CORE_ORDER()`. A multicore image therefore ships
 this path with no multicore run behind it. What IS witnessed above one core is that the word
-costs nothing there: the binding, the bind and the post all compile and link on every preset,
+costs nothing there: the binding, the wait and the raise all compile and link on every preset,
 and the rest of the IPC suite is green on four cores.
 
 ## The receive out-struct
@@ -983,9 +982,10 @@ watches: [/amp/node1]
 ```
 
 ```c
+kos_cap_t const events = kos_grant_notify("/self/events");
 uint32_t const gone = kos_grant_watch("/amp/node1");
 uint32_t bits = 0;
-kos_notify_wait(gone, KOS_NEVER, &bits);
+kos_notify_wait(events, gone, KOS_NEVER, &bits);
 ```
 
 The bit is raised once, in the same doorbell service that ends the calls parked on that node. Where the node

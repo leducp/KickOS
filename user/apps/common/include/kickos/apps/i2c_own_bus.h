@@ -16,12 +16,8 @@ namespace kickos::apps
     // 0, or the refusal.
     inline int32_t i2c_own_bus(struct kos_i2c_bus* bus, char const* name)
     {
-        int const bound = kos_notify_bind(kos_grant_notify("/self/events"));
-        if (bound != 0)
-        {
-            return bound;
-        }
         struct kos_i2c_bus_config cfg = {};
+        cfg.notify = kos_grant_notify("/self/events");
         cfg.events = kos_grant_watch(name);
         return kos_i2c_bus_open(bus, name, &cfg);
     }

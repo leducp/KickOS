@@ -194,7 +194,6 @@ TEST_F(WatchLendIpc, a_fused_receive_open_on_a_watched_death_lends_and_a_message
     uint32_t recv_cap = KCAP_INVALID;
     uint32_t note = KCAP_INVALID;
     ASSERT_EQ(notify_create(g_server, &note), 0);
-    ASSERT_EQ(notify_bind(g_server, note), 0);
     {
         IrqLock lock;
         int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
@@ -220,6 +219,7 @@ TEST_F(WatchLendIpc, a_fused_receive_open_on_a_watched_death_lends_and_a_message
     kos_reply_recv_opts opts{};
     kos_reply_recv_opts_init(&opts, recv_cap, 0, KOS_NEVER);
     opts.notify = 1u << WATCH_BIT;
+    opts.notify_cap = note;
     EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(buf),
                                   kos_call_lens_pack(0, sizeof(buf)),
                                   reinterpret_cast<uintptr_t>(&opts)),

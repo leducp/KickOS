@@ -24,6 +24,7 @@ namespace
     struct kos_gpio g_pins;
     uint32_t g_a = 0; // each pin's bit in the handle's masks
     uint32_t g_b = 0;
+    kos_cap_t g_note = KOS_CAP_NONE;
     int g_steps = 0;
     bool g_ok = true;
 
@@ -102,7 +103,8 @@ namespace
     int heard(uint32_t ms)
     {
         uint32_t bits = 0;
-        int const rc = kos_notify_wait(BIT_A | BIT_B, kos_after(kos_monotonic_now(), kos_ms(ms)), &bits);
+        kos_monotonic_t const until = kos_after(kos_monotonic_now(), kos_ms(ms));
+        int const rc = kos_notify_wait(g_note, BIT_A | BIT_B, until, &bits);
         if (rc == -KOS_ETIMEDOUT)
         {
             return 0;
@@ -190,21 +192,22 @@ int main(int, char**)
     g_b = kos_gpio_bit(&g_pins, GPIOWATCH_B);
     go(g_a | g_b, false);
 
-    kos_cap_t note = KOS_CAP_NONE;
     kos_cap_t note_b = KOS_CAP_NONE;
-    if (kos_notify_create(&note) != 0 or kos_notify_badge(note, 1u, &note_b) != 0 or kos_notify_bind(note) != 0)
+    if (kos_notify_create(&g_note) != 0 or kos_notify_badge(g_note, 1u, &note_b) != 0)
     {
         printf("[gpiowatch] ERROR: no notification\n");
         return 1;
     }
     kos_cap_t const line_a = kos_grant_irq("a").cap;
     kos_cap_t const line_b = kos_grant_irq("b").cap;
-    check("a pin with no trigger", kos_gpio_watch(&g_pins, GPIOWATCH_A, 7u, line_a, note), -KOS_EINVAL);
+    check("a pin with no trigger", kos_gpio_watch(&g_pins, GPIOWATCH_A, 7u, line_a, g_note),
+          -KOS_EINVAL);
     check("is watched and quiet", (go(g_a, true), heard(QUIET_MS)), 0);
     go(g_a, false);
     check("until it has one", kos_pin_trigger_set(GPIOWATCH_A, KOS_PIN_TRIGGER_RISE), 0);
     check("a pin of nobody's", kos_pin_trigger_set(GPIOWATCH_OTHER, KOS_PIN_TRIGGER_RISE), -KOS_EACCES);
-    check("a line watched already", kos_gpio_watch(&g_pins, GPIOWATCH_A, KOS_PIN_TRIGGER_FALL, line_a, note), -KOS_EBUSY);
+    check("a line watched already",
+          kos_gpio_watch(&g_pins, GPIOWATCH_A, KOS_PIN_TRIGGER_FALL, line_a, g_note), -KOS_EBUSY);
 
     edges();
     level(KOS_PIN_TRIGGER_HIGH, true, "the high level");
