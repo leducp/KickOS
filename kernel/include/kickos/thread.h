@@ -93,7 +93,7 @@ namespace kickos
     enum CancelKind : uint8_t
     {
         CANCEL_NONE = 0,
-        CANCEL_KILL = 1, // cooperative: dies at its next syscall entry, keeps its window
+        CANCEL_ASK = 1, // cooperative: dies at its next syscall entry, keeps its window
         // Its resume is claimed: from its next switch-in it executes no further unprivileged
         // instruction, switch_to rebuilding the incoming context before arch_switch. A victim
         // running on a core is taken off it by that core's next pass.
@@ -270,7 +270,7 @@ namespace kickos
         // list when this slot is reclaimed. A caller-owned stack is never harvested.
         bool kstack_owned = false;
         // Cancellation request (KOS_SYS_THREAD_CANCEL), a CancelKind. One-way: set by the
-        // killer, never cleared, honoured at the target's own death point, its next syscall
+        // canceller, never cleared, honoured at the target's own death point, its next syscall
         // entry. CANCEL_SLAY is the exception: its claim is a switch into the target, so it
         // reaches a thread that never re-enters the kernel (thread_slay_claim_pending).
         uint8_t cancel_kind = CANCEL_NONE;
@@ -638,11 +638,8 @@ namespace kickos
     struct ThreadPool
     {
         static constexpr int INDEX_BITS = HANDLE_INDEX_BITS;
-        static_assert(handle_index(KOS_THREAD_NONE) == HANDLE_INDEX_MASK,
-                      "KOS_THREAD_NONE must carry the reserved all-ones index");
-
         static_assert(KICKOS_THREAD_SLOT_CEILING < HANDLE_INDEX_MASK,
-                      "a slot would seat the index KOS_THREAD_NONE reserves");
+                      "a slot would seat the reserved all-ones index");
 
         // The TCBs.
         Thread* slots() const
@@ -734,10 +731,13 @@ namespace kickos
         }
 
         // Root's slot, which kmain claims before root's task has a member: the init's THREADS
-        // budget is that slot.
+        // budget is that slot. Its generation is 1 for the life of the system, so that
+        // KOS_THREAD_NONE, slot 0 at generation 0, names no thread.
         [[nodiscard]] int claim_boot()
         {
-            return claim();
+            int const s = claim();
+            gen_step(s);
+            return s;
         }
 
     private:

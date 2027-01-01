@@ -116,7 +116,7 @@ namespace kickos
                 if (running() == g_creator and driver_entry() != nullptr)
                 {
                     IrqLock lock;
-                    (void)thread_cancel_escalate(g_creator, CANCEL_KILL);
+                    (void)thread_cancel_escalate(g_creator, CANCEL_ASK);
                 }
             }
 
@@ -318,7 +318,7 @@ namespace kickos
                 {
                     running() = g_sibling;
                     g_sibling = nullptr;
-                    g_slain = err(syscall_dispatch(KOS_SYS_TASK_SLAY,
+                    g_slain = err(syscall_dispatch(KOS_SYS_TASK_KILL,
                                                    task_handle(task_decl_record(g_decl)), 0, 0, 0, 0));
                     running() = g_creator;
                 }
@@ -528,7 +528,7 @@ namespace kickos
                 }
                 {
                     IrqLock lock;
-                    (void)thread_cancel_escalate(g_creator, CANCEL_KILL);
+                    (void)thread_cancel_escalate(g_creator, CANCEL_ASK);
                 }
                 (void)create_as_current();
                 printf("the create returned\n");
@@ -558,7 +558,7 @@ namespace kickos
                 sched::exit_current(0, sched::EXIT_RETURN);
             });
             on_window(nullptr);
-            EXPECT_EQ(main_->cancel_kind, CANCEL_KILL) << "fixture: no window past the build";
+            EXPECT_EQ(main_->cancel_kind, CANCEL_ASK) << "fixture: no window past the build";
             running() = other_;
             ASSERT_NE(driver_entry(), nullptr);
             EXPECT_EQ(driver_entry()->cancel_kind, CANCEL_SLAY);

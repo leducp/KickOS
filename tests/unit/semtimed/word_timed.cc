@@ -136,7 +136,7 @@ namespace kickos
 
             void cancel(Thread* parked)
             {
-                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
+                thread_cancel_kind(parked, CANCEL_ASK, kickos::IrqLock());
             }
 
             void cancel_then_expire(Thread* parked)
@@ -406,11 +406,11 @@ namespace kickos
                 Waker{"an_expiry_landing_first_leaves_the_wake_banked", expire_then_post,
                       WAIT_NS, -KOS_ETIMEDOUT, 1u, CANCEL_NONE},
                 Waker{"a_cancel_answers_ecanceled_before_the_deadline", cancel_then_expire,
-                      WAIT_NS, -KOS_ECANCELED, PARKED, CANCEL_KILL},
+                      WAIT_NS, -KOS_ECANCELED, PARKED, CANCEL_ASK},
                 Waker{"a_slay_answers_ecanceled_before_the_deadline", slay_then_expire,
                       WAIT_NS, -KOS_ECANCELED, PARKED, CANCEL_SLAY},
                 Waker{"an_untimed_cancel_answers_ecanceled", cancel, KOS_LIMIT_NONE,
-                      -KOS_ECANCELED, PARKED, CANCEL_KILL}),
+                      -KOS_ECANCELED, PARKED, CANCEL_ASK}),
             [](::testing::TestParamInfo<Waker> const& p)
             {
                 return std::string{p.param.name};
@@ -640,7 +640,7 @@ namespace kickos
             Thread* const waiter = seat_waiter_over_holder();
             {
                 IrqLock lock;
-                thread_cancel_kind(waiter, CANCEL_KILL, lock);
+                thread_cancel_kind(waiter, CANCEL_ASK, lock);
             }
 
             run_noreturn(wait_while_cancelled);
@@ -659,13 +659,13 @@ namespace kickos
             park_word_waiter(b, m);
             {
                 IrqLock lock;
-                thread_cancel_kind(a, CANCEL_KILL, lock);
+                thread_cancel_kind(a, CANCEL_ASK, lock);
             }
             EXPECT_EQ(record(), m) << "a record with a waiter left was freed";
             EXPECT_EQ(a->wait_result, -KOS_ECANCELED);
             {
                 IrqLock lock;
-                thread_cancel_kind(b, CANCEL_KILL, lock);
+                thread_cancel_kind(b, CANCEL_ASK, lock);
             }
             EXPECT_EQ(record(), nullptr) << "the emptied record was kept";
             EXPECT_EQ(g_word, PARKED) << "an abort wrote the word";

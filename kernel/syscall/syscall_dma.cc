@@ -59,12 +59,7 @@ namespace kickos
         // Caller holds IrqLock.
         bool dma_clearing(int row)
         {
-            uint32_t const mark = dma_block(row).clearing;
-            if (mark == 0)
-            {
-                return false;
-            }
-            Thread const* const by = kernel().threads.resolve(mark - 1u);
+            Thread const* const by = kernel().threads.resolve(dma_block(row).clearing);
             return by != nullptr and not by->dying;
         }
 
@@ -77,7 +72,7 @@ namespace kickos
                 return -KOS_EAGAIN;
             }
             ThreadPool& threads = kernel().threads;
-            dma_block(row).clearing = threads.handle_for(threads.index_of(sched::current())) + 1u;
+            dma_block(row).clearing = threads.handle_for(threads.index_of(sched::current()));
             return 0;
         }
 
@@ -159,7 +154,7 @@ namespace kickos
             // The boot's own reference is the only one of a block no space maps.
             if (kernel().frame_runs.refs()[slot] != 1)
             {
-                dma_block(*row).clearing = 0;
+                dma_block(*row).clearing = KOS_THREAD_NONE;
                 return -KOS_EBUSY;
             }
             return DMA_MORE;
@@ -226,7 +221,7 @@ namespace kickos
                                               uintptr_t out)
         {
             IrqLock lock;
-            dma_block(row).clearing = 0;
+            dma_block(row).clearing = KOS_THREAD_NONE;
             if (rc != 0)
             {
                 return rc;
@@ -322,7 +317,7 @@ namespace kickos
         Thread* const c = sched::current();
         if (fresh)
         {
-            dma_block(row).clearing = 0;
+            dma_block(row).clearing = KOS_THREAD_NONE;
         }
         MpuSet& set = c->task->set;
         // Written cacheably by the clear alone, which wrote its lines back and dropped them.

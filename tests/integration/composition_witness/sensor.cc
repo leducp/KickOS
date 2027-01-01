@@ -26,7 +26,7 @@ namespace
     void probe_entry(void* arg)
     {
         (void)arg;
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 
     // Says how a thread asked for at <prio> on <cores> was answered: refused with -KOS_EPERM

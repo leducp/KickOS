@@ -18,9 +18,9 @@ namespace
 
     constexpr int REFUSED = 1;
 
-    // A holder of the malloc lock is killed while it runs, a taker parks behind it, and the
+    // A holder of the malloc lock is cancelled while it runs, a taker parks behind it, and the
     // holder releases. 0 when the taker took the lock and the task lived.
-    int running_killed_holder_releases()
+    int running_cancelled_holder_releases()
     {
         uint32_t core_mask = 0;
         if (not pin_main(&core_mask))
@@ -32,7 +32,7 @@ namespace
         auto holder = spawn_in(running_holder, nullptr, "mrunner", KICKOS_PRIO_MIN, core_mask);
         bool ran = setter.valid() and holder.valid()
                    and kos_sem_wait(&g_gates->held, KOS_NEVER) == 0
-                   and holder.cancel(KOS_CANCEL_KILL) == 0
+                   and holder.cancel() == 0
                    and kos_sem_post(&g_gates->go) == 0 and setter.join() == 0;
         if (ran)
         {
@@ -48,7 +48,7 @@ namespace
     }
 
 #if KICKOS_FAULT_ISOLATION and KICKOS_HAVE_ASPACE
-    // A holder of the malloc lock is killed, with a taker parked behind it or, `waiting` false,
+    // A holder of the malloc lock is cancelled, with a taker parked behind it or, `waiting` false,
     // one that comes only after the death, so the taker takes the lock from a dead owner and
     // ends the task.
     int dead_malloc_holder_ends_the_takers_task(bool waiting)
@@ -64,12 +64,12 @@ namespace
         {
             auto taker = spawn_parked(malloc_victim, "mwaiter", core_mask);
             ran = taker.valid()
-                  and holder.cancel(KOS_CANCEL_KILL) == 0
+                  and holder.cancel() == 0
                   and holder.join() == 0 and taker.join() == 0;
         }
         else if (ran)
         {
-            ran = holder.cancel(KOS_CANCEL_KILL) == 0
+            ran = holder.cancel() == 0
                   and holder.join() == 0;
             auto taker = spawn_parked(malloc_victim, "mlater", core_mask);
             ran = ran and taker.valid() and taker.join() == 0;
@@ -131,7 +131,7 @@ int main(int argc, char** argv)
     char const* const role = argv[1];
     if (strcmp(role, "release") == 0)
     {
-        return running_killed_holder_releases();
+        return running_cancelled_holder_releases();
     }
 #if KICKOS_FAULT_ISOLATION and KICKOS_HAVE_ASPACE
     if (strcmp(role, "dead_waiting") == 0)

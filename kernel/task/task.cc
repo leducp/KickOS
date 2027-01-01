@@ -681,7 +681,7 @@ namespace kickos
         IrqLock lock;
         int err = KOS_EBADF;
         Task* t = nullptr;
-        if (task == KOS_TASK_NONE)
+        if (task == KOS_TASK_SELF)
         {
             t = sched::current()->task;
         }

@@ -44,7 +44,7 @@ namespace kickos::init
         }
 
         // One diagnostic line on stdout, then `m` emptied for the next. Bounded: a console driver
-        // the init holds slain or stalled never parks it. What stdout refuses is offered to the kernel
+        // the init holds ended or stalled never parks it. What stdout refuses is offered to the kernel
         // console, which takes it unless a task holds that console.
         void say(Message& m)
         {
@@ -673,7 +673,7 @@ namespace kickos::init
         uint16_t window_count = 0;
         uint16_t line = 0;
         uint16_t badged = 0;
-        kos_cap_t own_stdout = 0u;
+        kos_cap_t own_stdout = KOS_CAP_NONE;
         for (uint16_t k = 0; k < t.grant_count; k++)
         {
             kos_table_grant const& g = grants_[t.first_grant + k];
@@ -788,11 +788,11 @@ namespace kickos::init
 
     void Walk::failed(uint16_t i, kos_task_t handle, char const* step, int rc)
     {
-        // Slain before it is reported: a console driver's failed start may still hold stdout. A
+        // Killed before it is reported: a console driver's failed start may still hold stdout. A
         // restart waits on the instance's watch while its members are still sweeping.
         if (handle != KOS_TASK_NONE)
         {
-            check(kos_task_slay(handle), "kos_task_slay", i);
+            check(kos_task_kill(handle), "kos_task_kill", i);
         }
         // Queued ahead of the death, which may end the system and print it then.
         TaskRecord& r = record(i);
@@ -862,7 +862,7 @@ namespace kickos::init
             }
             if ((state & KOS_TASK_DEAD) != 0)
             {
-                check(kos_task_slay(r.handle), "kos_task_slay", i);
+                check(kos_task_kill(r.handle), "kos_task_kill", i);
                 report(Report::Kind::RELEASED, i, nullptr, 0);
                 death(i);
                 continue;

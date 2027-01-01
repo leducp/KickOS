@@ -867,7 +867,7 @@ namespace kickos
         // Masked: waking all W walks them 3 + log2(KICKOS_NUM_PRIO) times at most; n < W, n scans.
         // Every waiter popped is READY, its deadline dropped, before the one pass that may switch
         // away: one still BLOCKED off its queue across that switch has no wait edge for an expiry
-        // or a kill to unwind, and a slain waker would never wake it. Returns the one that pass
+        // or a cancel to unwind, and a slain waker would never wake it. Returns the one that pass
         // weighs.
         Thread* wake_popped(WordRecord* m, WakePlan const& p, Held held)
         {

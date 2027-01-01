@@ -427,15 +427,15 @@ namespace kickos
         }
 
         // Stages `cap` behind the create's `n` grants as the new task's own standard output, the one
-        // grant whose destination is KOS_CAP_STDOUT. The grants staged now.
+        // grant whose destination is KCAP_STDOUT_INDEX. The grants staged now.
         uint16_t stdout_stage(kos_cap_t cap, uint16_t n)
         {
-            if (cap == 0)
+            if (cap == KOS_CAP_NONE)
             {
                 return n;
             }
             kernel().grant_stage[n] = {cap, CAP_SIGNAL};
-            kernel().dest_stage[n] = KOS_CAP_STDOUT;
+            kernel().dest_stage[n] = KCAP_STDOUT_INDEX;
             return static_cast<uint16_t>(n + 1u);
         }
 
@@ -455,7 +455,7 @@ namespace kickos
                 kos_cap_grant const& g = kernel().grant_stage[i];
                 CapEntry const* const e = cap_lookup(spawner, g.source_cap);
                 if (e == nullptr or not cap_obj_live(*e)
-                    or (dest[i] == KOS_CAP_STDOUT and static_cast<CapType>(e->type) != CapType::CAP_ENDPOINT))
+                    or (dest[i] == KCAP_STDOUT_INDEX and static_cast<CapType>(e->type) != CapType::CAP_ENDPOINT))
                 {
                     return -KOS_EBADF;
                 }
@@ -1306,7 +1306,7 @@ namespace kickos
         }
     }
 
-    // A kill is cooperative: the target dies at its next syscall entry, in its own exit_current,
+    // CANCEL_ASK is cooperative: the target dies at its next syscall entry, in its own exit_current,
     // and a thread that never enters the kernel again survives. A slay claims the target's
     // resume (switch_to rebuilds its context into kickos_thread_slay_exit before arch_switch), so
     // it never returns to userspace and never gets the window in which a driver would have
@@ -1314,25 +1314,16 @@ namespace kickos
     //
     // No timer is needed to reach a spinning victim: on one core a target distinct from the
     // caller is READY, BLOCKED or refused, and both live states are claimed at the resume.
-    int thread_cancel_call(kos_thread_t thread, uint32_t kind)
+    int thread_cancel_call(kos_thread_t thread, uint8_t kind)
     {
-        uint8_t cancel = CANCEL_KILL;
-        if (kind == KOS_CANCEL_SLAY)
-        {
-            cancel = CANCEL_SLAY;
-        }
-        else if (kind != KOS_CANCEL_KILL)
-        {
-            return -KOS_EINVAL;
-        }
         IrqLock lock;
         Thread* t = nullptr;
-        int const rc = cancel_target(sched::current(), thread, cancel, &t);
+        int const rc = cancel_target(sched::current(), thread, kind, &t);
         if (rc != 0)
         {
             return rc;
         }
-        thread_cancel_kind(t, cancel, lock);
+        thread_cancel_kind(t, kind, lock);
         return 0;
     }
 
@@ -1375,7 +1366,7 @@ namespace kickos
         IrqLock lock;
         Thread* const c = sched::current();
         Task const* t = c->task;
-        if (task != KOS_TASK_NONE)
+        if (task != KOS_TASK_SELF)
         {
             t = task_resolve(task);
             if (t == nullptr)
@@ -2084,7 +2075,7 @@ namespace kickos
 
     // Every member is slain, a member running no system call included. The owner's hold goes
     // with the death's report, at once for a task with no member left, and the slot with it.
-    int task_slay(kos_task_t task)
+    int task_kill(kos_task_t task)
     {
         IrqLock lock;
         int err = 0;

@@ -276,7 +276,7 @@ namespace kickos
     // The notification `notify_handle` names is freed: no watch raises it from here on, so a slot
     // seated again is never raised into. Caller holds IrqLock.
     void task_watch_notify_gone(int notify_handle);
-    // KOS_TASK_LIVE | READY | DEAD | ENDED for the task `task` names, KOS_TASK_NONE for the
+    // KOS_TASK_LIVE | READY | DEAD | ENDED for the task `task` names, KOS_TASK_SELF for the
     // caller's own, with *status the status it ended with where ENDED is set, or -KOS_EBADF /
     // -KOS_EPERM.
     int task_state_call(kos_task_t task, int32_t* status);

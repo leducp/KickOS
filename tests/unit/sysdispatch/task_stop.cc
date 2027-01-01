@@ -81,7 +81,7 @@ TEST_F(TaskStop, a_kill_ends_the_console_task_before_its_member_runs)
     }
     ASSERT_EQ(ep->console, EP_CONSOLE_SERVED) << "fixture: the console is not served";
 
-    ASSERT_EQ(task_slay(task_handle(served)), 0);
+    ASSERT_EQ(task_kill(task_handle(served)), 0);
     EXPECT_NE(member->state, ThreadState::EXITED) << "fixture: the member already died";
     EXPECT_TRUE(task_ended(served)) << "the kill did not end the task";
     EXPECT_NE(ep->console, EP_CONSOLE_SERVED) << "the console outlives the kill of its task";
@@ -111,21 +111,21 @@ TEST_F(TaskStop, a_slay_ends_every_park_and_keeps_the_hold_until_the_death)
     park_sleeper(parked, UINT64_MAX / 2);
 
     kos_task_t const handle = task_handle(group);
-    ASSERT_EQ(task_slay(handle), 0);
+    ASSERT_EQ(task_kill(handle), 0);
 
     EXPECT_EQ(parked->cancel_kind, CANCEL_SLAY);
     EXPECT_NE(parked->state, ThreadState::BLOCKED) << "a member stays parked behind the slay";
     int32_t status = 0;
     EXPECT_EQ(task_state_call(handle, &status), KOS_TASK_LIVE | KOS_TASK_ENDED)
         << "the hold went with the slay";
-    EXPECT_EQ(task_slay(handle), 0) << "a second slay before the death";
+    EXPECT_EQ(task_kill(handle), 0) << "a second slay before the death";
 
     kernel().current(kickos_kernel_core()) = parked;
     run_exit(0);
     kernel().current(kickos_kernel_core()) = creator;
 
     EXPECT_EQ(task_state_call(handle, &status), -KOS_EBADF) << "the hold outlived the death";
-    EXPECT_EQ(task_slay(handle), -KOS_EBADF);
+    EXPECT_EQ(task_kill(handle), -KOS_EBADF);
     IrqLock lock;
     EXPECT_FALSE(task_owned_by(group, creator->task));
 }
@@ -149,11 +149,11 @@ TEST_F(TaskStop, a_slay_of_a_task_with_no_member_drops_the_hold_at_once)
     ASSERT_NE(group, nullptr) << "fixture: the create refused (" << err << ")";
     kos_task_t const handle = task_handle(group);
 
-    ASSERT_EQ(task_slay(handle), 0);
+    ASSERT_EQ(task_kill(handle), 0);
 
     int32_t status = 0;
     EXPECT_EQ(task_state_call(handle, &status), -KOS_EBADF) << "the hold outlived the slay";
-    EXPECT_EQ(task_slay(handle), -KOS_EBADF);
+    EXPECT_EQ(task_kill(handle), -KOS_EBADF);
 }
 
 // A slay runs on its caller: the console end's refusal of a sender above it is the first switch,
@@ -188,7 +188,7 @@ TEST_F(TaskStop, a_running_slayer_marks_every_member_before_the_end_s_first_wake
     g_first = FirstSwitch{};
     run_at_next_switch(read_member_at_switch);
 
-    ASSERT_EQ(task_slay(task_handle(served)), 0);
+    ASSERT_EQ(task_kill(task_handle(served)), 0);
 
     ASSERT_TRUE(g_first.taken) << "fixture: the slayer never switched";
     ASSERT_EQ(g_first.incoming, sender) << "fixture: the first switch is not the refusal";
@@ -288,7 +288,7 @@ TEST_F(TaskStop, a_slay_switched_out_by_the_console_end_leaves_a_reused_slot_alo
     park_plain_sender(sender, ep);
     run_at_next_switch(retire_and_reuse);
 
-    ASSERT_EQ(task_slay(task_handle(g_reuse.slain)), 0);
+    ASSERT_EQ(task_kill(task_handle(g_reuse.slain)), 0);
 
     expect_seated_untouched();
 }
@@ -303,7 +303,7 @@ TEST_F(TaskStop, a_slay_switched_out_by_its_end_watch_leaves_a_reused_slot_alone
     park_on_end_watch(waiter, g_reuse.slain);
     run_at_next_switch(retire_and_reuse);
 
-    ASSERT_EQ(task_slay(task_handle(g_reuse.slain)), 0);
+    ASSERT_EQ(task_kill(task_handle(g_reuse.slain)), 0);
 
     EXPECT_NE(waiter->state, ThreadState::BLOCKED) << "fixture: the end watch was not raised";
     expect_seated_untouched();
@@ -319,7 +319,7 @@ TEST_F(TaskStop, a_slay_switched_out_by_a_member_s_abort_leaves_a_reused_slot_al
     park_sleeper(g_reuse.victim, UINT64_MAX / 2);
     run_at_next_switch(retire_and_reuse);
 
-    ASSERT_EQ(task_slay(task_handle(g_reuse.slain)), 0);
+    ASSERT_EQ(task_kill(task_handle(g_reuse.slain)), 0);
 
     expect_seated_untouched();
 }
@@ -349,7 +349,7 @@ TEST_F(TaskStop, the_end_of_a_task_ends_the_tasks_it_owns)
 
     int32_t status = 0;
     kernel().current(kickos_kernel_core()) = first;
-    ASSERT_EQ(task_state_call(KOS_TASK_NONE, &status), KOS_TASK_LIVE);
+    ASSERT_EQ(task_state_call(KOS_TASK_SELF, &status), KOS_TASK_LIVE);
     kernel().current(kickos_kernel_core()) = creator;
     run_exit(0);
 
@@ -358,6 +358,6 @@ TEST_F(TaskStop, the_end_of_a_task_ends_the_tasks_it_owns)
         EXPECT_EQ(th->cancel_kind, kickos::CANCEL_SLAY) << "a task outlived its owner";
     }
     kernel().current(kickos_kernel_core()) = first;
-    EXPECT_EQ(task_state_call(KOS_TASK_NONE, &status), KOS_TASK_LIVE | KOS_TASK_ENDED);
+    EXPECT_EQ(task_state_call(KOS_TASK_SELF, &status), KOS_TASK_LIVE | KOS_TASK_ENDED);
     EXPECT_EQ(status, KOS_EXIT_CANCELLED);
 }

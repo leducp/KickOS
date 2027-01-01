@@ -90,7 +90,7 @@ namespace
         g_blocked = kickos::stdout_write(BLOCKED_LINE, length(BLOCKED_LINE));
     }
 
-    // The kill gate is the TASK: main cancels the grandchild its child made, and the refusal
+    // The cancel gate is the TASK: main cancels the grandchild its child made, and the refusal
     // takes a thread of another task, the init's.
     kos_sem_t g_nest_done = KOS_SEM_INIT(0); // the child's gate back to main
     kos_sem_t g_nest_park = KOS_SEM_INIT(0); // what the grandchild and child wait on
@@ -105,29 +105,29 @@ namespace
         while (g_spin_release == 0u)
         {
         }
-        kos_yield(); // its first entry since the kill: its death point
-        kos_exit(0);
+        kos_yield(); // its first entry since the cancel: its death point
+        kos_thread_exit(0);
     }
     Atomic<int, Order::RELAXED> g_root_kill_rc{1};  // 1 == the child never got that far
 
     // Root, which runs the init, takes the FIRST slot the thread pool ever allocates, so it is
-    // index 0 at generation 0 on every board and posture, and handle_for(0) is the bare 0.
+    // index 0 on every board and posture, and its generation stays 1.
     // Change that encoding and this case silently names some other thread instead.
-    constexpr kos_thread_t ROOT_THREAD = 0;
+    constexpr kos_thread_t ROOT_THREAD = 0x10000u;
 
     void nest_grandchild(void*)
     {
         kos_sem_wait(&g_nest_park, KOS_NEVER); // never posted: alive until main cancels it
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 
     void nest_child(void*)
     {
         g_grandchild = kos::thread::create(nest_grandchild, nullptr, "nestgc", 9).id();
-        g_root_kill_rc = kos_thread_cancel(ROOT_THREAD, KOS_CANCEL_KILL);
+        g_root_kill_rc = kos_thread_cancel(ROOT_THREAD);
         kos_sem_post(&g_nest_done);
         kos_sem_wait(&g_nest_park, KOS_NEVER); // never posted: alive until main cancels it
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 
     // Runs while the console is still USER_OWNED, so nothing may be printed here: the
@@ -135,10 +135,9 @@ namespace
     void kill_gate_matrix(int* bad_handle_rc, int* big_handle_rc, int* grandchild_kill_rc,
                           int* child_kill_rc, int* child_twice_rc)
     {
-        // Both carry the reserved all-ones index (0x7fffffff at an aged generation), so
-        // neither is mintable and both must fail to resolve.
-        *bad_handle_rc = kos_thread_cancel(KOS_THREAD_NONE, KOS_CANCEL_KILL);
-        *big_handle_rc = kos_thread_cancel(0x7fffffffu, KOS_CANCEL_KILL);
+        // The word no thread's handle is, and one whose index no pool seats, so neither resolves.
+        *bad_handle_rc = kos_thread_cancel(KOS_THREAD_NONE);
+        *big_handle_rc = kos_thread_cancel(0x7fffffffu);
         // None is a legal answer, so an unrun matrix fails.
         *grandchild_kill_rc = 1;
         *child_kill_rc = 1;
@@ -152,24 +151,24 @@ namespace
         kos_thread_t const gc = g_grandchild;
         if (gc != KOS_THREAD_NONE)
         {
-            *grandchild_kill_rc = kos_thread_cancel(gc, KOS_CANCEL_KILL);
+            *grandchild_kill_rc = kos_thread_cancel(gc);
         }
         // Cancellation, not destruction: the child wakes out of its park and exits itself. It
-        // runs above main, so it has exited by the time this returns. Killing it TWICE must not
+        // runs above main, so it has exited by the time this returns. Cancelling it TWICE must not
         // resolve: the slot is EXITED and the generation only bumps at reclaim, so the
         // resolver has to reject on state, not on generation.
-        *child_kill_rc = kos_thread_cancel(child.id(), KOS_CANCEL_KILL);
-        *child_twice_rc = kos_thread_cancel(child.id(), KOS_CANCEL_KILL);
-        // A kill answers once raised and parks nothing: this target makes no system call until
+        *child_kill_rc = kos_thread_cancel(child.id());
+        *child_twice_rc = kos_thread_cancel(child.id());
+        // A cancel answers once raised and parks nothing: this target makes no system call until
         // released.
         kos::thread::Handle const spin =
             kos::thread::create(spinner, nullptr, "nestsp", KICKOS_PRIO_MIN);
         if (spin.valid())
         {
-            g_spin_rc[0] = spin.cancel(KOS_CANCEL_KILL);
+            g_spin_rc[0] = spin.cancel();
             g_spin_release = 1u;
             g_spin_rc[1] = spin.join_for(WRITER_DONE);
-            g_spin_rc[2] = spin.cancel(KOS_CANCEL_KILL);
+            g_spin_rc[2] = spin.cancel();
         }
     }
 }

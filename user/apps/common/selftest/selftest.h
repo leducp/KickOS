@@ -558,7 +558,7 @@ namespace selftest
     // that does not end it, which fails the arm.
     KICKOS_SELFTEST_LOCAL int thread_end(kos::thread::Handle* h,
                                          uint32_t bound_us = STALL_TOLERANT_US);
-    // kos_task_slay of `t`, then its death waited until `until` through a KOS_WATCH_TASK watch:
+    // kos_task_kill of `t`, then its death waited until `until` through a KOS_WATCH_TASK watch:
     // on PEER_START_BIT of `note`, or for KOS_CAP_NONE of a notification of its own
     // (kickos::apps::slay_until_dead).
     KICKOS_SELFTEST_LOCAL int slay_dead(kos_task_t t, kos_monotonic_t until,

@@ -281,7 +281,7 @@ and returns to it.
 `break SVC_Handler`, `continue`:
 ```
 (gdb) p/x *(unsigned*)($psp)@8
-$1 = {0x32, 0x0, 0x11dab, 0x1d, 0xffffffff, 0x10685, 0x10684, 0x1000000}
+$1 = {0x32, 0x10000, 0x11dab, 0x1d, 0xffffffff, 0x10685, 0x10684, 0x1000000}
 (gdb) info symbol *(unsigned*)($psp+20)
 arch_syscall64 + 17 in section .kickos_image1_text
 (gdb) info symbol *(unsigned*)($psp+24)

@@ -29,13 +29,15 @@
 
 enum kos_cap_index
 {
-    KOS_CAP_STDOUT = 0, // the task's own standard output (kos_task_params.stdout_cap), else the system's
+    // The task's own standard output (kos_task_params.stdout_cap), else the system's: index 0, whose
+    // generation is 1 in every table, so that the word 0 names nothing.
+    KOS_CAP_STDOUT = 0x10000,
     KOS_CAP_FIRST_DYNAMIC = KICKOS_CAP_FIRST_DYNAMIC // first index an own-create may take
 };
 
-// "No capability". No table can mint this word, nor KOS_CAP_AUTHORITY, which shares its
-// index field. Written to a minting call's out-parameter on EVERY failure.
-#define KOS_CAP_NONE 0xFFFFFFFFu
+// "No capability", so a zeroed struct holds none. No table can mint this word. Written to a minting
+// call's out-parameter on EVERY failure.
+#define KOS_CAP_NONE 0u
 
 // The task's authority word is NOT a capability-table entry. This pseudo-handle is the name
 // kos_cap_narrow takes for it.

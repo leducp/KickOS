@@ -103,7 +103,7 @@ namespace kickos
             void cancel(Thread* parked)
             {
                 note_the_parked_state();
-                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
+                thread_cancel_kind(parked, CANCEL_ASK, kickos::IrqLock());
             }
 
             // The expiry readies the waiter above the holder, so the holder's unlock comes later.
@@ -467,7 +467,7 @@ namespace kickos
         TEST_F(MutexTimed, a_word_given_back_dead_tells_every_taker_until_one_unlocks_it)
         {
             Thread* const taker = seat_waiter_over_holder();
-            uint32_t word = LOCK_ID_DEAD + 1u; // slot 0's id at a generation it does not have
+            uint32_t word = 2u * LOCK_ID_DEAD + 1u; // slot 0's id at a generation it does not have
             ASSERT_EQ(mutex_lock(va(&word), 0), -KOS_EOWNERDEAD);
             for (int i = 0; i < 2; i++)
             {
@@ -721,7 +721,7 @@ namespace kickos
             g_cycle_prio_lent = g_holder->prio;
             {
                 IrqLock lock;
-                thread_cancel_kind(g_cycle_donor, CANCEL_KILL, lock);
+                thread_cancel_kind(g_cycle_donor, CANCEL_ASK, lock);
                 sched::set_prio(g_cycle_donor, PRIO_FAR, lock); // out of the way of the two
             }
             deadline_fires();

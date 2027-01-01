@@ -372,7 +372,7 @@ namespace kickos
             EXPECT_EQ(spawn(1, nullptr, 1), -KOS_EACCES) << "the right is the capability's, not the endpoint's";
         }
 
-        // The new task's capability 0 is what its creator gave, whatever the system's names, send-only
+        // The new task's KOS_CAP_STDOUT is what its creator gave, whatever the system's names, send-only
         // under its badge, and its other indices are what they were.
         TEST_F(SpawnRefs, a_task_given_a_standard_output_writes_there)
         {
@@ -416,7 +416,7 @@ namespace kickos
             source->rights = CAP_WAIT | CAP_TRANSFER;
             EXPECT_EQ(spawn_with_stdout(out, 1), -KOS_EACCES) << "one it may not send on";
             source->rights = CAP_SIGNAL | CAP_TRANSFER;
-            EXPECT_EQ(spawn_with_stdout(KOS_CAP_NONE, 1), -KOS_EBADF);
+            EXPECT_EQ(spawn_with_stdout(out ^ 0xFFFF0000u, 1), -KOS_EBADF) << "a stale handle";
             source->type = static_cast<uint8_t>(CapType::CAP_NOTIFY);
             EXPECT_EQ(spawn_with_stdout(out, 1), -KOS_EBADF) << "no endpoint";
             source->type = static_cast<uint8_t>(CapType::CAP_ENDPOINT);

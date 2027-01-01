@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A thread killed inside libc holding one of its locks, and that lock's next taker. Main holds
+// A thread cancelled inside libc holding one of its locks, and that lock's next taker. Main holds
 // malloc's lock, so the victim parks on an allocation inside libc with the other lock held, and
-// is killed there: inside printf, the first use of stdout, holding stdout's lock while it asks
+// is cancelled there: inside printf, the first use of stdout, holding stdout's lock while it asks
 // for stdout's buffer; or, built with KICKOS_LIBC_DEATH_ENV, inside setenv, holding the
 // environment's lock while it grows the environment. Main then frees malloc's lock and takes the
 // dead victim's lock, which ends main's task, and the line after it never prints. Nothing before the victim's printf may use stdout.
@@ -97,10 +97,10 @@ int main(int, char**)
         return 1;
     }
     bool const parked = parked_inside_the_call();
-    bool const killed =
-        v.cancel(KOS_CANCEL_KILL) == 0 and v.join() == 0;
+    bool const cancelled =
+        v.cancel() == 0 and v.join() == 0;
     __malloc_unlock(_REENT);
-    if (not parked or not killed)
+    if (not parked or not cancelled)
     {
         kos::print(NEVER_DIED);
         return 1;

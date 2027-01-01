@@ -48,7 +48,7 @@ PASS: a kos::Mutex lock goes through once the timed lock facing it gives up
 PASS: a std::timed_mutex lock goes through once the timed lock facing it gives up
 PASS: a kos::Mutex whose holder was slain refuses each lock until one thread repairs it
 PASS: a std::mutex whose holder was slain refuses each lock until one thread repairs it
-PASS: a thread killed while it waits for a kos::Mutex runs no guarded section
+PASS: a thread cancelled while it waits for a kos::Mutex runs no guarded section
 PASS: a std::thread runs at its creator's priority
 PASS: a thread inheriting its priority ignores the one it names
 PASS: each thread rethrows its own caught exception while another holds one
@@ -56,7 +56,7 @@ PASS: each thread counts only its own uncaught exception
 PASS: a deleted key's index serves a new key
 PASS: a value a deleted key left behind is never the new key's
 PASS: a thread a non-creator joined has its slot free again
-PASS: a join returns for a thread that ended by kos_exit
+PASS: a join returns for a thread that ended by kos_thread_exit
 PASS: a join returns for a thread its creator cancelled
 PASS: a new thread's thread_locals start zeroed and are built for it
 PASS: a thread_local destructor a key destructor registers runs

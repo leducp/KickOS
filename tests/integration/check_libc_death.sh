@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# A thread killed inside libc holding one of its locks, and that lock's next taker, on one boot of
+# A thread cancelled inside libc holding one of its locks, and that lock's next taker, on one boot of
 # libc_death (inside printf, holding stdout's lock) or libc_death_env (inside setenv, holding the
 # environment's lock) under QEMU.
 #
@@ -71,6 +71,6 @@ elif ! has_e "$KOS_PANIC_RE" || has "KERNEL PANIC:"; then
     cfail killed "no fault report at the take (hang / truncated run?)"
 fi
 
-echo "PASS: a thread killed inside libc left its lock to a dead holder, and its next taker" \
+echo "PASS: a thread cancelled inside libc left its lock to a dead holder, and its next taker" \
     "ended ($outcome)"
 exit 0

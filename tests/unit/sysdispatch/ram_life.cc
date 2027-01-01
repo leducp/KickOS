@@ -478,7 +478,7 @@ namespace kickos
                 {
                     IrqLock lock;
                     dma_block(0).clearing =
-                        kernel().threads.handle_for(kernel().threads.index_of(mate)) + 1u;
+                        kernel().threads.handle_for(kernel().threads.index_of(mate));
                 }
                 memset(reinterpret_cast<void*>(dma_block(0).at), 0xA5, DMA_BYTES);
                 EXPECT_EQ(dma_get(t), -KOS_EAGAIN);

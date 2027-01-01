@@ -263,8 +263,8 @@ cannot make it drop the thing. Reachability is cross-task, retention is holder-c
 and unbounded, and the consequence of a wrap is a cancel or a join aimed at a thread slot that has
 since been recycled into an unrelated thread. It is the most exposed of the three by every one
 of the first three questions -- and by the fourth it is not one bit better funded than the
-other two: 16 index bits, a 16-bit generation, a full word, and its own reserved all-ones
-index to keep "no thread" unmintable (`kernel/include/kickos/thread.h`).
+other two: 16 index bits, a 16-bit generation and a full word. "No thread" is the word 0, which no
+handle is: slot 0 is the init's for good, at generation 1 (`kernel/include/kickos/thread.h`).
 
 The calling convention presses on that word, and it had to be pushed back for the word to stay
 whole. It is worth seeing what it costs in the concrete rather than the abstract, because the

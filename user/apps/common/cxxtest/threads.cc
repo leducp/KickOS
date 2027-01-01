@@ -322,7 +322,7 @@ namespace
 
     void exits_early()
     {
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 
     void blocks_on_semaphore()
@@ -361,7 +361,7 @@ namespace
         }
         if (cancel)
         {
-            (void)kos_thread_cancel(g_joinee.native_handle(), KOS_CANCEL_SLAY);
+            (void)kos_thread_kill(g_joinee.native_handle());
         }
         (void)joiner.join();
         return g_nc_joined and g_nc_created and not g_nc_refused;
@@ -669,7 +669,7 @@ namespace
         }
         std::thread waiting(takes_once<M>, o);
         bool const waited = waited_on(word);
-        bool const slain = victim.cancel(KOS_CANCEL_SLAY) == 0 and victim.join_for(GONE_BOUND) == 0;
+        bool const slain = victim.kill() == 0 and victim.join_for(GONE_BOUND) == 0;
         waiting.join();
         takes_once(o);
         bool const refused = read(&o->told) == 2u and read(&o->took) == 0u
@@ -692,12 +692,12 @@ namespace
         g_guard_section_ran = true;
     }
 
-    bool killed_waiter_runs_no_section()
+    bool cancelled_waiter_runs_no_section()
     {
         g_guard_a.lock();
         auto const waiter = kos::thread::create(guard_waiter, nullptr, "guardwait", 20);
         bool const waited = waited_on(g_guard_a.native());
-        bool const gone = waiter.cancel(KOS_CANCEL_KILL) == 0 and waiter.join_for(GONE_BOUND) == 0;
+        bool const gone = waiter.cancel() == 0 and waiter.join_for(GONE_BOUND) == 0;
         g_guard_a.unlock();
         return waited and gone and not g_guard_section_ran and g_guard_a.native()->word == 0u;
     }
@@ -974,8 +974,8 @@ void cxxtest_threads(void (*report)(char const*, bool))
                orphaned_mutex_is_repaired(&g_orphaned_kos));
         report("a std::mutex whose holder was slain refuses each lock until one thread repairs it",
                orphaned_mutex_is_repaired(&g_orphaned_std));
-        report("a thread killed while it waits for a kos::Mutex runs no guarded section",
-               killed_waiter_runs_no_section());
+        report("a thread cancelled while it waits for a kos::Mutex runs no guarded section",
+               cancelled_waiter_runs_no_section());
 #if KICKOS_KERNEL_CORES == 1
         {
             g_step.store(0);
@@ -1008,7 +1008,7 @@ void cxxtest_threads(void (*report)(char const*, bool))
         key_reuse(report);
         report("a thread a non-creator joined has its slot free again",
                joined_by_another(returns_now, false));
-        report("a join returns for a thread that ended by kos_exit",
+        report("a join returns for a thread that ended by kos_thread_exit",
                joined_by_another(exits_early, false));
         report("a join returns for a thread its creator cancelled",
                joined_by_another(blocks_on_semaphore, true));
@@ -1031,7 +1031,7 @@ void cxxtest_threads(void (*report)(char const*, bool))
         report("a std::thread's native_handle takes a new priority and policy",
                native_handle_sets_scheduling());
         {
-            int const mask = kos_task_cores(KOS_TASK_NONE);
+            int const mask = kos_task_cores(KOS_TASK_SELF);
             unsigned cores = 1u;
             if (mask != -KOS_ENOSYS)
             {

@@ -188,7 +188,7 @@ namespace kickos
 
             void kill(Thread* parked)
             {
-                thread_cancel_kind(parked, CANCEL_KILL, IrqLock());
+                thread_cancel_kind(parked, CANCEL_ASK, IrqLock());
             }
 
             void slay(Thread* parked)

@@ -717,7 +717,7 @@ namespace
 // The death point of a cancelled thread. A cancel breaks the target's park, so it returns to
 // userspace with -KOS_ECANCELED and gets ONE window to clean up over memory it already holds;
 // its next syscall ends here. Checked on ENTRY and never on exit, which would pre-empt that
-// window. A mutex unlock is no death point: a holder killed or slain while running releases, and
+// window. A mutex unlock is no death point: a holder cancelled or slain while running releases, and
 // dies at its next entry or its claim, never holding a lock it was giving back. Nor is a word
 // wake: a word has no owner a death walk could repair, so a unit its waker was handing over would
 // be lost with the waiter left parked.
@@ -1026,13 +1026,19 @@ uint64_t syscall_body(uintptr_t nr,
         case KOS_SYS_THREAD_CANCEL:
         {
             // UNGATED by authority, gated by the caller's task inside (syscall_thread.cc).
-            return static_cast<uint64_t>(thread_cancel_call(static_cast<kos_thread_t>(a0),
-                                                            static_cast<uint32_t>(a1)));
+            return static_cast<uint64_t>(
+                thread_cancel_call(static_cast<kos_thread_t>(a0), CANCEL_ASK));
         }
-        case KOS_SYS_TASK_SLAY:
+        case KOS_SYS_THREAD_KILL:
+        {
+            // UNGATED by authority, gated as the cancel.
+            return static_cast<uint64_t>(
+                thread_cancel_call(static_cast<kos_thread_t>(a0), CANCEL_SLAY));
+        }
+        case KOS_SYS_TASK_KILL:
         {
             // UNGATED by authority, gated by ownership inside (syscall_thread.cc).
-            return static_cast<uint64_t>(task_slay(static_cast<kos_task_t>(a0)));
+            return static_cast<uint64_t>(task_kill(static_cast<kos_task_t>(a0)));
         }
         case KOS_SYS_EXIT:
         {
@@ -1050,7 +1056,7 @@ uint64_t syscall_body(uintptr_t nr,
             {
                 if (not cap_check_authority(root, AUTH_SYSTEM))
                 {
-                    // kos_exit is noreturn and _exit spins after it, so a returned refusal
+                    // kos_thread_exit is noreturn and _exit spins after it, so a returned refusal
                     // would loop root forever with nothing on the wire.
                     kpanic(diag::kRootExitRefused);
                 }
@@ -1421,7 +1427,7 @@ uint64_t syscall_body(uintptr_t nr,
         default:
         {
             // An unknown syscall is a caller error: refuse it, never panic the kernel.
-            return static_cast<uint64_t>(-KOS_EINVAL);
+            return static_cast<uint64_t>(-KOS_ENOSYS);
         }
     }
 }

@@ -142,7 +142,7 @@ namespace tap
         // the wire in either posture, unlike a 1-byte probe.
         bool stdout_published()
         {
-            return kos_send(0, "", 0, KOS_NEVER) >= 0;
+            return kos_send(KOS_CAP_STDOUT, "", 0, KOS_NEVER) >= 0;
         }
 
         // A USB CDC console has no reader until the host opens the port, and drops what its

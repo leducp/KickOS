@@ -30,7 +30,7 @@ app's static data, not kernel objects. The very first thing `main` does is:
 That print is the syscall we follow, for three reasons. It is the first one the app makes, so
 nothing else has happened in that thread yet. Its effect is visible: the text appears on the
 console. And it is two syscalls in a row that together touch every stop of this chapter. The
-first is a `SEND` on handle 0, which carries a user pointer and a handle; in this image the
+first is a `SEND` on the standard output's handle, which carries a user pointer and a handle; in this image the
 handle names nothing, so the kernel refuses it with an error code. The second is the kernel
 console write, which carries a pointer and succeeds. Neither of them blocks, so the walk stays
 in one thread; the blocking case is [the next chapter](03-sleep.md).
@@ -56,12 +56,12 @@ onwards in this chapter.
 hands it to `kickos::stdout_write`. That is the one function every way of writing to stdout ends
 in: `kos_print`, the C library's `write`, and the test harness.
 
-`stdout_write` does not go to the kernel console first. It sends the bytes as a message on handle
-0 of the calling thread, which by convention is the thread's stdout endpoint
-(`KOS_CAP_STDOUT` in `system/include/kickos/sys/cap_index.h`). An endpoint is a kernel object two
+`stdout_write` does not go to the kernel console first. It sends the bytes as a message on
+`KOS_CAP_STDOUT`, the handle of the thread's stdout endpoint
+(`system/include/kickos/sys/cap_index.h`). An endpoint is a kernel object two
 threads use to pass messages; when a console driver runs in userspace, it receives on the other
 side. The send goes through `stdout_send`, which passes the deadline `KOS_NEVER` (or `KOS_POLL`
-for a task that set `O_NONBLOCK`). Only an empty handle 0 (`-KOS_EBADF`) sends the bytes to the
+for a task that set `O_NONBLOCK`). Only an empty standard output (`-KOS_EBADF`) sends the bytes to the
 kernel's own debug console instead: no console driver was published, or the last one is gone for good. Every
 other refusal ends the write:
 
@@ -81,13 +81,13 @@ other refusal ends the write:
         WriteResult const k = kconsole_offer(s + sent, total - sent);
 ```
 
-`hello` on `qemu` runs no console driver, so handle 0 is empty. Keep that in mind: it is what makes
+`hello` on `qemu` runs no console driver, so that handle names nothing. Keep that in mind: it is what makes
 the first syscall fail at Stop 8.
 
 **Try it:** `break kos_send`, `continue`, then `bt`. You stop in the stub, called from the print:
 
 ```
-#0  kos_send (ep=0, buf=0x13083, len=29, until=...) at .../user/src/syscall_stubs.cc:112
+#0  kos_send (ep=65536, buf=0x13083, len=29, until=...) at .../user/src/syscall_stubs.cc:112
 #1  0x00011646 in kickos::stdout_send (s=s@entry=0x13083 "hello from KickOS userspace!\n", n=n@entry=29, nonblock=nonblock@entry=false) at .../emit.h:113
 #2  0x00011690 in kickos::stdout_write (s=0x13083 "hello from KickOS userspace!\n", total=29) at .../emit.h:130
 #3  kos_print (s=0x13083 "hello from KickOS userspace!\n") at .../user/src/print.cc:11
@@ -327,7 +327,7 @@ argument, at `[sp]` and `[sp+4]`. From here on the kernel is plain C++.
 **Try it:** `break syscall_dispatch`, `continue`:
 
 ```
-Breakpoint 4, syscall_dispatch (nr=50, a0=0, a1=77955, a2=29, a3=4294967295, a4=4294967295) at .../kernel/syscall/syscall.cc:733
+Breakpoint 4, syscall_dispatch (nr=50, a0=65536, a1=77955, a2=29, a3=4294967295, a4=4294967295) at .../kernel/syscall/syscall.cc:733
 (gdb) info registers sp
 sp             0x20001108          0x20001108 <kickos::(anonymous namespace)::system_pools+1992>
 (gdb) x/6wx $sp
@@ -355,7 +355,7 @@ user frames are on another stack. While you are stopped privileged,
 cancelled, its next syscall is where it dies (`sched::exit_current`). Then it calls
 `syscall_body`, which is a single flat `switch` on the number. Each case checks its own arguments
 at the top and then calls the kernel function that does the work. An unknown number falls to the
-`default`, which answers `-KOS_EINVAL`; a value from user code must never be able to stop the
+`default`, which answers `-KOS_ENOSYS`; a value from user code must never be able to stop the
 kernel.
 
 ```
@@ -377,7 +377,7 @@ values (the clock read) and the ones that return a small signed count.
 `IrqLock` is the kernel's critical section: on Cortex-M it raises `BASEPRI` so that interrupts
 which could touch kernel state wait until it is released. You will see one in almost every case.
 
-**Try it:** at the `syscall_dispatch` stop, `info args` prints `nr = 50, a0 = 0, a1 = 77955, a2 = 29,
+**Try it:** at the `syscall_dispatch` stop, `info args` prints `nr = 50, a0 = 65536, a1 = 77955, a2 = 29,
 a3 = 4294967295, a4 = 4294967295`: the same six words, now C++ parameters.
 
 **Why, and the contract:** [Book: the syscall path](../book/the-syscall-path-trap-dispatch-return.md)
@@ -490,15 +490,15 @@ and returns null: `-KOS_EBADF` for "names nothing usable", `-KOS_EACCES` for "na
 thing but you may not do that with it". The caller, `rendezvous_once` under `endpoint_send`, holds an
 `IrqLock`, so nobody can close the object between the resolve and its use.
 
-Handle 0, the standard output, is the one exception. It names slot 0 of the table where the composition gives the
+`KOS_CAP_STDOUT`, the standard output, is the one exception. It names slot 0 of the table where the composition gives the
 task a standard output of its own, and otherwise one entry
 the kernel keeps for every other task, filled when a console is published. `hello` does neither, so
 `stdout_entry_of` answers null.
 
-**Try it:** `break kickos::cap_resolve_e if cap_handle == 0`, `continue`:
+**Try it:** `break kickos::cap_resolve_e if cap_handle == 0x10000`, `continue`:
 
 ```
-Breakpoint 1, kickos::cap_resolve_e (c=c@entry=0x20001fc0 <...>, cap_handle=cap_handle@entry=0,
+Breakpoint 1, kickos::cap_resolve_e (c=c@entry=0x20001fc0 <...>, cap_handle=cap_handle@entry=65536,
     want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=2 '\002', err=...) at .../kernel/syscall/cap.cc:1154
 (gdb) p c->name
 $1 = "main", '\000' <repeats 11 times>

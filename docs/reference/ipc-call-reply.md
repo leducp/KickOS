@@ -124,7 +124,7 @@ returned, and what it stores there before the call returns may be overwritten.
 | `-KOS_EPIPE` | the thread that received the call ended before anyone answered it; for a far call, also a peer ring whose index this node cannot believe, or a reply slot a resynchronisation took back, or a node that stopped, at once and whatever the deadline (*A node that stops* below) |
 | `-KOS_EAGAIN` | `KOS_POLL`, under which a call, always waiting for its reply, is refused; nothing was sent |
 | `-KOS_ETIMEDOUT` | any other deadline passed; no reply was received and none can arrive later |
-| `-KOS_ECANCELED` | the caller was killed while it waited; it dies at its next system call entry |
+| `-KOS_ECANCELED` | the caller was cancelled while it waited; it dies at its next system call entry |
 
 Both buffer bound-checks run up front, in caller context, once. Two paths:
 
@@ -181,10 +181,10 @@ receive's validation, so it receives nothing and never parks. An address answers
 
 | Return | Meaning |
 |---|---|
-| `0` | the reply is on its way and the caller woken; the bytes are in its buffer once its `kos_call` returns, and may never be if it is killed before that |
+| `0` | the reply is on its way and the caller woken; the bytes are in its buffer once its `kos_call` returns, and may never be if it is cancelled or killed before that |
 | `-KOS_EINVAL` | `len` above `KOS_EP_MSG_MAX`. Nothing is done: the call can still be answered |
 | `-KOS_EFAULT` | `buf` not readable by the server for `len`. The caller is answered `-KOS_EFAULT` too |
-| `-KOS_ESRCH` | no call of that address waits for this task: it was answered, timed out, was killed, was received by another task, or the number never was an address. Nothing is touched |
+| `-KOS_ESRCH` | no call of that address waits for this task: it was answered, timed out, was cancelled, was received by another task, or the number never was an address. Nothing is touched |
 
 `ESRCH` is POSIX's answer for an identifier that names nobody, and it is the one answer for every
 address that reaches no caller, `KOS_REPLY_NONE` included: the kernel cannot tell a number a server
@@ -360,7 +360,7 @@ no line attached is a complete notification.
   its own.
 - **A raise onto a bit already pending answers 0.** The bit stays pending and carries no count, so
   the next wait takes it once for both raises.
-- **A pending cancel answers `-KOS_ECANCELED` first**: a killed thread is owed that code from every
+- **A pending cancel answers `-KOS_ECANCELED` first**: a cancelled thread is owed that code from every
   later wait.
 - **A `kos_notify_wait` under `KOS_POLL` with no bit of its mask pending answers
   `-KOS_EAGAIN`**; any other deadline already passed answers `-KOS_ETIMEDOUT`.
@@ -658,7 +658,7 @@ takes, so the record, the slot's release and a refused publication's deferral ar
 The sender seats its own length as the most an answer may claim (`call_rx_cap`), takes the
 count as its result, and gives the reply slot back WITHOUT copying (`rendezvous`): its buffer
 was validated readable only. A landing whose copy or OUT write is refused answers
-`REPLY_FAULTED`, `-KOS_EFAULT`, as a local send whose copy is refused; a receiver slain before its
+`REPLY_FAULTED`, `-KOS_EFAULT`, as a local send whose copy is refused; a receiver killed before its
 landing answers zero, no byte having been taken; a send whose port's endpoint is dead for good is
 answered `REPLY_REFUSED`, `-KOS_ECONNREFUSED`; a send whose sender gives up is withdrawn exactly
 as a call is. **A withdrawal does not undo a take.** It reaches the serving node at its next
@@ -687,7 +687,7 @@ RELEASED. The caller snapshots the reply in its own `kos_call` (`far_reply_land`
 holds, with interrupts open, checks the hold before and after that snapshot, and copies from the
 private snapshot to its buffer. It releases the slot under the lock afterwards. A refused copy is not
 asserted: it answers that call `-KOS_EFAULT`, and the slot is released all the same. That landing
-runs on every return of the call, and a caller that never returns into it, the slay exit and every
+runs on every return of the call, and a caller that never returns into it, a killed one's exit and every
 `exit_current`, gives the hold back in `cap_teardown`. A resynchronisation invalidates the hold
 before it frees the slot; a caller that lost its hold receives `-KOS_EPIPE` and does not copy a
 later reply's bytes. The peer may still overwrite a live held slot outside the protocol.
@@ -740,9 +740,9 @@ for each lane whose tail moved, no more of that lane's waiters than the slots gi
 free, the highest priority first and in park order among equals (`endpoint_far_send_wake`); a
 doorbell that moved no waited lane's tail scans no thread. A lane whose ring this node cannot
 believe wakes every one of its waiters in one pass over the threads. A woken sender that leaves without
-publishing, refused, cancelled or slain, hands its slot to the next waiter
+publishing, refused, cancelled or killed, hands its slot to the next waiter
 (`endpoint_far_send_relay`). No timer and no count bound the retry: a woken sender that finds the
-slot taken again waits for the next release. A cancel, a slay or a deadline unwinds the wait with
+slot taken again waits for the next release. A cancel, a kill or a deadline unwinds the wait with
 nothing to give back. The rest of the window's refusals map to `-KOS_EPIPE` (a far index this node
 cannot believe) and `-KOS_EINVAL`.
 
@@ -1004,7 +1004,7 @@ in order:
    the port's server runs. It then drops `CAP_WAIT` from that copy, keeping `KOS_CAP_HANDOUT`
    while the server has a restart left, and drops `KOS_CAP_HANDOUT` too once none is left, so the
    port is then dead for good.
-   A held call whose caller leaves (deadline, cancel, slay) is withdrawn, as a local caller
+   A held call whose caller leaves (deadline, cancel, kill) is withdrawn, as a local caller
    leaving `send_waiters` withdraws its request: the caller's park unwind marks its still
    outstanding slot (`amp::call_withdraw`, `amp::Slot::withdrawn`) and rings the serving node,
    whose doorbell (`endpoint_far_held_withdrawn`), next receive or take gives the slot back
@@ -1036,7 +1036,7 @@ none reaches the receiver, for a send, a refused copy or a refused OUT write, th
 (a `PORT_REPLY` carrying the tag, the count taken for a send landed, which releases the slot).
 **A refused copy and a refused OUT write are ONE fault with ONE answer**: the receiver is told `-KOS_EFAULT` with `reply_to`
 reading `KOS_REPLY_NONE`, and the record is answered `REPLY_FAULTED` (`amp::inbound_fault`). A receiver that never
-lands, the slay exit and every `exit_current` included, gives the record back in `cap_teardown`,
+lands, a killed one's exit and every `exit_current` included, gives the record back in `cap_teardown`,
 which answers it the same way. A resynchronisation that frees the record before or during the
 snapshot has already answered its caller, so the landing copies no
 later call's bytes, discloses no address, and the receive goes on (`RECV_AGAIN`). If it runs while the private snapshot is

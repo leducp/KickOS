@@ -85,7 +85,7 @@ namespace kickos
                 size_t const others = spaces_ + 1u; // the holder's own
                 EXPECT_EQ(d_->refcount, held) << "the delegated copy took a hold on its space";
 
-                ASSERT_EQ(call_as(main_, KOS_SYS_TASK_SLAY, handle_), 0u);
+                ASSERT_EQ(call_as(main_, KOS_SYS_TASK_KILL, handle_), 0u);
                 exit_as(member_);
                 EXPECT_EQ(d_->space, nullptr) << "a space capability kept a dead task's space";
                 EXPECT_EQ(domain_spaces_held(), others);
@@ -994,7 +994,7 @@ namespace kickos
                 EXPECT_EQ(count(KOS_MEM_FRAMES_FREE), free1 - built);
                 ASSERT_EQ(close(main_, fcap), 0);
                 exit_as(entry_of(t));
-                ASSERT_EQ(call_as(main_, KOS_SYS_TASK_SLAY, t), 0u);
+                ASSERT_EQ(call_as(main_, KOS_SYS_TASK_KILL, t), 0u);
                 EXPECT_EQ(count(KOS_MEM_TABLES_HELD), tables0) << "a table outlived its space";
                 EXPECT_EQ(count(KOS_MEM_FRAMES_FREE), free0);
             }
@@ -1030,7 +1030,7 @@ namespace kickos
                 ASSERT_NE(t, KOS_TASK_NONE);
                 EXPECT_EQ(count(KOS_MEM_SPACES_HELD), before + 1u);
                 exit_as(entry_of(t));
-                ASSERT_EQ(call_as(main_, KOS_SYS_TASK_SLAY, t), 0u);
+                ASSERT_EQ(call_as(main_, KOS_SYS_TASK_KILL, t), 0u);
                 EXPECT_EQ(count(KOS_MEM_SPACES_HELD), before);
             }
 

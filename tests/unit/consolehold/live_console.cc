@@ -538,7 +538,7 @@ TEST_F(ConsoleLive, a_receive_again_heeds_a_cancel_raised_before_it)
     wake_next_park([](Thread* parked) {
         serve_unmapped();
         IrqLock lock;
-        thread_cancel_kind(parked, CANCEL_KILL, lock);
+        thread_cancel_kind(parked, CANCEL_ASK, lock);
     });
     run_noreturn(own_receive);
     ASSERT_NE(g_queued, nullptr) << "the receive never parked";

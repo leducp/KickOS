@@ -169,10 +169,16 @@ int kos_reply(kos_reply_t reply_to, void const* buf, size_t len)
                                          kos_call_lens_pack(len, 0), 0, kos_u64_hi(reply_to)));
 }
 
-int kos_thread_cancel(kos_thread_t thread, enum kos_cancel kind)
+int kos_thread_cancel(kos_thread_t thread)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_THREAD_CANCEL, static_cast<uintptr_t>(thread),
-                                         static_cast<uintptr_t>(kind), 0, 0, 0));
+    return static_cast<int>(
+        arch_syscall(KOS_SYS_THREAD_CANCEL, static_cast<uintptr_t>(thread), 0, 0, 0, 0));
+}
+
+int kos_thread_kill(kos_thread_t thread)
+{
+    return static_cast<int>(
+        arch_syscall(KOS_SYS_THREAD_KILL, static_cast<uintptr_t>(thread), 0, 0, 0, 0));
 }
 
 int kos_thread_affinity(kos_thread_t thread, uint32_t core_mask)
@@ -308,9 +314,9 @@ int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value)
                                          KOS_WINDOW_PORTS, 0));
 }
 
-int kos_task_slay(kos_task_t task)
+int kos_task_kill(kos_task_t task)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_TASK_SLAY, static_cast<uintptr_t>(task), 0, 0, 0, 0));
+    return static_cast<int>(arch_syscall(KOS_SYS_TASK_KILL, static_cast<uintptr_t>(task), 0, 0, 0, 0));
 }
 
 int kos_thread_join(kos_thread_t thread, int* status, kos_monotonic_t until)
@@ -368,7 +374,7 @@ int kos_thread_create(struct kos_thread_params const* params, kos_thread_t* out_
                                          reinterpret_cast<uintptr_t>(out_thread), 0, 0, 0));
 }
 
-void kos_exit(int code)
+void kos_thread_exit(int code)
 {
     kickos_thread_dtors_run();
     kickos_keys_thread_end();
@@ -399,7 +405,7 @@ void kos_panic(char const* msg)
 // exit path through the syscall trap, never by calling kernel text.
 void kickos_user_thread_return(void)
 {
-    kos_exit(0);
+    kos_thread_exit(0);
     __builtin_unreachable();
 }
 

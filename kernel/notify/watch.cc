@@ -199,10 +199,6 @@ namespace kickos
         {
             return -KOS_EINVAL;
         }
-        if (events == 0 and kind == KOS_WATCH_TASK and notify_cap != KOS_CAP_NONE)
-        {
-            return -KOS_EINVAL;
-        }
         if (events == 0 and kind == KOS_WATCH_INSTANCE)
         {
             return -KOS_EINVAL;

@@ -398,7 +398,7 @@ service runs its own bus through it.
 **On an own bus nothing runs between two calls.** A chip select held past the deadline is released by the next
 transfer or by the end.
 
-**A thread that is cancelled or slain on an own bus** may end in the middle of a transfer: a cancelled thread ends
+**A thread that is cancelled or killed on an own bus** may end in the middle of a transfer: a cancelled thread ends
 at its next system call, and on many chips a read of the clock is one. The chip select is then still asserted, and the
 controller may still run. The rule is that the next use puts it right. A transfer or a begin, to any device of the bus,
 first clears the controller and releases every chip select, so the next device sees its own bytes alone and two chip

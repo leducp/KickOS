@@ -47,7 +47,7 @@ namespace selftest
         // gone, else the cancel's or the join's answer.
         int thread_slay_gone(kos::thread::Handle const* h)
         {
-            int const slain = h->cancel(KOS_CANCEL_SLAY);
+            int const slain = h->kill();
             if (slain != 0)
             {
                 return slain;
@@ -83,7 +83,7 @@ namespace selftest
         int const rc = kos_notify_badge(note, PEER_START_BIT, &badged);
         if (rc != 0)
         {
-            (void)kos_task_slay(t);
+            (void)kos_task_kill(t);
             return rc;
         }
         int const dead = kickos::apps::slay_until_dead(t, until, badged, PEER_START_BIT);

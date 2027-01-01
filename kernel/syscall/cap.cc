@@ -305,7 +305,7 @@ namespace kickos
             {
                 return nullptr;
             }
-            CapEntry* const e = cap_slot(t->caps.chunks, KOS_CAP_STDOUT);
+            CapEntry* const e = cap_slot(t->caps.chunks, KCAP_STDOUT_INDEX);
             if (e->type == static_cast<uint8_t>(CapType::CAP_EMPTY))
             {
                 return nullptr;
@@ -1070,8 +1070,8 @@ namespace kickos
         uint32_t const idx = cap_handle & KCAP_INDEX_MASK;
         // Bounded by THIS task's run, not by the codec's index field: an encodable index past
         // the run must fail to resolve, never read a neighbouring run off the end of this
-        // one. This is also the test that refuses KOS_CAP_AUTHORITY and KCAP_INVALID, whose
-        // index field is the one value the capacity rule keeps out of every run.
+        // one. This is also the test that refuses KOS_CAP_AUTHORITY, whose index field is
+        // the one value the capacity rule keeps out of every run.
         if (idx >= table.width)
         {
             return nullptr; // width 0 (no run) is caught here too: nothing is in range
@@ -1313,6 +1313,8 @@ namespace kickos
         {
             kmemset(dir[i], 0, KCAP_CHUNK_SLOTS * sizeof(CapEntry));
         }
+        // KCAP_INVALID is this slot at generation 0.
+        cap_slot(dir, KCAP_STDOUT_INDEX)->gen = 1;
         t->chunks = dir;
         // The list stops at the width, so the chunk-rounded tail stays out of it: an index the
         // tail could hand out is one cap_install would refuse.

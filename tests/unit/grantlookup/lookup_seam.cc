@@ -258,7 +258,7 @@ namespace
         }
         if (seam::entry_exit >= 0)
         {
-            kos_exit(seam::entry_exit);
+            kos_thread_exit(seam::entry_exit);
         }
     }
 }
@@ -298,7 +298,7 @@ void kos_sleep_for(kos_duration_t d)
     }
 }
 
-void kos_exit(int code)
+void kos_thread_exit(int code)
 {
     throw seam::Exit{code};
 }
@@ -341,7 +341,7 @@ void kickos_program_entry(void* args)
             p.run(&self.task);
             fflush(stdout);
             fflush(stderr);
-            kos_exit(0);
+            kos_thread_exit(0);
         }
     }
     throw seam::Exit{-1};

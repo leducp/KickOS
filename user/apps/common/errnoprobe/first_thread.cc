@@ -59,8 +59,8 @@ namespace
         {
             verdict = "THE CORE IS UNREADABLE";
         }
-        // Root's handle is the bare 0: slot 0, generation 0, never reclaimed.
-        if (kos_thread_self() != 0)
+        // Root's handle: slot 0 at generation 1, never reclaimed.
+        if (kos_thread_self() != 0x10000u)
         {
             return;
         }

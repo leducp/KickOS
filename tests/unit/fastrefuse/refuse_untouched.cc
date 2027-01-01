@@ -332,7 +332,7 @@ namespace kickos
         TEST_F(FastRefuse, a_cancelled_caller)
         {
             Stage s = stage();
-            s.c->cancel_kind = CANCEL_KILL;
+            s.c->cancel_kind = CANCEL_ASK;
 
             expect_refused(s);
         }

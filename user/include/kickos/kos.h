@@ -228,10 +228,6 @@ namespace kos
         return kos_realtime_set(to_kos(t));
     }
 #endif
-    [[noreturn]] inline void exit(int code)
-    {
-        kos_exit(code);
-    }
 
     namespace detail
     {
@@ -261,7 +257,7 @@ namespace kos
     // negative duration, or a point already passed, is a try. A wait or a post that is refused ends
     // the task: a word the kernel refuses, or a post past KOS_SEM_COUNT_MAX.
     //
-    // A thread killed while it waits ends there and releases nothing it holds. One that may be
+    // A thread cancelled or killed while it waits ends there and releases nothing it holds. One that may be
     // cancelled and must clean up calls kos_sem_wait on native(), as does a caller that wants the
     // codes: -KOS_ECANCELED leaves it to run until its next system call.
     class Semaphore
@@ -321,7 +317,7 @@ namespace kos
         {
             if (rc == -KOS_ECANCELED)
             {
-                // Only a kill cancels the wait, and a killed thread ends at its next kernel entry.
+                // Only a cancel does this, and a cancelled thread ends at its next kernel entry.
                 kos_yield();
             }
             return rc == 0;
@@ -358,7 +354,8 @@ namespace kos
     // lock() and unlock() link the C++ exception runtime, its flash and its heap reserve, into the
     // program. The C calls on native() do not.
     //
-    // A thread killed while it waits ends there and releases nothing it holds, as in std::mutex. One
+    // A thread cancelled or killed while it waits ends there and releases nothing it holds, as in
+    // std::mutex. One
     // that may be cancelled and must clean up uses the C calls on native() too: -KOS_ECANCELED
     // leaves it to run until its next system call, an unlock being none.
     class Mutex
@@ -622,11 +619,16 @@ namespace kos::thread
         {
             return err_;
         }
-        // Raise the cancel and return (see kos_thread_cancel); join() waits for the end.
-        // Returns -KOS_EBADF on a failed create: KOS_THREAD_NONE names nothing to cancel.
-        int cancel(enum kos_cancel kind) const
+        // Ask the thread to end (see kos_thread_cancel), or force its end (see kos_thread_kill),
+        // and return; join() waits for the end. -KOS_EBADF on a failed create: KOS_THREAD_NONE
+        // names nothing to end.
+        int cancel() const
         {
-            return kos_thread_cancel(id_, kind);
+            return kos_thread_cancel(id_);
+        }
+        int kill() const
+        {
+            return kos_thread_kill(id_);
         }
         int set_priority(uint8_t prio) const
         {
@@ -703,6 +705,12 @@ namespace kos::thread
         kos_thread_t h = KOS_THREAD_NONE;
         int const rc = kos_thread_create(&p, &h);
         return Handle(h, rc);
+    }
+
+    // End the calling thread (see kos_thread_exit).
+    [[noreturn]] inline void exit(int code)
+    {
+        kos_thread_exit(code);
     }
 
     // Placement, spelled two ways over one kernel call, each answering the mask the thread now

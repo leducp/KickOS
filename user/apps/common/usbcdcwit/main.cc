@@ -20,9 +20,9 @@
 
 namespace
 {
-    // Cap 0 is this thread's stdout: the console endpoint the driver published, `write` alone; a
+    // This thread's stdout: the console endpoint the driver published, `write` alone; a
     // READ and the STATS go through the task's use: its `read` is what shows the driver's own counters.
-    constexpr int CH_EP = 0;
+    constexpr kos_cap_t CH_EP = KOS_CAP_STDOUT;
 
     // Eight laps of the 1024-byte TX ring, so it reaches FULL repeatedly and the client is
     // forced onto the short-accept retry path.
@@ -67,7 +67,7 @@ int main(int, char**)
     if (probe < 0)
     {
         char b[80];
-        ksnprintf(b, sizeof(b), "[usbcdcwit] FAIL cap 0 refused the call: %d\n", probe);
+        ksnprintf(b, sizeof(b), "[usbcdcwit] FAIL stdout refused the call: %d\n", probe);
         say(b);
         return 1;
     }

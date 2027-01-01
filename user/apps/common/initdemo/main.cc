@@ -58,13 +58,13 @@ namespace
         fwrite(WORKER_PAYLOAD, 1, PAYLOAD_LEN, stdout);
         fflush(stdout);
         g_worker_done = 1;
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 }
 
 int main(int, char**)
 {
-    // The poison write: capability 0 names nothing before a publish, so this send fails and falls
+    // The poison write: KOS_CAP_STDOUT names nothing before a publish, so this send fails and falls
     // back to the debug console. Must run BEFORE publish.
     printf("[init] pre-publish\n");
     fflush(stdout);

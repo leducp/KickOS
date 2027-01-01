@@ -26,7 +26,7 @@ another program, `appsink` (`user/apps/common/sinkdrv/appsink.cc`), at priority 
 serves `/svc/console`, the path `stdout` names, so it takes the console, and it starts only when
 another task asks for it (`start: on_request`). The init starts `main`. `main` then does, in order:
 
-1. a `printf` before any console is published: its stdout, capability 0, names nothing, so the
+1. a `printf` before any console is published: its stdout, `KOS_CAP_STDOUT`, names nothing, so the
    line goes to the kernel's own debug console.
 2. `kos_endpoint_create`: a new endpoint, and a capability to it in `main`'s own table.
 3. `kos_console_publish`: `main` hands the console over, on its endpoint capability. Then
@@ -118,12 +118,13 @@ Read the fields one by one:
 - `watch_decl` says which declaration a watch is armed on.
 
 The handle user code holds is `(gen << 16) | index` (`KCAP_INDEX_BITS` is 16). A fresh slot
-has generation 0, so on a fresh table the handle equals the index. That is why `sink`'s
+has generation 0, so on a fresh table the handle equals the index. Slot 0 alone has generation 1:
+the word 0 then names nothing, and `KOS_CAP_NONE` is 0. That is why `sink`'s
 driver can write `KOS_SPAWN_DELEGATED_CAP0` (the number 1) and mean "my slot 1".
 
 One slot is reserved in every table (`system/include/kickos/sys/cap_index.h`): slot 0,
 `KOS_CAP_STDOUT`, the standard output. It stays empty unless the task's create gave it a standard output of
-its own, and the kernel then answers that index with one entry it keeps for every such task (Stop 12). Every other slot,
+its own, and the kernel then answers that handle with one entry it keeps for every such task (Stop 12). Every other slot,
 from `KOS_CAP_FIRST_DYNAMIC` (1) up, is the task's own. A mutex is not in the table at all:
 it is a word in the memory of the threads that share it, the C library's locks included
 ([Mutex](04-mutex.md)).
@@ -170,7 +171,7 @@ A task's table, `Task::caps`, is a **run**: a few chunks taken from that list, e
 (`CapChunkList::take`). Its `chunks` points to the task slot's **directory** row
 (`cap_directory`), an array of chunk pointers, and `cap_slot` turns an index into an entry with
 a shift and a mask. `cap_table_attach` reserves a run, zeroes it (a zeroed entry is an empty
-slot with generation 0) and calls `cap_run_free_build`, which links every dynamic slot, from
+slot with generation 0), sets slot 0's generation to 1, and calls `cap_run_free_build`, which links every dynamic slot, from
 index 1 up to the table's width, into a circular free list. The rest of the last chunk stays
 out of the list.
 
@@ -256,7 +257,7 @@ $7 = 0x3ff
 (gdb) p $r->privileged
 $8 = false
 (gdb) p *$r->task->caps.chunks[0]@2
-$9 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0},
+$9 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 0},
       {obj = 524291, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
 ```
 
@@ -855,7 +856,7 @@ $3 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 1 '\001', watch_decl = 0 '
 (gdb) p/x c->task->authority.v_._M_i
 $4 = 0x0
 (gdb) p c->task->caps.chunks[0][0]
-$5 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
+$5 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 0}
 (gdb) bt 4
 #0  kickos::cap_resolve_e (c=c@entry=0x20002b00 <...>, cap_handle=cap_handle@entry=1, want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=1 '\001', ...)
 #1  0x00008034 in kickos::endpoint_recv_locked (ask=<synthetic pointer>..., c=0x20002b00 <...>, cap=1, ...)
@@ -904,7 +905,7 @@ never reads it:
 which would send its own prints to itself. So a publish writes one place, a spawn does nothing for
 stdout, and no task pays for the console out of its budget. This is what a plain application gets
 without writing any manifest: `worker` just calls `printf`, and the C library's `_write` sends on
-capability 0.
+`KOS_CAP_STDOUT`.
 
 **Try it:**
 
@@ -922,7 +923,7 @@ $4 = 3
 (gdb) p 'kickos::(anonymous namespace)::g_cap_all'.per_instance[0].stdout_entry
 $5 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 2 '\002', watch_decl = 0 '\000', gen = 0, badge = 16777216}
 (gdb) p $k->currents.cells[0]->task->caps.chunks[0][0]
-$6 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
+$6 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 0}
 ```
 
 The entry is a send-only (`SIGNAL`, 2) copy of endpoint 0, which has one more reference, and
@@ -936,8 +937,8 @@ The entry is a send-only (`SIGNAL`, 2) copy of endpoint 0, which has one more re
 $7 = "worker\000\000\000\000\000\000\000\000\000"
 (gdb) bt 3
 #0  kickos::(anonymous namespace)::stdout_entry_of (c=0x20002c78 <...>)
-#1  0x0000217c in kickos::cap_resolve_e (c=c@entry=0x20002c78 <...>, cap_handle=cap_handle@entry=0, ...)
-#2  0x000016f2 in kickos::(anonymous namespace)::rendezvous_once (slot_woken=false, ..., cap=0, buf=536938696, len=33, ...)
+#1  0x0000217c in kickos::cap_resolve_e (c=c@entry=0x20002c78 <...>, cap_handle=cap_handle@entry=65536, ...)
+#2  0x000016f2 in kickos::(anonymous namespace)::rendezvous_once (slot_woken=false, ..., cap=65536, buf=536938696, len=33, ...)
 ```
 
 **Why, and the contract:** [Reference: console, "Capability handover"](../reference/console.md#capability-handover),

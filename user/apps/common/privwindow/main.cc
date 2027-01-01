@@ -44,7 +44,7 @@ extern "C" __attribute__((noreturn, used)) void pw_report(uint32_t ipsr, uint32_
     {
         kos::print("[privwindow] payload: unprivileged\n");
     }
-    kos_exit(0);
+    kos_thread_exit(0);
 }
 
 extern "C" void pw_payload(void);

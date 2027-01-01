@@ -35,9 +35,8 @@ typedef uint32_t kos_cap_t;
 // `h < 0` is not an error test here either.
 typedef uint32_t kos_thread_t;
 
-// "No thread". The thread pool never seats the all-ones index, so no generation can mint
-// this word.
-#define KOS_THREAD_NONE 0xFFFFFFFFu
+// "No thread", so a zeroed struct holds none. No thread's handle is this word.
+#define KOS_THREAD_NONE 0u
 
 // Bit 31 of a word the kernel waits on (a mutex's, a plain word's): a thread is or was parked
 // on it, so the word's release or wake enters the kernel. A plain word's value is bits 30..0
@@ -210,17 +209,21 @@ static inline uint64_t kos_limit_word(int64_t ns)
 // unrelated to either pool above. The bias is what makes the all-zero word unmintable.
 typedef uint32_t kos_task_t;
 
-// "No task": a task answer that names none, and kos_task_cores' own-task argument.
+// "No task", so a zeroed struct holds none.
 #define KOS_TASK_NONE 0u
+
+// The caller's own task, for kos_task_state and kos_task_cores alone: it is no handle, and every
+// other call answers it -KOS_EBADF.
+#define KOS_TASK_SELF 0xFFFFFFFFu
 
 // KOS_EXIT_FAULT, from <kickos/sys/exit_status.h>, is the exit code of a thread that a CPU fault or a
 // stack pointer outside its stack ended: its task's status (kos_task_state), and the process status
-// when it was the last thread live. A clean kos_exit(139) aliases it. KOS_EXIT_CANCELLED is the code a CANCELLED thread reports: the kernel ends it, so it
+// when it was the last thread live. A clean kos_thread_exit(139) aliases it. KOS_EXIT_CANCELLED is the code a CANCELLED thread reports: the kernel ends it, so it
 // never picks a code of its own. Also the status of a task whose members were all cancelled.
 // KOS_EXIT_PANIC is the status of a task one of whose threads called kos_panic without
 // KOS_AUTH_SYSTEM, and of one whose thread called abort().
 
-// KOS_SYS_EXIT's scope: the calling thread (kos_exit), or its whole task (_exit, so exit(),
+// KOS_SYS_EXIT's scope: the calling thread (kos_thread_exit), or its whole task (_exit, so exit(),
 // abort() and a fatal signal).
 #define KOS_EXIT_THREAD 0u
 #define KOS_EXIT_TASK 1u
@@ -228,7 +231,7 @@ typedef uint32_t kos_task_t;
 // Each line below gives a call's number and what its registers carry, in and out. What a call does,
 // its refusals and their order stand on its function in <kickos/sys.h>; a call with none says it
 // here. A struct or a flag further down says what its own fields refuse. An unknown number answers
-// -KOS_EINVAL, and so does an unknown enum kos_limit_kind.
+// -KOS_ENOSYS, and an unknown enum kos_limit_kind -KOS_EINVAL.
 // A VALUE is a status and one 32-bit answer in the 64-bit result: the status in the low half, and
 // where it is 0 the answer in the high half.
 enum kos_syscall_nr
@@ -273,8 +276,9 @@ enum kos_syscall_nr
                                  //   -> reply bytes or status
     KOS_SYS_THREAD_JOIN = 48,    // (kos_thread_t, deadline lo, deadline hi) -> VALUE the exit status
     KOS_SYS_SEND = 50,           // (cap, buf, len, deadline lo, deadline hi) -> bytes or status
-    KOS_SYS_THREAD_CANCEL = 53,  // (kos_thread_t, enum kos_cancel) -> status
-    KOS_SYS_TASK_SLAY = 54,      // (kos_task_t) -> status
+    KOS_SYS_THREAD_CANCEL = 53,  // (kos_thread_t) -> status
+    KOS_SYS_TASK_KILL = 54,      // (kos_task_t) -> status
+    KOS_SYS_THREAD_KILL = 55,    // (kos_thread_t) -> status
     KOS_SYS_CALL_REG = 56,       // (ep_cap, the lengths as for KOS_SYS_CALL, payload in the
                                  //   remaining argument registers) -> as KOS_SYS_CALL, the reply in
                                  //   registers too. INTERNAL: kos_call picks it on size alone. The
@@ -305,12 +309,12 @@ enum kos_syscall_nr
     KOS_SYS_WITNESS_UACCESS = 80, // RESERVED for the uaccess witness (<kickos/sys/witness.h>):
                                  //   (op, uaddr, ns) -> the byte read, 0 after a write, or
                                  //   -KOS_EPERM (a caller without the whole authority word),
-                                 //   -KOS_EINVAL (an unknown op, or a kernel not built for it),
-                                 //   -KOS_ENOSYS (no address space to leave)
+                                 //   -KOS_EINVAL (an unknown op), -KOS_ENOSYS (no address space to
+                                 //   leave, or a kernel not built for it)
     KOS_SYS_WITNESS_REWINDS = 81, // RESERVED for the rewind witness (<kickos/sys/witness.h>): ()
                                  //   -> how many times the switcher has moved a stacked PC inside
                                  //   the user compare-and-swap's window back to its load since
-                                 //   boot, or -KOS_EINVAL from a kernel not built for it
+                                 //   boot, or -KOS_ENOSYS from a kernel not built for it
     KOS_SYS_WORD_WAIT = 82,      // (uint32_t* word, expected, limit lo, limit hi,
                                  //   enum kos_limit_kind) -> 1, 0 or status
     KOS_SYS_WORD_WAKE = 83,      // (uint32_t* word, n, units) -> waiters woken or status
@@ -327,8 +331,8 @@ enum kos_syscall_nr
     KOS_SYS_DMA_GET = 91,        // (window place, size, struct kos_dma_block* out) -> status
     KOS_SYS_WITNESS_AMP_GATE = 92, // RESERVED for the partition gate witness
                                  //   (<kickos/sys/witness.h>): (op, physical address, value) ->
-                                 //   VALUE by the op, or -KOS_EINVAL (an unknown op, or a kernel
-                                 //   not built for it)
+                                 //   VALUE by the op, -KOS_EINVAL (an unknown op), or
+                                 //   -KOS_ENOSYS (a kernel not built for it)
     KOS_SYS_WINDOW_TAKE = 93,    // (struct kos_window const*) -> VALUE window place
     KOS_SYS_WINDOW_RELEASE = 94  // (window place) -> status
 };
@@ -346,16 +350,6 @@ enum kos_shutdown_outcome
 // KOS_SYS_KCONSOLE_WRITE's flags: the write never waits for room, and is answered -KOS_EAGAIN
 // where it would.
 #define KOS_KCONSOLE_NOWAIT 1u
-
-// How KOS_SYS_THREAD_CANCEL ends a thread. A KILL is cooperative: a parked target is woken with
-// -KOS_ECANCELED and the target ends at its next system call, so one that makes none is not
-// reached. A SLAY is forced: the target runs no further instruction of its own and gets no
-// cleanup window.
-enum kos_cancel
-{
-    KOS_CANCEL_KILL = 0,
-    KOS_CANCEL_SLAY = 1
-};
 
 // The mask KOS_SYS_THREAD_AFFINITY takes to read a thread's mask and set nothing. Bit 31 never
 // names a core.
@@ -656,7 +650,7 @@ struct kos_dma_block
 // Thread-creation parameters (kernel allocates TCB + stack from a static pool).
 enum kos_thread_flags
 {
-    // The thread's end by any cause, its entry's return, kos_exit or a cancel, ends its task as a
+    // The thread's end by any cause, its entry's return, kos_thread_exit or a cancel, ends its task as a
     // fault does, the task's status KOS_EXIT_FAULT, unless the task has already ended.
     KOS_THREAD_ESSENTIAL = 1u << 0,
     // The thread starts at its creator's base priority, and `prio` is not read.

@@ -36,13 +36,16 @@ namespace kickos
                 kernel().threads.release(index);
             }
 
-            TEST_F(LockId, roots_id_is_one_and_derives_handle_zero)
+            TEST_F(LockId, root_is_never_the_handle_none)
             {
-                ThreadPool const& pool = kernel().threads;
-                ASSERT_EQ(pool.gen()[ThreadPool::ROOT_INDEX], 0u);
-                ASSERT_EQ(pool.gen_hi()[ThreadPool::ROOT_INDEX], 0u);
-                EXPECT_EQ(pool.lock_id_for(ThreadPool::ROOT_INDEX), 1u);
-                EXPECT_EQ(lock_id_handle(1u), 0u);
+                ThreadPool& pool = kernel().threads;
+                pool.next = 0;
+                pool.gen()[ThreadPool::ROOT_INDEX] = 0;
+                ASSERT_EQ(pool.claim_boot(), ThreadPool::ROOT_INDEX);
+                EXPECT_NE(pool.handle_for(ThreadPool::ROOT_INDEX), KOS_THREAD_NONE);
+                EXPECT_EQ(pool.resolve(KOS_THREAD_NONE), nullptr);
+                EXPECT_EQ(lock_id_handle(pool.lock_id_for(ThreadPool::ROOT_INDEX)),
+                          pool.handle_for(ThreadPool::ROOT_INDEX));
             }
 
             TEST_F(LockId, every_slot_at_every_generation_half_derives_its_handle)

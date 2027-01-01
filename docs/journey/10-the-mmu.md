@@ -692,7 +692,7 @@ SPSR_EL1       0x60000200          1610613248
 ESR_EL1        0x56000000          1442840576
 $1 = 0x15
 ...
-#0  syscall_dispatch (nr=50, a0=0, a1=1074816679, a2=29, a3=4294967295, a4=4294967295) at .../kernel/syscall/syscall.cc:405
+#0  syscall_dispatch (nr=50, a0=65536, a1=1074816679, a2=29, a3=4294967295, a4=4294967295) at .../kernel/syscall/syscall.cc:405
 #1  0xffffff804001fb2c in kickos_armv8a_el0_sync_entry () at .../arch/arm64/armv8a/switch.S:264
 #2  0x00000000401053f8 in kos_send (ep=<optimized out>, buf=<optimized out>, len=<optimized out>, until=...) at .../user/src/syscall_stubs.cc:95
 sp             0xffffff8040318310  0xffffff8040318310 <kickos::(anonymous namespace)::system_pools+7392>

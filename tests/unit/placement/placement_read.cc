@@ -90,14 +90,14 @@ TEST_F(PlacementRead, an_exited_thread_is_ebadf)
     EXPECT_EQ(thread_affinity_call(KOS_THREAD_NONE, KOS_AFFINITY_QUERY), -KOS_EBADF);
 }
 
-TEST_F(PlacementRead, task_none_names_the_caller_s_task)
+TEST_F(PlacementRead, task_self_names_the_caller_s_task)
 {
     {
         IrqLock lock;
         mine_->core_set = CORE_ONE;
     }
-    EXPECT_EQ(task_cores(KOS_TASK_NONE), static_cast<int>(CORE_ONE))
-        << "KOS_TASK_NONE read another task's grant";
+    EXPECT_EQ(task_cores(KOS_TASK_SELF), static_cast<int>(CORE_ONE))
+        << "KOS_TASK_SELF read another task's grant";
 }
 
 TEST_F(PlacementRead, a_task_the_caller_did_not_create_is_eperm)
@@ -117,5 +117,5 @@ TEST_F(PlacementRead, a_task_the_caller_did_not_create_is_eperm)
         made->core_set = CORE_ONE;
     }
     EXPECT_EQ(task_cores(task_handle(made)), static_cast<int>(CORE_ONE));
-    EXPECT_EQ(task_cores(0xFFFFFFFFu), -KOS_EBADF);
+    EXPECT_EQ(task_cores(KOS_TASK_NONE), -KOS_EBADF);
 }

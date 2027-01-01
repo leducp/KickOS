@@ -249,7 +249,7 @@ namespace kickos
             }
             Thread* const entry = entry_of(first);
             ASSERT_NE(entry, nullptr);
-            ASSERT_EQ(call_as(main_, KOS_SYS_TASK_SLAY, first), 0u);
+            ASSERT_EQ(call_as(main_, KOS_SYS_TASK_KILL, first), 0u);
             exit_as(entry);
             {
                 IrqLock lock;

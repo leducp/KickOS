@@ -176,8 +176,6 @@ namespace kickos
                     spec(KOS_WATCH_TASK, KOS_TASK_ENDED) | (1u << (KOS_WATCH_FLAGS_SHIFT + flag));
                 EXPECT_EQ(watch(flagged, handle(), note_), -KOS_EINVAL) << "flag bit " << flag;
             }
-            EXPECT_EQ(watch(spec(KOS_WATCH_TASK, 0), handle(), note_), -KOS_EINVAL)
-                << "a TASK disarm naming a notification";
             clear();
             end_task();
             EXPECT_EQ(pending(), 0u) << "a refused spec armed something";
@@ -324,10 +322,14 @@ namespace kickos
             EXPECT_EQ(pending(), 1u << 3) << "the re-arm raised the replaced bit";
         }
 
-        TEST_F(SysWatch, a_task_disarm_ends_the_watch)
+        TEST_F(SysWatch, a_task_disarm_ends_the_watch_whatever_notification_it_names)
         {
-            ASSERT_EQ(watch(spec(KOS_WATCH_TASK, ENDS), handle(), note_), 0);
-            EXPECT_EQ(watch(spec(KOS_WATCH_TASK, 0), handle(), KOS_CAP_NONE), 0);
+            constexpr uint32_t STALE = 0xDEAD0001u;
+            for (uint32_t const named : {static_cast<uint32_t>(KOS_CAP_NONE), note_, STALE})
+            {
+                ASSERT_EQ(watch(spec(KOS_WATCH_TASK, ENDS), handle(), note_), 0);
+                EXPECT_EQ(watch(spec(KOS_WATCH_TASK, 0), handle(), named), 0) << named;
+            }
             clear();
             kill_task();
             EXPECT_EQ(pending(), 0u) << "a disarmed watch raised";

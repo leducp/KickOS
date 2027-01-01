@@ -311,7 +311,7 @@ answer, it is an out-of-bounds access *made by the kernel*, and the kernel's own
 set permits it by construction. So enforcement does not make these checks redundant:
 the unit contains a bad user **pointer**, and only these checks contain a bad user
 **index** (invariant `user-args-validated-at-boundary`). The same rule covers the
-number itself -- an unknown syscall number returns `-KOS_EINVAL` and never reaches an
+number itself -- an unknown syscall number returns `-KOS_ENOSYS` and never reaches an
 unreachable-assert, because a user-supplied value must never be able to halt the
 kernel.
 
@@ -468,7 +468,7 @@ through the bounce seam (which is why it clamps the length and bounds the buffer
 the caller's own regions before reading a byte).
 
 The libc bottom edge shows the intended shape working end to end: `_write` sends on
-capability 0, the standard output. Until a console driver is published it names nothing,
+`KOS_CAP_STDOUT`, the standard output. Until a console driver is published it names nothing,
 and the bytes go through the kernel console. A publish makes it name the driver, in every
 thread at once but the driver's own, and from then on the kernel refuses user
 output. A driver that is gone does not send its clients back to the kernel; their writes

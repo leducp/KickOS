@@ -41,7 +41,7 @@ namespace kickos
 
     // THE CAPACITY RULE. This one index value is RESERVED and is never seated as a slot, so
     // a table holds at most KCAP_RESERVED_INDEX entries. Every word carrying it as its
-    // index is then unmintable, which is what the pseudo-handles below stand on.
+    // index is then unmintable, which is what the pseudo-handle below stands on.
     static constexpr uint32_t KCAP_RESERVED_INDEX = KCAP_INDEX_MASK;
 
     // The widest table any system may seat: CapTable::irq_live counts a table's CAP_IRQ
@@ -51,11 +51,14 @@ namespace kickos
                   "a table of 2^KCAP_INDEX_BITS slots would seat the reserved index and "
                   "mint KOS_CAP_AUTHORITY");
 
-    // A live handle can occupy every bit, so only the capacity rule above keeps this value
-    // unmintable.
+    // The slot of a task's own standard output. cap_table_attach seats its generation at 1 and no
+    // own-create ever takes it, which keeps the word 0 unmintable.
+    static constexpr uint32_t KCAP_STDOUT_INDEX = 0;
+    static_assert(KOS_CAP_STDOUT == ((1u << KCAP_INDEX_BITS) | KCAP_STDOUT_INDEX),
+                  "KOS_CAP_STDOUT is the standard output's slot at generation 1");
     static constexpr uint32_t KCAP_INVALID = KOS_CAP_NONE;
-    static_assert((KCAP_INVALID & KCAP_INDEX_MASK) == KCAP_RESERVED_INDEX,
-                  "KCAP_INVALID must carry the reserved index");
+    static_assert(KCAP_INVALID == 0u and KCAP_STDOUT_INDEX < KICKOS_CAP_FIRST_DYNAMIC,
+                  "the word 0 is the reserved slot 0 at a generation it never has");
 
     // The authority pseudo-handle must name nothing the codec can mint, or a real cap
     // could be narrowed as if it were the authority word.

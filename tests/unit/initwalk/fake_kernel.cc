@@ -560,7 +560,7 @@ namespace fake
             }
         }
 
-        // A slay or a kill ends a task that has not ended, its entry cancelled.
+        // A kill ends a task that has not ended, its entry cancelled.
         void condemn(Task& task)
         {
             if ((task.state & KOS_TASK_ENDED) == 0u)
@@ -939,7 +939,7 @@ namespace fake
     std::vector<Call> slays()
     {
         std::vector<Call> out;
-        for (Call const& c : calls_of("kos_task_slay"))
+        for (Call const& c : calls_of("kos_task_kill"))
         {
             if (c.args[1] == 0u)
             {
@@ -952,7 +952,7 @@ namespace fake
     std::vector<Call> releases()
     {
         std::vector<Call> out;
-        for (Call const& c : calls_of("kos_task_slay"))
+        for (Call const& c : calls_of("kos_task_kill"))
         {
             if (c.args[1] == 1u)
             {
@@ -1895,10 +1895,6 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
     }
     if (kind == KOS_WATCH_TASK)
     {
-        if (events == 0u and notify_cap != KOS_CAP_NONE)
-        {
-            return finish(call, -KOS_EINVAL);
-        }
         return finish(call, watch_task(events, source, notify_cap));
     }
     if (kind == KOS_WATCH_NODE)
@@ -2243,7 +2239,7 @@ static int spawn_thread(fake::EntryParams const* params, kos_task_t into, kos_th
         }
         thread.stdout_cap = static_cast<int64_t>(thread.caps.size());
         thread.caps.push_back(Cap{KOS_CAP_STDOUT, source->object, KOS_CAP_SIGNAL, source->badge});
-        thread.dest.push_back(KOS_CAP_STDOUT);
+        thread.dest.push_back(0u);
     }
     if (full(live_threads(), g_config.limits.threads))
     {
@@ -2288,10 +2284,10 @@ static int spawn_thread(fake::EntryParams const* params, kos_task_t into, kos_th
     return finish(call, 0);
 }
 
-int kos_task_slay(kos_task_t task)
+int kos_task_kill(kos_task_t task)
 {
     // args[1] is 1 where the task was already dead: a release, not a kill.
-    size_t const call = record("kos_task_slay", {task, 0u});
+    size_t const call = record("kos_task_kill", {task, 0u});
     int const rc = scripted(call);
     if (rc != 1)
     {
@@ -2508,7 +2504,7 @@ void kos_panic(char const* msg)
     throw Panic{msg};
 }
 
-void kos_exit(int code)
+void kos_thread_exit(int code)
 {
     throw Exit{code};
 }

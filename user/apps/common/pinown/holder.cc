@@ -25,5 +25,5 @@ int main(int, char** argv)
     }
     int rc = kos_pinmux_set(pin, 0u);
     (void)kos_call(turn, &rc, sizeof(rc), sizeof(rc), KOS_NEVER);
-    kos_exit(1);
+    kos_thread_exit(1);
 }

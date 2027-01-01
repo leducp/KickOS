@@ -92,14 +92,14 @@ a kos::Mutex lock goes through once the timed lock facing it gives up
 a std::timed_mutex lock goes through once the timed lock facing it gives up
 a kos::Mutex whose holder was slain refuses each lock until one thread repairs it
 a std::mutex whose holder was slain refuses each lock until one thread repairs it
-a thread killed while it waits for a kos::Mutex runs no guarded section
+a thread cancelled while it waits for a kos::Mutex runs no guarded section
 a thread inheriting its priority ignores the one it names
 each thread rethrows its own caught exception while another holds one
 each thread counts only its own uncaught exception
 a deleted key's index serves a new key
 a value a deleted key left behind is never the new key's
 a thread a non-creator joined has its slot free again
-a join returns for a thread that ended by kos_exit
+a join returns for a thread that ended by kos_thread_exit
 a join returns for a thread its creator cancelled
 a thread_local destructor a key destructor registers runs
 a detached thread that starts and detaches threads keeps its own record

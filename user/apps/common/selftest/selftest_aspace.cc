@@ -114,7 +114,7 @@ namespace selftest
         {
             return true;
         }
-        if (w.cancel(KOS_CANCEL_SLAY) == 0)
+        if (w.kill() == 0)
         {
             (void)w.join_for(std::chrono::microseconds{ARM_SLAY_US});
         }
@@ -1749,7 +1749,7 @@ namespace selftest
     {
         *static_cast<volatile int32_t*>(arg) = kos_shutdown(0, KOS_SHUTDOWN_HALT);
         reached(handed(0));
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 #if KICKOS_SELFTEST_PEER
     // The sibling, the task's entry, starts the victim below main on main's core on a stack in
@@ -2078,14 +2078,14 @@ namespace selftest
     void fault_sibling(void*)
     {
         kos_sem_wait(&g_as_never, KOS_NEVER);
-        kos_exit(1);
+        kos_thread_exit(1);
     }
 
     // Reads a kernel structure ring 3 must not reach; the read ends this thread's whole task.
     void kernel_state_reader(void* arg)
     {
         (void)*static_cast<unsigned char const volatile*>(arg);
-        kos_exit(1);
+        kos_thread_exit(1);
     }
 #if KICKOS_SELFTEST_PEER
     // The reader beside the task's entry, parked as its sibling.
@@ -2185,7 +2185,7 @@ namespace selftest
         (void)pw_inb(PW_CMOS + 1u);
         seen.rounds++;
         (void)kos_send(handed(0), &seen, sizeof(seen), KOS_NEVER);
-        kos_exit(0);
+        kos_thread_exit(0);
     }
     void pw_other_com(void* arg) // caps: E(SIGNAL)@0
     {
@@ -2206,7 +2206,7 @@ namespace selftest
         (void)pw_inb(PW_CMOS + 1u);
         // unreachable: that port is not its own
         (void)kos_send(handed(0), &rounds, sizeof(rounds), KOS_NEVER);
-        kos_exit(0);
+        kos_thread_exit(0);
     }
     // Posted by the entry once main has taken its report, so a holder that faults at once
     // waits on it: its task's own copy.
@@ -2218,7 +2218,7 @@ namespace selftest
         char const x = 1;
         // unreachable: the chip keeps the index closed
         (void)kos_send(handed(0), &x, 1, KOS_NEVER);
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 #if KICKOS_SELFTEST_PEER
     // A thread of the peer's task on core 0 named for the fault it may take, which reaches the
@@ -2383,14 +2383,14 @@ namespace selftest
         seen.other = kos_window_get(1, &other);
         (void)kos_send(handed(0), &seen, sizeof(seen), KOS_NEVER);
         wa_gate(handed(1));
-        kos_exit(0);
+        kos_thread_exit(0);
     }
     void wa_sibling(void*) // caps: E(SIGNAL)@0, go@2
     {
         wa_gate(handed(2));
         uint32_t const value = *reinterpret_cast<volatile uint32_t*>(g_wa_addr);
         (void)kos_send(handed(0), &value, sizeof(value), KOS_NEVER);
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 #if KICKOS_SELFTEST_PEER
     // The holder and its sibling as threads of the peer's task, the entry telling main once the

@@ -88,7 +88,7 @@ namespace kickos::apps
                                      bit, out);
     }
 
-    // kos_task_slay, and the task's death through a KOS_WATCH_TASK watch armed first, raising
+    // kos_task_kill, and the task's death through a KOS_WATCH_TASK watch armed first, raising
     // `notify_cap`'s badge bit `bit`, waited
     // on until `until`: 0 once dead, the watch's or the slay's refusal with nothing done, or the
     // wait's -KOS_ETIMEDOUT or -KOS_ECANCELED with the task slain all the same.
@@ -102,7 +102,7 @@ namespace kickos::apps
         {
             return armed;
         }
-        int const slain = kos_task_slay(task);
+        int const slain = kos_task_kill(task);
         if (slain != 0)
         {
             return slain;
@@ -129,7 +129,7 @@ namespace kickos::apps
         int rc = kos_notify_create(&note);
         if (rc != 0)
         {
-            int const slain = kos_task_slay(task);
+            int const slain = kos_task_kill(task);
             if (slain != 0)
             {
                 rc = slain;

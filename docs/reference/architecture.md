@@ -125,7 +125,9 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   a table width, so the same logical capability prints the same value on every board. The
   word is spendable in full because the handle shares no 32-bit word with an errno: a minting
   syscall answers its status and the handle in two halves of its result. The all-ones index
-  is never a slot, which is what makes `KOS_CAP_AUTHORITY` and `KOS_CAP_NONE` unmintable. A table
+  is never a slot, which is what makes `KOS_CAP_AUTHORITY` unmintable. `KOS_CAP_NONE` is 0, so a
+  zeroed struct holds no capability: slot 0 is the standard output's, and its generation is 1 in every
+  table. A table
   is at most `KICKOS_CAP_WIDTH_MAX` (248) slots wide, whole chunks within the byte the kernel
   counts a table's IRQ capabilities in (`cmake/cap_geometry.cmake`). **No board states a width at
   all**: a task has one table, for all its threads, taken whole when it is created and never grown.
@@ -249,7 +251,7 @@ becoming a silent no-op.
    thread is chosen. `pick_and_seat()`, reached through `sched::reschedule()` and
    `sched::resched_after_wake()`, books almost every switch; the IPC fastpath books one straight
    to the server it hands to (`sched::switch_prepare`), wild-stack containment books one after it
-   slays the offender, and boot enters through `sched::start()`. The tick is one optional caller
+   kills the offender, and boot enters through `sched::start()`. The tick is one optional caller
    among many.
 3. **Tickless by default.** No mandatory periodic interrupt; a single "next-event" timer is
    armed for the earliest deadline. Pure-FIFO idle arms nothing.
@@ -576,10 +578,10 @@ it stands, a peer core being asked through its ring. A new policy ends the slice
 (`sched::set_policy`): the core that runs the thread, asked the same way when it is another one,
 starts a whole new slice or none.
 
-**Cancelling.** `kos_thread_cancel(thread, KOS_CANCEL_KILL)` is `pthread_cancel` with the deferred
+**Cancelling.** `kos_thread_cancel(thread)` is `pthread_cancel` with the deferred
 type, the thread's next system call being its cancellation point. The caller may name itself, as
-`pthread_cancel(pthread_self())` does. A slay (`KOS_CANCEL_SLAY`) has no POSIX form and is refused
-`EINVAL` for the caller, which ends itself at once with `kos_exit`.
+`pthread_cancel(pthread_self())` does. `kos_thread_kill` forces the end, has no POSIX form, and is refused
+`-KOS_EINVAL` for the caller, which ends itself at once with `kos_thread_exit`.
 
 **`pick_and_seat()`** is the scheduling pass: ask the policy for `policy_pick_next()`;
 if != current, call `arch_switch(from, to)` (which may defer). `sched::reschedule(woken)` and
@@ -630,12 +632,12 @@ progress, and a preemption that leaves less of it than the timer's minimum delta
 slice, fresh or kept, never expires against a thread that has not run, since it starts and is armed
 where its switch lands.
 
-**Thread lifecycle past the exit: cancel, join, wait-until-last.** `KOS_SYS_THREAD_CANCEL` takes
-a kind. `KOS_CANCEL_KILL` is a COOPERATIVE cancel: it marks the target and wakes it out of WHATEVER park it is in; the abort is
+**Thread lifecycle past the exit: cancel, join, wait-until-last.** Two calls end a
+thread. `KOS_SYS_THREAD_CANCEL` is COOPERATIVE: it marks the target and wakes it out of WHATEVER park it is in; the abort is
 TOTAL over `WaitKind` (`kernel/thread/park.cc`, `thread_abort_park`) and reports `-KOS_ECANCELED`
 where the primitive has a channel to report one; the target then runs its own `sched::exit_current`.
-`KOS_CANCEL_SLAY` also claims the target's next resume, so it runs no further instruction of its
-own. The cancel takes no time argument: it answers once the cancel is raised and never waits, so
+`KOS_SYS_THREAD_KILL` also claims the target's next resume, so it runs no further instruction of its
+own. Neither takes a time argument: each answers once the end is raised and never waits, so
 0 does not confirm the death. `KOS_SYS_THREAD_JOIN` OBSERVES the death, bounded by a deadline
 (`KOS_NEVER` = none, `KOS_POLL` = answer at once, `-KOS_EBUSY` while the target runs). The joiner parks **queue-less** tagged `WAIT_JOIN` with `wait_obj`
 naming the target TCB, and `sched::exit_current` sweeps the thread pool for that tag at every
@@ -646,25 +648,25 @@ the slot may be another thread's by the time the joiner runs. The status comes b
 answer and never as it, any int being a legal exit code. The gate of both is the task: they
 admit the threads of the target's own task alone, whichever of them made it, and refuse any other
 `-KOS_EPERM`, the task's owner included. The join asks it after the exit too, so an exit code
-reaches only them. Another task ends the target with its whole task (`KOS_SYS_TASK_SLAY`), and learns
+reaches only them. Another task ends the target with its whole task (`KOS_SYS_TASK_KILL`), and learns
 how a TASK ended, by a `KOS_WATCH_TASK` watch and `kos_task_state`. Cancel and join decide ONE state
 oppositely, and that difference is the point -- see `invariants.md` `join-accepts-the-unreclaimed-exit`.
 
 **Group death is the TASK layer's, not the thread's.** `KOS_SYS_TASK_CREATE` starts a declared
 instance of a program with its entry thread, the one member a non-member seats; every thread a
-member creates joins the creator's own task. `KOS_SYS_TASK_SLAY` ends the whole group from a
+member creates joins the creator's own task. `KOS_SYS_TASK_KILL` ends the whole group from a
 supervisor. From inside, the group ends when its entry thread ends by any cause (a cancelled
 entry leaves the status `KOS_EXIT_CANCELLED`), when a `KOS_THREAD_ESSENTIAL` thread ends (status
 `KOS_EXIT_FAULT`), when any member faults, or when a member exits with `KOS_EXIT_TASK`: the task
 reads ENDED and takes no new member. Either way the group ends as a process does: every
-other member is slain at once, a thread that never re-enters the kernel included: a member
+other member is killed at once, a thread that never re-enters the kernel included: a member
 that is not running runs no further instruction of its own, and one running on another core
 runs until that core's next scheduling pass takes it off. No member gets a cleanup window, so a device is left as its
 driver last touched it, and the next start of that driver programs it again. It is DEAD once every
 member's capability sweep is done.
 The gate there is OWNERSHIP rather than possession, and the address space stays on `Domain`.
-0 from a cancel or from `KOS_SYS_TASK_SLAY` means the stop is COMMITTED and never that the group
-is gone; neither takes a time argument. Waiting for the end is a join of a member, or the task's
+0 from a cancel, a thread kill or `KOS_SYS_TASK_KILL` means the stop is COMMITTED and never that the group
+is gone; none takes a time argument. Waiting for the end is a join of a member, or the task's
 `KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`). The end of another AMP
 node's kernel is the `KOS_NODE_STOPPED` event of a `KOS_WATCH_NODE` watch (`ipc-call-reply.md`, *Watching a
 node*).
@@ -672,16 +674,16 @@ node*).
 **A task ends with the task that owns it.** A create gives the new task its owner (`Task::owner`): the task
 of the thread that makes the call. Any thread of the owner may read the task, watch it, ask its cores and end it; a thread of
 another task is refused `-KOS_EPERM`. The end of the thread that created it ends nothing. When the owner
-ends, by any cause, its last thread ends every task it still owns, as a slay does, on every board
+ends, by any cause, its last thread ends every task it still owns, as `kos_task_kill` does, on every board
 (`leavings_step`). That thread ends them one at a time with interrupts open between two, so the masked time
-is that of one slay, O(the task pool and the members of one task), however many tasks it owns. The slay of
+is that of one kill, O(the task pool and the members of one task), however many tasks it owns. The kill of
 the console's task also refuses every thread parked in a print, at most the thread pool. A task it owns
 may own others: those end in the exit of its own last thread, so a deep chain of owners adds passes and never a
 longer one. A task is dead before the tasks it owned are gone, and its next incarnation waits for them
 (`TaskLinks::children`): a create answers `-KOS_EAGAIN` meanwhile and a `KOS_WATCH_INSTANCE` watch reports
 when it can start. A task a create has not finished building ends with the thread that makes the create, for
 nothing else would finish it. Its handle has been given to nobody, but it can be guessed: a thread of the
-owner may already read, watch or slay the task, and the create of a task slain there answers
+owner may already read, watch or kill the task, and the create of a task killed there answers
 `-KOS_ECANCELED`.
 The init creates every other task, so its end, a fault included, ends them all, and the system then ends
 with the init's own status.
@@ -693,8 +695,8 @@ are not, it ends the system. On the other arches the division returns a value an
 
 **Root's thread slot.** A core's `idle` is the only TCB the thread pool does not seat, and it
 issues no syscall, so every thread that can reach `syscall_dispatch` occupies a `ThreadPool` slot. `kmain`
-claims root's slot through `ThreadPool::alloc` before any spawn can run, so root is slot 0 at
-generation 0. Two mechanisms rest on that and neither has a fallback: a reply address names
+claims root's slot through `ThreadPool::claim_boot` before any spawn can run, so root is slot 0 at
+generation 1, and `KOS_THREAD_NONE`, the word 0, names no thread. Two mechanisms rest on that and neither has a fallback: a reply address names
 its caller by pool slot (`Thread::call_id`), and
 `ThreadPool::is_root` is the slot comparison `KOS_SYS_EXIT` reads to send root's exit to
 `kickos_terminate`. Root may die by another route (a fault, a cancel by another thread of the init,
@@ -851,7 +853,7 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
     ends the wait for the reply. The server may still act on it, and its late `kos_reply` answers `ESRCH`.
     So a client that sends the request again may have it done twice. A send to another node may have been
     received in the same way; one within a node was not.
-  - **`ECANCELED` is this thread being killed.** The wait it was in, or was about to enter, is abandoned,
+  - **`ECANCELED` is this thread being cancelled.** The wait it was in, or was about to enter, is abandoned,
     and the thread dies at its next system call entry.
 
   Every time argument is a 64-bit limit: a monotonic
@@ -1481,13 +1483,13 @@ feeds the slave app.
   holds. A holder that dies holding one leaves its dead id in the word and what the lock
   guards torn: a heap, a `FILE`, the environment, the exit-handler table or stdio's set-up. So the
   next take answers `-KOS_EOWNERDEAD` and traps its taker, ending its task; on a chip that holds
-  one task, whose init shares the image's libc, it ends the whole image. A wait a kill
-  cancelled asks again through the contended entry alone (`kickos_mutex_lock_entry`), never the
-  compare-and-swap, so the thread dies at that entry. A kill that lands before an uncontended take
+  one task, whose init shares the image's libc, it ends the whole image. A cancelled
+  wait asks again through the contended entry alone (`kickos_mutex_lock_entry`), never the
+  compare-and-swap, so the thread dies at that entry. A thread cancelled before an uncontended take
   dies at the first system call inside the section, holding the lock: inside stdio that is
   `_write`, and that lock's next taker traps. malloc's section makes no system call (`_sbrk`
-  is a user bump), so a kill never ends a thread inside it. The space's startup is the same case:
-  a starter that is not its task's entry thread, killed before it takes a libc lock, dies at the
+  is a user bump), so a cancel never ends a thread inside it. The space's startup is the same case:
+  a starter that is not its task's entry thread, cancelled before it takes a libc lock, dies at the
   first system call a constructor makes, and the lock's next taker traps, ending the task. A
   try-acquire tries the mutex with a zero deadline. There is one set of static locks per address
   space, which is one per heap, plus one lock per `FILE`: a translating board starts each space's
@@ -1928,7 +1930,7 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   `KICKOS_CAP_FIRST_DYNAMIC`, and nothing ever fills a slot below it --
   so no pop can hand back a well-known index. A release goes to the list **tail**, never the head,
   so with `F` free slots each slot's cap-gen advances once per `F` mints instead of one counter
-  taking every mint. No table holds the standard output: `cap_lookup` answers index 0 with one entry
+  taking every mint. No table holds the standard output: `cap_lookup` answers `KOS_CAP_STDOUT` with one entry
   of the kernel's, the same for every thread, and with nothing for a member of the console's own task.
   Userspace only *names* a reserved slot by these constants -- it never chooses the index. The
   range is not frozen, but either direction is an ABI break: renumber **downward** only for a
@@ -1942,10 +1944,10 @@ of those then writes to whatever task holds the frame next, so a driver gives it
 - **Where a grant lands (every in-tree app that builds a grant list depends on it):** only a task's
   create delegates. A new thread is handed nothing: it reaches what its task holds, and its creator
   passes it the numbers, in its argument or in a variable. A fresh
-  table has cap-gen 0 in every slot, so
+  table has cap-gen 0 in every dynamic slot, so
   on a fresh table `handle == index`; delegation places delegated cap `i` at the new task's index
   `KOS_SPAWN_DELEGATED_CAP0 + i` (`KICKOS_CAP_FIRST_DYNAMIC + i`, today `i + 1`, so a default grant
-  list fills the first dynamic slots and the task's own-creates follow it). Index 0 answers while a console is published, in a thread
+  list fills the first dynamic slots and the task's own-creates follow it). `KOS_CAP_STDOUT` answers while a console is published, in a thread
   created before that as in a later one (`console.md`). Before any publish, and once the published console is gone
   for good, it names nothing, and output goes to the kernel console through `kos_kconsole_write`. A plain app
   needs no manifest.
@@ -1967,9 +1969,9 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   together, and the reservation carries the owning task's generation for the same reason a
   handle does.
 - **Low-barrier is a hard constraint.** A plain app never writes a capability manifest: its
-  standard output is at reserved index 0 while a console is published, whoever created it, and
+  standard output is `KOS_CAP_STDOUT` while a console is published, whoever created it, and
   nothing is there before, nor once that console is gone for good -- `write`/`printf` reach the console service
-  through index 0 where it names one, and the kernel console through its syscall where it names nothing
+  through it where it names one, and the kernel console through its syscall where it names nothing
   (`console.md`). Customization is opt-in
   delegation. Do not resurrect CapDL-manifest-to-boot friction -- the exact seL4 pain KickOS
   exists to avoid.

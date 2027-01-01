@@ -245,8 +245,8 @@ Read it in order:
    one step as far as interrupts and other kernel code are concerned. That is what prevents a
    *lost wakeup*, where the waker runs between "decide to sleep" and "be asleep" and finds nobody
    to wake.
-2. `park_cancel_pending` returns a `ParkToken`, and asks one question first: has someone asked to
-   kill this thread? If so, it dies now, before it is put anywhere. The park functions can only be
+2. `park_cancel_pending` returns a `ParkToken`, and asks one question first: has someone cancelled
+   this thread? If so, it dies now, before it is put anywhere. The park functions can only be
    called with that token in hand (`kernel/include/kickos/sync.h`), so no blocking path can forget
    to ask.
 3. `park_queueless` marks the thread blocked and takes it off the ready lists (Stop 5).
@@ -298,7 +298,7 @@ them:
 
 It sets the state to `BLOCKED`, removes the thread from the scheduler's ready lists, and records
 the *wait edge*: `wait_kind` and `wait_obj` say what the thread is waiting for, so that a waker who
-holds only the thread (a timer, a kill) can still find and undo the park. `sched::detach_current`
+holds only the thread (a timer, a cancel) can still find and undo the park. `sched::detach_current`
 also enforces a rule: it panics if called from an interrupt handler, because there the switch
 would be deferred and the "blocked" thread would keep running.
 
@@ -695,7 +695,7 @@ interrupted, idle's loop. `xPSR` ends in 0xf, exception 15.
 **Where:** `kernel/thread/park.cc`, `thread_abort_park`, `thread_abort_park_no_resched`;
 `kernel/sched/sched.cc`, `wake_no_resched`, `resched_after_wake`
 
-`thread_abort_park` is the general way to end a park from outside, used by timeouts and by kills.
+`thread_abort_park` is the general way to end a park from outside, used by timeouts, cancels and kills.
 It looks at the wait edge to undo the park: for a wait on a semaphore's word it unlinks the
 thread from the word's queue and frees the word's record if that queue is now empty, and for a
 mutex or an endpoint it also reverts priority donations. For `WAIT_SLEEP`

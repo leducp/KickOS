@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The kernel the lookups ask, faked: kos_window_get answers `windows`, kos_sleep_for records and
-// runs `on_sleep`, kos_exit throws Exit. Each table's user entries are defined here too.
+// runs `on_sleep`, kos_thread_exit throws Exit. Each table's user entries are defined here too.
 //
 // HOST-ONLY. These are public kos_* names, which a target image linking this TU would take
 // from the executable instead of the syscall stubs.

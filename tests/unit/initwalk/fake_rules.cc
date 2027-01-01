@@ -241,7 +241,7 @@ namespace
         kos_task_t const foreign = fake::foreign_task();
         int status = 0;
         EXPECT_EQ(kos_task_state(foreign, nullptr), -KOS_EPERM);
-        EXPECT_EQ(kos_task_slay(foreign), -KOS_EPERM);
+        EXPECT_EQ(kos_task_kill(foreign), -KOS_EPERM);
         EXPECT_EQ(kos_task_state(foreign, &status), -KOS_EPERM);
         EXPECT_EQ(spawn(params(foreign)), -KOS_EPERM);
     }
@@ -401,20 +401,20 @@ namespace
         ASSERT_EQ(kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, t, copy, nullptr), 0);
         fake::stall("t");
         uint64_t const before = fake::now();
-        EXPECT_EQ(kos_task_slay(t), 0);
+        EXPECT_EQ(kos_task_kill(t), 0);
         EXPECT_EQ(fake::now(), before) << "the slay waited";
         uint32_t bits = 0;
         EXPECT_EQ(kos_notify_wait(note, 1u << 3, KOS_POLL, &bits), -KOS_EAGAIN) << "dead mid-sweep";
         EXPECT_FALSE(fake::tasks().at(0).released) << "a member still sweeping";
         EXPECT_EQ(kos_task_state(t, nullptr), static_cast<int>(KOS_TASK_ENDED))
             << "the hold went before the death";
-        EXPECT_EQ(kos_task_slay(t), 0) << "a second slay before the death";
+        EXPECT_EQ(kos_task_kill(t), 0) << "a second slay before the death";
         EXPECT_NE(task(), t) << "its handle is not handed out again yet";
         fake::sweep("t");
         EXPECT_EQ(kos_notify_wait(note, 1u << 3, KOS_POLL, &bits), 0) << "the death went unreported";
         EXPECT_TRUE(fake::tasks().at(0).released);
         EXPECT_EQ(kos_task_state(t, nullptr), -KOS_EBADF) << "the hold outlived the death";
-        EXPECT_EQ(kos_task_slay(t), -KOS_EBADF);
+        EXPECT_EQ(kos_task_kill(t), -KOS_EBADF);
         EXPECT_EQ(task(), t);
     }
 
@@ -495,7 +495,7 @@ namespace
         ASSERT_EQ(kos_endpoint_create(&ep), 0);
         kos_task_t const served = task();
         ASSERT_EQ(fake::publish_console(ep, served), 0);
-        ASSERT_EQ(kos_task_slay(served), 0);
+        ASSERT_EQ(kos_task_kill(served), 0);
         // The creator's WAIT goes before any receiver is seated.
         ASSERT_EQ(kos_cap_narrow(ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | KOS_CAP_HANDOUT), 0);
         fake::set_console_receives(false);
@@ -537,7 +537,7 @@ namespace
         EXPECT_EQ(fake::now(), before) << "a send of no deadline parked";
         EXPECT_THROW(kos_send(KOS_CAP_STDOUT, "x", 1u, KOS_NEVER), fake::Panic);
         EXPECT_EQ(fake::reclaims(), 0u) << "the last WAIT going reclaimed the console";
-        ASSERT_EQ(kos_task_slay(served), 0);
+        ASSERT_EQ(kos_task_kill(served), 0);
         EXPECT_EQ(kos_send(KOS_CAP_STDOUT, "x", 1u, KOS_POLL), -KOS_EAGAIN)
             << "the task ended, and a HANDOUT holder remains";
         EXPECT_EQ(fake::reclaims(), 1u);

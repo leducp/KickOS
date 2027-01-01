@@ -502,6 +502,7 @@ namespace kickos
             }
             new (&kernel()) Kernel{};
             pools_reset();
+            kernel().threads.gen()[ThreadPool::ROOT_INDEX] = 1; // as claim_boot leaves it
             fixture_init()->refcount = 1;
             new (&g_fx) Fixture{};
             g_in_isr = false;

@@ -134,7 +134,7 @@ namespace kickos
         {
             return false;
         }
-        // Escalation only, ordered NONE < KILL < SLAY: a kill arriving after a slay must not
+        // Escalation only, ordered NONE < ASK < SLAY: an ask arriving after a slay must not
         // hand back the cleanup window the slay took away.
         if (kind <= t->cancel_kind)
         {

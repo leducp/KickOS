@@ -18,7 +18,7 @@ namespace
     void leaver(void*)
     {
         (void)kos_sem_post(&g_sig);
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 }
 

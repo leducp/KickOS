@@ -126,7 +126,7 @@ TEST_F(ConsoleOwnTask, a_task_that_served_an_earlier_console_prints_to_the_next)
     });
 }
 
-// Capability 0 is one entry for every thread: a task that could close it or narrow it would take the
+// KOS_CAP_STDOUT is one entry for every thread: a task that could close it or narrow it would take the
 // standard output away from all of them.
 TEST_F(ConsoleOwnTask, no_task_closes_or_narrows_the_standard_output)
 {
@@ -171,7 +171,7 @@ namespace
     {
         IrqLock lock;
         ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, handle_of(ep), CAP_SIGNAL));
-        (void)cap_install_at(&t->task->caps, KOS_CAP_STDOUT, handle_of(ep), CapType::CAP_ENDPOINT, CAP_SIGNAL,
+        (void)cap_install_at(&t->task->caps, KCAP_STDOUT_INDEX, handle_of(ep), CapType::CAP_ENDPOINT, CAP_SIGNAL,
                              KOS_RIGHT_WRITE);
     }
 
@@ -240,6 +240,7 @@ TEST_F(ConsoleOwnTask, a_task_s_own_standard_output_never_moves)
         ASSERT_TRUE(deviceseam::publish(console, own->task));
         EXPECT_EQ(stdout_of(own), sink);
         IrqLock lock;
+        EXPECT_EQ(cap_lookup(own, KOS_CAP_NONE), nullptr);
         EXPECT_EQ(handle_close(own, KOS_CAP_STDOUT, lock), -KOS_EPERM);
         EXPECT_EQ(cap_narrow(own, KOS_CAP_STDOUT, 0u, lock), -KOS_EPERM);
     });

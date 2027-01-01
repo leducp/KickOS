@@ -394,8 +394,8 @@ namespace
         auto h = kos::thread::create(holder, ho, "mx_h", HOLDER_PRIO, {.core_mask = HOLDER_CORES});
         if (not w.valid() or not h.valid())
         {
-            (void)w.cancel(KOS_CANCEL_KILL);
-            (void)h.cancel(KOS_CANCEL_KILL);
+            (void)w.cancel();
+            (void)h.cancel();
             if (w.valid())
             {
                 (void)w.join();
@@ -427,14 +427,14 @@ namespace
         auto h = kos::thread::create(holder, ho, "mx_h", HOLDER_PRIO, {.core_mask = HOLDER_CORES});
         if (created != 0 or not h.valid())
         {
-            (void)h.cancel(KOS_CANCEL_KILL);
+            (void)h.cancel();
             if (h.valid())
             {
                 (void)h.join();
             }
             if (created == 0)
             {
-                (void)kos_task_slay(peer);
+                (void)kos_task_kill(peer);
             }
             return false;
         }
@@ -444,7 +444,7 @@ namespace
         {
         }
         *d_ns = kos_monotonic_now().ns - t0;
-        (void)kos_task_slay(peer);
+        (void)kos_task_kill(peer);
         return true;
     }
 #endif
@@ -675,8 +675,8 @@ namespace
         auto h = kos::thread::create(pinger, ho, "mx_sh", HOLDER_PRIO, {.core_mask = HOLDER_CORES});
         if (not w.valid() or not h.valid())
         {
-            (void)w.cancel(KOS_CANCEL_KILL);
-            (void)h.cancel(KOS_CANCEL_KILL);
+            (void)w.cancel();
+            (void)h.cancel();
             if (w.valid())
             {
                 (void)w.join();

@@ -331,7 +331,7 @@ namespace kickos
                             IrqLock lock;
                             *record = task_resolve(t);
                         }
-                        if (err(call_as(g_editor, KOS_SYS_TASK_SLAY, t, 0)) != 0)
+                        if (err(call_as(g_editor, KOS_SYS_TASK_KILL, t, 0)) != 0)
                         {
                             member = nullptr;
                         }
@@ -786,7 +786,7 @@ namespace kickos
                 running() = g_victim;
                 run_exit(KOS_EXIT_CANCELLED);
                 running() = g_main;
-                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, h), 0u) << "the creator's hold";
+                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, h), 0u) << "the creator's hold";
                 sys_seam_reset();
                 EXPECT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, g_block, LONG_PAGES * G, 0), 0u);
                 EXPECT_EQ(g_syncs, LONG_PAGES) << "the pages the borrower held uncached went unrecorded";
@@ -1603,7 +1603,7 @@ namespace kickos
                     run_exit(KOS_EXIT_CANCELLED);
                     running() = g_main;
                     EXPECT_TRUE(dev_window_free(STUB_DEVICE_BASE, STUB_DEVICE_SIZE)) << gap;
-                    EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, h), 0u);
+                    EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, h), 0u);
                 }
                 EXPECT_GT(left_mapped, 1u) << "fixture: no gap left a window mapped";
             }
@@ -1675,7 +1675,7 @@ namespace kickos
                     EXPECT_EQ(run_refs(run.obj), refs) << "the mapping kept its reference";
                 }
                 size_t const doubles = host_pool_double_frees();
-                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, h), 0u);
+                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, h), 0u);
                 EXPECT_EQ(domain_space(d), nullptr);
                 EXPECT_EQ(host_pool_double_frees(), doubles);
                 for (uint32_t i = 0; GetParam() == Trim::HANDOFF and i < LONG_PAGES; i++)
@@ -2198,7 +2198,7 @@ namespace kickos
                 Domain* const shed = thread_domain(lender);
                 running() = g_main;
                 exit_as(lender);
-                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, a), 0u);
+                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, a), 0u);
                 ASSERT_EQ(domain_space(shed), nullptr) << "fixture: the lender's space is not shed";
                 ASSERT_NE(shed->ranges.at_base(blk), nullptr);
                 Domain const* const d = thread_domain(borrower);
@@ -2258,7 +2258,7 @@ namespace kickos
                 EXPECT_EQ(g_reap_most, ASPACE_MAP_PASS_PAGES);
                 EXPECT_EQ(held_pages(d, blk), 0u);
                 EXPECT_EQ(host_pool_double_frees(), doubles);
-                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, h), 0u);
+                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, h), 0u);
             }
 
             TEST_F(SysPresync, the_last_member_s_exit_unmaps_a_lent_reservation_and_keeps_it)
@@ -2366,7 +2366,7 @@ namespace kickos
                 Domain* const shed = thread_domain(lender);
                 running() = g_main;
                 exit_as(lender);
-                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, a), 0u);
+                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, a), 0u);
                 ASSERT_EQ(domain_space(shed), nullptr) << "fixture: the lender's space is not shed";
                 ASSERT_NE(shed->ranges.at_base(blk), nullptr);
                 Domain const* const d = thread_domain(borrower);
@@ -2494,7 +2494,7 @@ namespace kickos
                     {
                         Thread* const entry = entry_of(static_cast<kos_task_t>(named));
                         ASSERT_NE(entry, nullptr);
-                        ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, named), 0u);
+                        ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, named), 0u);
                         running() = entry;
                         run_exit(KOS_EXIT_CANCELLED);
                     }
@@ -2789,7 +2789,7 @@ namespace kickos
                 EXPECT_EQ(tables_reserved(), 0u);
                 Thread* const entry = entry_of(h);
                 ASSERT_NE(entry, nullptr);
-                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, h), 0u);
+                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, h), 0u);
                 running() = entry;
                 run_exit(KOS_EXIT_CANCELLED);
                 running() = g_main;
@@ -2837,8 +2837,7 @@ namespace kickos
                 g_drops_left++;
                 if (g_drops_left == 2u)
                 {
-                    EXPECT_EQ(call_as(g_main, KOS_SYS_THREAD_CANCEL, g_cancel_handle,
-                                      KOS_CANCEL_KILL, 0u),
+                    EXPECT_EQ(call_as(g_main, KOS_SYS_THREAD_CANCEL, g_cancel_handle),
                               0u);
                 }
             }
@@ -3411,9 +3410,9 @@ namespace kickos
                 Thread* const h = entry_of(t);
                 ASSERT_NE(h, nullptr);
                 exit_as(h);
-                EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, t), 0u);
+                EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, t), 0u);
                 exit_as(entry_of(d));
-                EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, d), 0u);
+                EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, d), 0u);
                 EXPECT_EQ(g_syncs, 0u) << "a teardown syncs nothing of its own";
                 EXPECT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, held, TD * G, 0), 0u);
                 EXPECT_EQ(g_syncs, TD) << "after a window";
@@ -3423,7 +3422,7 @@ namespace kickos
                 ASSERT_NE(later, KOS_TASK_NONE);
                 EXPECT_EQ(g_syncs, 2u * TD) << "a second cacheable mapping";
                 exit_as(entry_of(later));
-                EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, later), 0u);
+                EXPECT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, later), 0u);
                 EXPECT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, held, TD * G, KOS_MEM_NOCACHE),
                           0u);
                 EXPECT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, held, TD * G, 0), 0u);

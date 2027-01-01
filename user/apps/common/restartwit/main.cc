@@ -21,14 +21,14 @@ int main(int, char**)
         if (kos_event_wait(events, KOS_NEVER, &bits) != 0)
         {
             kos::print("[restartwit] ERROR: the init never reported the witness's death\n");
-            kos_exit(4);
+            kos_thread_exit(4);
         }
     }
     if (s.deaths != 2u)
     {
         kos::print("[restartwit] FAIL the witness did not end twice\n");
-        kos_exit(5);
+        kos_thread_exit(5);
     }
     kos::print("[restartwit] the witness ended twice\n");
-    kos_exit(0);
+    kos_thread_exit(0);
 }

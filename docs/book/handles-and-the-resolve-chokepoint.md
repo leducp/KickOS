@@ -97,8 +97,10 @@ pattern can be a live handle, a sentinel can no longer be "a negative number". "
 capability" -- what a full table refuses with -- has to be a *value the codec provably cannot mint*.
 That is bought with a capacity rule rather than with arithmetic: one index value (all ones)
 is reserved and never seated as a table slot, so every word carrying it as its index is
-unmintable at any index/generation split. `KOS_CAP_NONE` and the authority pseudo-handle
-`KOS_CAP_AUTHORITY` both stand on that one property (`kernel/include/kickos/cap.h`). The
+unmintable at any index/generation split. The authority pseudo-handle `KOS_CAP_AUTHORITY` stands on
+that property. `KOS_CAP_NONE` is 0, so that a zeroed struct holds no capability, and it stands on a
+smaller rule of the same kind: slot 0 belongs to the standard output, is never recycled, and has
+generation 1, so no handle is ever the word 0 (`kernel/include/kickos/cap.h`). The
 general shape recurs whenever a value space is widened to its limit: the room for
 out-of-band answers has to be carved out deliberately, because it is no longer left over.
 
@@ -235,7 +237,7 @@ the *app* is. The way this bug arrives in practice is an app that
 closes a handle in one thread while another thread still keeps its *value*, or that sends the
 value to another task, where it names an empty slot. Between two threads of one task a
 shared value is fine: they share the table it indexes. Between two tasks it means nothing,
-and deterministic placement does the work: a fresh table carries generation 0 in every slot,
+and deterministic placement does the work: a fresh table carries generation 0 in every slot a task may use,
 so `handle == index` there, and delegated caps land at indices the new task knows a priori --
 no discovery, no exchange. The point for this chapter: the hazard is an *app-correctness* hazard, and
 it is addressed at the app/ABI layer. Kernel integrity was never in question either way.

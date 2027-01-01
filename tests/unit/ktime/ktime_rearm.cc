@@ -365,7 +365,7 @@ TEST(KTime, a_cancelled_saturated_sleep_does_not_park_forever)
 {
     reset();
     g_now = 5000000;
-    g_sleeper.cancel_kind = CANCEL_KILL;
+    g_sleeper.cancel_kind = CANCEL_ASK;
     if (setjmp(sched::g_exit_pad) == 0)
     {
         sched::g_exit_pad_armed = true;
