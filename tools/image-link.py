@@ -1202,7 +1202,7 @@ def embed(driver, objcopy, nm, names_file, kernel_objects, kernel_only, entries,
         # its link holds neither root nor idle. Each task image's thread-local carve is this
         # program's own where it is this program, and nothing where it is another's.
         entry = []
-        heap = 'KICKOS_USER_HEAP_SIZE'
+        heap = '0'
         if n > 0:
             entry = ['-Wl,-e,' + HEADER, '-Wl,--defsym=__kickos_task_program=1']
             heap = task_heap(bound, n)

@@ -123,8 +123,8 @@ different times:
   a board only pays the determinism it asks for.
 
 The boot banner makes the outcome visible without a debugger: it prints
-`heap  N KiB available` from the live `_kickos_heap_start`/`_kickos_heap_limit` span, or
-`heap  none` when no heap was provisioned. That line is the quickest check that a window
+`heap  N KiB available` for the heap of the first task, or
+`heap  none` when that task has none. That line is the quickest check that a window
 change did what you meant.
 
 ### Sizing it in practice
