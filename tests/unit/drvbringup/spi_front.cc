@@ -8,6 +8,7 @@
 #include <kickos/driver/spi.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h>
 
 #include <kickos/sys/bus.h>
 
@@ -249,14 +250,14 @@ extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t sent, size_t, kos_mo
     g_payload.clear();
     if (req.op == KOS_BUS_OP_BEGIN or req.op == KOS_BUS_OP_XFER)
     {
-        struct kos_bus_deadline deadline;
+        kos_monotonic_t deadline;
         memcpy(&deadline, bytes + sizeof(req), sizeof(deadline));
-        g_wire_until = static_cast<int64_t>((uint64_t{deadline.hi} << 32) | deadline.lo);
+        g_wire_until = deadline.ns;
         g_payload.assign(bytes + sizeof(req) + sizeof(deadline), bytes + sent);
     }
     if (req.op != KOS_BUS_OP_CONFIG)
     {
-        struct kos_bus_rsp rsp = {static_cast<int16_t>(g_service_rc), 0u};
+        int32_t result = g_service_rc;
         g_calls.push_back(std::string("service ") + (std::map<int, char const*>{{KOS_BUS_OP_XFER, "transfer"},
                                                                                 {KOS_BUS_OP_BEGIN, "begin"},
                                                                                 {KOS_BUS_OP_END, "end"}})[req.op]);
@@ -267,18 +268,15 @@ extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t sent, size_t, kos_mo
         }
         if (req.op == KOS_BUS_OP_XFER and g_service_rc == 0)
         {
-            rsp.len = static_cast<uint16_t>(g_payload.size());
+            result = static_cast<int32_t>(g_payload.size());
+            // The bytes come back as they were sent.
+            std::copy(g_payload.begin(), g_payload.end(), static_cast<unsigned char*>(buf) + KOS_ANSWER_DATA);
+            return static_cast<int32_t>(kos_answer_put(buf, result, g_payload.size()));
         }
-        // The bytes come back as they were sent.
-        std::copy_n(g_payload.begin(), rsp.len, static_cast<unsigned char*>(buf) + sizeof(rsp));
-        memcpy(buf, &rsp, sizeof(rsp));
-        return static_cast<int32_t>(sizeof(rsp) + rsp.len);
+        return static_cast<int32_t>(kos_answer_put(buf, result, 0u));
     }
     g_calls.push_back("service device");
-    struct kos_bus_rsp const rsp = {0, sizeof(SERVICE_RATE)};
-    memcpy(buf, &rsp, sizeof(rsp));
-    memcpy(static_cast<unsigned char*>(buf) + sizeof(rsp), &SERVICE_RATE, sizeof(SERVICE_RATE));
-    return static_cast<int32_t>(sizeof(rsp) + sizeof(SERVICE_RATE));
+    return static_cast<int32_t>(kos_answer_put(buf, static_cast<int32_t>(SERVICE_RATE), 0u));
 }
 
 TEST_F(SpiFront, a_name_opens_the_window_its_raw_device_is_granted_as)

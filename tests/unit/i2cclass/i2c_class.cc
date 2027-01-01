@@ -139,7 +139,7 @@ TEST(I2cClass, transfer_passes_a_well_formed_request_and_zeroes_the_count)
 
 TEST(I2cClass, the_longest_served_transfer_fits_one_message_with_its_deadline_and_every_segment)
 {
-    size_t const framing = sizeof(struct kos_bus_req) + sizeof(struct kos_bus_deadline)
+    size_t const framing = sizeof(struct kos_bus_req) + sizeof(kos_monotonic_t)
                            + KOS_I2C_SEG_MAX * sizeof(struct kos_bus_seg);
     EXPECT_EQ(framing + KOS_I2C_SERVED_LEN_MAX, static_cast<size_t>(KOS_EP_MSG_MAX));
 }

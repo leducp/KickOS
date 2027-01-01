@@ -6,13 +6,14 @@
 // client's badge grants. It ends, with the errno as its status, where it cannot start.
 
 #include <kickos/driver/spi.h>
-#include <kickos/driver/spi_calls.h> // served_deadline_too_far
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
 #include <kickos/sys/bus_rights.h>
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h>
 #include <kickos/sys/rights.h>
+#include <kickos/sys/server.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -23,6 +24,9 @@ namespace
 {
     static_assert(KOS_SPI_CS_NONE == KOS_BADGE_SELECT_BITS - 1u,
                   "the last of a badge's chip selects stands for none");
+
+    // Of a request with a deadline.
+    constexpr size_t FRAMING = sizeof(struct kos_bus_req) + sizeof(kos_monotonic_t);
 
     [[noreturn]] void end(int32_t error)
     {
@@ -53,22 +57,15 @@ namespace
         // The deadline behind the header of a request: 0 with it in `until`, or the refusal.
         static int32_t deadline_of(unsigned char const* msg, size_t n, kos_monotonic_t* until)
         {
-            struct kos_bus_deadline deadline;
-            if (n < sizeof(struct kos_bus_req) + sizeof(deadline))
+            if (n < FRAMING)
             {
                 return -KOS_EINVAL;
             }
-            memcpy(&deadline, msg + sizeof(struct kos_bus_req), sizeof(deadline));
-            until->ns = static_cast<int64_t>((static_cast<uint64_t>(deadline.hi) << 32) | deadline.lo);
-            if (kickos::spi::served_deadline_too_far(*until))
-            {
-                return -KOS_EINVAL;
-            }
-            return 0;
+            return kos_request_deadline(msg + sizeof(struct kos_bus_req), KOS_SPI_SERVED_DEADLINE_MAX_MS, until);
         }
 
-        // Returns the bytes that follow the reply header. The message bounds their number.
-        int32_t transfer(struct kos_spi_device* dev, unsigned char* msg, size_t n)
+        // `*data` is the length of what an answer carries behind its result.
+        int32_t transfer(struct kos_spi_device* dev, unsigned char* msg, size_t n, size_t* data)
         {
             kos_monotonic_t until;
             int32_t rc = deadline_of(msg, n, &until);
@@ -76,15 +73,15 @@ namespace
             {
                 return rc;
             }
-            size_t const framing = sizeof(struct kos_bus_req) + sizeof(struct kos_bus_deadline);
-            uint32_t const len = static_cast<uint32_t>(n - framing);
-            unsigned char* const data = msg + sizeof(struct kos_bus_rsp);
-            memmove(data, msg + framing, len);
-            rc = kos_spi_transfer(dev, data, data, len, until);
+            uint32_t const len = static_cast<uint32_t>(n - FRAMING);
+            unsigned char* const bytes = msg + KOS_ANSWER_DATA;
+            memmove(bytes, msg + FRAMING, len);
+            rc = kos_spi_transfer(dev, bytes, bytes, len, until);
             if (rc != 0)
             {
                 return rc;
             }
+            *data = len;
             return static_cast<int32_t>(len);
         }
 
@@ -104,7 +101,7 @@ namespace
             return rc;
         }
 
-        int32_t cs_find(uint32_t badge, unsigned char* msg, size_t n)
+        int32_t cs_find(uint32_t badge, unsigned char const* msg, size_t n)
         {
             if (n == sizeof(struct kos_bus_req) or msg[n - 1u] != 0u)
             {
@@ -121,16 +118,15 @@ namespace
             {
                 return -KOS_EACCES;
             }
-            msg[sizeof(struct kos_bus_rsp)] = cs;
-            return sizeof(cs);
+            return cs;
         }
 
         // A request of the client that holds the bus, on the device of its BEGIN whatever setting it names.
-        int32_t serve_holder(struct kos_bus_req const& req, unsigned char* msg, size_t n)
+        int32_t serve_holder(struct kos_bus_req const& req, unsigned char* msg, size_t n, size_t* data)
         {
             if (req.op == KOS_BUS_OP_XFER)
             {
-                return transfer(&held_, msg, n);
+                return transfer(&held_, msg, n, data);
             }
             if (req.op == KOS_BUS_OP_END)
             {
@@ -139,7 +135,8 @@ namespace
             return -KOS_EINVAL;
         }
 
-        int32_t serve_any(struct kos_bus_req const& req, uint32_t badge, unsigned char* msg, size_t n)
+        int32_t serve_any(struct kos_bus_req const& req, uint32_t badge, unsigned char* msg, size_t n,
+                          size_t* data)
         {
             if (req.op == KOS_BUS_OP_CS_FIND)
             {
@@ -160,12 +157,11 @@ namespace
             {
                 case KOS_BUS_OP_XFER:
                 {
-                    return transfer(&dev, msg, n);
+                    return transfer(&dev, msg, n, data);
                 }
                 case KOS_BUS_OP_CONFIG:
                 {
-                    memcpy(msg + sizeof(struct kos_bus_rsp), &dev.hz, sizeof(dev.hz));
-                    return sizeof(dev.hz);
+                    return static_cast<int32_t>(dev.hz);
                 }
                 case KOS_BUS_OP_BEGIN:
                 {
@@ -203,17 +199,18 @@ namespace
         size_t serve(uint32_t badge, unsigned char* msg, size_t n)
         {
             struct kos_bus_req req = {};
+            size_t data = 0u;
             int32_t rc = -KOS_EPERM;
             if (not held() or badge == holder_)
             {
                 rc = admit(&req, badge, msg, n);
                 if (rc == 0 and held())
                 {
-                    rc = serve_holder(req, msg, n);
+                    rc = serve_holder(req, msg, n, &data);
                 }
                 else if (rc == 0)
                 {
-                    rc = serve_any(req, badge, msg, n);
+                    rc = serve_any(req, badge, msg, n, &data);
                 }
                 // The client takes every failure as the end of its transaction.
                 if (rc < 0 and held())
@@ -221,15 +218,7 @@ namespace
                     (void)release();
                 }
             }
-            struct kos_bus_rsp rsp = {};
-            rsp.status = static_cast<int16_t>(rc);
-            if (rc > 0)
-            {
-                rsp.status = 0;
-                rsp.len = static_cast<uint16_t>(rc);
-            }
-            memcpy(msg, &rsp, sizeof(rsp));
-            return sizeof(rsp) + rsp.len;
+            return kos_answer_put(msg, rc, data);
         }
 
     public:
@@ -244,17 +233,12 @@ namespace
 
         [[noreturn]] void run(char const* path)
         {
-            kos_cap_t every = KOS_CAP_NONE;
-            int const served = kos_find_served(path, &every);
-            if (served != 0)
-            {
-                end(served);
-            }
+            struct kos_server s;
+            kos_server_open(&s, path);
+            kos_cap_t const every = s.in.ep;
             kos_cap_t hold = KOS_CAP_NONE;
             (void)kos_find_hold(path, &hold); // there is one where a use names a chip select, and only it holds the bus
             unsigned char msg[KOS_EP_MSG_MAX];
-            kos_reply_t client = KOS_REPLY_NONE;
-            size_t answer = 0u;
             while (true)
             {
                 // Checked here and not left to the receive, which takes a message already queued past its deadline.
@@ -262,26 +246,19 @@ namespace
                 {
                     (void)release();
                 }
-                struct kos_recv r = {};
-                r.until = KOS_NEVER;
-                r.ep = every;
+                s.in.until = KOS_NEVER;
+                s.in.ep = every;
                 if (held())
                 {
                     // The other clients wait on the first endpoint, in the kernel's queue.
-                    r.until = until_;
-                    r.ep = hold;
+                    s.in.until = until_;
+                    s.in.ep = hold;
                 }
-                int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
-                if (rc != 0 and rc != -KOS_ETIMEDOUT)
-                {
-                    end(rc);
-                }
-                client = r.reply_to;
-                answer = 0u;
+                kos_server_next(&s, msg, sizeof(msg));
                 // A plain send is no request.
-                if (client != KOS_REPLY_NONE)
+                if (s.client != KOS_REPLY_NONE)
                 {
-                    answer = serve(r.badge, msg, r.len);
+                    s.answer = serve(s.in.badge, msg, s.in.len);
                 }
             }
         }

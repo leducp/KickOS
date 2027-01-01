@@ -6,13 +6,14 @@
 // device, an address its client's badge grants. It ends, with the errno as its status, where it cannot start.
 
 #include <kickos/driver/i2c.h>
-#include <kickos/driver/i2c_calls.h> // served_deadline_too_far
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
 #include <kickos/sys/bus_rights.h>
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h>
 #include <kickos/sys/rights.h>
+#include <kickos/sys/server.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -81,7 +82,7 @@ namespace
             return kos_i2c_device_open(dev, &bus_, &cfg);
         }
 
-        int32_t rate(struct kos_bus_req const& req, unsigned char* msg)
+        int32_t rate(struct kos_bus_req const& req)
         {
             struct kos_i2c_device dev;
             int32_t const rc = device(&dev, req);
@@ -89,24 +90,21 @@ namespace
             {
                 return rc;
             }
-            memcpy(msg + sizeof(struct kos_bus_rsp), &dev.hz, sizeof(dev.hz));
-            return sizeof(dev.hz);
+            return static_cast<int32_t>(dev.hz);
         }
 
-        // Returns the bytes that follow the reply header, or a refusal with the bytes that went through in `moved`.
+        // `*data` is the length of what an answer carries behind its result.
         int32_t transfer(struct kos_bus_req const& req, uint32_t badge, unsigned char* msg, size_t n,
-                         uint32_t* moved)
+                         size_t* data)
         {
-            struct kos_bus_deadline deadline;
             struct kos_bus_seg seg[KOS_BUS_SEG_MAX];
             size_t const segs = req.nseg * sizeof(struct kos_bus_seg);
-            size_t const framing = sizeof(req) + sizeof(deadline) + segs;
+            size_t const framing = sizeof(req) + sizeof(kos_monotonic_t) + segs;
             if (req.nseg > KOS_BUS_SEG_MAX or n < framing)
             {
                 return -KOS_EINVAL;
             }
-            memcpy(&deadline, msg + sizeof(req), sizeof(deadline));
-            memcpy(seg, msg + sizeof(req) + sizeof(deadline), segs);
+            memcpy(seg, msg + sizeof(req) + sizeof(kos_monotonic_t), segs);
             if (not kos_badge_grants(badge, kickos::bus::request_rights(req, seg, req.nseg)))
             {
                 return -KOS_EACCES;
@@ -134,19 +132,15 @@ namespace
                 return -KOS_EMSGSIZE;
             }
 
-            kos_monotonic_t until;
-            until.ns = static_cast<int64_t>((static_cast<uint64_t>(deadline.hi) << 32) | deadline.lo);
-            if (kickos::i2c::served_deadline_too_far(until))
-            {
-                return -KOS_EINVAL;
-            }
             // Ahead of the device, which opens a closed bus.
-            if (until.ns <= kos_monotonic_now().ns)
+            kos_monotonic_t until;
+            int32_t rc = kos_request_deadline(msg + sizeof(req), KOS_I2C_SERVED_DEADLINE_MAX_MS, &until);
+            if (rc != 0)
             {
-                return -KOS_ETIMEDOUT;
+                return rc;
             }
             struct kos_i2c_device dev;
-            int32_t rc = device(&dev, req);
+            rc = device(&dev, req);
             if (rc < 0)
             {
                 return rc;
@@ -165,13 +159,16 @@ namespace
                     memmove(stream + at, msg + from, s.len);
                 }
             }
-            rc = kos_i2c_transfer(&dev, seg, req.nseg, stream, total, until, moved);
+            uint32_t moved = 0u;
+            rc = kos_i2c_transfer(&dev, seg, req.nseg, stream, total, until, &moved);
             if (rc < 0)
             {
                 held_ = rc == -KOS_EBUSY;
+                memcpy(msg + KOS_ANSWER_DATA, &moved, sizeof(moved));
+                *data = sizeof(moved);
                 return rc;
             }
-            size_t to = sizeof(struct kos_bus_rsp);
+            size_t to = KOS_ANSWER_DATA;
             for (uint8_t i = 0u; i < req.nseg; i++)
             {
                 if (reads(seg[i]))
@@ -181,10 +178,11 @@ namespace
                 }
                 at += seg[i].len;
             }
-            return static_cast<int32_t>(to - sizeof(struct kos_bus_rsp));
+            *data = to - KOS_ANSWER_DATA;
+            return static_cast<int32_t>(total);
         }
 
-        int32_t act(uint32_t badge, unsigned char* msg, size_t n, uint32_t* moved)
+        int32_t act(uint32_t badge, unsigned char* msg, size_t n, size_t* data)
         {
             struct kos_bus_req req;
             if (n < sizeof(req))
@@ -207,30 +205,17 @@ namespace
                 {
                     return -KOS_EINVAL;
                 }
-                return rate(req, msg);
+                return rate(req);
             }
-            return transfer(req, badge, msg, n, moved);
+            return transfer(req, badge, msg, n, data);
         }
 
         // Answers the request in `msg` in place. Returns the reply's length.
         size_t serve(uint32_t badge, unsigned char* msg, size_t n)
         {
-            uint32_t moved = 0u;
-            int32_t const rc = act(badge, msg, n, &moved);
-            struct kos_bus_rsp rsp = {};
-            size_t len = sizeof(rsp);
-            if (rc < 0)
-            {
-                rsp.status = static_cast<int16_t>(rc);
-                rsp.len = static_cast<uint16_t>(moved);
-            }
-            else
-            {
-                rsp.len = static_cast<uint16_t>(rc);
-                len += rsp.len;
-            }
-            memcpy(msg, &rsp, sizeof(rsp));
-            return len;
+            size_t data = 0u;
+            int32_t const rc = act(badge, msg, n, &data);
+            return kos_answer_put(msg, rc, data);
         }
 
     public:
@@ -251,41 +236,25 @@ namespace
 
         [[noreturn]] void run(char const* path)
         {
-            kos_cap_t ep = KOS_CAP_NONE;
-            int const served = kos_find_served(path, &ep);
-            if (served != 0)
-            {
-                end(served);
-            }
-            struct kos_recv r = {};
-            r.until = KOS_NEVER;
-            r.ep = ep;
+            struct kos_server s;
+            kos_server_open(&s, path);
             unsigned char msg[KOS_EP_MSG_MAX];
-            kos_reply_t client = KOS_REPLY_NONE;
-            size_t answer = 0u;
             while (true)
             {
                 if (held_)
                 {
                     // The client has its answer before the recovery of the lines, which takes its time.
                     held_ = false;
-                    (void)kos_reply(client, msg, answer);
-                    client = KOS_REPLY_NONE;
-                    answer = 0u;
+                    (void)kos_reply(s.client, msg, s.answer);
+                    s.client = KOS_REPLY_NONE;
                     (void)kos_i2c_bus_close(&bus_);
                     (void)open();
                 }
-                int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
-                if (rc != 0)
-                {
-                    end(rc);
-                }
-                client = r.reply_to;
-                answer = 0u;
+                kos_server_next(&s, msg, sizeof(msg));
                 // A plain send is no request.
-                if (client != KOS_REPLY_NONE)
+                if (s.client != KOS_REPLY_NONE)
                 {
-                    answer = serve(r.badge, msg, r.len);
+                    s.answer = serve(s.in.badge, msg, s.in.len);
                 }
             }
         }

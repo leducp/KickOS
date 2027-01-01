@@ -10,6 +10,7 @@
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h>
 #include <kickos/sys/rights.h>
 
 #include <gtest/gtest.h>
@@ -29,8 +30,8 @@ namespace
     constexpr kos_cap_t SERVED = 0x41;
     constexpr kos_cap_t HOLD = 0x42;
     constexpr int64_t MS = 1000000;
-    constexpr int64_t START = 0x300000000; // past 32 bits, as the deadline of a BEGIN crosses in two words
-    constexpr int32_t BYTES = sizeof(struct kos_bus_rsp);
+    constexpr int64_t START = 0x300000000; // past 32 bits, so that a deadline cut to a word shows
+    constexpr int32_t BYTES = KOS_ANSWER_DATA;
 
     constexpr uint32_t client(uint32_t number, uint32_t selects)
     {
@@ -42,6 +43,8 @@ namespace
     constexpr uint32_t B = client(2u, (1u << 0) | (1u << 1) | (1u << KOS_SPI_CS_NONE));
 
     constexpr char const* SELECTS[] = {"flash", "sensor"};
+
+    constexpr int32_t RATE = 1000000; // of a Setting that names none
 
     using Calls = std::vector<std::string>;
     using Statuses = std::vector<int32_t>;
@@ -83,6 +86,7 @@ namespace
         int32_t begin_rc = 0;
         int32_t open_rc = 0;
         int64_t clock_until = 0; // of the last transfer
+        size_t clocked = 0u;     // the bytes of the transfers that went through
         // The pass, from 1, that answers `refusal`, 0 for none.
         size_t refused_pass = 0u;
         int32_t refusal = 0;
@@ -145,6 +149,7 @@ namespace
         {
             rx[i] = static_cast<unsigned char>(tx[i] + d->word_bits);
         }
+        g.clocked += len;
         return 0;
     }
 
@@ -181,6 +186,11 @@ namespace
 
 extern "C"
 {
+    [[noreturn]] void kos_thread_exit(int)
+    {
+        throw Done();
+    }
+
     [[noreturn]] void __wrap_exit(int status)
     {
         throw Exited{status};
@@ -296,10 +306,8 @@ namespace
         std::vector<unsigned char> out(sizeof(req));
         if (op == KOS_BUS_OP_BEGIN or op == KOS_BUS_OP_XFER)
         {
-            struct kos_bus_deadline const deadline = {
-                static_cast<uint32_t>(until.ns), static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32)};
-            out.resize(sizeof(req) + sizeof(deadline) + len);
-            memcpy(out.data() + sizeof(req), &deadline, sizeof(deadline));
+            out.resize(sizeof(req) + sizeof(until) + len);
+            memcpy(out.data() + sizeof(req), &until, sizeof(until));
         }
         memcpy(out.data(), &req, sizeof(req));
         return out;
@@ -357,30 +365,27 @@ namespace
         return g.status;
     }
 
-    // Each reply's status, or the count of the bytes that follow it.
+    // The result of each answer. Bytes follow that of a transfer alone, as many as it says.
     Statuses run(Queue every, Queue hold = {})
     {
         g.every = std::move(every);
         g.hold = std::move(hold);
         EXPECT_EQ(run_program({"/dev/spi1", "/svc/flash"}), -1) << "the program ended";
         Statuses out;
+        size_t came_back = 0u;
         for (std::vector<unsigned char> const& reply : g.replies)
         {
-            struct kos_bus_rsp rsp;
-            EXPECT_GE(reply.size(), sizeof(rsp));
-            memcpy(&rsp, reply.data(), sizeof(rsp));
-            EXPECT_EQ(reply.size(), sizeof(rsp) + rsp.len);
-            EXPECT_LE(rsp.status, 0);
-            if (rsp.status < 0)
+            int32_t result = 0;
+            EXPECT_GE(reply.size(), sizeof(result));
+            memcpy(&result, reply.data(), sizeof(result));
+            if (reply.size() != sizeof(result))
             {
-                EXPECT_EQ(rsp.len, 0u);
-                out.push_back(rsp.status);
+                EXPECT_EQ(static_cast<int64_t>(reply.size()), static_cast<int64_t>(sizeof(result)) + result);
+                came_back += reply.size() - sizeof(result);
             }
-            else
-            {
-                out.push_back(rsp.len);
-            }
+            out.push_back(result);
         }
+        EXPECT_EQ(came_back, g.clocked) << "the bytes of every transfer that went through";
         return out;
     }
 
@@ -466,16 +471,14 @@ namespace
         EXPECT_EQ(g.clock_until, in_ms(KOS_SPI_SERVED_DEADLINE_MAX_MS).ns);
         g = {};
         g.transfer_ns = 2000 * MS;
-        EXPECT_EQ(run({xfer(A, {}, 2u, 30), config(B)}), (Statuses{-KOS_ETIMEDOUT, 4}));
+        EXPECT_EQ(run({xfer(A, {}, 2u, 30), config(B)}), (Statuses{-KOS_ETIMEDOUT, RATE}));
         EXPECT_EQ(g.now, in_ms(30).ns) << "the next client waits no longer than that";
     }
 
     TEST_F(SpiProgram, a_chip_select_is_found_by_name_where_the_badge_has_it)
     {
         EXPECT_EQ(run({finds(B, "sensor"), finds(A, "flash"), finds(A, "sensor"), finds(A, "lost")}),
-                  (Statuses{1, 1, -KOS_EACCES, -KOS_ENOENT}));
-        EXPECT_EQ(g.replies[0][BYTES], 1u);
-        EXPECT_EQ(g.replies[1][BYTES], 0u);
+                  (Statuses{1, 0, -KOS_EACCES, -KOS_ENOENT}));
         EXPECT_TRUE(g.calls.empty());
         g = {};
         Arrival open_ended = finds(A, "flash");
@@ -486,12 +489,22 @@ namespace
                   (Statuses{-KOS_EINVAL, -KOS_EINVAL, -KOS_EACCES}));
     }
 
+    TEST_F(SpiProgram, a_client_that_was_given_nothing_is_refused_every_op)
+    {
+        for (uint32_t const nobody : {0u, client(1u, 0u), A & ~uint32_t{KOS_RIGHT_TRANSFER}})
+        {
+            g = {};
+            EXPECT_EQ(run({xfer(nobody), config(nobody), takes(nobody), ends(nobody), finds(nobody, "flash"),
+                           config(A)}),
+                      (Statuses{-KOS_EACCES, -KOS_EACCES, -KOS_EACCES, -KOS_EACCES, -KOS_EACCES, RATE}))
+                << nobody;
+            EXPECT_TRUE(g.calls.empty());
+        }
+    }
+
     TEST_F(SpiProgram, a_config_answers_the_rate_and_touches_nothing)
     {
-        EXPECT_EQ(run({config(A), config(A, {0u, 0u})}), (Statuses{4, -KOS_EINVAL})) << "the engine's refusal";
-        uint32_t hz = 0u;
-        memcpy(&hz, g.replies[0].data() + BYTES, sizeof(hz));
-        EXPECT_EQ(hz, 1000000u);
+        EXPECT_EQ(run({config(A), config(A, {0u, 0u})}), (Statuses{RATE, -KOS_EINVAL})) << "the engine's refusal";
         EXPECT_TRUE(g.calls.empty());
     }
 
@@ -592,7 +605,7 @@ namespace
     TEST_F(SpiProgram, a_failed_transfer_of_the_holder_frees_the_bus)
     {
         g.transfer_rc = -KOS_EIO;
-        EXPECT_EQ(run({takes(A), config(B)}, {xfer(A)}), (Statuses{0, -KOS_EIO, 4}));
+        EXPECT_EQ(run({takes(A), config(B)}, {xfer(A)}), (Statuses{0, -KOS_EIO, RATE}));
         EXPECT_EQ(g.now, START) << "before the deadline";
     }
 
@@ -650,7 +663,7 @@ namespace
     TEST_F(SpiProgram, a_transfer_of_the_holder_that_runs_into_its_own_deadline_frees_the_bus)
     {
         g.transfer_ns = 20 * MS;
-        EXPECT_EQ(run({takes(A), config(B)}, {xfer(A, {}, 1u, 10)}), (Statuses{0, -KOS_ETIMEDOUT, 4}));
+        EXPECT_EQ(run({takes(A), config(B)}, {xfer(A, {}, 1u, 10)}), (Statuses{0, -KOS_ETIMEDOUT, RATE}));
         EXPECT_EQ(g.now, in_ms(10).ns) << "well before the deadline of the transaction";
     }
 

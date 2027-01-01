@@ -56,7 +56,7 @@ extern "C"
         // The limits of a served bus, whose other clients wait meanwhile. The bytes of one transfer, its
         // reads included, which is what one message holds beside its header, its deadline and its segments:
         KOS_I2C_SERVED_LEN_MAX = KOS_EP_MSG_MAX - (int)sizeof(struct kos_bus_req)
-                                 - (int)sizeof(struct kos_bus_deadline)
+                                 - (int)sizeof(kos_monotonic_t)
                                  - KOS_I2C_SEG_MAX * (int)sizeof(struct kos_bus_seg),
         // and how far out a deadline may lie, in milliseconds.
         KOS_I2C_SERVED_DEADLINE_MAX_MS = 1000,
@@ -472,17 +472,8 @@ extern "C"
     // closes the handle alone: the controller runs on for the other clients of its service.
     int32_t kos_i2c_bus_close(struct kos_i2c_bus* b);
 
-    // Where `xferred` lives on the wire. bus.h names kos_bus_rsp.len "rx bytes following"; on an
-    // error return it is `xferred` instead. A write-only transaction makes the two disagree
-    // (three bytes transferred, no rx byte to follow), so the sign of `status` decides:
-    //
-    //   status >= 0   len is rx bytes following, and they follow.
-    //   status <  0   no reply payload follows, and len is `xferred`.
-    //
-    // A reader that sizes its copy by len without reading status reads bytes that are not
-    // there. An aborted transaction discards whatever an earlier read segment had stored: the
-    // transaction, not the segment, is the unit the client asked for. `status` carries the codes
-    // of kos_i2c_transfer unchanged, the NACK phase included.
+    // An aborted transaction discards whatever an earlier read segment had stored: the transaction, not
+    // the segment, is the unit the client asked for.
 
 #ifdef __cplusplus
 }

@@ -23,7 +23,7 @@ namespace
 {
     constexpr char BUS[] = "/svc/i2c";
     constexpr kos_cap_t BUS_EP = 2;
-    // Past 32 bits, so that the wire carries both words of a deadline.
+    // Past 32 bits, so that a deadline cut to a word shows.
     constexpr int64_t NOW = 0x500000007;
     constexpr kos_monotonic_t UNTIL = {NOW + 1000000};
     constexpr kos_monotonic_t FURTHEST = {NOW + int64_t{KOS_I2C_SERVED_DEADLINE_MAX_MS} * 1000000};
@@ -35,19 +35,19 @@ namespace
     std::vector<unsigned char> g_reply;
     int32_t g_call_rc = 0;
 
-    void reply(int16_t status, uint16_t len, std::vector<unsigned char> const& data = {})
+    void reply(int32_t result, std::vector<unsigned char> const& data = {})
     {
-        struct kos_bus_rsp const rsp = {status, len};
-        g_reply.resize(sizeof(rsp));
-        memcpy(g_reply.data(), &rsp, sizeof(rsp));
+        g_reply.resize(sizeof(result));
+        memcpy(g_reply.data(), &result, sizeof(result));
         g_reply.insert(g_reply.end(), data.begin(), data.end());
         g_call_rc = 0;
     }
 
-    std::vector<unsigned char> rate(uint32_t hz)
+    // What a failed transfer carries behind its result.
+    std::vector<unsigned char> moved(uint32_t count)
     {
-        std::vector<unsigned char> bytes(sizeof(hz));
-        memcpy(bytes.data(), &hz, sizeof(hz));
+        std::vector<unsigned char> bytes(sizeof(count));
+        memcpy(bytes.data(), &count, sizeof(count));
         return bytes;
     }
 
@@ -72,7 +72,7 @@ namespace
             g_calls = 0u;
             ASSERT_EQ(kos_i2c_bus_connect(&bus, BUS), 0);
             EXPECT_EQ(g_calls, 0u) << "the connect sends nothing";
-            reply(0, 4u, rate(95000u));
+            reply(95000);
             ASSERT_EQ(open(), 95000);
             g_calls = 0u;
         }
@@ -159,7 +159,7 @@ namespace
 
     TEST_F(I2cProxy, a_device_open_asks_for_the_rate_and_reports_the_one_answered)
     {
-        reply(0, 4u, rate(95000u));
+        reply(95000);
         EXPECT_EQ(open(), 95000);
         EXPECT_EQ(dev.hz, 95000u);
         ASSERT_EQ(g_request.size(), sizeof(struct kos_bus_req));
@@ -174,14 +174,10 @@ namespace
 
     TEST_F(I2cProxy, a_device_open_that_got_no_rate_leaves_a_closed_device)
     {
-        reply(0, 4u, rate(0u));
+        reply(0);
         EXPECT_EQ(open(), -KOS_EIO);
         EXPECT_EQ(dev.bus, nullptr);
-        reply(0, 4u, rate(0x80000000u));
-        EXPECT_EQ(open(), -KOS_EIO);
-        reply(0, 0u);
-        EXPECT_EQ(open(), -KOS_EIO);
-        reply(-KOS_EACCES, 0u);
+        reply(-KOS_EACCES);
         EXPECT_EQ(open(), -KOS_EACCES);
         g_call_rc = -KOS_ECONNREFUSED;
         EXPECT_EQ(open(), -KOS_ECONNREFUSED);
@@ -194,7 +190,7 @@ namespace
 
     TEST_F(I2cProxy, a_transfer_sends_its_setting_its_deadline_and_the_bytes_of_its_writes_alone)
     {
-        reply(0, 3u, {0xA1u, 0xA2u, 0xA3u});
+        reply(6, {0xA1u, 0xA2u, 0xA3u});
         EXPECT_EQ(transfer(), 6);
         EXPECT_EQ(xferred, 6u);
         EXPECT_EQ(g_until, UNTIL.ns);
@@ -208,9 +204,8 @@ namespace
         EXPECT_EQ(req.mode, KOS_BUS_ADDR_10BIT);
         EXPECT_EQ(req.device, 0u);
         EXPECT_EQ(req.word_bits, 0u);
-        struct kos_bus_deadline const deadline = sent<struct kos_bus_deadline>(sizeof(req));
-        EXPECT_EQ((static_cast<uint64_t>(deadline.hi) << 32) | deadline.lo, static_cast<uint64_t>(UNTIL.ns));
-        size_t const segs = sizeof(req) + sizeof(deadline);
+        EXPECT_EQ(sent<kos_monotonic_t>(sizeof(req)).ns, UNTIL.ns);
+        size_t const segs = sizeof(req) + sizeof(kos_monotonic_t);
         EXPECT_EQ(sent<struct kos_bus_seg>(segs + sizeof(struct kos_bus_seg)).flags,
                   KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP);
         std::vector<unsigned char> const bytes(g_request.begin() + segs + 3u * sizeof(struct kos_bus_seg),
@@ -223,13 +218,16 @@ namespace
 
     TEST_F(I2cProxy, a_failed_transfer_counts_what_the_service_counted)
     {
-        reply(-KOS_EIO, 1u);
+        reply(-KOS_EIO, moved(1u));
         EXPECT_EQ(transfer(), -KOS_EIO);
         EXPECT_EQ(xferred, 1u);
-        reply(-KOS_ENXIO, 0u);
+        reply(-KOS_ENXIO, moved(0u));
         EXPECT_EQ(transfer(), -KOS_ENXIO);
         EXPECT_EQ(xferred, 0u);
-        reply(-KOS_EIO, 7u);
+        reply(-KOS_EACCES);
+        EXPECT_EQ(transfer(), -KOS_EACCES);
+        EXPECT_EQ(xferred, 0u);
+        reply(-KOS_EIO, moved(7u));
         EXPECT_EQ(transfer(), -KOS_EIO);
         EXPECT_EQ(xferred, 0u) << "a count past the transfer proves nothing";
         for (int32_t const rc : {-KOS_ETIMEDOUT, -KOS_EPIPE, -KOS_ECONNREFUSED})
@@ -243,12 +241,12 @@ namespace
 
     TEST_F(I2cProxy, a_reply_of_another_length_is_eio)
     {
-        reply(0, 2u, {1u, 2u});
+        reply(6, {1u, 2u});
         EXPECT_EQ(transfer(), -KOS_EIO) << "fewer bytes than the reads asked";
-        reply(0, 3u, {1u, 2u});
-        EXPECT_EQ(transfer(), -KOS_EIO) << "a header that promises more than came";
+        reply(5, {1u, 2u, 3u});
+        EXPECT_EQ(transfer(), -KOS_EIO) << "fewer bytes than the transfer has";
         g_reply.resize(2u);
-        EXPECT_EQ(transfer(), -KOS_EIO) << "no whole header";
+        EXPECT_EQ(transfer(), -KOS_EIO) << "no whole result";
         EXPECT_EQ(xferred, 0u);
     }
 
@@ -261,7 +259,7 @@ namespace
         EXPECT_EQ(xferred, 0u);
         EXPECT_EQ(g_calls, 0u);
 
-        reply(0, 3u, {0xA1u, 0xA2u, 0xA3u});
+        reply(6, {0xA1u, 0xA2u, 0xA3u});
         EXPECT_EQ(transfer(FURTHEST), 6);
         EXPECT_EQ(g_calls, 1u);
 
@@ -294,7 +292,7 @@ namespace
         struct kos_bus_seg seg[KOS_I2C_SEG_MAX] = {};
         seg[0].len = KOS_I2C_SERVED_LEN_MAX;
         seg[KOS_I2C_SEG_MAX - 1].flags = KOS_BUS_SEG_STOP;
-        reply(0, 0u);
+        reply(KOS_I2C_SERVED_LEN_MAX);
         EXPECT_EQ(kos_i2c_transfer(&dev, seg, KOS_I2C_SEG_MAX, bytes, sizeof(bytes), UNTIL, &xferred),
                   KOS_I2C_SERVED_LEN_MAX);
         EXPECT_EQ(g_request.size(), static_cast<size_t>(KOS_EP_MSG_MAX));

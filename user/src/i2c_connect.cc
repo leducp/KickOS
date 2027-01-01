@@ -8,10 +8,11 @@
 
 #include <kickos/driver/i2c_calls.h>
 
-#include <kickos/sys.h>       // kos_call, KOS_EP_MSG_MAX
+#include <kickos/sys.h>
 #include <kickos/sys/bus.h>   // the messages
 #include <kickos/sys/bytes.h> // mem_copy
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -37,32 +38,6 @@ namespace
         return req;
     }
 
-    // Sends the `len` bytes of `msg`, KOS_EP_MSG_MAX bytes long, and reads the header of the reply back from it.
-    // Returns the bytes that came behind that header, or what the call or the service answered.
-    int32_t ask(kos_cap_t ep, unsigned char* msg, size_t len, kos_monotonic_t until, struct kos_bus_rsp* rsp)
-    {
-        *rsp = {};
-        int32_t const rc = kos_call(ep, msg, len, KOS_EP_MSG_MAX, until);
-        if (rc < 0)
-        {
-            return rc;
-        }
-        if (static_cast<size_t>(rc) < sizeof(*rsp))
-        {
-            return -KOS_EIO;
-        }
-        mem_copy(rsp, msg, sizeof(*rsp));
-        if (rsp->status < 0)
-        {
-            return rsp->status;
-        }
-        if (rsp->len != static_cast<size_t>(rc) - sizeof(*rsp))
-        {
-            return -KOS_EIO;
-        }
-        return rsp->len;
-    }
-
     int32_t device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b, struct kos_i2c_device_config const* cfg)
     {
         // Whether its controller sends 10-bit addresses is the service's to say.
@@ -76,26 +51,18 @@ namespace
         d->addr = cfg->addr;
         d->mode = cfg->mode;
 
-        unsigned char msg[KOS_EP_MSG_MAX];
-        struct kos_bus_req const req = request(KOS_BUS_OP_CONFIG, d, 0u);
-        mem_copy(msg, &req, sizeof(req));
-        struct kos_bus_rsp rsp;
-        int32_t const got = ask(b->ep, msg, sizeof(req), KOS_NEVER, &rsp);
-        if (got < 0)
+        struct kos_bus_req msg = request(KOS_BUS_OP_CONFIG, d, 0u);
+        int32_t const hz = kos_request_call(b->ep, &msg, sizeof(msg), sizeof(msg), KOS_NEVER, nullptr);
+        if (hz < 0)
         {
-            return got;
+            return hz;
         }
-        uint32_t hz = 0u;
-        if (static_cast<size_t>(got) == sizeof(hz))
-        {
-            mem_copy(&hz, msg + sizeof(rsp), sizeof(hz));
-        }
-        if (hz == 0u or hz > static_cast<uint32_t>(INT32_MAX))
+        if (hz == 0)
         {
             return -KOS_EIO; // no rate came: never echo the request
         }
-        d->hz = hz;
-        return static_cast<int32_t>(hz);
+        d->hz = static_cast<uint32_t>(hz);
+        return hz;
     }
 
     bool reads(struct kos_bus_seg const& seg)
@@ -108,15 +75,12 @@ namespace
     {
         unsigned char msg[KOS_EP_MSG_MAX];
         struct kos_bus_req const req = request(KOS_BUS_OP_XFER, d, nseg);
-        struct kos_bus_deadline deadline;
-        deadline.lo = static_cast<uint32_t>(until.ns);
-        deadline.hi = static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32);
         size_t const segs = nseg * sizeof(struct kos_bus_seg);
         mem_copy(msg, &req, sizeof(req));
-        mem_copy(msg + sizeof(req), &deadline, sizeof(deadline));
-        mem_copy(msg + sizeof(req) + sizeof(deadline), seg, segs);
+        mem_copy(msg + sizeof(req), &until, sizeof(until));
+        mem_copy(msg + sizeof(req) + sizeof(until), seg, segs);
 
-        size_t sent = sizeof(req) + sizeof(deadline) + segs;
+        size_t sent = sizeof(req) + sizeof(until) + segs;
         uint32_t at = 0u;
         uint32_t wanted = 0u;
         for (uint8_t i = 0u; i < nseg; i++)
@@ -133,21 +97,26 @@ namespace
             at += seg[i].len;
         }
 
-        struct kos_bus_rsp rsp;
-        int32_t const got = ask(d->bus->ep, msg, sent, until, &rsp);
-        if (got < 0)
+        size_t data = 0u;
+        int32_t const rc = kos_request_call(d->bus->ep, msg, sent, sizeof(msg), until, &data);
+        if (rc < 0)
         {
-            if (rsp.status < 0 and rsp.len <= len)
+            uint32_t moved = 0u;
+            if (data == sizeof(moved))
             {
-                *xferred = rsp.len;
+                mem_copy(&moved, msg + KOS_ANSWER_DATA, sizeof(moved));
             }
-            return got;
+            if (moved <= len)
+            {
+                *xferred = moved;
+            }
+            return rc;
         }
-        if (static_cast<uint32_t>(got) != wanted)
+        if (static_cast<uint32_t>(rc) != len or data != wanted)
         {
             return -KOS_EIO;
         }
-        unsigned char const* from = msg + sizeof(rsp);
+        unsigned char const* from = msg + KOS_ANSWER_DATA;
         at = 0u;
         for (uint8_t i = 0u; i < nseg; i++)
         {

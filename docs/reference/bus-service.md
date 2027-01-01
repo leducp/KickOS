@@ -4,7 +4,7 @@
 
 The exact wire contract a client and an unprivileged bus driver exchange 1:1 over a
 `kos_call` endpoint (`ipc-call-reply.md` is the transport). Code source of truth:
-`user/include/kickos/sys/bus.h` (the wire ABI), `user/include/kickos/driver/spi.h` (the SPI CLASS this
+`user/include/kickos/sys/bus.h` (the requests), `user/include/kickos/sys/request.h` (the answers), `user/include/kickos/driver/spi.h` (the SPI CLASS this
 protocol serialises), `system/driver/front/spi_front.cc` (the opens of a bus the task drives itself),
 `user/src/spi_connect.cc` (the connect to a served bus, and its calls), `user/src/spi_calls.cc` (the calls on
 either), `system/service/spi/spi.cc` (the `spi` program, which serves a bus), for I2C
@@ -28,8 +28,10 @@ distinct:
   the search for a chip select wait however long that takes. The call is refused `-KOS_ECONNREFUSED` once no receiver can come. A
   driver that dies holding the request answers `-KOS_EPIPE`, and the client cannot tell whether the
   transfer clocked.
-- **`kos_bus_rsp.status`** -- the SERVICE-level outcome (the driver's own result), only
+- **The result of the answer** -- the SERVICE-level outcome (the driver's own), only
   meaningful once `kos_call` returned `>= 0`.
+
+`kos_request_call` makes the call and gives the one or the other, so a client sees one negative code.
 
 ## Wire structs
 
@@ -49,11 +51,7 @@ kernel-copied within one machine and never crosses a link). Sizes are locked by
         uint8_t  word_bits;       // SPI frame size, 0 for 8
     };
 
-    struct kos_bus_deadline       // 8 bytes -- follows the header of an XFER and of an SPI BEGIN, and of no other op
-    {
-        uint32_t lo;              // a kos_monotonic_t in two words
-        uint32_t hi;
-    };
+    kos_monotonic_t               // 8 bytes -- the deadline, behind the header of an XFER and of an SPI BEGIN, and of no other op
 
     struct kos_bus_seg            // 4 bytes -- nseg of these follow the deadline of an I2C XFER
     {
@@ -62,19 +60,27 @@ kernel-copied within one machine and never crosses a link). Sizes are locked by
         uint8_t  rsv;
     };
 
-    struct kos_bus_rsp            // 4 bytes -- reply header; rx bytes follow
-    {
-        int16_t  status;          // 0, or a negative KOS_E*-taxonomy service error
-        uint16_t len;             // rx bytes following
-    };
+An answer is that of a system call (`<kickos/sys/request.h>`): an `int32_t` result, 0 or more, or a negative `-KOS_E*`,
+then the data, as long as the message goes on.
+
+| op | result | data |
+|---|---|---|
+| `XFER`, SPI | the bytes of the transfer | the bytes that came in, as many |
+| `XFER`, I2C | the bytes of the transfer, writes and reads | the bytes of the segments that read, one after the other |
+| `XFER`, I2C, refused or failed by the engine | the error | a `uint32_t`: the payload bytes that went through before |
+| `CONFIG` | the rate in hertz | none |
+| `CS_FIND` | the number of the chip select | none |
+| `BEGIN`, `END` | 0 | none |
+
+Every other refusal is an error with no data.
 
 Enums (`bus.h`): `KOS_BUS_SEG_MAX = 8`; `KOS_BUS_SEG_RD = 1<<0` / `KOS_BUS_SEG_STOP = 1<<1`; mode
 bits `CPOL=1<<0` / `CPHA=1<<1` / `LSB_FIRST=1<<2` (SPI) and `ADDR_10BIT=1<<0` (I2C -- overlaps CPOL;
-distinct protos). `proto` is a sanity tag: a driver rejects a mismatch with `status = -KOS_EINVAL`.
+distinct protos). `proto` is a sanity tag: a driver rejects a mismatch with `-KOS_EINVAL`.
 
 ## Framing and the inline budget
 
-A transfer is `kos_bus_req` (12 B) + `kos_bus_deadline` (8 B) + the payload bytes, all in one message capped by
+A transfer is `kos_bus_req` (12 B) + the deadline (8 B) + the payload bytes, all in one message capped by
 `KOS_EP_MSG_MAX` (256). For SPI that leaves 236 B of data, `KOS_SPI_SERVED_LEN_MAX`. The class refuses a longer
 transfer on a served bus with `-KOS_EMSGSIZE`, before it sends anything. A longer exchange under one chip select is a
 transaction of several transfers. A bus the task drives itself has no limit: its bytes go in no message. There is
@@ -83,7 +89,8 @@ no shared-buffer path. An I2C transfer has its segments too, 8 * 4 B at most, so
 `kos_bus_seg.len` is the one limit: 65535 B in a segment, and eight of those in a transfer.
 
 A client must size `recv_cap` (its `kos_call` reply capacity) at least
-`sizeof(kos_bus_rsp) + expected_rx`.
+`KOS_ANSWER_DATA + expected_rx`, and for an I2C transfer at least `KOS_ANSWER_DATA + 4`, which holds the count of
+a failed one.
 
 ## The payload
 
@@ -108,7 +115,7 @@ The canonical register access is a write-then-read: `nseg = 2`, segment 0
 `{ len = reg-addr bytes, flags = 0 }` (write), segment 1
 `{ len = n, flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP }` (read-then-STOP), with a repeated
 START between them (STOP absent on segment 0). A NACK aborts the transaction and surfaces
-as a negative `kos_bus_rsp.status` with `len` = bytes actually transferred before the NACK,
+as a negative result whose data is the count of the bytes transferred before the NACK,
 a lower bound that never over-counts. No CS concept exists on I2C. Two controllers have an engine: the RX72M's dedicated RIICa block
 (`system/driver/rx72m/i2c/riic.cc`) and the DW_apb_i2c of the CV1800B (`system/driver/dw_i2c/dw_i2c.cc`),
 of which any chip that has the block can take the engine. They differ where the class leaves it to the
@@ -133,20 +140,14 @@ reading a register first writes its number. The presence probe is a write too. O
 controller it reads one byte on the wire and drops it, so **a client with `write` alone can cause a read there**, which matters
 for a device where a read changes something.
 
-**`kos_bus_rsp.len` is read against the SIGN of `status`, and an error reply carries no
-payload.** On the error path (`status < 0`) the reply carries NO rx bytes and `len` is the
-bytes transferred before the failure; a reader must branch on the sign of `status` before
-sizing any copy. The two readings of that field, "rx bytes following" and "bytes transferred
-before the NACK", disagree outright on a write-only transaction, where three bytes can be
-transferred with no rx byte to follow. The consequence is deliberate rather than overlooked:
-an aborted transaction discards whatever an earlier read segment had already stored, because
-the transaction and not the segment is the unit the client asked for, and the alternative
-costs the 4-byte reply header a second count it has no room for.
+**A failed transfer brings no byte back.** An aborted transaction discards whatever an earlier read
+segment had already stored, because the transaction and not the segment is the unit the client asked for.
+The data of its answer is the count alone.
 
 **The count is PAYLOAD bytes.** A segment's address byte is not payload and is never
 included, and neither is the byte the NACK refused: the count is the position OF the NACK,
 so a NACK in the address phase lands on a segment boundary. A datasheet describing three acknowledged bytes before
-the refusal (a device-select byte plus two address bytes) therefore corresponds to `len` = 2.
+the refusal (a device-select byte plus two address bytes) therefore corresponds to a count of 2.
 The same count is what a local engine hands back through the `xferred` out-parameter of
 `kos_i2c_transfer`.
 
@@ -161,7 +162,7 @@ refuse the probe unless it reads this.
 
 > **An address NACK is `-KOS_ENXIO` and a data NACK is `-KOS_EIO`.** `kos_i2c_transfer` in
 > `user/include/kickos/driver/i2c.h` lists every code. A bus service serialising this contract
-> puts the same code in `kos_bus_rsp.status`.
+> answers the same code.
 >
 > **An SPI controller that stops moving bytes is `-KOS_EIO`**, and `-KOS_ETIMEDOUT` is the caller's deadline
 > alone: the answer says which of the two came first. The K64F DSPI engine ends a
@@ -258,7 +259,7 @@ The init mints each client's copies with `kos_endpoint_badge` from the endpoints
 delegates them `SIGNAL` only, and closes its own once the task holds them. A client cannot pass its copy on,
 a task's create refusing a source without `CAP_TRANSFER`, and a copy cannot mint another badge.
 
-A chip select or an address outside the caller's badge, or a missing right, is `status = -KOS_EACCES`, whatever the op.
+A chip select or an address outside the caller's badge, or a missing right, is `-KOS_EACCES`, whatever the op.
 
 ## One setting per task and device
 
@@ -274,8 +275,7 @@ engine asks the kernel for its clock, one system call, and divides twice for any
 The DSPI engine asks too, and tries eight dividers. The DW_apb_ssi engine asks and divides once for its divider.
 
 `KOS_BUS_OP_CONFIG` is `kos_spi_device_open` on a served bus: the service checks the request's setting and
-answers the bit clock it gives, rounded DOWN, as a `kos_bus_rsp` header (`status = 0`, `len = 4`) and a
-`uint32_t`. It stores nothing and touches no register. No highest speed and no mode is enforced: what suits a
+answers the bit clock it gives, rounded DOWN, as its result. It stores nothing and touches no register. No highest speed and no mode is enforced: what suits a
 device is its clients' to know.
 
 What is per device depends on where the controller keeps each field, because the task that drives it is UNPRIVILEGED:
@@ -430,13 +430,13 @@ falls with the first word, not at the begin.
 
 **Every call is answered on EVERY loop path.** A malformed request (bad `proto` / `op`
 / `nseg`, segment lengths exceeding the message, a deadline cut short or too far out) gets an immediate
-`kos_reply` carrying `status = -KOS_EINVAL`, an I2C transfer longer than `KOS_I2C_SERVED_LEN_MAX`, whose reply might not
-fit the wire, one carrying `-KOS_EMSGSIZE`, and a chip select or an address outside the caller's badge, or a right the op
-needs that its badge lacks, one carrying `-KOS_EACCES`. A call left unanswered parks the client forever (until the
-driver dies). The service loop is: `kos_reply_recv` a request; if the `reply_to` of its
-`struct kos_recv` is `KOS_REPLY_NONE` it is a plain send (not this protocol) -- ignore;
-otherwise run the class transaction under the MMIO grant and answer a `kos_bus_rsp` on the
-next pass.
+answer of `-KOS_EINVAL`, an I2C transfer longer than `KOS_I2C_SERVED_LEN_MAX`, whose reply might not
+fit the wire, one of `-KOS_EMSGSIZE`, and a chip select or an address outside the caller's badge, or a right the op
+needs that its badge lacks, one of `-KOS_EACCES`. A call left unanswered parks the client forever (until the
+driver dies). The service loop is the one of `<kickos/sys/server.h>` ([ipc-call-reply.md](ipc-call-reply.md), *The
+library of a server*): `kos_server_next` brings a message; if the `client` of the `struct kos_server` is then
+`KOS_REPLY_NONE` it is a plain send (not this protocol) -- ignore; otherwise run the class transaction under the MMIO
+grant and leave the answer for the next turn.
 
 ## The `spi` program
 

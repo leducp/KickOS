@@ -48,7 +48,8 @@ The pieces, all in the tree:
   the service.
 - **The calls** (`user/src/spi_calls.cc`): each goes to the engine or to the proxy, whichever the bus
   records.
-- **The wire format** (`user/include/kickos/sys/bus.h`): the request and reply structs.
+- **The wire format** (`user/include/kickos/sys/bus.h`, `user/include/kickos/sys/request.h`): the request, and the
+  form of an answer.
 - **The client** (`user/apps/frdmk64f/k64dspi/main.cc`): `main`.
 
 No emulator in this tree models the K64F, so nothing in this chapter was run under gdb. Two kinds
@@ -426,35 +427,33 @@ DSPI0 register map](../reference/bus-service.md)
 The bus is open. The driver enters `run` and never leaves it while the system runs:
 
 ```cpp
-            kos_reply_t client = KOS_REPLY_NONE;
-            size_t answer = 0u;
+            struct kos_server s;
+            kos_server_open(&s, path);
+            kos_cap_t const every = s.in.ep;
+            // ...
             while (true)
             {
                 // ... the end of a client's transaction whose deadline passed
-                struct kos_recv r = {};
-                r.until = KOS_NEVER;
-                r.ep = every;
+                s.in.until = KOS_NEVER;
+                s.in.ep = every;
                 if (held())
                 {
                     // The other clients wait on the first endpoint, in the kernel's queue.
-                    r.until = until_;
-                    r.ep = hold;
+                    s.in.until = until_;
+                    s.in.ep = hold;
                 }
-                int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
-                // ...
-                client = r.reply_to;
-                answer = 0u;
+                kos_server_next(&s, msg, sizeof(msg));
                 // A plain send is no request.
-                if (client != KOS_REPLY_NONE)
+                if (s.client != KOS_REPLY_NONE)
                 {
-                    answer = serve(r.badge, msg, r.len);
+                    s.answer = serve(s.in.badge, msg, s.in.len);
                 }
             }
 ```
 
-`kos_reply_recv` is the fused "reply to the last caller, then wait for the next one" syscall. On
-the first pass there is no caller yet (`client` is `KOS_REPLY_NONE`), so it only waits, on the
-endpoint `every`, which `kos_find_served("/dev/spi0", &every)` found in the slot the task's create
+`kos_server_next` is a few lines of library (`user/src/server.cc`) around `kos_reply_recv`, the fused "reply to the
+last caller, then wait for the next one" syscall. On the first pass there is no caller yet (`client` is
+`KOS_REPLY_NONE`), so it only waits, on the endpoint `every`, which `kos_server_open` found in the slot the task's create
 put it in. The thread parks ([05, Stop 3](05-call-and-reply.md)). This client opens no transaction, so
 `held()` is never true here and the loop stays on that endpoint. The open transaction is the one thing the driver
 remembers from a request to the next: it keeps nothing of its clients or of their devices.
@@ -473,7 +472,7 @@ capability: source a copy of the init's endpoint capability that carries the cli
 endpoint, and since its copies carry no `KOS_CAP_TRANSFER`, it cannot pass them on.
 
 **Try it:** in the image, `start`, `run` and `serve` are inlined into the driver's `main`: the disassembly in Stop 12
-shows it calling `kos_spi_bus_open`, then `kos_reply_recv`. On a board,
+shows it calling `kos_spi_bus_open`, `kos_server_open`, then `kos_server_next`. On a board,
 `break kickos::task_note_receive`, `continue`: the first stop is the driver's first
 receive (nothing else in this system receives on a watched endpoint). Then `break main`,
 `continue`, and `p *kos_self()` to see the client's table entry (`priority = 9`, `cap_grant_count = 2`).
@@ -513,7 +512,7 @@ So `open_device`'s two class calls end like this:
 - **`kos_spi_device_open`** asks for a device: SPI mode 0, 8-bit words, 10 MHz, on the board's chip select 0,
   which is `PTC4`. (`kos_spi_cs_find(&bus, "PTC4", &cs)` would give that 0 for the name.) The proxy sends it as a
   `KOS_BUS_OP_CONFIG` request, a `kos_bus_req` header of 12 bytes and nothing else (`request` writes `proto = KOS_BUS_SPI`, `op`, `device = 0`, the rate, the mode and the word
-  size). It calls with `kos_call(ep, buf, 12, 20, KOS_NEVER)`. The driver tries the setting on its own engine
+  size). It calls with `kos_request_call(ep, msg, 12, 20, KOS_NEVER, nullptr)`, which is a `kos_call` of the same lengths. The driver tries the setting on its own engine
   (Stop 8 shows how
   it dispatches) and replies the bit clock the controller will really run at; the proxy
   stores that in `d->hz` and returns it. The class contract forbids echoing the request back: if
@@ -526,14 +525,14 @@ transfer carries it again, so the driver has nothing to remember and no client c
 
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image2_text $PROXY --disassemble=main | grep -E '\bbl\b' | head -8
-   150e2:	bl	1595c <kos_spi_bus_connect>
-   150f2:	bl	16194 <ksnprintf>
-   150f8:	bl	15474 <kos_print>
-   15114:	bl	154e4 <kos_spi_device_open>
-   1512a:	bl	16194 <ksnprintf>
-   15130:	bl	15474 <kos_print>
-   1514c:	bl	15438 <kickos_monotonic_now>
-   15176:	bl	15514 <kos_spi_transfer>
+   15452:	bl	15c5c <kos_spi_bus_connect>
+   15462:	bl	164d8 <ksnprintf>
+   15468:	bl	157e4 <kos_print>
+   15484:	bl	15870 <kos_spi_device_open>
+   1549a:	bl	164d8 <ksnprintf>
+   154a0:	bl	157e4 <kos_print>
+   154bc:	bl	157a8 <kickos_monotonic_now>
+   154e6:	bl	158a0 <kos_spi_transfer>
 ```
 
 On a board: `break kos_spi_device_open`, `continue`, `finish`. Expect the return value in `$r0` to
@@ -567,7 +566,8 @@ The proxy's transfer:
         mem_copy(msg + framing, tx, len);
     }
     // ... else zeros
-    int32_t const got = reply_payload(msg, kos_call(ep, msg, framing + len, sizeof(msg), until), &off);
+    size_t data = 0u;
+    int32_t const rc = kos_request_call(ep, msg, framing + len, sizeof(msg), until, &data);
 ```
 
 The message is `kos_bus_req` (12 bytes), the deadline (8 bytes), then the 7 payload bytes: 27 bytes in all. The reply
@@ -587,16 +587,15 @@ wait for this one. On a bus of its own the client has neither limit, for nobody 
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image2_text $PROXY \
     --disassemble='kickos::spi::proxy::(anonymous namespace)::transfer(kos_spi_device*, unsigned char const*, unsigned char*, unsigned long, kos_monotonic_t)' \
     | grep -E '\bbl\b'
-   158a8:	bl	155f0 <mem_copy(void*, void const*, unsigned int)>
-   158b6:	bl	155f0 <mem_copy(void*, void const*, unsigned int)>
-   158da:	bl	155f0 <mem_copy(void*, void const*, unsigned int)>
-   15900:	bl	1539c <kos_call>
-   1590a:	bl	15606 <kickos::spi::proxy::(anonymous namespace)::reply_payload(unsigned char const*, long, unsigned int*) [clone .constprop.0]>
-   15920:	bl	15438 <kickos_monotonic_now>
-   1594a:	bl	155f0 <mem_copy(void*, void const*, unsigned int)>
+   15bac:	bl	1598c <mem_copy(void*, void const*, unsigned int)>
+   15bba:	bl	1598c <mem_copy(void*, void const*, unsigned int)>
+   15bda:	bl	1598c <mem_copy(void*, void const*, unsigned int)>
+   15c06:	bl	15ca0 <kos_request_call>
+   15c1c:	bl	157a8 <kickos_monotonic_now>
+   15c48:	bl	1598c <mem_copy(void*, void const*, unsigned int)>
 ```
 
-Three copies in (header, deadline, payload), the call, the reading of the reply's header, then the copy of the
+Three copies in (header, deadline, payload), the call, which reads the result of the answer too, then the copy of the
 received bytes back out. The clock is read only after a refusal inside a transaction. The proxy has no register
 access at all.
 
@@ -625,20 +624,20 @@ The client runs at priority 9 and the driver at 12, so the driver already outran
 The priority the call lends ([05, Stop 6](05-call-and-reply.md)) changes nothing here; it matters
 when a higher-priority client calls a lower-priority service.
 
-The driver wakes in `kos_reply_recv` with `r.len = 27` and the reply address in
-`r.reply_to`, and calls `serve`. `admit` checks the header (`proto`, `op`), and that the request's
+The driver comes back from `kos_server_next` with `s.in.len = 27` and the reply address in
+`s.client`, and calls `serve`. `admit` checks the header (`proto`, `op`), and that the request's
 badge grants the chip select it names (`select_granted`) and the right it needs (`kos_badge_grants`): a request
 naming a chip select the composition did not give this client is answered `-KOS_EACCES` before anything else of it is
 read. `serve_any` then makes a device handle from the setting in the request, with the class's own
 `kos_spi_device_open`. `transfer` reads the deadline and checks it once more, a client being free to write its message
 itself: the driver's bus is its own, where the class would take any. The length of the payload is what is left of the
-message. It moves the payload down to just after where the 4-byte reply header will go, and runs the transfer on that
+message. It moves the payload down to just after where the 4-byte result will go, and runs the transfer on that
 handle:
 
 ```cpp
-    unsigned char* const data = msg + sizeof(struct kos_bus_rsp);
-    memmove(data, msg + framing, len);
-    rc = kos_spi_transfer(dev, data, data, len, until);
+    unsigned char* const bytes = msg + KOS_ANSWER_DATA;
+    memmove(bytes, msg + FRAMING, len);
+    rc = kos_spi_transfer(dev, bytes, bytes, len, until);
 ```
 
 The handle is on the driver's own bus, whose table holds the `transfer` of `spi_front.cc`: `select`, `clock`,
@@ -701,12 +700,12 @@ line. The XMC4800 engine at the end of this chapter takes that interrupt-paced r
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY \
     --disassemble='kickos::spi::engine::clock(kos_spi_device*, unsigned char const*, unsigned char*, unsigned long, kos_monotonic_t, bool)' \
     | grep -E 'str\s.*\[r6|r6, #56|0xc000|bl\b'
-   1349a:	bl	130f8 <(anonymous namespace)::frame_bus_clocks(unsigned long)>
-   134ce:	bl	135b0 <kickos::mk64f::driver::dspi_rx_count(unsigned int)>
-   134e0:	bl	139d0 <kickos_monotonic_now>
-   134f6:	ldr	r1, [r6, #56]	@ 0x38
-   13512:	ands.w	r1, r1, #49152	@ 0xc000
-   1351c:	str	r0, [r6, #52]	@ 0x34
+   136fa:	bl	13310 <(anonymous namespace)::frame_bus_clocks(unsigned long)>
+   1372e:	bl	137e6 <kickos::mk64f::driver::dspi_rx_count(unsigned int)>
+   13740:	bl	13c20 <kickos_monotonic_now>
+   13756:	ldr	r1, [r6, #56]	@ 0x38
+   13772:	ands.w	r1, r1, #49152	@ 0xc000
+   1377c:	str	r0, [r6, #52]	@ 0x34
 ```
 
 `r6` is the window base. `#56` (`0x38`) is `POPR_OFFSET` and `#52` (`0x34`) is `PUSHR_OFFSET`. The compiler
@@ -725,62 +724,58 @@ capability](../book/the-fast-path-is-the-capability-gpio-direct-mmio.md),
 [05](05-call-and-reply.md) (the rendezvous), [07](07-interrupt-to-a-driver.md) (the
 interrupt-paced alternative)
 
-### Stop 9: the reply, and its two status channels
+### Stop 9: the answer, and its two status channels
 **Where:** `system/service/spi/spi.cc`, `serve` (its tail) and `run`; `kernel/syscall/syscall_ipc.cc`,
-`endpoint_reply_recv`; `user/src/spi_connect.cc`, `reply_payload`
+`endpoint_reply_recv`; `user/src/request.cc`, `kos_request_call`
 
-`serve` writes a `kos_bus_rsp` over the start of the same buffer: `status = 0`, `len = 7`,
-followed by the 7 received bytes already in place. It returns 11, the reply's length. The reply is
-not sent from `serve`: `run` keeps the reply address and the length, and sends them
-as the first half of its next `kos_reply_recv`. One syscall answers this client and waits for the
+`serve` writes the result over the start of the same buffer with `kos_answer_put`: 7, the bytes of the transfer,
+in front of the 7 received bytes already in place. It returns 11, the answer's length. The answer is
+not sent from `serve`: `run` leaves the length in `s.answer`, beside the reply address in `s.client`, and both go
+in the first half of its next `kos_server_next`. One syscall answers this client and waits for the
 next one. The kernel copies the 11 bytes into the client's `msg` (a call is in place: the reply
 lands in the buffer the request left from), wakes the client and
 parks the driver ([05, Stop 8](05-call-and-reply.md)).
 
-Every path through `serve` returns a length, the refusals included, whose header has a negative status and no
-payload. That is the driver's half of the call contract:
+Every path through `serve` returns a length, the refusals included, which are a negative result and no
+data. That is the driver's half of the call contract:
 a call the loop forgot to answer would leave its client parked for good.
 
 The client now holds two answers, and they mean different things:
 
 ```cpp
-    int32_t reply_payload(unsigned char const* buf, int32_t rc, size_t* off)
+    int32_t const got = kos_call(ep, msg, len, size, until);
+    if (got < 0)
     {
-        if (rc < 0)
-        {
-            return rc;
-        }
-        if (static_cast<size_t>(rc) < sizeof(struct kos_bus_rsp))
-        {
-            return -KOS_EIO; // reply too short to carry a status header
-        }
-        struct kos_bus_rsp rsp;
-        mem_copy(&rsp, buf, sizeof(rsp));
-        if (rsp.status < 0)
-        {
-            return rsp.status;
-        }
+        return got;
+    }
+    int32_t result = 0;
+    if (static_cast<size_t>(got) < sizeof(result))
+    {
+        return -KOS_EIO;
+    }
+    memcpy(&result, msg, sizeof(result));
+    // ... the length of the data, got - sizeof(result)
+    return result;
 ```
 
 - **`kos_call`'s return** is the kernel's answer: did the call reach a receiver and come back.
-  Here it is 11, the reply's length. A negative value means the transport failed (Stop 12 shows
+  Here it is 11, the answer's length. A negative value means the transport failed (Stop 12 shows
   `-KOS_EPIPE` and `-KOS_ECONNREFUSED`), and then there is no reply to read.
-- **`kos_bus_rsp.status`** is the service's answer: did the transaction succeed. It means
+- **The result** is the service's answer: did the transaction succeed. It means
   something only when the call itself succeeded.
 
 A concrete case where they differ: open a device with `mode = 0x08`, a bit no mode has. The engine
 refuses it. The call goes through fine,
-`kos_call` returns 4, and `status` is `-KOS_EINVAL`. The proxy folds both into one negative return
-for the class caller, so the client sees the same codes its own engine would return.
+`kos_call` returns 4, and the result is `-KOS_EINVAL`. `kos_request_call` folds both into one negative return
+for its caller, so the client sees the same codes its own engine would return.
 
-The proxy's `transfer` then checks the reply carries exactly `len` bytes (a full-duplex
+The proxy's `transfer` then checks that the result and the data are exactly `len` bytes (a full-duplex
 transfer that clocked returns as many bytes as it sent), copies them into the caller's `rx`, and
 returns 0: a transfer is whole or it is refused.
 
-**Try it:** `reply_payload` is inlined into its callers (`nm` does not list it), so stop on the
-call instead. On a board: `break kos_call`, `continue` to the transfer (the second stop),
+**Try it:** on a board: `break kos_call`, `continue` to the transfer (the second stop),
 `set $m = $r1` to remember the buffer, `finish`, then `p $r0` (expect `11`) and `x/4xb $m`
-(expect `00 00 07 00`: status 0, then length 7, little-endian).
+(expect `07 00 00 00`: the result 7, little-endian).
 <!-- unverified: needs a FRDM-K64F -->
 
 **Why, and the contract:** [Reference: bus-service, Layering and Service-side
@@ -853,12 +848,12 @@ consumer chooses the coupling" seen from the code.
 
 ```
 $ arm-none-eabi-nm -C $OWN | grep -E ' [Tt] .*(Service|kos_spi_transfer|spi::engine::clock)'
-000138d0 t kos_spi_transfer
-00013184 t kickos::spi::engine::clock(kos_spi_device*, unsigned char const*, unsigned char*, unsigned long, kos_monotonic_t, bool)
+00013c1c t kos_spi_transfer
+00013544 t kickos::spi::engine::clock(kos_spi_device*, unsigned char const*, unsigned char*, unsigned long, kos_monotonic_t, bool)
 $ arm-none-eabi-size $PROXY $OWN
    text	   data	    bss	    dec	    hex	filename
-  95396	   1096	  50048	 146540	  23c6c	build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi
-  88272	    752	  29760	 118784	  1d000	build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi_own
+  96228	   1096	  50080	 147404	  23fcc	build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi
+  89128	    752	  29792	 119672	  1d378	build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi_own
 ```
 
 One copy of the call, the client's, and one engine. No `Service`: no task serves anything. In the
@@ -882,8 +877,8 @@ call, or stop calling.
   refused by the kernel at the call with `-KOS_EFAULT`, before the driver sees anything. If the
   reply cannot be copied back into the client's buffer when the driver answers, the client's call
   answers `-KOS_EFAULT`, and the driver's `kos_reply_recv` goes on to the next request. The driver is not
-  told, so `run` can end on any error but its own deadline. One client cannot end the service.
-- **A malformed request.** Every check in `serve` answers with a negative status. The driver never
+  told, so `kos_server_next` can end the program on any error but its own deadline. One client cannot end the service.
+- **A malformed request.** Every check in `serve` answers with a negative result. The driver never
   is sent a length: it takes that of the message, which the kernel gives it, once the framing fits. It is sent a
   deadline, and refuses one more than a second out.
 - **The client dies mid-call.** Its parked thread is unwound by `thread_abort_park`, which leaves
@@ -920,7 +915,8 @@ are not symmetric)](../reference/ipc-call-reply.md), [09](09-fault-and-kill.md)
 `system/init/compose/walk.cc`, `Walk::wake`, `Walk::death`, `Walk::drop`
 
 A driver that cannot go on ends as any program does: `end` calls `exit` with the errno as its status. A refused
-open in Stop 4 takes that road, and so does a receive refused for a reason of the driver's own. A driver with a bug
+open in Stop 4 takes that road. A receive refused for a reason of the driver's own ends it in the same way, from
+`kos_server_next`. A driver with a bug
 may also fault, along the path [09](09-fault-and-kill.md) walks. Either way its task ends, and the init is told
 through its watch.
 
@@ -945,8 +941,8 @@ for good. `endpoint_rights_dropped` calls `refuse_senders`, which answers every 
 `-KOS_ECONNREFUSED`, and every later call gets the same answer at once, whatever its deadline. A client the init
 started only now would get the same answer.
 
-What the client sees, through the class, is the kernel's code unchanged: `reply_payload` returns
-`rc` when it is negative. So `kos_spi_transfer` returns `-32` (`-KOS_EPIPE`) for the call in
+What the client sees, through the class, is the kernel's code unchanged: `kos_request_call` returns
+what `kos_call` answered when that is negative. So `kos_spi_transfer` returns `-32` (`-KOS_EPIPE`) for the call in
 flight, and `-111` (`-KOS_ECONNREFUSED`) afterwards. `read_byte_test` passes it up, the client
 prints `[k64dspi] BYTE_TEST attempt N: (xfer ERR rc=-32)`, then
 `[k64dspi] LAN9252 BYTE_TEST FAIL: a transfer failed`, and exits 1, which ends the system.
@@ -973,27 +969,27 @@ Statically, the driver's `main` in the image:
 
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY --disassemble=main | grep -E '\bbl\b'
-   12aa6:	bl	13fb2 <__wrap_exit>
-   12ab0:	bl	12da2 <memset>
-   12aba:	bl	1304c <kos_spi_bus_open>
-   12ad0:	bl	13f10 <kos_find_served>
-   12ae6:	bl	13f24 <kos_find_hold>
-   12af8:	bl	1397c <kickos_monotonic_now>
-   12b08:	bl	13b90 <kos_spi_end>
-   12b56:	bl	13952 <kos_reply_recv>
-   12bfe:	bl	12a4c <(anonymous namespace)::Service::transfer(kos_spi_device*, unsigned char*, unsigned int) [clone .isra.0]>
-   12c10:	bl	13b90 <kos_spi_end>
-   12c40:	bl	139d4 <kos_spi_cs_find>
-   12c8e:	bl	12da2 <memset>
-   12c98:	bl	13a06 <kos_spi_device_open>
-   12cd6:	bl	12a10 <(anonymous namespace)::Service::deadline_of(unsigned char const*, unsigned int, kos_monotonic_t*)>
-   12cf0:	bl	13b14 <kos_spi_begin>
-   12d12:	bl	13b90 <kos_spi_end>
+   12d2e:	bl	1432a <__wrap_exit>
+   12d38:	bl	12fba <memset>
+   12d42:	bl	13264 <kos_spi_bus_open>
+   12d56:	bl	13e94 <kos_server_open>
+   12d68:	bl	1429c <kos_find_hold>
+   12d76:	bl	13c20 <kickos_monotonic_now>
+   12d86:	bl	13e44 <kos_spi_end>
+   12daa:	bl	13ebe <kos_server_next>
+   12e1a:	bl	13e44 <kos_spi_end>
+   12e44:	bl	12cc8 <(anonymous namespace)::Service::transfer(kos_spi_device*, unsigned char*, unsigned int, unsigned int*) [clone .isra.0]>
+   12e56:	bl	13e44 <kos_spi_end>
+   12e88:	bl	13c78 <kos_spi_cs_find>
+   12ecc:	bl	12fba <memset>
+   12ed6:	bl	13caa <kos_spi_device_open>
+   12f0e:	bl	13f04 <kos_request_deadline>
+   12f2e:	bl	13dc8 <kos_spi_begin>
 ```
 
-The first call is `end`, the one place it leaves from: a failed open and a refused receive branch back
-to it. After `kos_reply_recv` comes the test for `-KOS_ETIMEDOUT`, the end of a transaction's time, which
-loops back to receive instead.
+The first call is `end`, which a failed open branches back to. `kos_server_next` has an `exit` of its own, for a refused
+receive, and returns with nobody in `client` at the end of a transaction's time: the loop then goes back to
+receive.
 
 **Why, and the contract:** [Reference: ipc-call-reply, the death matrix](../reference/ipc-call-reply.md),
 [09, Stops 7 to 9](09-fault-and-kill.md), [Book: Synchronous call/reply](../book/synchronous-call-and-reply.md)

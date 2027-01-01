@@ -9,6 +9,7 @@ set_source_files_properties("${_i2c}" DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
   PROPERTIES COMPILE_DEFINITIONS "main=i2c_main")
 kickos_add_unit_test(NAME i2cprogram
   SOURCES program.cc "${_i2c}" "${PROJECT_SOURCE_DIR}/user/src/i2c_calls.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/server.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_link_options(i2cprogram PRIVATE "LINKER:--wrap=exit")
