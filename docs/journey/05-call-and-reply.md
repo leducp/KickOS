@@ -119,7 +119,7 @@ bits (`KCAP_INDEX_BITS`) are the slot index in `main`'s table (3), the high bits
 generation.
 
 **Why, and the contract:** [Book: Endpoints](../book/endpoints-synchronous-ipc-by-rendezvous.md),
-[Reference: the receive out-struct and capabilities](../reference/ipc-call-reply.md)
+[Reference: what a message brings](../reference/ipc-call-reply.md)
 
 ### Stop 2: the server uses its task's capability
 
@@ -158,23 +158,21 @@ installs nothing.
 `endpoint_reply_recv`, `endpoint_recv_locked`, `endpoint_work_waits`; `kernel/sync/sync.cc`,
 `wq_park`, `park_queueless`
 
-There is no plain receive syscall. A receive is `kos_reply_recv` with nothing to reply to:
+There is no plain receive syscall. `kos_recv` is `kos_reply_recv` with nothing to reply to:
 
 ```cpp
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
-        int32_t n = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
+        int32_t n = recv_bytes(buf, sizeof(buf), &opts);
 ```
 
-The first argument is the reply address to answer first; `KOS_REPLY_NONE` says there is none.
-`kos_call_lens_pack(0, 16)` packs "reply 0 bytes, accept up to 16" into one word. `opts`
-carries the deadline (`KOS_NEVER`, wait for as long as it takes), the endpoint to listen on
-(`g_ep`, the handle `main` got), the flags (`0`, so this receive *can* host a
-call), and room for the answer: `opts.info` is where the kernel will write the reply
-address.
+`recv_on` and `recv_bytes` are the self-test's own short forms: the first fills a `struct kos_recv`, the
+second calls `kos_recv` and answers the length of the message. The struct has two halves. The kernel only
+reads the first: the deadline (`KOS_NEVER`, wait for as long as it takes), the endpoint to listen on
+(`g_ep`, the handle `main` got) and the notification bits to accept (none here). It writes the second:
+whether a message came, its length, the sender's badge and the reply address.
 
-The trap arrives as `KOS_SYS_REPLY_RECV` (68) in `endpoint_reply_recv`. It snapshots the
-input half of `opts`, skips the reply half, and calls `endpoint_recv_locked`. That function
+The trap arrives as `KOS_SYS_REPLY_RECV` (68) in `endpoint_reply_recv`, both lengths packed in one word. It
+copies the first half of the struct, once, skips the reply half, and calls `endpoint_recv_locked`. That function
 resolves the capability `g_ep` names for `CAP_WAIT`, then records this thread as the endpoint's `server`
 (`endpoint_server_set`). It looks at `send_waiters`
 for a parked sender and finds none. A receive that may not wait would answer here: `KOS_POLL`
@@ -184,7 +182,7 @@ forever, so it parks:
 ```cpp
         c->ipc.buf = buf;
         c->ipc.len = cap_len;
-        c->ipc.badge_out = badge_out;
+        c->ipc.recv_out = out;
         ktime_limit_arm(c, limit, dw->held());
         *epoch = wq_park(ask)(e->recv_waiters, WAIT_EP_RECV, e, dw->held());
         // ...
@@ -193,8 +191,7 @@ forever, so it parks:
 ```
 
 `c->ipc` is the descriptor whoever arrives next will read: where the server's buffer is, how
-big, and where to write the arrival's metadata. `badge_out` points at `opts.info`. A receive
-with `KOS_RECV_NO_INFO` sets it to 0, and that 0 is what makes a call refuse this receiver.
+big, and where to say what came. `recv_out` points at the second half of `opts`.
 `ktime_limit_arm` arms nothing for `KOS_NEVER`. `wq_park` marks the thread `BLOCKED` through
 `park_queueless` and links it on `recv_waiters`, and the reschedule switches away. The server's kernel stack, frozen inside `endpoint_reply_recv`, is its
 continuation ([3. Sleep](03-sleep.md) walked the same park).
@@ -207,9 +204,8 @@ shows `endpoint_recv_locked` as the caller. `p $srv->state` is `BLOCKED` and
 `p $srv->wait_kind` is `kickos::WAIT_EP_RECV`. Then `p *(kickos::Endpoint*)$srv->wait_obj`
 shows `recv_holders = 2` (`main`'s capability and the server's), `handout_holders = 1`,
 the server alone on `recv_waiters`, an empty `send_waiters`, and `server` equal
-to `$srv`. `p/x $srv->ipc` shows `buf = 0x20019fc8`, `len = 0x10` and
-`badge_out = 0x20019ff0`, each beside the union member that shares its word. `badge_out` is
-`buf + 0x28`, the `info` field of the server's `opts` on its own stack.
+to `$srv`. `p/x $srv->ipc` shows `buf`, `len = 0x10` and `recv_out`, each beside the union member
+that shares its word. `recv_out` is 24 bytes into the server's `opts`, on its own stack.
 
 **Why, and the contract:** [Book: The blocking substrate](../book/the-blocking-substrate-one-wait-wake-primitive.md),
 [Reference: `KOS_SYS_REPLY_RECV`](../reference/ipc-call-reply.md)
@@ -260,36 +256,25 @@ below that.
 **Why, and the contract:** [Reference: `KOS_SYS_CALL = 46`](../reference/ipc-call-reply.md),
 [Book: The syscall path](../book/the-syscall-path-trap-dispatch-return.md)
 
-### Stop 5: the rendezvous: probe, pop, copy
+### Stop 5: the rendezvous: copy, then pop
 
 **Where:** `kernel/syscall/syscall_ipc.cc`, `rendezvous_once`, `message_move`; `kernel/include/kickos/reply.h`;
-`kernel/syscall/syscall_mem.cc`, `ep_copy`, `write_recv_info`
+`kernel/syscall/syscall_mem.cc`, `ep_copy`, `write_recv_out`
 
 A receiver is parked, so the call completes the rendezvous now, with the running thread (the
-client) doing the copy. Everything that can refuse runs *before* the receiver is taken off its
-list:
+client) doing the copy. The copy runs *before* the receiver is taken off its list:
 
 ```cpp
-            if (call)
-            {
-                // Probe before removing the receiver so a refusal cannot strand it.
-                if (w != nullptr and w->ipc.badge_out == 0)
+                n = message_move(c, call, w, ipc_buf_space(w), w->ipc.buf, w->ipc.len,
+                                 w->ipc.recv_out);
+                if (n == -KOS_EFAULT)
                 {
-                    return -KOS_ENOTSUP; // Calls require receive metadata.
+                    return n; // The receiver is still parked.
                 }
-                c->call_id += REPLY_CALL_STEP;
-            }
-            // ...
-            if (w != nullptr)
-            {
-                (void)wq_pop_highest(e->recv_waiters); // IrqLock keeps w at the head.
-                int32_t const n = message_move(c, call, w, ipc_buf_space(w), w->ipc.buf,
-                                               w->ipc.len, w->ipc.badge_out);
 ```
 
-The probe is the info-less test from Stop 3: a receiver with nowhere to put a reply
-address cannot host a call. Had it failed after the pop, the server would be off its
-list with nobody to wake it.
+A client whose own buffer cannot be read hears of it here, and the server never does: it is still on
+`recv_waiters`, waiting for the next message.
 
 `message_move` is the whole transfer, the same whichever side runs it. Its `ep_copy` copies
 `min(send_len, receiver capacity)` bytes from the client's buffer into the
@@ -297,7 +282,7 @@ server's. A shorter receive buffer truncates the request; that is not an error. 
 both "address space" arguments are null: an MPU board has one physical address space, and each
 buffer was already checked against what its owner reaches.
 
-Then the server is told the call's reply address:
+Then the server is told what came, with the call's reply address:
 
 ```cpp
             kos_reply_t reply_to = KOS_REPLY_NONE;
@@ -305,23 +290,25 @@ Then the server is told the call's reply address:
             {
                 reply_to = s->call_id;
             }
-            if (not write_recv_info(user_space_of(r), badge_out, s->ipc.badge, reply_to))
+            RecvOut what;
+            recv_out_message(&what, reply_to, s->ipc.badge, static_cast<uint32_t>(n));
+            if (not write_recv_out(user_space_of(r), out, what))
             {
-                return -KOS_EFAULT;
+                return RECEIVER_FAULT;
             }
             return static_cast<int32_t>(n);
 ```
 
 `Thread::call_id` is a 64-bit number: the caller's pool slot plus one in the low byte, and above it
-the count of the calls that slot ever made, moved on just before the probe's end. There is no reply
+the count of the calls that slot ever made, moved on just before the copy. There is no reply
 object anywhere: the parked caller is the reply object, and nothing was allocated or taken from the
-server's table. `write_recv_info` writes the address and the badge into the server's
-`opts.info`, through the `badge_out` pointer the server left in Stop 3.
+server's table. `write_recv_out` writes the address, the badge, the length and the mark that a message came into the
+second half of the server's `opts`, through the `recv_out` pointer the server left in Stop 3.
 
 **Try it:** after the prelude, `break kos_call`, `continue`, `delete`, then
 `break kickos::ep_copy`, `continue`: `n=4`, and `x/4c src` prints `'p' 'i' 'n' 'g'`. Then
-`delete`, `break kickos::write_recv_info`, `continue`: `reply_to` is `514`:
-`p reply_to >> 8` is `2`, the calls `main` has made in this run, and `p (reply_to & 0xff) - 1` is `1`,
+`delete`, `break kickos::write_recv_out`, `continue`: `what.reply_to` is `514`:
+`p what.reply_to >> 8` is `2`, the calls `main` has made in this run, and `p (what.reply_to & 0xff) - 1` is `1`,
 `main`'s pool slot.
 
 **Why, and the contract:** [Book: What KickOS chose: the parked caller IS the reply object](../book/synchronous-call-and-reply.md),
@@ -335,7 +322,7 @@ server's table. `write_recv_info` writes the address and the badge into the serv
 `arch/arm/common/arch_arm_common.cc`, `arch_switch`
 
 ```cpp
-                w->wait_result = n;
+                w->wait_result = 0;
                 // ...
                 // The request was fully copied above, so the reply may overwrite buf.
                 reply_wait_seat(c, buf, recv_cap);
@@ -384,7 +371,7 @@ Read it in order:
 `delete`, `break kickos::park_queueless`, `continue`. In this build the park is inlined, so
 gdb stops in `rendezvous_once` on the `park_queueless` line: `p $srv->prio` is now `2`,
 `p $srv->base_prio` still `1`, `p c->call_state` is `2` (`CALL_REPLY_WAIT`), and `p/x c->ipc`
-shows `buf = 0x20017e80`, `len = 0x10` and `badge_out = 0x0`. Then `delete`,
+shows `buf = 0x20017e80`, `len = 0x10` and `badge = 0x0`. Then `delete`,
 `break kickos::sched::wake_no_resched`, `continue`: `p t->name` is `"rtS"` and `p t->state` is
 `BLOCKED` (the server, about to be readied). `delete`, `break arch_switch`, `continue`, `bt 3`
 shows `rendezvous_once` inside `rendezvous` as the caller; `delete`, `break PendSV_Handler`,
@@ -401,18 +388,18 @@ shows `rendezvous_once` inside `rendezvous` as the caller; `delete`, `break Pend
 
 PendSV restores the server's context, and the server continues inside `endpoint_reply_recv`
 from where its park left it. It runs `wq_confirm_resume` (wait until the switch that resumes
-it really happened before reading anything the waker wrote), then reads `c->wait_result`: 4.
-The syscall returns 4, and `opts.info.reply_to` already holds the address the client wrote
-there in Stop 5.
+it really happened before reading anything the waker wrote), then reads `c->wait_result`: 0.
+The syscall returns 0, and `opts` already holds what the client wrote there in Stop 5: a length of 4 and
+the reply address.
 
 `echo_server` does its work, still at the client's priority 2, and answers:
 
 ```cpp
-        if (info.reply_to != KOS_REPLY_NONE)
+        if (opts.reply_to != KOS_REPLY_NONE)
         {
             char rpl[8];
             memcpy(rpl, "pong!", 5); // reply from the server's OWN stack (unpriv-readable)
-            kos_reply(info.reply_to, rpl, 5);
+            kos_reply(opts.reply_to, rpl, 5);
         }
 ```
 
@@ -424,7 +411,7 @@ answer this client later.
 `kos_reply (reply_to=514, buf=0x2001dfb0, len=5)`, and `bt 2` names `echo_server`. `x/5c buf`
 prints `'p' 'o' 'n' 'g' '!'`.
 
-**Why, and the contract:** [Reference: The receive out-struct](../reference/ipc-call-reply.md),
+**Why, and the contract:** [Reference: What a message brings](../reference/ipc-call-reply.md),
 [Book: The blocking substrate](../book/the-blocking-substrate-one-wait-wake-primitive.md)
 
 ### Stop 8: the reply: resolve, copy, revert, wake
@@ -432,8 +419,8 @@ prints `'p' 'o' 'n' 'g' '!'`.
 **Where:** `kernel/syscall/syscall_ipc.cc`, `endpoint_reply`, `endpoint_reply_locked`,
 `reply_caller`, `DeferredWake`; `kernel/sync/sync.cc`, `reply_donor_unpark`, `thread_effective_prio`
 
-`kos_reply` traps with `KOS_SYS_REPLY_RECV` (68) and no options, which the dispatch arm answers
-with `endpoint_reply` alone. `endpoint_reply` clamps the length, checks the
+`kos_reply` traps with `KOS_SYS_REPLY_RECV` (68) and no struct, which the dispatch arm answers
+with `endpoint_reply` alone. `endpoint_reply` refuses a length above 256, checks the
 server's buffer is readable, and calls `endpoint_reply_locked` under one `IrqLock`:
 
 ```cpp
@@ -473,7 +460,7 @@ The rest copies and wakes:
 ```cpp
         size_t const n = ipc_len_min(len, caller->call_rx_cap);
         // ...
-        bool const ok = ep_copy(ipc_buf_space(caller), caller->ipc.buf, user_space_of(c), buf, n);
+            refused = ep_copy(ipc_buf_space(caller), caller->ipc.buf, user_space_of(c), buf, n);
         // ...
         caller->call_state = CALL_NONE;
         // ...
@@ -591,11 +578,10 @@ an urgent caller queues (D2). Here `e->server` is still null, because nobody has
 this endpoint yet.
 
 The client blocking lets `rtS2` run. Its receive lands in `endpoint_recv_locked`, which pops
-the parked client and sees `call_state == CALL_SEND_WAIT`. It runs the same probe as Stop 5,
-from the other side: an info-less receive refuses the callers ahead of the plain send it can take
-(`callers_refuse_above_plain`). Then the **server** does the copy, out of the parked
-client's buffer, writes the reply address into its own `opts.info`, and finishes the client's
-park:
+the parked client and sees `call_state == CALL_SEND_WAIT`. The **server** does the copy, out of the parked
+client's buffer, writes the reply address into its own `opts`, and finishes the client's
+park. (Had that buffer been refused, the client alone would be answered, and the receive would go round again
+for the next one.)
 
 ```cpp
                 reply_wait_seat(s, s->ipc.buf, s->call_rx_cap);
@@ -604,7 +590,7 @@ park:
                 {
                     sched::set_prio(r, s->prio, dw->held());
                 }
-                return n;
+                return 0;
 ```
 
 The client moves from `send_waiters` to the server's `reply_waiters` without ever being
@@ -630,9 +616,9 @@ call), `delete`. Then `break kickos::sched::reschedule`, `continue`, and `up` in
 `p c->name` is `"main"`, `p c->state` is `BLOCKED`, `p c->wait_kind` is
 `kickos::WAIT_EP_SEND`, `p c->call_state` is `1` (`CALL_SEND_WAIT`), `p c->call_id >> 8` is `3`
 (one more than in Stop 5), `p/x c->ipc` shows `buf = 0x20017e80`, `len = 0x4` and
-`badge_out = 0x0`, and `p ((kickos::Endpoint*)c->wait_obj)->server` is `0x0`. `delete`,
-`break kickos::write_recv_info`, `continue`, `bt 5`: now the caller is `message_move` in
-`endpoint_take`, below `endpoint_recv_locked` and `endpoint_reply_recv`, and `p reply_to >> 8` is
+`badge = 0x0`, and `p ((kickos::Endpoint*)c->wait_obj)->server` is `0x0`. `delete`,
+`break kickos::write_recv_out`, `continue`, `bt 5`: now the caller is `message_move` in
+`endpoint_take`, below `endpoint_recv_locked` and `endpoint_reply_recv`, and `p what.reply_to >> 8` is
 `3` too. `delete`, `break kickos::sched::set_prio`, `continue`:
 `p t->name` is `"rtS2"`, `p p` is `2`, and `bt 2` shows `endpoint_take`. The call still
 returns 5 and `"pong!"`.
@@ -674,8 +660,8 @@ that mask before it reads whether a PendSV is pending, at the label
 `kickos_armv7m_svc_pend_read`. That function follows one rule: decide everything before writing
 anything. It falls through (returns `nullptr`, nothing changed) when the caller is cancelled or
 dying, the payload is too big, the capability fails to resolve for `CAP_SIGNAL`, the endpoint is
-in another kernel, no receiver is parked, the receiver is info-less or dying, the caller
-outranks the receiver, or the copy or the info store is refused. `SVC_Handler` itself also declines before calling it when interrupts were
+in another kernel, no receiver is parked, the receiver is dying, the caller
+outranks the receiver, or the copy or the store of what came is refused. `SVC_Handler` itself also declines before calling it when interrupts were
 already masked or a PendSV is already pending. The
 priority test is the one that explains the equal priorities of this arm:
 
@@ -726,14 +712,14 @@ inside the inlined store of the result into `g_fp_rc` (it shows `__i=8`), and `p
 
 **Why, and the contract:** [Book: Why the fast path is the isolation](../book/synchronous-call-and-reply.md),
 [Reference: A copy the boundary check cannot promise](../reference/ipc-call-reply.md) (why this
-file discards its `write_recv_info` answer), [12. ARMv6-M](12-armv6m.md),
+file discards its `write_recv_out` answer), [12. ARMv6-M](12-armv6m.md),
 [14. RISC-V](14-riscv.md) and [16. RX](16-rx.md) for the other fastpath prologues
 
 ## What changes elsewhere
 
 - **With an MMU** ([10. The MMU](10-the-mmu.md)): `ep_copy` gets real address spaces, the copy
-  can be refused if a page was unmapped under a parked thread, and both ends then see
-  `-KOS_EFAULT`. No translating arch builds the register fastpath.
+  can be refused if a page was unmapped under a parked thread. The one whose page it was sees
+  `-KOS_EFAULT`; a server's lost page fails its client's call too. No translating arch builds the register fastpath.
 - **Above one kernel core** ([11. Multicore](11-multicore.md)): the register fastpath is refused
   at configure time (`syscall_ipc_fast.cc` asserts `KICKOS_KERNEL_CORES == 1`), and
   `DeferredWake::offer` places extra woken threads on other cores. On an AMP partition a call to
@@ -741,7 +727,7 @@ file discards its `write_recv_info` answer), [12. ARMv6-M](12-armv6m.md),
   the peer's call ring, and parks as `WAIT_EP_FAR_REPLY`. While that lane is full, a blocking
   call first waits for a slot of it (`WAIT_EP_FAR_SEND`), within its deadline.
 - **A server loop** in real code uses the fused form,
-  `kos_reply_recv(reply_to, buf, lens, &opts)`: Stop 8 and Stop 3 in one kernel entry. The
+  `kos_reply_recv(reply_to, buf, reply_len, recv_cap, &r)`: Stop 8 and Stop 3 in one kernel entry. The
   `DeferredWake` you met in Stop 8 is what keeps the answered client from running before the
   server has parked again, so the client's next call finds the server waiting and takes Stop 5,
   not Stop 10. `frr_server` in the same selftest file is a two-request example.

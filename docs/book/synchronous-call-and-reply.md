@@ -141,12 +141,20 @@ counting that source; anything else still boosting the thread survives. Two sepa
 recompute paths would eventually disagree and let a driver deflate below a donation it still
 owes -- one funnel or the invariant rots.
 
-## Calls a server does not take, and calls it never answers
+## A client's mistake stays with the client
 
-A server that receives with no interest in replying -- an info-less receive, the shape of a pure
-listener -- is told no reply address, so a call must not be delivered to it at all: its caller would
-wait for an answer nobody knows to send. The kernel finds out *before* it pops the waiting server or
-copies anything, so such a call fails with no side effect.
+A call can go wrong at the client's end: its buffer is gone when the request is read or when the reply
+lands, or the client itself is. The server did nothing wrong and can repair nothing, so it is not told as an
+error. The client hears of its own bad buffer, and the server's receive goes on to the next message. A
+server loop then has one rule: an error is its own, and it ends on it.
+
+This is a matter of isolation and not of comfort. If a bad client made its server's receive fail, a loop
+that leaves on every error would let one client take a shared service away from all the others.
+
+## Calls it takes, and calls it never answers
+
+Every receive takes calls, so a listener made for plain sends answers a call it did not expect with an
+error of its own protocol. Dropped, that call would hold its caller until its deadline.
 
 How many callers a server keeps is the server's own affair. When it has enough, it stops receiving:
 the callers behind them wait in the kernel's queue, highest priority first, and nothing is refused.

@@ -432,17 +432,24 @@ The bus is open. The driver enters `run` and never leaves it while the system ru
             while (true)
             {
                 // ... the end of a client's transaction whose deadline passed
-                struct kos_reply_recv_opts opts;
-                kos_reply_recv_opts_init(&opts, every, 0u, KOS_NEVER);
+                struct kos_recv r = {};
+                r.until = KOS_NEVER;
+                r.ep = every;
                 if (held())
                 {
                     // The other clients wait on the first endpoint, in the kernel's queue.
-                    kos_reply_recv_opts_init(&opts, hold, 0u, until_);
+                    r.until = until_;
+                    r.ep = hold;
                 }
-                int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
+                int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
                 // ...
-                        answer = serve(opts.info.badge, msg, static_cast<size_t>(n));
-                        client = opts.info.reply_to;
+                client = r.reply_to;
+                answer = 0u;
+                // A plain send is no request.
+                if (client != KOS_REPLY_NONE)
+                {
+                    answer = serve(r.badge, msg, r.len);
+                }
             }
 ```
 
@@ -618,8 +625,8 @@ The client runs at priority 9 and the driver at 12, so the driver already outran
 The priority the call lends ([05, Stop 6](05-call-and-reply.md)) changes nothing here; it matters
 when a higher-priority client calls a lower-priority service.
 
-The driver wakes in `kos_reply_recv` with `n = 27` and the reply address in
-`opts.info.reply_to`, and calls `serve`. `admit` checks the header (`proto`, `op`), and that the request's
+The driver wakes in `kos_reply_recv` with `r.len = 27` and the reply address in
+`r.reply_to`, and calls `serve`. `admit` checks the header (`proto`, `op`), and that the request's
 badge grants the chip select it names (`select_granted`) and the right it needs (`kos_badge_grants`): a request
 naming a chip select the composition did not give this client is answered `-KOS_EACCES` before anything else of it is
 read. `serve_any` then makes a device handle from the setting in the request, with the class's own
@@ -863,8 +870,7 @@ CLASS](../reference/bus-service.md), [Book: The fast path is the
 capability](../book/the-fast-path-is-the-capability-gpio-direct-mmio.md)
 
 ### Stop 11: when the client fails
-**Where:** `system/service/spi/spi.cc`, `run`; `user/include/kickos/kos.h`,
-`serve_transaction_failed`; `kernel/thread/park.cc`, `thread_abort_park`; `kernel/syscall/syscall_ipc.cc`,
+**Where:** `system/service/spi/spi.cc`, `run`; `kernel/thread/park.cc`, `thread_abort_park`; `kernel/syscall/syscall_ipc.cc`,
 `reply_caller`; `kernel/syscall/cap.cc`, `endpoint_rights_dropped`; `system/init/compose/walk.cc`, `Walk::wake`, `Walk::end`
 
 Ask what a broken client can do to the driver when the bus is served. Read it from the driver's
@@ -874,17 +880,15 @@ call, or stop calling.
 - **A bad buffer.** The proxy builds its message in its own stack buffer, so a bad `tx` faults
   the client in its own `mem_copy`, before any call. A bad buffer passed to `kos_call` directly is
   refused by the kernel at the call with `-KOS_EFAULT`, before the driver sees anything. If the
-  reply cannot be copied back into the client's buffer when the driver answers, the reply half of
-  the driver's next `kos_reply_recv` answers `-KOS_EFAULT`. That code names the client, not the
-  server, and `run` treats it so: `serve_transaction_failed` returns true for
-  `-KOS_EFAULT` alone, and the loop receives again. One client cannot end the service.
+  reply cannot be copied back into the client's buffer when the driver answers, the client's call
+  answers `-KOS_EFAULT`, and the driver's `kos_reply_recv` goes on to the next request. The driver is not
+  told, so `run` can end on any error but its own deadline. One client cannot end the service.
 - **A malformed request.** Every check in `serve` answers with a negative status. The driver never
   is sent a length: it takes that of the message, which the kernel gives it, once the framing fits. It is sent a
   deadline, and refuses one more than a second out.
 - **The client dies mid-call.** Its parked thread is unwound by `thread_abort_park`, which leaves
   the driver with the address of a call that is over. The driver's next `kos_reply_recv` finds no caller
-  waiting in that call (`reply_caller`), answers the reply half `-KOS_ESRCH`, and, for that code, still runs the
-  receive half. The service just takes the next request.
+  waiting in that call (`reply_caller`) and runs the receive half all the same. The service just takes the next request.
 - **The client's capability closes.** It is a `SIGNAL` capability, so closing it does not touch
   the endpoint's receiver count. `endpoint_rights_dropped` acts only when a `WAIT`-bearing
   capability goes.
@@ -988,8 +992,8 @@ $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY -
 ```
 
 The first call is `end`, the one place it leaves from: a failed open and a refused receive branch back
-to it. After `kos_reply_recv` come the tests for `-KOS_ETIMEDOUT`, the end of a transaction's time, and for
-`-KOS_EFAULT`, which is `serve_transaction_failed` (Stop 11): both loop back to receive instead.
+to it. After `kos_reply_recv` comes the test for `-KOS_ETIMEDOUT`, the end of a transaction's time, which
+loops back to receive instead.
 
 **Why, and the contract:** [Reference: ipc-call-reply, the death matrix](../reference/ipc-call-reply.md),
 [09, Stops 7 to 9](09-fault-and-kill.md), [Book: Synchronous call/reply](../book/synchronous-call-and-reply.md)

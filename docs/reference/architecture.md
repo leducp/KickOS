@@ -2079,7 +2079,7 @@ shared-memory grant (data)**. How a client finds and may invoke a server across 
 carries a capability hands the client its endpoint cap; (3) **badged endpoints** -- a distinctly
 badged cap per client lets the server authenticate callers without a separate identity path (the
 object-side twin of authenticated grant ownership): `kos_endpoint_badge` mints it, every message
-delivers it in `kos_recv_info.badge`, and the init mints the badges a composition declares
+delivers it in `kos_recv.badge`, and the init mints the badges a composition declares
 ([ipc-call-reply.md](ipc-call-reply.md), *The sender's badge*); (4) an **interface convention** -- message
 structs or a tiny IDL.
 
