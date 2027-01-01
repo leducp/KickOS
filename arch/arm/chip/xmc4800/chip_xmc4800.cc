@@ -137,7 +137,7 @@ namespace
     // FDR, BRG and CCR are Write = PV with no U (RM Table 18-20): an unprivileged store inside a
     // granted channel window is discarded with no fault (measured, pvprobe).
     //
-    // The board's console channel carries a CCR entry ONLY (the console driver's TBIEN): the kernel
+    // The board's console channel carries a CCR entry ONLY, for its driver to start and stop it: the kernel
     // owns that channel's baud (usic_uart.cc), which cpu_clock_set's retune veto assumes. An
     // absent entry is a refusal.
     struct PrivWriteReg
@@ -156,9 +156,6 @@ namespace
     // CCR: MODE[3:0], RIEN and AIEN (the receive interrupt enables the SSC engine arms last). WITHHELD:
     // HPCEN, PM, RSIEN, DLIEN, TSIEN, TBIEN, BRGIEN and the read-only bits.
     constexpr uint32_t CCR_GRANT = ru::CCR_MODE_MASK | ru::CCR_RIEN | ru::CCR_AIEN;
-    // The console channel's holder additionally needs TBIEN. BRGIEN stays WITHHELD: the baud
-    // generator clocks it, so it free-runs with the driver doing nothing.
-    constexpr uint32_t CCR_CONSOLE_GRANT = CCR_GRANT | ru::CCR_TBIEN;
     // FDR: STEP and DM are the whole divider setting. WITHHELD: RESULT (driven by the divider),
     // the read-only bits, and [31:30], which must be written 0.
     constexpr uint32_t FDR_GRANT = ru::FDR_STEP_MASK | ru::FDR_DM_MASK;
@@ -168,7 +165,6 @@ namespace
     // A field-mask edit in regs/usic.h cannot silently widen what the seam hands an unprivileged
     // caller.
     static_assert(CCR_GRANT == 0x0000C00Fu, "CCR grant is MODE[3:0]|RIEN|AIEN");
-    static_assert(CCR_CONSOLE_GRANT == 0x0000E00Fu, "console CCR grant is MODE[3:0]|TBIEN|RIEN|AIEN");
     static_assert(FDR_GRANT == 0x0000C3FFu, "FDR grant is STEP[9:0]|DM[15:14]");
     static_assert(BRG_GRANT == 0xF3FF7FDBu, "BRG grant is every writable BRG field");
 
@@ -179,7 +175,7 @@ namespace
         {
             if (offset == ru::off::CCR)
             {
-                return CCR_CONSOLE_GRANT;
+                return CCR_GRANT;
             }
             return 0;
         }

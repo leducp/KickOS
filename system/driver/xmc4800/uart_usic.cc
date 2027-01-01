@@ -22,7 +22,6 @@
 #include <kickos/sys/errno.h>  // KOS_EBADF, KOS_EPERM, KOS_ENOTSUP, KOS_EBUSY
 
 #include <regs/usic.h>
-#include <usic_class.h> // usic_tx_ready
 
 #include <stdint.h>
 
@@ -30,10 +29,16 @@ namespace
 {
     namespace ru = kickos::xmc::reg::usic;
 
-    // MODE must be RESTATED alongside TBIEN: the seam stores the whole 32-bit word absolutely
-    // and never read-modify-writes, so a bare TBIEN would clear MODE[3:0] and disable the
-    // channel.
-    constexpr uint32_t CCR_WORD = ru::CCR_MODE_ASC | ru::CCR_TBIEN;
+    // The transmit FIFO's event is the one interrupt used, so none of CCR's is enabled.
+    constexpr uint32_t CCR_WORD = ru::CCR_MODE_ASC;
+
+    // Half of the module's FIFO for each channel: the other one may be another task's.
+    constexpr uint32_t TX_FIFO_LOG2 = 5u;
+    constexpr uint32_t TX_FIFO = 1u << TX_FIFO_LOG2;
+    static_assert(2u * TX_FIFO == ru::FIFO_ENTRIES, "a channel's FIFO reaches into the other's");
+    constexpr uintptr_t CHANNEL_1 = 0x200u;
+    // The interrupt comes as the level drops under this, with that many words still to go.
+    constexpr uint32_t TX_LOW = 8u;
 
     // What kickos_xmc_usic_init programmed into SCTR (WLE/FLE = 8 bits) and PCR (no parity,
     // one stop bit).
@@ -85,6 +90,38 @@ namespace
             return kickos::driver::held_line(row->device);
         }
         return kickos::driver::held_line(device);
+    }
+
+    // The words in the transmit FIFO, one still on its way in included.
+    uint32_t level(uintptr_t regs)
+    {
+        uint32_t const fifo = r32(regs + ru::off::TRBSR);
+        uint32_t words = (fifo & ru::TRBSR_TBFLVL_MASK) >> ru::TRBSR_TBFLVL_SHIFT;
+        if ((fifo & ru::TRBSR_TBUS) != 0u)
+        {
+            words++;
+        }
+        return words;
+    }
+
+    // As many of the `n` bytes as the transmit FIFO has room for.
+    uint32_t fill(uintptr_t regs, unsigned char const* src, uint32_t n)
+    {
+        uint32_t const held = level(regs);
+        uint32_t room = 0u;
+        if (held < TX_FIFO)
+        {
+            room = TX_FIFO - held;
+        }
+        if (n > room)
+        {
+            n = room;
+        }
+        for (uint32_t i = 0u; i < n; i++)
+        {
+            r32(regs + ru::off::IN0) = static_cast<uint32_t>(src[i]);
+        }
+        return n;
     }
 }
 
@@ -153,11 +190,16 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
     {
         line = line_held(device);
     }
-    // The transmit-buffer event to the service request the line index names.
-    uint32_t inpr = r32(regs + ru::off::INPR);
-    inpr &= ~ru::INPR_TBINP_MASK;
-    inpr |= (static_cast<uint32_t>(line) << ru::INPR_TBINP_SHIFT) & ru::INPR_TBINP_MASK;
-    r32(regs + ru::off::INPR) = inpr;
+    // The start is taken only where the FIFO is still off (RM p.18-215). One that a dead driver left
+    // on keeps its words, which go out first.
+    uint32_t first = 0u;
+    if ((regs & CHANNEL_1) != 0u)
+    {
+        first = TX_FIFO;
+    }
+    r32(regs + ru::off::TBCTR) = (first << ru::FIFO_DPTR_SHIFT) | (TX_FIFO_LOG2 << ru::FIFO_SIZE_SHIFT)
+                                 | (TX_LOW << ru::FIFO_LIMIT_SHIFT)
+                                 | (static_cast<uint32_t>(line) << ru::TBCTR_STBINP_SHIFT);
 
     // CCR is Write = PV: an unprivileged store is discarded by the bus with NO fault, so the
     // read-back is the only evidence either way.
@@ -175,27 +217,27 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
 
 int32_t read(struct kos_uart*, unsigned char*, uint32_t n)
 {
-    // TX-only channel: CCR_WORD arms MODE_ASC and TBIEN alone, so nothing latches a received byte.
+    // TX-only channel: nothing here latches a received byte.
     return kickos::driver::front::read_count(0u, n != 0u);
 }
 
 int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
-    // TBIEN stays as CCR_WORD left it: the transmit-buffer event is edge-per-word, raised
-    // when a word is loaded from TBUF into the shift register (RM 18.2.2.4, p.18-18;
-    // ASC-specific p.18-64), so an idle channel raises nothing.
-    //
-    // TCSR.TDV == 1 means TBUF still HOLDS a word (RM p.18-189), so a store without testing
-    // it first overwrites the byte still queued.
-    uint32_t i = 0;
-    while (i < n)
+    uintptr_t const ctr = u->regs + ru::off::TBCTR;
+    uint32_t i = fill(u->regs, src, n);
+    if (i < n)
     {
-        if (not kickos::xmc::driver::usic_tx_ready(u->regs))
+        // The event is the level crossing TX_LOW, not the level being under it (RM 18.2.8.2,
+        // p.18-42): one that came before this store raised nothing, so the level is read again.
+        r32(ctr) = r32(ctr) | ru::TBCTR_STBIEN;
+        while (i < n and level(u->regs) < TX_LOW)
         {
-            break;
+            i += fill(u->regs, src + i, n - i);
         }
-        r32(u->regs + ru::off::TBUF0) = static_cast<uint32_t>(src[i]);
-        i++;
+    }
+    if (i == n)
+    {
+        r32(ctr) = r32(ctr) & ~ru::TBCTR_STBIEN;
     }
     return static_cast<int32_t>(i);
 }
@@ -206,8 +248,13 @@ bool drained(struct kos_uart* u)
     // PSR.BUSY is set from the start-of-frame bit to the end of the last stop bit (RM
     // 18.3.3.16, p.18-65; field p.18-71), and PCR.TSTEN routes transmit status into it.
     //
-    // BOTH BITS ARE REQUIRED: BUSY's window starts at the start bit, so a word already in
-    // TBUF that has not begun shifting reads BUSY=0 while TCSR.TDV=1.
+    // EACH STAGE IS READ, IN THE ORDER A WORD GOES THROUGH THEM: BUSY's window starts at the start
+    // bit, so a word already in TBUF that has not begun shifting reads BUSY=0 while TCSR.TDV=1.
+    uint32_t const fifo = r32(u->regs + ru::off::TRBSR);
+    if ((fifo & ru::TRBSR_TEMPTY) == 0u or (fifo & ru::TRBSR_TBUS) != 0u)
+    {
+        return false;
+    }
     uint32_t const tcsr = r32(u->regs + ru::off::TCSR);
     uint32_t const psr = r32(u->regs + ru::off::PSR);
     return (tcsr & ru::TCSR_TDV) == 0u and (psr & ru::PSR_BUSY) == 0u;

@@ -2215,12 +2215,11 @@ The `weak` rule of `tests/static/check_image_rules.sh` refuses a weak symbol tha
 | `xmc4800` | every USIC channel but the console's | `BRG` `0x014` | `0xF3FF7FDB` (every writable field) | same table row; only read-only and reserved bits are withheld |
 | `xmc4800` | every USIC channel but the console's | `CCR` `0x040` | `0x0000C00F` (`MODE[3:0]`, `RIEN`, `AIEN`) | same table row; the mask is what keeps the channel's other interrupt enables out of the grant |
 
-`xmc4800`'s U0C0 (`0x40030000`) has ONE entry and only one, its `CCR` at mask `0x0000E00F`
-(`MODE[3:0]`, `TBIEN`, `RIEN`, `AIEN`), which is the other channels' mask plus `TBIEN`
-(`chip_xmc4800.cc`, `CCR_CONSOLE_GRANT`, `static_assert`ed against that literal). The extra
-bit is what lets a userspace driver arm the console channel's transmit-buffer interrupt. Its
-baud and enable stay the kernel's (`usic_uart.cc`), so `FDR`, `BRG` and every other U0C0
-register have no entry, and an absent entry is a refusal rather than an omission, the same
+`xmc4800`'s U0C0 (`0x40030000`) has ONE entry and only one, its `CCR` at the same mask, which is
+what lets a userspace driver start and stop the console channel. The UART engine needs no interrupt
+enable of `CCR`: it is told by the transmit FIFO, whose enable is in `TBCTR`, a register a task
+writes itself. The channel's baud and enable stay the kernel's (`usic_uart.cc`), so `FDR`, `BRG` and
+every other U0C0 register have no entry, and an absent entry is a refusal rather than an omission, the same
 rule as the K64F PIT above.
 
 A porter's in-env check is `periph_reg_write_unheld` (`selftest`, unguarded), THREE arms:

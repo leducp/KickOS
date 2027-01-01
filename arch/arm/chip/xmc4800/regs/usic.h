@@ -45,6 +45,7 @@ namespace kickos::xmc::reg::usic
         constexpr uintptr_t TBCTR = 0x108;  // Transmit FIFO Buffer Control
         constexpr uintptr_t RBCTR = 0x10C;  // Receive FIFO Buffer Control
         constexpr uintptr_t TRBSR = 0x114;  // Transmit/Receive FIFO Buffer Status
+        constexpr uintptr_t IN0 = 0x180;    // Transmit FIFO Buffer input location 0
     }
 
     // KSCFG (RM p.18-165): MODEN(0) enables the module kernel clock; BPMODEN(1)
@@ -109,6 +110,16 @@ namespace kickos::xmc::reg::usic
     constexpr uint32_t FIFO_SIZE_SHIFT = 24;  // [26:24]
     // SIZE coding (RM p.18-216): 0=disabled, n=2^n entries.
     constexpr uint32_t FIFO_SIZE_DISABLED = 0u;
+    // The entries of a module, which its two channels share (RM 18.2.8.1, p.18-40).
+    constexpr uint32_t FIFO_ENTRIES = 64u;
+    // TBCTR's standard transmit buffer event: its service request and its enable (RM p.18-216).
+    constexpr uint32_t TBCTR_STBINP_SHIFT = 16; // [18:16]
+    constexpr uint32_t TBCTR_STBIEN = 1u << 30;
+    // TRBSR (RM p.18-211). While TBUS is set, the last write to INx is not in the level yet.
+    constexpr uint32_t TRBSR_TEMPTY = 1u << 11;
+    constexpr uint32_t TRBSR_TBUS = 1u << 13;
+    constexpr uint32_t TRBSR_TBFLVL_SHIFT = 24; // [30:24]
+    constexpr uint32_t TRBSR_TBFLVL_MASK = 0x7Fu << TRBSR_TBFLVL_SHIFT;
 
     // ---- ASC (UART) mode field constants -------------------------------------
 
