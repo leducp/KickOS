@@ -2515,9 +2515,10 @@ namespace
         late = {'l', NW_B, after_us(20000), 0};
         gone = {'g', NW_B, KOS_NEVER, 0};
         stays = {'s', NW_B, KOS_NEVER, 0};
-        h[0] = nw_start(&stays, 12);
-        h[1] = nw_start(&late, 14);
         h[2] = nw_start(&gone, 13);
+        h[0] = nw_start(&stays, 12);
+        // Last: a thread spawned once `late` has ended takes its slot, and its join is refused.
+        h[1] = nw_start(&late, 14);
         TAP_CHECK(h[0].valid() and h[1].valid() and h[2].valid());
         TAP_CHECK(thread_end(&h[1]) == 0);
         TAP_CHECK(nw_logged("!l") and late.rc == -KOS_ETIMEDOUT);
