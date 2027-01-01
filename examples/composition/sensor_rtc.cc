@@ -12,6 +12,7 @@
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>
+#include <kickos/sys/server.h>
 
 #include "sample.h"
 
@@ -27,29 +28,24 @@ int main(int, char**)
     // Each lookup finds by name what the composition gave this task, and says why it does not.
     struct kos_window rtc_window;
     struct kos_window shared;
-    kos_cap_t served = KOS_CAP_NONE;
     if (kos_find_device("/raw/rtc", &rtc_window) != 0 or kos_find_memory("/shm/history", &shared) != 0
-        or kos_find_served("/svc/sensor", &served) != 0 or rtc_window.size <= RTCDR
-        or shared.size < sizeof(history))
+        or rtc_window.size <= RTCDR or shared.size < sizeof(history))
     {
         return 0;
     }
     auto const rtc = static_cast<unsigned char volatile*>(rtc_window.address);
     auto const hist = static_cast<history*>(shared.address);
 
-    struct kos_recv r = {};
-    r.until = KOS_NEVER;
-    r.ep = served;
-    kos_reply_t reply = KOS_REPLY_NONE;
+    // Each turn answers the last client and waits for the next one.
+    struct kos_server server;
+    kos_server_open(&server, "/svc/sensor");
     struct sample s = {};
     while (true)
     {
-        if (kos_reply_recv(reply, &s, sizeof(s), 0u, &r) != 0)
-        {
-            return 0;
-        }
-        reply = r.reply_to;
+        kos_server_next(&server, &s, 0u);
+        s.result = 0;
         s.value = *reinterpret_cast<uint32_t volatile const*>(rtc + RTCDR);
         history_append(hist, s.value);
+        server.answer = sizeof(s);
     }
 }

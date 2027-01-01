@@ -1350,7 +1350,7 @@ never the reverse.** A driver is packaged as an in-process CLASS, as a shared SE
   `<kickos/sys/rights.h>`), and the service checks the right each op needs.
 
 **Writing your own driver** is writing a program. Its `main()` opens the device by the path its `args` give,
-or takes the registers with `kos_find_device`, then loops on `kos_reply_recv` over the endpoint its composition
+or takes the registers with `kos_find_device`, then loops on `kos_server_next` (`<kickos/sys/server.h>`), or on `kos_reply_recv` itself, over the path its composition
 has it serve. It gives that call the event its lines raise (`kos_find_event`, or the `event` of the handle it opened), so one thread serves both its
 clients and its device. It ends with an errno when it cannot start. The composition gives it the rest:
 `devices`, `watches`, `serves`. `system/service/uart/uart.cc` is the full example, with interrupts, rights and

@@ -402,6 +402,27 @@ The resulting server loop:
         }
     }
 
+### The library of a server
+
+`<kickos/sys/server.h>` is that loop's bookkeeping, for a program that serves a path of its composition. It is a
+library over the calls above: a program may use them directly instead.
+
+- `kos_server_open(&s, path)` finds the endpoint of `path`, with no deadline and no event.
+- `kos_server_next(&s, msg, size)` answers `s.client` with `s.answer` bytes of `msg` and receives the next message into
+  it. It returns with a message, with bits of `s.in.event`, or past `s.in.until`. `s.in.ep`, `s.in.until` and
+  `s.in.event` are the program's to change between two turns, and they stay as it leaves them.
+- **A refused receive ends the program**, with the errno as its status, and so does a path the task does not
+  serve. A cancelled thread ends alone. That is the library's policy: a server that cannot receive has nothing left to do, and its composition
+  says whether it starts again.
+- The loop, the buffer, the format of the messages and the checks of a client's rights are the program's.
+- `kos_request_deadline(at, max_ms, &until)` reads a deadline out of a request. It refuses one further out than
+  the service allows, `KOS_NEVER` included, with `-KOS_EINVAL`, and one that has passed with `-KOS_ETIMEDOUT`.
+
+`<kickos/sys/request.h>` has one form for the answers, for the service and for its clients: an `int32_t` result as a
+system call has it, 0 or more, or a negative `-KOS_E*`, then the data. A service writes it with `kos_answer_put`, and a client
+gets it from `kos_request_call`, which gives the error of the call itself in the same way. The bus
+services answer so ([bus-service.md](bus-service.md)).
+
 **WITNESSED AT ONE KERNEL CORE ONLY, and that is a coverage statement and not a caveat about
 the mechanism.** Both arms that exercise the notification, the one whose bits are already
 standing and the one that wakes a server parked in the wait, rest on one thread's progress
