@@ -1089,6 +1089,15 @@ namespace kickos
         }
     }
 
+    void console_handover_keep(Task const* from, Thread* to)
+    {
+        if (console_handed_over_by(from))
+        {
+            g_handover_task.get() = nullptr;
+            g_publisher.get() = to;
+        }
+    }
+
     bool console_handover_undo(Thread const* publisher, Task const* t)
     {
         IrqLock lock;

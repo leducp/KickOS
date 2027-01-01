@@ -14,6 +14,7 @@
 #include <stdlib.h>
 
 #include <string>
+#include <tuple>
 
 #include "stub_seam.h"
 #include "sys_fixture.h"
@@ -311,23 +312,174 @@ namespace kickos
                 sched::set_prio(t, prio, lock);
             }
 
+            void sibling_meddles()
+            {
+                Thread* const sibling = g_sibling;
+                g_sibling = nullptr;
+                running() = sibling;
+                // Or the pass a create ends with goes back to the creator inside this one.
+                uint8_t const was = sibling->prio;
+                set_prio(sibling, MAIN_PRIO + 1);
+                g_undone = err(publish_as_current(KOS_CAP_NONE));
+                g_created = err(create_as_current());
+                g_published = err(publish_as_current(g_ep));
+                set_prio(sibling, was);
+                running() = g_creator;
+            }
+
             void meddle_mid_create(uint32_t)
             {
                 if (at_a_pass())
                 {
-                    Thread* const sibling = g_sibling;
-                    g_sibling = nullptr;
-                    running() = sibling;
-                    // Or the pass a create ends with goes back to the creator inside this one.
-                    uint8_t const was = sibling->prio;
-                    set_prio(sibling, MAIN_PRIO + 1);
-                    g_undone = err(publish_as_current(KOS_CAP_NONE));
-                    g_created = err(create_as_current());
-                    g_published = err(publish_as_current(g_ep));
-                    set_prio(sibling, was);
-                    running() = g_creator;
+                    sibling_meddles();
                 }
             }
+
+            kos_cap_t g_other_ep = KCAP_INVALID;
+
+            // As a sibling that rewrites the grants the create has read once.
+            void name_another_endpoint_mid_create(uint32_t)
+            {
+                if (at_a_pass())
+                {
+                    g_sibling = nullptr;
+                    host<kos_cap_grant>(g_user_base + MAIN_PARAMS * G + CAPS_AT)->source_cap = g_other_ep;
+                }
+            }
+
+            // What a create's first round loses, which the kernel then makes again by itself: the
+            // sync of its uncached block or window, or the frames for the copy of its image.
+            enum class Lost
+            {
+                BLOCK,
+                WINDOW,
+                COPY
+            };
+
+            constexpr uint32_t LOST_PAGES = 2;
+            uintptr_t g_lost = 0;
+            int32_t g_granted = 0;
+            bool g_edited = false;
+            void (*g_in_gap)() = nullptr;
+            uint32_t g_gaps = 0;
+            uint32_t g_gap_at = 0;
+            bool g_task_s = true;
+
+            // Whether the hand-over is the creator's alone: between a refusal and the next round.
+            bool between_rounds()
+            {
+                return running() == g_creator and console_handover_refused() != 0
+                       and not console_handed_over_by(g_creator->task)
+                       and not console_handed_over_by(presync_record()->building);
+            }
+
+            // A sibling's grant at the create's first window, then g_in_gap at window g_gap_at of
+            // those between two rounds.
+            void lose_a_round_hook(uint32_t)
+            {
+                if (running() != g_creator)
+                {
+                    return;
+                }
+                if (not g_edited and g_lost != 0)
+                {
+                    running() = g_sibling;
+                    g_granted = err(syscall_dispatch(KOS_SYS_MEM_SELF_GRANT, g_lost, LOST_PAGES * G,
+                                                     KOS_MEM_NOCACHE, 0, 0));
+                    running() = g_creator;
+                }
+                g_edited = true;
+                if (not console_handed_over_by(g_creator->task))
+                {
+                    g_task_s = false;
+                }
+                if (between_rounds())
+                {
+                    g_gaps++;
+                    if (g_gaps == g_gap_at)
+                    {
+                        g_in_gap();
+                    }
+                }
+            }
+
+            void slay_the_running_creator()
+            {
+                g_slain = 1;
+                (void)thread_cancel_escalate(g_creator, CANCEL_SLAY);
+                kickos_thread_slay_exit(nullptr);
+            }
+
+            void drop_the_grant()
+            {
+                host<kos_cap_grant>(g_user_base + MAIN_PARAMS * G + CAPS_AT)->source_cap = KCAP_INVALID;
+            }
+
+            class SysConsoleRound : public SysConsoleCreate
+            {
+              protected:
+                void SetUp() override
+                {
+                    SysConsoleCreate::SetUp();
+                    testfix::seat_authority(other_, AUTH_MEMORY | AUTH_TASKS | AUTH_CONSOLE);
+                }
+
+                // A create whose first round `lost` refuses, and `in_gap` at the `at`th window before
+                // its second.
+                void stage_lost(Lost lost, void (*in_gap)(), uint32_t at)
+                {
+                    stage(LOST_PAGES);
+                    kos_task_params* const p = host<kos_task_params>(g_params);
+                    g_lost = reinterpret_cast<uintptr_t>(p->block);
+                    if (lost == Lost::BLOCK)
+                    {
+                        p->flags = KOS_MEM_NOCACHE;
+                    }
+                    if (lost == Lost::WINDOW)
+                    {
+                        g_lost = reserve_only(LOST_PAGES * G);
+                        ASSERT_NE(g_lost, 0u);
+                        *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) = {
+                            reinterpret_cast<void*>(g_lost), static_cast<uint32_t>(LOST_PAGES * G), 0u,
+                            KOS_WINDOW_MEMORY, KOS_WINDOW_UNCACHED};
+                        p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
+                        p->window_count = 1;
+                    }
+                    ASSERT_EQ(err(publish_as_current(ep_)), 0);
+                    g_edited = false;
+                    g_granted = 0;
+                    if (lost == Lost::COPY)
+                    {
+                        g_lost = 0;
+                        host_pool_fail_in(1);
+                    }
+                    g_sibling = other_;
+                    g_in_gap = in_gap;
+                    g_gaps = 0;
+                    g_gap_at = at;
+                    g_slain = 0;
+                    g_task_s = true;
+                    on_window(lose_a_round_hook);
+                }
+
+                int32_t create_staged_round()
+                {
+                    int32_t const rc = err(create_as_current());
+                    on_window(nullptr);
+                    EXPECT_EQ(g_granted, 0) << "fixture: the sibling's grant was refused";
+                    return rc;
+                }
+            };
+
+            class SysConsoleLost : public SysConsoleRound,
+                                   public ::testing::WithParamInterface<Lost>
+            {
+            };
+
+            class SysConsoleLostKilled : public SysConsoleRound,
+                                         public ::testing::WithParamInterface<std::tuple<Lost, uint32_t>>
+            {
+            };
 
             // As a sibling that gives the page back.
             void lose_the_out_word_mid_create(uint32_t)
@@ -513,6 +665,93 @@ namespace kickos
             g_wire.clear();
             kputs("after\n");
             EXPECT_EQ(g_wire, "after\n") << "the device went back to nobody";
+        }
+
+        TEST_F(SysConsoleCreate, an_endpoint_swapped_between_two_passes_is_refused)
+        {
+            stage(LONG_PAGES);
+            Endpoint* other = nullptr;
+            {
+                IrqLock lock;
+                int const obj = endpoint_slot_claim(main_->task, &other);
+                ASSERT_GE(obj, 0);
+                ASSERT_EQ(cap_install(main_, obj, CapType::CAP_ENDPOINT, CAP_RIGHTS_ALL, &g_other_ep), 0);
+            }
+            ASSERT_EQ(err(publish_as_current(ep_)), 0);
+            g_sibling = other_;
+            on_window(name_another_endpoint_mid_create);
+            int32_t const rc = err(create_as_current());
+            on_window(nullptr);
+            EXPECT_EQ(g_sibling, nullptr) << "fixture: the create opened no window";
+            EXPECT_EQ(rc, -KOS_EINVAL) << "a driver serves an endpoint nobody writes to";
+            EXPECT_EQ(task_decl_state(g_decl), 0);
+            expect_the_kernel_s();
+        }
+
+        TEST_P(SysConsoleLost, a_create_the_kernel_makes_again_still_has_its_hand_over)
+        {
+            stage_lost(GetParam(), nullptr, 0);
+            EXPECT_EQ(create_staged_round(), 0) << "its caller is told of a refusal of no fault of its own";
+            EXPECT_NE(g_gaps, 0u) << "fixture: the create was made in one round";
+            ASSERT_NE(cap_console_endpoint(), nullptr);
+            EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_SERVED);
+        }
+
+        TEST_P(SysConsoleLost, a_sibling_cannot_touch_the_hand_over_between_two_rounds)
+        {
+            stage_lost(GetParam(), sibling_meddles, 1);
+            EXPECT_EQ(create_staged_round(), 0) << "the sibling undid it";
+            EXPECT_NE(g_gaps, 0u) << "fixture: the create was made in one round";
+            EXPECT_EQ(g_undone, -KOS_EPERM);
+            EXPECT_EQ(g_created, -KOS_EBUSY);
+            EXPECT_EQ(g_published, -KOS_EBUSY);
+        }
+
+        TEST_P(SysConsoleLost, a_create_refused_in_its_second_round_undoes_the_hand_over)
+        {
+            stage_lost(GetParam(), drop_the_grant, 1);
+            EXPECT_EQ(create_staged_round(), -KOS_EINVAL);
+            EXPECT_NE(g_gaps, 0u) << "fixture: the create was made in one round";
+            EXPECT_EQ(task_decl_state(g_decl), 0);
+            expect_the_kernel_s();
+        }
+
+        INSTANTIATE_TEST_SUITE_P(Lost, SysConsoleLost,
+                                 ::testing::Values(Lost::BLOCK, Lost::WINDOW, Lost::COPY));
+
+        // At each window between the refusal and the next round's locked pass.
+        TEST_P(SysConsoleLostKilled, a_creator_killed_between_two_rounds_leaves_no_hand_over)
+        {
+            stage_lost(std::get<0>(GetParam()), slay_the_running_creator, std::get<1>(GetParam()));
+            run_noreturn([]() {
+                (void)create_as_current();
+                sched::exit_current(0, sched::EXIT_RETURN);
+            });
+            on_window(nullptr);
+            ASSERT_EQ(g_slain, 1) << "fixture: no such window";
+            running() = other_;
+            EXPECT_EQ(task_decl_state(g_decl), 0);
+            expect_the_kernel_s();
+            EXPECT_EQ(err(publish_as_current(ep_)), 0);
+            EXPECT_EQ(err(create_as_current()), 0);
+        }
+
+        INSTANTIATE_TEST_SUITE_P(Lost, SysConsoleLostKilled,
+                                 ::testing::Combine(::testing::Values(Lost::BLOCK, Lost::WINDOW, Lost::COPY),
+                                                    ::testing::Values(1u, 2u, 3u)));
+
+        // Its second round is no business of the console.
+        TEST_F(SysConsoleRound, another_program_s_create_made_again_leaves_the_hand_over_its_task_s)
+        {
+            static ConsoleDecl two;
+            two = CONSOLE;
+            two.decl[0].flags = KOS_DECL_ON_REQUEST;
+            declare(two.decl, 1);
+            stage_lost(Lost::BLOCK, nullptr, 0);
+            EXPECT_EQ(create_staged_round(), 0);
+            EXPECT_TRUE(g_edited);
+            EXPECT_TRUE(g_task_s);
+            EXPECT_EQ(err(publish_as_current(KOS_CAP_NONE)), 0);
         }
 
         // Another program's refusal says nothing of the console.

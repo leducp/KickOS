@@ -1721,6 +1721,10 @@ namespace kickos
             int rc = 0;
             if (not resumed)
             {
+#if KICKOS_HAVE_ASPACE
+                // Kept below by the round before this one.
+                console_publish_settle(c);
+#endif
                 rc = cap_out_check(uout);
                 if (rc == 0)
                 {
@@ -1767,6 +1771,18 @@ namespace kickos
 #if not KICKOS_HAVE_ASPACE
                 task_drop_hold(t, lock);
                 (void)console_handover_undo(nullptr, t);
+#else
+                if (console and r->refused)
+                {
+                    // The dispatch makes the call again (presync_retry).
+                    Task const* holder = t;
+                    if (holder == nullptr)
+                    {
+                        holder = c->task;
+                    }
+                    console_handover_keep(holder, c);
+                    return rc;
+                }
 #endif
                 if (console)
                 {

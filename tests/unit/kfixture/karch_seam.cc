@@ -398,8 +398,11 @@ namespace kickos
 
     void console_publish_settle(Thread const* t)
     {
-        testfix::g_handed_over_by = nullptr;
-        testfix::g_handover_task = t->task;
+        if (testfix::g_handed_over_by == t)
+        {
+            testfix::g_handed_over_by = nullptr;
+            testfix::g_handover_task = t->task;
+        }
     }
 
     bool console_handed_over_by(Task const* t)
@@ -412,6 +415,15 @@ namespace kickos
         if (console_handed_over_by(from))
         {
             testfix::g_handover_task = to;
+        }
+    }
+
+    void console_handover_keep(Task const* from, Thread* to)
+    {
+        if (console_handed_over_by(from))
+        {
+            testfix::g_handover_task = nullptr;
+            testfix::g_handed_over_by = to;
         }
     }
 
