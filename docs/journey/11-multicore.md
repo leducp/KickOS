@@ -791,11 +791,11 @@ hardware, and `ktime_rearm` arms *this* core's timer, remembering the deadline i
 `timer_armed_ns[core]`. So a sleeping thread is woken by whichever core's timer fires for its
 deadline, and the wake then places it like any other (Stop 9).
 
-**Try it:** with `hello` running, `break kickos::sched::wake`, `ignore 1 30`, `continue`, then
-`info threads`:
+**Try it:** with `hello` running, `break kickos::sched::wake_no_resched`, `ignore 1 30`,
+`continue`, then `info threads`:
 
 ```
-* 1    Thread 1.1 (CPU#0 [running]) kickos::sched::wake (t=..., held=...) at .../sched.cc
+* 1    Thread 1.1 (CPU#0 [running]) kickos::sched::wake_no_resched (t=..., held=...) at .../sched.cc
   2    Thread 1.2 (CPU#1 [halted ]) 0xffffff804001a09c in arch_idle_wait () at .../arch_armv8a.cc
   3    Thread 1.3 (CPU#2 [halted ]) 0xffffff804001a09c in arch_idle_wait () at .../arch_armv8a.cc
   4    Thread 1.4 (CPU#3 [halted ]) 0xffffff804001a09c in arch_idle_wait () at .../arch_armv8a.cc
@@ -809,20 +809,22 @@ Then look at who is where (pool slot 2 is `ping`, slot 3 is `pong` in this image
 $1 = "pong", '\000' <repeats 11 times>
 (gdb) p $k->currents.cells[1]->name
 $2 = "idle", '\000' <repeats 11 times>
-(gdb) p $k->threads.slots[2].name
+(gdb) set $s = (kickos::Thread*)kickos_kernel_pools.threads
+(gdb) p $s[2].name
 $3 = "ping", '\000' <repeats 11 times>
-(gdb) p $k->threads.slots[2].queue_core
+(gdb) p $s[2].queue_core
 $4 = 1 '\001'
-(gdb) p $k->threads.slots[3].queue_core
+(gdb) p $s[3].queue_core
 $5 = 0 '\000'
-(gdb) p $k->threads.slots[3].state
+(gdb) p $s[3].state
 $6 = {v_ = kickos::ThreadState::BLOCKED}
 (gdb) bt
-#0  kickos::sched::wake (t=..., held=...) at .../sched.cc
-#1  kickos::thread_abort_park (t=<optimized out>, result=<optimized out>, held=...) at .../park.cc
-#2  kickos::ktime_on_timer () at .../held.h
-#3  kickos_armv8a_gic_dispatch () at .../arch_arm64_gicv2.cc
-#4  kickos_armv8a_irq () at .../arch_armv8a.cc
+#0  kickos::sched::wake_no_resched (t=..., held=...) at .../sched.cc
+#1  kickos::thread_abort_park_no_resched (t=..., result=-116, held=...) at .../park.cc
+#2  kickos::ktime_on_timer () at .../time.cc
+#3  kickos_isr_timer () at .../time.cc
+#4  kickos_armv8a_gic_dispatch () at .../arch_arm64_gicv2.cc
+#5  kickos_armv8a_irq () at .../arch_armv8a.cc
 ```
 
 Both players sleep most of the time, so the other three cores sit in `wfi`, and `ping` and `pong`

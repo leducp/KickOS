@@ -4,6 +4,7 @@
 // Pins the tick-to-ns anchor: the split Q32.32 multiply against a 128-bit product past the 2^32
 // and 2^48 tick carries, the rounded reciprocal, `now` continuous across a reprice with only the
 // ticks after the edge at the new rate, the 64-bit tick wrap, and hz == 0 leaving the anchor.
+// And the cycles a one-shot is given for a delta, against the exact quotient.
 
 #include <kickos/arch/clk_anchor.h>
 
@@ -16,6 +17,7 @@ namespace
 {
     using kickos::arch_clk_anchor;
     using kickos::arch_clk_mul_q32;
+    using kickos::arch_clk_rate_q32;
     using kickos::arch_clk_recip_q32;
     using kickos::KICKOS_NS_PER_SEC;
 
@@ -159,4 +161,25 @@ TEST(ClkAnchor, a_zero_rate_leaves_the_anchor_as_it_was)
     EXPECT_EQ(a.base_ns, kept.base_ns);
     EXPECT_EQ(a.base_ticks, kept.base_ticks);
     EXPECT_EQ(a.mult_q32, kept.mult_q32);
+}
+
+// Never past the deadline. Short by a cycle, and by one more for each 2^32 ns of the delta: where
+// the handler still finds nobody due, it arms the rest.
+TEST(ClkAnchor, the_cycles_of_a_delta_are_never_more_than_exact)
+{
+    std::mt19937_64 rng(20270101u);
+    for (uint32_t const hz : RATES)
+    {
+        uint64_t const rate = arch_clk_rate_q32(hz);
+        uint64_t const range = (static_cast<uint64_t>(0xFFFFFFFFu) * KICKOS_NS_PER_SEC) / hz;
+        for (int i = 0; i < 20000; i++)
+        {
+            uint64_t const ns = (rng() >> (rng() % 40u)) % range;
+            uint64_t const exact = static_cast<uint64_t>(static_cast<unsigned __int128>(ns) * hz /
+                                                         KICKOS_NS_PER_SEC);
+            uint64_t const got = arch_clk_mul_q32(ns, rate);
+            ASSERT_LE(got, exact) << "hz=" << hz << " ns=" << ns;
+            ASSERT_LE(exact - got, 1u + (ns >> 32)) << "hz=" << hz << " ns=" << ns;
+        }
+    }
 }

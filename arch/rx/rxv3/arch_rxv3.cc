@@ -248,6 +248,7 @@ namespace
 
     // Priced once, by kickos_rxv3_init, from the kickos_rx_timer_hz arch_init landed on.
     uint64_t g_ns_mult_q32 = 0;
+    uint64_t g_cyc_per_ns_q32 = 0;
     uint64_t g_max_delta_ns = ~0ull;
 
     inline uint64_t cycles_to_ns(uint64_t cyc)
@@ -257,8 +258,7 @@ namespace
 
     inline uint64_t ns_to_cycles(uint64_t ns)
     {
-        uint64_t f = kickos_rx_timer_hz;
-        return (ns * f) / 1_s;
+        return kickos::arch_clk_mul_q32(ns, g_cyc_per_ns_q32);
     }
 
     inline void icu_ier_set(int line, bool on)
@@ -671,8 +671,8 @@ void arch_timer_arm(uint64_t deadline_ns)
     {
         delta_ns = deadline_ns - now;
     }
-    // Clamp to the 32-bit one-shot range BEFORE converting, so a far-future deadline cannot
-    // overflow ns*freq. A clamped deadline fires early and the kernel re-arms the remainder.
+    // Clamp to the 32-bit one-shot range BEFORE converting. A clamped deadline fires early and
+    // the kernel re-arms the remainder.
     uint64_t cyc;
     if (delta_ns >= g_max_delta_ns)
     {
@@ -1039,6 +1039,7 @@ void kickos_rxv3_init(void)
     if (f != 0)
     {
         g_ns_mult_q32 = kickos::arch_clk_recip_q32(f);
+        g_cyc_per_ns_q32 = kickos::arch_clk_rate_q32(kickos_rx_timer_hz);
         g_max_delta_ns = (static_cast<uint64_t>(0xFFFFFFFFu) * 1_s) / f;
     }
 

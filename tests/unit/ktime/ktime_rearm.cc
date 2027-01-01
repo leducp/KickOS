@@ -49,6 +49,17 @@ namespace
     uint32_t g_clock_reads = 0;
     bool g_expiry_staged = false; // an arm that expects ktime_on_timer to unwind a park
     kickos::Thread* g_expired = nullptr;
+    uint32_t g_expiries = 0;
+    uint32_t g_passes = 0;              // resched_after_wake calls
+    kickos::Thread* g_pass_for = nullptr;
+    // What the pass does: nothing, a switch, or a switch to a sliced thread, whose landing arms.
+    enum class Pass
+    {
+        STAYS,
+        SWITCHES,
+        SWITCHES_SLICED,
+    };
+    Pass g_pass = Pass::STAYS;
 }
 
 // --- the seam under the unit: a fake clock and a recording timer ---
@@ -104,14 +115,16 @@ namespace kickos
     // ktime_on_timer delegates every park's unwind to park.cc, which this gate does not link.
     // Reaching this unstaged means an arm let a deadline expire it did not expect, so abort for
     // the same reason as kpanic above.
-    void thread_abort_park(Thread* t, intptr_t, Held)
+    bool thread_abort_park_no_resched(Thread* t, intptr_t, Held)
     {
         if (not g_expiry_staged)
         {
-            fprintf(stderr, "thread_abort_park: no park layer in this gate\n");
+            fprintf(stderr, "thread_abort_park_no_resched: no park layer in this gate\n");
             abort();
         }
         g_expired = t;
+        g_expiries++;
+        return true;
     }
 
     // realtime.cc is not linked here, and no arm here parks toward the wall clock.
@@ -187,6 +200,25 @@ namespace kickos
             ktime_rearm(current(), held);
         }
         void wake(Thread*, Held) {}
+        void resched_after_wake(Thread* t, Held held)
+        {
+            g_passes++;
+            g_pass_for = t;
+            if (g_pass == Pass::STAYS)
+            {
+                return;
+            }
+            kernel().current(kickos_kernel_core()) = t;
+            if (g_pass == Pass::SWITCHES_SLICED)
+            {
+                kernel().switch_landing_owed[kickos_kernel_core()] = 1;
+                return;
+            }
+            ktime_rearm(t, held);
+        }
+#if KICKOS_KERNEL_CORES > 1
+        void place_ready(Thread*, Held) {}
+#endif
         void tick_rr(uint64_t, Held) {}
         uint32_t g_yields = 0;
         void yield()
@@ -223,6 +255,10 @@ namespace
         g_switch_ins = 0;
         g_expiry_staged = false;
         g_expired = nullptr;
+        g_expiries = 0;
+        g_passes = 0;
+        g_pass_for = nullptr;
+        g_pass = Pass::STAYS;
         kernel().switch_landing_owed[kickos_kernel_core()] = 0;
         // What boot leaves: a value no computation can produce, so the first rearm of an arm
         // always programs.
@@ -583,6 +619,50 @@ TEST(KTime, landings_inside_the_window_do_not_postpone_a_sleeper)
     ktime_on_timer();
     EXPECT_EQ(g_expired, &g_sleeper) << "the comparator fired and the sleeper did not expire";
     EXPECT_EQ(kernel().sleepq(kickos_kernel_core()), nullptr);
+}
+
+// Three sleepers, two of them due: one pass, for the higher of the two, and the comparator
+// programmed once, for the third. A switch to a sliced thread leaves that to its landing.
+TEST(KTime, sleepers_due_together_take_one_pass_and_one_arm)
+{
+    static Thread due_low;
+    static Thread due_high;
+    for (Pass const pass : {Pass::STAYS, Pass::SWITCHES, Pass::SWITCHES_SLICED})
+    {
+        reset();
+        uint64_t const deadline = 1000000;
+        uint64_t const later = deadline + 1000000;
+        due_low.prio = 3;
+        due_high.prio = 9;
+        due_low.deadline_ns = deadline;
+        due_high.deadline_ns = deadline + 1;
+        due_low.tnext = &due_high;
+        due_high.tnext = &g_sleeper;
+        due_low.on_timer = true;
+        due_high.on_timer = true;
+        g_sleeper.deadline_ns = later;
+        g_sleeper.on_timer = true;
+        kernel().sleepq(kickos_kernel_core()) = &due_low;
+        g_now = deadline + 1;
+        g_expiry_staged = true;
+        g_pass = pass;
+        ktime_on_timer();
+        EXPECT_EQ(g_expiries, 2u);
+        EXPECT_EQ(g_passes, 1u);
+        EXPECT_EQ(g_pass_for, &due_high);
+        EXPECT_FALSE(due_low.on_timer);
+        EXPECT_FALSE(due_high.on_timer);
+        EXPECT_EQ(due_low.tnext, nullptr);
+        EXPECT_EQ(due_high.tnext, nullptr);
+        EXPECT_EQ(kernel().sleepq(kickos_kernel_core()), &g_sleeper);
+        if (pass == Pass::SWITCHES_SLICED)
+        {
+            EXPECT_EQ(g_arms, 0u);
+            continue;
+        }
+        EXPECT_EQ(g_arms, 1u) << "pass=" << static_cast<int>(pass);
+        EXPECT_EQ(g_armed, later);
+    }
 }
 #else
 // The tick is a deadline like any other: a key read off the clock moves at every switch, so the

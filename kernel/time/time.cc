@@ -110,6 +110,16 @@ namespace kickos
             }
         }
 
+        // The thread `*pp` links, which is not null.
+        inline void sleepq_drop(Thread** pp)
+        {
+            Thread* const t = *pp;
+            *pp = t->tnext;
+            t->tnext = nullptr;
+            t->on_timer = false;
+            t->timer_wall = false;
+        }
+
         // From any core, keyed by queue_core, which must not move while a deadline is queued.
         void sleepq_remove(Thread* t)
         {
@@ -121,10 +131,7 @@ namespace kickos
             KICKOS_DEBUG_ASSERT(*pp == t);
             if (*pp == t)
             {
-                *pp = t->tnext;
-                t->tnext = nullptr;
-                t->on_timer = false;
-                t->timer_wall = false;
+                sleepq_drop(pp);
             }
         }
     }
@@ -427,6 +434,7 @@ namespace kickos
         // as a sleeper wake.
         sched::tick_rr(now, lock);
 
+        Thread* top = nullptr;
         while (true)
         {
             Thread* const t = kernel().sleepq(kickos_kernel_core());
@@ -434,13 +442,24 @@ namespace kickos
             {
                 break;
             }
-            sleepq_remove(t);
-            // sleepq_remove leaves the wait edge: a timed wait is on the sleepq AND a wait
-            // queue at once, and the unwind reads the edge to find the second.
-            thread_abort_park(t, -KOS_ETIMEDOUT, lock);
+            sleepq_drop(&kernel().sleepq(kickos_kernel_core()));
+            // That leaves the wait edge: a timed wait is on the sleepq AND a wait queue at once,
+            // and the unwind reads the edge to find the second.
+            if (thread_abort_park_no_resched(t, -KOS_ETIMEDOUT, lock))
+            {
+                sched::keep_top(t, &top, lock);
+            }
         }
-
-        ktime_rearm(sched::current(), lock);
+        // One pass for all of them. A switch it books arms the timer, at once or where it lands.
+        Thread* const before = sched::current();
+        if (top != nullptr)
+        {
+            sched::resched_after_wake(top, lock);
+        }
+        if (sched::current() == before)
+        {
+            ktime_rearm(before, lock);
+        }
     }
 
 }
