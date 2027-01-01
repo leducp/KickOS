@@ -9,7 +9,7 @@
 ## What it is, and what it is not
 
 The kernel console is a **write-only debug facility**: the banner, `kprintf` /
-`kputs`, panic and fault reports, and, until a console is published, userspace's output
+`kputs`, panic and fault reports, and, while no console driver has the device, userspace's output
 (`stdout: kernel`, and the raw `kos_kconsole_write` syscall).
 It is the standard microkernel *exception* -- a minimal, kernel-owned output path
 that must work during bring-up, in a fault, and before any driver exists. It is
@@ -20,14 +20,16 @@ takes the peripheral as a capability (see
 distinction -- much of the design below exists to protect the *debug* console's
 "always works, even while dying" guarantee.
 
-**The console is the kernel's until a userspace service holds it.** From the publish on, user
-output goes to that service alone, and the kernel console refuses a user write with
-`-KOS_EBUSY`, in every state that follows: the hand-off, the driver's ownership, the reclaim
-after its death and a panic. The kernel takes the device back for itself: its panic, its
-fault records and its own lines. No standard output falls back to the kernel console. One writer has
-more: once the kernel has the device back from a dead driver, a thread that holds `AUTH_CONSOLE` may write
-there with `kos_kconsole_write`. That is who hands the console over, the init first of all, and it is how
-the init says why a console did not start.
+**The console is the kernel's while no userspace driver holds it.** From the publish on, standard output
+goes to the driver, and the kernel console refuses a user write with `-KOS_EBUSY`. Once the driver has
+died and the kernel has the device back, any thread may write to the kernel console with
+`kos_kconsole_write`, until the next publish. After a panic it may not.
+
+**Standard output follows the driver, then the kernel.** Between a driver's death and its restart, a
+write to standard output waits for the restarted driver. When the driver is gone for good (its task has
+ended and nobody can start another one on its endpoint), standard output goes back to the kernel console:
+a writer that waited writes its bytes there, and so does every later one. So a system whose console driver
+is out of restarts still prints.
 
 ## The user's console contract
 
@@ -39,8 +41,8 @@ same whatever serves it:
   only at its own kill or slay, or at a refusal. It has no deadline: a driver that neither
   receives nor ends, a dead one the init can still restart, or a kernel console whose transmitter
   never drains, holds it for as long as that lasts. The refusals: `EFAULT` for a buffer the kernel cannot read,
-  `ECANCELED` for a writer cancelled while it waited, `ECONNREFUSED` for a console whose service
-  is gone for good, nobody left able to restart it, `EBUSY` for a standard output of the kernel console once a console is published, and
+  `ECANCELED` for a writer cancelled while it waited, `EBUSY` for a standard output of the kernel console
+  while a console driver has the device, and
   `EPIPE` or `EINVAL` where the route behind capability 0 refused the message.
 - **A non-blocking write never waits.** With `O_NONBLOCK` set ("Non-blocking stdout") a write that
   would wait returns the bytes that went, or -1 with `errno` `EAGAIN`.
@@ -95,8 +97,7 @@ dev/bring-up transport, never the sole panic path in the field (see "The contrac
 
 ## The routing guard: `console_emit`
 
-A user write is admitted in `KERNEL_OWNED`, and in `RECLAIMED` from a holder of `AUTH_CONSOLE`. Otherwise
-it is refused `-KOS_EBUSY` under the same masked read that counts a writer, before it reaches the device or
+A user write is admitted in `KERNEL_OWNED` and in `RECLAIMED`. Otherwise it is refused `-KOS_EBUSY` under the same masked read that counts a writer, before it reaches the device or
 RTT, so a publish racing it hands the device over with no user byte behind it. The writer admitted in
 `RECLAIMED` is counted as any other, so the next publish waits until it has left the device. That holds after a
 panic too, on a board that never published: the panic takes the console for the kernel's lines
@@ -107,8 +108,7 @@ consults the **ownership axis** `g_console_state` (who owns the UART TX register
 because in the middle value the kernel must touch the device on *no* path at all:
 
 ```
-a user write  ->  REFUSED -KOS_EBUSY in every state but KERNEL_OWNED, and RECLAIMED for a holder of
-                  AUTH_CONSOLE, under the same read
+a user write  ->  REFUSED -KOS_EBUSY in every state but KERNEL_OWNED and RECLAIMED, under the same read
 USER_OWNED    ->  DROP: the kernel touches nothing (RTT still carries the bytes)
 RECLAIMED     ->  console_write_line_owned (a driver death, or the system's end with a record
                   held, reclaimed the UART -> polled only)
@@ -154,8 +154,11 @@ AMP node's kernel drives the UART its partition gives it, or none ("An AMP node'
 
 **Inside one node, a line is one context's until it ends.** Every console written polled keeps
 one context's line whole this way, the reclaimed console and an unarmed ring included (clause
-2). Another thread's write waits for that line, parked until the writer's call returns or the
-line ends, and a task that set O_NONBLOCK is answered `-KOS_EAGAIN`. A kernel line that finds the
+2). Another thread's write waits for that line, parked until it ends, and a task that set O_NONBLOCK is answered
+`-KOS_EAGAIN`. **The end of a user's line gives the next one to the highest writer that waits, the first of
+equals** (`line_release`, `kernel/init/console.cc`): a writer at its priority or below, the one that just
+wrote included, waits until it has had its line, so a task that prints without a pause does not keep out one at
+its priority or above. A higher writer that comes meanwhile goes first. A kernel line that finds the
 line taken, an interrupt's included, is dropped, as a line the ring refuses is. A holder slain
 mid-line gives the line up at its exit. A panic writes regardless.
 
@@ -299,7 +302,7 @@ twice a record line's length at the console's baud. Panic output keeps its guara
 The kernel console is a DEBUG facility, so a line lost to pressure is lost and nothing counts it.
 The USER path is different: `kos_kconsole_write` splits a write into chunks, waits where the
 console cannot take a chunk yet (below), and STOPS at the first byte the console refused and
-returns how much landed, in the shape of `write(2)`, or `-KOS_EBUSY` once a console is published.
+returns how much landed, in the shape of `write(2)`, or `-KOS_EBUSY` while a console driver has the device.
 Carrying on past a refusal would put a hole in the middle of a line whose tail arrived, which is
 worse than losing the line.
 
@@ -309,29 +312,27 @@ and, for a task that set O_NONBLOCK, stops where it would wait. `stdout_write` s
 0, and a receiver taking fewer bytes than a chunk, none included, is offered the rest again there:
 the rendezvous consumed the receive, so the next send parks until the driver receives again and the
 retry never spins. An empty capability 0 (`-KOS_EBADF`) is a standard output of the kernel console,
-which takes the line until a console is published and refuses it `-KOS_EBUSY` from then on.
+which takes the line while the kernel has the device and refuses it `-KOS_EBUSY` otherwise.
 Capability 0 is one entry of the kernel's for every thread (`stdout_entry`,
 `kernel/syscall/cap.cc`), held in no task's table: no holder may close or narrow it
-(`-KOS_EPERM`), it counts in no task's ENDPOINTS budget, and it names the published endpoint, a dead
-one included, until the next publish moves it, in every console state. `kconsole_write_all`, the
+(`-KOS_EPERM`), it counts in no task's ENDPOINTS budget, and it names the published endpoint until the
+next publish moves it or that endpoint is dead for good. `kconsole_write_all`, the
 entry for a writer that starts at the kernel console, sends to `stdout_write` what the kernel
 console refused with `-KOS_EBUSY`.
 
 **A refusal ends the write, as `write(2)` ends.** Any other answer of the send, and any refusal of
 the kernel console, stops `stdout_write` where it stands: it reports the bytes that went and that
 error, and the bytes after them are not counted taken. No refusal falls back to another route.
-That covers a console whose service is gone for good (`-KOS_ECONNREFUSED`: its driver's task
-ended and nobody can restart it), a buffer the kernel refuses (`-KOS_EFAULT`), a
+That covers a buffer the kernel refuses (`-KOS_EFAULT`), a
 writer cancelled while it waited (`-KOS_ECANCELED`), a published console refusing a standard output
 of the kernel console (`-KOS_EBUSY`), and a far send the peer's ring refused (`-KOS_EPIPE`,
 `-KOS_EINVAL`). libc's `_write` returns the count where any byte went, else -1 with `errno` from
-the kernel's error (`ECONNREFUSED`, `EBUSY`, `EFAULT`, `ECANCELED`, `EPIPE`, `EINVAL`, `EAGAIN` for a
+the kernel's error (`EBUSY`, `EFAULT`, `ECANCELED`, `EPIPE`, `EINVAL`, `EAGAIN` for a
 would-wait). `kos_print` returns nothing and does what the one writer does.
 
 **newlib keeps the error.** A refused write sets the stream's error flag, and newlib's `printf`
 family answers `EOF` while it is set, until the app calls `clearerr(stdout)`; `puts` and `fputs`
-do not read it. The bytes of the refused write are gone. Once a restarted console serves
-capability 0 again, a later `printf` still reaches it on a line-buffered stdout and on nano's
+do not read it. The bytes of the refused write are gone. A later `printf` still reaches it on a line-buffered stdout and on nano's
 unbuffered one, but on the full profile's unbuffered stdout it writes nothing until
 `clearerr(stdout)`.
 
@@ -347,11 +348,7 @@ slay, or a publish; a task that set O_NONBLOCK is answered at once instead. A wr
 task holds the console's registers is not made to wait for a drain that task can stop: its line
 is lost to the kernel console at once. The raw `kos_kconsole_write` is the same kernel write, and
 the one call that drops, where its own task holds the console's registers: it answers how much it
-took. `<kickos/sys.h>` poisons it,
-and `<kickos/sys/abi.h>` its syscall number, in every app TU, so a call whose drop, answer or wait
-is the measurement states which at the call, `KICKOS_KCONSOLE_MEASURED(DROP, buf, len)` or
-`ANSWER` or `WAIT`, and `user/apps/CMakeLists.txt` refuses a raw spelling in an arm no build
-compiles.
+took. `<kickos/sys.h>` lists its answers.
 
 **A thread of the task that serves the console has no capability 0.** A send there would wait on
 the very receiver that is sending, so the lookup of capability 0 answers a member nothing
@@ -382,8 +379,7 @@ own joins its spawner's task, so threads never placed in tasks share their spawn
   that would block writes nothing and returns -1 with `errno` `EAGAIN`, and the task carries on.
   A partial accept returns the short count: a receiver taking part of a message, or a kernel
   console taking part of a write.
-- A local console never answers `EPIPE`. A console whose service is gone for good answers
-  `ECONNREFUSED`, blocking or not; one the init can still restart answers a non-blocking writer
+- A local console never answers `EPIPE`. One the init can still restart answers a non-blocking writer
   `EAGAIN` until a restarted driver receives.
 
 RTT drops on a full ring for its own reason: its host may be detached, so a blocking
@@ -546,14 +542,12 @@ names the section above or below that carries its mechanism.
    driver between two of its receives, and a user write to the kernel console is refused
    (`-KOS_EBUSY`). A kernel write at the device beside the driver's drain interleaves with it
    byte by byte ("A fault record while a driver owns the console").
-7. **The console returns to the kernel, and to the kernel alone, on every path that ends its
-   driver.** A driver dies only with its task; the reclaim waits until no task holds the
+7. **The console returns to the kernel on every path that ends its driver.** A driver dies only with its task; the reclaim waits until no task holds the
    console's window, runs once, writes what the driver never took, then the kernel's own line
-   on the death, `kernel: console driver task ended, console reclaimed`. From the publish on, until
-   the next publish and after it, a user write to the kernel console is refused `-KOS_EBUSY` at
-   once, so no user thread waits on the device's return. A holder of `AUTH_CONSOLE` is refused too until
-   the reclaim, and admitted from it to the next publish. A hand-over undone before a driver took
-   the console is the one exception: a kernel console it found takes user writes again
+   on the death, `kernel: console driver task ended, console reclaimed`. From the publish to the
+   reclaim a user write to the kernel console is refused `-KOS_EBUSY` at once, and from the reclaim to
+   the next publish any thread may write there. A hand-over undone before a driver took
+   the console leaves it as it was, for users too
    ("Capability handover", "The publisher's obligations").
 8. **Panic output depends on neither the buffered path nor a debug probe.** `kpanic_enter` masks,
    reclaims once from any state, flushes the ring in order and writes polled, bounded on a wedged
@@ -569,8 +563,7 @@ names the section above or below that carries its mechanism.
 9. **A user writer blocks as a pipe's writer does.** It waits for room or drains the ring
    itself, and stops only at its own kill or slay, or at a refusal; a task that set `O_NONBLOCK`
    is answered `-KOS_EAGAIN` instead. Short counts are reported, a refusal ends the write and
-   falls back to no other route, a console whose service is gone for good refusing it
-   `-KOS_ECONNREFUSED`, and a writer whose own task holds the console's registers is not made to
+   falls back to no other route, and a writer whose own task holds the console's registers is not made to
    wait ("The user's console contract", "The buffered path", "Non-blocking stdout").
 10. **No UART is shared between kernels.** An own-image AMP node's kernel writes the UART its
     partition gives it, or nothing, panic included; its tasks reach another node's console only
@@ -612,7 +605,7 @@ hold, or an argument the library refuses. The caller then undoes the hand-over w
 | the publish found | undone, the console is | standard output names |
 | --- | --- | --- |
 | the kernel's console | the kernel's, and user writes reach it; the records held meanwhile are written | what it did: nothing, or another node's |
-| a console reclaimed from a dead driver | still reclaimed; the records held meanwhile are written | the dead driver's endpoint again |
+| a console reclaimed from a dead driver | still reclaimed; the records held meanwhile are written | the dead driver's endpoint again, or nothing where nobody can serve it any more |
 | a live driver, which only one holding no register allows | that driver's, and it takes the records held meanwhile; reclaimed as at its death where it ended during the hand-over | its endpoint again |
 
 A writer that parked on `ep` through its standard output goes where standard output then goes. Where that
@@ -701,11 +694,16 @@ standard output.
 **From the task's end on, the console endpoint hands a line to no receiver** (`EP_CONSOLE_ENDED`,
 `endpoint_takes_to` in `kernel/syscall/syscall_internal.h`), though a receiver of it may still
 wait: its receivers are that task's members, slain but not yet gone, and a line handed to one dies
-with it. A held fault record is handed to no receiver either. The endpoint is then answered as any
-endpoint is: a sender waits while a holder of WAIT or HANDOUT remains, the init that can restart
-the driver among them, and is taken by the restarted instance; once neither remains the endpoint is
-dead for good, and every sender parked there is refused `-KOS_ECONNREFUSED`, and a new one at once,
-which ends its write. The next publish lifts the end.
+with it. A held fault record is handed to no receiver either. A sender waits while a holder of WAIT or
+HANDOUT remains, the init that can restart
+the driver among them, and is taken by the restarted instance. The next publish lifts the end.
+
+**Once neither remains and the kernel has the device back, standard output goes back to the kernel
+console** (`endpoint_dead`, `cap_console_back` in `kernel/syscall/cap.cc`), whichever of the two comes last:
+capability 0 names nothing again. A writer parked there through its standard output wakes with nothing
+taken, as at an undone hand-over, and writes the same bytes to the kernel console: none is lost and none
+written twice. A sender holding a capability on the endpoint of its own is refused `-KOS_ECONNREFUSED`, as
+on any endpoint dead for good. Until the device is back every sender waits (`EP_CONSOLE_HELD`).
 
 **The published endpoint losing its last receiver is no death.** A driver whose service thread exits
 while its task lives is a live endpoint with no receiver: a send parks there, receiver or not, as a
@@ -843,9 +841,8 @@ publish takes a capability holding HANDOUT and leaves it holding WAIT too, so th
 after every publish. `kos_endpoint_create` sets `recv_holders = 1` for the creator, a publish
 through a capability without WAIT seats the same one, and delegating a `CAP_WAIT` copy to the
 driver at its create bumps it to **2**. If the publisher keeps its WAIT, the endpoint still receives
-after the driver's task ends: no answer is delivered, parked senders are never woken, and every
-client hangs for the life of the system. That is strictly WORSE than a dark console, which is why
-the drop is a hard rule and not a tidiness convention.
+after the driver's task ends: standard output does not go back to the kernel console, and every
+client hangs for the life of the system.
 The init narrows it to SIGNAL, TRANSFER and HANDOUT, the rights
 the init's walk (`system/init/compose/walk.cc`) keeps of every endpoint it creates for a server.
 Its task's end then gives the kernel its console back, and a send waits for the restarted driver
@@ -853,10 +850,7 @@ while the init's HANDOUT remains (`endpoint_servable` in `kernel/include/kickos/
 endpoint outlives the instances
 of its driver: a restart publishes the SAME endpoint again through that HANDOUT, which
 seats the init's WAIT, and the init narrows, as the first start did. The init drops the endpoint once its driver is out of restarts, which
-leaves it dead for good and refuses every sender parked there; the standard output still names
-it until the next publish. Neither drop tears
-the endpoint down, because the kernel holds its own
-reference on it through the standard output.
+leaves it dead for good and gives standard output back to the kernel console.
 
 **The handover ends only once the driver is proven to receive.** After the drop, the init waits on
 the driver task's watch until the task reads `KOS_TASK_READY`, a member having waited on the
@@ -884,12 +878,12 @@ still carries it) while no receiver exists yet, and a client `send` parks on `se
 
 The second runs from the driver's task ending to the reclaim, which waits for the thread still
 holding the device, or to a restart's publish. The kernel may not touch the device in it either.
-A send there waits for the restarted driver where the init can still restart it, and is refused
-`-KOS_ECONNREFUSED` where it cannot; a user write to the kernel console is refused `-KOS_EBUSY` at
-once: no user line waits for the device. Once the reclaim lands the wire carries the fault records held for
-the dead driver, the kernel's line on the death, then every kernel line after them and what a holder of
-`AUTH_CONSOLE` writes. The init's reports go there where standard output refuses them: it is out of restarts,
-or the wait for the restarted driver ran past the second the init gives a line.
+A write to standard output waits there, for the restarted driver or, where the init cannot restart it, for
+the device; a user write to the kernel console is refused `-KOS_EBUSY` at
+once. Once the reclaim lands the wire carries the fault records held for
+the dead driver, the kernel's line on the death, then every kernel line after them and what any thread
+writes to the kernel console. The init's reports go there too where the wait for the restarted driver ran past the
+second the init gives a line.
 
 ## The two protocols a published console endpoint carries
 

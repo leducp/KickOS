@@ -3,8 +3,8 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # Console reclaim on driver death: three systems whose console is the program testcon
-# (user/apps/common/testcon), with no restart. When its task ends the kernel console must come BACK to the
-# KERNEL, and to no user but the init, which says there what became of the driver.
+# (user/apps/common/testcon), with no restart. When its task ends the kernel console must come BACK, for the
+# kernel and for every task, and standard output with it.
 #
 # What it defends: while a userspace driver owns the console, console_emit DROPS every
 # kernel write (USER_OWNED). Without the reclaim hook a driver that ends leaves the
@@ -13,13 +13,10 @@
 # dropped and every line masked before the device is re-initialised.
 #
 # The assertion is a PAIR:
-#   a user line, raw or through stdout, before and after the death: absent (refused)
-#   the kernel's record of a fault after the death: present (the reclaimed route carries it)
-# A record held for a driver that never comes back reaches no wire, so its presence is the
-# reclaim. The app waits for the init's report of the death on /self/events and then requires
-# -KOS_ECONNREFUSED from a send, so no timing assumption stands in for proof the driver is
-# gone; every verdict after the death is its exit status. The init holds the console authority, which main
-# does not, so its own report of the death is on the wire.
+#   a raw user line before the death: absent (refused)
+#   a user line after it, raw, through stdout or a printf, and the kernel's record of a fault: present, once
+# The app waits for the init's report of the death on /self/events and then requires
+# -KOS_EBADF from a send, so no timing assumption stands in for proof the driver is gone for good.
 #
 # What this witnesses is the OWNERSHIP STATE MACHINE. The sim's "device" is host fd 1, with
 # no register state a dead driver could garble, so arch_console_reclaim is the no-op
@@ -72,6 +69,10 @@ once '\[testcon\] served its last line' "the driver's last word"
 once "$DEATH_LINE" "the init's report of the death"
 once "$RECLAIMED_LINE" "the kernel's line on the driver's death"
 once "$RECORD" "the kernel's record of a fault after the death"
+once '\[drvdeath\] stdout AFTER death' "a stdout write after the death"
+once '\[drvdeath\] kernel console AFTER death' "a raw write after the death"
+once '\[drvdeath\] printf of an ordinary task' "the printf of an ordinary task after the death"
+in_order "$RECLAIMED_LINE" '\[drvdeath\] printf of an ordinary task' "the printf is not behind the reclaim"
 in_order '\[testcon\] served its last line' "$RECLAIMED_LINE" "the console was reclaimed before the driver ended"
 in_order "$RECLAIMED_LINE" "$RECORD" "the record is not behind the reclaim"
 [ "$RC" -eq 0 ] || fail "$CASE: expected a clean exit 0, got $RC (drvdeath/main.cc names each status)"
@@ -93,7 +94,7 @@ fi
 # The receiver's end alone is no death: the console stays the driver's, a non-blocking write is
 # refused at once, a blocking writer parks, and a thread faulting in a task of its own leaves its
 # record held for the driver. The second thread's exit then ends the task while its entry thread still holds
-# the registers: the parked writer is refused, its line on no route, and the reclaim writes the held record. That it
+# the registers: the parked writer waits, the reclaim writes the held record, then the line goes out. That it
 # waits for that thread's exit is tests/unit/consoleown's to show. Keying the reclaim on the last receiver writes the
 # record before the release.
 #
@@ -105,9 +106,8 @@ boot "$HELD"
 has '\[testcon\] the entry thread holds the console registers' || fail "$CASE: no thread took the console's window"
 has '\[drvdeath\] published route live' || fail "$CASE: the app's marker never took the published route"
 once '\[testcon\] released, ending its task' "the end of the driver's task"
-if has '\[drvdeath\] blocked line'; then
-    fail "$CASE: the parked line reached the console the kernel took back from the dead driver"
-fi
+once '\[drvdeath\] blocked line' "the line parked at the driver's death"
+in_order "$RECLAIMED_LINE" '\[drvdeath\] blocked line' "the parked line went out before the console was back"
 if has '\[testcon\] the entry thread ran past'; then
     fail "$CASE: the thread holding the registers ran its own code past its task's end"
 fi

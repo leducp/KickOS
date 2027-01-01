@@ -214,15 +214,17 @@ cannot:
   sender waits under its own deadline (`-ETIMEDOUT` when it passes; a `KOS_POLL` sender is
   answered `-EAGAIN`). Only an endpoint **dead for good**, with neither count above zero,
   refuses a sender at once with `-ECONNREFUSED`, whatever its deadline. One endpoint is
-  the exception: the published console, while the task it names lives, counts as servable
-  even with no holder. A send-only client closing its own capability drops `endpoint_refs`
+  the exception: the published console counts as servable, even with no holder, until its task
+  has ended and the kernel has the device back. A send-only client closing its own capability drops `endpoint_refs`
   but neither holder count, so it must *not* trigger this; that is exactly why the counts
   are separate.
 - **The parked senders.** When the drop of a right leaves the endpoint dead for good -- the
   last `CAP_WAIT` and the last `CAP_HANDOUT` gone, by a close, a narrow, or the end of
   the holder's task -- any senders already parked would otherwise wait forever. So the close protocol
   ([Chapter 8.2](adding-a-kernel-object-type-the-additive-recipe.md)) for an endpoint wakes
-  every parked sender with the same answer a new sender would get, `-ECONNREFUSED`:
+  every parked sender with the same answer a new sender would get, `-ECONNREFUSED`. A writer
+  parked on the console through its standard output is the exception: it is woken to write to
+  the kernel console:
 
 ```
 case CAP_ENDPOINT:   // endpoint_rights_dropped: runs on close, narrow AND a task's end
@@ -235,6 +237,9 @@ case CAP_ENDPOINT:   // endpoint_rights_dropped: runs on close, narrow AND a tas
             r->wait_result = -EBADF
             sched::wake(r)
     if servable and not endpoint_servable(ep):    // this drop left it dead for good
+        if ep is the published console:
+            standard output names the kernel console again
+            each s in ep->send_waiters that came by standard output: wake it with 0 bytes taken
         while ((s = wq_pop_highest(ep->send_waiters)) != nullptr):
             s->wait_result = -ECONNREFUSED
             sched::wake(s)

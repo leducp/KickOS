@@ -86,40 +86,6 @@ package_defs "$TMP/build/compile_commands.json" "$TMP/defs"
   "$TMP/defs" \
   || fail "the installed headers do not compile at the level the package advertises"
 
-# The raw kernel console write is poisoned in an app TU, under the definitions the package
-# puts on the app's compile line; the measured macro is the spelling that still compiles.
-echo "== an app TU that writes the kernel console raw does not compile =="
-set --
-while IFS= read -r _d; do
-  set -- "$@" "$_d"
-done < "$TMP/defs"
-app_tu() { # <tag> <C++ source> <compiler argument>... -> 0 when it compiles
-  _at_tag="$1"
-  _at_src="$2"
-  shift 2
-  printf '%s\n' "$_at_src" | "${CXX:-g++}" -std=c++17 -fsyntax-only "$@" \
-    -I"$TMP/prefix/include" -x c++ - 2>"$TMP/raw_$_at_tag.err"
-}
-app_tu measured '#include <kickos/sys.h>
-int f() { return KICKOS_KCONSOLE_MEASURED(DROP, "x", 1); }' "$@" || {
-  sed -n '1,4p' "$TMP/raw_measured.err" >&2
-  fail "an app TU writing through KICKOS_KCONSOLE_MEASURED does not compile, so the refusals
-      below would be the probe's own"
-}
-for _raw in 'call:#include <kickos/sys.h>
-int f() { return kos_kconsole_write("x", 1, 0); }' 'number:#include <kickos/sys/abi.h>
-int f() { return KOS_SYS_KCONSOLE_WRITE; }'; do
-  _tag="${_raw%%:*}"
-  if app_tu "$_tag" "${_raw#*:}" "$@"; then
-    fail "an app TU writing the kernel console raw ($_tag) compiles, so the poison in
-      <kickos/sys.h> and <kickos/sys/abi.h> is keyed on nothing an app TU defines"
-  fi
-  grep -q 'poisoned' "$TMP/raw_$_tag.err" || {
-    sed -n '1,4p' "$TMP/raw_$_tag.err" >&2
-    fail "an app TU writing the kernel console raw ($_tag) is refused, but not by the poison"
-  }
-done
-
 # Our warning flags are this project's hygiene policy and not part of the interface, so
 # nothing on the exported targets may carry one.
 echo "== our warning policy must not reach the consumer's TUs =="

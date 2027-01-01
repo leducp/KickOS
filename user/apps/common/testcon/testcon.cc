@@ -65,7 +65,7 @@ int main(int argc, char** argv)
     }
     kos::print("[testcon] a print of the console's own task (must NOT reach the wire)\n");
     char const raw[] = "[testcon] a raw kernel write past the publish (must NOT reach the wire)\n";
-    (void)KICKOS_KCONSOLE_MEASURED(ANSWER, raw, sizeof(raw) - 1u);
+    (void)kos_kconsole_write(raw, sizeof(raw) - 1u, 0u);
     uint32_t const lines = static_cast<uint32_t>(strtoul(argv[2], nullptr, 10));
     if (lines == 0u)
     {

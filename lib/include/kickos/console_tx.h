@@ -184,6 +184,8 @@ void console_held_written(void);
 // console_emit's state read to its leave, or a console create cannot drain it before handing
 // the UART over.
 int console_owner_is_kernel(void);   // nonzero while the kernel owns the UART (KERNEL_OWNED)
+int console_users_admitted(void);    // nonzero while a user write goes to the kernel console: the kernel
+                                     // has the device, a reclaimed one included, and no panic took it
 void console_chip_writer_leave(void);
 int console_chip_writers(void);      // in-flight kernel chip writers (console_publish_drain)
 

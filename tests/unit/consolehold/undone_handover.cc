@@ -328,7 +328,7 @@ TEST_F(ConsoleUndone, a_live_driver_published_over_on_its_own_endpoint_serves_on
 }
 
 // The driver ends while its console is being handed on: the undo leaves the console as that death
-// would have, reclaimed, and a writer nothing can serve any more is refused.
+// would have, reclaimed, and with nobody left to serve it the writers write to the kernel's.
 TEST_F(ConsoleUndone, a_driver_that_ended_meanwhile_leaves_the_console_to_the_kernel)
 {
     run_isolated([]() {
@@ -344,9 +344,9 @@ TEST_F(ConsoleUndone, a_driver_that_ended_meanwhile_leaves_the_console_to_the_ke
         undo();
         EXPECT_EQ(deviceseam::g_reclaims, 1u);
         EXPECT_EQ(deviceseam::g_wire, diag::kConsoleReclaimed);
-        EXPECT_EQ(old->console, EP_CONSOLE_ENDED);
-        EXPECT_EQ(before->wait_result, -KOS_ECONNREFUSED);
-        EXPECT_EQ(since->wait_result, -KOS_ECONNREFUSED);
+        EXPECT_EQ(cap_console_endpoint(), nullptr) << "standard output still names a dead endpoint";
+        EXPECT_EQ(before->wait_result, 0);
+        EXPECT_EQ(since->wait_result, 0);
     });
 }
 
@@ -378,7 +378,7 @@ TEST_F(ConsoleUndone, a_reclaim_still_owed_is_made_before_the_hand_over)
         run_exit(0);
         EXPECT_EQ(deviceseam::g_reclaims, 1u) << "the console was never reclaimed, or twice";
         EXPECT_EQ(deviceseam::g_wire, diag::kConsoleReclaimed);
-        EXPECT_EQ(old->console, EP_CONSOLE_ENDED) << "a dead driver serves the console";
+        EXPECT_EQ(cap_console_endpoint(), nullptr) << "a dead driver serves the console";
         EXPECT_FALSE(endpoint_servable(old)) << "a writer would wait for good";
     });
 }

@@ -77,6 +77,14 @@ kickos_add_unit_test(NAME console_drain SOURCES publish_drain.cc
 kickos_add_unit_test(NAME console_undone SOURCES undone_handover.cc
   LIBRARIES kickos_kseam_console)
 
+# console_back: standard output back with the kernel console once its driver is gone for good.
+kickos_add_unit_test(NAME console_back SOURCES console_back.cc
+  LIBRARIES kickos_kseam_console)
+
+# console_turn: who has the line of a console written outside its ring, once it ends.
+kickos_add_unit_test(NAME console_turn SOURCES line_turn.cc
+  LIBRARIES kickos_kseam_console)
+
 # console_ending: the record of a fault that ends the console's driver with it.
 kickos_add_unit_test(NAME console_ending SOURCES ending_driver.cc
   LIBRARIES kickos_kseam_console)
@@ -110,6 +118,12 @@ kickos_add_kseam(kickos_kseam_console_smp
           KICKOS_MULTICORE_MODEL_SHARED=1)
 
 kickos_add_unit_test(NAME console_undone_smp SOURCES undone_handover.cc TEST_PREFIX smp_
+  LIBRARIES kickos_kseam_console_smp)
+
+kickos_add_unit_test(NAME console_back_smp SOURCES console_back.cc TEST_PREFIX smp_
+  LIBRARIES kickos_kseam_console_smp)
+
+kickos_add_unit_test(NAME console_turn_smp SOURCES line_turn.cc TEST_PREFIX smp_
   LIBRARIES kickos_kseam_console_smp)
 
 kickos_add_unit_test(NAME console_ending_smp SOURCES ending_driver.cc TEST_PREFIX smp_

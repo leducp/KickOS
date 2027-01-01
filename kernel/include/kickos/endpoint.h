@@ -224,7 +224,8 @@ namespace kickos
 
     // Endpoint::console, two bits: a sender waits though no holder can serve it, and no receiver
     // takes. SERVED from the start of the task it names to that task's end, ENDED outside it, HELD
-    // where that task has ended and a hand-over to another endpoint is under way.
+    // where that task has ended and the kernel has not the device back, a hand-over to another
+    // endpoint included.
     constexpr uint8_t EP_CONSOLE_WAITS = 1;
     constexpr uint8_t EP_CONSOLE_SHUT = 2;
     constexpr uint8_t EP_CONSOLE_NONE = 0;
@@ -233,8 +234,9 @@ namespace kickos
     constexpr uint8_t EP_CONSOLE_HELD = EP_CONSOLE_WAITS | EP_CONSOLE_SHUT;
 
     // Whether a sender or caller waits for a receiver rather than being refused: one holds WAIT
-    // or HANDOUT, or it is the published console while its task lives. False is the endpoint dead
-    // for good. always_inline: -Os otherwise emits it out of line on every send and call.
+    // or HANDOUT, or it is the published console until its task has ended and the kernel has the
+    // device back. False is the endpoint dead for good. always_inline: -Os otherwise emits it out of
+    // line on every send and call.
     __attribute__((always_inline)) inline bool endpoint_servable(Endpoint const* e)
     {
         if ((e->console & EP_CONSOLE_WAITS) != 0)

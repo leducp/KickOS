@@ -251,6 +251,12 @@ extern "C"
         kickos::testfix::trace_add("note");
     }
 
+    // The device is back with the driver's end.
+    int console_users_admitted(void)
+    {
+        return 1;
+    }
+
     int console_chip_writers(void)
     {
         return 0;
@@ -346,8 +352,9 @@ namespace kickos
     {
     }
 
-    uint64_t console_line_wait(Thread const*, Held)
+    uint64_t console_line_wait(Thread const*, List** queue, Held)
     {
+        *queue = nullptr;
         return 0;
     }
 

@@ -521,8 +521,7 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   silicon capture of that era. `kos_print` now writes through the stdout policy
   (`user/include/kickos/sys/emit.h`), as libc `_write` and the TAP harness do, so its lines reach a
   published driver. **The bench rule that remains**: only a raw `kos_kconsole_write` line is gone
-  from the VCOM once the console is published, and every app that writes one marks it as the
-  measurement. For such a line, build `-DKICKOS_CONSOLE=both` and capture RTT, or halt the target
+  from the VCOM while a console driver has the device. For such a line, build `-DKICKOS_CONSOLE=both` and capture RTT, or halt the target
   and read the peripheral's registers.
   All three `xmc4800-relax` variants (`base`, `bench`, `flat`) state `CONFIG_CONSOLE_BOTH=y` in their
   defconfig, plus `sim-telem` and `qemu-telem` which are not boards; every other board preset

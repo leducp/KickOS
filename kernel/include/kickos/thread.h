@@ -82,6 +82,7 @@ namespace kickos
         WAIT_SLEEP,     // wait_obj: none; on the timer delta list
         WAIT_JOIN,      // wait_obj: the TARGET thread; queue-less on no list at all
         WAIT_CONSOLE,    // wait_obj: none; queue-less, a user kernel console write waiting to offer again
+        WAIT_CONSOLE_LINE, // wait_obj: none; on the waiters of a console line written outside the ring
         WAIT_WORD,       // wait_obj: the word's PLAIN WordRecord; on its waiters
     };
 
@@ -193,6 +194,9 @@ namespace kickos
         uint8_t slain_by_fault : 1 = 0;
         // Parked and on the waiters of notify_on. Written under IrqLock.
         uint8_t notify_listed : 1 = 0;
+        // Inside a user write to the kernel console, which gives the console's line on as it ends. Written
+        // under IrqLock by the thread itself, with console_writing.
+        uint8_t console_user : 1 = 0;
 
         // Assigned in thread_create (KICKOS_TID_* above); 0 is idle-only after wrap.
         uint16_t id = 0;

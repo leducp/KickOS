@@ -3,8 +3,7 @@
 //
 // A console written outside its ring, once a driver's death reclaimed it or where no ring is
 // armed: each wire byte of a thread's line is its own masked span, and an interrupt's kernel line
-// arriving inside that line is dropped rather than written into it. A reclaimed console takes no
-// user line, so its thread's line is the kernel's.
+// arriving inside that line is dropped rather than written into it.
 
 #include "held_fixture.h"
 

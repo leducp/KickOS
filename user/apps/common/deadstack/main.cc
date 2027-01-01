@@ -50,7 +50,7 @@ namespace
     void kernel_read_after()
     {
         int32_t const rc =
-            KICKOS_KCONSOLE_MEASURED(ANSWER, reinterpret_cast<void const*>(g_addr), sizeof(MARK));
+            kos_kconsole_write(reinterpret_cast<void const*>(g_addr), sizeof(MARK), 0u);
         char msg[112];
         if (rc != -KOS_EFAULT)
         {

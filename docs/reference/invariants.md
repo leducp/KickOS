@@ -357,17 +357,17 @@
 
 - **`console-returns-to-the-kernel`** -- A console handed to a userspace driver comes back to the kernel when the driver's task ends, and on any panic.
   - If a driver dies while its replacement is being started, the console goes to the replacement, or back to the kernel if that start fails.
-  - Once the console is handed over, a user write to the kernel console is refused -KOS_EBUSY. One exception: after a driver's death, once the kernel has the device back, a thread that holds `AUTH_CONSOLE` may write there until the next publish.
+  - Once the console is handed over, a user write to the kernel console is refused -KOS_EBUSY. After a driver's death, once the kernel has the device back, any thread may write to the kernel console until the next publish. When the driver is gone for good, the standard output goes back to the kernel console.
   - The kernel prints a line when a console driver dies.
   - If a driver fails before it starts running, the console goes back to what it was, for users too. The same holds when the task that is handing the console over ends. The end of one of its threads changes nothing once the hand-over call has returned, unless that thread is creating the driver.
   - A publish points the standard output of every thread outside the driver's own task at the console. This standard output uses one entry that belongs to the kernel. No task's budget pays for it, and no budget can refuse it. A dead console is charged to nobody.
   - Threads waiting to print move to the next driver when it starts running.
   - *applies:* console ownership; kernel + every board that publishes a console
-  - *source:* kernel/init/console.cc (console_on_driver_death, console_handover_undo, kpanic_enter); kernel/task/task.cc (task_end); kernel/syscall/cap.cc (cap_console_task_ended, cap_console_publish); tests/unit/consolepub; tests/unit/consolehold; tests/unit/windowholder; console.md clauses 7 and 8
+  - *source:* kernel/init/console.cc (console_on_driver_death, console_handover_undo, kpanic_enter); kernel/task/task.cc (task_end); kernel/syscall/cap.cc (cap_console_task_ended, cap_console_back, cap_console_publish); tests/unit/consolepub; tests/unit/consolehold; tests/unit/windowholder; console.md clauses 7 and 8
 
-- **`kos-print-is-stdout`** -- `kos_print` is a write to stdout. It takes the same route as `write(1)`, and blocks where `write(1)` would. When it is refused, it tries no other route. It answers -KOS_ECONNREFUSED for a console that is gone for good. It answers -KOS_EBUSY for the kernel console once it is handed over, unless the handover was cancelled. The task that serves the console gets no stdout. Only `kos_kconsole_write` drops output. A write is atomic per chunk of `KICKOS_KCONSOLE_CHUNK` bytes, 128 at most.
+- **`kos-print-is-stdout`** -- `kos_print` is a write to stdout. It takes the same route as `write(1)`, and blocks where `write(1)` would. When it is refused, it tries no other route. It answers -KOS_EBUSY for the kernel console once it is handed over, unless the handover was cancelled. The task that serves the console gets no stdout. Only `kos_kconsole_write` drops output. A write is atomic per chunk of `KICKOS_KCONSOLE_CHUNK` bytes, 128 at most.
   - *applies:* every userspace print; every app, whatever console its compositions name; every console driver's own threads
-  - *source:* user/src/print.cc; user/include/kickos/sys/emit.h; kernel/syscall/cap.cc (stdout_entry_of, cap_console_serve); tests/unit/stdoutwrite; tests/unit/consolehold; tests/integration/check_sim_conrestart.sh
+  - *source:* user/src/print.cc; user/include/kickos/sys/emit.h; kernel/syscall/cap.cc (stdout_entry_of, cap_console_serve); tests/unit/stdoutwrite; tests/unit/consolehold; tests/integration/check_conrestart.sh
 
 - **`publish-then-prove-before-any-client`** -- During a console handover, no client runs until the driver is proven to be receiving, or has died.
   - The publisher waits with no deadline. A driver that dies in bring-up gives the console back, and its start is reported as failed.

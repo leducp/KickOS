@@ -59,7 +59,7 @@ namespace
 int main(int, char**)
 {
     char const witness[] = "[pubpanic] kernel-console witness (must NOT reach the wire)\n";
-    (void)KICKOS_KCONSOLE_MEASURED(ANSWER, witness, sizeof(witness) - 1u);
+    (void)kos_kconsole_write(witness, sizeof(witness) - 1u, 0u);
     // kos_send blocks on the console rendezvous, so the driver thread has run and
     // drained before the terminal event below.
     kos::print("[pubpanic] published route live\n");

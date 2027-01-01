@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A user write once the console is published, end to end: the REAL kernel/init/console.cc
-// refusing it, over the K-seam with nothing of the console stubbed but the device, while the
-// driver lives, between its task's end and the reclaim, and once the kernel took the device back,
-// where a holder of AUTH_CONSOLE alone is admitted.
+// A user write to the kernel console, end to end, over the K-seam with nothing of the console
+// stubbed but the device: the REAL kernel/init/console.cc refuses it while the driver lives and
+// between its task's end and the reclaim, and takes it once the kernel has the device back.
 
 #include <string.h>
 
@@ -58,7 +57,11 @@ namespace
         }
         ASSERT_EQ(sched::current(), g_writer);
         g_served = task(0);
-        ASSERT_TRUE(deviceseam::publish(endpoint(), g_served));
+        Endpoint* const ep = endpoint();
+        int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
+        // The creator can start another driver.
+        ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, handle, CAP_HANDOUT));
+        ASSERT_TRUE(deviceseam::publish(ep, g_served));
         deviceseam::g_window_free = false;
     }
 
@@ -110,27 +113,28 @@ TEST_F(ConsoleRefused, a_user_write_between_the_drivers_death_and_the_reclaim_is
     });
 }
 
-// Once reclaimed the device is the kernel's alone: a kernel line reaches it, a user line does not,
-// blocking or not.
-TEST_F(ConsoleRefused, the_reclaimed_console_takes_kernel_lines_and_refuses_user_lines)
+// Once reclaimed the console takes the kernel's lines and any thread's, blocking or not.
+TEST_F(ConsoleRefused, the_reclaimed_console_takes_kernel_lines_and_user_lines)
 {
     run_isolated([]() {
         ASSERT_NO_FATAL_FAILURE(stage_published());
         deviceseam::g_window_free = true;
         end_served_task();
         ASSERT_EQ(deviceseam::g_reclaims, 1u) << "fixture: the console was not reclaimed";
-        EXPECT_EQ(write_user("user\n"), -KOS_EBUSY);
-        EXPECT_EQ(kconsole_write_user("user\n", 5, false), -KOS_EBUSY);
+        ASSERT_FALSE(cap_check_authority(g_writer, AUTH_CONSOLE)) << "fixture: the writer may hand it over";
+        EXPECT_EQ(write_user("user\n"), 5);
+        EXPECT_EQ(kconsole_write_user("nowait\n", 7, false), 7);
         EXPECT_FALSE(g_writer_parked);
         kputs("kernel\n");
-        EXPECT_EQ(deviceseam::g_wire, std::string(diag::kConsoleReclaimed) + "kernel\n")
+        EXPECT_EQ(deviceseam::g_wire,
+                  std::string(diag::kConsoleReclaimed) + "user\nnowait\nkernel\n")
             << "the kernel's line on the driver's death did not open the reclaimed device";
     });
 }
 
 // The holder of AUTH_CONSOLE, who hands the console over, is refused as anyone while a task has the
-// device or its reclaim is owed, and writes at the reclaimed one, after the kernel's own line.
-TEST_F(ConsoleRefused, the_console_authority_s_holder_writes_at_the_reclaimed_console_alone)
+// device or its reclaim is owed.
+TEST_F(ConsoleRefused, the_console_authority_s_holder_is_refused_as_anyone)
 {
     run_isolated([]() {
         ASSERT_NO_FATAL_FAILURE(stage_published());

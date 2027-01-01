@@ -193,9 +193,9 @@ extern "C"
 
 namespace
 {
-    // A console whose driver is gone refuses the line, which ends the write: the kernel console
+    // A standard output nobody serves refuses the line, which ends the write: the kernel console
     // is not asked, the line is not offered again, and write(2) answers ECONNREFUSED.
-    TEST(StdoutWrite, AConsoleWhoseDriverIsGoneRefusesTheLine)
+    TEST(StdoutWrite, AnOutputNobodyServesRefusesTheLine)
     {
         reset({-KOS_ECONNREFUSED}, {});
         expect_result(kickos::stdout_write("line\n", 5), 0u, -KOS_ECONNREFUSED);
@@ -208,18 +208,28 @@ namespace
         EXPECT_EQ(errno, ECONNREFUSED);
     }
 
-    // An empty stdout once a console is published: the kernel console refuses the line, which
-    // ends the write with nothing taken and nothing sent again.
+    // The console driver's own task has no stdout, and the kernel console refuses its line: the
+    // standard output is tried once more, then the write ends with nothing taken.
     TEST(StdoutWrite, AnEmptyStdoutOnAPublishedConsoleIsRefused)
     {
-        reset({-KOS_EBADF}, {-KOS_EBUSY});
+        reset({-KOS_EBADF, -KOS_EBADF}, {-KOS_EBUSY});
         expect_result(kickos::stdout_write("line\n", 5), 0u, -KOS_EBUSY);
-        EXPECT_EQ(g_sends, 1);
+        EXPECT_EQ(g_sends, 2);
         EXPECT_EQ(g_kconsole_writes, 1);
-        reset({-KOS_EBADF}, {-KOS_EBUSY});
+        reset({-KOS_EBADF, -KOS_EBADF}, {-KOS_EBUSY});
         errno = 0;
         EXPECT_EQ(_write(1, "line\n", 5), -1);
         EXPECT_EQ(errno, EBUSY);
+    }
+
+    // A console published between the send that found no endpoint and the kernel console's answer
+    // takes the line, once.
+    TEST(StdoutWrite, AConsolePublishedInBetweenTakesTheLine)
+    {
+        reset({-KOS_EBADF, TAKE_ALL}, {-KOS_EBUSY});
+        expect_result(kickos::stdout_write("line\n", 5), 5u, 0);
+        EXPECT_EQ(g_endpoint, "line\n");
+        EXPECT_EQ(g_kconsole, "");
     }
 
     // A receiver that accepts fewer bytes than offered, none included, leaves the rest to be
@@ -275,8 +285,19 @@ namespace
         EXPECT_EQ(g_kconsole_writes, 0);
     }
 
-    // A driver that cannot come back leaves the stdout seat naming its endpoint until the next
-    // publish moves it, the seat being the kernel's: the writer closes nothing.
+    // Standard output goes back to the kernel console in the middle of a write: the bytes the driver
+    // took are not written again, and the kernel console takes the others.
+    TEST(StdoutWrite, AnOutputBackWithTheKernelTakesTheRest)
+    {
+        reset({2, 0, -KOS_EBADF}, {TAKE_ALL});
+        expect_result(kickos::stdout_write("line\n", 5), 5u, 0);
+        EXPECT_EQ(g_endpoint, "li");
+        EXPECT_EQ(g_kconsole, "ne\n");
+        EXPECT_EQ(g_sends, 3);
+        EXPECT_EQ(g_kconsole_writes, 1);
+    }
+
+    // The seat is the kernel's: a refused writer closes nothing.
     TEST(StdoutWrite, ARefusedConnectionClosesNothing)
     {
         reset({-KOS_ECONNREFUSED}, {});

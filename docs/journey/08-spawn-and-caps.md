@@ -980,8 +980,9 @@ Four steps:
    counts. If that leaves nobody who can receive, every thread parked receiving there gets
    `-KOS_EBADF`: another thread of this task may have been waiting through this very capability. If
    it leaves no receiver and no `HANDOUT` holder, nobody can serve the endpoint
-   any more, and every parked sender is answered `-KOS_ECONNREFUSED` at once (`senders_refuse`)
-   rather than left waiting, unless the endpoint is the console a live task serves.
+   any more, and every parked sender is answered `-KOS_ECONNREFUSED` at once (`endpoint_dead`)
+   rather than left waiting. The published console is the exception: while a live task serves it nobody is
+   answered, and after that the writers of the standard output go on to the kernel console.
 4. **Drop the reference** (`obj_ref_drop`): `refs - 1`, and the object is freed when it
    reaches 0. Destroy-on-last-close. Here slot 1 and the watch still hold references.
 

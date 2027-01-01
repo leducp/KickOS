@@ -6,8 +6,9 @@
 # (natively for the sim, on QEMU when QEMU_MACHINE is set).
 #
 # The verdict is a pair on the kernel console, plus the sink's silence:
-#   MUTE lines : ZERO times   the publish took, so the kernel console refused those raw user
-#                             writes, before the driver's death and after it
+#   MUTE line  : ZERO times   the publish took, so the kernel console refused that raw user write
+#   BACK line  : EXACTLY once main's print after the driver's death: standard output went back to the
+#                kernel console
 #   LIVE line  : EXACTLY once the kernel's record of main's own task panic, carrying the verdict,
 #                which only the console the kernel took back writes
 #   sink line  : ZERO times   the driver is a pure sink, so no byte is its work
@@ -45,7 +46,7 @@ fi
 KEY_LINE='[reclaimwit] HOW TO READ THIS CAPTURE:'
 KEY_END='[reclaimwit]     both absent == the reclaim did not fire, console still dark.'
 MUTE_LINE='[reclaimwit] MUTE kernel console while the driver holds it'
-MUTE_AFTER_LINE='[reclaimwit] MUTE kernel console after the driver died'
+BACK_LINE='[reclaimwit] BACK a print once the driver is gone for good'
 LIVE_LINE='  [reclaimwit] LIVE '
 SINK_LINE='[reclaimwit] routed through the driver, which discards it'
 RECLAIMED_LINE='kernel: console driver task ended, console reclaimed'
@@ -118,10 +119,6 @@ fi
 if [ "$(n_of "$MUTE_LINE")" -ne 0 ]; then
     cfail mute "the kernel console was STILL live while the driver held it: the publish never took, and every assertion here is void"
 fi
-# The reclaimed console is the kernel's alone.
-if [ "$(n_of "$MUTE_AFTER_LINE")" -ne 0 ]; then
-    cfail mute "a user write reached the console the kernel took back from the dead driver"
-fi
 
 # The driver is a pure sink. A byte of its own on the wire means the console was not
 # USER_OWNED, or the driver outlived the slay.
@@ -149,6 +146,9 @@ fi
 
 # THE POSITIVE HALF: the kernel's record of main's task panic, carried by the reclaimed polled
 # route. Held for a driver that never comes back, it would reach no wire.
+if [ "$(n_of "$BACK_LINE")" -ne 1 ]; then
+    cfail back "main's print after the driver's death did not reach the wire exactly once"
+fi
 LIVE_N="$(n_of "$LIVE_LINE")"
 if [ "$LIVE_N" -eq 0 ]; then
     cfail live "the console stayed DARK after the driver died: arch_console_reclaim did not fire"

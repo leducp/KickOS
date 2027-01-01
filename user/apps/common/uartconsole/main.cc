@@ -33,7 +33,7 @@ namespace
     bool console_served()
     {
         constexpr char LINE[] = "[uartconsole] a line the kernel console took\n";
-        int32_t const rc = KICKOS_KCONSOLE_MEASURED(ANSWER, LINE, sizeof(LINE) - 1u);
+        int32_t const rc = kos_kconsole_write(LINE, sizeof(LINE) - 1u, 0u);
         if (rc != -KOS_EBUSY)
         {
             printf("[uartconsole] ERROR: the kernel console answered %ld\n", static_cast<long>(rc));

@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A console driver that prints at its start, through both of its instances: testcon, each instance of
+// A console driver that prints at its start, through both of its instances: condrv, each instance of
 // which serves two lines, then ends. The init restarts it once.
 //
 // Main runs above the driver while the first instance serves, so its third line is parked on the
 // console when the driver exits. The init can still restart the driver, so the line waits and the
 // restarted instance, which serves the same endpoint, takes it first. Once that instance has
-// ended too, the init is out of restarts and drops the endpoint, so a line is refused. Every
-// verdict is main's exit status.
+// ended too, the init is out of restarts and drops the endpoint: standard output is the kernel
+// console's, which takes the last line, and the printf of a task that holds nothing. Every verdict is main's
+// exit status.
 
 #include <kickos/apps/given.h>
+#include <kickos/apps/peer_run.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/emit.h>
-#include <kickos/sys/errno.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -67,11 +68,19 @@ int main(int, char**)
     {
         exit(3);
     }
-    kickos::WriteResult const refused =
-        write_line("[conrestart] past the last instance (must NOT reach the wire)\n");
-    if (refused.sent != 0u or refused.error != -KOS_ECONNREFUSED)
+    char const LAST[] = "[conrestart] past the last instance, on the kernel console\n";
+    kickos::WriteResult const last = write_line(LAST);
+    if (last.sent != strlen(LAST) or last.error != 0)
     {
         exit(6);
+    }
+    kos_task_params const params = {};
+    kos_task_t plain = KOS_TASK_NONE;
+    int status = 0;
+    if (kickos::apps::create_peer("conrestart_plain", params, &plain) != 0
+        or kickos::apps::wait_dead(plain, &status, std::chrono::seconds{5}) != 0 or status != 0)
+    {
+        exit(7);
     }
     exit(0);
 }

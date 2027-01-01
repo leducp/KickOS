@@ -488,7 +488,7 @@ namespace
     }
 
     // The console's task ends first, so the endpoint answers as any other one does: a send waits
-    // while a WAIT or HANDOUT holder remains, and is refused once neither does.
+    // while a WAIT or HANDOUT holder remains, and finds no endpoint once neither does.
     TEST_F(Fake, an_endpoint_a_holder_can_still_serve_waits_until_its_next_receiver)
     {
         kos_cap_t ep = KOS_CAP_NONE;
@@ -520,7 +520,7 @@ namespace
 
         // Nobody left to seat a receiver: dead for good.
         ASSERT_EQ(kos_cap_narrow(ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER), 0);
-        EXPECT_EQ(kos_send(KOS_CAP_STDOUT, "x", 1u, KOS_NEVER), -KOS_ECONNREFUSED);
+        EXPECT_EQ(kos_send(KOS_CAP_STDOUT, "x", 1u, KOS_NEVER), -KOS_EBADF);
     }
 
     // While the task it was published for lives, the console parks a send with no receiver,
@@ -542,7 +542,7 @@ namespace
             << "the task ended, and a HANDOUT holder remains";
         EXPECT_EQ(fake::reclaims(), 1u);
         ASSERT_EQ(kos_cap_narrow(ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER), 0);
-        EXPECT_EQ(kos_send(KOS_CAP_STDOUT, "x", 1u, KOS_NEVER), -KOS_ECONNREFUSED)
+        EXPECT_EQ(kos_send(KOS_CAP_STDOUT, "x", 1u, KOS_NEVER), -KOS_EBADF)
             << "nobody can serve it";
     }
 

@@ -99,10 +99,10 @@
 /* idle_entry's own frame, above the interrupt idle waits for: 16 on every preset. */
 #define KICKOS_RV64_TRAP_DEPTH_IDLE 64
 
-/* The panic reporter on its own array: 480 on qemu-riscv64-smp and -smp2, the console's
+/* The panic reporter on its own array: 592 on qemu-riscv64-smp and -smp2, the console's
  * kernel-lock tail under kickos_panic_report[16] -> kputs[16]. */
 #define KICKOS_RV64_PANIC_FRAME 0
-#define KICKOS_RV64_PANIC_DEPTH 576
+#define KICKOS_RV64_PANIC_DEPTH 640
 
 /* THE BOOT STACKS, one KICKOS_RV64_HART_STACK_STRIDE slice of the boot reservation per hart,
  * which rv64imac.ld.h asserts holds both classes. DEPTH is the deepest root of each level the roots

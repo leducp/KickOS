@@ -927,7 +927,8 @@ as long as its deadline allows.
    death; start newly unblocked tasks in file order only when the server instance is still live
    and ready. Release the dead task, tell watchers, and restart it with the same grants while its
    count remains, or always. A failed start is tried again after 100 ms or at the next event, so it holds back no
-   other task. Once retries are spent, drop HANDOUT so callers get `-KOS_ECONNREFUSED`, and
+   other task. Once retries are spent, drop HANDOUT so callers get `-KOS_ECONNREFUSED`, standard output
+   going back to the kernel console where the task served it, and
    mark its pending dependants as dependency-down.
 5. End the system when the task `ends` names gives status 0, or is over with no restart left.
 

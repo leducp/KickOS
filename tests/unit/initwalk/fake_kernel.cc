@@ -2379,7 +2379,8 @@ int32_t kos_send(kos_cap_t ep, void const* buf, size_t len, kos_monotonic_t unti
         wait_out(until);
         return finish(call, -KOS_ETIMEDOUT);
     }
-    return finish(call, -KOS_ECONNREFUSED);
+    // Nobody can serve it: standard output is the kernel console's again (kernel/syscall/cap.cc).
+    return finish(call, -KOS_EBADF);
 }
 
 // Only the published console's KOS_UART_DRAIN, answered as a console driver answers it.
@@ -2437,7 +2438,8 @@ int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap, kos_
         wait_out(until);
         return finish(call, -KOS_ETIMEDOUT);
     }
-    return finish(call, -KOS_ECONNREFUSED);
+    // Nobody can serve it: standard output is the kernel console's again (kernel/syscall/cap.cc).
+    return finish(call, -KOS_EBADF);
 }
 
 static void publish(kos_cap_t ep, int64_t served_by)
@@ -2457,7 +2459,7 @@ static void publish(kos_cap_t ep, int64_t served_by)
 void kos_print(char const* s)
 {
     size_t const call = record("kos_print", {});
-    if (g_owner == Owner::KERNEL)
+    if (g_owner == Owner::KERNEL or g_owner == Owner::RECLAIMED)
     {
         g_console.append(s);
     }
@@ -2467,8 +2469,7 @@ void kos_print(char const* s)
 int32_t kos_kconsole_write(void const* buf, size_t len, uint32_t)
 {
     size_t const call = record("kos_kconsole_write", {len});
-    // A user line once a console is published (kernel/init/console.cc). The init holds AUTH_CONSOLE, so it
-    // may write at the one a dead driver gave back.
+    // A user line while a driver has the console (kernel/init/console.cc).
     if (g_owner != Owner::KERNEL and g_owner != Owner::RECLAIMED)
     {
         return finish(call, -KOS_EBUSY);

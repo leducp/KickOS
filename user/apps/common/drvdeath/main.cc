@@ -4,8 +4,8 @@
 // Console reclaim when the DRIVER DIES. USER_OWNED drops every kernel write, so a driver
 // that exits without the reclaim hook leaves the system permanently mute: no panic
 // banner, no fault dump, no kprintf. The hook is console_on_driver_death, run by
-// exit_current AFTER cap_teardown. The reclaimed console is the kernel's alone: a user write
-// there is refused, as it is from the publish on.
+// exit_current AFTER cap_teardown. The reclaimed console takes user writes too, and with nobody left
+// to start another driver standard output goes back there.
 //
 // The composition names testcon (user/apps/common/testcon) as stdout, with no restart, and main watches it.
 // Sequenced by the wire and the init's death report, not by sleeps. The driver writes one line, then ends:
@@ -16,18 +16,17 @@
 //   1. kos::print() -> the published route, served by the driver, reaches the wire.
 //   2. the driver exits, which ends its task: that end notes the console death, and the
 //      reclaim runs once no thread of it holds the device.
-//   3. the init reports the death on /self/events, and a send is refused -KOS_ECONNREFUSED.
-//      That is what PROVES the driver is gone rather than merely slow, with no timing
+//   3. the init reports the death on /self/events, and a send finds no endpoint, -KOS_EBADF.
+//      That is what PROVES the driver is gone for good rather than merely slow, with no timing
 //      assumption.
-//   4. a stdout write and the SAME raw write are refused at once, and neither reaches the wire.
-//   5. a faulter started now: the kernel's record of it on the wire is the console back.
-//
-// Every verdict after the death is main's exit status, no user line reaching the wire then.
+//   4. a printf of dfault, a task of no authority, a stdout write and a raw write reach the wire, each once.
+//   5. dfault then faults: the kernel's record of it is on the wire too.
 //
 // With DRVDEATH_HELD the driver closes its endpoint after the line and lives on, its entry thread, at the
 // lowest priority, holding the register window. A send parks there, and a thread faulting then leaves its record
 // held for that driver. The release then ends the task while the window is still held: a writer parked
-// across that end is refused, and the reclaim writes the record.
+// across that end waits for the reclaim, which writes the record, then writes its line to the kernel
+// console.
 
 #include <kickos/apps/given.h>
 #include <kickos/apps/peer_run.h>
@@ -56,15 +55,10 @@ namespace
     // One raw kernel console write: refused once the console is published.
     int32_t kconsole_raw(char const* s)
     {
-        return KICKOS_KCONSOLE_MEASURED(ANSWER, s, length(s));
+        return kos_kconsole_write(s, length(s), 0u);
     }
 
-    bool refused(kickos::WriteResult r, int32_t error)
-    {
-        return r.sent == 0u and r.error == error;
-    }
-
-    char const BLOCKED_LINE[] = "[drvdeath] blocked line, refused at the driver's death\n";
+    char const BLOCKED_LINE[] = "[drvdeath] blocked line, written once the console is back\n";
 
     // Blocks until the init reports the driver's death: bit 0, the console being the one task main
     // watches.
@@ -89,7 +83,7 @@ namespace
     constexpr std::chrono::milliseconds WRITER_PARKED{20};
     constexpr std::chrono::seconds WRITER_DONE{2};
 
-    kickos::WriteResult g_blocked = {1u, 0};
+    kickos::WriteResult g_blocked = {0u, 0};
 
     void blocked_writer(void*)
     {
@@ -183,10 +177,15 @@ namespace
 
 namespace
 {
-    // The faulter's run: 0 once its task is dead.
-    int run_faulter()
+    // The faulter's run, printing first where `prints` holds: 0 once its task is dead.
+    int run_faulter(bool prints)
     {
+        char const* const argv[] = {"dfault", "print", nullptr};
         kos_task_params fp = {};
+        if (prints)
+        {
+            fp.argv = argv;
+        }
         kos_task_t task = KOS_TASK_NONE;
         int rc = kickos::apps::create_peer("drvdeath_fault", fp, &task);
         if (rc == 0)
@@ -230,7 +229,7 @@ int main(int, char**)
         kos::thread::create(blocked_writer, nullptr, "dwriter", WRITER_PRIO);
     int const parked_rc = writer.join_for(WRITER_PARKED);
     // A fault ends its thread's task, so the faulter is a program of its own.
-    int const faulted_rc = run_faulter();
+    int const faulted_rc = run_faulter(false);
     // The receiver is gone but its task is not, so the console is still published.
     int32_t const held_rc = kconsole_raw("[drvdeath] kernel console AFTER death, window HELD "
                                          "(must NOT reach the wire)\n");
@@ -243,25 +242,24 @@ int main(int, char**)
     {
         exit(2);
     }
-    if (kos_send(KOS_CAP_STDOUT, "x", 1, KOS_NEVER) != -KOS_ECONNREFUSED)
+    if (kos_send(KOS_CAP_STDOUT, "x", 1, KOS_NEVER) != -KOS_EBADF)
     {
         exit(1);
     }
 
-    // The driver is gone and the console the kernel's: refused at once, on neither route.
-    char const AFTER_PRINT[] = "[drvdeath] stdout AFTER death (must NOT reach the wire)\n";
+    char const AFTER_PRINT[] = "[drvdeath] stdout AFTER death\n";
     kickos::WriteResult const after_print = kickos::stdout_write(AFTER_PRINT, length(AFTER_PRINT));
-    int32_t const after_rc =
-        kconsole_raw("[drvdeath] kernel console AFTER death (must NOT reach the wire)\n");
+    char const AFTER_RAW[] = "[drvdeath] kernel console AFTER death\n";
+    int32_t const after_rc = kconsole_raw(AFTER_RAW);
     if (before_rc != -KOS_EBUSY)
     {
         exit(15);
     }
-    if (not refused(after_print, -KOS_ECONNREFUSED))
+    if (after_print.error != 0 or after_print.sent != length(AFTER_PRINT))
     {
         exit(16);
     }
-    if (after_rc != -KOS_EBUSY)
+    if (after_rc != static_cast<int32_t>(length(AFTER_RAW)))
     {
         exit(17);
     }
@@ -279,7 +277,7 @@ int main(int, char**)
     {
         exit(12);
     }
-    if (not refused(g_blocked, -KOS_ECONNREFUSED))
+    if (g_blocked.error != 0 or g_blocked.sent != length(BLOCKED_LINE))
     {
         exit(18);
     }
@@ -316,8 +314,8 @@ int main(int, char**)
         exit(8);
     }
 #else
-    // The kernel's record of a fault now reaches the wire only on the console it took back.
-    if (run_faulter() != 0)
+    // An ordinary task prints on the console the kernel took back, then faults.
+    if (run_faulter(true) != 0)
     {
         exit(13);
     }

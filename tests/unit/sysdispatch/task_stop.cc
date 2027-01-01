@@ -84,7 +84,8 @@ TEST_F(TaskStop, a_kill_ends_the_console_task_before_its_member_runs)
     ASSERT_EQ(task_slay(task_handle(served)), 0);
     EXPECT_NE(member->state, ThreadState::EXITED) << "fixture: the member already died";
     EXPECT_TRUE(task_ended(served)) << "the kill did not end the task";
-    EXPECT_EQ(ep->console, EP_CONSOLE_ENDED) << "the console outlives the kill of its task";
+    EXPECT_NE(ep->console, EP_CONSOLE_SERVED) << "the console outlives the kill of its task";
+    EXPECT_EQ(cap_console_endpoint(), nullptr) << "standard output still names a console nobody can serve";
 }
 
 // Nothing walks the group after the stop's own walk, and the hold outlives the slay until the
