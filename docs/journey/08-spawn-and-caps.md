@@ -776,7 +776,7 @@ has.
 
 `sched::add` marks the child READY and links it into a ready queue. A thread of the caller's
 own task is added here. A create's entry thread is added by the create once nothing can fail
-(`task_name_and_start`). Creation then follows the rule written above
+(`create_start`). Creation then follows the rule written above
 `kos::thread::create` in `user/include/kickos/kos.h`: a child that outranks its creator runs
 before the call returns, and one that does not runs once the creator blocks or yields. `sink`
 (priority 12) outranks `main` (priority 2), so `sink` runs before `main`'s `kos_task_create`

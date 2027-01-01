@@ -356,29 +356,27 @@ TEST(ConsoleHeldStore, TheConsoleWindowIsWithheldFromOtherTasksWhilePublished)
             kickos::IrqLock lock;
             console_handover_begin();
         }
-        consoleseam::g_declares_console = true;
         EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
             << "given while the publish still waits for the kernel's writers";
-        consoleseam::g_declares_console = false;
         kickos::console_publish_settle(thread(2));
         consoleseam::g_serves_console = true;
         EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, other))
             << "given to the driver the hand-over replaces";
         consoleseam::g_serves_console = false;
-        consoleseam::g_declares_console = true;
-        EXPECT_FALSE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
-            << "withheld from the task its publisher's creates for it";
-        consoleseam::g_current = thread(1);
-        EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
-            << "given to a console driver another task creates";
-        consoleseam::g_current = thread(2);
         EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &handing))
             << "given to a thread of the publisher's own task";
+        EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
+            << "given to a task the hand-over was not made for";
+        {
+            kickos::IrqLock lock;
+            kickos::console_handover_pass(&handing, &driver);
+        }
+        EXPECT_FALSE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
+            << "withheld from the task its publisher's creates for it";
         thread(2)->task = nullptr;
         thread(1)->task = nullptr;
         console_owner_set_user();
         EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, other));
-        consoleseam::g_declares_console = false;
         EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, other));
         EXPECT_TRUE(kickos::console_window_withheld(0x3FFFFF00u, 0x200u, other));
         EXPECT_FALSE(kickos::console_window_withheld(0x40000100u, 0x100u, other));

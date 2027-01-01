@@ -117,7 +117,6 @@ namespace consoleseam
     kickos::Thread* g_current = nullptr;
     bool g_window_free = true;
     bool g_serves_console = false;
-    bool g_declares_console = false;
     uint32_t g_reclaims = 0;
     uint32_t g_wakes = 0;
     void (*g_flush_hook)(void) = nullptr;
@@ -326,11 +325,6 @@ namespace kickos
     bool task_serves_console(Task const*)
     {
         return consoleseam::g_serves_console;
-    }
-
-    bool task_declares_console(Task const*)
-    {
-        return consoleseam::g_declares_console;
     }
 
     // No ring to wait on: the write ends.

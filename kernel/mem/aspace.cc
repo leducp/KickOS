@@ -1155,16 +1155,43 @@ namespace kickos
         return true;
     }
 
-    Task* presync_building_take()
+    // noinline: its frame is not on the chain of its caller's window.
+    __attribute__((noinline)) bool presync_unbuild_step()
     {
+        IrqLock lock;
         PresyncRecord* const r = presync_record();
-        if (r == nullptr)
+        if (r == nullptr or r->building == nullptr)
         {
-            return nullptr;
+            return false;
         }
-        kos_task_t const made = r->building;
-        r->building = KOS_TASK_NONE;
-        return task_resolve(made);
+        Task* const t = r->building;
+        Domain* const d = task_domain(t);
+        Domain* lender = nullptr;
+        uintptr_t lent = 0;
+        if (aspace_window_unmap_pass(domain_space(d), domain_ranges_mut(d), &lender, &lent))
+        {
+            if (lender != nullptr)
+            {
+                domain_unlend(lender, lent);
+                domain_release(lender);
+            }
+            return true;
+        }
+        // The console goes back only once no task holds its device. Each call that can switch is its
+        // pass's last, for a caller slain while switched out finds the rest in `building`.
+        task_regions_drop(t);
+        if (console_handover_undo(nullptr, t))
+        {
+            return true;
+        }
+        if (aspace_trim_pass(domain_space(d), domain_ranges_mut(d)))
+        {
+            return true;
+        }
+        r->building = nullptr;
+        task_drop_hold(t, lock);
+        start_watch_poke();
+        return false;
     }
 
     void presync_exit()
@@ -1988,20 +2015,6 @@ namespace kickos
             return true;
         }
         return false;
-    }
-
-    void aspace_windows_unmap(struct arch_aspace* space, VirtualRanges* ranges)
-    {
-        Domain* lender = nullptr;
-        uintptr_t lent = 0;
-        while (aspace_window_unmap_pass(space, ranges, &lender, &lent))
-        {
-            if (lender != nullptr)
-            {
-                domain_unlend(lender, lent);
-                domain_release(lender);
-            }
-        }
     }
 
     int aspace_handoff_admit(VirtualRanges const* donor, uintptr_t base, size_t size)

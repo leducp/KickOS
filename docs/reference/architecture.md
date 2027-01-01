@@ -681,10 +681,11 @@ the console's task also refuses every thread parked in a print, at most the thre
 may own others: those end in the exit of its own last thread, so a deep chain of owners adds passes and never a
 longer one. A task is dead before the tasks it owned are gone, and its next incarnation waits for them
 (`TaskLinks::children`): a create answers `-KOS_EAGAIN` meanwhile and a `KOS_WATCH_INSTANCE` watch reports
-when it can start. A task a create has not finished building ends with the thread that makes the create, for
-nothing else would finish it. Its handle has been given to nobody, but it can be guessed: a thread of the
-owner may already read, watch or kill the task, and the create of a task killed there answers
-`-KOS_ECANCELED`.
+when it can start. On an MMU board a create maps a large block or window in several passes, with interrupts
+open between two. Its task has no thread until the last pass, and its handle names nothing until then
+(`-KOS_EBADF`). When the create is refused, the calling thread takes the task back before the call returns,
+in passes too, so the same create can be made again at once. When that thread is killed on the way, it takes
+the task back in its own exit (`presync_unbuild_step`).
 The init creates every other task, so its end, a fault included, ends them all, and the system then ends
 with the init's own status.
 

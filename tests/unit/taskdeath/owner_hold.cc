@@ -119,12 +119,12 @@ namespace kickos
             kernel().current(kickos_kernel_core()) = creator;
             run_exit(0);
 
-            EXPECT_EQ(task_resolve(handle), nullptr) << "the slot went back";
+            EXPECT_NE(task_handle(group), handle) << "the slot went back";
             EXPECT_EQ(domain_refs(dom), 0u) << "and so did its domain reference";
             Thread* const successor = seat_pool(SLOT_CREATOR, PRIO_MID);
             Task* const reused = create_for(successor);
             ASSERT_EQ(reused, group) << "the freed slot is the first one free_slot finds";
-            EXPECT_EQ(task_resolve(handle), nullptr)
+            EXPECT_NE(task_handle(reused), handle)
                 << "and the stale handle still misses it: the generation moved";
         }
 
@@ -134,14 +134,12 @@ namespace kickos
             Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
             Task* const group = create_for(creator);
             ASSERT_NE(group, nullptr);
-            kos_task_t const handle = task_handle(group);
             Thread* const stranger = seat_pool(SLOT_MEMBER, PRIO_LOW);
 
             kernel().current(kickos_kernel_core()) = stranger;
             run_exit(0);
 
             EXPECT_TRUE(task_owned_by(group, creator->task)) << "a stranger's exit is not the owner's";
-            EXPECT_EQ(task_resolve(handle), group) << "and the group is still nameable";
         }
 
         TEST_F(OwnerHold, an_emptied_group_outlives_its_members)
@@ -211,11 +209,11 @@ namespace kickos
             kos_task_t const second_handle = task_handle(second_group);
 
             exits(first);
-            EXPECT_EQ(task_resolve(first_handle), nullptr);
-            EXPECT_EQ(task_resolve(second_handle), second_group) << "it is another task's";
+            EXPECT_NE(task_handle(first_group), first_handle);
+            EXPECT_TRUE(task_owned_by(second_group, second->task)) << "it is another task's";
 
             exits(second);
-            EXPECT_EQ(task_resolve(second_handle), nullptr);
+            EXPECT_NE(task_handle(second_group), second_handle);
         }
 
         // The tasks owned before and after a dropped one are still there for the owner's end to find.
@@ -243,7 +241,7 @@ namespace kickos
             exits(creator);
 
             EXPECT_EQ(member->cancel_kind, CANCEL_SLAY);
-            EXPECT_EQ(task_resolve(last), nullptr);
+            EXPECT_NE(task_handle(groups[2]), last);
         }
 
         TEST_F(OwnerHold, the_owner_hold_is_a_domain_reference_of_its_own)

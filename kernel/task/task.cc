@@ -374,15 +374,6 @@ namespace kickos
             pin_lender(t) = 0;
         }
 
-        // No thread is left: nothing holds a region or a window against another task.
-        void regions_drop(Task* t)
-        {
-            t->set.clear();
-#if KICKOS_ARCH_HAS_PORTS
-            t->ports = {};
-#endif
-        }
-
         // The slot and its domain go back, and the generation bump is what stops a handle
         // still naming this task from resolving onto its successor.
         void free_task(Task* t, Held held)
@@ -410,7 +401,7 @@ namespace kickos
             // Nulling makes the debris FAIL-CLOSED: task_domain answers null, which every
             // reader already handles, rather than a Domain* the pool may have re-handed.
             t->domain = nullptr;
-            regions_drop(t);
+            task_regions_drop(t);
             if (t->owner != 0)
             {
                 TaskLinks& l = task_links()[t->owner - 1u];
@@ -569,6 +560,10 @@ namespace kickos
         if (t->owner == 0)
         {
             return nullptr; // a kernel task is unnameable, and a freed slot has no owner
+        }
+        if (t->refcount == 0 and not task_ended(t))
+        {
+            return nullptr; // its create is under way
         }
         return t;
     }
@@ -1083,15 +1078,6 @@ namespace kickos
             return;
         }
         t->marks = static_cast<uint8_t>(t->marks | TASK_MARK_SLAIN);
-        // Added first: a thread not yet added takes no cancel.
-        for (ListNode* m = t->members.head; m != nullptr; m = m->next)
-        {
-            Thread* const th = KICKOS_CONTAINER_OF(m, Thread, member);
-            if (th->state == ThreadState::INACTIVE)
-            {
-                sched::add(th, held);
-            }
-        }
         task_stop(t, held);
     }
 
@@ -1234,16 +1220,6 @@ namespace kickos
             return;
         }
         t->members.unlink(&th->member);
-    }
-
-    Thread* task_built(int handle)
-    {
-        Thread* const t = kernel().threads.resolve(handle);
-        if (t == nullptr or t->state != ThreadState::INACTIVE)
-        {
-            return nullptr;
-        }
-        return t;
     }
 
     bool task_sheds(Task const* t)
@@ -1520,6 +1496,14 @@ namespace kickos
     }
 #endif
 
+    void task_regions_drop(Task* t)
+    {
+        t->set.clear();
+#if KICKOS_ARCH_HAS_PORTS
+        t->ports = {};
+#endif
+    }
+
     void task_device_drop(Task* t, uintptr_t base)
     {
         // -KOS_ENOSYS and -KOS_EINVAL are the answers for a block nothing gates.
@@ -1549,7 +1533,7 @@ namespace kickos
                 (void)arch_periph_disable(r.base);
             }
         }
-        regions_drop(t);
+        task_regions_drop(t);
         if (t->owner != 0)
         {
             // Emptied, not freed: the owner's hold keeps the record and its domain reference, so

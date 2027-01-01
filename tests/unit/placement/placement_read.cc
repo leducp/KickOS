@@ -103,6 +103,7 @@ TEST_F(PlacementRead, task_self_names_the_caller_s_task)
 TEST_F(PlacementRead, a_task_the_caller_did_not_create_is_eperm)
 {
     Task* const theirs = task(1);
+    join_task(seat_pool(3, PRIO), theirs);
     EXPECT_EQ(task_cores(task_handle(theirs)), -KOS_EPERM)
         << "the caller read a grant it did not create";
     int err = 0;
@@ -114,6 +115,7 @@ TEST_F(PlacementRead, a_task_the_caller_did_not_create_is_eperm)
     ASSERT_NE(made, nullptr) << err;
     {
         IrqLock lock;
+        task_ref(made);
         made->core_set = CORE_ONE;
     }
     EXPECT_EQ(task_cores(task_handle(made)), static_cast<int>(CORE_ONE));

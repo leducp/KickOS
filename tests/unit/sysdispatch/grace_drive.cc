@@ -583,6 +583,26 @@ namespace kickos
             EXPECT_TRUE(g_waited_open) << "the caller's core took no interrupt while it waited";
         }
 
+        TEST_F(SysClaimGrace, a_line_whose_create_was_refused_is_claimed_again_and_created_with)
+        {
+            ASSERT_TRUE(irq_attach(LINE_CARRIER, stand_in_the_handler, nullptr));
+            g_waited_open = false;
+            g_waited_line = LINE;
+            peer_enters();
+            ASSERT_TRUE(g_peer_inside);
+            // Past the read of its arguments, which are on the same page: its last step.
+            refuse_acquire(uva(MAIN_OUT), 1, 1);
+            kos_task_t t = KOS_TASK_NONE;
+            EXPECT_EQ(create_drv(&t), -KOS_EFAULT);
+            {
+                IrqLock lock;
+                EXPECT_EQ(task_decl_state(0), 0);
+                EXPECT_EQ(task_irq_retiring(task_decl_record(0))->head, nullptr) << "the line is charged to it";
+            }
+            EXPECT_EQ(claim_under_the_peer(LINE), 0);
+            EXPECT_TRUE(g_waited_open) << "fixture: no grace held the line";
+        }
+
         // The released binding holds its slot and its charge until the grace ends.
         TEST_F(SysClaimGrace, a_claim_of_another_line_waits_for_the_budget_a_release_still_holds)
         {

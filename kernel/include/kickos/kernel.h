@@ -78,7 +78,8 @@ namespace kickos
 
     // Whether a live thread holds the console's registers. Caller holds IrqLock.
     bool console_window_held(void);
-    // The publish of `t`, the running thread, returns: the hand-over is its task's from here on.
+    // The hand-over that was `t`'s alone, the running thread's, its publish returning or its create
+    // made again, is its task's from here on. Nothing where it has none.
     void console_publish_settle(Thread const* t);
     // Whether the hand-over is `t`'s: that of a publish which returned, until a create builds the
     // driver's task, then that task's until it starts. Null-safe: false. Caller holds IrqLock.
@@ -86,6 +87,9 @@ namespace kickos
     // `from`'s hand-over, if it has one, is `to`'s from here on: `to`'s end undoes it. Caller holds
     // IrqLock.
     void console_handover_pass(Task const* from, Task const* to);
+    // `from`'s hand-over, if it has one, is thread `to`'s alone, as inside its publish, until
+    // console_publish_settle or its end. Caller holds IrqLock.
+    void console_handover_keep(Task const* from, Thread* to);
     // Undoes the hand-over console_handed_over_by names `t` for, or the publish `publisher` is
     // still inside, either one null for none: the console and the standard output are what they
     // were before it, the ring aside, which stays disarmed. False where there is none. Caller

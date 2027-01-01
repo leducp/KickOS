@@ -36,7 +36,7 @@ namespace kickos
 {
     namespace
     {
-        // The entry thread is built, not yet runnable, with maps left to passes.
+        // The task is built, with maps left to passes and no thread yet.
         constexpr int SPAWN_PENDING = 1;
         // A pass was refused for a sync another call's completed edit took from its record.
         constexpr int SPAWN_RESYNC = 2;
@@ -498,19 +498,6 @@ namespace kickos
             return p->prio;
         }
 
-#if KICKOS_HAVE_ASPACE
-        // A handoff still pending is a create's wider than one pass, whose later passes map the
-        // rest before its entry runs.
-        bool stack_range_mapped(VirtualRange const* e)
-        {
-            if (e->state == VirtualState::Granted)
-            {
-                return true;
-            }
-            return vr_pending(e) and aspace_range_handed_off(e);
-        }
-#endif
-
         // Validated before the slot claim, or a bad stack leaks a slot.
         int spawn_stack_admit(kos_thread_params const* p, Task const* into)
         {
@@ -535,7 +522,7 @@ namespace kickos
                     e = cr->find(base, p->stack_size);
                 }
                 if (cr != nullptr
-                    and (not vr_caller_nameable(e) or not stack_range_mapped(e)
+                    and (not vr_caller_nameable(e) or e->state != VirtualState::Granted
                          or (e->rights & (ARCH_MAP_R | ARCH_MAP_W))
                                 != (ARCH_MAP_R | ARCH_MAP_W)))
                 {
@@ -797,6 +784,18 @@ namespace kickos
         }
     }
 
+    // Gives back the references taken for the first `n` staged grants of `spawner`, in the lock hold
+    // that took them.
+    static void grant_refs_undo(Thread* spawner, int n)
+    {
+        while (n > 0)
+        {
+            n--;
+            CapEntry const& taken = grant_source(spawner, n);
+            obj_ref_undo(static_cast<CapType>(taken.type), cap_obj(taken), kernel().grant_stage[n].rights_mask);
+        }
+    }
+
     // Gives the task `t` a create built its table, holding the `n` staged grants of `spawner`: 0,
     // or a refusal that leaves `t` without one: -KOS_EINVAL (a grant past the table, or a table no
     // directory row seats), -KOS_ENOMEM, -KOS_EAGAIN (a budget of `t`) or -KOS_EOVERFLOW.
@@ -840,13 +839,7 @@ namespace kickos
                                rights, cap_badge(e));
                 continue;
             }
-            while (i > 0)
-            {
-                i--;
-                CapEntry const& taken = grant_source(spawner, i);
-                obj_ref_undo(static_cast<CapType>(taken.type), cap_obj(taken),
-                             k.grant_stage[i].rights_mask);
-            }
+            grant_refs_undo(spawner, i);
             cap_table_detach(&t->caps);
             return -KOS_EOVERFLOW; // an object refcount is at its ceiling
         }
@@ -857,8 +850,8 @@ namespace kickos
     // default. `into` is the task a create's entry thread starts, which comes back in *child out
     // of the scheduler for its create to start, and `args` the argv block that thread's stack top
     // takes, with p->arg the task's shared block it names, and the grants its table takes. Both
-    // null for a thread of the caller's own task, whose handle goes to the caller's word at `out`
-    // before the thread exists, so a refused write is a refused spawn.
+    // null for a thread of the caller's own task. The handle, that task's or the thread's, goes to
+    // the caller's word at `out` before the thread exists, so a refused write is a refused spawn.
     static int spawn_locked(kos_thread_params const* p, char const* kname, ArgBlock const* args,
                             Task* into, uintptr_t out, Held lock, Thread** child)
     {
@@ -988,20 +981,6 @@ namespace kickos
             attr.kstack_owned = true;
 #endif
         }
-#if KICKOS_HAVE_ASPACE
-        if (args != nullptr and aspace_create_pending(domain_ranges(task_domain(tk))))
-        {
-            // Every table the create's later passes can need, taken before this bracket: no pass
-            // after it is refused.
-            int const trc = presync_tables_arm(domain_payer(task_domain(tk)),
-                                               aspace_create_tables(domain_ranges(task_domain(tk))));
-            if (trc != 0)
-            {
-                spawn_unwind(k, attr, tk, stack, stack_size, i);
-                return trc;
-            }
-        }
-#endif
         size_t const image = task_image(tk);
         if (not tls_stack_admissible(reinterpret_cast<uintptr_t>(stack), stack_size, image))
         {
@@ -1046,6 +1025,8 @@ namespace kickos
         // Every fallible step precedes thread_create, after which the unwind would also owe the
         // task reference. The handle write is the last of them: a refusal after it would leave the
         // caller a name for nothing.
+        static_assert(sizeof(kos_thread_t) == sizeof(kos_task_t), "one word takes either handle");
+        uint32_t named = k.threads.handle_for(i);
         if (args != nullptr)
         {
             int const crc_caps = task_caps_give(tk, spawner, args->grants);
@@ -1054,15 +1035,17 @@ namespace kickos
                 spawn_unwind(k, attr, tk, stack, stack_size, i);
                 return crc_caps;
             }
+            named = task_handle(tk);
         }
-        else
+        if (not kaccess_to_user(user_space_of(spawner), out, &named, sizeof(named)))
         {
-            kos_thread_t const named = k.threads.handle_for(i);
-            if (not kaccess_to_user(user_space_of(spawner), out, &named, sizeof(named)))
+            if (args != nullptr)
             {
-                spawn_unwind(k, attr, tk, stack, stack_size, i);
-                return -KOS_EFAULT;
+                grant_refs_undo(spawner, args->grants);
+                cap_table_detach(&tk->caps);
             }
+            spawn_unwind(k, attr, tk, stack, stack_size, i);
+            return -KOS_EFAULT;
         }
         thread_create(&k.threads.slots()[i], p->entry, arg, stack, stack_size, attr);
         Thread* const made = &k.threads.slots()[i];
@@ -1225,18 +1208,13 @@ namespace kickos
             }
         }
 
-        // One locked pass of the maps a create left pending for the thread `built` names, not
-        // yet runnable: SPAWN_PENDING while some remain, 0 once none does, or the refusal.
+        // One locked pass of the maps the caller's create left pending: SPAWN_PENDING while some
+        // remain, 0 once none does, or the refusal.
         // noinline: its frame is not on the interrupt window's.
-        __attribute__((noinline)) int create_pass(int built)
+        __attribute__((noinline)) int create_pass()
         {
             IrqLock lock;
-            Thread* const entry = task_built(built);
-            if (entry == nullptr)
-            {
-                return -KOS_ECANCELED;
-            }
-            Domain* const d = thread_domain(entry);
+            Domain* const d = task_domain(presync_record()->building);
             MapPass pass;
             int const rc = aspace_create_pass(domain_payer(d), domain_space(d), domain_ranges_mut(d),
                                               &pass);
@@ -1252,11 +1230,11 @@ namespace kickos
         }
 
         // Every pass of create_pass with an interrupt window between: 0 or the refusal.
-        inline __attribute__((always_inline)) int create_passes(int built)
+        inline __attribute__((always_inline)) int create_passes()
         {
             while (true)
             {
-                int const rc = create_pass(built);
+                int const rc = create_pass();
                 if (rc == SPAWN_RESYNC)
                 {
                     create_resync();
@@ -1618,84 +1596,56 @@ namespace kickos
 
     namespace
     {
-        // Every check of an instance's create, then its task with its entry thread not started, in
-        // *built. A refusal leaves nothing built.
-        inline __attribute__((always_inline)) int task_create_build(ArgBlock& args, uintptr_t pu,
-                                                                    Thread** built, Held lock)
+        // What a create's parameters name in its caller's memory, staged for as long as the lock is
+        // held: the grants, and in *ready the endpoint declaration `d` names ready.
+        int create_lists_in(Thread* c, kos_task_params const& tp, kos_task_decl const& d, ArgBlock& args,
+                            int* ready)
         {
-            Thread* const c = sched::current();
-#if KICKOS_HAVE_ASPACE
-            // Both copies in the caller's record, off the syscall descent the trap red zone prices.
-            PresyncRecord* const r = presync_record();
-            if (r == nullptr)
-            {
-                return -KOS_EFAULT;
-            }
-            kos_task_params& tp = r->task_params;
-            kos_thread_params& p = r->params;
-#else
-            CreateStage* const r = create_stage();
-            kos_task_params& tp = r->task_params;
-            kos_thread_params& p = r->params;
-#endif
-            int rc = create_admit(c, args.decl);
-            if (rc == 0)
-            {
-                rc = task_params_in(pu, &tp);
-            }
-            if (rc != 0)
-            {
-                return rc;
-            }
-            kos_task_decl const& d = *image_decl(args.decl);
-            bool const console = (d.flags & KOS_DECL_CONSOLE) != 0;
-            // The kernel holds the console until a thread of the caller's task hands it over.
-            if (console and not console_handed_over_by(c->task))
-            {
-                return -KOS_EBUSY;
-            }
-            rc = grants_in(tp.caps, tp.cap_dest, tp.cap_count);
+            int rc = grants_in(tp.caps, tp.cap_dest, tp.cap_count);
             if (rc != 0)
             {
                 return rc;
             }
             args.grants = stdout_stage(tp.stdout_cap, tp.cap_count);
-            int ready = -1;
             if (d.ready != 0)
             {
-                rc = ready_endpoint(c, tp, d.ready - 1u, &ready);
+                rc = ready_endpoint(c, tp, d.ready - 1u, ready);
                 if (rc != 0)
                 {
                     return rc;
                 }
             }
             // On another endpoint it would serve nobody, every writer waiting on the published one.
-            if (console and not cap_console_is(ready))
+            if ((d.flags & KOS_DECL_CONSOLE) != 0 and not cap_console_is(*ready))
             {
                 return -KOS_EINVAL;
             }
-            rc = args_admit(args);
-            if (rc != 0)
-            {
-                return rc;
-            }
+            return args_admit(args);
+        }
+
+        // The task of a create past its checks, holding its pins and its windows, in *out: 0,
+        // SPAWN_PENDING with maps left to passes, or the refusal, a part-built task in *out then
+        // the caller's to take back.
+        inline __attribute__((always_inline)) int create_build(Thread* c, kos_task_params const& tp,
+                                                               kos_task_decl const& d, size_t decl,
+                                                               Held lock, Task** out)
+        {
             uint32_t attr = 0;
             if (not mem_flags_to_attr(tp.flags, &attr))
             {
                 return -KOS_EINVAL;
             }
-            p = {};
-            p.entry = reinterpret_cast<void (*)(void*)>(image_decl_start(args.decl));
-            p.arg = tp.block;
-            p.prio = d.priority;
-            p.policy = KOS_POLICY_FIFO;
-            p.stack_base = tp.stack;
-            p.stack_size = tp.stack_size;
-            Task* t = nullptr;
-            rc = task_build(c, tp.block, tp.size, attr, args.decl, lock, &t);
+            int rc = task_build(c, tp.block, tp.size, attr, decl, lock, out);
             if (rc != 0)
             {
                 return rc;
+            }
+            Task* const t = *out;
+            if ((d.flags & KOS_DECL_CONSOLE) != 0)
+            {
+                // Ahead of its windows, the console's own among them; a sibling can then neither
+                // undo it nor create over it while this create is in passes.
+                console_handover_pass(c->task, t);
             }
             cap_seat_authority(t, d.authority);
             rc = pins_give(c, tp, t);
@@ -1703,51 +1653,24 @@ namespace kickos
             {
                 rc = windows_give(t, tp.windows, tp.window_count);
             }
-            if (rc == 0)
-            {
-                rc = spawn_locked(&p, image_decl_name(&d), &args, t, 0, lock, built);
-            }
-            if (rc != 0)
-            {
 #if KICKOS_HAVE_ASPACE
-                // Mapped inside this one bracket, so nobody parked on them.
-                aspace_windows_unmap(domain_space(task_domain(t)),
-                                     domain_ranges_mut(task_domain(t)));
+            if (rc == 0 and aspace_create_pending(domain_ranges(task_domain(t))))
+            {
+                // Every table the passes can need, taken before this bracket.
+                rc = presync_tables_arm(domain_payer(task_domain(t)),
+                                        aspace_create_tables(domain_ranges(task_domain(t))));
+                if (rc == 0)
+                {
+                    rc = SPAWN_PENDING;
+                }
+            }
 #endif
-                task_drop_hold(t, lock);
-                return rc;
-            }
-            if (d.ready != 0)
-            {
-                task_ready_seat(t, ready);
-            }
-            if (console)
-            {
-                // A sibling can neither undo it nor create over it while this create is in passes.
-                console_handover_pass(c->task, t);
-            }
-            return 0;
+            return rc;
         }
 
-        // Ends the task a refused create built, and undoes the hand-over it was built for.
-        void task_unbuild(Task* t, Held lock)
+        // The create's last step: the console to the task that serves it, then its entry runnable.
+        void create_start(Task* t, Thread* entry, Held lock)
         {
-            kos_task_t const named = task_handle(t);
-            task_drop_hold(t, lock);
-            // `t` may be gone since, and has then undone it.
-            (void)console_handover_undo(nullptr, task_resolve(named));
-        }
-
-        // The create's last step: its handle into the caller's word, the console to the task that
-        // serves it, then its entry runnable.
-        int task_name_and_start(Task* t, Thread* entry, uintptr_t uout, Held lock)
-        {
-            kos_task_t const named = task_handle(t);
-            if (not kaccess_to_user(user_space_of(sched::current()), uout, &named, sizeof(named)))
-            {
-                task_unbuild(t, lock);
-                return -KOS_EFAULT;
-            }
             bool const console = task_declares_console(t);
             Thread* top = nullptr;
             if (console)
@@ -1768,66 +1691,116 @@ namespace kickos
                 }
                 console_wake(lock, top);
             }
-            return 0;
         }
 
-        // The locked pass of an instance's create, which writes the task's handle to the
-        // caller's word at `uout` before its entry runs, a refused write ending the task. A
-        // handle to that entry goes to *built, for the passes a create leaves pending.
+        // The locked pass of an instance's create, which writes the task's handle to the caller's
+        // word at `uout` and starts its entry thread: 0, or a refusal. SPAWN_PENDING where the
+        // task's maps are left to passes, after which the same call makes the thread. Where it is
+        // refused or pending, the caller's record holds the task built (PresyncRecord::building).
         __attribute__((noinline)) int task_create_locked(ArgBlock& args, uintptr_t pu,
-                                                         uintptr_t uout, int* built)
+                                                         uintptr_t uout)
         {
             IrqLock lock;
-            Thread* entry = nullptr;
-            int rc = cap_out_check(uout);
+            Thread* const c = sched::current();
+            // Both copies in the caller's record, off the syscall descent the trap red zone prices.
+#if KICKOS_HAVE_ASPACE
+            PresyncRecord* const r = presync_record();
+            if (r == nullptr)
+            {
+                return -KOS_EFAULT;
+            }
+            Task*& t = r->building;
+#else
+            CreateStage* const r = create_stage();
+            Task* t = nullptr;
+#endif
+            bool const resumed = t != nullptr;
+            kos_task_params& tp = r->task_params;
+            kos_thread_params& p = r->params;
+            int ready = -1;
+            int rc = 0;
+            if (not resumed)
+            {
+#if KICKOS_HAVE_ASPACE
+                // Kept below by the round before this one.
+                console_publish_settle(c);
+#endif
+                rc = cap_out_check(uout);
+                if (rc == 0)
+                {
+                    rc = create_admit(c, args.decl);
+                }
+                if (rc == 0)
+                {
+                    rc = task_params_in(pu, &tp);
+                }
+            }
+            kos_task_decl const* const d = image_decl(args.decl);
+            bool const console = d != nullptr and (d->flags & KOS_DECL_CONSOLE) != 0;
+            // The kernel holds the console until a thread of the caller's task hands it over.
+            if (rc == 0 and console and not resumed and not console_handed_over_by(c->task))
+            {
+                rc = -KOS_EBUSY;
+            }
             if (rc == 0)
             {
-                rc = task_create_build(args, pu, &entry, lock);
+                rc = create_lists_in(c, tp, *d, args, &ready);
+            }
+            if (rc == 0 and not resumed)
+            {
+                rc = create_build(c, tp, *d, args.decl, lock, &t);
+            }
+            Thread* entry = nullptr;
+            if (rc == 0)
+            {
+                p = {};
+                p.entry = reinterpret_cast<void (*)(void*)>(image_decl_start(args.decl));
+                p.arg = tp.block;
+                p.prio = d->priority;
+                p.policy = KOS_POLICY_FIFO;
+                p.stack_base = tp.stack;
+                p.stack_size = tp.stack_size;
+                rc = spawn_locked(&p, image_decl_name(d), &args, t, uout, lock, &entry);
+            }
+            if (rc == SPAWN_PENDING)
+            {
+                return rc;
             }
             if (rc != 0)
             {
-                kos_task_decl const* const d = image_decl(args.decl);
-                if (d != nullptr and (d->flags & KOS_DECL_CONSOLE) != 0)
+#if not KICKOS_HAVE_ASPACE
+                task_drop_hold(t, lock);
+                (void)console_handover_undo(nullptr, t);
+#else
+                if (console and r->refused)
+                {
+                    // The dispatch makes the call again (presync_retry).
+                    Task const* holder = t;
+                    if (holder == nullptr)
+                    {
+                        holder = c->task;
+                    }
+                    console_handover_keep(holder, c);
+                    return rc;
+                }
+#endif
+                if (console)
                 {
                     // In the lock that refused: a hand-over made later is another create's.
-                    (void)console_handover_undo(nullptr, sched::current()->task);
+                    (void)console_handover_undo(nullptr, c->task);
                 }
                 return rc;
             }
-            *built = kernel().threads.handle_for(kernel().threads.index_of(entry));
-#if KICKOS_HAVE_ASPACE
-            if (aspace_create_pending(domain_ranges(task_domain(entry->task))))
+            Task* const made = t;
+            t = nullptr;
+            if (d->ready != 0)
             {
-                presync_record()->building = task_handle(entry->task);
-                return SPAWN_PENDING;
-            }
-#endif
-            presync_commit();
-            return task_name_and_start(entry->task, entry, uout, lock);
-        }
-
-#if KICKOS_HAVE_ASPACE
-        // A task create's maps, then its handle and its start; a refusal ends the task before
-        // the handle is written. The entry stays its task's member until it starts.
-        __attribute__((noinline)) int task_finish(int built, uintptr_t uout)
-        {
-            int rc = create_passes(built);
-            IrqLock lock;
-            Thread* const entry = task_built(built);
-            if (rc == 0 and (entry == nullptr or task_ended(entry->task)))
-            {
-                rc = -KOS_ECANCELED;
-            }
-            Task* const t = presync_building_take();
-            if (rc != 0)
-            {
-                task_unbuild(t, lock);
-                return rc;
+                task_ready_seat(made, ready);
             }
             presync_commit();
-            return task_name_and_start(t, entry, uout, lock);
+            create_start(made, entry, lock);
+            return 0;
         }
-#endif
     }
 
     namespace
@@ -1990,17 +1963,24 @@ namespace kickos
         {
             args.decl = static_cast<uint16_t>(decl);
         }
-        int built = -1;
 #if KICKOS_HAVE_ASPACE
         create_tables_take(args.decl);
 #endif
-        int rc = task_create_locked(args, pu, out, &built);
+        int rc = task_create_locked(args, pu, out);
 #if KICKOS_HAVE_ASPACE
         if (rc == SPAWN_PENDING)
         {
-            rc = task_finish(built, out);
+            rc = create_passes();
+            if (rc == 0)
+            {
+                rc = task_create_locked(args, pu, out);
+            }
         }
         create_tables_release();
+        while (rc != 0 and presync_unbuild_step())
+        {
+            presync_yield();
+        }
 #endif
         return rc;
     }
