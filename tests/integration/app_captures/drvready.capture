@@ -15,8 +15,10 @@
    heap    15 KiB available
    kstack  1008 B x 9 = 9072 B
 
+[drvready] early
 [latecon] never ready
 kernel: console driver task ended, console reclaimed
-[latecon] ready late
 init: `console` failed to start: it ended with status 116 before its first receive
+[latecon] ready late
+[drvready] waited
 [drvready] PASS

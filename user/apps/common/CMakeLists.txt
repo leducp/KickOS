@@ -178,6 +178,10 @@ endif()
 if(KICKOS_BOARD MATCHES "^(sim|qemu-arm64)$" AND NOT KICKOS_AMP_NODE)
   kickos_shape_app(conrestart core)
 endif()
+# Tasks that use each other, in both orders of the file.
+if(KICKOS_BOARD MATCHES "^(sim|qemu-arm64)$" AND NOT KICKOS_AMP_NODE)
+  kickos_shape_app(anyorder core)
+endif()
 # Tasks with a standard output of their own.
 if(KICKOS_BOARD MATCHES "^(sim|qemu-arm64|qemu-m33)$" AND NOT KICKOS_AMP_NODE)
   kickos_shape_app(ownout core)

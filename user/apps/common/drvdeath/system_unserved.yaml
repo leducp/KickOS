@@ -18,13 +18,5 @@ tasks:
   - name: main
     program: main
     priority: 2
-    ceiling: 10
     uses: [{ path: /svc/console, rights: [write] }]
     watches: [console]
-    authority: [system, tasks]
-
-  # Started by main once the console's receiver is gone; it faults at once.
-  - name: dfault
-    program: drvdeath_fault
-    priority: 9
-    start: on_request

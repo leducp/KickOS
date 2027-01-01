@@ -10,8 +10,9 @@
 # The capture passes, for exits and traps, on five answers, five answers of the restarted
 # instance and the client's refusal, in that order, each death after its instance's fourth answer,
 # and for traps on the worker's fault report in each instance after its fourth answer and before
-# its death; for fails, on each failed start told to the watcher, then its client, which the init
-# never starts, marked dependency-down. With `depth`, root's stack is filled and scanned while the
+# its death; for fails, on each start that ends told to the watcher, and on its client refused, whose calls waited
+# until then. The clients of traps and of fails are above their drivers in the file, and the client of exits
+# below. With `depth`, root's stack is filled and scanned while the
 # init runs, and the run passes only with KICKOS_MIN_STACK_SIZE left above its thread-local block.
 #
 #   check_driver_restart.sh <kickos-build> <kickos-source> <cmake> <composition> [depth]
@@ -61,7 +62,7 @@ refused_for_good() { # <log> <who>
 }
 all_ended() { # <log>
     log_holds "$1" 'watch: exits deaths 2 left 0 gone' 'watch: traps deaths 2 left 0 gone' \
-        'watch: fails_client deaths 0 left 0 down' || return 1
+        'watch: fails deaths 2 left 0 gone' 'fails: refused' || return 1
     refused_for_good "$1" exits && refused_for_good "$1" traps
 }
 KOS_POLL_UNTIL=all_ended
@@ -108,7 +109,8 @@ after "$AT" 'watch: fails deaths 1 left 0 alive' "the watcher told of the first 
 after 1 "$FAILS" "the first start of fails"
 after "$((AT + 1))" "$FAILS" "the second start of fails, which gives up as well"
 after "$AT" 'watch: fails deaths 2 left 0 gone' "the watcher told of the second, for good"
-after "$AT" 'watch: fails_client deaths 0 left 0 down' "the client of fails marked dependency-down"
+# Above one core the client may print ahead of the watcher.
+after 1 'fails: refused' "fails's client refused"
 echo "PASS: each driver died, was restarted, died for good and was refused"
 
 if [ "$DEPTH" = depth ]; then

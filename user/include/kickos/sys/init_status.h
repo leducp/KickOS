@@ -19,8 +19,7 @@ namespace kickos::init
     // StatusFields::state
     enum : uint8_t
     {
-        STATUS_ALIVE = 1u << 0,          // running, or a restart of it is coming
-        STATUS_DEPENDENCY_DOWN = 1u << 1 // never started: a server it uses is dead for good
+        STATUS_ALIVE = 1u << 0 // running, or a start of it is coming
     };
 
     struct StatusFields

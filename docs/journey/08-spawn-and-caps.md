@@ -310,8 +310,8 @@ and `Walk::start` goes on where it answered 0:
 
 In words: take the task's interrupt lines and mint the badged copies it is granted; ask the
 kernel to build the task and start it (`create`); then ask the kernel to raise a bit in the
-init's notification when that task ends or is dead, and, for a server, when it first waits on
-its endpoint. `Walk::watch` is one call, `kos_watch(KOS_WATCH_TASK, events, handle, copy,
+init's notification when that task ends or is dead, and, for the task that takes the console, when it
+first waits on its endpoint. `Walk::watch` is one call, `kos_watch(KOS_WATCH_TASK, events, handle, copy,
 nullptr)`, and `copy` is a badged copy of the notification, minted by `kos_notify_badge` just
 above. `Walk::create` fills a `kos_task_params` from the table entry and calls
 `kos_task_create`:

@@ -13,7 +13,7 @@ import shutil
 import sys
 
 from kickos_compose import emit, supply
-from test_arms import (ARM64_AMP, ARM64_OWN_UART, ARM64_PROGRAM_CONSOLE, C6_MANIFEST, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
+from test_arms import (ARM64_AMP, ARM64_OWN_UART, ARM64_PROGRAM_CONSOLE, C6_MANIFEST, CONSOLE_USES_LOG, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
                        SYSTEMS, TREE, XMC_PROTECTION, manifest_of, mutate, read, write)
 
 F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
@@ -75,6 +75,49 @@ tasks:
     stack: 4096
     priority: 10
     watches: [sensor, mid, top, late]
+"""
+
+
+# A client and a watcher above its server, then two tasks that use and watch each other.
+ANY_ORDER = """version: 1
+board: qemu-x86_64
+stdout: kernel
+ends: never
+heap: 0
+
+tasks:
+  - name: client
+    program: client
+    stack: 4096
+    priority: 8
+    uses: [/svc/server]
+    watches: [/svc/server]
+    restart: { max: 1 }
+
+  - name: server
+    program: server
+    stack: 4096
+    priority: 9
+    serves: /svc/server
+    restart: { max: 1 }
+
+  - name: ping
+    program: ping
+    stack: 4096
+    priority: 8
+    uses: [/svc/pong]
+    watches: [pong]
+    serves: /svc/ping
+    restart: { max: 1 }
+
+  - name: pong
+    program: pong
+    stack: 4096
+    priority: 8
+    uses: [/svc/ping]
+    watches: [ping]
+    serves: /svc/pong
+    restart: { max: 1 }
 """
 
 
@@ -176,6 +219,11 @@ FIXTURES = {
     "golden_xmc": (golden("xmc4800-relax.yaml"), MANIFESTS["xmc4800-relax.yaml"]),
     # The sensor taking the RTC's alarm line on core 1.
     "alarm": (mutate(golden("qemu-arm64.yaml"), [SENSOR_ALARM])[0], MANIFESTS["qemu-arm64.yaml"]),
+    "any_order": (ANY_ORDER, MANIFESTS["qemu-x86_64.yaml"]),
+    # A service above the console, which the console uses.
+    "console_uses_log": (mutate(golden("xmc4800-relax.yaml"),
+                                [(a, b.replace("    serves: /svc/log\n", "    serves: /svc/log\n    restart: { max: 2 }\n"))
+                                 for a, b in CONSOLE_USES_LOG])[0], MANIFESTS["xmc4800-relax.yaml"]),
     "chain": (CHAIN, MANIFESTS["qemu-x86_64.yaml"]),
     # The sensor watching the UART it drives, and health watching the sensor's endpoint.
     "watched_paths": (mutate(golden("qemu-arm64.yaml"),

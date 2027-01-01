@@ -9,7 +9,7 @@
 #
 # HOST-ONLY: fake_kernel.cc defines public kos_* names.
 
-set(_systems golden_arm64 golden_x86 golden_xmc alarm chain chain_ends driver_restart init_priority node_watch
+set(_systems golden_arm64 golden_x86 golden_xmc alarm any_order chain chain_ends console_uses_log driver_restart init_priority node_watch
     own_stdout program_console pulse watched_paths
     default_esp32c6_wroom default_f411disco default_frdmk64f default_qemu_arm64 default_qemu_riscv64
     default_qemu_x86_64 default_xmc4800_relax)

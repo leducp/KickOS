@@ -73,8 +73,6 @@ class TaskEntry:
         self.first_grant = 0
         self.grant_count = 0
         self.cap_grant_count = 0
-        self.first_use = 0
-        self.use_count = 0
         self.first_watch = 0
         self.watch_count = 0
         self.first_pin = 0
@@ -106,8 +104,8 @@ class GrantEntry:
 
 
 class RefEntry:
-    """A task another one uses or watches, or, `task` None, an AMP node it watches, under the name its
-    composition gives there."""
+    """A task another one watches, or, `task` None, an AMP node it watches, under the name its composition
+    gives there."""
 
     def __init__(self, name, task, node=0):
         self.name = name
@@ -402,12 +400,6 @@ def build(admitted):
             made.badge = bit + 1
 
         entry.grant_count = len(table.grants) - entry.first_grant
-        entry.first_use = len(table.refs)
-        local = [used for used, node in task.uses if amp_port(used) is None]
-        if task.stdout is not None and task.stdout[0] not in local:
-            local.append(task.stdout[0])
-        table.refs.extend(RefEntry(pool.add(used), served[used]) for used in local)
-        entry.use_count = len(local)
         entry.first_watch = len(table.refs)
         for name, node in task.watches:
             if name in task.watched_nodes:
@@ -660,8 +652,6 @@ def render(table, source, composition=None, output="table.c"):
             out.append("            .cap_grant_count = %d," % task.cap_grant_count)
             if task.cap_slots is not None:
                 out.append("            .cap_slots = %d," % task.cap_slots)
-            out.append("            .first_use = %d," % task.first_use)
-            out.append("            .use_count = %d," % task.use_count)
             out.append("            .first_watch = %d," % task.first_watch)
             out.append("            .watch_count = %d," % task.watch_count)
             out.append("            .first_pin = %d," % task.first_pin)
@@ -1140,11 +1130,11 @@ def dump(table):
             names.append("on_request")
         flags = names_or_dash(names)
         out.append("task %d name=%s entry=main stack=%d priority=%d ceiling=%d restart_max=%d flags=%s "
-                   "core_mask=0x%X authority=%s grants=%d+%d cap_grants=%d uses=%d+%d watches=%d+%d "
+                   "core_mask=0x%X authority=%s grants=%d+%d cap_grants=%d watches=%d+%d "
                    "pins=%d+%d program=%s"
                    % (n, task.name, task.stack, task.priority, task.ceiling, task.restart_max, flags,
                       task.core_mask, names_or_dash(task.authority), task.first_grant, task.grant_count,
-                      task.cap_grant_count, task.first_use, task.use_count, task.first_watch, task.watch_count,
+                      task.cap_grant_count, task.first_watch, task.watch_count,
                       task.first_pin, task.pin_count, task.program))
     for n, task in enumerate(table.tasks):
         for k, text in enumerate(task.argv):

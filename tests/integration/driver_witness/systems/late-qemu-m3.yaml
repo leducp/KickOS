@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# A driver that is slow to start, and the client the init holds back until it serves.
+# A driver that is slow to start, and its client above it.
 
 version: 1
 board: qemu-m3
@@ -11,15 +11,15 @@ heap: 8192
 accepts: [no_protection] # a flat build
 
 tasks:
+  - name: client
+    program: main
+    stack: 4096
+    priority: 8
+    uses: [/svc/late]
+
   - name: late
     program: late
     args: [/svc/late]
     stack: 4096
     serves: /svc/late
     priority: 10
-
-  - name: client
-    program: main
-    stack: 4096
-    priority: 8
-    uses: [/svc/late]

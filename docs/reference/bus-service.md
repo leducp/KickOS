@@ -234,8 +234,11 @@ nothing by a notification, so a `watches` of the path it serves never wakes.
 
     uses: [{ path: /svc/i2c, addresses: [0x68], rights: [read, write] }]
 
-A use of the `i2c` program names `read`, `write` or both under `rights`: it would refuse every transfer of a client with neither, so
-admission refuses a use with no right (`form.missing`, `form.range`) and one with any other (`form.inapplicable`).
+A use of the `i2c` program states its `rights` (`form.missing`), of `read` and `write` alone (`form.inapplicable`).
+
+**An empty list names nothing.** With `rights: []`, `chip_selects: []` or `addresses: []` the client has no right, or
+reaches no device, and the service answers `-KOS_EACCES` to each request that needs one. An I2C client with no right may still ask for
+a rate (`KOS_BUS_OP_CONFIG`), which needs none.
 
 One up to `0x7F` is a 7-bit address, and one from `0x80` to `0x3FF` a 10-bit one. A 10-bit address under `0x80` cannot be named:
 its device needs a task with its own bus. Several tasks may name the same address. The uses of one path name 16 different

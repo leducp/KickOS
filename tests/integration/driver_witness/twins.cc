@@ -20,8 +20,7 @@ int main(int, char**)
                 return 1;
             }
             driver_witness::TwinAnswer answer = {};
-            int32_t const n = kos_call(ep, &answer, 0u, sizeof(answer),
-                                       kos_after(kos_monotonic_now(), kos_ms(driver_witness::CALL_WAIT_MS)));
+            int32_t const n = kos_call(ep, &answer, 0u, sizeof(answer), KOS_NEVER);
             if (n != static_cast<int32_t>(sizeof(answer)))
             {
                 printf("twins: FAIL: %s answered %ld\n", path, static_cast<long>(n));

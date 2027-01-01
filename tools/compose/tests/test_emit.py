@@ -198,12 +198,37 @@ class Emitted(unittest.TestCase):
         self.assertEqual(health[1].size, 32)
         entry = table.tasks[4]
         self.assertEqual(self.watches_of(table, entry), [("spi0", 1), ("sensor", 2)])
-        self.assertEqual((entry.use_count, entry.cap_grant_count), (0, 1))
+        self.assertEqual(entry.cap_grant_count, 1)
         self.assertEqual([(r.name, r.size, r.uncached) for r in table.regions], [("/shm/history", 64, False)])
         self.assertEqual(table.ends_task, None)
 
     def watches_of(self, table, entry):
         return [(ref.name, ref.task) for ref in table.refs[entry.first_watch:entry.first_watch + entry.watch_count]]
+
+    def test_two_tasks_that_use_and_watch_each_other_are_given_each_other_s_endpoint_and_signal(self):
+        refusals, table, path, manifest = self.table(
+            "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    uses: [/svc/app]\n"
+                                 "    watches: [/svc/app, app]\n"),
+                                ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    serves: /svc/app\n"
+                                 "    watches: [/svc/sensor]\n")])
+        self.assertEqual(refusals, [])
+        held = {task: [(g.kind, g.target, g.badge) for g in self.grants_of(table, task)
+                       if g.kind in ("endpoint_use", "endpoint_serve", "watcher")] for task in ("sensor", "app")}
+        self.assertEqual(held["sensor"], [("endpoint_serve", 0, 0), ("endpoint_use", 1, 0), ("watcher", 1, 1)])
+        self.assertEqual(held["app"], [("endpoint_use", 0, 0), ("endpoint_serve", 1, 0), ("watcher", 0, 1)])
+        self.assertEqual(self.watches_of(table, table.tasks[0]), [("/svc/app", 1), ("app", 1)])
+
+    def test_an_empty_list_of_a_use_is_a_badge_that_names_none(self):
+        client = 1 << SELECT_BITS
+        for use, badge in (("{ path: /svc/sensor, rights: [] }", client),
+                           ("{ path: /svc/sensor, addresses: [], rights: [] }", client),
+                           ("{ path: /svc/sensor, chip_selects: [], rights: [read] }", client | 1 << RIGHT_BITS["read"]),
+                           ("{ path: /svc/sensor }", 0)):
+            with self.subTest(use=use):
+                refusals, table, path, manifest = self.table(
+                    "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [%s]\n" % use)])
+                self.assertEqual(refusals, [])
+                self.assertEqual([g.badge for g in self.grants_of(table, "app") if g.kind == "endpoint_use"], [badge])
 
     def test_a_watched_path_gives_its_server_a_signal(self):
         refusals, table, path, manifest = self.table(
@@ -351,19 +376,6 @@ class Emitted(unittest.TestCase):
                 for task in ("app", "health")}
         self.assertEqual(held["app"], [("stdout", None, 2 << SELECT_BITS | write), ("endpoint_use", 0, 1 << SELECT_BITS | read)])
         self.assertEqual(held["health"], [("stdout", None, 3 << SELECT_BITS | write)])
-        app, health = [[t for t in table.tasks if t.name == name][0] for name in ("app", "health")]
-        self.assertEqual((app.use_count, health.use_count), (1, 1), "each waits for its server once")
-        self.assertEqual(table.refs[health.first_use].name, "/svc/sensor")
-
-    def test_a_task_with_an_output_of_its_own_may_come_before_the_console(self):
-        console = ARM64_PROGRAM_CONSOLE[1][1][len("\ntasks:\n"):]
-        first = "\ntasks:\n  - name: log\n    program: log\n    stack: 4096\n    priority: 3\n    serves: /svc/log\n"
-        second = "  - name: early\n    program: early\n    stack: 4096\n    priority: 3\n"
-        for field, refused in (("", 2), ("    stdout: /svc/log\n", 1)):
-            with self.subTest(field=field):
-                refusals, table, path, manifest = self.table(
-                    "qemu-arm64.yaml", [ARM64_PROGRAM_CONSOLE[0], ("\ntasks:\n", first + second + field + console)])
-                self.assertEqual(len([r for r in refusals if "scheduling.stdout-order" in r]), refused, refusals)
 
     def test_the_uses_of_an_i2c_bus_are_badged_by_address_and_its_server_gets_the_list(self):
         write, read = 1 << RIGHT_BITS["write"], 1 << RIGHT_BITS["read"]
@@ -463,7 +475,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 17\n", "  table: 9\n")]
+        edits = [("  table: 18\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])
@@ -973,14 +985,13 @@ class Partitioned(unittest.TestCase):
         self.assertEqual([str(r) for r in report.refusals], [])
         return [(r.gate, r.node, r.base, r.size, r.access, r.register) for r in found.rows]
 
-    def test_a_crossing_is_a_port_grant_and_orders_nothing(self):
+    def test_a_crossing_is_a_port_grant(self):
         paths = self.nodes(ARM64_PAIR, ARM64_AMP)
         report, texts = emit.emit_system(None, self.manifest, "table.c", paths)
         self.assertEqual([str(r) for r in report.refusals], [])
         source = texts[0]
         self.assertIn(".kind = KOS_GRANT_PORT,", source)
         self.assertIn(".flags = KOS_CAP_SIGNAL,", source)
-        self.assertIn(".use_count = 0,", source)
         self.assertIn(".offset = 0x0u, .flags = KOS_MEM_NOCACHE | KOS_TABLE_REGION_PARTITION", source)
         self.assertIn("set(KICKOS_COMPOSE_GATE 1)", texts[2])
         self.assertIn("kickos_gate_row_count = 0;", texts[3])

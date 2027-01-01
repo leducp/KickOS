@@ -744,7 +744,7 @@ COMPOSITION_ARMS = [
     ("form.duplicate-entry", "qemu-arm64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensor, /svc/sensor]")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [sensor, sensor]")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    authority: [memory, memory]\n")], False),
-    ("form.duplicate-entry", "qemu-arm64.yaml",
+    (None, "qemu-arm64.yaml",
      [("ends: never\n", "ends: never\naccepts: [no_protection, no_protection]\n")], False),
     ("form.scope", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [bus_master]\n")], False),
     ("form.scope", "qemu-arm64.yaml", [("    cores: [2]\n", "    cores: [2]\n    accepts: [no_protection]\n")], False),
@@ -814,20 +814,21 @@ COMPOSITION_ARMS = [
     ("name.duplicate", "qemu-arm64.yaml",
      [("    cache: cached #", "    cache: cached\n  - name: /shm/history\n    size: 32\n    cache: uncached #")], False),
     ("order.undeclared", "qemu-x86_64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensors]")], False),
-    ("order.forward", "xmc4800-relax.yaml",
+    # A use names any task of the file: one further down, one that uses its user, and the task itself.
+    (None, "xmc4800-relax.yaml",
      [("    serves: /dev/spi0\n", "    serves: /dev/spi0\n    uses: [/svc/sensor]\n")],
      False),
-    ("order.forward", "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }, /svc/sensor]")], False),
-    # A task's own standard output is a path a task above it serves with plain sends.
+    (None, "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }, /svc/sensor]")], False),
+    # A task's own standard output is a path a task serves with plain sends.
     (None, "qemu-arm64.yaml", [app_stdout("/svc/sensor")], False),
     (None, "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE + [app_stdout("/svc/console")], False),
     (None, "qemu-arm64.yaml", [app_stdout("/svc/sensor\n    watches: [/svc/sensor]"),
                                ("    uses: [/svc/sensor]\n", "")], False),
     ("order.undeclared", "qemu-arm64.yaml", [app_stdout("/svc/sensors")], False),
-    ("order.forward", "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    stdout: /svc/sensor\n")],
+    (None, "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    stdout: /svc/sensor\n")],
      False),
-    ("order.forward", "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    stdout: /svc/app\n"),
-                                          ("    cores: [2]\n", "    cores: [2]\n    serves: /svc/app\n")], False),
+    (None, "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    stdout: /svc/app\n"),
+                               ("    cores: [2]\n", "    cores: [2]\n    serves: /svc/app\n")], False),
     ("form.path", "qemu-arm64.yaml", [app_stdout("kernel")], False),
     ("name.reserved", "qemu-arm64.yaml", [app_stdout("/raw/uart1")], False),
     ("form.inapplicable", "qemu-arm64.yaml", [app_stdout("/amp/3")], False),
@@ -835,9 +836,9 @@ COMPOSITION_ARMS = [
     ("form.inapplicable", "qemu-arm64.yaml",
      [ON_REQUEST, ("    start: on_request\n", "    start: on_request\n    stdout: /svc/sensor\n")], False),
     ("order.undeclared", "qemu-x86_64.yaml", [("watches: [sensor]", "watches: [sensors]")], False),
-    ("order.forward", "qemu-x86_64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [health]\n")],
+    (None, "qemu-x86_64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [health]\n")],
      False),
-    ("order.forward", "qemu-x86_64.yaml", [("watches: [sensor]", "watches: [sensor, health]")], False),
+    ("form.inapplicable", "qemu-x86_64.yaml", [("watches: [sensor]", "watches: [sensor, health]")], False),
     (None, "qemu-arm64.yaml", [ARM64_HEALTH_USES, ("watches: [sensor]", "watches: [/svc/sensor]")], False),
     (None, "qemu-arm64.yaml", [ARM64_HEALTH_USES, ("watches: [sensor]", "watches: [/svc/sensor, sensor]")], False),
     # What a server tells is for its clients.
@@ -845,10 +846,10 @@ COMPOSITION_ARMS = [
     ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/svc/sensors]")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/raw/rtc]")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/dev/uart1]")], False),
-    ("order.forward", "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/svc/sensor]\n")],
+    ("form.inapplicable", "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/svc/sensor]\n")],
      False),
-    ("order.forward", "qemu-arm64.yaml",
-     [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/svc/app]\n"),
+    (None, "qemu-arm64.yaml",
+     [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    uses: [/svc/app]\n    watches: [/svc/app]\n"),
       ("    cores: [2]\n", "    cores: [2]\n    serves: /svc/app\n")], False),
     ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("watches: [/svc/spare]\n    uses: [/svc/spare]")], True),
     # A device it drives itself gives it its lines, named by its /dev or its /raw path, or as its `lines` choose.
@@ -958,7 +959,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 17
+  table: 18
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -1131,6 +1132,12 @@ XMC_SPI = ("    devices: [/raw/usic0/ch1]\n    watches: [/dev/spi0]\n    lines: 
 SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    lines: { a: /raw/usic0/sr2, b: /raw/usic0/sr3 }\n")
 
 
+# A service above the console that the console uses.
+CONSOLE_USES_LOG = [
+    ("\ntasks:\n", "\ntasks:\n  - name: log\n    program: log\n    stack: 2048\n    priority: 5\n    serves: /svc/log\n"),
+    ("    serves: /svc/console\n", "    serves: /svc/console\n    uses: [/svc/log]\n")]
+
+
 # A golden system against its control manifest, each with edits: (rules, system, edits, manifest
 # edits, anywhere).
 ADMISSION_ARMS = [
@@ -1143,10 +1150,10 @@ ADMISSION_ARMS = [
     (None, "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE, [], False),
     (None, "qemu-arm64.yaml", [("stdout: kernel", "stdout: /svc/sensor")], [], False),
     ("ownership.console", "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE[1:], [], False),
-    (("ownership.console", "scheduling.stdout-order"), "qemu-arm64.yaml",
+    ("ownership.console", "qemu-arm64.yaml",
      [("stdout: kernel", "stdout: /svc/sensor")] + ARM64_PROGRAM_CONSOLE[1:], [], False),
-    ("scheduling.stdout-order", "qemu-arm64.yaml",
-     [ARM64_PROGRAM_CONSOLE[0], ("    watches: [sensor]\n", "    serves: /svc/console\n    watches: [sensor]\n")], [], True),
+    (None, "qemu-arm64.yaml",
+     [ARM64_PROGRAM_CONSOLE[0], ("    watches: [sensor]\n", "    serves: /svc/console\n    watches: [sensor]\n")], [], False),
     # `/raw/console` names the board's console device, here USIC0's channel 0.
     (None, "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch0]", "devices: [/raw/console]")], [], False),
     ("scheduling.line-core", "qemu-arm64.yaml",
@@ -1237,8 +1244,19 @@ ADMISSION_ARMS = [
     # Absent, it is the priority, so one refusal is enough for the two.
     ("scheduling.priority", "xmc4800-relax.yaml", [("    priority: 10\n", "    priority: 32\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    priority: 10\n", "    priority: 31\n")], [], False),
-    ("scheduling.stdout-order", "xmc4800-relax.yaml",
+    (None, "xmc4800-relax.yaml",
      [("\ntasks:\n", "\ntasks:\n  - name: early\n    program: early_main\n    stack: 2048\n    priority: 5\n")], [], False),
+    # Nothing starts below the console before it serves: a server it may wait for first comes above it, and so does
+    # one that server may wait for.
+    ("scheduling.stdout-order", "xmc4800-relax.yaml",
+     [("    serves: /svc/console\n", "    serves: /svc/console\n    uses: [/svc/sensor]\n")], [], False),
+    ("scheduling.stdout-order", "xmc4800-relax.yaml",
+     [("    serves: /svc/console\n", "    serves: /svc/console\n    stdout: /svc/sensor\n")], [], False),
+    (None, "xmc4800-relax.yaml", CONSOLE_USES_LOG, [], False),
+    ("scheduling.stdout-order", "xmc4800-relax.yaml",
+     CONSOLE_USES_LOG + [("    serves: /svc/log\n", "    serves: /svc/log\n    uses: [/svc/sensor]\n")], [], False),
+    (None, "xmc4800-relax.yaml",
+     CONSOLE_USES_LOG + [("    serves: /svc/log\n", "    serves: /svc/log\n    uses: [/svc/console]\n")], [], False),
     ("ownership.console", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: kernel")], [], True),
     # A task's stated budget below what its composition gives it to hold: the sensor serves an
     # endpoint and uses another. Its standard output, the console, counts in no budget.
@@ -1341,7 +1359,7 @@ ADMISSION_ARMS = [
     ("name.right-unknown", "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, rights: [write, erase] }]\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor }]\n")], [], False),
-    ("form.range", "xmc4800-relax.yaml",
+    (None, "xmc4800-relax.yaml",
      [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [] }]")], [], False),
     ("form.duplicate-entry", "xmc4800-relax.yaml",
      [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer, transfer] }]")],
@@ -1358,7 +1376,7 @@ ADMISSION_ARMS = [
     ("driver.chip-select", "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [selo1], rights")], [], False),
     ("driver.chip-select", "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [P5.8], rights")], [], False),
     ("driver.chip-select", "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [0], rights")], [], False),
-    ("form.range", "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [], rights")], [], False),
+    (None, "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [], rights")], [], False),
     ("form.duplicate-entry", "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [selo0, selo0], rights")], [], False),
     ("form.unknown-field", "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [selo0], slots: [0], rights")], [], False),
     (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
@@ -1367,7 +1385,7 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x01, 0x7F, 0x80, 1023], rights: [read] }]\n")], [], False),
     ("form.range", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x00], rights: [read] }]\n")], [], False),
     ("form.range", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x400], rights: [read] }]\n")], [], False),
-    ("form.range", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [], rights: [read] }]\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [], rights: [read] }]\n")], [], False),
     ("form.type", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [gyro], rights: [read] }]\n")], [], False),
     ("form.duplicate-entry", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x68, 104], rights: [read] }]\n")], [], False),
     ("form.missing", "xmc4800-relax.yaml",
@@ -1461,7 +1479,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 17\n", "  table: 17\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 18\n", "  table: 18\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1490,11 +1508,11 @@ MANIFEST_ARMS = [
     ("form.missing", [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n", "  enforced: false\n")], True),
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 17\n", "  table: 9\n")], False),
+    ("form.version", [("  table: 18\n", "  table: 9\n")], False),
     ("form.boolean", [("  enforced: true\n", "  enforced: yes\n")], False),
     ("form.type", [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: six\n")], False),
     ("form.type", [("  chip: platform/xmc4800/chip.yaml\n", "  chip: [platform/xmc4800/chip.yaml]\n")], False),
-    ("form.range", [("  table: 17\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 18\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
     ("form.missing", [("  select_bits: %d\n" % SELECT_BITS, "")], True),
@@ -2935,11 +2953,11 @@ SCENARIOS = [
     (None, on_i2c("/svc/bus", [])),
     (None, on_i2c("{ path: /svc/bus, addresses: [0x68] }", [])),
     (None, on_i2c(I2C_USE, [], devices="[/raw/gpio/1]")),
-    # The i2c program checks `read` and `write` alone, and a client with neither reaches nothing.
+    # The i2c program checks `read` and `write` alone, and a use states which it has, or that it has none.
     ("form.missing", on_i2c("{ path: /svc/bus, addresses: [0x68] }", ["form.missing"], "names no `rights`",
                             program="i2c")),
-    ("form.range", on_i2c("{ path: /svc/bus, addresses: [0x68], rights: [] }", ["form.range"], "names no right",
-                          program="i2c")),
+    (None, on_i2c("{ path: /svc/bus, addresses: [0x68], rights: [] }", [], program="i2c")),
+    (None, on_i2c("{ path: /svc/bus, addresses: [], rights: [read] }", [], program="i2c")),
     ("form.inapplicable", on_i2c("{ path: /svc/bus, addresses: [0x68], rights: [read, config] }", ["form.inapplicable"],
                                  "names right `config`", program="i2c")),
     # A task that drives the bus for itself serves none.
@@ -3071,7 +3089,7 @@ SCENARIOS = [
     ("form.range", composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [("    lines: { irq", "form.range")],
                             ("imx8mp/imx8mp-evk.yaml", IMX_BOARD), imx_sai5_line(0xFFDF))),
     (None, composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [], ("imx8mp/imx8mp-evk.yaml", IMX_BOARD), imx_sai5_line(0xFFDE))),
-    ("encoding.table", table_limits(0, 0, 0, ["5 tasks", "19 grants", "6 refs",
+    ("encoding.table", table_limits(0, 0, 0, ["5 tasks", "19 grants", "4 refs",
                                                "1 regions", "holds 2 pins", "bytes of strings",
                                                "line 1 of a device"])),
     (None, table_limits(19, 1, 0xFFFFFFFF, [])),

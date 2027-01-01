@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The watcher of the three drivers and of the client of the one that never serves: each time the
-// init tells it of a death, or of a task marked dependency-down, it prints what the status block
-// holds of that task.
+// The watcher of the three drivers: each time the init tells it of a death, it prints what the status
+// block holds of that task.
 
 #include <kickos/sys.h>
 
@@ -37,10 +36,6 @@ int main(int, char**)
             if (st.alive)
             {
                 state = "alive";
-            }
-            if (st.dependency_down)
-            {
-                state = "down";
             }
             printf("watch: %s deaths %u left %u %s\n", st.name, static_cast<unsigned>(st.deaths),
                    static_cast<unsigned>(st.restarts_left), state);

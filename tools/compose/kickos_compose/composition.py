@@ -376,7 +376,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         dma = check_dma(f, top, tasks, dynamic, chip, cluster, seat.console, manifest)
         check_uses(f, tasks, served, manifest, chip, board)
         check_priorities(f, tasks, manifest)
-        check_scheduling(f, tasks, stdout, manifest)
+        check_scheduling(f, tasks, served, stdout, manifest)
         init_priority = check_init_priority(f, root, init_priority, init_node, manifest)
         translating = any(unit.page is not None for view, unit in unit_views(chip, cluster))
         sizing = check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, region_size, defaults,
@@ -641,8 +641,8 @@ def check_accepts(f, node, what, scope):
                          "composition whose `dynamic_devices` needs it")
             f.refuse(item, "form.scope", "%s lists `%s`, which %s" % (what, name, where))
             continue
-        values.append((name, item))
-    unique(f, values, what)
+        if name not in dict(values):
+            values.append((name, item))
     return values
 
 
@@ -994,7 +994,7 @@ def check_use(f, node, task, what):
                      "client's badge" % (what, kind, path))
     if amp_port(path) is None:
         if selects_node is not None:
-            task.use_selects[path] = (selects or [], selects_node)
+            task.use_selects[path] = (selects, selects_node)
         if addresses_node is not None:
             task.use_addresses[path] = (addresses, addresses_node)
         if rights_node is not None:
@@ -1005,11 +1005,8 @@ def check_use(f, node, task, what):
 def read_rights(f, node, what):
     """The rights a `rights` list names, as (right, its node)."""
     rights = []
-    items = f.sequence(node, what)
-    if items is not None and not items:
-        f.refuse(node, "form.range", "%s names no right, so the badge it is handed reaches nothing" % what)
     seen = {}
-    for item in items or ():
+    for item in f.sequence(node, what) or ():
         name = f.name(item, "a right in %s" % what, IDENTIFIER)
         if name is None:
             continue
@@ -1023,17 +1020,10 @@ def read_rights(f, node, what):
 
 
 def read_selects(f, node, what):
-    """The names a `chip_selects` list has, or None once refused."""
-    items = f.sequence(node, what)
-    if items is None:
-        return None
-    if not items:
-        f.refuse(node, "form.range", "%s name none, so the use reaches no device; `%s` stands for a device "
-                 "nothing selects" % (what, NO_SELECT))
-        return None
+    """The names a `chip_selects` list has."""
     selects = []
     seen = {}
-    for item in items:
+    for item in f.sequence(node, what) or ():
         name = f.string(item, "one of %s" % what)
         if name is None:
             continue
@@ -1052,11 +1042,8 @@ ADDRESS_MAX = 0x3FF
 def read_addresses(f, node, what):
     """The numbers an `addresses` list has: up to 0x7F a 7-bit address, and past it a 10-bit one."""
     addresses = []
-    items = f.sequence(node, what)
-    if items is not None and not items:
-        f.refuse(node, "form.range", "%s name none, so the use reaches no device" % what)
     seen = {}
-    for item in items or ():
+    for item in f.sequence(node, what) or ():
         address = f.integer(item, "one of %s" % what, 32)
         if address is None:
             continue
@@ -1165,8 +1152,7 @@ def serves_i2c(server):
 
 
 def check_i2c_rights(f, task, path, node):
-    """The rights of a use of the `i2c` program's bus are the ones it checks, and at least one: with none it refuses every
-    transfer."""
+    """A use of the `i2c` program's bus states its rights, and they are ones it checks."""
     if path not in task.use_rights:
         f.refuse(node, "form.missing", "%s uses `%s`, an I2C bus, and names no `rights`: %s"
                  % (task.label(), path, ", ".join("`%s`" % right for right in I2C_RIGHTS)))
@@ -1255,7 +1241,7 @@ def client_number(f, task, path, node, clients, manifest):
 def check_uses(f, tasks, served, manifest, chip, board):
     """Each use of a bus (find_buses) names chip selects or I2C addresses of it, as the bus has. Chip selects are ones
     the board wires to it, and its server holds their ports. A use's badge is its chip selects or addresses, its
-    number among the uses of that path and the rights it names. One that names none of the three has no badge. A
+    number among the uses of that path and the rights it names. One that writes none of the three has no badge. A
     task's own standard output is one more client of its path, with the right `write`."""
     buses = find_buses(f, tasks, served)
     for server in tasks:
@@ -1284,7 +1270,7 @@ def check_uses(f, tasks, served, manifest, chip, board):
                     f.refuse(node, "form.missing",
                              "%s uses `%s`, a bus: %s. So the use names the %s it reaches, `{ path: %s, %s: [...] }`"
                              % (task.label(), path, why, field.replace("_", " "), path, field))
-            elif field is not None or badge != 0:
+            elif field is not None or path in task.use_rights:
                 badge = badge | client_number(f, task, path, node, clients, manifest)
                 if field == "addresses":
                     if serves_i2c(server):
@@ -1772,11 +1758,9 @@ def check_watched_paths(f, tasks, served, chip, board, manifest, seat):
                 continue
             task.watched[path] = server
             if server is task:
-                f.refuse(node, "order.forward", "%s watches `%s`, which it serves itself" % (task.label(), path))
-            elif server.index >= task.index:
-                f.refuse(node, "order.forward",
-                         "%s watches `%s`, which %s serves on line %d, not above it"
-                         % (task.label(), path, server.label(), line_of(server.serves[1])))
+                f.refuse(node, "form.inapplicable",
+                         "%s watches `%s`, which it serves itself: what a task of its own raises is a device's lines"
+                         % (task.label(), path))
             elif not is_client(task, path):
                 f.refuse(node, "form.inapplicable",
                          "%s watches `%s` and does not use it: what its server tells is a client's to know. The end "
@@ -1857,7 +1841,8 @@ def serve_endpoints(f, tasks):
 
 
 def check_order(f, top, tasks, named, served, shared, manifest):
-    """References point backward. Returns `stdout`: "kernel", its server, a FarStdout, or None when unknown."""
+    """Each name a task writes stands for something, wherever it is declared. Returns `stdout`: "kernel", its server, a
+    FarStdout, or None when unknown."""
     for task in tasks:
         needed = [(path, node, "uses `%s`" % path) for path, node in task.uses]
         if task.stdout is not None:
@@ -1868,18 +1853,10 @@ def check_order(f, top, tasks, named, served, shared, manifest):
             server = served.get(path)
             if server is None:
                 f.refuse(node, "order.undeclared", "%s %s, which no task serves" % (task.label(), need))
-            elif server is task and task.stdout is not None and node is task.stdout[1]:
-                f.refuse(node, "order.forward",
-                         "%s %s, which it serves itself: its writes would wait on its own receive"
-                         % (task.label(), need))
-            elif server.index >= task.index:
-                f.refuse(node, "order.forward",
-                         "%s %s, which %s serves on line %d, not above it"
-                         % (task.label(), need, server.label(), line_of(server.serves[1])))
             elif server.on_request:
                 f.refuse(node, "form.inapplicable",
-                         "%s %s, and %s, which serves it, starts on request: the init never starts it, "
-                         "so %s would wait for it for ever" % (task.label(), need, server.label(), task.label()))
+                         "%s %s, and %s, which serves it, starts on request: its creator makes that endpoint, so the "
+                         "init has none to give %s" % (task.label(), need, server.label(), task.label()))
         for name, node in task.watches:
             if name.startswith("/"):
                 continue
@@ -1888,10 +1865,9 @@ def check_order(f, top, tasks, named, served, shared, manifest):
                 task.watched[name] = watched
             if watched is None:
                 f.refuse(node, "order.undeclared", "%s watches `%s`, which no task is named" % (task.label(), name))
-            elif watched.index >= task.index:
-                f.refuse(node, "order.forward",
-                         "%s watches %s, declared on line %d, not above it"
-                         % (task.label(), watched.label(), line_of(watched.node)))
+            elif watched is task:
+                f.refuse(node, "form.inapplicable",
+                         "%s watches itself: once it has ended nothing of it is left to be told" % task.label())
             elif watched.on_request:
                 f.refuse(node, "form.inapplicable",
                          "%s watches %s, which starts on request: the init never starts it, so it would never "

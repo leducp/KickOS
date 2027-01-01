@@ -10,10 +10,9 @@
 A user writes one **composition** per kernel image: the tasks, and for each what it runs, what
 it is given and what happens when it dies. A host tool reads it together with the **chip** and
 **board** descriptions and the configuration the kernel build exports, refuses it with a message
-naming the rule it breaks, or emits one constant **table**. The **init** scans that table in file
-order, starts tasks whose declared dependencies are ready, and revisits those still waiting when
-readiness changes. It stays resident when the composition says so. A task finds what it was given
-by name. No parser runs on the target.
+naming the rule it breaks, or emits one constant **table**. The **init** makes every endpoint, then starts
+the tasks in file order. It waits for the console alone. It stays resident when the composition says so. A task finds
+what it was given by name. No parser runs on the target.
 
 ## Who owns what
 
@@ -309,7 +308,7 @@ so two entries may name one pin.
 | `caps` | integer | no | the slots of the capability table of each task that states none of its own, in whole chunks. All threads of a task share its table. Without it: a slot for each object the task's budgets allow and for each capability it is passed |
 | `reserve` | mapping | no | a figure per budget kind, added to the pool that kind sizes beside every task's budget and the init's |
 | `shared` | list | no | shared regions: `name` (a `/shm` path), a nonzero `size`, and either `cache` or `partition: true`: a partition region lives in the partition's user share, every node naming it maps it, and it takes no `cache` |
-| `tasks` | list | yes | in declaration order; ready tasks start in that order |
+| `tasks` | list | yes | started in this order; a task may name one further down (*Order*, below) |
 | `dma` | mapping | no | the DMA memory of each device that has some, by device path: its bytes, set aside at boot for the device whoever holds it, used or not. The device is a `bus_master` that a task's `devices` or `dynamic_devices` names. `reference/dma.md` says what the holder gets |
 | `dynamic_devices` | list of device paths | no | device windows no task holds at boot, any of which a task holding `memory` may grant a task it spawns at run time |
 
@@ -360,7 +359,7 @@ GPIO port of each chip select of the board's SPI device in its `devices`; a use 
 uses of a path, and `read`, `write` or both under `rights`; and a use that holds rights over the service written
 `{ path: <path>, rights: [<right>...] }` (*What a client may do*, below), both minted into its badge; `maps`, shared region paths each `ro`
 or `rw`;
-`stdout`, the endpoint path its own standard output goes to, a path a task above it serves with the console's two
+`stdout`, the endpoint path its own standard output goes to, a path a task serves with the console's two
 protocols (`reference/console.md`, *A task's own standard output*), the system's when absent; `watches`, task names and paths (*What a task watches*, below); `pins`, chip-file pins it holds beside those of the board devices over its
 raw devices, one task to a pin, the diagnostic LED's among them; `authority`, the kernel authorities it holds; `accepts`, the grant-level
 limitations it runs with; `budgets`, its own figure per budget kind, refused below what the
@@ -600,11 +599,11 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 
 - **Form**: an unknown field, an ambiguous scalar, a missing required field, a version the tool
   does not know. `form.*`.
-- **Order**: a `uses`, a `watches` or a task's `stdout` naming something not declared above it, so references point
-  backward and no dependency graph is solved; an `ends` naming no task; a watched AMP node the partition
-  does not have, or any on a build that is no AMP node. `order.undeclared`,
-  `order.forward`. A watched node that is this one; a `uses`, a
-  `watches` or a task's `stdout` naming a task started on request, which the init never starts; a task's `stdout`
+- **Names**: a `uses`, a `watches` or a task's `stdout` naming something the composition does not have; an `ends`
+  naming no task; a watched AMP node the partition
+  does not have, or any on a build that is no AMP node. `order.undeclared`. A watched node that is this one; a task
+  that watches itself or the path it serves; a `uses`, a
+  `watches` or a task's `stdout` naming a task started on request, whose endpoint its creator makes; a task's `stdout`
   naming a bus or a crossing; a watched path the task does not use; a watched device the task drives itself that
   has no line, or whose lines another watched one has. `form.inapplicable`.
 - **Ownership**: a window, a line or a gate around them held twice; a kernel-owned device named
@@ -643,8 +642,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Scheduling**: a task outside
   the kernel build's priority range; a `ceiling` below its task's `priority` or outside that
   range; a declared core the kernel build lacks; a task taking a
-  line not on exactly one core; a task that writes the system's standard output, stating no `stdout` of its own, declared
-  before the task `stdout` names, which the init starts; the init's priority, stated or defaulted, outside the kernel
+  line not on exactly one core; a server the console needs, declared below it (*Order*, below); the init's priority, stated or defaulted, outside the kernel
   build's range. A thread at or above the init's priority that never blocks starves the init,
   which is the user's choice: the init then handles no death and does not end the system. A
   stdout writer above the driver thread receiving on the console's endpoint is the user's choice
@@ -706,11 +704,10 @@ task      name u32, program u32 (its program, a string the init finds it by),
           args u32 (its args, in bytes from the header, or 0 for its name alone),
           flags u16 (console: the task that takes the console; on_request),
           first_grant u16, grant_count u16, cap_grant_count u16,
-          first_use u16, use_count u16      -> ref[]: the tasks whose endpoints it uses, its own standard output's included
           first_watch u16, watch_count u16  -> ref[]: the tasks it watches, a path's being its server, and the AMP nodes
           first_pin u16, pin_count u16      -> pin[]: the pins the init gives it
           priority u8, ceiling u8 (the grant's priority ceiling), cap_slots u8, restart_max u8
-          (255, KOS_RESTART_ALWAYS: `restart: always`)
+          (255, KOS_RESTART_ALWAYS: `restart: always`), rsv0 u32 (zero)
 
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port; watcher: a signal on the `/self/events` of task `target`, which watches the endpoint
@@ -726,7 +723,7 @@ grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, re
           mints the delegated copy with; for a watcher, and for a line of a device its holder
           watches, the bit it raises plus one; 0 for none), rsv0 u32 (zero)
 
-ref       name u32 (the path used, or what `watches` names), task u16 (none for an AMP node), node u16 (that
+ref       name u32 (what `watches` names), task u16 (none for an AMP node), node u16 (that
           node's index, else 0)
 region    name u32, size u32, flags u8 (uncached)
 strings   the names, NUL-terminated
@@ -736,9 +733,7 @@ args      its argv as kos_task_create gives it to the kernel, in words of the ma
 
 The composition's `heap` is not in the table: the link carries it.
 
-`cap_grant_count` is what admission holds within `KICKOS_MAX_SPAWN_GRANTS`; `use` and `watch`
-are what readiness and death reports follow. A generation per task, which the readiness rule
-needs, is run-time state the init keeps, not part of the constant table.
+`cap_grant_count` is what admission holds within `KICKOS_MAX_SPAWN_GRANTS`, and death reports follow `watch`.
 
 The layout is `<kickos/sys/table.h>`, installed with the user API, since the `kos_self_t const*
 self` a task receives points at its `task` record: the init and the lookup library read the table
@@ -882,7 +877,7 @@ spawn delegates, which the entry passes it.
 - `kos_find_irq` fills a `kos_line_t`, including its capability and index within the
   device. It takes the name a line has in `lines`, or the path of one a watched device gave. `kos_task_status(i, &status)` reports the i-th watched task's name, or that of the task serving
   the i-th watched path, its
-  liveness, deaths, restarts left and dependency-down state. On a chip that holds one task no
+  liveness, deaths and restarts left. On a chip that holds one task no
   task watches, so it answers `-KOS_EINVAL` for every `i`. An entry that is an AMP node answers `-KOS_ENOTSUP`.
 
 Each lookup answers 0, `-KOS_ENOENT` for a name of that kind the composition does not have, or `-KOS_EACCES`
@@ -890,24 +885,41 @@ for one it has and this task was not given. What it fills is all zero on a refus
 capabilities and mappings determine what a task can use. A caller substituting another
 task's entry gains no access.
 
-## Readiness
+## Order
 
-A serving task becomes ready on its first wait to receive on the endpoint it serves. A task that serves
-nothing becomes ready when spawned. The kernel reports the first receive to the
-creator's notification, alongside death reports.
+The file may be in any order. A task may use, watch or print to a path that a task further down serves, two tasks may
+use each other, and a task may use the path it serves itself, from another of its threads.
 
-The init starts a task only when every endpoint it `uses` is ready. It scans tasks in
-file order, skips blocked tasks and rescans them on readiness changes; file order
-breaks ties without letting one blocked service stop independent tasks. If a server
-exhausts its restart count before becoming ready, dependants remain unstarted with a
-dependency-down status, which their watchers can read.
+The init makes every endpoint before it starts a task, and starts the tasks in file order without waiting for a
+server. So a client's first call waits in the kernel until its server receives. A client meets the same answers
+whatever the order of the file:
 
-A ready report is a hint about one server instance. The server may die before the init
-handles it, and notification bits can merge ready and death. The init therefore reads each
-reported task's state rather than its bit, and checks that a pending client's server is still the
-live instance that became ready, the generation being the task handle's, new at each start. A
-restarted server becomes ready again at its own first receive; a call made in the gap waits for it,
-as long as its deadline allows.
+| the server | a call or a send with no deadline | with a deadline, or `KOS_POLL` |
+| --- | --- | --- |
+| has not received yet | waits for its first receive | `-KOS_ETIMEDOUT`, or `-KOS_EAGAIN` |
+| dies while it holds the call | `-KOS_EPIPE` | `-KOS_EPIPE` |
+| is being restarted | waits for the next instance | `-KOS_ETIMEDOUT`, or `-KOS_EAGAIN` |
+| is gone for good | `-KOS_ECONNREFUSED` | `-KOS_ECONNREFUSED` |
+
+A server is gone for good once it has ended with no restart left, or has failed its last start. Its clients run on,
+and one that is started after that is refused in the same way.
+
+So a client that polls, or whose deadline is short, can miss a server at boot, as it can after a restart. A lookup
+such as `kos_find_endpoint` reads the table and always answers: it says nothing of the server. A client that
+would rather wait without a call watches the path (*What a task watches*, above): its server may raise the bit once
+it is up, and the init raises it when the server dies. Two tasks that each call the other before they receive wait for each other: one of them
+receives first, or calls with a deadline.
+
+**The console keeps a place.** The init waits for the task that the system's `stdout` names, and starts nothing below
+it until it receives (`reference/console.md`, *The publisher's obligations*). So the tool refuses
+(`scheduling.stdout-order`) a server below the console that the console uses, or that one of its servers uses: the
+console could wait for it before its first receive, and the init would never start it.
+
+A task above the console starts first. What it prints goes to the kernel console until the console is handed over, and
+then waits for the console to receive. Where the console's own start is refused, or waits for its last instance to be
+gone, there is nobody to wait for: the tasks below start, and the console is tried again after them.
+
+A console started on request, or on another node, has no such place.
 
 ## The init's walk
 
@@ -915,24 +927,22 @@ as long as its deadline allows.
    and the tasks' stacks, which the kernel hands out
    zeroed, so each region is zeroed once; create every served endpoint and keep it with HANDOUT and without WAIT;
    create each watcher's notification.
-2. Scan tasks in file order. Leave a task pending while an endpoint it `uses` is unready.
-   For a ready task, create its kernel task, arm its watch, claim its lines, mint a copy of
-   the endpoint each badged use names carrying its badge, and spawn it with its windows in table
+2. Start every task in file order. For each, claim its lines, mint a copy of
+   the endpoint each badged use names carrying its badge, create it with its windows in table
    order and its capability-bearing grants in declaration order, a badged use delegated from its
-   copy, which the init closes once the spawn holds it.
+   copy, which the init closes once the task holds it, and arm its watch.
 3. For the task `stdout` names, publish its endpoint as the console before claiming its
    lines and creating it, then narrow the init's capability to drop the receiving right the publish
-   seated, and start nothing else until the task receives or is dead. A start refused past the publish
+   seated, and start nothing below it until it receives or is dead. Meanwhile the init still handles the
+   deaths and the restarts of the tasks above it. A start refused past the publish
    gives the console back. A restart of
-   it repeats the handover. Admission requires the task `stdout` names before tasks that write
-   to it.
+   it repeats the handover.
 4. If resident, wait for notifications. Read each reported task's state, a failed start being a
-   death; start newly unblocked tasks in file order only when the server instance is still live
-   and ready. Release the dead task, tell watchers, and restart it with the same grants while its
+   death. Release the dead task, tell watchers, and restart it with the same grants while its
    count remains, or always. A failed start is tried again after 100 ms or at the next event, so it holds back no
    other task. Once retries are spent, drop HANDOUT so callers get `-KOS_ECONNREFUSED`, standard output
-   going back to the kernel console where the task served it, and
-   mark its pending dependants as dependency-down.
+   going back to the kernel console where the task served it. The init keeps the endpoint for the clients it
+   still has to start, whose copies then carry no badge.
 5. End the system when the task `ends` names gives status 0, or is over with no restart left.
 
 **What one task costs**, which admission counts against the manifest's pools and budgets and the
@@ -960,7 +970,7 @@ init spends exactly:
   stack block, on which its first thread runs.
 
 The init keeps for life its own notification, each AMP port, every served endpoint, the console's
-included, with HANDOUT, and each watcher's notification. While it starts or restarts a
+included, with HANDOUT until its server is gone for good, and each watcher's notification. While it starts or restarts a
 task it holds besides that task's lines, one badged copy of its own notification, one while it binds a line or arms the watch of a node,
 and one for each badged use of the task and for each task that watches it. Its budgets and its capability table, as wide as it holds, are
 counted at what it keeps plus the most one start holds, whatever order the starts come in.

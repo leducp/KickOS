@@ -683,7 +683,7 @@ def check_arena(f, root, shared, tasks, chip, cluster, manifest, dma):
             break
 
 
-def check_scheduling(f, tasks, stdout, manifest):
+def check_scheduling(f, tasks, served, stdout, manifest):
     kernel = manifest.kernel_cores
     for task in tasks:
         for core, node in task.cores:
@@ -695,11 +695,26 @@ def check_scheduling(f, tasks, stdout, manifest):
             f.refuse(task.lines[0].node, "scheduling.line-core",
                      "%s takes a line on a build of %d kernel cores, so its `cores` names one, on which "
                      "its line is claimed and waited on" % (task.label(), kernel))
-    # A console on another node, or one its creator starts, holds nobody back: the kernel prints until then.
-    if not has_console(stdout) or isinstance(stdout, FarStdout) or stdout.on_request:
-        return
-    for task in tasks:
-        if task.index < stdout.index and task.stdout is None:
-            f.refuse(task.node, "scheduling.stdout-order",
-                     "%s writes standard output and is declared before %s, which serves `stdout`"
-                     % (task.label(), stdout.label()))
+    if has_console(stdout) and not isinstance(stdout, FarStdout) and not stdout.on_request:
+        check_console_place(f, served, stdout)
+
+
+def check_console_place(f, served, console):
+    """The init starts nothing below the console until it serves (system/init/compose/walk.cc, scan), so each server
+    the console may wait for first, through others too, comes before it."""
+    reached = [console]
+    for task in reached:
+        used = list(task.uses)
+        if task.stdout is not None:
+            used.append(task.stdout)
+        for path, node in used:
+            server = served.get(path)
+            if server is None or server in reached or server.on_request or path.startswith("/amp/"):
+                continue
+            if server.index > console.index:
+                f.refuse(node, "scheduling.stdout-order",
+                         "%s uses `%s`, which %s serves below %s: the init starts nothing below the task that serves "
+                         "`stdout` until that one receives, which may be waiting for `%s`"
+                         % (task.label(), path, server.label(), console.label(), path))
+            else:
+                reached.append(server)
