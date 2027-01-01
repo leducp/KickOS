@@ -26,6 +26,7 @@
 
 #include "dw_i2c.h"
 
+#include <kickos/board_config.h> // KICKOS_CLOCK_USER
 #include <kickos/driver/board_lookup.h>
 #include <kickos/driver/window.h> // kos_device_block_regs
 #include <kickos/io/mmio.h> // r32
@@ -48,6 +49,8 @@ namespace
 
     constexpr char CLASS_NAME[] = "/dev/i2c";
     constexpr uint32_t BUS_PINS = 2u;
+
+    static_assert(KICKOS_CLOCK_USER != 0, "a cancelled thread ends at a clock read that is a system call");
 
     // The engine takes no receive interrupt: a byte waits for the commands' refill or the STOP, so
     // the receive FIFO holds a whole queue and what was already on the wire.
@@ -82,7 +85,8 @@ namespace
 
     // One transfer's view of the controller. The transaction in hand is bytes `first` to `end`.
     // `parks` falls when kos_event_wait refuses this thread, and every later wait polls the clock;
-    // `settling` is the cleanup, which outlives that refusal.
+    // `settling` is the cleanup, which outlives that refusal. `cancelled`: any system call ends the
+    // thread.
     struct Run
     {
         uintptr_t win;
@@ -100,6 +104,7 @@ namespace
         uint32_t proven; // the bytes known to be over
         bool parks;
         bool settling;
+        bool cancelled;
     };
 
     uint32_t rd(uintptr_t win, uintptr_t reg)
@@ -198,15 +203,11 @@ namespace
         return rc;
     }
 
-    // The controller disabled and off the bus, by the block's reset where a held bus keeps it on.
-    int32_t rest(uintptr_t win, uint32_t window, int64_t period_ns)
+    // Disables the controller. False where a held bus keeps it on, which only its reset ends.
+    bool rests(uintptr_t win, int64_t period_ns)
     {
         wr(win, reg::REG_ENABLE, 0u);
-        if (clears(win, reg::REG_ENABLE_STATUS, reg::ENABLE_STATUS_IC_EN, period_ns))
-        {
-            return 0;
-        }
-        return reset(win, window);
+        return clears(win, reg::REG_ENABLE_STATUS, reg::ENABLE_STATUS_IC_EN, period_ns);
     }
 
     void program(uintptr_t win, struct kos_i2c_device const* d)
@@ -271,6 +272,7 @@ namespace
             else if (waited != 0)
             {
                 run.parks = false;
+                run.cancelled = waited == -KOS_ECANCELED;
                 if (not run.settling)
                 {
                     if (waited == -KOS_ECANCELED)
@@ -664,6 +666,19 @@ int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_
     run.store = run.next;
     to_read(run, run.store);
 
+    // Still on, it takes no configuration and would send this list to the device of the last one. A thread
+    // cancelled on a held bus leaves it so, and one that ended in the middle of a transfer.
+    if ((rd(win, reg::REG_ENABLE_STATUS) & reg::ENABLE_STATUS_IC_EN) != 0u)
+    {
+        if (not rests(win, run.period_ns))
+        {
+            int32_t const refused = reset(win, d->bus->window);
+            if (refused != 0)
+            {
+                return refused;
+            }
+        }
+    }
     program(win, d);
     int32_t rc = FOUND;
     while (rc == FOUND and run.next.at != run.len)
@@ -679,8 +694,11 @@ int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_
     {
         abandon(run, (d->mode & KOS_BUS_ADDR_10BIT) != 0u);
     }
-    // A refusal here comes back at the next transfer, whose START then never goes out.
-    (void)rest(win, d->bus->window, run.period_ns);
+    // A controller left on here is the next transfer's to reset.
+    if (not rests(win, run.period_ns) and not run.cancelled)
+    {
+        (void)reset(win, d->bus->window);
+    }
     if (rc != FOUND)
     {
         if (len != 0u)

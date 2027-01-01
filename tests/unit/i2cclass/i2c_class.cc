@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The refusals every backend of the I2C class <kickos/driver/i2c.h> shares, the order they come
+// The checks of its arguments every bus of the I2C class <kickos/driver/i2c.h> shares, the order they come
 // in, and its probe over a recording transfer.
 
 #include <kickos/driver/i2c.h>
@@ -16,7 +16,6 @@
 namespace
 {
     constexpr uint32_t PLAIN = 0u;
-    constexpr kos_monotonic_t NOW = {1000000000};
     constexpr kos_monotonic_t SOON = {1000000000 + 5000000};
 
     // What kos_i2c_probe handed kos_i2c_transfer, and what that answers.
@@ -58,9 +57,9 @@ namespace
             seg[1].flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP;
         }
 
-        int32_t check(kos_monotonic_t until)
+        int32_t check()
         {
-            return kos_i2c_transfer_check(&device, seg, nseg, buf, len, until, NOW, &xferred);
+            return kos_i2c_transfer_check(&device, seg, nseg, buf, len, &xferred);
         }
     };
 }
@@ -127,7 +126,7 @@ TEST(I2cClass, device_open_answers_malformed_before_unsupported)
 TEST(I2cClass, transfer_passes_a_well_formed_request_and_zeroes_the_count)
 {
     Request r;
-    EXPECT_EQ(r.check(SOON), 0);
+    EXPECT_EQ(r.check(), 0);
     EXPECT_EQ(r.xferred, 0u);
 
     Request probe;
@@ -135,14 +134,14 @@ TEST(I2cClass, transfer_passes_a_well_formed_request_and_zeroes_the_count)
     probe.len = 0u;
     probe.seg[0].len = 0u;
     probe.seg[0].flags = KOS_BUS_SEG_STOP;
-    EXPECT_EQ(probe.check(SOON), 0) << "the address-only probe";
+    EXPECT_EQ(probe.check(), 0) << "the address-only probe";
 }
 
-TEST(I2cClass, the_longest_transfer_fits_one_message_with_its_deadline_and_every_segment)
+TEST(I2cClass, the_longest_served_transfer_fits_one_message_with_its_deadline_and_every_segment)
 {
     size_t const framing = sizeof(struct kos_bus_req) + sizeof(struct kos_bus_deadline)
                            + KOS_I2C_SEG_MAX * sizeof(struct kos_bus_seg);
-    EXPECT_EQ(framing + KOS_I2C_XFER_MAX, static_cast<size_t>(KOS_EP_MSG_MAX));
+    EXPECT_EQ(framing + KOS_I2C_SERVED_LEN_MAX, static_cast<size_t>(KOS_EP_MSG_MAX));
 }
 
 TEST(I2cClass, transfer_refuses_a_malformed_segment_list)
@@ -158,71 +157,56 @@ TEST(I2cClass, transfer_refuses_a_malformed_segment_list)
     many[KOS_I2C_SEG_MAX - 1].flags = KOS_BUS_SEG_STOP;
     EXPECT_EQ(kos_i2c_seg_check(many, KOS_I2C_SEG_MAX, 0u), 0);
 
-    struct kos_bus_seg big = {};
-    big.len = KOS_I2C_XFER_MAX + 1;
-    big.flags = KOS_BUS_SEG_STOP;
-    EXPECT_EQ(kos_i2c_seg_check(&big, 1u, big.len), -KOS_EINVAL);
-    big.len = KOS_I2C_XFER_MAX;
-    EXPECT_EQ(kos_i2c_seg_check(&big, 1u, big.len), 0);
+    struct kos_bus_seg longest[KOS_I2C_SEG_MAX] = {};
+    for (struct kos_bus_seg& s : longest)
+    {
+        s.len = UINT16_MAX;
+    }
+    longest[KOS_I2C_SEG_MAX - 1].flags = KOS_BUS_SEG_STOP;
+    EXPECT_EQ(kos_i2c_seg_check(longest, KOS_I2C_SEG_MAX, KOS_I2C_SEG_MAX * 65535u), 0)
+        << "the width of a segment's length is the one limit";
 
     Request flag;
     flag.seg[0].flags = 0x80u;
-    EXPECT_EQ(flag.check(SOON), -KOS_EINVAL);
+    EXPECT_EQ(flag.check(), -KOS_EINVAL);
     Request rsv;
     rsv.seg[0].rsv = 1u;
-    EXPECT_EQ(rsv.check(SOON), -KOS_EINVAL);
+    EXPECT_EQ(rsv.check(), -KOS_EINVAL);
     Request empty_read;
     empty_read.seg[1].len = 0u;
     empty_read.len = 1u;
-    EXPECT_EQ(empty_read.check(SOON), -KOS_EINVAL);
+    EXPECT_EQ(empty_read.check(), -KOS_EINVAL);
     Request no_stop;
     no_stop.seg[1].flags = KOS_BUS_SEG_RD;
-    EXPECT_EQ(no_stop.check(SOON), -KOS_EINVAL);
+    EXPECT_EQ(no_stop.check(), -KOS_EINVAL);
     EXPECT_EQ(no_stop.xferred, 0u) << "written on a refusal too";
 }
 
 TEST(I2cClass, transfer_refuses_a_malformed_request)
 {
     Request r;
-    EXPECT_EQ(kos_i2c_transfer_check(&r.device, r.seg, r.nseg, r.buf, r.len, SOON, NOW, nullptr), -KOS_EINVAL);
-
-    Request far;
-    kos_monotonic_t const late = {NOW.ns + (int64_t)KOS_I2C_DEADLINE_MAX_MS * 1000000 + 1};
-    EXPECT_EQ(far.check(late), -KOS_EINVAL);
-    EXPECT_EQ(far.check(KOS_NEVER), -KOS_EINVAL);
-    kos_monotonic_t const edge = {NOW.ns + (int64_t)KOS_I2C_DEADLINE_MAX_MS * 1000000};
-    EXPECT_EQ(far.check(edge), 0);
+    EXPECT_EQ(kos_i2c_transfer_check(&r.device, r.seg, r.nseg, r.buf, r.len, nullptr), -KOS_EINVAL);
 
     Request no_buf;
-    EXPECT_EQ(kos_i2c_transfer_check(&no_buf.device, no_buf.seg, no_buf.nseg, nullptr, no_buf.len, SOON, NOW,
+    EXPECT_EQ(kos_i2c_transfer_check(&no_buf.device, no_buf.seg, no_buf.nseg, nullptr, no_buf.len,
                                      &no_buf.xferred),
               -KOS_EINVAL);
 
     Request no_device;
-    EXPECT_EQ(kos_i2c_transfer_check(nullptr, no_device.seg, no_device.nseg, no_device.buf, no_device.len, SOON,
-                                     NOW, &no_device.xferred),
+    EXPECT_EQ(kos_i2c_transfer_check(nullptr, no_device.seg, no_device.nseg, no_device.buf, no_device.len,
+                                     &no_device.xferred),
               -KOS_EINVAL);
 
     Request no_bus;
     no_bus.device.bus = nullptr;
-    EXPECT_EQ(no_bus.check(SOON), -KOS_EBADF);
+    EXPECT_EQ(no_bus.check(), -KOS_EBADF);
 
     Request closed;
     closed.bus = {};
-    EXPECT_EQ(closed.check(SOON), -KOS_EBADF);
+    EXPECT_EQ(closed.check(), -KOS_EBADF);
     closed.nseg = 0u;
-    EXPECT_EQ(closed.check(SOON), -KOS_EBADF) << "a closed handle outranks the segments";
+    EXPECT_EQ(closed.check(), -KOS_EBADF) << "a closed handle outranks the segments";
     EXPECT_EQ(closed.xferred, 0u);
-}
-
-TEST(I2cClass, transfer_answers_a_passed_deadline_last)
-{
-    Request r;
-    EXPECT_EQ(r.check(NOW), -KOS_ETIMEDOUT);
-    EXPECT_EQ(r.check(KOS_POLL), -KOS_ETIMEDOUT);
-
-    r.bus.calls = nullptr;
-    EXPECT_EQ(r.check(NOW), -KOS_EBADF) << "a closed bus outranks the deadline";
 }
 
 extern "C" int32_t kos_i2c_transfer(struct kos_i2c_device*, struct kos_bus_seg const* seg, uint8_t nseg,

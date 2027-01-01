@@ -67,12 +67,25 @@ namespace
         // Waits kos_notify_wait still serves before it answers `wait_rc` to every one.
         uint32_t waits_left = i2c::NO_LIMIT;
         int wait_rc = -KOS_ECANCELED;
+        bool cancelled = false; // the driver thread, as a wait told it
         std::vector<Pinmux> pinmux;
         uint32_t enables = 0u;
         uint32_t disables = 0u;
     };
 
     std::unique_ptr<Host> g_host;
+
+    // For Host::wait_rc: the wait never returns.
+    constexpr int KILLED = 1;
+
+    // A cancelled thread has one window over what it already holds, and its next system call ends it.
+    void system_call(char const* name)
+    {
+        if (g_host->cancelled)
+        {
+            ADD_FAILURE() << name << " ends the cancelled thread in the middle of its cleanup";
+        }
+    }
 
     struct kos_i2c_bus_config lines()
     {
@@ -120,6 +133,28 @@ namespace
             g_host->model.preempt_ns = ns;
         }
 
+        void cancel_after(uint32_t waits)
+        {
+            g_host->waits_left = waits;
+            g_host->wait_rc = -KOS_ECANCELED;
+        }
+
+        void kill_after(uint32_t waits)
+        {
+            g_host->waits_left = waits;
+            g_host->wait_rc = KILLED;
+        }
+
+        bool cancelled() { return g_host->cancelled; }
+
+        void next_thread()
+        {
+            g_host->waits_left = i2c::NO_LIMIT;
+            g_host->cancelled = false;
+        }
+
+        void allow_endless_park() { g_host->model.endless_park = true; }
+
         int64_t open_wait_ns() { return 0; }
 
         int64_t close_wait_ns() { return 0; }
@@ -151,7 +186,7 @@ namespace
 
         int32_t write_until(uint32_t n, int64_t until)
         {
-            unsigned char buf[KOS_I2C_XFER_MAX] = {};
+            unsigned char buf[40] = {};
             struct kos_bus_seg seg = {};
             seg.len = static_cast<uint16_t>(n);
             seg.flags = KOS_BUS_SEG_STOP;
@@ -199,6 +234,7 @@ extern "C"
 {
     int kos_periph_enable(uint32_t window)
     {
+        system_call("kos_periph_enable");
         EXPECT_EQ(window, g_held.place);
         g_host->enables++;
         if (g_host->enable_rc == 0)
@@ -210,6 +246,7 @@ extern "C"
 
     int kos_periph_disable(uint32_t window)
     {
+        system_call("kos_periph_disable");
         EXPECT_EQ(window, g_held.place);
         g_host->disables++;
         if (g_host->disable_rc == 0)
@@ -221,12 +258,14 @@ extern "C"
 
     uint32_t kos_periph_clock_hz(uint32_t window)
     {
+        system_call("kos_periph_clock_hz");
         EXPECT_EQ(window, g_held.place);
         return g_host->clock_hz;
     }
 
     int kos_pinmux_set(kos_pin_t pin, uint32_t func)
     {
+        system_call("kos_pinmux_set");
         g_host->pinmux.push_back({pin, func, g_host->model.running, g_host->model.enabled()});
         if (g_host->pinmux_rc == 0)
         {
@@ -237,11 +276,17 @@ extern "C"
 
     int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
     {
+        system_call("kos_notify_wait");
         EXPECT_EQ(notify, NOTE);
         EXPECT_EQ(mask, 1u << NOTE_BIT);
         EXPECT_EQ(out_bits, nullptr);
         if (g_host->waits_left == 0u)
         {
+            if (g_host->wait_rc == KILLED)
+            {
+                throw i2c::Killed{};
+            }
+            g_host->cancelled = g_host->wait_rc == -KOS_ECANCELED;
             return g_host->wait_rc;
         }
         if (until.ns == KOS_POLL.ns)
@@ -252,7 +297,9 @@ extern "C"
         {
             g_host->waits_left--;
         }
-        return g_host->model.notify_wait(until.ns);
+        int const rc = g_host->model.notify_wait(until.ns);
+        g_host->cancelled = rc == -KOS_ECANCELED;
+        return rc;
     }
 
     int64_t kickos_monotonic_now(void)
@@ -385,9 +432,9 @@ TEST_F(DwI2c, a_failed_open_leaves_the_block_as_a_close_does)
 
 TEST_F(DwI2c, a_transfer_past_the_fifo_is_refilled_both_ways)
 {
-    static_assert(static_cast<uint32_t>(KOS_I2C_XFER_MAX) > 2u * reg::FIFO_DEPTH);
+    constexpr uint32_t BYTES = 4u * reg::FIFO_DEPTH;
     bring_up();
-    unsigned char out[KOS_I2C_XFER_MAX];
+    unsigned char out[BYTES];
     std::vector<uint8_t> expected;
     for (uint32_t i = 0u; i < sizeof(out); i++)
     {
@@ -405,7 +452,7 @@ TEST_F(DwI2c, a_transfer_past_the_fifo_is_refilled_both_ways)
     EXPECT_EQ(model().most_queued, engine::QUEUE) << "no more than the engine states its cleanup for";
 
     model().wire.targets[0].reply = expected;
-    unsigned char in[KOS_I2C_XFER_MAX] = {};
+    unsigned char in[BYTES] = {};
     seg.flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP;
     uint32_t const parks = model().parks;
     ASSERT_EQ(kos_i2c_transfer(&device, &seg, 1u, in, sizeof(in), kos_monotonic_t{model().now + span}, &xferred),
@@ -609,6 +656,21 @@ TEST_F(DwI2c, a_controller_a_device_holds_is_reset_and_an_other_is_not)
     EXPECT_EQ(write(buf, 2u), 2) << "the device let go";
 }
 
+TEST_F(DwI2c, a_refused_reset_of_a_controller_left_on_is_the_kernel_s_answer)
+{
+    bring_up();
+    model().wire.targets[0].stretch_at = 1u;
+    model().wire.targets[0].stretch_ns = i2c::FOREVER_NS;
+    bench.allow_endless_park();
+    EXPECT_EQ(write_until(3u, INT64_MAX), -KOS_ECANCELED);
+    bench.next_thread();
+    std::string const log = model().wire.log;
+    g_host->disable_rc = -KOS_EPERM;
+    unsigned char buf[1] = {0x01u};
+    EXPECT_EQ(write(buf, 1u), -KOS_EPERM);
+    EXPECT_EQ(model().wire.log, log) << "nothing goes out";
+}
+
 TEST_F(DwI2c, an_expired_transfer_counts_the_bytes_ahead_of_the_one_held)
 {
     std::vector<uint8_t> reply;
@@ -685,7 +747,7 @@ TEST_F(DwI2c, a_wait_the_kernel_refuses_still_ends_the_transaction_in_a_stop)
             }
             EXPECT_EQ(model().resets, 1u);
             expect_at_rest();
-            g_host->waits_left = i2c::NO_LIMIT;
+            bench.next_thread();
             unsigned char buf[1] = {0x01u};
             EXPECT_EQ(write(buf, 1u), 1) << "the bus is left usable";
         }

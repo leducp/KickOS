@@ -37,6 +37,7 @@ namespace
     }
 
     constexpr struct kos_i2c_calls ENGINE = {
+        .served = false,
         .device_open = device_open,
         .transfer = engine::transfer,
         .bus_close = engine::bus_close,

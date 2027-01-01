@@ -14,7 +14,7 @@
 //   bus_close  no wait: register stores, two kos_pinmux_set and kos_periph_disable.
 //   transfer   cleanup_ns of the device's reported rate past `until`: the bytes the
 //              controller already holds, the STOP and the bus free time of an abandoned
-//              transaction, parked on the notification but for the last.
+//              transaction, parked on the notification but for the last. After a cancel, nothing.
 //
 // A NACK is placed exactly: ICFER.NACKE suspends the transfer on it (sec.43.2.10, NACKF and
 // TDRE notes), so ICDRT keeps the byte it held and `xferred` is the refused byte's position.
@@ -113,7 +113,8 @@ namespace
     // One transaction's view of the channel. `issued` counts the bytes handed to ICDRT since the
     // last START or restart, `address` how many of them are address bytes. `parks` falls when
     // kos_event_wait refuses this thread, and every later wait polls the clock; `settling` is
-    // the cleanup, which outlives that refusal.
+    // the cleanup, which outlives that refusal. `cancelled`: any system call ends the thread, a
+    // read of the clock included.
     struct Run
     {
         uintptr_t win;
@@ -124,6 +125,7 @@ namespace
         uint8_t status; // ICSR2 as the last wait read it
         bool parks;
         bool settling;
+        bool cancelled;
     };
 
     constexpr uint32_t rate_word(uint32_t cks, uint32_t brh, uint32_t brl)
@@ -461,15 +463,16 @@ namespace
             {
                 expired = true;
             }
+            else if (waited == -KOS_ECANCELED)
+            {
+                run.cancelled = true;
+                return -KOS_ECANCELED;
+            }
             else if (waited != 0)
             {
                 run.parks = false;
                 if (not run.settling)
                 {
-                    if (waited == -KOS_ECANCELED)
-                    {
-                        return -KOS_ECANCELED;
-                    }
                     return -KOS_EPERM;
                 }
             }
@@ -766,7 +769,9 @@ namespace
     }
 
     // End an abandoned transaction: a STOP where this node still masters the bus, and the
-    // channel's reset where the STOP does not show inside the cleanup. No SCL pulse.
+    // channel's reset where the STOP does not show inside the cleanup, or at once in a cancelled
+    // thread, which cannot time one. The reset releases both lines (sec.43.2.1, IICRST). No SCL
+    // pulse.
     void abandon(Run& run, struct kos_i2c_device const* d)
     {
         uintptr_t const win = run.win;
@@ -780,7 +785,7 @@ namespace
             r8(win + rr::ICCR2) = 0u; // a START request the bus never granted (sec.43.2.2, ST)
             settled = true;
         }
-        else if ((c & rr::ICCR2_RS) == 0u) // sec.43.2.2: no SP while a restart is generated
+        else if (not run.cancelled and (c & rr::ICCR2_RS) == 0u) // sec.43.2.2: no SP while a restart is generated
         {
             bool const sends = (c & rr::ICCR2_TRS) != 0u;
             int32_t ready = FOUND;
@@ -986,8 +991,16 @@ int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_
                  unsigned char* buf, uint32_t len, kos_monotonic_t until, uint32_t* xferred)
 {
     uintptr_t const win = d->bus->regs;
-    Run run = {win, d->bus->event, until, 0u, 0u, 0u, true, false};
+    Run run = {win, d->bus->event, until, 0u, 0u, 0u, true, false, false};
     int64_t const period_ns = period_max_ns(d->hz);
+
+    // One thread at a time uses a bus, so a START or a transaction in progress here is what a thread that
+    // ended in a transfer left. The lines get a period to rise, or they read as held.
+    if ((r8(win + rr::ICCR2) & (rr::ICCR2_MST | rr::ICCR2_ST)) != 0u)
+    {
+        program(win, d->prog[PROG_RATE]);
+        spin_until(periods_from_now(FREE_PERIODS, period_ns));
+    }
 
     int32_t rc = apply_rate(win, d->prog[PROG_RATE]);
     if (rc != 0)

@@ -19,6 +19,14 @@
 //                                           // right after it hands the controller that byte
 //       void late_reader(uint32_t reads, int64_t ns);   // and right after it takes that byte
 //                                           // from the controller, a dummy read counted
+//       void allow_endless_park();          // the caller gives KOS_NEVER; else such a park is a
+//                                           // violation
+//       void cancel_after(uint32_t waits);  // a wait after so many is answered -KOS_ECANCELED, as is
+//                                           // one that nothing else would end. Any system call after
+//                                           // that is a failure of the test
+//       void kill_after(uint32_t waits);    // a wait after so many ends the thread: it throws Killed
+//       bool cancelled();                   // whether that wait came
+//       void next_thread();                 // the calls to come are another thread's
 //       int64_t open_wait_ns();             // the waiting its header bounds an open by
 //       int64_t close_wait_ns();            // a close by
 //       int64_t cleanup_ns(struct kos_i2c_device const&); // and a transfer past `until`
@@ -38,6 +46,7 @@
 
 #include <stdint.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -50,6 +59,10 @@ namespace kickos::test::i2c
     // The clock samples a bound's own polling takes.
     constexpr int64_t SAMPLE_NS = 1000;
 
+    struct Killed
+    {
+    };
+
     template <typename Bench>
     class I2cContract : public ::testing::Test
     {
@@ -61,7 +74,9 @@ namespace kickos::test::i2c
 
         Wire& wire() { return bench.wire(); }
 
-        void TearDown() override
+        void TearDown() override { expect_no_violation(); }
+
+        void expect_no_violation()
         {
             for (std::string const& what : bench.violations())
             {
@@ -73,6 +88,7 @@ namespace kickos::test::i2c
         // a write, opened, and a handle on `addr`.
         void bring_up(uint16_t addr = HERE, uint32_t acks = NO_LIMIT)
         {
+            expect_no_violation(); // of the round before, whose record goes
             bench.power_on();
             Target here;
             here.addr = HERE;
@@ -347,6 +363,244 @@ namespace kickos::test::i2c
         unsigned char buf[3] = {0x01u, 0x02u, 0x03u};
         EXPECT_EQ(this->write(buf, 3u), 3);
         EXPECT_EQ(this->xferred, 3u);
+    }
+
+    // The limits of a served bus, KOS_I2C_SERVED_LEN_MAX and KOS_I2C_SERVED_DEADLINE_MAX_MS, are not an own one's.
+    TYPED_TEST_P(I2cContract, an_own_bus_takes_the_longest_segment_with_no_deadline)
+    {
+        constexpr uint32_t LONGEST = UINT16_MAX;
+        for (uint32_t const n : {uint32_t{KOS_I2C_SERVED_LEN_MAX} + 1u, 256u, LONGEST})
+        {
+            SCOPED_TRACE(n);
+            this->bring_up();
+            this->bench.allow_endless_park();
+            std::vector<uint8_t> out(n);
+            std::vector<uint8_t> back(n);
+            for (uint32_t i = 0u; i < n; i++)
+            {
+                out[i] = static_cast<uint8_t>(i * 7u + (i >> 8));
+                back[i] = static_cast<uint8_t>(i * 5u + (i >> 8) + 1u);
+            }
+            this->wire().targets[0].reply = back;
+            std::vector<unsigned char> buf(out);
+            buf.resize(2u * n);
+            struct kos_bus_seg seg[2] = {};
+            seg[0].len = static_cast<uint16_t>(n);
+            seg[1].len = static_cast<uint16_t>(n);
+            seg[1].flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP;
+            EXPECT_EQ(kos_i2c_transfer(&this->device, seg, 2u, buf.data(), 2u * n, KOS_NEVER, &this->xferred),
+                      static_cast<int32_t>(2u * n));
+            EXPECT_EQ(this->xferred, 2u * n);
+            EXPECT_TRUE(this->wire().targets[0].received == out);
+            EXPECT_TRUE(std::vector<uint8_t>(buf.begin() + n, buf.end()) == back);
+            std::string const& log = this->wire().log;
+            EXPECT_EQ(std::count(log.begin(), log.end(), '-'), 1) << "a byte ahead of the last is refused";
+            EXPECT_TRUE(this->ends_with_stop());
+        }
+    }
+
+    TYPED_TEST_P(I2cContract, an_own_bus_waits_out_a_stretch_of_seconds)
+    {
+        constexpr int64_t SERVED_NS = int64_t{KOS_I2C_SERVED_DEADLINE_MAX_MS} * 1000000;
+        for (int never = 0; never < 2; never++)
+        {
+            SCOPED_TRACE(never);
+            this->bring_up();
+            Target& here = this->wire().targets[0];
+            here.stretch_at = 1u;
+            here.stretch_ns = 3 * SERVED_NS;
+            kos_monotonic_t until = {this->bench.now() + 4 * SERVED_NS};
+            if (never == 1)
+            {
+                this->bench.allow_endless_park();
+                until = KOS_NEVER;
+            }
+            unsigned char buf[3] = {0x01u, 0x02u, 0x03u};
+            struct kos_bus_seg seg = {};
+            seg.len = 3u;
+            seg.flags = KOS_BUS_SEG_STOP;
+            EXPECT_EQ(kos_i2c_transfer(&this->device, &seg, 1u, buf, 3u, until, &this->xferred), 3);
+            EXPECT_EQ(here.received.size(), 3u);
+        }
+
+        this->bring_up();
+        this->wire().targets[0].stretch_at = 1u;
+        this->wire().targets[0].stretch_ns = FOREVER_NS;
+        int64_t const until = this->bench.now() + 2 * SERVED_NS;
+        unsigned char buf[3] = {0x01u, 0x02u, 0x03u};
+        struct kos_bus_seg seg = {};
+        seg.len = 3u;
+        seg.flags = KOS_BUS_SEG_STOP;
+        EXPECT_EQ(kos_i2c_transfer(&this->device, &seg, 1u, buf, 3u, kos_monotonic_t{until}, &this->xferred),
+                  -KOS_ETIMEDOUT);
+        EXPECT_GE(this->bench.now(), until);
+        EXPECT_LE(this->bench.now(), until + this->bench.cleanup_ns(this->device) + SAMPLE_NS)
+            << "the cleanup does not grow with the deadline";
+    }
+
+    // Under KOS_NEVER a cancel is the only end of a wait for a device that holds the clock. Each wait of the
+    // transfer is cancelled in turn, and with a deadline those of its cleanup too.
+    TYPED_TEST_P(I2cContract, a_cancelled_wait_leaves_the_bus_to_the_next_thread)
+    {
+        constexpr uint32_t BYTES = 40u;
+        enum
+        {
+            HEALTHY,
+            HELD, // the device holds the clock for good at the fourth byte
+            EXPIRES,
+            HELD_AND_EXPIRES,
+            WAYS
+        };
+        for (int way = 0; way < 2 * WAYS; way++)
+        {
+            bool const reads = way >= WAYS;
+            bool const held = way % WAYS == HELD or way % WAYS == HELD_AND_EXPIRES;
+            bool const expires = way % WAYS >= EXPIRES;
+            bool ended = false;
+            for (uint32_t served = 0u; not ended; served++)
+            {
+                SCOPED_TRACE("way " + std::to_string(way) + ", cancelled after " + std::to_string(served) + " waits");
+                ASSERT_LT(served, 4u * BYTES);
+                this->bring_up();
+                Target& here = this->wire().targets[0];
+                here.reply.assign(BYTES, 0xA5u);
+                if (held)
+                {
+                    here.stretch_at = 3u;
+                    here.stretch_ns = FOREVER_NS;
+                }
+                kos_monotonic_t until = KOS_NEVER;
+                if (expires)
+                {
+                    until = kos_monotonic_t{this->bench.now() + 11 * this->bench.byte_ns(this->device) / 2};
+                }
+                else
+                {
+                    this->bench.allow_endless_park();
+                }
+                this->bench.cancel_after(served);
+                unsigned char buf[BYTES] = {};
+                struct kos_bus_seg seg = {};
+                seg.len = BYTES;
+                seg.flags = KOS_BUS_SEG_STOP;
+                if (reads)
+                {
+                    seg.flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP;
+                }
+                int32_t const rc =
+                    kos_i2c_transfer(&this->device, &seg, 1u, buf, BYTES, until, &this->xferred);
+                ended = not this->bench.cancelled() or (held and not expires and this->wire().scl_stuck);
+                if (this->bench.cancelled())
+                {
+                    EXPECT_TRUE(rc == -KOS_ECANCELED or (expires and rc == -KOS_ETIMEDOUT)) << rc;
+                }
+                if (reads and rc < 0)
+                {
+                    EXPECT_LE(this->xferred, here.sent);
+                }
+                else if (rc < 0)
+                {
+                    EXPECT_LE(this->xferred, here.received.size());
+                }
+
+                this->bench.next_thread();
+                buf[0] = 0x01u;
+                if (this->wire().scl_stuck)
+                {
+                    EXPECT_EQ(this->write(buf, 1u), -KOS_EBUSY) << "the device still holds the clock";
+                    this->wire().scl_stuck = false;
+                }
+                here.stretch_at = NO_LIMIT;
+                size_t const taken = here.received.size();
+                EXPECT_EQ(this->write(buf, 1u), 1) << this->wire().log;
+                EXPECT_EQ(here.received.size(), taken + 1u) << "a byte of the abandoned transfer went out";
+                EXPECT_TRUE(this->ends_with_stop()) << this->wire().log;
+                this->expect_no_violation();
+            }
+        }
+    }
+
+    // A cancel that finds the thread between two waits ends it at the next one, with no cleanup, as a slay does.
+    TYPED_TEST_P(I2cContract, the_next_transfer_recovers_what_a_dead_thread_left)
+    {
+        constexpr uint32_t BYTES = 40u;
+        constexpr uint8_t OLD = 0x11u;
+        constexpr uint8_t NEW = 0x5Au;
+        for (int way = 0; way < 4; way++)
+        {
+            bool const reads = way % 2 == 1;
+            bool const held = way >= 2; // the device holds the clock for good at the fourth byte
+            bool died = true;
+            for (uint32_t served = 0u; died; served++)
+            {
+                SCOPED_TRACE("way " + std::to_string(way) + ", dead after " + std::to_string(served) + " waits");
+                ASSERT_LT(served, 4u * BYTES);
+                this->bring_up();
+                Target other;
+                other.addr = NOWHERE;
+                this->wire().targets.push_back(other);
+                Target& here = this->wire().targets[0];
+                here.reply.assign(BYTES, OLD);
+                if (held)
+                {
+                    here.stretch_at = 3u;
+                    here.stretch_ns = FOREVER_NS;
+                }
+                this->bench.kill_after(served);
+                unsigned char buf[BYTES];
+                std::fill(buf, buf + BYTES, OLD);
+                died = false;
+                try
+                {
+                    if (reads)
+                    {
+                        (void)this->read(buf, BYTES);
+                    }
+                    else
+                    {
+                        (void)this->write(buf, BYTES);
+                    }
+                }
+                catch (Killed const&)
+                {
+                    died = true;
+                }
+
+                this->bench.next_thread();
+                this->open_device(NOWHERE);
+                buf[0] = NEW;
+                if (this->wire().scl_stuck)
+                {
+                    EXPECT_EQ(this->write(buf, 1u), -KOS_EBUSY) << "the device still holds the clock";
+                    this->wire().scl_stuck = false;
+                }
+                EXPECT_EQ(this->write(buf, 1u), 1) << this->wire().log;
+                std::string const whole = "S A2+ 5A+ P";
+                std::string const& log = this->wire().log;
+                ASSERT_GE(log.size(), whole.size());
+                EXPECT_EQ(log.substr(log.size() - whole.size()), whole) << log;
+                EXPECT_EQ(this->wire().targets[2].received, (std::vector<uint8_t>{NEW}));
+                EXPECT_EQ(std::count(here.received.begin(), here.received.end(), NEW), 0) << log;
+                EXPECT_TRUE(this->wire().targets[1].received.empty()) << log;
+                this->expect_no_violation();
+            }
+        }
+    }
+
+    TYPED_TEST_P(I2cContract, a_passed_deadline_is_etimedout_with_the_bus_untouched)
+    {
+        this->bring_up();
+        uint32_t const accesses = this->bench.accesses();
+        unsigned char buf[1] = {0x01u};
+        struct kos_bus_seg seg = {};
+        seg.len = 1u;
+        seg.flags = KOS_BUS_SEG_STOP;
+        for (kos_monotonic_t const until : {KOS_POLL, kos_monotonic_t{this->bench.now()}})
+        {
+            EXPECT_EQ(kos_i2c_transfer(&this->device, &seg, 1u, buf, 1u, until, &this->xferred), -KOS_ETIMEDOUT);
+            EXPECT_EQ(this->xferred, 0u);
+        }
+        EXPECT_EQ(this->bench.accesses(), accesses);
     }
 
     TYPED_TEST_P(I2cContract, a_stretch_past_until_is_etimedout_and_clocks_no_recovery)
@@ -725,6 +979,11 @@ namespace kickos::test::i2c
                                 a_held_line_is_ebusy_at_once_with_nothing_sent,
                                 back_to_back_transactions_meet_a_free_bus,
                                 a_stretch_inside_until_is_waited_out,
+                                an_own_bus_takes_the_longest_segment_with_no_deadline,
+                                an_own_bus_waits_out_a_stretch_of_seconds,
+                                a_cancelled_wait_leaves_the_bus_to_the_next_thread,
+                                the_next_transfer_recovers_what_a_dead_thread_left,
+                                a_passed_deadline_is_etimedout_with_the_bus_untouched,
                                 a_stretch_past_until_is_etimedout_and_clocks_no_recovery,
                                 a_deadline_passing_in_a_healthy_transfer_ends_in_a_stop,
                                 lost_arbitration_is_eagain_with_a_lower_bound,

@@ -63,6 +63,7 @@ namespace
         // Timed waits kos_notify_wait still serves before it answers `wait_rc` to every one.
         uint32_t waits_left = i2c::NO_LIMIT;
         int wait_rc = -KOS_ECANCELED;
+        bool cancelled = false; // the driver thread, as a wait told it
         std::vector<Pinmux> pinmux;
         uint32_t enables = 0u;
         uint32_t disables = 0u;
@@ -105,6 +106,18 @@ namespace
             return g_reached;
         }
         return nullptr;
+    }
+
+    // For Host::wait_rc: the wait never returns.
+    constexpr int KILLED = 1;
+
+    // A cancelled thread has one window over what it already holds, and its next system call ends it.
+    void system_call(char const* name)
+    {
+        if (g_host->cancelled)
+        {
+            ADD_FAILURE() << name << " ends the cancelled thread in the middle of its cleanup";
+        }
     }
 
     struct kos_i2c_bus_config lines()
@@ -155,6 +168,28 @@ namespace
             g_host->model.preempt_read_after = reads;
             g_host->model.preempt_ns = ns;
         }
+
+        void cancel_after(uint32_t waits)
+        {
+            g_host->waits_left = waits;
+            g_host->wait_rc = -KOS_ECANCELED;
+        }
+
+        void kill_after(uint32_t waits)
+        {
+            g_host->waits_left = waits;
+            g_host->wait_rc = KILLED;
+        }
+
+        bool cancelled() { return g_host->cancelled; }
+
+        void next_thread()
+        {
+            g_host->waits_left = i2c::NO_LIMIT;
+            g_host->cancelled = false;
+        }
+
+        void allow_endless_park() { g_host->model.endless_park = true; }
 
         int64_t open_wait_ns() { return engine::OPEN_WAIT_NS; }
 
@@ -231,6 +266,7 @@ extern "C"
 {
     int kos_periph_enable(uint32_t window)
     {
+        system_call("kos_periph_enable");
         Host& host = host_at(window);
         host.enables++;
         if (host.enable_rc == 0)
@@ -242,6 +278,7 @@ extern "C"
 
     int kos_periph_disable(uint32_t window)
     {
+        system_call("kos_periph_disable");
         Host& host = host_at(window);
         host.disables++;
         if (host.disable_rc == 0)
@@ -253,11 +290,13 @@ extern "C"
 
     uint32_t kos_periph_clock_hz(uint32_t window)
     {
+        system_call("kos_periph_clock_hz");
         return host_at(window).clock_hz;
     }
 
     int kos_pinmux_set(kos_pin_t pin, uint32_t func)
     {
+        system_call("kos_pinmux_set");
         if (g_second_host != nullptr and (pin == SECOND_SCL_PIN or pin == SECOND_SDA_PIN))
         {
             g_second_host->model.route(pin == SECOND_SDA_PIN, func == SELECT_WORD);
@@ -273,6 +312,7 @@ extern "C"
 
     int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
     {
+        system_call("kos_notify_wait");
         EXPECT_EQ(notify, NOTE);
         if (g_second_host != nullptr and mask == 1u << SECOND_NOTE_BIT)
         {
@@ -286,6 +326,11 @@ extern "C"
         {
             if (g_host->waits_left == 0u)
             {
+                if (g_host->wait_rc == KILLED)
+                {
+                    throw i2c::Killed{};
+                }
+                g_host->cancelled = g_host->wait_rc == -KOS_ECANCELED;
                 return g_host->wait_rc;
             }
             if (g_host->waits_left != i2c::NO_LIMIT)
@@ -293,11 +338,15 @@ extern "C"
                 g_host->waits_left--;
             }
         }
-        return g_host->model.notify_wait(mask, until.ns);
+        int const rc = g_host->model.notify_wait(mask, until.ns);
+        g_host->cancelled = rc == -KOS_ECANCELED;
+        return rc;
     }
 
+    // This chip's clock read is one (KICKOS_CLOCK_USER).
     int64_t kickos_monotonic_now(void)
     {
+        system_call("kos_monotonic_now");
         return g_reached->model.clock();
     }
 }
@@ -743,7 +792,7 @@ TEST_F(Riic, a_restart_with_the_mastership_gone_is_eio_and_counts_the_segment_be
     EXPECT_EQ(model().wire.cycles, cycles) << "no line recovery";
 }
 
-TEST_F(Riic, a_wait_the_kernel_refuses_still_ends_the_transaction_in_a_stop)
+TEST_F(Riic, a_wait_the_kernel_refuses_ends_in_a_stop_or_where_it_cancels_in_a_reset)
 {
     int const refusals[] = {-KOS_ECANCELED, -KOS_EPERM};
     for (int refusal : refusals)
@@ -761,15 +810,21 @@ TEST_F(Riic, a_wait_the_kernel_refuses_still_ends_the_transaction_in_a_stop)
             {
                 EXPECT_EQ(model().wire.log, "") << "refused before the START was on the wire";
             }
-            else
+            else if (refusal == -KOS_EPERM)
             {
                 EXPECT_EQ(model().wire.log.back(), 'P') << model().wire.log;
+                EXPECT_EQ(model().riic_resets, 1u) << "the open's alone";
+            }
+            else
+            {
+                EXPECT_EQ(model().wire.log.back(), '!') << model().wire.log;
+                EXPECT_EQ(model().riic_resets, 2u);
             }
             EXPECT_LE(model().now - before,
                       (served + 1u) * bench.byte_ns(device) + bench.cleanup_ns(device) + i2c::SAMPLE_NS);
             EXPECT_EQ(model().interrupt_enables(), 0u);
 
-            g_host->waits_left = i2c::NO_LIMIT;
+            bench.next_thread();
             EXPECT_EQ(write(&device, 1u), 1) << "the bus is left usable";
         }
     }
@@ -783,12 +838,13 @@ TEST_F(Riic, a_wait_refused_during_the_cleanup_does_not_cut_the_stop_short)
         SCOPED_TRACE(served);
         bring_up(i2c::HERE, 1u);
         g_host->waits_left = served;
+        g_host->wait_rc = -KOS_EPERM;
         int32_t const rc = write(&device, 4u);
         if (rc == -KOS_EIO and g_host->waits_left == 0u)
         {
             reached_cleanup = true;
         }
-        EXPECT_TRUE(rc == -KOS_EIO or rc == -KOS_ECANCELED) << rc;
+        EXPECT_TRUE(rc == -KOS_EIO or rc == -KOS_EPERM) << rc;
         if (served != 0u)
         {
             EXPECT_EQ(model().wire.log.back(), 'P') << model().wire.log;

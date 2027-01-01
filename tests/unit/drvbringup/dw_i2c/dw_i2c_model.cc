@@ -741,6 +741,10 @@ namespace kickos::test::dw
     int Model::notify_wait(int64_t until)
     {
         parks++;
+        if (until == INT64_MAX and not endless_park)
+        {
+            violations.push_back("a park with no limit");
+        }
         while (true)
         {
             sync();
@@ -760,6 +764,10 @@ namespace kickos::test::dw
             if (foreign_busy and foreign_stop_at < next)
             {
                 next = foreign_stop_at;
+            }
+            if (next == INT64_MAX)
+            {
+                return -KOS_ECANCELED; // nothing else ever ends this park
             }
             now = next;
         }

@@ -6,8 +6,12 @@
 // The caller says who drives the controller. kos_i2c_bus_open opens the task's own bus: the chip's
 // engine runs in the calling thread, on a register window the task holds. kos_i2c_bus_connect reaches a
 // served bus: another task drives it, and each call is a message (<kickos/sys/bus.h>) to that task's
-// endpoint. Neither tries the other. The calls after them are the same, so code handed an open bus runs on
-// either kind. Where the two differ, the call below says so: "an own bus", "a served bus".
+// endpoint. Neither tries the other. The calls after them are the same. Where the two differ, the call below
+// says so: "an own bus", "a served bus".
+//
+// Code handed an open bus runs on either kind within the limits of a served one: at most
+// KOS_I2C_SERVED_LEN_MAX bytes in a transfer, and a deadline at most KOS_I2C_SERVED_DEADLINE_MAX_MS out, so
+// never KOS_NEVER. An own bus has neither limit.
 //
 // A task may hold several buses open at once, of both kinds, each through its own kos_i2c_bus: no state is
 // kept outside that object and the devices opened on it.
@@ -49,15 +53,13 @@ extern "C"
         // Controller words one device's configuration folds down to, kept in the handle.
         KOS_I2C_PROG_WORDS = 2,
 
-        // The largest transfer this API accepts, in bytes, on an own bus as on a served one: what one
-        // message to a service holds beside its header, its deadline and its segments.
-        KOS_I2C_XFER_MAX = KOS_EP_MSG_MAX - (int)sizeof(struct kos_bus_req)
-                           - (int)sizeof(struct kos_bus_deadline)
-                           - KOS_I2C_SEG_MAX * (int)sizeof(struct kos_bus_seg),
-
-        // How far out a transfer deadline may lie, in milliseconds. A held SCL stops every
-        // device on the bus.
-        KOS_I2C_DEADLINE_MAX_MS = 1000,
+        // The limits of a served bus, whose other clients wait meanwhile. The bytes of one transfer, its
+        // reads included, which is what one message holds beside its header, its deadline and its segments:
+        KOS_I2C_SERVED_LEN_MAX = KOS_EP_MSG_MAX - (int)sizeof(struct kos_bus_req)
+                                 - (int)sizeof(struct kos_bus_deadline)
+                                 - KOS_I2C_SEG_MAX * (int)sizeof(struct kos_bus_seg),
+        // and how far out a deadline may lie, in milliseconds.
+        KOS_I2C_SERVED_DEADLINE_MAX_MS = 1000,
 
         // The highest SCL rate an engine programs, in hertz: Fast-mode Plus (UM10204 Rev.7
         // sec.5.2). Hs-mode and Ultra Fast-mode (sec.5.3, sec.5.4) are not this class's transaction.
@@ -165,12 +167,14 @@ extern "C"
     // What a served bus costs:
     //   - Every kos_i2c_device_open and kos_i2c_transfer is one IPC round trip, and the bytes are copied
     //     both ways.
+    //   - A transfer keeps to the limits of a served bus (KOS_I2C_SERVED_LEN_MAX,
+    //     KOS_I2C_SERVED_DEADLINE_MAX_MS).
     //   - Each request carries the address and the rate of its device, which the service turns into
     //     controller words again. It keeps nothing of a client, so a service that restarted needs no new
     //     kos_i2c_device_open.
     //   - Other tasks may use the same service, and the same device of it, each at its own rate. It runs one
     //     transfer at a time, by the priority of the callers. A transfer lasts to its deadline at most,
-    //     KOS_I2C_DEADLINE_MAX_MS, plus the engine's cleanup.
+    //     KOS_I2C_SERVED_DEADLINE_MAX_MS, plus the engine's cleanup.
     //   - The controller, its interrupt and its bring-up are the service's: there is no config here.
     //   - A call may fail for the service: -KOS_ECONNREFUSED for a dead one, -KOS_EPIPE for one that died
     //     with the request in hand, -KOS_EACCES for an address or a right the composition did not give.
@@ -266,8 +270,7 @@ extern "C"
         uint32_t sum = 0u;
         uint8_t const known = (uint8_t)(KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP);
 
-        if (seg == 0 or nseg < 1u or nseg > (uint8_t)KOS_I2C_SEG_MAX
-            or len > (uint32_t)KOS_I2C_XFER_MAX)
+        if (seg == 0 or nseg < 1u or nseg > (uint8_t)KOS_I2C_SEG_MAX)
         {
             return -KOS_EINVAL;
         }
@@ -290,13 +293,12 @@ extern "C"
         return 0;
     }
 
-    // The checks every kos_i2c_transfer makes before it touches a register. `now` is the
-    // caller's clock sample. Writes `*xferred` 0. Returns 0, or the negative kos_errno
-    // kos_i2c_transfer owes its caller. It runs before the engine or the service sees the call.
+    // The checks every kos_i2c_transfer makes of its arguments, ahead of the limits of a served bus and of
+    // the deadline. Writes `*xferred` 0. Returns 0, or the negative kos_errno kos_i2c_transfer owes its
+    // caller. It runs before the engine or the service sees the call.
     static inline int32_t kos_i2c_transfer_check(struct kos_i2c_device const* d,
                                                  struct kos_bus_seg const* seg, uint8_t nseg,
                                                  unsigned char const* buf, uint32_t len,
-                                                 kos_monotonic_t until, kos_monotonic_t now,
                                                  uint32_t* xferred)
     {
         int32_t rc = 0;
@@ -319,14 +321,9 @@ extern "C"
         {
             return rc;
         }
-        if ((len != 0u and buf == 0)
-            or until.ns > now.ns + (int64_t)KOS_I2C_DEADLINE_MAX_MS * 1000000)
+        if (len != 0u and buf == 0)
         {
             return -KOS_EINVAL;
-        }
-        if (until.ns <= now.ns)
-        {
-            return -KOS_ETIMEDOUT;
         }
         return 0;
     }
@@ -343,12 +340,22 @@ extern "C"
     // with a repeated START and the bus is never released. A list may carry several
     // transactions, and the bus is held for the whole list.
     //
-    // `until` is a mandatory deadline on the whole list, enforced in software. A deadline more
-    // than KOS_I2C_DEADLINE_MAX_MS out, KOS_NEVER included, is -KOS_EINVAL, and one already
+    // A segment holds 65535 bytes at most, what kos_bus_seg.len counts, and so a list
+    // KOS_I2C_SEG_MAX times that. The next segment starts with its address again, so a device
+    // takes or sends no more than one segment under one address.
+    //
+    // `until` is a mandatory deadline on the whole list, enforced in software. One already
     // passed is -KOS_ETIMEDOUT with the bus untouched. It bounds only legitimate activity: a
     // byte in flight, a device stretching the clock. On expiry the transaction is abandoned and
     // -KOS_ETIMEDOUT is returned. Unlike a timed syscall this leaves state behind: the peer saw
     // part of a transaction.
+    //
+    // On an own bus any `len` and any `until` goes, KOS_NEVER included. No engine can tell a device
+    // that stretches the clock from one that holds it for good, so nothing but `until` ends that wait:
+    // under KOS_NEVER it lasts until the thread is cancelled.
+    //
+    // On a served bus `len` is KOS_I2C_SERVED_LEN_MAX at most, and `until`
+    // KOS_I2C_SERVED_DEADLINE_MAX_MS out at most.
     //
     // The call returns no later than `until` plus the engine's cleanup, a fixed sequence whose
     // worst case the engine states, in time, at its definition. The cleanup lets out the bytes
@@ -366,8 +373,8 @@ extern "C"
     // passed: the thread can be preempted between the two, and hardware that finished meanwhile
     // is not a failure.
     //
-    // Size `until` for the device, not the byte count. Clock stretching is normal on real
-    // sensors and can last for a conversion.
+    // Size `until` for the bytes and for the device: at nine clocks a byte, 65535 of them take 5.9 s
+    // at 100 kHz, and clock stretching is normal on real sensors and can last for a conversion.
     //
     // A transfer never runs the line recovery. On an error it issues a STOP where it owns the
     // bus and resets its own controller at most; it clocks no SCL pulse. The original error is
@@ -386,10 +393,18 @@ extern "C"
     //                   a NACK nor lost arbitration.
     //   -KOS_ENOTSUP    a list this controller cannot express, or a clock it cannot follow,
     //                   with the bus untouched.
-    //   -KOS_EINVAL     what kos_i2c_transfer_check refuses.
+    //   -KOS_EINVAL     what kos_i2c_transfer_check refuses, or on a served bus a deadline too far
+    //                   out, KOS_NEVER included.
+    //   -KOS_EMSGSIZE   on a served bus, a `len` over KOS_I2C_SERVED_LEN_MAX.
     //   -KOS_EBADF      a closed handle: zeroed, or on a bus that is closed.
-    //   -KOS_ECANCELED  the thread was cancelled in a wait. The transaction was abandoned as on
-    //                   expiry.
+    //   -KOS_ECANCELED  the thread was cancelled in a wait, and its next system call ends it. The
+    //                   controller is off the bus, or the next transfer takes it off, but not always
+    //                   with a STOP: a device stopped in the middle of a byte may hold a line, which
+    //                   that transfer answers -KOS_EBUSY. A cancel that comes between two waits may
+    //                   end the thread inside this call, which then cleans nothing up; the next
+    //                   transfer does. A thread that ends while it resets the controller's block may
+    //                   leave it stopped: each transfer is then -KOS_EBUSY until kos_i2c_bus_close
+    //                   and kos_i2c_bus_open.
     //   -KOS_EPERM      a wait was refused: the thread's core mask is not the lines' core, or the
     //                   notification is gone or may not be waited on any more. The transaction
     //                   was abandoned as on expiry.
@@ -397,6 +412,7 @@ extern "C"
     //                   reached the device. A served bus also adds what kos_i2c_device_open says
     //                   of it, and -KOS_EACCES for a segment that writes with no `write` right or
     //                   reads with no `read` right.
+    //   Any other refusal is the kernel's answer to the reset of a controller an ended thread left on.
     //
     // `xferred` is mandatory and written before every return, failures included; null is
     // -KOS_EINVAL. It counts payload bytes of `buf` across the whole list that were transferred
@@ -409,9 +425,7 @@ extern "C"
     // exact wherever the hardware knows: the bytes after it are unproven, not unsent. An engine
     // whose controller places a NACK exactly says so at its definition.
     //
-    // There is no short transfer. `len` above KOS_I2C_XFER_MAX is -KOS_EINVAL in every
-    // implementation; a consumer moving more splits it into separate transactions. A return
-    // below `len` is an error, never a partial success.
+    // There is no short transfer: a return below `len` is an error, never a partial success.
     int32_t kos_i2c_transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_t nseg,
                              unsigned char* buf, uint32_t len, kos_monotonic_t until,
                              uint32_t* xferred);
