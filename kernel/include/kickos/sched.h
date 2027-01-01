@@ -241,10 +241,9 @@ namespace kickos
         // BLOCKED threads need no reorder because wait queues scan priorities at pop.
         // Does not reschedule the calling core or apply the task priority ceiling; inherited
         // priority is kernel-controlled. A lowering puts a thread that holds its turn ahead of the
-        // threads ready at its new priority, as an inherited priority ending must not cost it; a
-        // lowering the thread asked for is owed a policy_on_yield after. Above one core a READY
-        // thread linked here is placed again, and a thread linked on a peer, or handed toward one,
-        // is re-seated by that peer's dispatch.
+        // threads ready at its new priority, as an inherited priority ending must not cost it.
+        // Above one core a READY thread linked here is placed again, and a thread linked on a
+        // peer, or handed toward one, is re-seated by that peer's dispatch.
         void set_prio(Thread* t, uint8_t p, Held held);
 
         // Sets how `t` shares the core with its equals. A change ends the slice `t` is in: a

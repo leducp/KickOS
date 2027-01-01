@@ -203,15 +203,116 @@ namespace kickos
 
             EXPECT_EQ(set_prio(t, PRIO_BETWEEN + 1u), 0);
             EXPECT_EQ(running(), caller_) << "a thread still below the caller took its core";
-            EXPECT_EQ(set_prio(caller_, PRIO_BETWEEN), 0);
+            EXPECT_EQ(set_prio(caller_, PRIO_UNDER), 0);
             EXPECT_EQ(running(), t);
             EXPECT_EQ(set_prio(t, PRIO_UNDER), 0);
             EXPECT_EQ(running(), other);
         }
 
-        TEST_F(SysThreadSched, a_caller_that_lowers_itself_goes_behind_its_new_equals)
+        TEST_F(SysThreadSched, a_caller_that_lowers_itself_keeps_the_core_from_its_new_equals)
         {
             Thread* const equal = member(SLOT_TARGET, PRIO_UNDER);
+
+            EXPECT_EQ(set_prio(caller_, PRIO_UNDER), 0);
+
+            EXPECT_EQ(running(), caller_);
+            sched::yield();
+            EXPECT_EQ(running(), equal) << "fixture: the equal was not ready";
+        }
+
+        TEST_F(SysThreadSched, a_caller_lowered_below_a_ready_thread_stays_ahead_of_its_new_equals)
+        {
+            Thread* const equal = member(SLOT_TARGET, PRIO_UNDER);
+            Thread* const above = member(SLOT_A, PRIO_BETWEEN);
+
+            EXPECT_EQ(set_prio(caller_, PRIO_UNDER), 0);
+            ASSERT_EQ(running(), above);
+            EXPECT_EQ(set_prio(above, PRIO_UNDER - 1u), 0);
+
+            EXPECT_EQ(running(), caller_);
+            sched::yield();
+            EXPECT_EQ(running(), equal);
+        }
+
+        TEST_F(SysThreadSched, a_sibling_goes_ahead_of_its_new_equals_lowered_and_behind_them_raised)
+        {
+            Thread* const equal = member(SLOT_A, PRIO_UNDER);
+            Thread* const lowered = member(SLOT_TARGET, PRIO_BETWEEN);
+            Thread* const raised = member(SLOT_B, PRIO_UNDER - 1u);
+
+            EXPECT_EQ(set_prio(lowered, PRIO_UNDER), 0);
+            EXPECT_EQ(set_prio(raised, PRIO_UNDER), 0);
+            EXPECT_EQ(set_prio(caller_, PRIO_UNDER - 2u), 0);
+
+            EXPECT_EQ(running(), lowered);
+            sched::yield();
+            EXPECT_EQ(running(), equal);
+            sched::yield();
+            EXPECT_EQ(running(), raised);
+        }
+
+        TEST_F(SysThreadSched, the_priority_a_thread_has_already_moves_it_nowhere)
+        {
+            Thread* const first = member(SLOT_A, PRIO_CALLER);
+            Thread* const second = member(SLOT_B, PRIO_CALLER);
+
+            EXPECT_EQ(set_prio(caller_, PRIO_CALLER), 0);
+            EXPECT_EQ(running(), caller_);
+            EXPECT_EQ(set_prio(first, PRIO_CALLER), 0);
+            EXPECT_EQ(set_prio(second, PRIO_CALLER), 0);
+
+            sched::yield();
+            EXPECT_EQ(running(), first);
+            sched::yield();
+            EXPECT_EQ(running(), second);
+        }
+
+        TEST_F(SysThreadSched, a_caller_lowered_under_a_loan_goes_ahead_of_its_equals_as_the_loan_ends)
+        {
+            uint32_t word = 0;
+            Thread* const equal = member(SLOT_TARGET, PRIO_UNDER);
+            WordRecord* const m = own_mutex(caller_, &word);
+            Thread* const waiter = member(SLOT_A, PRIO_ABOVE);
+            park_mutex_waiter(waiter, m);
+            {
+                IrqLock lock;
+                pi_settle(caller_, lock);
+            }
+            ASSERT_EQ(caller_->prio, PRIO_ABOVE) << "fixture: the waiter lends";
+
+            EXPECT_EQ(set_prio(caller_, PRIO_UNDER), 0);
+            EXPECT_EQ(caller_->prio, PRIO_ABOVE);
+            EXPECT_EQ(running(), caller_);
+            {
+                IrqLock lock;
+                thread_abort_park(waiter, -KOS_ETIMEDOUT, lock);
+            }
+            pass();
+            ASSERT_EQ(running(), waiter);
+            EXPECT_EQ(set_prio(waiter, PRIO_UNDER - 1u), 0);
+
+            EXPECT_EQ(running(), caller_);
+            sched::yield();
+            EXPECT_EQ(running(), equal);
+        }
+
+        // Or a thread whose slices each run out under a loan could keep its equals from the core for good.
+        TEST_F(SysThreadSched, a_caller_lowered_in_a_slice_it_began_under_a_loan_goes_behind_its_equals)
+        {
+            uint32_t word = 0;
+            Thread* const equal = member(SLOT_TARGET, PRIO_UNDER);
+            WordRecord* const m = own_mutex(caller_, &word);
+            Thread* const waiter = member(SLOT_A, PRIO_ABOVE);
+            park_mutex_waiter(waiter, m);
+            {
+                IrqLock lock;
+                pi_settle(caller_, lock);
+            }
+            ASSERT_EQ(set_policy(caller_, KOS_POLICY_RR, QUANTUM_NS), 0);
+            ASSERT_TRUE(caller_->slice_lent) << "fixture: the slice did not begin under the loan";
+            ASSERT_EQ(set_prio(waiter, PRIO_UNDER - 1u), 0);
+            ASSERT_EQ(caller_->prio, PRIO_CALLER) << "fixture: the loan goes on";
+            ASSERT_EQ(running(), caller_);
 
             EXPECT_EQ(set_prio(caller_, PRIO_UNDER), 0);
 
@@ -457,6 +558,22 @@ namespace kickos
             EXPECT_EQ(slice_end(), g_now_ns + QUANTUM_NS / 4u);
         }
 
+        TEST_F(SysThreadSched, a_round_robin_caller_that_lowers_itself_runs_the_rest_of_its_slice)
+        {
+            Thread* const equal = member(SLOT_TARGET, PRIO_UNDER);
+            ASSERT_EQ(set_policy(caller_, KOS_POLICY_RR, QUANTUM_NS), 0);
+            uint64_t const end = slice_end();
+            g_now_ns += QUANTUM_NS / 2u;
+
+            EXPECT_EQ(set_prio(caller_, PRIO_UNDER), 0);
+
+            EXPECT_EQ(running(), caller_);
+            EXPECT_EQ(slice_end(), end);
+            g_now_ns = end;
+            timer_fires();
+            EXPECT_EQ(running(), equal);
+        }
+
         TEST_F(SysThreadSched, a_parked_thread_wakes_under_its_new_policy)
         {
             Thread* const t = member(SLOT_TARGET, PRIO_ABOVE);
@@ -516,6 +633,39 @@ namespace kickos
 
             EXPECT_EQ(on_peer(), waits);
             EXPECT_EQ(running(), caller_);
+        }
+
+        TEST_F(SysThreadSchedPeer, a_running_thread_lowered_there_keeps_that_core_from_its_new_equals)
+        {
+            Thread* const equal = waits_on_peer(SLOT_A, PRIO_UNDER);
+
+            EXPECT_EQ(set_prio(target_, PRIO_UNDER), 0);
+            doorbell();
+
+            EXPECT_EQ(on_peer(), target_);
+            EXPECT_EQ(target_->rq_prio, PRIO_UNDER);
+            EXPECT_EQ(target_->link.next, &equal->link);
+        }
+
+        // The other core runs at the caller's new priority, so it is no better place for it.
+        TEST_F(SysThreadSchedPeer, a_caller_free_to_move_stays_ahead_of_its_new_equals_here)
+        {
+            Thread* const equal = member(SLOT_A, PRIO_UNDER);
+            equal->affinity = 1u << CORE_ME;
+            Thread* const above = member(SLOT_B, PRIO_BETWEEN);
+            above->affinity = 1u << CORE_ME;
+            (void)waits_on_peer(SLOT_B + 1, PRIO_UNDER - 2u);
+            EXPECT_EQ(set_prio(target_, PRIO_UNDER), 0);
+            doorbell();
+            caller_->affinity = (1u << CORE_ME) | (1u << CORE_PEER);
+
+            EXPECT_EQ(set_prio(caller_, PRIO_UNDER), 0);
+            ASSERT_EQ(running(), above);
+            EXPECT_EQ(caller_->queue_core, CORE_ME);
+            EXPECT_EQ(set_prio(above, PRIO_UNDER - 1u), 0);
+
+            EXPECT_EQ(running(), caller_);
+            EXPECT_EQ(caller_->link.next, &equal->link);
         }
 
         TEST_F(SysThreadSchedPeer, a_ready_thread_raised_there_takes_that_core)

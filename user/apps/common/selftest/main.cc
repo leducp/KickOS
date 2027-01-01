@@ -2176,7 +2176,7 @@ namespace
     // --- A thread sets its own priority ----------------------------------------------------
     // S starts below P and raises itself above it, so readying P does not preempt S ('r'
     // first). S then lowers itself below P, which must hand P the CPU before the call returns
-    // ('p' before 'l'), and queues behind Q, ready at the lower priority ('q' before 'l').
+    // ('p' before 'l'), and stays ahead of Q, ready at the lower priority ('l' before 'q').
     constexpr uint8_t SP_LOW = 6;
     constexpr uint8_t SP_PEER = 8;
     constexpr uint8_t SP_HIGH = 10;
@@ -2228,7 +2228,7 @@ namespace
         TAP_CHECK(count('r') == 1 and count('p') == 1 and count('q') == 1 and count('l') == 1);
         TAP_CHECK(nth('r', 1) < nth('p', 1)); // RAISE: P readied below S stayed off the CPU
         TAP_CHECK(nth('p', 1) < nth('l', 1)); // LOWER: P ran before S's call returned
-        TAP_CHECK(nth('q', 1) < nth('l', 1)); // BEHIND: so did its new equal
+        TAP_CHECK(nth('l', 1) < nth('q', 1)); // AHEAD: its new equal did not
     }
 
     // L holds the mutex and H waits on it, boosting L to H's priority. L lowers its own base
@@ -2515,9 +2515,10 @@ namespace
         late = {'l', NW_B, after_us(20000), 0};
         gone = {'g', NW_B, KOS_NEVER, 0};
         stays = {'s', NW_B, KOS_NEVER, 0};
-        h[0] = nw_start(&stays, 12);
-        h[1] = nw_start(&late, 14);
         h[2] = nw_start(&gone, 13);
+        h[0] = nw_start(&stays, 12);
+        // Last: a thread spawned once `late` has ended takes its slot, and its join is refused.
+        h[1] = nw_start(&late, 14);
         TAP_CHECK(h[0].valid() and h[1].valid() and h[2].valid());
         TAP_CHECK(thread_end(&h[1]) == 0);
         TAP_CHECK(nw_logged("!l") and late.rc == -KOS_ETIMEDOUT);
