@@ -163,7 +163,6 @@ if(KICKOS_ARCH STREQUAL "sim")
   add_subdirectory(uartpair)
   add_subdirectory(testcon)
   add_subdirectory(drvdeath)
-  add_subdirectory(conrestart)
   add_subdirectory(endsrestart)
   kickos_shape_app(preempt)
   kickos_shape_app(simrun)
@@ -174,6 +173,10 @@ endif()
 # Over the console's UART, on the host, on an emulated board and on one real board.
 if(KICKOS_BOARD MATCHES "^(sim|qemu-arm64|xmc4800-relax)$" AND NOT KICKOS_AMP_NODE)
   kickos_shape_app(drvready core)
+endif()
+# Over the console's UART, on the host and on an emulated board.
+if(KICKOS_BOARD MATCHES "^(sim|qemu-arm64)$" AND NOT KICKOS_AMP_NODE)
+  kickos_shape_app(conrestart core)
 endif()
 
 # --- Per-ISA ------------------------------------------------------------------------------

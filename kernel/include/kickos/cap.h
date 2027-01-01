@@ -554,9 +554,10 @@ namespace kickos
     bool cap_teardown_active();
 
     // KOS_CAP_STDOUT resolves, in every task, to one entry of the kernel's own: a SEND-ONLY
-    // (CAP_SIGNAL) capability on the published console, a dead one included until the next
-    // publish, or on the far standard output. No table holds it, no budget pays for it and no
-    // holder may close it. Empty before a publish, and in a member of the console's own task.
+    // (CAP_SIGNAL) capability on the published console, one whose driver may still be started again
+    // included, or on the far standard output. No table holds it, no budget pays for it and no
+    // holder may close it. Empty where the kernel console takes standard output: before a publish and
+    // once the published endpoint is dead for good. Empty in a member of the console's own task.
 
     // Every task's standard output on far endpoint `obj`, the composition's `stdout: /amp/N`.
     // Touches no console state. Boot only.
@@ -595,9 +596,14 @@ namespace kickos
     [[nodiscard]] Thread* cap_stdout_restore(bool served, Held held);
 
     // The task serving the published console ended: no send is taken there from here on, the
-    // death is noted, the reclaim tried, and every parked sender answered. No switch: the highest
+    // death is noted, the reclaim tried, then cap_console_back. No switch: the highest
     // thread readied, or null, for the caller to reschedule for.
     [[nodiscard]] Thread* cap_console_task_ended(Held held);
+
+    // After console_on_driver_death: where the kernel has the device back and nobody can serve the
+    // published endpoint any more, standard output goes back to the kernel console. A no-op until both
+    // hold. No switch: the highest thread readied, or null, for the caller to reschedule for.
+    [[nodiscard]] Thread* cap_console_back(Held held);
 
     // The published console endpoint, or null where nothing is published.
     Endpoint* cap_console_endpoint();

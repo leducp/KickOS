@@ -203,31 +203,35 @@ namespace kickos
         }
 #endif
 
+        // The last WAIT holder leaving has emptied recv_waiters and ended the server, and the last of
+        // either right send_waiters.
+        void endpoint_ref_drop(int obj_handle)
+        {
+            Kernel& k = kernel();
+            int const idx = obj_ref_last(k.endpoints, k.endpoints.refs(), obj_handle);
+            if (idx < 0)
+            {
+                return;
+            }
+            Endpoint const* const ep = k.endpoints.slot(idx);
+            KICKOS_ASSERT(ep->send_waiters.empty() and ep->recv_waiters.empty());
+            // A slot freed with the field set would leave a chain entry pointing into a
+            // reused endpoint.
+            KICKOS_ASSERT(ep->server == nullptr);
+            k.endpoints.free(obj_handle);
+        }
+
         // Drop one reference to an object and free it at the last. A new type reaching the
         // default without its own arm traps in debug and leaks in release; a silent skip would
         // lose the reference with no diagnostic.
         void obj_ref_drop(CapEntry const& e, Held held)
         {
-            Kernel& k = kernel();
             int const obj_handle = cap_obj(e);
             switch (static_cast<CapType>(e.type))
             {
             case CapType::CAP_ENDPOINT:
             {
-                // The last WAIT holder leaving has emptied recv_waiters and ended the server, and
-                // the last of either right send_waiters; a stdout writer is moved off the console
-                // before its reference goes.
-                int const idx = obj_ref_last(k.endpoints, k.endpoints.refs(), obj_handle);
-                if (idx < 0)
-                {
-                    return;
-                }
-                Endpoint const* const ep = k.endpoints.slot(idx);
-                KICKOS_ASSERT(ep->send_waiters.empty() and ep->recv_waiters.empty());
-                // A slot freed with the field set would leave a chain entry pointing into a
-                // reused endpoint.
-                KICKOS_ASSERT(ep->server == nullptr);
-                k.endpoints.free(obj_handle);
+                endpoint_ref_drop(obj_handle);
                 return;
             }
             case CapType::CAP_IRQ:
@@ -280,11 +284,6 @@ namespace kickos
             {
                 waiter_answer(queue, thread_of(queue.head), answer, top, held);
             }
-        }
-
-        void senders_refuse(Endpoint* ep, Thread** top, Held held)
-        {
-            waiters_refuse(ep->send_waiters, -KOS_ECONNREFUSED, top, held);
         }
 
         // `s`, linked on `to`'s queue now, waits there under its own deadline, its donation with it.
@@ -356,6 +355,30 @@ namespace kickos
             }
         }
 
+        // `ep` can never be served again: every sender parked there is answered. Where standard output
+        // names it and the kernel has the console, standard output goes back to the kernel console, its writers
+        // waking to write the same bytes there.
+        void endpoint_dead(Endpoint* ep, Thread** top, Held held)
+        {
+            CapState& st = cap_state();
+            bool const back = ep == cap_console_endpoint() and console_users_admitted() != 0;
+            int const obj = st.stdout_entry.obj;
+            if (back)
+            {
+                st.stdout_entry = CapEntry{};
+                ep->console = EP_CONSOLE_NONE;
+                stdout_senders_back(ep, nullptr, top, held);
+            }
+#if KICKOS_AMP_NODE
+            endpoint_far_held_refuse(ep, held);
+#endif
+            waiters_refuse(ep->send_waiters, -KOS_ECONNREFUSED, top, held);
+            if (back)
+            {
+                endpoint_ref_drop(obj);
+            }
+        }
+
         // `ep`'s server serves it no more, and gives back what its callers lent it: a dying one
         // has only the rest of its teardown left, and keeps it.
         void server_ends(Endpoint* ep, Held held)
@@ -372,8 +395,8 @@ namespace kickos
         // `dropped` leaves a cap naming endpoint `obj` in the table of `closer`, by a close, a
         // sweep or a narrow. The drop that leaves no WAIT holder ends every wait to receive there
         // with -KOS_EBADF. The one that leaves no WAIT and no HANDOUT holder makes the endpoint
-        // dead for good, and every parked sender is refused -KOS_ECONNREFUSED, the published
-        // console while its task lives excepted.
+        // dead for good (endpoint_dead), the published console excepted until its task has ended
+        // and the kernel has the device.
         void endpoint_rights_dropped(Task const* closer, int obj, uint8_t dropped,
                                      Thread** top, Held held)
         {
@@ -408,10 +431,7 @@ namespace kickos
             {
                 return;
             }
-#if KICKOS_AMP_NODE
-            endpoint_far_held_refuse(ep, held);
-#endif
-            senders_refuse(ep, top, held);
+            endpoint_dead(ep, top, held);
         }
 
         // Per-type release protocol of `e`, a copy of an entry the table of `closer` no longer
@@ -1737,21 +1757,19 @@ namespace kickos
         }
         if (to != nullptr)
         {
-            to->console = EP_CONSOLE_ENDED;
+            to->console = EP_CONSOLE_HELD;
             if (served)
             {
                 to->console = EP_CONSOLE_SERVED;
                 pair_waiting(to, &top, held);
             }
-            if (not endpoint_servable(to))
-            {
-#if KICKOS_AMP_NODE
-                endpoint_far_held_refuse(to, held);
-#endif
-                senders_refuse(to, &top, held);
-            }
         }
         obj_ref_drop(left, held);
+        Thread* const back = cap_console_back(held);
+        if (back != nullptr)
+        {
+            sched::keep_top(back, &top, held);
+        }
         return top;
     }
 
@@ -1786,28 +1804,33 @@ namespace kickos
     Thread* cap_console_task_ended(Held held)
     {
         Endpoint* ep = cap_console_endpoint();
-        uint8_t ended = EP_CONSOLE_ENDED;
-        Thread* top = nullptr;
-        // During a hand-over the task served what standard output named before it, whose writers
-        // wait for that hand-over to end.
+        // During a hand-over the task served what standard output named before it.
         CapEntry const& before = cap_state().stdout_before;
-        if (not entry_empty(before) and entry_endpoint(before) != ep)
+        if (not entry_empty(before))
         {
             ep = entry_endpoint(before);
-            ended = EP_CONSOLE_HELD;
         }
         if (ep != nullptr)
         {
-            ep->console = ended;
+            ep->console = EP_CONSOLE_HELD;
         }
         console_note_driver_death();
         console_on_driver_death();
-        if (ep != nullptr and not endpoint_servable(ep))
+        return cap_console_back(held);
+    }
+
+    Thread* cap_console_back(Held held)
+    {
+        Endpoint* const ep = cap_console_endpoint();
+        if (ep == nullptr or ep->console != EP_CONSOLE_HELD or console_users_admitted() == 0)
         {
-#if KICKOS_AMP_NODE
-            endpoint_far_held_refuse(ep, held);
-#endif
-            senders_refuse(ep, &top, held);
+            return nullptr;
+        }
+        ep->console = EP_CONSOLE_ENDED;
+        Thread* top = nullptr;
+        if (not endpoint_servable(ep))
+        {
+            endpoint_dead(ep, &top, held);
         }
         return top;
     }

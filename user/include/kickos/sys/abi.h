@@ -331,10 +331,6 @@ enum kos_syscall_nr
     KOS_SYS_WINDOW_TAKE = 93,    // (struct kos_window const*) -> VALUE window place
     KOS_SYS_WINDOW_RELEASE = 94  // (window place) -> status
 };
-// The raw console write's number, refused in an app as kos_kconsole_write is (<kickos/sys.h>).
-#if defined(KICKOS_APP_IMAGE)
-#pragma GCC poison KOS_SYS_KCONSOLE_WRITE
-#endif
 
 // How KOS_SYS_SHUTDOWN ends the system, or KOS_SYS_TERMINAL_OUTCOME every other end. REBOOT and
 // BOOTLOADER drain the kernel console and return only where the chip has no such entry, the

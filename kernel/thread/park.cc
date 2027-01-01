@@ -88,6 +88,11 @@ namespace kickos
                 word_waiter_left(m);
                 break;
             }
+            case WAIT_CONSOLE_LINE:
+            {
+                t->wait_queue->unlink(&t->link);
+                break;
+            }
             case WAIT_NOTIFY:
             case WAIT_SLEEP:
             case WAIT_JOIN:
@@ -190,6 +195,7 @@ namespace kickos
         {
             Thread* const c = sched::current();
             uint32_t epoch = 0;
+            List* queue = nullptr;
             {
                 IrqLock lock;
                 ParkToken const ask = park_cancel_pending(c);
@@ -204,13 +210,20 @@ namespace kickos
                 }
                 if (hold == HOLD_LINE)
                 {
-                    wait_ns = console_line_wait(c, lock);
+                    wait_ns = console_line_wait(c, &queue, lock);
                     if (wait_ns == 0)
                     {
                         return UNHELD;
                     }
                 }
-                epoch = park_queueless(ask)(c, WAIT_CONSOLE, nullptr, lock);
+                if (queue != nullptr)
+                {
+                    epoch = wq_park(ask)(*queue, WAIT_CONSOLE_LINE, nullptr, lock);
+                }
+                else
+                {
+                    epoch = park_queueless(ask)(c, WAIT_CONSOLE, nullptr, lock);
+                }
                 uint64_t deadline = KOS_LIMIT_NONE;
                 if (wait_ns != KOS_LIMIT_NONE)
                 {
@@ -294,6 +307,29 @@ namespace kickos
             }
         }
         if (top != nullptr)
+        {
+            sched::resched_after_wake(top, held);
+        }
+    }
+
+    void console_line_give(Thread* next, List& waiters, bool others, Held held)
+    {
+        Thread* top = nullptr;
+        if (next != nullptr and next->wait_kind == WAIT_CONSOLE_LINE)
+        {
+            waiters.unlink(&next->link);
+            next->clear_wait_edge();
+            next->wait_result = 0;
+            if (sched::wake_no_resched(next, held))
+            {
+                top = next;
+            }
+        }
+        if (others)
+        {
+            console_wake(held, top);
+        }
+        else if (top != nullptr)
         {
             sched::resched_after_wake(top, held);
         }

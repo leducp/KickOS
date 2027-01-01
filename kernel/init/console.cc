@@ -79,14 +79,10 @@ namespace
         return state == ConsoleState::USER_OWNED or state == ConsoleState::HANDING_OFF;
     }
 
-    // Whether the current thread's own write may go to the kernel console: any thread's until a publish,
-    // and a holder of AUTH_CONSOLE's once a dead driver's device is back, so whoever hands the console over
-    // can say why its driver did not start. That writer is counted and waits as before the first publish.
+    // Whether a user write may go to the kernel console: the kernel has the device, no panic having taken it.
     bool user_admitted(ConsoleState state)
     {
-        return state == ConsoleState::KERNEL_OWNED
-               or (state == ConsoleState::RECLAIMED
-                   and kickos::cap_check_authority(kickos::sched::current(), kickos::AUTH_CONSOLE));
+        return state == ConsoleState::KERNEL_OWNED or state == ConsoleState::RECLAIMED;
     }
 
     // The registers arch_console_reclaim writes, size 0 where a chip names none.
@@ -122,12 +118,13 @@ namespace
 
     // An ISR's bracket closes before any switch; a thread's can be ended by a slay, whose exit
     // has to leave it (kconsole_slain). Caller holds IrqLock.
-    void chip_writer_mark(bool inside)
+    void chip_writer_mark(bool inside, bool user)
     {
         kickos::Thread* const t = kickos::sched::current();
         if (t != nullptr and arch_in_isr() == 0)
         {
             t->console_writing = inside;
+            t->console_user = user;
         }
     }
 
@@ -163,7 +160,13 @@ namespace
     struct LineState
     {
         void const* writer = nullptr;
+        // A record waits for its line, on no list.
         bool waiting = false;
+        // The user writers waiting for the line, and the one it is promised to, which is awake or parked for a
+        // line that wakes it: it stays so until it writes its line or gives up (line_release). Only
+        // line_wake names one.
+        kickos::List waiters;
+        kickos::Thread* next = nullptr;
         // The record whose line is on the wire, and the threads inside a record.
         kickos::Thread const* record = nullptr;
         uint16_t records = 0;
@@ -179,13 +182,46 @@ namespace
     // The key of every interrupt context, which never holds a line past its own write.
     constinit char const g_line_isr = 0;
 
-    // noinline: tests/static/trap_redzone_roots.txt cuts the panic class at this node.
+    // Whether the line is promised to a user writer that `t`'s own user write does not go ahead of.
+    bool line_promised_away(kickos::Thread const* t)
+    {
+        return line().next != nullptr and line().next != t and t->prio <= line().next->prio;
+    }
+
+    // The line promised to the highest waiter, the first of equals, which is woken with it. noinline:
+    // tests/static/trap_redzone_roots.txt cuts the panic class at this node.
     __attribute__((noinline)) void line_wake(kickos::Held held)
     {
-        if (line().waiting)
+        kickos::Thread* const best = kickos::wq_peek_highest(line().waiters);
+        if (best != nullptr and (line().next == nullptr or best->prio > line().next->prio))
         {
-            line().waiting = false;
-            kickos::console_wake(held);
+            line().next = best;
+        }
+        bool const others = line().waiting;
+        line().waiting = false;
+        kickos::console_line_give(line().next, line().waiters, others, held);
+    }
+
+    // `t` is done with the line, the one it has and the one it was promised: both go to the next in the
+    // lock that ends them, so no writer at or below that one takes the line first.
+    void line_release(kickos::Thread const* t, kickos::Held held)
+    {
+        bool const had = line().writer == t or line().record == t or line().next == t;
+        if (line().writer == t)
+        {
+            line().writer = nullptr;
+        }
+        if (line().record == t)
+        {
+            line().record = nullptr;
+        }
+        if (line().next == t)
+        {
+            line().next = nullptr;
+        }
+        if (had)
+        {
+            line_wake(held);
         }
     }
 
@@ -298,7 +334,7 @@ namespace
         KERNEL_OWNED,
         RECLAIMED,
         PANICKED, // no publish can follow, so the writer is not counted
-        REFUSED,  // a user write once the kernel console is no longer the users'
+        REFUSED,  // a user write while the kernel has no device for it
         DROPPED
     };
 
@@ -332,7 +368,7 @@ namespace
             return ChipEntry::DROPPED;
         }
         g_chip_writers.get() = g_chip_writers.get() + 1;
-        chip_writer_mark(true);
+        chip_writer_mark(true, (flags & WRITE_USER) != 0);
         if (state == ConsoleState::RECLAIMED)
         {
             return ChipEntry::RECLAIMED;
@@ -345,6 +381,11 @@ namespace
 extern "C" int console_owner_is_kernel(void)
 {
     return static_cast<int>(g_console_state.get() == ConsoleState::KERNEL_OWNED);
+}
+
+extern "C" int console_users_admitted(void)
+{
+    return static_cast<int>(user_admitted(g_console_state.get()));
 }
 
 // A publish already handing the console over, or a panic, refuses a new one. Caller holds
@@ -395,7 +436,7 @@ extern "C" void console_owner_set_user(void)
 extern "C" void console_chip_writer_leave(void)
 {
     kickos::IrqLock lock;
-    chip_writer_mark(false);
+    chip_writer_mark(false, false);
     g_chip_writers.get() = g_chip_writers.get() - 1;
     if (g_chip_writers.get() == 0 and g_publisher.get() != nullptr)
     {
@@ -554,8 +595,8 @@ namespace
 
 // Each wire byte its own masked span, the line this context's until it is written, except that
 // a fault record goes ahead of a thread's line. A stalled channel drops the rest. It wakes
-// nobody, or the scheduler would sit under every line this path writes: a writer it refuses
-// retries (console_line_wait).
+// nobody, or the scheduler would sit under every line this path writes: a user writer keeps the line until
+// it is out of here (line_release), and who waits for any other line offers again (console_line_wait).
 extern "C" int console_write_line_owned(char const* buf, size_t n)
 {
     void const* key = nullptr;
@@ -574,6 +615,19 @@ extern "C" int console_write_line_owned(char const* buf, size_t n)
         }
         else
         {
+            if (key != &g_line_isr)
+            {
+                // A kernel line refused is lost, so it heeds no promise and ends none.
+                kickos::Thread const* const t = static_cast<kickos::Thread const*>(key);
+                if (t->console_user != 0 and line_promised_away(t))
+                {
+                    return 0;
+                }
+                if (t->console_user != 0 and line().next == t)
+                {
+                    line().next = nullptr;
+                }
+            }
             line().writer = key;
         }
     }
@@ -597,7 +651,7 @@ extern "C" int console_write_line_owned(char const* buf, size_t n)
     {
         line().record = nullptr;
     }
-    else
+    else if (key == &g_line_isr or static_cast<kickos::Thread const*>(key)->console_user == 0)
     {
         line().writer = nullptr;
     }
@@ -709,7 +763,7 @@ namespace kickos
         return kconsole_write_impl(buf, n);
     }
 
-    int kconsole_write_user(char const* buf, size_t n, bool wait)
+    static int write_user(char const* buf, size_t n, bool wait)
     {
         Thread* const t = sched::current();
         while (true)
@@ -742,6 +796,16 @@ namespace kickos
                 return woke;
             }
         }
+    }
+
+    int kconsole_write_user(char const* buf, size_t n, bool wait)
+    {
+        int const took = write_user(buf, n, wait);
+#if KICKOS_CONSOLE_CHIP
+        IrqLock lock;
+        line_release(sched::current(), lock);
+#endif
+        return took;
     }
 
     void kputs(char const* s)
@@ -888,27 +952,38 @@ namespace kickos
     }
 
 #if KICKOS_CONSOLE_CHIP
-    uint64_t console_line_wait(Thread const* t, Held)
+    uint64_t console_line_wait(Thread const* t, List** queue, Held)
     {
-        if (not line_taken(t))
+        *queue = nullptr;
+        if (in_record(t))
+        {
+            // An interrupt's line and another record's end waking nobody.
+            if (not line_taken(t))
+            {
+                return 0;
+            }
+            line().waiting = true;
+            return LINE_RETRY_NS;
+        }
+        bool const promised = line_promised_away(t);
+        if (not line_taken(t) and not promised)
         {
             return 0;
         }
-        line().waiting = true;
-        // A record's line ends waking nobody, and the record's end wakes every writer.
-        if (line().record != nullptr)
-        {
-            return LINE_RETRY_NS;
-        }
-        if (line().records != 0 and line().writer == nullptr)
+        *queue = &line().waiters;
+        // Each of these ends with line_wake. A user writer past its bracket is none: it offers again.
+        if (promised or line().records != 0
+            or (writer_gives_way() and line().writer != nullptr
+                and static_cast<Thread const*>(line().writer)->console_user != 0))
         {
             return KOS_LIMIT_NONE;
         }
         return LINE_RETRY_NS;
     }
 #else
-    uint64_t console_line_wait(Thread const*, Held)
+    uint64_t console_line_wait(Thread const*, List** queue, Held)
     {
+        *queue = nullptr;
         return 0;
     }
 #endif
@@ -986,16 +1061,7 @@ namespace kickos
             console_chip_writer_leave();
         }
 #if KICKOS_CONSOLE_CHIP
-        if (line().writer == t)
-        {
-            line().writer = nullptr;
-            line_wake(lock);
-        }
-        if (line().record == t)
-        {
-            line().record = nullptr;
-            line_wake(lock);
-        }
+        line_release(t, lock);
 #endif
     }
 

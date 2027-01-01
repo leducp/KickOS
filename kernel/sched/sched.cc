@@ -1240,6 +1240,7 @@ namespace kickos
                 if (not cap_teardown_active())
                 {
                     console_on_driver_death();
+                    resched_after_lend(cap_console_back(lock), lock);
                 }
                 policy_on_remove(c);
                 if (c != k.idle(kickos_kernel_core()) and k.live > 0)

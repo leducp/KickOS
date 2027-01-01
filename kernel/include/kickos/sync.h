@@ -134,10 +134,14 @@ namespace kickos
     // cancelled, before or during it, and -KOS_ETIMEDOUT once `stall_ns` passed with no byte
     // leaving the ring; KOS_LIMIT_NONE waits with no bound. Caller holds no lock.
     int console_room_wait(uint32_t needed, uint64_t stall_ns);
-    // What holds `t` off a console written outside the ring, marking it waiting where something
-    // does: 0 for nothing, KOS_LIMIT_NONE while another context is inside its write, else the
-    // nanoseconds to wait before offering again. Caller holds IrqLock.
-    uint64_t console_line_wait(Thread const* t, Held held);
+    // What holds `t` off a console written outside the ring, 0 for nothing: KOS_LIMIT_NONE where the
+    // line is given on as it ends, else the nanoseconds to wait before offering again. `*queue` is
+    // where a user writer waits, null for a record's. Caller holds IrqLock.
+    uint64_t console_line_wait(Thread const* t, List** queue, Held held);
+    // Wake `next`, the writer the console's line is promised to, where it waits on `waiters`, and with
+    // `others` every thread parked on the console, then reschedule for the highest of them. Caller holds
+    // IrqLock.
+    void console_line_give(Thread* next, List& waiters, bool others, Held held);
 
     // After blocking, release IrqLock and call wq_confirm_resume before reading
     // waker-written state such as wait_result:

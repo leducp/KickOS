@@ -2383,8 +2383,7 @@ namespace selftest
                 seen.moved = 1u;
             }
             seen.value = *static_cast<volatile uint32_t*>(at.address);
-            seen.console = KICKOS_KCONSOLE_MEASURED(
-                ANSWER, at.address, sizeof(uint32_t));
+            seen.console = kos_kconsole_write(at.address, sizeof(uint32_t), 0u);
         }
         kos_window other = {};
         seen.other = kos_window_get(1, &other);

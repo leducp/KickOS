@@ -250,7 +250,7 @@ namespace
                       static_cast<unsigned>(beat),
                       static_cast<unsigned>((now - t0) / 1000000ull),
                       static_cast<unsigned>((now - prev) / 1000000ull));
-            (void)KICKOS_KCONSOLE_MEASURED(WAIT, s, strlen(s));
+            (void)kos_kconsole_write(s, strlen(s), 0u);
             prev = now;
             beat++;
             kos_sleep_for(kos_ms(300));

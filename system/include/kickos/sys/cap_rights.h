@@ -33,7 +33,7 @@ enum kos_cap_authority
     KOS_AUTH_PSTATE = 1 << 2,  // kos_cpu_clock_set
     KOS_AUTH_IRQ = 1 << 3,     // kos_irq_claim
     KOS_AUTH_SYSTEM = 1 << 4,  // kos_shutdown, and a kos_panic that ends the system
-    KOS_AUTH_CONSOLE = 1 << 5, // creating a console driver, and writing at the console a dead one gave back
+    KOS_AUTH_CONSOLE = 1 << 5, // kos_console_publish, and creating a console driver
     KOS_AUTH_TASKS = 1 << 6,   // kos_task_create
     KOS_AUTH_BUS_MASTER = 1 << 7, // giving one over a device that masters the bus
     KOS_AUTH_BOOTLOADER = 1 << 8, // kos_shutdown into the chip's bootloader, beside KOS_AUTH_SYSTEM

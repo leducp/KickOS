@@ -7,10 +7,10 @@
 //
 // Sends through this thread's stdout cap at index 0, a local console or another node's service.
 // An empty index 0 (-KOS_EBADF) is a standard output of the kernel console, which takes the line
-// until a console is published and answers -KOS_EBUSY from then on. Any other refusal ends the
-// write, -KOS_ECONNREFUSED for a console whose driver is gone included. A receiver taking fewer
-// bytes than a chunk, none included, is offered the rest again on the endpoint. A task that set
-// O_NONBLOCK (stdout_nonblock) stops where either would wait, with -KOS_EAGAIN.
+// while the kernel has the device and answers -KOS_EBUSY otherwise. Any other refusal ends the
+// write. A receiver taking fewer bytes than a chunk, none included, is offered the rest again on the
+// endpoint. A task that set O_NONBLOCK (stdout_nonblock) stops where either would wait, with
+// -KOS_EAGAIN.
 
 #ifndef KICKOS_SYS_EMIT_H
 #define KICKOS_SYS_EMIT_H
@@ -59,7 +59,7 @@ struct WriteResult
 };
 
 // The bytes of s the kernel console took, which waits in the kernel for room where this task
-// blocks. Where it stopped short, error is -KOS_EBUSY once a console is published,
+// blocks. Where it stopped short, error is -KOS_EBUSY while a console driver has the device,
 // -KOS_EAGAIN where this task is non-blocking and the console would make it wait, and otherwise
 // the refusal: a buffer the kernel refuses, a wait the writer's own cancellation ended.
 inline WriteResult kconsole_offer(char const* s, size_t n)
@@ -72,7 +72,7 @@ inline WriteResult kconsole_offer(char const* s, size_t n)
     }
     while (r.sent < n)
     {
-        int32_t const w = KconsoleRaw::write(s + r.sent, n - r.sent, flags);
+        int32_t const w = kos_kconsole_write(s + r.sent, n - r.sent, flags);
         if (w < 0)
         {
             r.error = w;
@@ -91,7 +91,7 @@ inline WriteResult kconsole_offer(char const* s, size_t n)
 
 inline WriteResult stdout_write(char const* s, size_t total);
 
-// The kernel console, or this thread's stdout once a console is published.
+// The kernel console, or this thread's stdout while a console driver has the device.
 inline void kconsole_write_all(char const* s, size_t n)
 {
     WriteResult const r = kconsole_offer(s, n);
@@ -119,6 +119,7 @@ __attribute__((noinline)) inline int32_t stdout_send(char const* s, size_t n, bo
 inline WriteResult stdout_write(char const* s, size_t total)
 {
     size_t sent = 0;
+    bool busy = false;
     bool const nonblock = stdout_nonblock() != 0u;
     while (sent < total)
     {
@@ -130,19 +131,31 @@ inline WriteResult stdout_write(char const* s, size_t total)
         int32_t const r = stdout_send(s + sent, chunk, nonblock);
         // A count short of the chunk, zero included, leaves the rest to be offered again. That
         // is no spin: the rendezvous consumed the receive, so the next send parks until the
-        // driver receives again, or for a non-blocking task answers at once. An undone hand-over
-        // answers zero too, and the next send goes where standard output goes then.
+        // driver receives again, or for a non-blocking task answers at once. A send answers zero too
+        // where standard output goes back to the kernel console, and the next one goes there.
         if (r >= 0)
         {
             sent += static_cast<size_t>(r);
+            busy = false;
             continue;
         }
         if (r != -KOS_EBADF)
         {
             return {sent, r};
         }
+        if (busy)
+        {
+            return {sent, -KOS_EBUSY};
+        }
+        // A console published since the send takes the rest there. One more try and no loop: the console
+        // driver's own task is answered both ways for ever.
         WriteResult const k = kconsole_offer(s + sent, total - sent);
-        return {sent + k.sent, k.error};
+        sent += k.sent;
+        if (k.error != -KOS_EBUSY)
+        {
+            return {sent, k.error};
+        }
+        busy = true;
     }
     return {sent, 0};
 }

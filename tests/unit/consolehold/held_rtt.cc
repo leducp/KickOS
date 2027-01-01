@@ -25,9 +25,9 @@ extern "C" void kickos_rtt_write(char const* buf, size_t n)
     g_rtt.append(buf, n);
 }
 
-// A user line once a console is published, its driver alive, dead or reclaimed, reaches neither
-// the wire nor RTT.
-TEST(ConsoleHeldRtt, APublishedConsoleKeepsUserLinesOffRtt)
+// A user line while a console driver has the device, alive or dead, reaches neither the wire nor RTT, and
+// both once the kernel has it back.
+TEST(ConsoleHeldRtt, ADriversConsoleKeepsUserLinesOffRtt)
 {
     run_isolated([]() {
         consoleseam::reset(kRing);
@@ -48,9 +48,10 @@ TEST(ConsoleHeldRtt, APublishedConsoleKeepsUserLinesOffRtt)
             console_on_driver_death();
         }
         ASSERT_EQ(consoleseam::g_reclaims, 1u);
-        EXPECT_EQ(kickos::kconsole_write_user("back\n", 5, true), -KOS_EBUSY);
         EXPECT_EQ(g_rtt, kReclaimed) << "a user line reached RTT past the publish";
-        EXPECT_EQ(consoleseam::wire(), kReclaimed);
+        EXPECT_EQ(kickos::kconsole_write_user("back\n", 5, true), 5);
+        EXPECT_EQ(g_rtt, kReclaimed + "back\n");
+        EXPECT_EQ(consoleseam::wire(), kReclaimed + "back\n");
     });
 }
 

@@ -302,11 +302,12 @@ namespace
         return s;
     }
 
-    // The console published and its task ended, nobody parked on it yet.
+    // The console published and its task ended, its creator able to start another, nobody parked on it yet.
     void stage_ended()
     {
         ASSERT_NO_FATAL_FAILURE(stage(&g_live, true));
         IrqLock lock;
+        ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, cap_lookup(g_live.writer, KOS_CAP_STDOUT)->obj, CAP_HANDOUT));
         task_end(g_live.served, 0, true, lock);
     }
 
@@ -732,9 +733,9 @@ TEST_F(ConsoleLive, a_writer_parked_on_a_replaced_console_moves_to_the_new_one)
     EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_SERVED);
 }
 
-// A restart after the console's death publishes onto another endpoint: the standard output that
-// named the dead console follows it, and the next send is taken there.
-TEST_F(ConsoleLive, a_stdout_on_a_dead_console_follows_the_restarts_publish)
+// A console dead for good leaves standard output to the kernel console, until a publish gives it
+// another endpoint, where the next send is taken.
+TEST_F(ConsoleLive, a_stdout_back_with_the_kernel_follows_the_next_publish)
 {
     ASSERT_NO_FATAL_FAILURE(stage(&g_live, true));
     {
@@ -743,8 +744,8 @@ TEST_F(ConsoleLive, a_stdout_on_a_dead_console_follows_the_restarts_publish)
     }
     EXPECT_EQ(endpoint_send(KOS_CAP_STDOUT, reinterpret_cast<uintptr_t>(g_live.buf),
                             sizeof(g_live.buf), KOS_LIMIT_NONE),
-              -KOS_ECONNREFUSED)
-        << "a send was taken by a console whose task ended";
+              -KOS_EBADF)
+        << "standard output still names a console nobody can serve";
     Endpoint* const next = endpoint();
     int handle = -1;
     {

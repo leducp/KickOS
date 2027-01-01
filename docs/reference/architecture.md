@@ -1944,9 +1944,10 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   table has cap-gen 0 in every slot, so
   on a fresh table `handle == index`; delegation places delegated cap `i` at the new task's index
   `KOS_SPAWN_DELEGATED_CAP0 + i` (`KICKOS_CAP_FIRST_DYNAMIC + i`, today `i + 1`, so a default grant
-  list fills the first dynamic slots and the task's own-creates follow it). Index 0 answers once a console is published, in a thread
-  created before that as in a later one (`console.md`); before any publish it names nothing, and a
-  plain app needs no manifest, its output going to the kernel console through `kos_kconsole_write`.
+  list fills the first dynamic slots and the task's own-creates follow it). Index 0 answers while a console is published, in a thread
+  created before that as in a later one (`console.md`). Before any publish, and once the published console is gone
+  for good, it names nothing, and output goes to the kernel console through `kos_kconsole_write`. A plain app
+  needs no manifest.
   Delegation rides
   `kos_task_params.caps` (each entry `(source_cap, rights_mask)`),
   requires the source cap carry `CAP_TRANSFER`, and NARROWS rights subset-only (`copy.rights =
@@ -1965,10 +1966,10 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   together, and the reservation carries the owning task's generation for the same reason a
   handle does.
 - **Low-barrier is a hard constraint.** A plain app never writes a capability manifest: its
-  standard output is at reserved index 0 once a console is published, whoever created it, and
-  nothing is there before -- `write`/`printf` reach
-  the kernel console through its syscall until then, and the console service through index 0
-  after, with no fall back to the kernel console (`console.md`). Customization is opt-in
+  standard output is at reserved index 0 while a console is published, whoever created it, and
+  nothing is there before, nor once that console is gone for good -- `write`/`printf` reach the console service
+  through index 0 where it names one, and the kernel console through its syscall where it names nothing
+  (`console.md`). Customization is opt-in
   delegation. Do not resurrect CapDL-manifest-to-boot friction -- the exact seL4 pain KickOS
   exists to avoid.
 
@@ -2042,10 +2043,9 @@ board file names (a composition reaches it as `/raw/console`). Because two
 drivers cannot share one peripheral, an ownership axis `g_console_state`
 (KERNEL_OWNED / HANDING_OFF / USER_OWNED / RECLAIMED / PANICKED) gates `console_emit` ahead of its buffered-vs-sync
 decision: in USER_OWNED the kernel touches the device on no path (RTT still carries kernel
-output). From the publish on, a user write to the kernel console is refused (`-KOS_EBUSY`), a
-reclaim and a panic included: the device comes back to the kernel, unless the hand-over is
-undone before a driver took it. After a reclaim, a holder of `AUTH_CONSOLE` may write there too, so the init
-can say why a console did not start. The driver's creator
+output). From the publish on, a user write to the kernel console is refused (`-KOS_EBUSY`), until the
+kernel has the device back from a dead driver or the hand-over is undone. Any thread may then write there, up to
+the next publish, and standard output goes back there once nobody can start another driver. The driver's creator
 hands the console over by its own call, `kos_console_publish`, gated on `AUTH_CONSOLE`, and then
 creates the driver: the call **relinquishes** the buffered
 path via `console_tx_deinit` (flush, disable the TX interrupt, detach/NVIC-mask, disarm), takes a

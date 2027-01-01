@@ -457,8 +457,8 @@ namespace kickos
             EXPECT_EQ(g_console_reclaimed, 1u);
             {
                 IrqLock lock;
-                EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_ENDED)
-                    << "the console still takes sends after its task ended";
+                EXPECT_EQ(cap_console_endpoint(), nullptr)
+                    << "standard output still names a console nobody can serve";
             }
         }
 

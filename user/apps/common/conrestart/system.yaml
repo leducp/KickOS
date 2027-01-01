@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# testcon serving stdout for two lines, with one restart, and main, which prints through each of its
+# condrv serving stdout for two lines, with one restart, and main, which prints through each of its
 # two instances and runs above the first while it serves.
 
 version: 1
@@ -10,8 +10,9 @@ ends: main
 
 tasks:
   - name: console
-    program: testcon
-    args: [/svc/console, "2"]
+    program: condrv
+    args: [/dev/uart0, /svc/console, "2"]
+    devices: [/raw/console]
     serves: /svc/console
     priority: 12
     budgets: { threads: 1 }
@@ -24,3 +25,9 @@ tasks:
     uses: [{ path: /svc/console, rights: [write] }]
     watches: [console]
     authority: [system, tasks]
+
+  # Started by main once the console is gone for good.
+  - name: plain
+    program: conrestart_plain
+    priority: 2
+    start: on_request

@@ -557,7 +557,7 @@ namespace kickos
             ASSERT_NE(e, nullptr);
             end(e);
             EXPECT_EQ(first->console, EP_CONSOLE_NONE) << "the first endpoint is still a console";
-            EXPECT_EQ(second->console, EP_CONSOLE_ENDED);
+            EXPECT_NE(second->console, EP_CONSOLE_SERVED);
         }
     }
 }

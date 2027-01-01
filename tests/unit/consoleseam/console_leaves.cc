@@ -11,6 +11,7 @@
 #include <kickos/arch/arch.h>
 #include <kickos/kernel.h>
 #include <kickos/sched.h>
+#include <kickos/sync.h>
 
 namespace consoleleaves
 {
@@ -60,6 +61,14 @@ namespace kickos
 {
     __attribute__((weak)) Thread* cap_stdout_restore(bool, Held) { return nullptr; }
     __attribute__((weak)) Thread* cap_console_serve(Held) { return nullptr; }
+    __attribute__((weak)) Thread* wq_peek_highest(List&) { return nullptr; }
+    __attribute__((weak)) void console_line_give(Thread*, List&, bool others, Held held)
+    {
+        if (others)
+        {
+            console_wake(held);
+        }
+    }
     namespace sched
     {
         __attribute__((weak)) void resched_after_lend(Thread*, Held) {}

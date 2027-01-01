@@ -387,15 +387,15 @@ namespace
     {
         char const* s = "# [svc] kconsole_write arg/return roundtrip (not a delivery check)\n";
         size_t const n = strlen(s);
-        int32_t const took = KICKOS_KCONSOLE_MEASURED(ANSWER, s, n);
+        int32_t const took = kos_kconsole_write(s, n, 0u);
         TAP_CHECK(console_count_ok(took, n));
         write_rest(s, n, took);
         // A len-0 write is a legitimate 0 (sys.h).
-        TAP_CHECK(KICKOS_KCONSOLE_MEASURED(ANSWER, s, 0) == 0);
+        TAP_CHECK(kos_kconsole_write(s, 0, 0u) == 0);
         // The prefix must itself be a whole line or the TAP stream is malformed.
         char const* pfx = "# [svc] len-honoured prefix\nTRAILING-MUST-NOT-APPEAR";
         size_t const cut = strlen("# [svc] len-honoured prefix\n");
-        int32_t const cut_took = KICKOS_KCONSOLE_MEASURED(ANSWER, pfx, cut);
+        int32_t const cut_took = kos_kconsole_write(pfx, cut, 0u);
         TAP_CHECK(console_count_ok(cut_took, cut));
         write_rest(pfx, cut, cut_took);
 
@@ -4340,7 +4340,7 @@ namespace
         for (int i = 0; i < IBUS_SUBJECTS; i++)
         {
             g_ibus_rc[i] =
-                KICKOS_KCONSOLE_MEASURED(ANSWER, reinterpret_cast<void const*>(at[i]), 3u);
+                kos_kconsole_write(reinterpret_cast<void const*>(at[i]), 3u, 0u);
         }
     }
     void t_ibus_buffer_refused()
@@ -4750,7 +4750,7 @@ namespace
     {
         size_t const lit_len = strlen(CD_LIT);
         int32_t const lit_took
-            = KICKOS_KCONSOLE_MEASURED(ANSWER, CD_LIT, lit_len);
+            = kos_kconsole_write(CD_LIT, lit_len, 0u);
         g_cd_lit_rc = lit_took;
         write_rest(CD_LIT, lit_len, lit_took);
 
@@ -4777,7 +4777,7 @@ namespace
             }
             // Bogus console buffer: rejected, and never read (a wrong-accept would return 8,
             // having read memory the caller cannot reach).
-            g_cd_bad_rc[i] = KICKOS_KCONSOLE_MEASURED(ANSWER, bad, 8);
+            g_cd_bad_rc[i] = kos_kconsole_write(bad, 8, 0u);
             // Bogus NAME pointer: the kernel must bound the walk (no fault), drop the
             // name, and still spawn the child.
             hand(g_cd_kidnote);

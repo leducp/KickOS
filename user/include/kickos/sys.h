@@ -27,58 +27,23 @@ extern "C"
 // A call that answers a new capability stores KOS_CAP_NONE there before it enters the kernel, so that
 // fault comes with nothing created.
 
-// Debug console: unbuffered, straight at the kernel console, which is the users' until a console
-// is published. NOT stdout: ordinary output is libc stdio over a userspace console driver. The
-// write(2) shape: returns bytes written (a len-0 write is a legitimate 0), or with none completed
-// -KOS_EBUSY once a console was published or a panic took the device, a driver's death and its
-// reclaim included, but for a caller holding KOS_AUTH_CONSOLE, which a reclaimed console takes until the next
-// publish; -KOS_EFAULT for a buffer the caller cannot read, or -KOS_ECANCELED for a
-// writer cancelled while it waited. A full transmit ring makes it WAIT, with no bound, as a pipe's
-// writer waits. THE COUNT CAN BE SHORT: the walk stops at the first byte the console cannot take.
-// A page unmapped mid-write stops it too, the chunks spanning no lock. With KOS_KCONSOLE_NOWAIT in
-// `flags` it never waits: it is answered -KOS_EAGAIN instead, and any other flag is refused
-// -KOS_EINVAL.
-// It is the raw call: a line written while the caller's own task holds the console's registers
-// is reported taken and dropped.
+// The kernel console, unbuffered: any thread may write there while the kernel has the console device,
+// which is until a console driver is published and again from its death to the next publish. Ordinary
+// output is kos_print or stdio, which goes to the driver where there is one.
+// Returns the bytes written, as write(2) does, or where none was:
+//   -KOS_EBUSY     a console driver has the device, or a panic took it
+//   -KOS_EFAULT    a buffer the caller cannot read
+//   -KOS_ECANCELED the writer was cancelled while it waited
+//   -KOS_EAGAIN    KOS_KCONSOLE_NOWAIT is set in `flags` and the write would wait
+//   -KOS_EINVAL    any other flag
+// A full transmit ring makes it wait, with no bound, as a pipe's writer waits. The count can be short:
+// the write stops at the first byte the console cannot take. A line written while the caller's own task
+// holds the console's registers is reported taken and dropped.
 int32_t kos_kconsole_write(void const* buf, size_t len, uint32_t flags);
-// An app writes through kos_print or stdio. The raw call drops what no route carries and leaves
-// a short count's rest to its caller, so an app spells it only where its drop, its answer or its
-// wait is what the app measures, and states which at the call:
-// KICKOS_KCONSOLE_MEASURED(DROP, buf, len), or ANSWER, or WAIT. Defined ahead of the poison below,
-// it still reaches the raw call.
-enum kos_kconsole_measure
-{
-    KOS_KCONSOLE_MEASURES_DROP,
-    KOS_KCONSOLE_MEASURES_ANSWER,
-    KOS_KCONSOLE_MEASURES_WAIT
-};
-#define KICKOS_KCONSOLE_MEASURED(what, buf, len)                                                  \
-    ((void)KOS_KCONSOLE_MEASURES_##what, kos_kconsole_write((buf), (len), 0u))
-#ifdef __cplusplus
-extern "C++"
-{
-    namespace kickos
-    {
-        struct WriteResult;
-        inline WriteResult kconsole_offer(char const* s, size_t n);
-        // The raw call for <kickos/sys/emit.h>'s kernel console route alone, which every app's
-        // stdout may reach, named ahead of the poison.
-        class KconsoleRaw
-        {
-            static constexpr int32_t (*write)(void const*, size_t, uint32_t) = &kos_kconsole_write;
-            friend WriteResult kconsole_offer(char const* s, size_t n);
-        };
-    }
-}
-#endif
-// Every TU of an image's executable target, in tree or out, is an app's (<kickos/app.h>).
-#if defined(KICKOS_APP_IMAGE)
-#pragma GCC poison kos_kconsole_write
-#endif
 
 // The whole of s to this thread's stdout, as libc's write(1) sends it (kickos::stdout_write,
-// sys/emit.h): through the console its capability 0 names, else the kernel console until a
-// console is published, waiting out a full ring. A task that set O_NONBLOCK (fcntl) stops at the
+// sys/emit.h): to the driver its capability 0 names, else to the kernel console, waiting out a full
+// ring. A task that set O_NONBLOCK (fcntl) stops at the
 // first byte that would make it wait, and a refusal of either route ends it; the rest is dropped.
 void kos_print(char const* s);
 

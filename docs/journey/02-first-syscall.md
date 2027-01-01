@@ -62,8 +62,8 @@ in: `kos_print`, the C library's `write`, and the test harness.
 threads use to pass messages; when a console driver runs in userspace, it receives on the other
 side. The send goes through `stdout_send`, which passes the deadline `KOS_NEVER` (or `KOS_POLL`
 for a task that set `O_NONBLOCK`). Only an empty handle 0 (`-KOS_EBADF`) sends the bytes to the
-kernel's own debug console instead. Every other refusal ends the write, an endpoint nobody can
-serve any more (`-KOS_ECONNREFUSED`) included:
+kernel's own debug console instead: no console driver was published, or the last one is gone for good. Every
+other refusal ends the write:
 
 ```
         int32_t const r = stdout_send(s + sent, chunk, nonblock);
@@ -77,6 +77,7 @@ serve any more (`-KOS_ECONNREFUSED`) included:
         {
             return {sent, r};
         }
+        // ...
         WriteResult const k = kconsole_offer(s + sent, total - sent);
 ```
 
@@ -715,8 +716,7 @@ through semihosting, and on the F411 `arch/arm/chip/stm32f411/chip_stm32f411.cc`
    empty, so which test refuses it first, the empty slot or the generation? Check both with
    `break kickos::cap_resolve_e if cap_handle == 40` (and the second value) and `finish`.
 2. In a scratch app, write to a kernel address through the public kernel console writer:
-   `kickos::kconsole_offer(reinterpret_cast<char const*>(0x20004000), 4)` (the raw
-   `kos_kconsole_write` is poisoned in app code). Predict the `error` field of the result and the
+   `kos_kconsole_write(reinterpret_cast<char const*>(0x20004000), 4, 0)`. Predict what it returns and the
    function that decides it. In gdb, `finish` out of `kickos::user_readable_ok` and read the answer.
 3. At the `svc_trampoline` stop, `x/8wx $sp-32` shows the frame the exception return popped a
    moment ago, the one `SVC_Handler` built on the kernel block. Which word holds

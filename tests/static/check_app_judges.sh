@@ -818,18 +818,19 @@ tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||key|drop|HOW TO R
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||key|drop|both absent ==|
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||arm|after|park arm:|[reclaimwit] drain arm: kickos_terminate follows the LIVE record, written
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||mute|after| 4. the app then|[reclaimwit] MUTE kernel console while the driver holds it
-tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||mute|after|park arm:|[reclaimwit] MUTE kernel console after the driver died
+tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||back|drop|[reclaimwit] BACK a print|
+tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||back|after|[reclaimwit] BACK a print|[reclaimwit] BACK a print once the driver is gone for good
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||sink|after|park arm:|[reclaimwit] routed through the driver, which discards it
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||reclaimed|drop|kernel: console driver task ended|
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||reclaimed|after|kernel: console driver task ended|kernel: console driver task ended, console reclaimed
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||live|drop|  [reclaimwit] LIVE |
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||live|after|  [reclaimwit] LIVE |  [reclaimwit] LIVE PASS reclaim fired
-tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||verdict|swap|LIVE PASS reclaim fired|LIVE FAIL 0 58 0 -111
+tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||verdict|swap|LIVE PASS reclaim fired|LIVE FAIL 0 58 0 -9
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||arm|after|drain arm:|[reclaimwit] park arm: the LIVE record is the last line of the app
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||drain-tail|swap|<<<DRAIN-END>>>|<<<DRAIN-
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||reclaimed|drop|kernel: console driver task ended|
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||live|drop|  [reclaimwit] LIVE |
-tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||verdict|swap|LIVE PASS 0123456789abcdef <<<DRAIN-END>>>|LIVE FAIL 0 58 0 -111
+tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||verdict|swap|LIVE PASS 0123456789abcdef <<<DRAIN-END>>>|LIVE FAIL 0 58 0 -9
 tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||arm|drop|init arm: the init faults|
 tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||mute|after|init arm: the init faults|[reclaimwit] MUTE kernel console while the driver holds it
 tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||sink|after|init arm: the init faults|[reclaimwit] routed through the driver, which discards it

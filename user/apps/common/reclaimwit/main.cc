@@ -3,8 +3,9 @@
 //
 // Board-agnostic witness that arch_console_reclaim gives the console back to the kernel when a
 // published console driver is slain, and (KICKOS_RW_MODE 1) that kickos_terminate drains the
-// console before the core stops. Past the publish no user line reaches the wire, so the verdict
-// is main's own task panic, whose record only the console the kernel took back carries.
+// console before the core stops. While the driver lives no user line reaches the wire. Once it is
+// dead, with nobody to start another, main's print reaches it again, and its own task panic carries
+// the verdict in a record only the console the kernel took back writes.
 
 #include <kickos/board_config.h>
 #include <kickos/kos.h>
@@ -41,7 +42,7 @@ namespace
 
     void kconsole_raw(char const* s)
     {
-        (void)KICKOS_KCONSOLE_MEASURED(ANSWER, s, strlen(s));
+        (void)kos_kconsole_write(s, strlen(s), 0u);
     }
 
     void print_reading_key(void)
@@ -52,8 +53,8 @@ namespace
         kos::print("[reclaimwit]  2. the app now publishes the console to a driver it spawns\n");
         kos::print("[reclaimwit]  3. that driver never writes to a console, so the wire must go\n");
         kos::print("[reclaimwit]     silent: a MUTE line below must occur ZERO times\n");
-        kos::print("[reclaimwit]  4. the app then SLAYS the driver and ends its task with a\n");
-        kos::print("[reclaimwit]     panic, whose LIVE record only the kernel writes\n");
+        kos::print("[reclaimwit]  4. the app then SLAYS the driver, prints a BACK line and ends\n");
+        kos::print("[reclaimwit]     its task with a panic, whose LIVE record the kernel writes\n");
         kos::print("[reclaimwit]  5. LIVE present + MUTE absent == arch_console_reclaim fired.\n");
         kos::print("[reclaimwit]     MUTE present == the publish never took, verdict void.\n");
         kos::print("[reclaimwit]     both absent == the reclaim did not fire, console still "
@@ -107,11 +108,11 @@ int main(int, char**)
         return 1;
     }
 
-    // From here main writes as a task that may hand no console over, which a reclaimed console refuses.
+    // From here main writes as a task that may hand no console over.
     int const narrow_rc = kos_cap_narrow(KOS_CAP_AUTHORITY, KOS_AUTH_TASKS);
 
     // Main's own WAIT and HANDOUT must go, or the endpoint still receives, or may again, once
-    // the driver is dead. The kernel's stdout ref keeps the endpoint alive.
+    // the driver is dead, and standard output does not go back to the kernel console.
     int const close_rc = kos_handle_close(ep);
 
     kconsole_raw("[reclaimwit] MUTE kernel console while the driver holds it\n");
@@ -127,19 +128,19 @@ int main(int, char**)
     // already been attempted.
     int const slay_rc = kickos::apps::slay_until_dead(drv_task, kos::after(SLAY_BOUND));
 
-    // The driver's task is dead and nothing holds WAIT or HANDOUT, so this refuses at once.
+    // The driver's task is dead and nothing holds WAIT or HANDOUT, so standard output names no
+    // endpoint any more.
     char const dead = 'x';
-    int32_t const refused_rc = kos_send(KOS_CAP_STDOUT, &dead, 1, KOS_NEVER);
-
-    kconsole_raw("[reclaimwit] MUTE kernel console after the driver died\n");
+    int32_t const empty_rc = kos_send(KOS_CAP_STDOUT, &dead, 1, KOS_NEVER);
+    kos::print("[reclaimwit] BACK a print once the driver is gone for good\n");
 
     bool const ok = (narrow_rc == 0 and close_rc == 0 and serve_rc == static_cast<int32_t>(sizeof(served) - 1u)
-                     and slay_rc == 0 and refused_rc == -KOS_ECONNREFUSED);
+                     and slay_rc == 0 and empty_rc == -KOS_EBADF);
     if (not ok)
     {
         char verdict[64];
         ksnprintf(verdict, sizeof(verdict), "[reclaimwit] LIVE FAIL %d %d %d %d", close_rc,
-                  static_cast<int>(serve_rc), slay_rc, static_cast<int>(refused_rc));
+                  static_cast<int>(serve_rc), slay_rc, static_cast<int>(empty_rc));
         kos_panic(verdict);
     }
 #if KICKOS_RW_MODE == 1

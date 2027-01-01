@@ -8,13 +8,13 @@
 # the board's console PL011, five writes per instance, and is restarted once; a writer prints
 # thirty numbered lines and its return ends the system.
 #
-# The capture passes on the first lines of the thirty, up to the last one served, each once, in order and
-# with none missing: a line written while the driver restarts waits for it; on two instances, each
+# The capture passes on the thirty lines, each once and in order: a line written while the driver restarts
+# waits for it, and one written once the driver is gone for good goes to the kernel console; on two
+# instances, each
 # marking its start and its end on the wire itself, the second starting after the first ended; on a
-# line of the writer between each instance's marks, which only that instance can have written; on NO line of the writer after the second end, the kernel
-# console given back at that death carrying no line of a user but the init; on the init's report of that
-# death reaching that console; and on the system ending with the writer's status, 0, which says its
-# lines past the driver's end were refused, each with ECONNREFUSED.
+# line of the writer between each instance's marks, which only that instance can have written; on a line of
+# the writer after the second end, on the console the kernel took back; on the init's report of that
+# death there too; and on the system ending with the writer's status, 0, which says no line was refused.
 #
 # Each instance stops the UART and writes one byte into it, which QEMU's guest-error log names.
 # The log must hold those two bytes and no other: the kernel's reclaim restarts the UART. The
@@ -113,17 +113,10 @@ _prev=0
 _in1=0
 _in2=0
 _after=0
-_missing=0
 _k=1
 while [ "$_k" -le "$LINES" ]; do
     count_literal "conwit: line $_k out"
-    [ "$KOS_COUNT" -le 1 ] || fail "line $_k of the writer reached the wire $KOS_COUNT time(s)"
-    if [ "$KOS_COUNT" -eq 0 ]; then
-        [ "$_missing" -ne 0 ] || _missing=$_k
-        _k=$((_k + 1))
-        continue
-    fi
-    [ "$_missing" -eq 0 ] || fail "line $_missing of the writer is lost, and line $_k reached the wire"
+    [ "$KOS_COUNT" -eq 1 ] || fail "line $_k of the writer reached the wire $KOS_COUNT time(s)"
     _at="$(line_of "$_k")"
     [ -n "$_at" ] || fail "line $_k of the writer is not a whole line of the capture"
     [ "$_at" -gt "$_prev" ] || fail "line $_k of the writer precedes line $((_k - 1))"
@@ -141,14 +134,12 @@ while [ "$_k" -le "$LINES" ]; do
 done
 [ "$_in1" -gt 0 ] || fail "the first instance served none of the writer's lines"
 [ "$_in2" -gt 0 ] || fail "the restarted instance served none of the writer's lines"
-[ "$_after" -eq 0 ] || fail "$_after line(s) of the writer reached the console the kernel took back at the restarted instance's end"
+[ "$_after" -gt 0 ] || fail "no line of the writer reached the console the kernel took back at the restarted instance's end"
 if [ "$RC" -eq 124 ]; then
     fail "the system never ended (timed out)"
 fi
-[ "$RC" -ne 1 ] || fail "no line of the writer was refused, so none was written past the driver's end"
-[ "$RC" -ne 2 ] || fail "a line of the writer was refused with an errno other than ECONNREFUSED"
 if [ "$RC" -ne 0 ]; then
-    fail "the system ended with status $RC, not 0"
+    fail "the system ended with status $RC, not 0: that many lines of the writer were refused"
 fi
 echo "PASS: the console driver served $_in1 line(s), died, was restarted through a second handover and \
-served $_in2, and every line past its end was refused; no line twice, in order"
+served $_in2, and the kernel console took the last $_after; no line lost or twice, in order"

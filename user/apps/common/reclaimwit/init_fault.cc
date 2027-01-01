@@ -51,7 +51,7 @@ namespace
             create("main", "main", parked);
 
             char const mute[] = "[reclaimwit] MUTE kernel console while the driver holds it\n";
-            (void)KICKOS_KCONSOLE_MEASURED(ANSWER, mute, sizeof(mute) - 1u);
+            (void)kos_kconsole_write(mute, sizeof(mute) - 1u, 0u);
             // Each send returns once its task has taken the line. This thread parks in the second, so
             // the driver, above main, is back in its receive when main takes the byte.
             char const served[] = "[reclaimwit] routed through the driver, which discards it\n";
