@@ -57,6 +57,20 @@ namespace
         r32(iocr) = v;
     }
 
+    // What a driver left in the transmit FIFO, which the kernel leaves off and empty.
+    bool tx_wait_fifo()
+    {
+        for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
+        {
+            uint32_t const fifo = r32(CONSOLE + u::off::TRBSR);
+            if ((fifo & ru::TRBSR_TEMPTY) != 0u and (fifo & ru::TRBSR_TBUS) == 0u)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool tx_wait_ready()
     {
         for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
@@ -215,10 +229,10 @@ bool kickos_xmc_usic_write(char const* buf, size_t n)
 // fPERIPH tracks a clock-select, so the baud MUST be re-derived after a retune, and no byte may
 // be mid-shift at the old baud. Both run under the caller's IrqLock.
 //
-// flush_sync waits, bounded, for the buffer->shifter handoff and then the shifter to empty.
+// flush_sync waits, bounded, for the FIFO, the buffer->shifter handoff and then the shifter to empty.
 void arch_console_flush_sync(void)
 {
-    if (tx_wait_ready())
+    if (tx_wait_fifo() and tx_wait_ready())
     {
         (void)tx_wait_idle();
     }

@@ -3,13 +3,14 @@
 //
 // The XMC4800 USIC engines route their events onto the service request their config's line index
 // names: the SSC engine (system/driver/xmc4800/spi_usic.cc) its receive events, the UART
-// backend (system/driver/xmc4800/uart_usic.cc) its transmit-buffer event, onto the first one its task
-// holds where the config names none. Each opens a host buffer
+// backend (system/driver/xmc4800/uart_usic.cc) the event of its transmit FIFO, onto the first one its
+// task holds where the config names none. Each opens a host buffer
 // as its window, prefilled with a sentinel, over window_fake.h and the fakes below, which hand the
 // buffer out at one place and take that place in every peripheral call. The SSC engine's open is
 // refused with the handle closed, whichever step refuses it. The UART backend's regs
 // rules ride the same buffer: a refused open leaves regs 0, a close zeroes it, and a close the
-// platform denies keeps it.
+// platform denies keeps it. Its writes run over a model of the FIFO that drains at any access, and
+// leave either nothing behind or an interrupt to come.
 
 #include <kickos/driver/held_line.h>
 #include <kickos/driver/spi.h>
@@ -28,7 +29,10 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
+#include <random>
 #include <stdint.h>
+#include <string>
 #include <string.h>
 
 namespace ru = kickos::xmc::reg::usic;
@@ -40,7 +44,36 @@ namespace
     constexpr uint32_t SENTINEL = 0xA5A5A5A5u;
     constexpr uint32_t PERIPH_HZ = 72000000u;
 
-    alignas(512) uint32_t g_window[0x200u / 4u];
+    // Both channels of a module; the window is g_channel's.
+    alignas(1024) uint32_t g_module[0x400u / 4u];
+    uint32_t* g_window = g_module;
+    constexpr uint32_t WINDOW_BYTES = 0x200u;
+    constexpr uint32_t FIFO_WORDS = 32u;
+    constexpr uint32_t FIFO_LOW = 8u;
+
+    // A transmit FIFO on the window where `on`. Before each access to it, `gone` says how many of its
+    // words have left meanwhile.
+    struct Fifo
+    {
+        bool on = false;
+        uint32_t level = 0u;
+        uint32_t events = 0u;
+        std::string taken;
+        std::function<uint32_t()> gone;
+
+        void leave(uint32_t words)
+        {
+            for (; words != 0u and level != 0u; words--)
+            {
+                level--;
+                if (level + 1u == FIFO_LOW and (g_window[ru::off::TBCTR / 4u] & ru::TBCTR_STBIEN) != 0u)
+                {
+                    events++;
+                }
+            }
+        }
+    };
+    Fifo g_fifo;
 
     constexpr char DEVICE[] = "/raw/usic0/ch1";
     constexpr uint32_t PLACE = 4u;
@@ -63,11 +96,12 @@ namespace
 
     void prefill()
     {
-        for (uint32_t& w : g_window)
+        for (uint32_t& w : g_module)
         {
             w = SENTINEL;
         }
-        g_held = {PLACE, reinterpret_cast<uintptr_t>(g_window), sizeof(g_window), KOS_WINDOW_DEVICE,
+        g_fifo = {};
+        g_held = {PLACE, reinterpret_cast<uintptr_t>(g_window), WINDOW_BYTES, KOS_WINDOW_DEVICE,
                   DEVICE};
     }
 
@@ -98,6 +132,14 @@ uint32_t mmio_read(uintptr_t addr, uint32_t width)
 {
     EXPECT_EQ(width, 4u);
     kickos::test::uart::block_access();
+    if (g_fifo.on)
+    {
+        g_fifo.leave(g_fifo.gone());
+        if (addr == reinterpret_cast<uintptr_t>(g_window) + ru::off::TRBSR)
+        {
+            return g_fifo.level << ru::TRBSR_TBFLVL_SHIFT;
+        }
+    }
     return *reinterpret_cast<volatile uint32_t*>(addr);
 }
 
@@ -105,6 +147,17 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 {
     EXPECT_EQ(width, 4u);
     kickos::test::uart::block_access();
+    if (g_fifo.on)
+    {
+        g_fifo.leave(g_fifo.gone());
+        if (addr == reinterpret_cast<uintptr_t>(g_window) + ru::off::IN0)
+        {
+            ASSERT_LT(g_fifo.level, FIFO_WORDS) << "a store to a full FIFO";
+            g_fifo.level++;
+            g_fifo.taken += static_cast<char>(value);
+            return;
+        }
+    }
     *reinterpret_cast<volatile uint32_t*>(addr) = value;
 }
 
@@ -212,6 +265,13 @@ namespace
 
     struct kos_uart_stats g_stats;
 
+    // 32 words, told as the level leaves 8, its interrupt off.
+    uint32_t fifo_setting(uint32_t line, uint32_t first = 0u)
+    {
+        return (first << ru::FIFO_DPTR_SHIFT) | (5u << ru::FIFO_SIZE_SHIFT) | (FIFO_LOW << ru::FIFO_LIMIT_SHIFT)
+               | (line << ru::TBCTR_STBINP_SHIFT);
+    }
+
     int32_t uart_open_on(uint16_t index, char const* device = nullptr)
     {
         prefill();
@@ -256,9 +316,8 @@ TEST(UsicRoute, the_uart_s_transmit_event_goes_to_the_service_request_the_line_i
     for (uint16_t index = 0; index <= ru::INPR_SR_LAST; index++)
     {
         EXPECT_GT(uart_open_on(index), 0) << index;
-        EXPECT_EQ(word(ru::off::INPR),
-                  (SENTINEL & ~ru::INPR_TBINP_MASK) | (static_cast<uint32_t>(index) << ru::INPR_TBINP_SHIFT))
-            << index;
+        EXPECT_EQ(word(ru::off::TBCTR), fifo_setting(index)) << index;
+        EXPECT_EQ(word(ru::off::CCR), ru::CCR_MODE_ASC) << "no interrupt of its own beside the FIFO's";
     }
 }
 
@@ -275,9 +334,9 @@ TEST(UsicRoute, the_uart_s_transmit_event_goes_to_the_first_line_the_task_holds_
         g_held_of = nullptr;
         EXPECT_GT(uart_open_on(0u, named.device), 0);
         EXPECT_STREQ(g_held_of, named.asked);
-        EXPECT_EQ(word(ru::off::INPR), (SENTINEL & ~ru::INPR_TBINP_MASK) | (4u << ru::INPR_TBINP_SHIFT));
+        EXPECT_EQ(word(ru::off::TBCTR), fifo_setting(4u));
         EXPECT_GT(uart_open_on(2u, named.device), 0);
-        EXPECT_EQ(word(ru::off::INPR), (SENTINEL & ~ru::INPR_TBINP_MASK) | (2u << ru::INPR_TBINP_SHIFT));
+        EXPECT_EQ(word(ru::off::TBCTR), fifo_setting(2u));
         g_first_held = 0u;
     }
 }
@@ -285,8 +344,18 @@ TEST(UsicRoute, the_uart_s_transmit_event_goes_to_the_first_line_the_task_holds_
 TEST(UsicRoute, a_uart_line_index_past_the_module_s_service_requests_is_refused_before_a_store)
 {
     EXPECT_EQ(uart_open_on(static_cast<uint16_t>(ru::INPR_SR_LAST + 1u)), -KOS_EINVAL);
-    EXPECT_EQ(word(ru::off::INPR), SENTINEL);
+    EXPECT_EQ(word(ru::off::TBCTR), SENTINEL);
     EXPECT_EQ(word(ru::off::CCR), SENTINEL);
+}
+
+TEST(UsicRoute, the_two_channels_of_a_module_take_a_half_of_its_fifo_each)
+{
+    g_window = g_module + WINDOW_BYTES / 4u;
+    EXPECT_GT(uart_open_on(1u), 0);
+    EXPECT_EQ(word(ru::off::TBCTR), fifo_setting(1u, FIFO_WORDS));
+    g_window = g_module;
+    EXPECT_GT(uart_open_on(1u), 0);
+    EXPECT_EQ(word(ru::off::TBCTR), fifo_setting(1u));
 }
 
 TEST_F(UsicSpiPlace, the_peripheral_calls_take_the_place_and_an_empty_one_is_ebadf)
@@ -437,7 +506,7 @@ TEST_F(UsicUartRegs, a_request_that_rounds_to_another_setting_is_refused_before_
     EXPECT_EQ(engine::open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP)
         << "a rate it cannot read back";
     EXPECT_EQ(word(ru::off::CCR), SENTINEL);
-    EXPECT_EQ(word(ru::off::INPR), SENTINEL);
+    EXPECT_EQ(word(ru::off::TBCTR), SENTINEL);
 }
 
 TEST_F(UsicUartRegs, a_close_the_platform_denies_keeps_regs_for_a_retry)
@@ -453,6 +522,44 @@ TEST_F(UsicUartRegs, a_close_the_platform_denies_keeps_regs_for_a_retry)
     g_reg_write = RegWrite::STORED;
     EXPECT_EQ(engine::close(&uart_), 0);
     EXPECT_EQ(word(ru::off::CCR), 0u);
+}
+
+TEST_F(UsicUartRegs, a_write_that_leaves_bytes_behind_leaves_an_interrupt_to_come)
+{
+    std::mt19937 rng(48u);
+    for (uint32_t run = 0u; run < 20000u; run++)
+    {
+        UsicBench().power_on();
+        ASSERT_GT(engine::open_window(&uart_, PLACE, nullptr, &cfg_), 0);
+        g_fifo.on = true;
+        g_fifo.level = rng() % (FIFO_WORDS + 1u);
+        uint32_t const most = 1u + rng() % 12u;
+        g_fifo.gone = [&]
+        {
+            if (rng() % 3u != 0u)
+            {
+                return 0u;
+            }
+            return static_cast<uint32_t>(rng() % most);
+        };
+        std::string bytes(rng() % 120u, '\0');
+        for (char& c : bytes)
+        {
+            c = static_cast<char>('a' + rng() % 26u);
+        }
+        int32_t const took = engine::write(&uart_, reinterpret_cast<unsigned char const*>(bytes.data()),
+                                           static_cast<uint32_t>(bytes.size()));
+        ASSERT_GE(took, 0);
+        EXPECT_EQ(g_fifo.taken, bytes.substr(0u, static_cast<size_t>(took))) << run;
+        bool const armed = (word(ru::off::TBCTR) & ru::TBCTR_STBIEN) != 0u;
+        EXPECT_EQ(armed, static_cast<size_t>(took) != bytes.size()) << run;
+        g_fifo.leave(FIFO_WORDS);
+        if (armed)
+        {
+            ASSERT_GE(g_fifo.events, 1u) << run << ": bytes wait and nothing will say that there is room";
+        }
+        g_fifo.on = false;
+    }
 }
 
 namespace kickos::test::uart
