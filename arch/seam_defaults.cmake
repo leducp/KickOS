@@ -67,13 +67,15 @@ uint64_t arch_cpu_clock_set(uint32_t target)
 }]])
 
 kickos_seam_default(arch_diag_led_init [[
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
+    (void)led;
 }]])
 
 kickos_seam_default(arch_diag_led_set [[
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
+    (void)led;
     (void)on;
 }]])
 

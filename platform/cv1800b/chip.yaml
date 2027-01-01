@@ -36,6 +36,7 @@ partition_gate:
     - { window: [0x70000000, 0x8000000], ref: "C906 user manual, 9.1, 10.1 and 16.1.7.9" }
 
 timebase: { hz: { value: 25000000, ref: "measured against U-Boot's timer; the 25 MHz crystal of the board's schematic" } }
+c: { led: [level] }
 family: none
 exits_on_fault: false
 

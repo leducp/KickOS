@@ -27,6 +27,7 @@ protection:
     ranges: [[0x40000000, 0x80000], [0x40080000, 0x7F000]]
 
 data_cache: false
+c: { led: [level] }
 
 family: none
 exits_on_fault: false

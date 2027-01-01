@@ -342,7 +342,8 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     kernels keeps each from losing the other's.
   - `own_devices_only: true` in node 1's composition closes to it every device but its own. `kos_pinmux_set` then answers
     `-KOS_EPERM` there, and the build refuses it pins, and the I2C, SPI, USB and Ethernet controllers, which the kernel there
-    could not stop once their holder is dead. A GPIO port given to it is its registers alone.
+    could not stop once their holder is dead. A GPIO port given to it is its registers alone, and so is the port of the
+    LED its `panic_led` names. The pad must be a GPIO already, as U-Boot leaves the blue LED's.
   - A node that stopped runs again only after a reset of the chip, which resets both.
 - **What this silicon needs that QEMU's `virt` does not:**
   - The loader must enter in machine mode, so its U-Boot is not the stock one (`docs/flashing.md`).
@@ -545,11 +546,12 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   `arch_diag_led_set` drives it. No user call reaches the LED. Where the board file gives the
   LED `kind: addressable` (`esp32c6-wroom`'s WS2812B), the chip drives it through RMT channel 0,
   and the RMT too is a device a task may be granted: the kernel resets the block and takes that
-  channel only at the terminal panic, and on a C6 board whose LED is a plain pin, or that has
-  none, it never touches the RMT (ruled 2026-11-25). On the `amp2` partition only node 0's kernel
-  drives the LED; node 1 links the fallback. A board whose file marks no LED
-  `diagnostic: true` (`qemu`, `microbit`, `pizero2350`, `rx72m`) links the no-op fallback
-  (`arch/seam_defaults.cmake`). What the takeback does not cover:
+  channel only at the terminal panic, and for a LED on a plain pin, or none, it never touches the
+  RMT (ruled 2026-11-25). The composition names the LED (`panic_led`). Without it, the kernel takes
+  the board's `diagnostic: true` one, except on a node of a partition other than node 0, which
+  takes none. A board whose file marks none (`qemu`, `microbit`, `pizero2350`, `rx72m`) blinks
+  nothing by default. The LP core of the ESP32-C6 has no code to drive a LED. What the takeback
+  does not cover:
   - The kernel takes back the pin, not its port. Before the blink it halts its other cores, and
     waits at most 5 s for them before it blinks anyway. Another AMP node is not halted, so a task
     there that holds the LED's port can drive the pin during the blink.
@@ -560,10 +562,11 @@ Boot-image field values, recomputed register bases and the register-level gotcha
 silence a board if they are wrong. Each is checked against the chip source; the manual citations
 are the clean-room derivation the source carries.
 
-**A board's console pins and its diagnostic LED are its board file's**, `platform/<chip>/<board>.yaml`:
-the `console` device and pins, and the one LED marked `diagnostic: true`. The chip code reads them
-from the `board_pins.h` configure writes; it muxes the console pins and takes the LED's pin only
-at the terminal panic, so moving the console or the LED is an edit to the board file alone. The
+**A board's console pins and its LEDs are its board file's**, `platform/<chip>/<board>.yaml`:
+the `console` device and pins, and the LEDs, one of them marked `diagnostic: true`. The chip code
+reads the console from the `board_pins.h` configure writes, and the panic LED from the image, where
+the compose tool puts it. It muxes the console pins, and takes the LED's pin only at the terminal
+panic, so moving the console or a LED is an edit to the board file alone. The
 compose tool gives the console pins to no task while the kernel drives the console. The
 status matrix's LED and console columns repeat them for the reader. The F411 pair's crystal is
 the one wiring fact still hand-written, in `boards/<board>/include/kickos/board_wiring.h`. A pin

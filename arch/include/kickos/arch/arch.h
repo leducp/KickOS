@@ -996,11 +996,13 @@ void arch_console_reclaim(void);
 void arch_console_reclaim_window(uintptr_t* base, size_t* size);
 
 // Optional diagnostic LED, driven only at the terminal panic: its pin is an ordinary GPIO a task
-// may hold until then. The init takes the pin back from whatever state a task left it in (clock
-// gate, mux, direction) and writes no other pin's bits; it runs with interrupts masked, under no
-// lock, possibly while another core runs. Set the lit state with on != 0. Both default to no-op.
-void arch_diag_led_init(void);
-void arch_diag_led_set(int on);
+// may hold until then. `led` is the one of the image's composition, never KICKOS_LED_NONE. The init
+// takes the pin back from whatever state a task left it in (clock gate, mux, direction) and writes
+// no other pin's bits; it runs with interrupts masked, under no lock, possibly while another core
+// runs. Set the lit state with on != 0. Both default to no-op.
+struct kickos_led;
+void arch_diag_led_init(struct kickos_led const* led);
+void arch_diag_led_set(struct kickos_led const* led, int on);
 
 // Optional chip-specific fault details after the CPU frame and status dump.
 // Defaults to no-op.

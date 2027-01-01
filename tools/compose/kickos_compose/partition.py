@@ -18,9 +18,6 @@ from .manifest import read_manifest
 from .subset import File, Report, line_of
 from .supply import FarStdout
 
-# The node whose kernel drives the board's diagnostic LED at its terminal panic.
-LED_NODE = 0
-
 
 class Row:
     """One row of the gate assignment: a region of a region gate, a register of a per-peripheral gate,
@@ -95,7 +92,6 @@ def admit_partition(paths, manifest_path):
     check_pin_lines(files, admitted)
     check_peer_start(files, admitted)
     check_reset_owner(files, admitted, manifest)
-    check_led(files, admitted)
     check_unserved(files, admitted, manifest)
     check_stdout(files, admitted, manifest)
     place_regions(files, admitted, manifest)
@@ -250,45 +246,6 @@ def check_reset_owner(files, admitted, manifest):
                 files[k].refuse(node, "partition.bootloader",
                                 "%s holds `bootloader` on node %d, and node %d owns the chip's reset"
                                 % (task.label(), k, owner))
-
-
-def led_window(made):
-    """(device name, base, end) that LED_NODE's kernel drives the board's diagnostic LED through and no other
-    node may have, or None: the device of an addressable LED, and the port of a level one where the gate is
-    `pmp`, whose chips have no register for one pin: two kernels would each read and write the port's. No chip
-    grants a pin alone, only its whole bank."""
-    board = made.board
-    if board is None or board.diag_led is None:
-        return None
-    chip = made.chip
-    pin, active, kind = board.diag_led
-    if kind == "addressable" and chip.addressable_led in chip.devices:
-        device = chip.devices[chip.addressable_led]
-        return (device.name, device.window[0], device.window[0] + device.window[1])
-    if kind != "addressable" and is_pmp(chip):
-        name, base, size = port_window(chip, pin)
-        return (name, base, base + size)
-    return None
-
-
-def check_led(files, admitted):
-    """partition.led: a node other than LED_NODE that has the device the board's diagnostic LED is driven
-    through, granted or for the interrupt of a pin. LED_NODE's kernel drives it at its terminal panic."""
-    for k, made in enumerate(admitted):
-        window = led_window(made)
-        if k == LED_NODE or window is None:
-            continue
-        name, base, end = window
-        held = [(grant, "holds", grant.base, grant.end()) for grant in mem_grants(made) if grant.space == "mem"]
-        if is_pmp(made.chip):
-            held.extend((line, "takes", port, port + size)
-                        for _, line, port, size in pin_ports(made.chip, [(k, line) for task in made.tasks
-                                                                         for line in task.lines]))
-        for item, verb, start, stop in held:
-            if start < end and base < stop:
-                files[k].refuse(item.node, "partition.led",
-                                "%s %s `%s` on node %d, and node %d's kernel drives the board's diagnostic LED through "
-                                "`%s` at its terminal panic" % (item.task.label(), verb, item.path, k, LED_NODE, name))
 
 
 def check_unserved(files, admitted, manifest):
@@ -591,6 +548,13 @@ def port_window(chip, pin):
     return device.name, function_window(chip, function), device.window[1]
 
 
+def panic_led_port(made):
+    """(base, size) of the port this node's kernel drives its panic LED through, or None."""
+    if made.panic_led is None:
+        return None
+    return port_window(made.chip, made.panic_led[0])[1:]
+
+
 def is_pmp(chip):
     return chip.partition_gate is not None and chip.partition_gate.kind == "pmp"
 
@@ -598,8 +562,9 @@ def is_pmp(chip):
 def pmp_rows(chip, manifest, grants, lines, nodes, refuse, closed):
     """What each node's locked PMP entries say, node by node, in the order a core checks them. Node 0's close
     each peer's slice to it, and the rest is open. Any other node's list what it may touch, its slice and every
-    device, and the rest is closed: a node of `closed` has its own devices alone. A device has one node all the
-    same, so each kernel's rows close the others' to the windows its tasks ask for."""
+    device, and the rest is closed: a node of `closed` has its own devices alone, the port of its panic LED
+    among them. A device has one node all the same, so each kernel's rows close the others' to the windows its
+    tasks ask for."""
     if manifest.amp_slices is None or manifest.amp_window is None:
         return []
     held = [(k, grant.base, grant.size, grant, "`%s`" % grant.path) for k, grant in grants]
@@ -627,8 +592,11 @@ def pmp_rows(chip, manifest, grants, lines, nodes, refuse, closed):
             rows.append(Row(0, k, manifest.amp_slices[k][0], manifest.amp_slices[k][1], "rwx", what="its slice"))
         if k in closed:
             shared = [Row(0, k, w.base, w.size, "rw", what=w.label) for w in chip.partition_gate.every_node]
+            own = {(base, size): made for (j, base, size), made in devices.items() if j == k}
+            if closed[k] is not None:
+                own.setdefault(closed[k], (None, "the port of its panic LED"))
             rows.extend(coalesce(shared + [Row(0, k, base, size, "rw", 0, grant, what)
-                                           for (j, base, size), (grant, what) in devices.items() if j == k]))
+                                           for (base, size), (grant, what) in own.items()]))
             continue
         others = coalesce([Row(0, k, base, size, "", 0, grant, what)
                            for (j, base, size), (grant, what) in devices.items() if j != k])
@@ -672,10 +640,10 @@ def check_entries(chip, k, entries, refuse):
               ", ".join("%s %d" % item for item in taken.items())))
 
 
-def derive_gate(chip, manifest, grants, nodes, refuse, lines=(), closed=()):
+def derive_gate(chip, manifest, grants, nodes, refuse, lines=(), closed=None):
     """The gate assignment, each row a Row. `grants` holds each memory-window grant as (node, Grant), `lines`
-    each interrupt line as (node, Line), `nodes` is the partition's node count, `closed` the nodes whose
-    composition states `own_devices_only`, and `refuse(node, Grant or
+    each interrupt line as (node, Line), `nodes` is the partition's node count, `closed` maps each node whose
+    composition states `own_devices_only` to its panic_led_port, and `refuse(node, Grant or
     Line or None, message)` reports partition.gate-budget: a gate whose rows outnumber its regions less its
     catch-all, or a core's PMP entries, a grant no register or region gate fronts, or a register or a range
     two nodes would each be assigned."""
@@ -683,7 +651,7 @@ def derive_gate(chip, manifest, grants, nodes, refuse, lines=(), closed=()):
     if gate is None:
         return []
     if gate.kind == "pmp":
-        return pmp_rows(chip, manifest, grants, lines, nodes, refuse, closed)
+        return pmp_rows(chip, manifest, grants, lines, nodes, refuse, closed or {})
     rows = []
     if gate.kind == "accessctrl":
         # A node's kernel console is that node's alone, held by a task or not.
@@ -756,5 +724,5 @@ def partition_gate(files, admitted, manifest):
             node = grant.node
         files[k].refuse(node, "partition.gate-budget", message)
 
-    closed = [k for k, made in enumerate(admitted) if made.closed]
+    closed = {k: panic_led_port(made) for k, made in enumerate(admitted) if made.closed}
     return derive_gate(admitted[0].chip, manifest, grants, manifest.amp_nodes or len(admitted), refuse, lines, closed)

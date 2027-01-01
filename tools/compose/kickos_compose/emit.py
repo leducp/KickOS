@@ -7,12 +7,12 @@
 
 import os
 
-from .chip import pin_id
+from .chip import instance_base, pin_id, port_bit, port_number
 from .composition import RESTART_ALWAYS, Cache, admit_composition, amp_port, read_composition, region_size
 from .descriptions import host_runs
 from .manifest import AUTHORITIES, read_manifest
 from . import pmp
-from .partition import admit_partition, derive_gate, is_pmp, node_entries, place_regions
+from .partition import admit_partition, derive_gate, is_pmp, node_entries, panic_led_port, place_regions
 from .subset import File, Report, line_of
 from .region import ram_align, ram_size
 from .supply import (
@@ -203,9 +203,9 @@ def single_gate(f, admitted):
             node = grant.node
         f.refuse(node, "partition.gate-budget", message)
 
-    closed = []
+    closed = {}
     if admitted.closed:
-        closed.append(own)
+        closed[own] = panic_led_port(admitted)
     return derive_gate(admitted.chip, manifest, grants, manifest.amp_nodes or 1, refuse, lines, closed)
 
 
@@ -1069,8 +1069,18 @@ def init_budget_list(admitted):
     return [admitted.sizing.init.get(kind.key, 0) for kind in admitted.manifest.budgets]
 
 
+def panic_led_value(admitted):
+    """The initializer of the image's kickos_panic_led (<kickos/panic_led.h>)."""
+    if admitted.panic_led is None:
+        return "0, 0, 0, KICKOS_LED_NONE"
+    pin, active, kind = admitted.panic_led
+    device, index, bit = port_bit(admitted.chip, pin)
+    return "0x%X, %d, %d, KICKOS_LED_%s" % (instance_base(device, index), port_number(admitted.chip, pin) or 0, bit,
+                                            (active or kind).upper())
+
+
 def render_fragment(admitted, table, source, gate=False):
-    """The CMake fragment kickos_compose reads: the program serving stdout or `kernel`, its heap, the conduit PSCI answers on for an armv8a kernel entered
+    """The CMake fragment kickos_compose reads: the program serving stdout or `kernel`, its heap, its panic LED, the conduit PSCI answers on for an armv8a kernel entered
     at EL1, and the sizes of the kernel's pools."""
     stdout = "kernel"
     stdout_port = 255
@@ -1088,6 +1098,7 @@ def render_fragment(admitted, table, source, gate=False):
         "",
         "set(KICKOS_COMPOSE_STDOUT \"%s\")" % stdout,
         "set(KICKOS_COMPOSE_STDOUT_PORT %d)" % stdout_port,
+        "set(KICKOS_COMPOSE_PANIC_LED \"%s\")" % panic_led_value(admitted),
         "set(KICKOS_COMPOSE_PSCI_EL1 \"%s\")" % (admitted.psci_el1 or ""),
         "set(KICKOS_COMPOSE_HEAP %d)" % admitted.heap,
         "set(KICKOS_COMPOSE_GATE %d)" % int(gate),

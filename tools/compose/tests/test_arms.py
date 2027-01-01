@@ -557,10 +557,12 @@ ARMS = [
     (None, "esp32c6/esp32c6-wroom.yaml", [("kind: addressable,", "kind: level, active: high,")], False),
     ("form.enum", "esp32c6/chip.yaml", [("led: [level, addressable]", "led: [level, rgb]")], False),
     ("form.type", "esp32c6/chip.yaml", [("led: [level, addressable]", "led: addressable")], False),
-    ("form.missing", "esp32c6/chip.yaml", [(", addressable_led: rmt", "")], False),
-    ("chip.device-unknown", "esp32c6/chip.yaml", [("addressable_led: rmt", "addressable_led: rmt0")], False),
     ("board.led-kind", "esp32/esp32-wroom.yaml", [("pin: GPIO2, active: high,", "pin: GPIO2, kind: addressable,")],
      False),
+    ("board.led-kind", "rp2350/pizero2350.yaml",
+     [("chip: rp2350\n", "chip: rp2350\nleds:\n  led: { pin: GPIO25, active: high, diagnostic: true }\n")], False),
+    ("chip.cluster-unknown", "esp32c6/chip.yaml", [("led_cluster: hp", "led_cluster: hq")], False),
+    ("name.reserved", "mk64f/frdmk64f.yaml", [("  blue: { pin: PTB21", "  none: { pin: PTB21")], False),
     ("form.enum", "esp32c6/esp32c6-wroom.yaml", [("kind: addressable,", "kind: rgb,")], False),
     (None, "esp32/esp32-wroom.yaml", [("pin: GPIO2, active: high,", "pin: GPIO2, kind: level, active: high,")], False),
     ("chip.block-outside", "stm32f411/chip.yaml",
@@ -631,13 +633,13 @@ ARMS = [
     (None, "stm32f411/chip.yaml",
      [("  sram: { base: 0x20000000,", "  gpio9: { base: 0x30000000, size: 0x1000 }\n  sram: { base: 0x20000000,")], False),
     (None, "stm32f411/chip.yaml",
-     [("chip: stm32f411\n", "chip: stm32f411\nc: { namespace: kickos::stm, line_enum: \"irq_num : int\" }\n")],
+     [("c: { led: [level] }\n", "c: { namespace: kickos::stm, line_enum: \"irq_num : int\" }\n")],
      False),
-    ("form.name", "stm32f411/chip.yaml", [("chip: stm32f411\n", "chip: stm32f411\nc: { namespace: \"stm::x\" }\n")],
+    ("form.name", "stm32f411/chip.yaml", [("c: { led: [level] }\n", "c: { namespace: \"stm::x\" }\n")],
      False),
     ("form.name", "stm32f411/chip.yaml",
-     [("chip: stm32f411\n", "chip: stm32f411\nc: { line_enum: \"irq_num: int\" }\n")], False),
-    ("form.unknown-field", "stm32f411/chip.yaml", [("chip: stm32f411\n", "chip: stm32f411\nc: { prefix: STM }\n")],
+     [("c: { led: [level] }\n", "c: { line_enum: \"irq_num: int\" }\n")], False),
+    ("form.unknown-field", "stm32f411/chip.yaml", [("c: { led: [level] }\n", "c: { prefix: STM }\n")],
      False),
     ("form.boolean", "stm32f411/chip.yaml", [("data_cache: false\n", "data_cache: yes\n")], False),
     ("form.name", "stm32f411/chip.yaml",
@@ -2456,6 +2458,10 @@ def duo_unswitched(*names):
 CLOSED = ("heap: 0\n", "heap: 0\nown_devices_only: true\n")
 
 
+def panic_led(name):
+    return ("heap: 0\n", "panic_led: %s\nheap: 0\n" % name)
+
+
 def on_duo(node0, node1, expect, names=None, platform_edits=(), manifest=DUO_CONSOLES, paths=None, closed=False):
     """A pair on the CV1800B, each node's one task with the lines given after its crossing, node 1's
     standard output through node 0 and node 1 `closed` to every device but its own."""
@@ -3452,18 +3458,29 @@ SCENARIOS = [
                                      "    lines: { irq: /pin/AUX0 }\n",
                                      [(1, "    devices: ", "partition.gate-budget")], names="the port of `/pin/AUX0` 1",
                                      platform_edits=[DUO_PADS_OPEN, duo_unswitched("i2c1")], closed=True)),
-    # The blue LED is on gpio2, which node 0's kernel drives at its panic.
-    ("partition.led", on_duo(None, "    devices: [/raw/gpio2]\n    accepts: [coarse_gate]\n",
-                             [(1, "    devices: ", "partition.led")],
-                             names="holds `/raw/gpio2` on node 1, and node 0's kernel drives the board's diagnostic LED "
-                                   "through `gpio2` at its terminal panic")),
-    ("partition.led", on_duo(None, "    pins: [PAD_MIPIRX3N]\n    lines: { irq: /pin/PAD_MIPIRX3N }\n",
-                             [(1, "    lines: ", "partition.led")],
-                             names="takes `/pin/PAD_MIPIRX3N` on node 1")),
+    # The blue LED is on gpio2: who holds the port of a kernel's LED is the composition's choice.
+    (None, on_duo(None, "    devices: [/raw/gpio2]\n    accepts: [coarse_gate]\n", [])),
     (None, on_duo("    devices: [/raw/gpio2]\n    accepts: [coarse_gate]\n", None, [])),
-    # A chip that sets one pin of a port with one store leaves the port to whoever holds it.
-    (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/gpio]\n")]},
-                       [], C6_AMP, [("esp32c6/esp32c6-wroom.yaml", [("kind: addressable,", "active: high,")])])),
+    (None, partitioned("duo", DUO_PAIR, {0: FAR_STDOUT[0] + [panic_led("none")], 1: FAR_STDOUT[1] + [panic_led("blue")]}, [],
+                       DUO_CONSOLES)),
+    (None, partitioned("duo", DUO_PAIR, {0: FAR_STDOUT[0] + [panic_led("blue")], 1: FAR_STDOUT[1] + [panic_led("blue")]}, [],
+                       DUO_CONSOLES)),
+    ("name.device-unknown", partitioned("duo", DUO_PAIR, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [panic_led("green")]},
+                                        [(1, "panic_led: ", "name.device-unknown")], DUO_CONSOLES,
+                                        names="`panic_led: green` names no LED of the board, whose LEDs are blue")),
+    ("name.device-unknown", composed("milkv-duo.yaml", DUO_SHARED_PINS, [("    devices: [/raw/uart1]\n", ""), panic_led("green")],
+                                     [("panic_led: ", "name.device-unknown")], manifest=DUO_MANIFEST)),
+    ("form.name", composed("milkv-duo.yaml", DUO_SHARED_PINS, [("    devices: [/raw/uart1]\n", ""), panic_led("PAD_AUD_AOUTR")],
+                           [("panic_led: ", "form.name")], manifest=DUO_MANIFEST)),
+    # No code of the ESP32-C6's LP core drives a LED, nor any of the RX72M's.
+    ("form.inapplicable", partitioned("c6", C6_PAIR, {1: [panic_led("led2")]}, [(1, "panic_led: ", "form.inapplicable")], C6_AMP,
+                                      names="has the code for it on cluster `hp` alone")),
+    (None, partitioned("c6", C6_PAIR, {0: [panic_led("led2")], 1: [panic_led("none")]}, [], C6_AMP)),
+    ("form.inapplicable", composed("milkv-duo.yaml", DUO_SHARED_PINS, [("    devices: [/raw/uart1]\n", ""), panic_led("blue")],
+                                   [("panic_led: ", "form.inapplicable")], manifest=DUO_MANIFEST,
+                                   names="chip `cv1800b` has no code for a LED of `kind: level`",
+                                   platform_edits=[("cv1800b/chip.yaml", [("c: { led: [level] }\n", "")]),
+                                                   ("cv1800b/milkv-duo.yaml", [(", diagnostic: true", "")])])),
     ("partition.core", partitioned("duo", DUO_PAIR + DUO_PAIR[1:], {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n")],
                                                                      1: FAR_STDOUT[1], 2: [("stdout: kernel", "stdout: /amp/2"), ("    serves: /amp/3\n", "")]},
                                    [(2, "version: ", "partition.core")], DUO_THREE,
@@ -3521,8 +3538,7 @@ SCENARIOS = [
                                           [(1, "    devices: ", "partition.gate-budget")], C6_AMP)),
     (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/timg1]\n")]},
                        [], C6_AMP)),
-    ("partition.led", partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rmt]\n")]},
-                                  [(1, "    devices: ", "partition.led")], C6_AMP, names="`rmt`")),
+    (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rmt]\n")]}, [], C6_AMP)),
     ("partition.pin", partitioned("c6", C6_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    pins: [GPIO10]\n")],
                                                   1: [("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO10]\n")]},
                                   [(1, "    pins: ", "partition.pin")], C6_AMP, names="holds it on node 0")),

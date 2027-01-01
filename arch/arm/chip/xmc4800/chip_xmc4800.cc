@@ -9,6 +9,7 @@
 #include "regs.h"
 #include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
+#include <kickos/panic_led.h>
 #include "board_devices.h"
 #include "board_pins.h"
 #include "chip_tables.h"
@@ -327,17 +328,6 @@ namespace
         }
         return 0;
     }
-
-    constexpr uint32_t led_omr(bool level)
-    {
-        if (level)
-        {
-            return 1u << KICKOS_BOARD_LED_BIT;
-        }
-        return 1u << (KICKOS_BOARD_LED_BIT + rp::OMR_RESET_SHIFT);
-    }
-
-    constexpr bool LED_LIT = KICKOS_BOARD_LED_ACTIVE_LOW == 0;
 }
 
 extern "C"
@@ -509,29 +499,26 @@ bool arch_console_write_sync(char const* buf, size_t n)
 
 // The port has no per-pin alias for HWSEL or IOCR: both are read-modify-writes, safe only because
 // this runs on the one core with interrupts masked.
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
-    uintptr_t const hwsel = KICKOS_BOARD_LED_PORT_BASE + rp::off::HWSEL;
-    r32(hwsel) = r32(hwsel) & ~(0x3u << (KICKOS_BOARD_LED_BIT * 2u));
-    uintptr_t const iocr = KICKOS_BOARD_LED_PORT_BASE + rp::iocr_off(KICKOS_BOARD_LED_BIT);
-    uint32_t const shift = rp::pc_shift(KICKOS_BOARD_LED_BIT);
+    uintptr_t const hwsel = led->port_base + rp::off::HWSEL;
+    r32(hwsel) = r32(hwsel) & ~(0x3u << (led->bit * 2u));
+    uintptr_t const iocr = led->port_base + rp::iocr_off(led->bit);
+    uint32_t const shift = rp::pc_shift(led->bit);
     uint32_t v = r32(iocr);
     v &= ~(rp::PC_FIELD_MASK << shift);
     v |= rp::PC_OUTPUT_PP_GP << shift;
     r32(iocr) = v;
 }
 
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
-    uintptr_t const omr = KICKOS_BOARD_LED_PORT_BASE + rp::off::OMR;
-    if (on)
+    uint32_t shift = led->bit + rp::OMR_RESET_SHIFT;
+    if (kickos::led_pin_high(led, on))
     {
-        r32(omr) = led_omr(LED_LIT);
+        shift = led->bit;
     }
-    else
-    {
-        r32(omr) = led_omr(not LED_LIT);
-    }
+    r32(led->port_base + rp::off::OMR) = 1u << shift;
 }
 
 // KOS_SYS_PINMUX_SET, func encoded as pinmux.h states.

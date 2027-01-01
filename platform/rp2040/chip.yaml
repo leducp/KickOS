@@ -11,6 +11,7 @@ arch: armv6m
 # The smallest region is 256 bytes (datasheet 2.4 p.76, Table 117 MPU_RASR p.90).
 protection: { unit: pmsav6, granule: 256, covers_devices: true, memory_type: true }
 data_cache: false
+c: { led: [level] }
 family: { dir: arm/chip/rp2xxx, sources: [arm/chip/rp2xxx/chip_rp2xxx.cc, arm/chip/rp2xxx/pin_irq.cc, arm/chip/rp2xxx/rom_call.S] }
 exits_on_fault: false
 

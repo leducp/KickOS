@@ -21,6 +21,7 @@
 #include <kickos/arch/doorbell_protocol.h>
 #include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
+#include <kickos/panic_led.h>
 
 #include <stdint.h>
 
@@ -52,7 +53,7 @@
 #error "KICKOS_AMP_CONSOLES names a UART this kernel drives no console on: it has /raw/uart0 alone"
 #endif
 
-// The node whose kernel drives the diagnostic LED, and which no composition closes to a device.
+// The node which no composition closes to a device.
 #if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID != 0
 #define CV1800B_FIRST_NODE 0
 #else
@@ -179,15 +180,8 @@ namespace
         KICKOS_BOARD_CONSOLE_RX_SELECT << pinmux::FUNCTION_SHIFT);
     static_assert(CONSOLE_TX.rc == 0 and CONSOLE_RX.rc == 0, "the console's pins are none of PADS");
 
-#if defined(KICKOS_BOARD_LED_BIT) && CV1800B_FIRST_NODE
-    constexpr uintptr_t LED_PORT = DEV_VA + KICKOS_BOARD_LED_PORT_BASE;
-    constexpr uintptr_t LED_DR = LED_PORT + 0x00;  // GPIO_SWPORTA_DR (datasheet, 12.5.5)
-    constexpr uintptr_t LED_DDR = LED_PORT + 0x04; // GPIO_SWPORTA_DDR, 1: an output
-    constexpr uint32_t LED_BIT = 1u << KICKOS_BOARD_LED_BIT;
-    constexpr pinmux::Plan LED = pinmux::plan(KICKOS_BOARD_LED_PORT * KICKOS_CHIP_PORT_PINS + KICKOS_BOARD_LED_BIT,
-                                              pinmux::GPIO << pinmux::FUNCTION_SHIFT);
-    static_assert(LED.rc == 0, "the diagnostic LED is none of PADS");
-#endif
+    constexpr uintptr_t PORT_DR = 0x00;  // GPIO_SWPORTA_DR (datasheet, 12.5.5)
+    constexpr uintptr_t PORT_DDR = 0x04; // GPIO_SWPORTA_DDR, 1: an output
 
 #if CV1800B_CONSOLE
     console_tx_backend const ns16550_console_backend = {
@@ -576,26 +570,30 @@ int arch_pinmux_set(uint32_t pin, uint32_t func)
     return p.rc;
 }
 
-#if defined(KICKOS_BOARD_LED_BIT) && CV1800B_FIRST_NODE
 // The port has no register for one pin: read-modify-writes, so a task of
 // another node that writes the port at the same moment can lose its change.
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
-    uint32_t level = 0;
-    if ((on != 0) == (KICKOS_BOARD_LED_ACTIVE_LOW == 0))
+    uintptr_t const dr = DEV_VA + led->port_base + PORT_DR;
+    uint32_t value = r32(dr) & ~(1u << led->bit);
+    if (kickos::led_pin_high(led, on))
     {
-        level = LED_BIT;
+        value |= 1u << led->bit;
     }
-    r32(LED_DR) = (r32(LED_DR) & ~LED_BIT) | level;
+    r32(dr) = value;
 }
 
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
-    arch_diag_led_set(0);
-    r32(LED_DDR) = r32(LED_DDR) | LED_BIT;
-    pad_write(LED);
+    arch_diag_led_set(led, 0);
+    uintptr_t const ddr = DEV_VA + led->port_base + PORT_DDR;
+    r32(ddr) = r32(ddr) | (1u << led->bit);
+    // A node closed to the pads would fault here. Its pin stays what the loader or node 0 made it.
+    if (system_blocks_open())
+    {
+        pad_write(pinmux::plan(led->port * KICKOS_CHIP_PORT_PINS + led->bit, pinmux::GPIO << pinmux::FUNCTION_SHIFT));
+    }
 }
-#endif
 
 int arch_rv_hw_init(void)
 {

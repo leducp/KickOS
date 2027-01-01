@@ -11,6 +11,7 @@
 #include "crt_tail.h"
 #include <kickos/diag.h>
 #include <kickos/console_tx.h>
+#include <kickos/panic_led.h>
 #include <kickos/sys/abi.h>
 #include <kickos/usb_device.h>
 
@@ -42,17 +43,6 @@ extern "C"
 
 namespace
 {
-    constexpr uintptr_t led_out(bool level)
-    {
-        if (level)
-        {
-            return reg::sio::GPIO_OUT_SET;
-        }
-        return reg::sio::GPIO_OUT_CLR;
-    }
-
-    constexpr bool LED_LIT = KICKOS_BOARD_LED_ACTIVE_LOW == 0;
-
     namespace mmap = kickos::rp2040::mmap;
 
     constexpr uint32_t uart_reset(uintptr_t base)
@@ -119,23 +109,20 @@ int arch_periph_enable(uintptr_t base)
     return 0;
 }
 
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
-    kickos::rp2xxx::pin_function(KICKOS_BOARD_LED_BIT, reg::io_bank0::FUNCSEL_SIO
-                                                           | kickos::rp2xxx::PIN_DRIVE
-                                                           | kickos::rp2xxx::PIN_SIO_OUT);
+    kickos::rp2xxx::pin_function(led->bit, reg::io_bank0::FUNCSEL_SIO | kickos::rp2xxx::PIN_DRIVE
+                                               | kickos::rp2xxx::PIN_SIO_OUT);
 }
 
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
-    if (on)
+    uintptr_t out = reg::sio::GPIO_OUT_CLR;
+    if (kickos::led_pin_high(led, on))
     {
-        r32(led_out(LED_LIT)) = 1u << KICKOS_BOARD_LED_BIT;
+        out = reg::sio::GPIO_OUT_SET;
     }
-    else
-    {
-        r32(led_out(not LED_LIT)) = 1u << KICKOS_BOARD_LED_BIT;
-    }
+    r32(out) = 1u << led->bit;
 }
 
 // A reset is the watchdog's (DS 4.7), with SCRATCH4 cleared or the bootrom takes a stale magic

@@ -322,18 +322,6 @@ class Generated(unittest.TestCase):
             view = self.view(os.path.join(PLATFORM, name, "chip.yaml"), arch)
             self.assertIn(("KICKOS_CHIP_BUS_MASTERS", value, None), chip.limit_values(view), name)
 
-    def test_tree_diag_led(self):
-        led = ("blackpill", "f411disco", "picopi", "teensy41", "frdmk64f", "due",
-               "xmc4800-relax", "esp32-wroom", "esp32c6-wroom", "milkv-duo")
-        boards = [path for path in glob.glob(os.path.join(PLATFORM, "*", "*.yaml"))
-                  if os.path.basename(path) != "chip.yaml"]
-        self.assertTrue(boards)
-        for path in boards:
-            name = os.path.splitext(os.path.basename(path))[0]
-            chip_name = os.path.basename(os.path.dirname(path))
-            text = chip.generate(self.view(path, ARCHES[chip_name]))["board_pins.h"]
-            self.assertEqual("\n#define KICKOS_BOARD_LED_BIT " in text, name in led, name)
-
     def test_priv_registers_cover_every_channel(self):
         view = self.view(os.path.join(PLATFORM, "xmc4800", "chip.yaml"))
         rows = [(base, offset) for base, offset, ref in chip.priv_register_rows(view)]
@@ -1221,14 +1209,9 @@ class Generated(unittest.TestCase):
                      "#define KICKOS_BOARD_CONSOLE_LINE_GLOBAL 38 /* Table 37 Vector table, p.204 */",
                      "#define KICKOS_BOARD_CONSOLE_TX_PORT 0\n", "#define KICKOS_BOARD_CONSOLE_TX_PORT_BASE 0x40020000\n",
                      "#define KICKOS_BOARD_CONSOLE_TX_BIT 2\n", "#define KICKOS_BOARD_CONSOLE_RX_SELECT 7 ",
-                     "#define KICKOS_BOARD_LED_PORT 3\n", "#define KICKOS_BOARD_LED_PORT_BASE 0x40020C00\n",
-                     "#define KICKOS_BOARD_LED_BIT 12\n", "#define KICKOS_BOARD_LED_ACTIVE_LOW 0\n",
                      "and platform/stm32f411/f411disco.yaml"):
             with self.subTest(line=line):
                 self.assertIn(line, disco)
-        black = pins("stm32f411", "blackpill")
-        self.assertIn("#define KICKOS_BOARD_LED_PORT 2\n", black)
-        self.assertIn("#define KICKOS_BOARD_LED_ACTIVE_LOW 1\n", black)
         # An input path selects no mux value.
         xmc = pins("xmc4800", "xmc4800-relax")
         self.assertIn("#define KICKOS_BOARD_CONSOLE_DOUT0_SELECT 2 ", xmc)
@@ -1242,7 +1225,7 @@ class Generated(unittest.TestCase):
                 self.assertIn(line, xmc_irq)
         # A chip of one port names none.
         rp = pins("rp2040", "picopi", "armv6m")
-        self.assertNotIn("KICKOS_BOARD_LED_PORT ", rp)
+        self.assertNotIn("KICKOS_BOARD_CONSOLE_TX_PORT ", rp)
         self.assertIn("#define KICKOS_BOARD_CONSOLE_TX_SELECT 2 ", rp)
         self.assertIn("#define KICKOS_BOARD_CONSOLE_TX_SELECT 0 ", pins("sam3x8e", "due"))
         imx = pins("imx8mp", "imx8mp-evk", "armv8a")
@@ -1254,8 +1237,7 @@ class Generated(unittest.TestCase):
                 self.assertIn(line, imx)
         duo = pins("cv1800b", "milkv-duo", "rv64imac")
         for line in ("#define KICKOS_BOARD_CONSOLE_TX_PORT 0\n", "#define KICKOS_BOARD_CONSOLE_TX_BIT 16\n",
-                     "#define KICKOS_BOARD_CONSOLE_TX_SELECT 0 ", "#define KICKOS_BOARD_LED_PORT_BASE 0x3022000\n",
-                     "#define KICKOS_BOARD_LED_BIT 24\n"):
+                     "#define KICKOS_BOARD_CONSOLE_TX_SELECT 0 "):
             with self.subTest(line=line):
                 self.assertIn(line, duo)
         teensy = pins("imxrt1062", "teensy41")
@@ -1269,7 +1251,6 @@ class Generated(unittest.TestCase):
                 self.assertIn("LPUART%d_BASE = 0x%Xu" % (n, 0x40184000 + 0x4000 * (n - 1)), rt_mmap)
         # A port device of its own is numbered by its name.
         self.assertIn("#define KICKOS_BOARD_CONSOLE_TX_PORT 1\n", teensy)
-        self.assertIn("#define KICKOS_BOARD_LED_PORT 2\n", teensy)
         # A console that is a port range names its first port and its count.
         q35 = pins("q35", "qemu-x86_64", "x86_64")
         self.assertIn("#define KICKOS_BOARD_CONSOLE_BASE 0x3F8 /* /raw/com1 */", q35)
@@ -1280,7 +1261,6 @@ class Generated(unittest.TestCase):
         self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_RXI 86 ", rx)
         self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_TXI 87 ", rx)
         pizero = pins("rp2350", "pizero2350")
-        self.assertNotIn("KICKOS_BOARD_LED", pizero)
         # The console UART's partition-gate register.
         self.assertIn("#define KICKOS_BOARD_CONSOLE_GATE_REGISTER 0xA4\n", pizero)
         # Every UART a board may name as its console, with the lines its console driver claims.
@@ -1291,11 +1271,7 @@ class Generated(unittest.TestCase):
                 self.assertIn("UART%d_BASE" % n, k64["chip_mmap.h"])
                 self.assertIn("UART%d_RXTX_IRQ" % n, k64["irq.h"])
                 self.assertIn("UART%d_ERR_IRQ" % n, k64["irq.h"])
-        # An addressable LED has a pin and no level.
         c6 = pins("esp32c6", "esp32c6-wroom", "rv32imac")
-        self.assertIn("#define KICKOS_BOARD_LED_BIT 8\n", c6)
-        self.assertIn("#define KICKOS_BOARD_LED_ADDRESSABLE 1\n", c6)
-        self.assertNotIn("KICKOS_BOARD_LED_ACTIVE_LOW", c6)
         esp32 = pins("esp32", "esp32-wroom", "lx6")
         # The console's line under the name every UART of the part gives it.
         self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_IRQ 30\n", esp32)
@@ -1303,20 +1279,6 @@ class Generated(unittest.TestCase):
         # Every pin of the chip, the board's or not.
         self.assertIn(" PIN(32) ", teensy)
         self.assertIn(" PIN(159)", teensy)
-
-    def test_a_plain_diagnostic_led_on_the_c6_asks_for_no_rmt(self):
-        folder = os.path.join(self.scratch, "esp32c6")
-        os.makedirs(folder)
-        shutil.copy(os.path.join(PLATFORM, "esp32c6", "chip.yaml"), folder)
-        with open(os.path.join(PLATFORM, "esp32c6", "esp32c6-wroom.yaml"), encoding="ascii") as stream:
-            board = stream.read()
-        self.assertIn("kind: addressable,", board)
-        path = os.path.join(folder, "esp32c6-wroom.yaml")
-        self.write(path, board.replace("kind: addressable,", "active: high,"))
-        text = chip.generate(self.view(path, "rv32imac"))["board_pins.h"]
-        self.assertIn("#define KICKOS_BOARD_LED_BIT 8\n", text)
-        self.assertIn("#define KICKOS_BOARD_LED_ACTIVE_LOW 0\n", text)
-        self.assertNotIn("KICKOS_BOARD_LED_ADDRESSABLE", text)
 
     def test_an_unreadable_file_is_refused(self):
         with tempfile.TemporaryDirectory() as scratch:

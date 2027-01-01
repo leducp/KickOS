@@ -19,7 +19,7 @@ data_cache: false
 # lands at its load address, its template, and not where it runs.
 esptool_image: [--use-segments, --flash-mode, dio]
 cpu: lx6
-c: { line_enum: kernel_line }
+c: { line_enum: kernel_line, led: [level] }
 cores: { count: [1, 2], smp: true }
 
 family: none

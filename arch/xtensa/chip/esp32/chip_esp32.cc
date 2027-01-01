@@ -15,6 +15,7 @@
 #include <kickos/config/limits.h>
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
+#include <kickos/panic_led.h>
 #include <kickos/sys/abi.h>
 
 #include <stdint.h>
@@ -602,43 +603,38 @@ void arch_console_reclaim(void)
 
 namespace
 {
-    static_assert(KICKOS_BOARD_LED_BIT < 32u, "the LED's OUT and ENABLE bits are in the low GPIO bank's registers");
-
-    constexpr uint32_t LED_BIT = 1u << KICKOS_BOARD_LED_BIT;
-
-    constexpr uintptr_t led_out(bool level)
+    // The write-1 register of a pin's bank: `high` for GPIO32 and up.
+    void pin_write(uintptr_t low, uintptr_t high, uint32_t pin)
     {
-        if (level)
+        if (pin >= 32u)
         {
-            return reg::gpio::OUT_W1TS;
+            low = high;
         }
-        return reg::gpio::OUT_W1TC;
+        r32(low) = 1u << (pin % 32u);
     }
-
-    constexpr bool LED_LIT = KICKOS_BOARD_LED_ACTIVE_LOW == 0;
 }
 
 extern "C"
 {
 
-void arch_diag_led_init(void)
+void arch_diag_led_init(struct kickos_led const* led)
 {
-    r32(reg::gpio::pin_reg(KICKOS_BOARD_LED_BIT)) = 0u;
-    r32(reg::gpio::func_out_sel_cfg(KICKOS_BOARD_LED_BIT)) = reg::gpio::OUT_SEL_SIMPLE;
-    r32(mmap::IO_MUX_BASE + reg::gpio::IO_MUX_OFF[KICKOS_BOARD_LED_BIT]) = reg::gpio::IO_MUX_GPIO_FUNC;
-    r32(reg::gpio::ENABLE_W1TS) = LED_BIT;
-    r32(led_out(not LED_LIT)) = LED_BIT;
+    r32(reg::gpio::pin_reg(led->bit)) = 0u;
+    r32(reg::gpio::func_out_sel_cfg(led->bit)) = reg::gpio::OUT_SEL_SIMPLE;
+    r32(mmap::IO_MUX_BASE + reg::gpio::IO_MUX_OFF[led->bit]) = reg::gpio::IO_MUX_GPIO_FUNC;
+    pin_write(reg::gpio::ENABLE_W1TS, reg::gpio::ENABLE1_W1TS, led->bit);
+    arch_diag_led_set(led, 0);
 }
 
-void arch_diag_led_set(int on)
+void arch_diag_led_set(struct kickos_led const* led, int on)
 {
-    if (on)
+    if (kickos::led_pin_high(led, on))
     {
-        r32(led_out(LED_LIT)) = LED_BIT;
+        pin_write(reg::gpio::OUT_W1TS, reg::gpio::OUT1_W1TS, led->bit);
     }
     else
     {
-        r32(led_out(not LED_LIT)) = LED_BIT;
+        pin_write(reg::gpio::OUT_W1TC, reg::gpio::OUT1_W1TC, led->bit);
     }
 }
 

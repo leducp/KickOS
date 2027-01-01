@@ -61,7 +61,7 @@ RULES = (
     "manifest.target", "manifest.psci",
     "partition.device", "partition.port", "partition.unserved", "partition.region", "partition.cached-incoherent", "partition.window-cached",
     "partition.gate-budget", "partition.lone", "partition.line", "partition.bootloader", "partition.stdout",
-    "partition.led", "partition.pin", "partition.core", "partition.bus-master",
+    "partition.pin", "partition.core", "partition.bus-master",
 )
 
 HEX = re.compile(r"0x[0-9A-Fa-f]+")

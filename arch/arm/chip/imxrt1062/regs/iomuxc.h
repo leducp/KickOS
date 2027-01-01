@@ -100,6 +100,10 @@ namespace kickos::imxrt1062::reg::iomuxc
     // pad n of the shared GPIO2/GPIO7 pair: 0 = GPIO2, 1 = GPIO7. Resets to 0.
     constexpr uintptr_t GPR27 = mmap::IOMUXC_GPR_BASE + 0x6Cu;
 
+    // The GPR of the pair of GPIO `port`, 1 to 4: GPR26 to GPR29 (RM 11.3.27 to 11.3.30).
+    constexpr uintptr_t port_gpr(uint32_t port) { return mmap::IOMUXC_GPR_BASE + 0x68u + 4u * (port - 1u); }
+    static_assert(port_gpr(2u) == GPR27, "GPIO2's GPR is another one");
+
     // SW_MUX_CTL_PAD field encoding.
     constexpr uint32_t SION_BIT = 1u << 4;     // software-input-on
     constexpr uint32_t MUX_FIELD_MASK = 0x1Fu; // MUX_MODE | SION, the bits arch_pinmux_set writes
