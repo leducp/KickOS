@@ -1386,9 +1386,8 @@ namespace kickos
         }
         uint8_t const p = static_cast<uint8_t>(priority);
         IrqLock lock;
-        Thread* const c = sched::current();
         Thread* t = nullptr;
-        int const rc = thread_target(c, thread, &t);
+        int const rc = thread_target(sched::current(), thread, &t);
         if (rc != 0)
         {
             return rc;
@@ -1398,12 +1397,7 @@ namespace kickos
             return -KOS_EPERM;
         }
         t->base_prio = p;
-        uint8_t const was = t->prio;
         pi_settle(t, lock);
-        if (t == c and t->prio < was)
-        {
-            policy_on_yield(c);
-        }
         sched::reschedule(nullptr, lock);
         return 0;
     }

@@ -457,8 +457,10 @@ int kickos_mutex_unlock_dead(kos_mutex_t* m);
 // several threads that wait for each other in a ring: it counts once one of those waits ends. A
 // thread boosted by priority inheritance keeps the boost: the call moves the base it falls back to
 // once the boost ends. A raised thread queues behind the threads already ready at its new priority,
-// and a lowered one ahead of them. Two lowered ones go behind them: a caller that lowers itself, and
-// a KOS_POLICY_RR thread with a quantum that is not inside a slice it began at its own priority.
+// a lowered one goes ahead of them, and one set to the priority it has keeps its place. So a caller
+// that lowers itself keeps the core from its new equals, and kos_yield lets them run. The one
+// lowered thread that goes behind them is a KOS_POLICY_RR thread with a quantum that is not inside a
+// slice it began at its own priority.
 // Where the change leaves a ready thread above the caller, it runs before this returns.
 // Returns 0 or -KOS_E*: EINVAL outside KICKOS_PRIO_MIN to KICKOS_PRIO_MAX, EPERM above the
 // ceiling or for another task's thread, EBADF for an invalid or exited handle.

@@ -522,9 +522,9 @@ priority bitmap, and a thread on exactly one, named by `Thread::queue_core`; a c
 its own. Highest = find-first-set, written **once and arch-neutrally** as `31 - __builtin_clz(bm)`
 in `top_prio()` (`kernel/sched/policy_fifo_rr.cc`). There is no per-arch variant: on ARMv7-M the
 builtin is a `CLZ` instruction, and on ARMv6-M, which has none, the compiler lowers it to a
-libgcc helper. A thread is linked behind its equals, except one whose inherited priority ends while
-it holds its turn, FIFO or inside a slice it began, or was preempted in ahead of them, at its own
-priority: it goes ahead of them, so a boost costs it no turn. Above one core, a READY thread never
+libgcc helper. A thread is linked behind its equals, except one whose priority falls, by a call or by
+the end of a loan: it goes ahead of them, so a loan costs it no turn. An RR thread does so only inside
+a slice it began at its own priority. Above one core, a READY thread never
 waits behind equal or higher priority while a started core in its mask runs strictly below it (a
 same-core handoff is had by pinning): the pass that declines it moves it there, and a core whose
 level falls asks the holder to push it
@@ -566,9 +566,11 @@ quantum of any thread of the task, itself (`kos_thread_self()`) or a sibling:
 `EINVAL` is a value out of range and `EPERM` a priority above the ceiling, as in POSIX; another
 task's thread is `EPERM` and a stale handle `EBADF`, as for every other call on a thread. A
 `std::thread`'s `native_handle()` is the handle both take. As with `pthread_setschedprio`, a lowered
-thread goes ahead of its new equals and a raised one behind them. Two lowered ones go behind them: a
-caller that lowers itself, and an RR thread with a quantum that is not inside a slice it began at its own
-priority (`policy_on_ready`). A new priority goes through the paths a lent one uses: `pi_settle` recomputes the
+thread goes ahead of its new equals, a raised one behind them, and one set to the priority it has keeps
+its place. The rule is the same for the caller and for a sibling, so a caller that lowers itself keeps
+the core from its new equals. The one lowered thread that goes behind them is an RR thread with a
+quantum that is not inside a slice it began at its own priority (`policy_on_ready`). A new priority
+goes through the paths a lent one uses: `pi_settle` recomputes the
 target and what it lends on, along the whole chain, and `sched::set_prio` re-seats each thread where
 it stands, a peer core being asked through its ring. A new policy ends the slice in progress
 (`sched::set_policy`): the core that runs the thread, asked the same way when it is another one,
