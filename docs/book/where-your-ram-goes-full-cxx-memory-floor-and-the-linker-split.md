@@ -98,7 +98,7 @@ statics and the heap shrinks by exactly that much.
 
 On a **non-MPU** chip there is no window and no isolation boundary, so the heap cannot be
 "leftover window pad" -- there is no window. Instead the linker reserves an explicit
-`.userheap (NOLOAD)` section, sized by the composition's `heap:` (the **`KICKOS_USER_HEAP_SIZE`** link symbol), carved out of RAM
+`.userheap (NOLOAD)` section, sized by the task's `heap:`, or the composition's where the task states none, carved out of RAM
 *before* the thread-stack arena. The same `_kickos_heap_start`/`_kickos_heap_limit` symbols
 bracket it, so `_sbrk` is identical on both paths -- only where the bounds come from
 differs. A board that provisions no heap at all defines neither symbol, and an app that
@@ -287,7 +287,7 @@ a standalone `.userheap` block reserved ahead of the thread-stack arena:
     {
         . = ALIGN(8);
         _kickos_heap_start = .;
-        . += KICKOS_USER_HEAP_SIZE;
+        . += __kickos_program_heap;
         _kickos_heap_limit = .;
     } > RAM
 ```

@@ -24,7 +24,7 @@ COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts"
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
     "name", "program", "args", "stack", "priority", "ceiling", "cores", "devices", "lines", "serves", "uses",
-    "maps", "watches", "authority", "accepts", "restart", "start", "budgets", "caps", "pins", "stdout",
+    "maps", "watches", "authority", "accepts", "restart", "start", "budgets", "caps", "pins", "stdout", "heap",
 )
 # The widest figure a budget states: a declaration carries each in 32 bits.
 BUDGET_BITS = 32
@@ -166,6 +166,8 @@ class Task:
         self.args = []
         self.nodes = {}
         self.stack = None
+        # The bytes of libc heap its image carves, the composition's `heap` where it states none.
+        self.heap = None
         self.priority = None
         self.ceiling = None
         # Empty for a task the kernel places on any of its cores.
@@ -249,7 +251,7 @@ class Admitted:
         self.stdout = stdout
         # The node of `ends`, read only once the composition is admitted.
         self.ends = ends
-        # The bytes of libc heap the image carves, its `heap`.
+        # The bytes of libc heap of each task that states none, its `heap`.
         self.heap = heap
         # The priority the init lowers itself to.
         self.init_priority = init_priority
@@ -349,8 +351,8 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     elif base is not None:
         heap = base.heap
     elif not board_less:
-        f.refuse(root, "form.missing", "the composition needs `heap`, the bytes of libc heap its image carves "
-                 "(0 for none); a composition naming no `board` inherits its build board's")
+        f.refuse(root, "form.missing", "the composition needs `heap`, the bytes of libc heap of each task that "
+                 "states none (0 for none); a composition naming no `board` inherits its build board's")
     stack = None
     if base is not None:
         stack = base.stack
@@ -364,6 +366,8 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         items = f.sequence(top["tasks"], "`tasks`")
         for index, item in enumerate(items or ()):
             tasks.append(check_task(f, item, index, chip, cluster, board_less, stack, seat))
+            if "heap" not in tasks[-1].nodes:
+                tasks[-1].heap = heap
     dynamic = check_dynamic_devices(f, top, root, chip, cluster, seat)
     named = name_tasks(f, tasks)
     served = serve_endpoints(f, tasks)
@@ -850,6 +854,8 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
         task.args = read_args(f, values["args"], what)
     if "stack" in values:
         task.stack = f.integer(values["stack"], "%s stack" % what, 32)
+    if "heap" in values:
+        task.heap = f.integer(values["heap"], "%s `heap`" % what, 32)
     if "priority" in values:
         task.priority = f.integer(values["priority"], "%s priority" % what, 8)
     task.ceiling = task.priority

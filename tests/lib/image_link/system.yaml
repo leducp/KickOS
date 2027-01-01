@@ -2,21 +2,29 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # main, the image's own program, and peer, the program image_link_program, each in the image of
-# its own declaration.
+# its own declaration, and twin, main's program again. main and peer each state a heap of their
+# own, where twin takes the composition's.
 
 version: 1
 stdout: kernel
 ends: main
-heap: 0
+heap: 512
 
 tasks:
   - name: main
     program: main
+    heap: 256
     priority: 2
     authority: [system, tasks]
     budgets: { threads: 1 }
 
   - name: peer
     program: image_link_program
+    heap: 16384
     priority: 3
+    budgets: { threads: 1 }
+
+  - name: twin
+    program: main
+    priority: 2
     budgets: { threads: 1 }

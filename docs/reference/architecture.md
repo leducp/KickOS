@@ -1704,7 +1704,7 @@ feeds the slave app.
   running a program of another target, so declared task `k` runs
   image `k + 1`, which holds the whole app. A link holding no marked object is one image. One
   final link then places them with the kernel, each image's window sized from what it holds, its
-  `.data`, its `.bss` and the composition's heap, rounded to the protection unit's rule, and that
+  `.data`, its `.bss` and its task's heap, rounded to the protection unit's rule, and that
   ELF is the one a debugger loads. The bounds the final link states for image `n` are
   renamed from `cmake/image_names.txt` to `__kickos_image<n>_*`, and no other reference of an
   image may resolve to the kernel or to another image. The images share the link's one

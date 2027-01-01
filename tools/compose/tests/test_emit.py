@@ -877,20 +877,37 @@ class Emitted(unittest.TestCase):
     def test_a_heap_of_zero_stays_zero(self):
         source, asserts, fragment, gate = self.system_heap([("heap: 65536\n", "heap: 0\n")])
         self.assertIn("set(KICKOS_COMPOSE_HEAP 0)\n", fragment)
-        self.assertNotIn("_kickos_heap_limit", asserts)
+        self.assertNotIn("_heap_carve", asserts)
 
     def test_the_heap_is_carried_to_the_link(self):
         source, asserts, fragment, gate = self.system_heap([("heap: 65536\n", "heap: 4096\n")])
         self.assertIn("set(KICKOS_COMPOSE_HEAP 4096)\n", fragment)
-        self.assertIn("ASSERT(_kickos_heap_limit - _kickos_heap_start >= 4096,", asserts)
+        self.assertEqual(re.findall(r"ASSERT\(__kickos_image(\d+)_heap_carve >= (\d+),", asserts),
+                         [("1", "4096"), ("2", "4096"), ("3", "4096")])
+        self.assertIn('set(KICKOS_COMPOSE_PROGRAMS "0|sensor|4096|sensor;1|app|4096|main;2|health|4096|health")\n',
+                      fragment)
+
+    def test_a_task_states_its_own_heap(self):
+        for figure, held in (("0", "0"), ("2048", "2048"), ("0x8000", "32768")):
+            with self.subTest(heap=figure):
+                source, asserts, fragment, gate = self.system_heap(
+                    [("    program: sensor\n", "    program: sensor\n    heap: %s\n" % figure)])
+                self.assertIn("set(KICKOS_COMPOSE_HEAP 65536)\n", fragment)
+                self.assertIn("ASSERT(KICKOS_USER_HEAP_SIZE == 65536,", asserts)
+                self.assertIn('set(KICKOS_COMPOSE_PROGRAMS "0|sensor|%s|sensor;1|app|65536|main;'
+                              '2|health|65536|health")\n' % held, fragment)
+                want = [("2", "65536"), ("3", "65536")]
+                if held != "0":
+                    want.insert(0, ("1", held))
+                self.assertEqual(re.findall(r"ASSERT\(__kickos_image(\d+)_heap_carve >= (\d+),", asserts), want)
 
     def test_the_pad_is_checked_against_the_heap(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
         report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
-        self.assertIn("ASSERT(_kickos_heap_limit - _kickos_heap_start >= 16384,", asserts)
-        self.assertIn("the %d-byte heap of %s, its `heap`, is more than the image carves from "
-                      "_kickos_heap_start to _kickos_heap_limit, which the kernel package's linker script "
-                      "carves at KICKOS_USER_HEAP_SIZE" % (16384, path), asserts)
+        self.assertIn("PROVIDE(__kickos_image3_heap_carve = __kickos_image3_heap_end - __kickos_image3_heap_start);\n"
+                      "ASSERT(__kickos_image3_heap_carve >= 16384,\n"
+                      "       \"KickOS: task `sensor`'s 16384-byte `heap` in %s is more than its image carves, "
+                      "__kickos_image3_heap_carve: link" % path, asserts)
         self.assertIn("link exactly one system target, and define no KICKOS_USER_HEAP_SIZE of the app's own", asserts)
 
     def test_the_asserts_cite_the_composition_by_its_path(self):
@@ -898,7 +915,7 @@ class Emitted(unittest.TestCase):
         report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
         self.assertIn("so its `stack` in %s would have to grow" % path, asserts)
         self.assertIn("is not the 65536-byte heap of %s, which" % path, asserts)
-        self.assertIn("the 65536-byte heap of %s, its `heap`, is more than" % path, asserts)
+        self.assertIn("65536-byte `heap` in %s is more than its image carves" % path, asserts)
 
     def test_a_program_started_on_request_takes_the_endpoint_it_serves_from_its_creator(self):
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", [ON_REQUEST_SERVING])
@@ -912,7 +929,7 @@ class Emitted(unittest.TestCase):
         source, asserts, fragment, gate = self.system("qemu-x86_64.yaml", edits)
         self.assertIn("extern int main(int argc, char** argv);\n", source)
         self.assertEqual(source.count(".entry = { .program = main },"), 3)
-        self.assertIn('set(KICKOS_COMPOSE_PROGRAMS "0|sensor|sensor;1|app|app-prog;2|health|main")\n', fragment)
+        self.assertIn('set(KICKOS_COMPOSE_PROGRAMS "0|sensor|16384|sensor;1|app|16384|app-prog;2|health|16384|main")\n', fragment)
 
     def emit_cli(self, path, manifest, outputs):
         env = dict(os.environ)

@@ -55,7 +55,8 @@
 # and <out>.kimg/image<n>.map, leaving no reference undefined but a weak one no kernel symbol answers; a
 # task image's link is rooted at its header, the script's entry being root's, and defines
 # __kickos_task_program; each program's link defines __kickos_image<k>_tls_carve for every task
-# image k, its own carve where k is the program and 0 elsewhere. Image 0's loadable
+# image k, its own carve where k is the program and 0 elsewhere, and __kickos_program_heap, the
+# heap it carves. Image 0's loadable
 # bytes then become <out>.kimg/kickos_image0.o, an .incbin per load segment, placed where the
 # program was linked by <out>.kimg/kickos_image0.ld, which the kernel's script includes beside the
 # kernel's own bounds taken from the programs (<embed names>, embed_names.txt beside <names
@@ -83,7 +84,8 @@
 # only the kernel's link takes them.
 #
 # A system names each declaration running a program as -Wl,--kickos-image-task-program=
-# <k>:<task>:<record>. Where <record> is `-` the program is the command's
+# <k>:<task>:<heap>:<record>, <heap> the bytes of libc heap image k + 1 carves. Where <record> is
+# `-` the program is the command's
 # own target, and image k + 1 is partitioned as above. Otherwise <record> is the output of that
 # program's own link, run through --program, which writes <record>.kprog, the command CMake
 # computed for it and the directory it ran in, then links the command's inputs relocatable as
@@ -176,20 +178,29 @@ def marks(nm, path):
 
 
 def take_programs(cmd):
-    """({k: (task, record)} of the declarations running a program, the command without them):
-    record is `-` where the program is the command's own target, else the path of that
+    """({k: (task, heap, record)} of the declarations running a program, the command without
+    them): record is `-` where the program is the command's own target, else the path of that
     program's own link, whose command it recorded beside it."""
     programs = {}
     rest = []
     for t in cmd:
         if t.startswith('-Wl,' + TASK_PROGRAM):
-            row = t[len('-Wl,' + TASK_PROGRAM):].split(':', 2)
-            if len(row) != 3 or not row[0].isdigit() or not row[1] or not row[2]:
-                fail('a program row is not <declaration>:<task>:<record>: ' + t)
-            programs[int(row[0])] = (row[1], row[2])
+            row = t[len('-Wl,' + TASK_PROGRAM):].split(':', 3)
+            if len(row) != 4 or not row[0].isdigit() or not row[1] or not row[2].isdigit() \
+                    or not row[3]:
+                fail('a program row is not <declaration>:<task>:<heap>:<record>: ' + t)
+            programs[int(row[0])] = (row[1], row[2], row[3])
             continue
         rest.append(t)
     return programs, rest
+
+
+def task_heap(programs, n):
+    """The heap task image `n` carves, as ld reads it: its declaration's, or the system's where
+    the link names no program for it."""
+    if n - 1 in programs:
+        return programs[n - 1][1]
+    return 'KICKOS_USER_HEAP_SIZE'
 
 
 def recorded(record):
@@ -224,7 +235,7 @@ def program_parts(nm, parts, image_inputs, programs, flags, kernel_only=()):
         if TASK_OBJECT in marked:
             own.setdefault(marked[TASK_OBJECT], []).append(t)
     names = {}
-    for k, (task, record) in sorted(programs.items()):
+    for k, (task, _, record) in sorted(programs.items()):
         n = k + 1
         if n >= len(parts):
             fail('program row %d names no task image of the link' % k)
@@ -382,7 +393,8 @@ def line_base(start, align, size, line):
         at, at, line, at, size, line, line, align, at)
 
 
-def write_fragments(kimg, parts, count, order, aligns, final, restarts, line=0, sizes=None):
+def write_fragments(kimg, parts, count, order, aligns, final, restarts, programs, line=0,
+                    sizes=None):
     """The fragments of a link holding `count` images: every image's code span in image order,
     and its window placed in `order`, the first at the template's base, each based on aligns[n],
     an image in `restarts` keeping its data's template; the asserts only in the `final` link.
@@ -395,9 +407,9 @@ def write_fragments(kimg, parts, count, order, aligns, final, restarts, line=0, 
     window_parts = []
     asserts = []
     for at, n in enumerate(order):
-        heap = 'KICKOS_USER_HEAP_SIZE'
-        if n == 0:
-            heap = '0'
+        heap = '0'
+        if n > 0:
+            heap = task_heap(programs, n)
         base = ''
         if at == 0:
             base = parts['base']
@@ -783,7 +795,7 @@ def host_table(cc, kimg, spans):
     return out
 
 
-def host_script(kimg, objs, tls):
+def host_script(kimg, objs, tls, programs):
     """What the final link adds to the PC's linker's own script: each image's data then its bss,
     and its constructors, between bounds of its own, its heap, its thread_locals' numbers, and room
     for its data's first values, which the kernel fills at boot. What the loader makes read-only
@@ -809,9 +821,9 @@ def host_script(kimg, objs, tls):
                     '  .kickos_image%d_window :' % n, '  {', '    %sdata_start = .;' % own]
         windows += data + ['    %sdata_end = .;' % own] + bss
         windows += ['    %s(COMMON)' % inside, '    %sbss_end = .;' % own, '  }']
-        heap = 'KICKOS_USER_HEAP_SIZE'
-        if n == 0:
-            heap = '0'
+        heap = '0'
+        if n > 0:
+            heap = task_heap(programs, n)
         apart += ['    %sdata_load = .;' % own,
                   '    . += %sdata_end - %sdata_start;' % (own, own),
                   '    . = ALIGN(16); %snewlib_heap_start = .;' % own,
@@ -889,7 +901,7 @@ def host_main(own, cmd, programs):
         tls.append(span)
 
     table = host_table(host_cc, kimg, [span for _, span in tls])
-    layout = ['-Wl,-T,' + host_script(kimg, objs, tls)]
+    layout = ['-Wl,-T,' + host_script(kimg, objs, tls, programs)]
     # The command's own flags are the other compiler's.
     # In English, whatever the user's language: tools read the map it writes.
     os.environ['LC_ALL'] = 'C'
@@ -1190,13 +1202,21 @@ def embed(driver, objcopy, nm, names_file, kernel_objects, kernel_only, entries,
         # its link holds neither root nor idle. Each task image's thread-local carve is this
         # program's own where it is this program, and nothing where it is another's.
         entry = []
+        heap = 'KICKOS_USER_HEAP_SIZE'
         if n > 0:
             entry = ['-Wl,-e,' + HEADER, '-Wl,--defsym=__kickos_task_program=1']
+            heap = task_heap(bound, n)
+        entry.append('-Wl,--defsym=__kickos_program_heap=' + heap)
         for k in range(1, len(parts)):
             carve = '0'
             if k == n:
                 carve = '__kickos_tls_carve'
             entry.append('-Wl,--defsym=__kickos_image%d_tls_carve=%s' % (k, carve))
+            # The system's asserts read every task image's heap in each program's link.
+            held = task_heap(bound, k)
+            if k == n:
+                held = '_kickos_heap_limit-_kickos_heap_start'
+            entry.append('-Wl,--defsym=__kickos_image%d_heap_carve=%s' % (k, held))
         own_both, own_only = flags.get(n, (both, image_only))
         run(program_driver + own_both + own_only + program_own + entry
             + script(program_script) + ['-Wl,-Map=' + image_file(out, n, 'map')] + inputs
@@ -1498,7 +1518,7 @@ def main(argv):
     aligns = {n: granule for n in placed}
     sizes = None
     if (enforced and pow2) or line:
-        write_fragments(kimg, frag, count, placed, aligns, False, restarts)
+        write_fragments(kimg, frag, count, placed, aligns, False, restarts, programs)
         final_link(moves=False)
         sizes = windows(nm, out, count)
         end = code_end(nm, out)
@@ -1511,7 +1531,7 @@ def main(argv):
         if enforced and pow2:
             placed = sorted(placed, key=lambda n: (-sizes[n], n))
             aligns = sizes
-    write_fragments(kimg, frag, count, placed, aligns, True, restarts, line, sizes)
+    write_fragments(kimg, frag, count, placed, aligns, True, restarts, programs, line, sizes)
     if pin == 0:
         final_link()
     else:

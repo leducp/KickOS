@@ -200,9 +200,9 @@ def assembly(symbol, section, data, more=''):
 class HostLink(unittest.TestCase):
     """tools/image-link.py --host over a kernel that is its limits, and two programs."""
 
-    def link(self, change, code='', heap=0):
+    def link(self, change, code='', heap=0, rows=()):
         """The link with `change` made to the headers, `code` in the task's object and `heap` bytes
-        of heap. `self.names` is then the output's names, as nm prints them."""
+        of heap, with the program `rows` of its system. `self.names` is then the output's names, as nm prints them."""
         system = System(8, 'b.spans = false; b.enforced = false; b.build_id = 0; o.build_id = 0; '
                            'h.build_id = 0; h.decls = 0; h.decl_count = 0; h.decl_start = 0; ' + change)
         kernel = assembly('kickos_kernel_pools', '.rodata',
@@ -230,6 +230,7 @@ class HostLink(unittest.TestCase):
                  os.environ.get('OBJCOPY', 'objcopy'), os.environ.get('NM', 'nm'),
                  os.path.join(ROOT, 'cmake', 'image_names.txt'), '--link', cc, '-nostdlib', '-no-pie',
                  '-Wl,--defsym=KICKOS_USER_HEAP_SIZE=%d' % heap, '-o', out,
+                 *['-Wl,--kickos-image-task-program=' + row for row in rows],
                  objects['init'], objects['task'],
                  '-Wl,--kickos-image-link-needs-kickos_image_link,--start-group', objects['kernel'],
                  '-Wl,--end-group,--kickos-image-link-end'], capture_output=True, text=True)
@@ -241,6 +242,14 @@ class HostLink(unittest.TestCase):
 
     def test_a_link_whose_programs_hold_every_rule_writes_its_output(self):
         self.assertEqual(self.link(''), (0, '', True))
+
+    def test_a_task_image_carves_its_own_heap(self):
+        for rows, want in (((), 8192), (('0:task:4096:-',), 4096), (('0:task:0:-',), 0)):
+            with self.subTest(rows=rows):
+                self.assertEqual(self.link('', heap=8192, rows=rows), (0, '', True))
+                at = {name: int(value, 16) for value, name in
+                      re.findall(r'(?m)^([0-9a-f]+) . __kickos_image1_newlib_(heap_\w+)$', self.names)}
+                self.assertEqual(at['heap_end'] - at['heap_start'], want)
 
     def test_a_refused_program_stops_the_link_and_leaves_no_output(self):
         self.assertEqual(self.link('h.start = 0'),

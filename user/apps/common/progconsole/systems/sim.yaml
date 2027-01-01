@@ -12,6 +12,7 @@ tasks:
   - name: uart1
     program: uart
     args: [/dev/uart1, /svc/loop]
+    heap: 0
     priority: 12
     devices: [/raw/uart1]
     watches: [/dev/uart1]

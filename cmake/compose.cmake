@@ -16,10 +16,13 @@
 #     <system>        an interface library linking KickOS::kernel, carrying ahead of the kernel's
 #                     group its init copy's and its task copies' objects, KickOS::init's, the
 #                     link-time asserts script as a link input, and
-#                     KICKOS_USER_HEAP_SIZE, a link symbol and a compile definition, from
-#                     the composition's `heap`; on node 0 of a partition, or on a chip stating a
-#                     partition gate, the gate assignment too; and in a kernel link group, the
-#                     archive of what the kernel reads of the system.
+#                     KICKOS_USER_HEAP_SIZE, a link symbol from the composition's `heap` and a
+#                     compile definition: in the executable linking <system>, the smallest `heap`
+#                     of the tasks running it; in a library linking it, the composition's `heap`,
+#                     or the smallest of the `program: main` tasks where no DEFAULT is given; on
+#                     node 0 of a partition, or on a chip stating a partition gate, the gate
+#                     assignment too; and in a kernel link group, the archive of what the kernel
+#                     reads of the system.
 #   EXPORT_NAME installs them under KickOS::<name>, KickOS::<name>_init_table and
 #   KickOS::<name>_task<k>.
 #
@@ -206,18 +209,18 @@ function(kickos_compose system)
     message(FATAL_ERROR "kickos_compose(${system}): ${_dir}/system.cmake states no declaration count, "
       "which is the number of tasks of ${_what}")
   endif()
-  # Each declaration running a program: `<k>|<task>|<program>`, `main` the DEFAULT target's.
+  # Each declaration running a program: `<k>|<task>|<heap>|<program>`, `main` the DEFAULT target's.
   set(_programs "")
   foreach(_row IN LISTS KICKOS_COMPOSE_PROGRAMS)
-    if(NOT _row MATCHES "^([0-9]+)\\|([^|]+)\\|([^|]+)$")
+    if(NOT _row MATCHES "^([0-9]+)\\|([^|]+)\\|([0-9]+)\\|([^|]+)$")
       message(FATAL_ERROR "kickos_compose(${system}): ${_dir}/system.cmake states a program row '${_row}' "
-        "that is not <declaration>|<task>|<program>")
+        "that is not <declaration>|<task>|<heap>|<program>")
     endif()
-    set(_program "${CMAKE_MATCH_3}")
+    set(_program "${CMAKE_MATCH_4}")
     if(_program STREQUAL "main" AND KC_DEFAULT)
       set(_program "${KC_DEFAULT}")
     endif()
-    list(APPEND _programs "${CMAKE_MATCH_1}|${CMAKE_MATCH_2}|${_program}")
+    list(APPEND _programs "${CMAKE_MATCH_1}|${CMAKE_MATCH_2}|${CMAKE_MATCH_3}|${_program}")
   endforeach()
   if(NOT KICKOS_COMPOSE_HEAP MATCHES "^[0-9]+$")
     message(FATAL_ERROR "kickos_compose(${system}): ${_dir}/system.cmake states no heap, which is the "
@@ -351,7 +354,26 @@ function(kickos_compose system)
                                             ${_gate_links})
   kickos_heap_defsym(_heap "${KICKOS_COMPOSE_HEAP}")
   target_link_options(${system} INTERFACE "LINKER:${_heap}")
-  target_compile_definitions(${system} INTERFACE KICKOS_USER_HEAP_SIZE=${KICKOS_COMPOSE_HEAP})
+  # An executable is compiled once for all its tasks: the rows go largest heap first, so that the
+  # smallest heap of a task running it is the one left.
+  set(_figure "${KICKOS_COMPOSE_HEAP}")
+  set(_heaps "")
+  foreach(_row IN LISTS _programs)
+    string(REGEX REPLACE "^[^|]*\\|[^|]*\\|" "" _row "${_row}")
+    list(APPEND _heaps "${_row}")
+  endforeach()
+  list(SORT _heaps COMPARE NATURAL ORDER DESCENDING)
+  foreach(_row IN LISTS _heaps)
+    string(REPLACE "|" ";" _row "${_row}")
+    list(GET _row 0 _task_heap)
+    list(GET _row 1 _program)
+    if(_program STREQUAL "main")
+      set(_figure "${_task_heap}")
+    else()
+      set(_figure "$<IF:$<STREQUAL:$<TARGET_PROPERTY:NAME>,${_program}>,${_task_heap},${_figure}>")
+    endif()
+  endforeach()
+  target_compile_definitions(${system} INTERFACE "KICKOS_USER_HEAP_SIZE=${_figure}")
   set_property(TARGET ${system} APPEND PROPERTY INTERFACE_LINK_DEPENDS ${_asserts_link})
 
   # The programs the system runs. `main` no DEFAULT binds is the executable linking the system,
@@ -363,7 +385,8 @@ function(kickos_compose system)
     string(REPLACE "|" ";" _row "${_row}")
     list(GET _row 0 _k)
     list(GET _row 1 _task)
-    list(GET _row 2 _program)
+    list(GET _row 2 _task_heap)
+    list(GET _row 3 _program)
     if(_program STREQUAL "main")
       set(_rec "-")
     else()
@@ -374,7 +397,7 @@ function(kickos_compose system)
     # Read by tools/image-link.py, and refused by the linker itself, so a link no launcher
     # reads fails.
     target_link_options(${system} INTERFACE
-      "-Wl,--kickos-image-task-program=${_k}:${_task}:${_rec}")
+      "-Wl,--kickos-image-task-program=${_k}:${_task}:${_task_heap}:${_rec}")
   endforeach()
   if(_programs OR KC_DEFAULT)
     # A deferred call reads its arguments when it runs, so they are spelled out here.
@@ -421,7 +444,7 @@ function(_kickos_compose_bind system)
   foreach(_row IN LISTS _programs)
     string(REPLACE "|" ";" _row "${_row}")
     list(GET _row 1 _task)
-    list(GET _row 2 _program)
+    list(GET _row 3 _program)
     if(_program STREQUAL "main")
       continue()
     endif()

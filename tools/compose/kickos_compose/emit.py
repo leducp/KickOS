@@ -1022,20 +1022,25 @@ def arena_asserts(admitted):
 
 
 def heap_asserts(admitted, name, hosted):
-    """KICKOS_USER_HEAP_SIZE is this system's heap, and the image carves at least that much where
-    its link carves one."""
+    """KICKOS_USER_HEAP_SIZE is this system's heap, and each task's image carves at least the task's,
+    __kickos_image<k + 1>_heap_carve for declaration k: the final link's bounds of that image, or what
+    each program's own link defines (tools/image-link.py)."""
     manifest = admitted.manifest
     out = ["ASSERT(KICKOS_USER_HEAP_SIZE == %d," % admitted.heap,
            "       \"KickOS: KICKOS_USER_HEAP_SIZE is not the %d-byte heap of %s, which its system target "
            "defines at the link: link exactly one system target, and define no KICKOS_USER_HEAP_SIZE of the "
            "app's own\")" % (admitted.heap, name)]
-    if admitted.heap and not hosted:
-        out.append("ASSERT(%s - %s >= %d," % (c_symbol(manifest, "_kickos_heap_limit"),
-                                              c_symbol(manifest, "_kickos_heap_start"), admitted.heap))
-        out.append("       \"KickOS: the %d-byte heap of %s, its `heap`, is more than the image carves from "
-                   "_kickos_heap_start to _kickos_heap_limit, which the kernel package's linker script carves "
-                   "at KICKOS_USER_HEAP_SIZE: link a kernel package whose script carves the heap at "
-                   "KICKOS_USER_HEAP_SIZE\")" % (admitted.heap, name))
+    if hosted:
+        return out
+    for k, task in enumerate(admitted.tasks):
+        if not task.heap:
+            continue
+        image = c_symbol(manifest, "__kickos_image%d" % (k + 1))
+        out.append("PROVIDE(%s_heap_carve = %s_heap_end - %s_heap_start);" % (image, image, image))
+        out.append("ASSERT(%s_heap_carve >= %d," % (image, task.heap))
+        out.append("       \"KickOS: %s's %d-byte `heap` in %s is more than its image carves, %s_heap_carve: link "
+                   "a kernel package whose linker script carves each task's own heap\")"
+                   % (ld_text(task.label()), task.heap, name, image))
     return out
 
 
@@ -1088,8 +1093,8 @@ def render_fragment(admitted, table, source, gate=False):
         stdout_port = admitted.stdout.port
     elif admitted.stdout != "kernel":
         stdout = admitted.stdout.program
-    # Each declaration: its index, its task's name and its program's.
-    programs = ["%d|%s|%s" % (k, task.name, task.program) for k, task in enumerate(table.tasks)]
+    # Each declaration: its index, its task's name, its heap and its program's name.
+    programs = ["%d|%s|%d|%s" % (k, task.name, task.heap, task.program) for k, task in enumerate(admitted.tasks)]
     out = [
         "# SPDX-License-Identifier: CECILL-C",
         "# Copyright (c) 2026 Philippe Leduc",

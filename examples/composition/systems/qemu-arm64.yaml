@@ -19,7 +19,7 @@ stdout: kernel
 
 ends: never
 
-# The libc heap the image carves.
+# The libc heap of each task that states no `heap` of its own.
 heap: 65536
 
 # Shared memory, declared once and mapped by the init into each task that lists it under
