@@ -37,23 +37,18 @@ int main(int, char**)
     auto const rtc = static_cast<unsigned char volatile*>(rtc_window.address);
     auto const hist = static_cast<history*>(shared.address);
 
-    struct kos_reply_recv_opts opts;
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = served;
     kos_reply_t reply = KOS_REPLY_NONE;
     struct sample s = {};
     while (true)
     {
-        kos_reply_recv_opts_init(&opts, served, 0u, KOS_NEVER);
-        int32_t const n = kos_reply_recv(reply, &s, kos_call_lens_pack(sizeof(s), 0u), &opts);
-        reply = KOS_REPLY_NONE;
-        if (kos::serve_transaction_failed(n))
-        {
-            continue;
-        }
-        if (n < 0)
+        if (kos_reply_recv(reply, &s, sizeof(s), 0u, &r) != 0)
         {
             return 0;
         }
-        reply = opts.info.reply_to;
+        reply = r.reply_to;
         s.value = *reinterpret_cast<uint32_t volatile const*>(rtc + RTCDR);
         history_append(hist, s.value);
     }

@@ -23,6 +23,7 @@
 #include <new>
 
 #include "kseam_test.h"
+#include "recv_form.h"
 #include "syscall_internal.h"
 
 using namespace kickos;
@@ -216,13 +217,9 @@ TEST_F(WatchLendIpc, a_fused_receive_open_on_a_watched_death_lends_and_a_message
         kernel().current(core_at(0)) = g_server;
     });
     static char buf[4];
-    kos_reply_recv_opts opts{};
-    kos_reply_recv_opts_init(&opts, recv_cap, 0, KOS_NEVER);
-    opts.notify = 1u << WATCH_BIT;
-    opts.notify_cap = note;
-    EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(buf),
-                                  kos_call_lens_pack(0, sizeof(buf)),
-                                  reinterpret_cast<uintptr_t>(&opts)),
+    struct kos_recv opts = recv_on(recv_cap, KOS_NEVER);
+    opts.event = {note, 1u << WATCH_BIT};
+    EXPECT_EQ(recv_bytes(buf, sizeof(buf), &opts),
               static_cast<int32_t>(sizeof(g_message)));
     EXPECT_EQ(g_in_recv, PRIO_CLIENT) << "the fused receive lent nothing";
     EXPECT_EQ(g_at_message, PRIO_MEMBER) << "the member kept the lend of the receiver a message woke";

@@ -110,39 +110,36 @@ int main(void)
         return 1;
     }
     char msg[KOS_EP_MSG_MAX];
-    struct kos_reply_recv_opts opts;
+    struct kos_recv r = {.until = KOS_NEVER, .ep = ep};
     kos_reply_t reply = KOS_REPLY_NONE;
     size_t answer = 0;
     while (true)
     {
-        kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
-        int32_t const n =
-            kos_reply_recv(reply, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
-        reply = KOS_REPLY_NONE;
+        int const rc = kos_reply_recv(reply, msg, answer, sizeof(msg), &r);
+        reply = r.reply_to;
         answer = 0;
-        if (n == -KOS_ECANCELED)
+        if (rc == -KOS_ECANCELED)
         {
             continue;
         }
-        if (n < 0)
+        if (rc != 0)
         {
             static char const REFUSED[] = "amprelay: its port refused a receive, error ";
-            say_error(REFUSED, sizeof(REFUSED) - 1u, n);
+            say_error(REFUSED, sizeof(REFUSED) - 1u, rc);
             return 1;
         }
-        reply = opts.info.reply_to;
         if (reply != KOS_REPLY_NONE)
         {
             // A refused forward is answered empty, which its caller reads as no answer.
-            int32_t const got = kos_call(KOS_CAP_STDOUT, msg, (size_t)n, sizeof(msg), KOS_NEVER);
+            int32_t const got = kos_call(KOS_CAP_STDOUT, msg, r.len, sizeof(msg), KOS_NEVER);
             if (got > 0)
             {
                 answer = (size_t)got;
             }
         }
-        else if (n > 0)
+        else if (r.len != 0u)
         {
-            (void)write(STDOUT_FILENO, msg, (size_t)n);
+            (void)write(STDOUT_FILENO, msg, r.len);
         }
     }
 }

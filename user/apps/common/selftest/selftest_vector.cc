@@ -431,9 +431,8 @@ namespace selftest
         TAP_CHECK(PeerRun("vclean").caps(caps, 1).start(&task) == 0);
         VecVerdict v;
         memset(&v, 0xA5, sizeof(v));
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, &v, kos_call_lens_pack(0, sizeof(v)), &o);
+        struct kos_recv o = recv_on(ep, after_us(STALL_TOLERANT_US));
+        int32_t const n = recv_bytes(&v, sizeof(v), &o);
         TAP_CHECK(n == static_cast<int32_t>(sizeof(v)));
         TAP_CHECK(peer_dead_status(task) == 0);
         TAP_CHECK(vec_clean_ok(v, "another task"));
@@ -453,13 +452,12 @@ namespace selftest
     kos_reply_t vf_take_call()
     {
         uint32_t word = 0;
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, KOS_SPAWN_DELEGATED_CAP0, 0, KOS_NEVER);
-        if (kos_reply_recv(KOS_REPLY_NONE, &word, kos_call_lens_pack(0, sizeof(word)), &opts) < 0)
+        struct kos_recv opts = recv_on(KOS_SPAWN_DELEGATED_CAP0, KOS_NEVER);
+        if (recv_bytes(&word, sizeof(word), &opts) < 0)
         {
             return KOS_REPLY_NONE;
         }
-        return opts.info.reply_to;
+        return opts.reply_to;
     }
     void vf_xm_victim(void*) // caps: E(WAIT)@0
     {

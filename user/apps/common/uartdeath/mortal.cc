@@ -18,16 +18,16 @@ namespace
     bool g_stopped = false;
 }
 
-extern "C" int mortal_reply_recv(kos_reply_t client, void* buf, uintptr_t lens, struct kos_reply_recv_opts* opts)
+extern "C" int mortal_reply_recv(kos_reply_t client, void* buf, size_t reply_len, size_t recv_cap, struct kos_recv* r)
 {
-    int const n = kos_reply_recv(client, buf, lens, opts);
-    if (n > 0 and static_cast<unsigned char const*>(buf)[n - 1] == END)
+    int const rc = kos_reply_recv(client, buf, reply_len, recv_cap, r);
+    if (r->len != 0u and static_cast<unsigned char const*>(buf)[r->len - 1u] == END)
     {
         // Not every build resets a program's globals at a restart.
         g_stopped = false;
         kos_exit(1);
     }
-    return n;
+    return rc;
 }
 
 extern "C" int32_t mortal_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)

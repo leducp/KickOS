@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // THE ENDPOINT BADGE, over the real capability layer and the real IPC paths at a node's posture:
-// the mint and what it refuses, and the sender's badge in the receiver's kos_recv_info on every
+// the mint and what it refuses, and the sender's badge in the receiver's struct kos_recv on every
 // path a message reaches a receiver by. A path that dropped the badge would hand the receiver
 // KOS_BADGE_NONE, which a bus service refuses and an identity check cannot tell from an
 // unbadged client, so every arm names a badge with bits in every byte.
@@ -23,6 +23,7 @@
 
 #include "amp_hold_seam.h"
 #include "kseam_test.h"
+#include "recv_form.h"
 #include "syscall_internal.h"
 
 extern "C" struct arch_context* kickos_ipc_fastpath(uint32_t* args);
@@ -105,7 +106,7 @@ namespace kickos
             }
 
             // A receive park as endpoint_recv_locked leaves it, on a thread not running.
-            void park_receiver(Thread* r, uint32_t ep_cap, kos_reply_recv_opts* opts)
+            void park_receiver(Thread* r, uint32_t ep_cap, struct kos_recv* opts)
             {
                 IrqLock lock;
                 int err = 0;
@@ -116,7 +117,7 @@ namespace kickos
                 policy_on_remove(r);
                 r->ipc.buf = reinterpret_cast<uintptr_t>(g_rbuf);
                 r->ipc.len = RECV_CAP;
-                r->ipc.badge_out = reinterpret_cast<uintptr_t>(&opts->info);
+                r->ipc.recv_out = out_of(opts);
                 r->wait_queue = &e->recv_waiters;
                 r->wait_kind = WAIT_EP_RECV;
                 r->wait_obj = e;
@@ -124,13 +125,10 @@ namespace kickos
                 e->recv_waiters.push_back(&r->link);
             }
 
-            int32_t receive(uint32_t ep, kos_reply_recv_opts* opts)
+            int32_t receive(uint32_t ep, struct kos_recv* opts)
             {
-                kos_reply_recv_opts_init(opts, ep, 0u, KOS_NEVER);
-                opts->info.badge = 0xDEADDEADu;
-                return endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
-                                           kos_call_lens_pack(0, RECV_CAP),
-                                           reinterpret_cast<uintptr_t>(opts));
+                *opts = recv_on(ep, KOS_NEVER);
+                return recv_bytes(g_rbuf, RECV_CAP, opts);
             }
 
             // A sender and a receiver of one endpoint the sender created: `full` its own
@@ -157,7 +155,7 @@ namespace kickos
             // The receiving side, run as the receiver at the sender's park.
             Pair g_pair;
             int32_t g_rc_at_park = 0;
-            kos_reply_recv_opts g_opts_at_park;
+            struct kos_recv g_opts_at_park;
 
             void receive_at_park(Thread*)
             {
@@ -167,20 +165,20 @@ namespace kickos
             void receive_and_answer_at_park(Thread*)
             {
                 g_rc_at_park = receive(g_pair.wait, &g_opts_at_park);
-                if (g_opts_at_park.info.reply_to != KOS_REPLY_NONE)
+                if (g_opts_at_park.reply_to != KOS_REPLY_NONE)
                 {
-                    EXPECT_EQ(endpoint_reply(g_opts_at_park.info.reply_to,
+                    EXPECT_EQ(endpoint_reply(g_opts_at_park.reply_to,
                                              reinterpret_cast<uintptr_t>(g_rbuf), 1u),
                               0);
                 }
             }
 
-            kos_reply_recv_opts g_parked_opts;
+            struct kos_recv g_parked_opts;
 
             void answer_parked_at_park(Thread*)
             {
-                EXPECT_NE(g_parked_opts.info.reply_to, KOS_REPLY_NONE);
-                EXPECT_EQ(endpoint_reply(g_parked_opts.info.reply_to,
+                EXPECT_NE(g_parked_opts.reply_to, KOS_REPLY_NONE);
+                EXPECT_EQ(endpoint_reply(g_parked_opts.reply_to,
                                          reinterpret_cast<uintptr_t>(g_rbuf), 1u),
                           0);
             }
@@ -271,13 +269,13 @@ namespace kickos
         TEST_F(IpcBadge, a_send_to_a_parked_receiver_delivers_the_badge)
         {
             ASSERT_NO_FATAL_FAILURE(seat_pair(&g_pair));
-            kos_reply_recv_opts opts{};
-            opts.info.badge = 0xDEADDEADu;
+            struct kos_recv opts{};
+            opts.badge = 0xDEADDEADu;
             park_receiver(g_pair.r, g_pair.wait, &opts);
             ASSERT_EQ(endpoint_send(g_pair.badged, reinterpret_cast<uintptr_t>(g_sbuf), MSG_LEN,
                                     KOS_LIMIT_NONE),
                       static_cast<int32_t>(MSG_LEN));
-            EXPECT_EQ(opts.info.badge, BADGE);
+            EXPECT_EQ(opts.badge, BADGE);
 
             // The control on the same pair: the unbadged capability delivers none.
             {
@@ -285,13 +283,13 @@ namespace kickos
                 sched::reschedule(nullptr, lock);
             }
             ASSERT_EQ(sched::current(), g_pair.s);
-            kos_reply_recv_opts plain{};
-            plain.info.badge = 0xDEADDEADu;
+            struct kos_recv plain{};
+            plain.badge = 0xDEADDEADu;
             park_receiver(g_pair.r, g_pair.wait, &plain);
             ASSERT_EQ(endpoint_send(g_pair.full, reinterpret_cast<uintptr_t>(g_sbuf), MSG_LEN,
                                     KOS_LIMIT_NONE),
                       static_cast<int32_t>(MSG_LEN));
-            EXPECT_EQ(plain.info.badge, KOS_BADGE_NONE);
+            EXPECT_EQ(plain.badge, KOS_BADGE_NONE);
         }
 
         TEST_F(IpcBadge, a_receiver_finding_a_parked_sender_is_handed_its_badge)
@@ -302,9 +300,9 @@ namespace kickos
             int32_t const rc = endpoint_send(g_pair.badged, reinterpret_cast<uintptr_t>(g_sbuf),
                                              MSG_LEN, KOS_LIMIT_NONE);
             EXPECT_EQ(g_rc_at_park, static_cast<int32_t>(MSG_LEN)) << "the receive found no sender";
-            EXPECT_EQ(g_opts_at_park.info.badge, BADGE)
+            EXPECT_EQ(g_opts_at_park.badge, BADGE)
                 << "the parked sender's badge did not reach the receiver";
-            EXPECT_EQ(g_opts_at_park.info.reply_to, KOS_REPLY_NONE);
+            EXPECT_EQ(g_opts_at_park.reply_to, KOS_REPLY_NONE);
             EXPECT_EQ(rc, static_cast<int32_t>(MSG_LEN));
         }
 
@@ -312,12 +310,12 @@ namespace kickos
         {
             ASSERT_NO_FATAL_FAILURE(seat_pair(&g_pair));
             g_parked_opts = {};
-            g_parked_opts.info.badge = 0xDEADDEADu;
+            g_parked_opts.badge = 0xDEADDEADu;
             park_receiver(g_pair.r, g_pair.wait, &g_parked_opts);
             wake_next_park(answer_parked_at_park);
             int32_t const rc = endpoint_call(g_pair.badged, reinterpret_cast<uintptr_t>(g_sbuf),
                                              MSG_LEN, RECV_CAP, KOS_LIMIT_NONE);
-            EXPECT_EQ(g_parked_opts.info.badge, BADGE);
+            EXPECT_EQ(g_parked_opts.badge, BADGE);
             EXPECT_EQ(rc, 1);
         }
 
@@ -329,8 +327,8 @@ namespace kickos
             int32_t const rc = endpoint_call(g_pair.badged, reinterpret_cast<uintptr_t>(g_sbuf),
                                              MSG_LEN, RECV_CAP, KOS_LIMIT_NONE);
             EXPECT_EQ(g_rc_at_park, static_cast<int32_t>(MSG_LEN)) << "the receive found no call";
-            EXPECT_NE(g_opts_at_park.info.reply_to, KOS_REPLY_NONE);
-            EXPECT_EQ(g_opts_at_park.info.badge, BADGE)
+            EXPECT_NE(g_opts_at_park.reply_to, KOS_REPLY_NONE);
+            EXPECT_EQ(g_opts_at_park.badge, BADGE)
                 << "the parked caller's badge did not reach the receiver";
             EXPECT_EQ(rc, 1);
         }
@@ -339,13 +337,11 @@ namespace kickos
         {
             void receive_short_and_answer_long(Thread*)
             {
-                kos_reply_recv_opts_init(&g_opts_at_park, g_pair.wait, 0u, KOS_NEVER);
-                g_rc_at_park = endpoint_reply_recv(
-                    KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
-                    kos_call_lens_pack(0, MSG_LEN - 1u), reinterpret_cast<uintptr_t>(&g_opts_at_park));
+                g_opts_at_park = recv_on(g_pair.wait, KOS_NEVER);
+                g_rc_at_park = recv_bytes(g_rbuf, MSG_LEN - 1u, &g_opts_at_park);
                 EXPECT_EQ(g_rbuf[MSG_LEN - 1u], 0u) << "the request ran past the receiver's buffer";
                 memset(g_rbuf, 0xA5, sizeof(g_rbuf));
-                EXPECT_EQ(endpoint_reply(g_opts_at_park.info.reply_to,
+                EXPECT_EQ(endpoint_reply(g_opts_at_park.reply_to,
                                          reinterpret_cast<uintptr_t>(g_rbuf), RECV_CAP),
                           0);
             }
@@ -381,7 +377,7 @@ namespace kickos
             Thread* const w = spawn(0, PRIO_RECEIVER);
             attach_caps(w, KICKOS_SEAM_CAP_WIDTH);
             uint32_t recv_buf[KOS_CALL_REG_WORDS] = {};
-            kos_recv_info info = {KOS_REPLY_NONE, 0xDEADDEADu, 0u};
+            RecvOut told = {KOS_REPLY_NONE, 0xDEADDEADu, 0u, 0u, 0u};
             {
                 IrqLock lock;
                 testfix::seat_blocked(w);
@@ -391,7 +387,7 @@ namespace kickos
                 w->wait_obj = ep;
                 w->ipc.buf = reinterpret_cast<uintptr_t>(recv_buf);
                 w->ipc.len = sizeof(recv_buf);
-                w->ipc.badge_out = reinterpret_cast<uintptr_t>(&info);
+                w->ipc.recv_out = reinterpret_cast<uintptr_t>(&told);
                 ep->recv_waiters.push_back(&w->link);
                 sched::reschedule(nullptr, lock);
             }
@@ -403,8 +399,8 @@ namespace kickos
             kos_reply_t const last = c->call_id;
             ASSERT_NE(kickos_ipc_fastpath(args), nullptr) << "the fastpath refused the call";
             EXPECT_EQ(c->call_id, last + REPLY_CALL_STEP) << "the call took no address of its own";
-            EXPECT_EQ(info.reply_to, c->call_id);
-            EXPECT_EQ(info.badge, BADGE) << "the fastpath dropped the caller's badge";
+            EXPECT_EQ(told.reply_to, c->call_id);
+            EXPECT_EQ(told.badge, BADGE) << "the fastpath dropped the caller's badge";
         }
 
         namespace
@@ -453,11 +449,11 @@ namespace kickos
                 ASSERT_EQ(amp_port_bind_local(r, PORT_SERVED, &ep), 0);
             }
             wake_next_park(far_call_arrives);
-            kos_reply_recv_opts opts{};
+            struct kos_recv opts{};
             ASSERT_EQ(receive(ep, &opts), static_cast<int32_t>(MSG_LEN));
-            ASSERT_NE(opts.info.reply_to, KOS_REPLY_NONE);
-            EXPECT_EQ(opts.info.badge, BADGE) << "the far record lost the caller's badge";
-            EXPECT_EQ(endpoint_reply(opts.info.reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u),
+            ASSERT_NE(opts.reply_to, KOS_REPLY_NONE);
+            EXPECT_EQ(opts.badge, BADGE) << "the far record lost the caller's badge";
+            EXPECT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u),
                       0);
         }
 

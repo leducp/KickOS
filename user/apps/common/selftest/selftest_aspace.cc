@@ -1348,9 +1348,8 @@ namespace selftest
         uint64_t const seen = *static_cast<volatile uint64_t*>(arg);
         (void)kos_send(DX_EP, &seen, sizeof(seen), KOS_NEVER);
         char msg[sizeof(uint64_t)] = {};
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, DX_EP, 0, KOS_NEVER);
-        (void)kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
+        struct kos_recv opts = recv_on(DX_EP, KOS_NEVER);
+        (void)recv_bytes(msg, sizeof(msg), &opts);
     }
 
     // main joins the donor instead of waiting for a post.
@@ -1839,7 +1838,7 @@ namespace selftest
     constexpr uint32_t PI_BLK = PI_RAM.size[0];
     // Volatile detects writes by the other process or kernel through an incorrect alias.
     volatile char g_pi_msg[PI_MSG] = {};
-    volatile kos_recv_info g_pi_info = {};
+    volatile struct kos_recv g_pi_info = {};
 
     void pi_mine(volatile uint64_t* out, char first)
     {
@@ -1873,11 +1872,9 @@ namespace selftest
     {
         volatile uint64_t* const out = static_cast<volatile uint64_t*>(arg);
         pi_mine(out, '\0');
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, child_cap(0), 0, KOS_NEVER);
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, const_cast<char*>(&g_pi_msg[0]),
-                                         kos_call_lens_pack(0, PI_MSG), &o);
-        *const_cast<kos_recv_info*>(&g_pi_info) = o.info;
+        struct kos_recv o = recv_on(child_cap(0), KOS_NEVER);
+        int32_t const n = recv_bytes(const_cast<char*>(&g_pi_msg[0]), PI_MSG, &o);
+        *const_cast<struct kos_recv*>(&g_pi_info) = o;
         pi_report(out, n, 'A');
     }
 
@@ -1894,11 +1891,9 @@ namespace selftest
     {
         volatile uint64_t* const out = static_cast<volatile uint64_t*>(arg);
         pi_mine(out, '\0');
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, child_cap(0), 0, KOS_NEVER);
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, const_cast<char*>(&g_pi_msg[0]),
-                                         kos_call_lens_pack(0, PI_MSG), &o);
-        *const_cast<kos_recv_info*>(&g_pi_info) = o.info;
+        struct kos_recv o = recv_on(child_cap(0), KOS_NEVER);
+        int32_t const n = recv_bytes(const_cast<char*>(&g_pi_msg[0]), PI_MSG, &o);
+        *const_cast<struct kos_recv*>(&g_pi_info) = o;
         pi_report(out, n, 'A');
         // The reply leaves the server's OWN copy of the buffer and must land in the parked
         // caller's copy, at the same number.
@@ -2251,9 +2246,8 @@ namespace selftest
 #endif
     int32_t pw_recv(kos_cap_t ep, void* buf, size_t len, kos_monotonic_t until)
     {
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, until);
-        return kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, len), &o);
+        struct kos_recv o = recv_on(ep, until);
+        return recv_bytes(buf, len, &o);
     }
     uint64_t pw_flags_after_syscall()
     {
@@ -2450,9 +2444,8 @@ namespace selftest
     void wa_report(kos_cap_t ep, WaSeen* seen)
     {
         *seen = {-99, -99, 0, 0, -99, 0};
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        (void)kos_reply_recv(KOS_REPLY_NONE, seen, kos_call_lens_pack(0, sizeof(*seen)), &o);
+        struct kos_recv o = recv_on(ep, after_us(STALL_TOLERANT_US));
+        (void)recv_bytes(seen, sizeof(*seen), &o);
     }
     void t_window_addr()
     {
@@ -2572,10 +2565,8 @@ namespace selftest
     {
         for (int r = 0; r < UA_ROUNDS; r++)
         {
-            struct kos_reply_recv_opts o;
-            kos_reply_recv_opts_init(&o, handed(0), KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-            g_ua_got[r] = kos_reply_recv(KOS_REPLY_NONE, g_ua_dst[r],
-                                         kos_call_lens_pack(0, UA_LEN), &o);
+            struct kos_recv o = recv_on(handed(0), after_us(STALL_TOLERANT_US));
+            g_ua_got[r] = recv_bytes(g_ua_dst[r], UA_LEN, &o);
         }
     }
     uint32_t ua_mismatches(uintptr_t p, size_t bytes, uint32_t base)
@@ -2834,11 +2825,11 @@ namespace selftest
     Atomic<int32_t, Order::RELAXED> g_ru_got{99};
     void ru_receiver(void* arg) // caps: E(WAIT)@0
     {
-        struct kos_reply_recv_opts opts = {};
+        struct kos_recv opts = {};
         opts.until = after_us(STALL_TOLERANT_US);
-        opts.info.reply_to = KOS_REPLY_NONE;
+        opts.reply_to = KOS_REPLY_NONE;
         opts.ep = handed(0);
-        g_ru_got = kos_reply_recv(KOS_REPLY_NONE, arg, kos_call_lens_pack(0, RU_LEN), &opts);
+        g_ru_got = recv_bytes(arg, RU_LEN, &opts);
     }
     void ru_puller(void* arg) // caps: E(SIGNAL)@0, frame@1, space@2
     {
@@ -2990,19 +2981,19 @@ namespace selftest
         for (uint32_t i = 0; i <= LU_FAULTS; i++)
         {
             kos_sem_wait(&g_lu_gate, KOS_NEVER);
-            // Place opts on the mapped page so unmapping invalidates the info output.
-            struct kos_reply_recv_opts* const o =
-                reinterpret_cast<struct kos_reply_recv_opts*>(g_lu_info);
-            kos_reply_recv_opts_init(o, handed(0), 0, KOS_NEVER);
+            // Its struct lies on the mapped page, so unmapping it refuses the OUT half.
+            struct kos_recv* const o =
+                reinterpret_cast<struct kos_recv*>(g_lu_info);
+            *o = recv_on(handed(0), KOS_NEVER);
             int32_t const got =
-                kos_reply_recv(KOS_REPLY_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN), o);
+                recv_bytes(g_lu_rx, LU_LEN, o);
             g_lu_got[i] = got;
             g_lu_rounds = i + 1u;
             // Only in the round main left mapped, and never decided by got: a wrong success
             // would fault.
             if (i == LU_FAULTS)
             {
-                g_lu_reply = kos_reply(o->info.reply_to, g_lu_rx, LU_LEN);
+                g_lu_reply = kos_reply(o->reply_to, g_lu_rx, LU_LEN);
             }
         }
     }
@@ -3035,8 +3026,7 @@ namespace selftest
         // Site A validates and writes the output under one lock without parking, so only boundary
         // validation is reachable.
         int32_t const a_entry =
-            kos_reply_recv(KOS_REPLY_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN),
-                           reinterpret_cast<struct kos_reply_recv_opts*>(va));
+            recv_bytes(g_lu_rx, LU_LEN, reinterpret_cast<struct kos_recv*>(va));
 
         // Control: the same receiver scan with a valid output page.
         g_lu_call = 99;
@@ -3045,15 +3035,13 @@ namespace selftest
                                      {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(caller.valid());
         TAP_CHECK(await_pinned_park());
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, 0, after_us(STALL_TOLERANT_US));
+        struct kos_recv opts = recv_on(ep, after_us(STALL_TOLERANT_US));
         int32_t const a_ctl =
-            kos_reply_recv(KOS_REPLY_NONE, g_lu_rx, kos_call_lens_pack(0, LU_LEN), &opts);
-        struct kos_recv_info const a_info = opts.info;
+            recv_bytes(g_lu_rx, LU_LEN, &opts);
         int a_reply = -1;
-        if (a_info.reply_to != KOS_REPLY_NONE)
+        if (opts.reply_to != KOS_REPLY_NONE)
         {
-            a_reply = kos_reply(a_info.reply_to, g_lu_rx, LU_LEN);
+            a_reply = kos_reply(opts.reply_to, g_lu_rx, LU_LEN);
         }
         TAP_CHECK(thread_end(&caller) == 0);
 
@@ -3117,7 +3105,7 @@ namespace selftest
         // rendezvous through that same arm still lands.
         TAP_CHECK(a_entry == -KOS_EFAULT);
         TAP_CHECK(a_ctl == static_cast<int32_t>(LU_LEN));
-        TAP_CHECK(a_info.reply_to != KOS_REPLY_NONE);
+        TAP_CHECK(opts.reply_to != KOS_REPLY_NONE);
         TAP_CHECK(a_reply == 0);
         TAP_CHECK(g_lu_call.load() == static_cast<int32_t>(LU_LEN));
         // Site B: the same, delivered from the caller's side.

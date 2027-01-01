@@ -49,18 +49,17 @@ int main(void)
     uint32_t const life = __atomic_load_n(lives, __ATOMIC_RELAXED) + 1u;
     __atomic_store_n(lives, life, __ATOMIC_RELEASE);
 
+    struct kos_recv r = {.until = KOS_NEVER, .ep = ep};
     while (true)
     {
         unsigned char msg[KOS_EP_MSG_MAX];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, 0, KOS_NEVER);
-        int32_t const got = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
-        kos_reply_t const reply = opts.info.reply_to;
+        (void)kos_recv(msg, sizeof(msg), &r);
+        kos_reply_t const reply = r.reply_to;
         if (reply == KOS_REPLY_NONE)
         {
             continue;
         }
-        if (got < 3)
+        if (r.len < 3)
         {
             (void)kos_reply(reply, msg, 0);
             continue;
@@ -68,7 +67,7 @@ int main(void)
         msg[2] = (unsigned char)life;
         // Read ahead of the reply: the next call may be taken before the reply returns.
         uint32_t const took = mortal_took();
-        (void)kos_reply(reply, msg, (size_t)got);
+        (void)kos_reply(reply, msg, r.len);
         if (msg[0] == AMP_DIE_MARK)
         {
             __atomic_store_n((uint32_t*)(line + AMP_TAKEN_WORD), mortal_hold(took), __ATOMIC_RELEASE);

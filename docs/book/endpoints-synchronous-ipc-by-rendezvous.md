@@ -120,9 +120,9 @@ unwind to remove the peer it is copying to.
 The copy is a bounded `memcpy` between the two user buffers. The size is `n = min(sender
 length, receiver capacity)`: a receiver with a smaller buffer *truncates* the message
 (datagram semantics -- both sides simply learn `n` bytes moved), which is not an error.
-A zero-length send is a legitimate `n == 0` signal, not a failure. That is the whole reason
-the return splits by sign rather than reserving a magic value: a byte count is non-negative,
-an error is a negated `errno`, and the two can never be confused.
+A zero-length send is a legitimate `n == 0` signal, not a failure. So the sender's return splits by
+sign, a byte count or a negated `errno`, and the receiver is told apart from the length whether a
+message came at all.
 
 The parked side leaves behind exactly what the waker needs -- a small descriptor in its
 own thread control block:
@@ -134,7 +134,7 @@ struct IpcDesc
     size_t    len;       // sender: bytes to send; receiver: buffer capacity
     union
     {
-        uintptr_t badge_out; // receiver: where to store the sender's badge, or 0
+        uintptr_t recv_out;  // receiver: where to say what came (the badge among it)
         uint32_t badge;      // sender: the badge of the capability it sends through
     };
 };
@@ -142,7 +142,8 @@ struct IpcDesc
 
 This descriptor is the endpoint's "step 2" in the three-step wake protocol
 ([Chapter 2.2](the-blocking-substrate-one-wait-wake-primitive.md)): the arriving thread reads the parked peer's `IpcDesc`, does the copy,
-writes the byte count into the peer's `wait_result`, and wakes it. On resume the parked
+writes the outcome into the peer's `wait_result`, and wakes it. A sender's outcome is the byte count; a
+receiver's is 0, the length and the badge written in its own struct. On resume the parked
 thread reads only `wait_result` (after the confirm-resume barrier -- [Chapter 2.2](the-blocking-substrate-one-wait-wake-primitive.md)); it
 never re-reads its own descriptor.
 
@@ -157,11 +158,14 @@ send(cap, buf, len, deadline):                       // deadline may be "never"
         e = cap_resolve(current, cap, CAP_ENDPOINT, CAP_SIGNAL)   // need the send right
         if e == nullptr:            return -EBADF / -EPERM
         if not servable(e):         return -ECONNREFUSED // dead for good (below)
-        w = wq_pop_highest(e->recv_waiters)
+        w = wq_peek_highest(e->recv_waiters)
         if w != nullptr:                             // a receiver is parked -> deliver now
             n = min(len, w->ipc.len)
             copy buf -> w->ipc.buf, n bytes          // running sender copies into parked receiver
-            w->wait_result = n
+            if the sender's buffer is gone: return -EFAULT   // the receiver is still parked
+            tell what came at w->ipc.recv_out
+            wq_pop_highest(e->recv_waiters)
+            w->wait_result = 0
             sched::wake(w)
             return n                                  // did not block: no clock read at all
         if deadline is a poll:      return -EAGAIN   // no receiver parked, and no wait asked
@@ -171,7 +175,7 @@ send(cap, buf, len, deadline):                       // deadline may be "never"
         sample epoch; wq_block(e->send_waiters, WAIT_EP_SEND, e)
     }
     wq_confirm_resume(current, epoch)                // Chapter 2.2 barrier
-    return current->wait_result                       // n (>= 0), -ECONNREFUSED, or -ETIMEDOUT
+    return current->wait_result                      // n (>= 0), -ECONNREFUSED, or -ETIMEDOUT
 ```
 
 Two details in that sketch carry more weight than they look. The deadline is armed only on
@@ -185,7 +189,7 @@ cannot be named cannot be undone from outside.
 
 The bound-checks run **up front, in the caller's context**, before the lock -- each
 buffer checked against what *its own owner* reaches: the sender's buffer for read, the
-receiver's buffer (and any badge-out pointer) for write. An unchecked receive buffer
+receiver's buffer and struct for write. An unchecked receive buffer
 would be a privileged-write oracle; the check is what closes it. (This is the
 syscall-argument validation floor -- [Chapter 7.1](alignment-across-the-syscall-boundary.md) and the Reference's "Syscall-argument
 validation".)

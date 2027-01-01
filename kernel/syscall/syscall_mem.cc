@@ -678,8 +678,8 @@ namespace kickos
         // Acquire each granule separately and hold both ends during the copy.
         // Failure leaves the already-copied prefix in place.
         [[gnu::hot]]
-        bool access_copy(UserOwner dspace, uintptr_t dst, UserOwner sspace, uintptr_t src,
-                         size_t n)
+        CopyRefused access_copy(UserOwner dspace, uintptr_t dst, UserOwner sspace, uintptr_t src,
+                                size_t n)
         {
 #if KICKOS_HAVE_ASPACE
             alias_admitted(dspace);
@@ -694,7 +694,7 @@ namespace kickos
                     d = arch_aspace_acquire(dspace, dst, ARCH_ASPACE_WRITE, &d_uncached, nullptr);
                     if (d == nullptr)
                     {
-                        return false;
+                        return CopyRefused::DST;
                     }
                     chunk = granule_chunk(dst, chunk);
                 }
@@ -709,7 +709,7 @@ namespace kickos
                         {
                             arch_aspace_release(dspace, dst);
                         }
-                        return false;
+                        return CopyRefused::SRC;
                     }
                     chunk = granule_chunk(src, chunk);
                 }
@@ -726,7 +726,7 @@ namespace kickos
                 src += chunk;
                 n -= chunk;
             }
-            return true;
+            return CopyRefused::NONE;
 #elif KICKOS_ARCH_ARENA_DCACHE
             if (n != 0)
             {
@@ -734,12 +734,12 @@ namespace kickos
                            reinterpret_cast<void const*>(src), region_uncached(sspace, src, n),
                            n);
             }
-            return true;
+            return CopyRefused::NONE;
 #else
             (void)dspace;
             (void)sspace;
             kmemcpy(reinterpret_cast<void*>(dst), reinterpret_cast<void const*>(src), n);
-            return true;
+            return CopyRefused::NONE;
 #endif
         }
     }
@@ -813,7 +813,8 @@ namespace kickos
     [[gnu::hot]]
     bool kaccess_from_user(void* kdst, UserOwner sspace, uintptr_t usrc, size_t n)
     {
-        return access_copy(nullptr, reinterpret_cast<uintptr_t>(kdst), sspace, usrc, n);
+        return access_copy(nullptr, reinterpret_cast<uintptr_t>(kdst), sspace, usrc, n)
+               == CopyRefused::NONE;
     }
 
     // ksrc is kernel storage, udst is user memory: disjoint for the same reason.
@@ -824,7 +825,8 @@ namespace kickos
         {
             return false;
         }
-        return access_copy(dspace, udst, nullptr, reinterpret_cast<uintptr_t>(ksrc), n);
+        return access_copy(dspace, udst, nullptr, reinterpret_cast<uintptr_t>(ksrc), n)
+               == CopyRefused::NONE;
     }
 
     // Copy one aligned pointer-sized word with one acquire. It cannot cross
@@ -905,33 +907,27 @@ namespace kickos
     // not translate. Return failure rather than asserting: user code can request overlap, and
     // fault reporting uses this path.
     [[gnu::hot]]
-    bool ep_copy(UserOwner dspace, uintptr_t dst, UserOwner sspace, uintptr_t src, size_t n)
+    CopyRefused ep_copy(UserOwner dspace, uintptr_t dst, UserOwner sspace, uintptr_t src, size_t n)
     {
         bool one_space = true;
 #if KICKOS_HAVE_ASPACE
         one_space = dspace == sspace;
 #endif
-        if ((one_space and dst + n > src and src + n > dst) or not kstore_admitted(dst, n))
+        if (one_space and dst + n > src and src + n > dst)
         {
-            return false;
+            return CopyRefused::BOTH;
+        }
+        if (not kstore_admitted(dst, n))
+        {
+            return CopyRefused::DST;
         }
         return access_copy(dspace, dst, sspace, src, n);
     }
 
-    // `out` == 0 is an info-less recv, which answers true. KOS_REPLY_NONE marks a plain send
-    // and an address a call.
     [[gnu::hot]]
-    bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge, kos_reply_t reply_to)
+    bool write_recv_out(UserOwner ospace, uintptr_t out, RecvOut const& what)
     {
-        if (out == 0)
-        {
-            return true;
-        }
-        kos_recv_info info;
-        info.reply_to = reply_to;
-        info.badge = badge;
-        info.rsv0 = 0u;
-        return kaccess_to_user(ospace, out, &info, sizeof(info));
+        return kaccess_to_user(ospace, out, &what, sizeof(what));
     }
 #if KICKOS_HAVE_ASPACE
     namespace

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// KOS_SYS_REPLY_RECV over the REAL kernel/syscall/syscall.cc: a null opts is the reply alone, its
-// length the packed reply half, and every other opts reaches the fused reply and receive.
+// KOS_SYS_REPLY_RECV over the REAL kernel/syscall/syscall.cc: a null struct kos_recv is the reply alone,
+// its length the packed reply half, and any other reaches the fused reply and receive.
 
 #include <kickos/instance.h>
 #include <kickos/kernel.h>
 #include <kickos/thread.h>
 
 #include <kickos/sys/abi.h>
+#include <kickos/sys/call_lens.h>
 #include <kickos/sys/errno.h>
 
 #include "kseam_test.h"
@@ -39,15 +40,15 @@ namespace kickos
                     g_reply_to = KOS_REPLY_NONE;
                 }
 
-                int reply_recv(kos_reply_t reply_to, uintptr_t buf, uintptr_t lens, uintptr_t opts)
+                int reply_recv(kos_reply_t reply_to, uintptr_t buf, uintptr_t lens, uintptr_t recv)
                 {
                     return static_cast<int>(
-                        syscall_dispatch(KOS_SYS_REPLY_RECV, kos_u64_lo(reply_to), buf, lens, opts,
+                        syscall_dispatch(KOS_SYS_REPLY_RECV, kos_u64_lo(reply_to), buf, lens, recv,
                                          kos_u64_hi(reply_to)));
                 }
             };
 
-            TEST_F(SysReplyAlone, a_null_opts_replies_and_receives_nothing)
+            TEST_F(SysReplyAlone, a_null_struct_replies_and_receives_nothing)
             {
                 unsigned char buf[8] = {};
                 uintptr_t const b = reinterpret_cast<uintptr_t>(buf);
@@ -60,14 +61,13 @@ namespace kickos
                 EXPECT_EQ(g_reply_recvs, 0u);
             }
 
-            TEST_F(SysReplyAlone, options_reach_the_fused_reply_and_receive)
+            TEST_F(SysReplyAlone, a_struct_reaches_the_fused_reply_and_receive)
             {
                 unsigned char buf[8] = {};
-                struct kos_reply_recv_opts opts;
-                kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, 0u, KOS_NEVER);
+                struct kos_recv recv = {};
                 EXPECT_EQ(reply_recv(BOTH_WORDS, reinterpret_cast<uintptr_t>(buf),
                                      kos_call_lens_pack(3u, sizeof(buf)),
-                                     reinterpret_cast<uintptr_t>(&opts)),
+                                     reinterpret_cast<uintptr_t>(&recv)),
                           STUB_REPLY_RECV_RC);
                 EXPECT_EQ(g_reply_recvs, 1u);
                 EXPECT_EQ(g_reply_to, BOTH_WORDS);

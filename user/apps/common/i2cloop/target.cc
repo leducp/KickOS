@@ -255,35 +255,33 @@ int main(int, char**)
 {
     kos_cap_t note = KOS_CAP_NONE;
     int32_t const broken = bring_up(kickos::apps::line("irq").cap, &note);
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kickos::apps::served("/svc/target"), 0u, KOS_NEVER);
-    opts.notify_cap = note;
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = kickos::apps::served("/svc/target");
+    if (broken == 0)
+    {
+        r.event = {note, NOTE_BIT};
+    }
     while (true)
     {
-        opts.notify = 0u;
-        if (broken == 0)
-        {
-            opts.notify = NOTE_BIT;
-        }
-        opts.info.reply_to = KOS_REPLY_NONE;
-        int32_t const length = kos_reply_recv(KOS_REPLY_NONE, &g_message, kos_call_lens_pack(0u, sizeof(g_message)), &opts);
+        int const rc = kos_recv(&g_message, sizeof(g_message), &r);
         if (broken == 0)
         {
             serve_line();
         }
-        if (length < 0 or opts.info.reply_to == KOS_REPLY_NONE)
+        if (rc != 0 or r.reply_to == KOS_REPLY_NONE)
         {
             continue;
         }
         if (broken == 0)
         {
-            handle(static_cast<uint32_t>(length));
+            handle(r.len);
         }
         else
         {
             g_report.rc = broken;
         }
         g_message.report = g_report;
-        (void)kos_reply(opts.info.reply_to, &g_message, sizeof(loop::Report));
+        (void)kos_reply(r.reply_to, &g_message, sizeof(loop::Report));
     }
 }

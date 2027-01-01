@@ -87,7 +87,7 @@ namespace kickos
             {
                 uint32_t args[ARG_WORDS];
                 uint32_t recv_buf[KOS_CALL_REG_WORDS];
-                kos_recv_info info;
+                alignas(8) RecvOut told;
                 uint32_t tail;
             };
             Scratch g_scratch;
@@ -178,7 +178,7 @@ namespace kickos
             // wq_block's ORDER (BLOCKED before the detach, the ready-list removal before the
             // queue push re-uses the same link node) for a thread that is not current.
             void park_receiver(Thread* w, Endpoint* ep, uintptr_t buf, size_t cap_len,
-                               uintptr_t badge_out)
+                               uintptr_t recv_out)
             {
                 testfix::seat_blocked(w);
                 policy_on_remove(w);
@@ -188,7 +188,7 @@ namespace kickos
                 w->call_state = CALL_NONE;
                 w->ipc.buf = buf;
                 w->ipc.len = cap_len;
-                w->ipc.badge_out = badge_out;
+                w->ipc.recv_out = recv_out;
                 w->wait_result = WAIT_RESULT_POISON;
                 ep->recv_waiters.push_back(&w->link);
             }
@@ -232,12 +232,12 @@ namespace kickos
                 attach_caps(s.w, recv_width);
                 park_receiver(s.w, s.ep, reinterpret_cast<uintptr_t>(g_scratch.recv_buf),
                               sizeof(g_scratch.recv_buf),
-                              reinterpret_cast<uintptr_t>(&g_scratch.info));
+                              reinterpret_cast<uintptr_t>(&g_scratch.told));
                 s.peer = spawn(FX_PEER, PRIO);
                 attach_caps(s.peer, TABLE_WIDTH);
                 park_receiver(s.peer, s.ep, reinterpret_cast<uintptr_t>(g_scratch.recv_buf),
                               sizeof(g_scratch.recv_buf),
-                              reinterpret_cast<uintptr_t>(&g_scratch.info));
+                              reinterpret_cast<uintptr_t>(&g_scratch.told));
 
                 // Last, so the caller holds the CPU with both receivers already parked.
                 {
@@ -293,10 +293,13 @@ namespace kickos
                 << "with no kernel continuation: the switch owes the result to its frame";
             EXPECT_EQ(s.c->state, ThreadState::BLOCKED);
             EXPECT_EQ(s.w->state, ThreadState::RUNNING) << "the receiver takes the CPU";
-            EXPECT_EQ(s.w->wait_result, static_cast<intptr_t>(SEND_BYTES))
+            EXPECT_EQ(s.w->wait_result, 0);
+            EXPECT_EQ(g_scratch.told.len, SEND_BYTES)
                 << "the receiver is told how many bytes arrived";
+            EXPECT_EQ(g_scratch.told.message, 1u);
+            EXPECT_EQ(g_scratch.told.bits, 0u);
             EXPECT_EQ(g_scratch.recv_buf[0], 0xA0A00003u) << "the request landed";
-            EXPECT_EQ(g_scratch.info.reply_to, s.c->call_id)
+            EXPECT_EQ(g_scratch.told.reply_to, s.c->call_id)
                 << "and the receiver is told the call's address";
             EXPECT_EQ(wq_peek_highest(s.ep->recv_waiters), s.peer)
                 << "the peer is still parked, and is now the highest";
@@ -307,7 +310,7 @@ namespace kickos
             Stage s = stage();
             s.w->ipc.len = SEND_BYTES - sizeof(uint32_t);
             ASSERT_NE(kickos_ipc_fastpath(g_scratch.args), nullptr);
-            EXPECT_EQ(s.w->wait_result, static_cast<intptr_t>(SEND_BYTES - sizeof(uint32_t)));
+            EXPECT_EQ(g_scratch.told.len, SEND_BYTES - sizeof(uint32_t));
             EXPECT_EQ(g_scratch.recv_buf[1], 0u) << "the request ran past the receiver's buffer";
         }
 
@@ -416,14 +419,6 @@ namespace kickos
 
         // --- the receiver --------------------------------------------------------------
 
-        TEST_F(FastRefuse, an_info_less_receiver)
-        {
-            Stage s = stage();
-            s.w->ipc.badge_out = 0;
-
-            expect_refused(s);
-        }
-
         TEST_F(FastRefuse, a_dying_receiver)
         {
             Stage s = stage();
@@ -456,8 +451,9 @@ namespace kickos
         {
             Stage s = stage();
             s.w->ipc.buf = reinterpret_cast<uintptr_t>(&g_scratch.args[3]);
-            ASSERT_FALSE(ep_copy(nullptr, s.w->ipc.buf, nullptr,
-                                 reinterpret_cast<uintptr_t>(&g_scratch.args[3]), SEND_BYTES))
+            ASSERT_EQ(ep_copy(nullptr, s.w->ipc.buf, nullptr,
+                              reinterpret_cast<uintptr_t>(&g_scratch.args[3]), SEND_BYTES),
+                      CopyRefused::BOTH)
                 << "fixture: the overlap is what ep_copy refuses";
 
             expect_refused(s);

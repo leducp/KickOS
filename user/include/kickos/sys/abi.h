@@ -268,13 +268,14 @@ enum kos_syscall_nr
                                  //   KOS_WINDOW_PORTS) -> status
     KOS_SYS_NOTIFY = 43,         // (notify_cap) -> status
     KOS_SYS_IRQ_DISCARD = 44,    // (irq_cap) -> status
-    KOS_SYS_CALL = 46,           // (ep_cap, buf, kos_call_lens_pack(send_len, recv_cap), deadline lo,
-                                 //   deadline hi) -> reply bytes or status
+    KOS_SYS_CALL = 46,           // (ep_cap, buf, send_len and recv_cap in one word
+                                 //   (<kickos/sys/call_lens.h>), deadline lo, deadline hi)
+                                 //   -> reply bytes or status
     KOS_SYS_THREAD_JOIN = 48,    // (kos_thread_t, deadline lo, deadline hi) -> VALUE the exit status
     KOS_SYS_SEND = 50,           // (cap, buf, len, deadline lo, deadline hi) -> bytes or status
     KOS_SYS_THREAD_CANCEL = 53,  // (kos_thread_t, enum kos_cancel) -> status
     KOS_SYS_TASK_SLAY = 54,      // (kos_task_t) -> status
-    KOS_SYS_CALL_REG = 56,       // (ep_cap, kos_call_lens_pack(send_len, recv_cap), payload in the
+    KOS_SYS_CALL_REG = 56,       // (ep_cap, the lengths as for KOS_SYS_CALL, payload in the
                                  //   remaining argument registers) -> as KOS_SYS_CALL, the reply in
                                  //   registers too. INTERNAL: kos_call picks it on size alone. The
                                  //   trap-handler fastpath alone implements it; the generic
@@ -289,9 +290,9 @@ enum kos_syscall_nr
     KOS_SYS_THREAD_AFFINITY = 63, // (kos_thread_t, core mask or KOS_AFFINITY_QUERY) -> mask or status
     KOS_SYS_CORE_CURRENT = 65,   // () -> core
     KOS_SYS_TASK_CORES = 67,     // (kos_task_t) -> mask or status
-    KOS_SYS_REPLY_RECV = 68,     // (reply address lo, buf, kos_call_lens_pack(reply_len, recv_cap),
-                                 //   kos_reply_recv_opts* in-out, reply address hi) -> received
-                                 //   bytes or status. A null opts is kos_reply
+    KOS_SYS_REPLY_RECV = 68,     // (reply address lo, buf, reply_len and recv_cap in one word
+                                 //   (<kickos/sys/call_lens.h>), struct kos_recv*, reply address hi)
+                                 //   -> status. A null struct is kos_reply
     KOS_SYS_NOTIFY_BADGE = 69,   // (source notify_cap, bit) -> VALUE kos_cap_t
     KOS_SYS_WINDOW_GET = 74,     // (index, struct kos_window* out) -> status
     KOS_SYS_TASK_STATE = 76,     // (kos_task_t) -> enum kos_task_state bits in the low half, with the
@@ -469,7 +470,7 @@ enum kos_mem_flags
 };
 #define KOS_MEM_FLAGS_ALL (KOS_MEM_NOCACHE)
 
-// What kos_recv_info.badge carries for a sender holding no badge, and so a badge no mint takes.
+// What kos_recv.badge carries for a sender holding no badge, and so a badge no mint takes.
 #define KOS_BADGE_NONE 0u
 
 // A reply address: which call kos_reply answers. An opaque number, no capability: nothing holds a
@@ -477,72 +478,48 @@ enum kos_mem_flags
 // thread of the task that received the call, and in no other task.
 typedef uint64_t kos_reply_t;
 
-// "No call". A zeroed kos_recv_info names none.
+// Where a task is told something: a notification, and bits of it as a mask. All zero is none.
+struct kos_event
+{
+    kos_cap_t notification;
+    uint32_t bits;
+};
+
+// "No call". A zeroed struct kos_recv names none.
 #define KOS_REPLY_NONE 0ull
 
-// Receive metadata. Receiving without it rejects calls with -KOS_ENOTSUP.
-struct kos_recv_info
+// What a receive takes and what it brings. A server fills the IN half once: the kernel never writes
+// it. The OUT half is written whole at every return but -KOS_EINVAL and the -KOS_EFAULT of a struct
+// the caller cannot read and write.
+struct kos_recv
 {
-    kos_reply_t reply_to; // the call to answer, or KOS_REPLY_NONE for a plain send
-    uint32_t badge;       // the badge of the capability the sender sent through, or
-                          // KOS_BADGE_NONE for an unbadged one
-    uint32_t rsv0;        // 0
+    // IN
+    kos_monotonic_t until;  // the receive's deadline, KOS_NEVER for none
+    kos_cap_t ep;           // the endpoint to receive on (needs KOS_CAP_WAIT)
+    struct kos_event event; // the bits accepted with the message, on a notification that needs
+                            // KOS_CAP_WAIT; no bit accepts none, and the notification is not read
+    uint32_t rsv0;          // 0
+    // OUT
+    kos_reply_t reply_to;   // the call to answer, KOS_REPLY_NONE for a plain send or no message
+    uint32_t badge;         // the badge of the capability the sender sent through, KOS_BADGE_NONE
+                            // for an unbadged one or no message
+    uint32_t bits;          // the accepted bits this call took; one it does not report stays pending
+    uint32_t len;           // the bytes received
+    uint32_t message;       // 1 where a message came, one of 0 bytes included, else 0
 };
-KOS_STATIC_ASSERT(sizeof(struct kos_recv_info) == 16, "kos_recv_info must stay 16 bytes (ABI)");
-
-// Receive flags; unknown bits return -KOS_EINVAL.
-// KOS_RECV_NO_INFO leaves info untouched and rejects calls with -KOS_ENOTSUP.
-#define KOS_RECV_NO_INFO 0x1u
-
-// Arguments for KOS_SYS_REPLY_RECV. ep selects the receive endpoint.
-// notify supplies the accepted badge bits on input and consumed bits on output, over the
-// notification notify_cap names (needs CAP_WAIT). Zero accepts none and reads no notify_cap;
-// unaccepted bits remain pending. Restore the accepted mask before each call because the kernel
-// overwrites it.
-// With a mask accepted, the kernel writes 0 to notify before anything else is done
-// (-KOS_EFAULT, nothing done, where it cannot), then writes the consumed bits over it and
-// takes a bit only once written. A write of the consumed bits refused mid-call takes none:
-// they stay pending, notify reads 0, and the call answers -KOS_EFAULT, or the byte count of
-// a message it received.
 // Every 64-bit field sits at a multiple of 8, so the layout is one on every target, RX's aligning
 // to 4.
-struct kos_reply_recv_opts
-{
-    kos_monotonic_t until;     // IN: the receive's deadline, KOS_NEVER for none
-    kos_cap_t ep;              // IN: the endpoint to receive on (needs CAP_WAIT)
-    uint32_t flags;            // IN: KOS_RECV_NO_INFO, or 0
-    uint32_t notify;           // IN: accepted badge bits; zero accepts none
-                               // OUT: consumed bits; unaccepted bits remain pending
-    kos_cap_t notify_cap;      // IN: the notification `notify` is accepted on
-    struct kos_recv_info info; // OUT: the arrival, whole-struct
-};
-KOS_STATIC_ASSERT(sizeof(struct kos_reply_recv_opts) == 40,
-                  "kos_reply_recv_opts must stay 40 bytes (ABI)");
-KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, ep) == 8,
-                  "ep must sit at offset 8 (ABI)");
-KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, flags) == 12,
-                  "flags must sit at offset 12 (ABI)");
-KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, notify) == 16,
-                  "notify must sit at offset 16 (ABI)");
-KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, notify_cap) == 20,
-                  "notify_cap must sit at offset 20 (ABI)");
-KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, info) == 24,
-                  "the nested kos_recv_info must sit at offset 24 (ABI)");
-
-// Initialize receive options and clear outputs. No IRQ notifications are accepted
-// by default; set notify_cap once and notify before each call that should accept them.
-static inline void kos_reply_recv_opts_init(struct kos_reply_recv_opts* o, kos_cap_t ep,
-                                            uint32_t flags, kos_monotonic_t until)
-{
-    o->until = until;
-    o->ep = ep;
-    o->flags = flags;
-    o->notify = 0u;
-    o->notify_cap = KOS_CAP_NONE;
-    o->info.reply_to = KOS_REPLY_NONE;
-    o->info.badge = KOS_BADGE_NONE;
-    o->info.rsv0 = 0u;
-}
+KOS_STATIC_ASSERT(sizeof(struct kos_recv) == 48, "kos_recv must stay 48 bytes (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_recv, until) == 0, "until must sit at offset 0 (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_recv, ep) == 8, "ep must sit at offset 8 (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_recv, event) == 12, "event must sit at offset 12 (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_recv, rsv0) == 20, "rsv0 must sit at offset 20 (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_recv, reply_to) == 24,
+                  "the OUT half must start at offset 24 (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_recv, badge) == 32, "badge must sit at offset 32 (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_recv, bits) == 36, "bits must sit at offset 36 (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_recv, len) == 40, "len must sit at offset 40 (ABI)");
+KOS_STATIC_ASSERT(offsetof(struct kos_recv, message) == 44, "message must sit at offset 44 (ABI)");
 
 // P-state selector for KOS_SYS_CPU_CLOCK_SET, NOT a raw Hz: the landed Hz is the syscall's
 // return value. Carried as a plain u32 in the syscall register, so the width is the stable
@@ -563,38 +540,9 @@ typedef uint32_t kos_pstate_t;
 // <kickos/chip_limits.h>.
 typedef uint32_t kos_pin_t;
 
-// Shared payload bound: send REJECTS a len above this; recv clamps its capacity to it.
+// The most bytes a message or a reply carries. A longer one is refused -KOS_EINVAL; kos_call alone
+// clamps its receive capacity to it.
 #define KOS_EP_MSG_MAX 256
-
-// KOS_SYS_CALL packs both message lengths into ONE argument slot. Nine bits each, both being
-// bounded by KOS_EP_MSG_MAX.
-#define KOS_CALL_LEN_BITS 9
-#define KOS_CALL_LEN_MASK ((1u << KOS_CALL_LEN_BITS) - 1u)
-KOS_STATIC_ASSERT((unsigned)KOS_EP_MSG_MAX < KOS_CALL_LEN_MASK,
-                  "KOS_EP_MSG_MAX must stay strictly below the packed field's saturation value");
-
-// Saturates at the field width: a masked 512 would arrive as 0 and become a silent zero-length
-// call, while a saturated 511 still trips the kernel's send_len > KOS_EP_MSG_MAX refusal.
-static inline uintptr_t kos_call_len_field(size_t len)
-{
-    if (len > (size_t)KOS_CALL_LEN_MASK)
-    {
-        return (uintptr_t)KOS_CALL_LEN_MASK;
-    }
-    return (uintptr_t)len;
-}
-static inline uintptr_t kos_call_lens_pack(size_t send_len, size_t recv_cap)
-{
-    return (kos_call_len_field(recv_cap) << KOS_CALL_LEN_BITS) | kos_call_len_field(send_len);
-}
-static inline size_t kos_call_lens_send(uintptr_t packed)
-{
-    return (size_t)(packed & KOS_CALL_LEN_MASK);
-}
-static inline size_t kos_call_lens_recv(uintptr_t packed)
-{
-    return (size_t)((packed >> KOS_CALL_LEN_BITS) & KOS_CALL_LEN_MASK);
-}
 
 // KOS_SYS_CALL_REG's payload budget, in 32-bit words and in bytes. Five is what an rv32
 // psABI leaves after (nr, ep_cap, lens) claim a0-a2; the reply comes back in a1-a5.
@@ -669,11 +617,12 @@ enum kos_window_kind
 // A memory window's flags; a device window takes none (-KOS_EINVAL).
 enum kos_window_flags
 {
-    KOS_WINDOW_RO = 1 << 0,      // reads only: a write faults the thread; on PMSAv8 a call
-                                 // storing into the block while this thread's map is loaded
-                                 // answers -KOS_EFAULT, and a receive's info so refused after
-                                 // its payload landed wakes both ends -KOS_EFAULT, the message
-                                 // lost
+    KOS_WINDOW_RO = 1 << 0,      // reads only: a write faults the thread. On PMSAv8 it binds the
+                                 // kernel too while this thread's map is loaded: a call that
+                                 // stores there answers -KOS_EFAULT, a message to a server that
+                                 // receives there waits until the server takes it under its own
+                                 // map, and a reply to a client whose buffer is there answers
+                                 // that client -KOS_EFAULT
     KOS_WINDOW_UNCACHED = 1 << 1 // as KOS_MEM_NOCACHE; -KOS_ENOTSUP where the chip cannot
 };
 
@@ -694,13 +643,6 @@ struct kos_window
     uint16_t place; // in the task's window list, which kos_window_get and the kos_periph_* calls take
     uint8_t kind;   // enum kos_window_kind
     uint8_t flags;  // enum kos_window_flags
-};
-
-// Where a task is told something: a notification, and bits of it as a mask. All zero is none.
-struct kos_event
-{
-    kos_cap_t notification;
-    uint32_t bits;
 };
 
 // The DMA memory of a device, as kos_dma_get answers it.

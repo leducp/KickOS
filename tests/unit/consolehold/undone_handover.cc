@@ -27,6 +27,7 @@
 #include "isolated_arm.h"
 #include "kseam_test.h"
 #include "syscall_internal.h"
+#include "recv_form.h"
 
 using namespace kickos;
 using namespace kickos::testfix;
@@ -129,7 +130,8 @@ namespace
         testfix::seat_blocked(r);
         r->ipc.buf = reinterpret_cast<uintptr_t>(g_taken);
         r->ipc.len = sizeof(g_taken);
-        r->ipc.badge_out = 0;
+        static struct kos_recv told;
+        r->ipc.recv_out = out_of(&told);
         r->wait_kind = WAIT_EP_RECV;
         r->wait_obj = ep;
         r->wait_queue = &ep->recv_waiters;
@@ -301,7 +303,7 @@ TEST_F(ConsoleUndone, a_live_driver_keeps_its_console)
         undo();
         EXPECT_EQ(cap_console_endpoint(), old);
         EXPECT_TRUE(task_serves_console(g_driver));
-        EXPECT_EQ(r->wait_result, 4) << "the driver was not handed the line";
+        EXPECT_EQ(r->wait_result, 0) << "the driver was not handed the line";
         EXPECT_EQ(w->wait_result, 4);
         EXPECT_EQ(memcmp(g_taken, g_line, sizeof(g_line)), 0);
         kputs("kernel\n");
@@ -322,7 +324,7 @@ TEST_F(ConsoleUndone, a_live_driver_published_over_on_its_own_endpoint_serves_on
         Thread* const w = parked_on(3, old, true);
         undo();
         EXPECT_EQ(old->console, EP_CONSOLE_SERVED);
-        EXPECT_EQ(r->wait_result, 4);
+        EXPECT_EQ(r->wait_result, 0);
         EXPECT_EQ(w->wait_result, 4);
     });
 }
@@ -393,7 +395,7 @@ TEST_F(ConsoleUndone, a_receiver_and_a_sender_parked_meanwhile_meet)
         Thread* const r = driver_receiving(2, g_ep);
         Thread* const s = parked_on(3, g_ep, false);
         undo();
-        EXPECT_EQ(r->wait_result, 4) << "the receiver sleeps on beside a sender";
+        EXPECT_EQ(r->wait_result, 0) << "the receiver sleeps on beside a sender";
         EXPECT_EQ(s->wait_result, 4);
         EXPECT_EQ(memcmp(g_taken, g_line, sizeof(g_line)), 0);
     });

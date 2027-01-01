@@ -19,11 +19,25 @@ namespace selftest
     kos_self_t const* g_self = nullptr;
     kos_thread_t g_main = KOS_THREAD_NONE;
 
+    int32_t reply_recv_bytes(kos_reply_t reply_to, void* buf, size_t reply_len, size_t recv_cap,
+                             struct kos_recv* r)
+    {
+        int const rc = kos_reply_recv(reply_to, buf, reply_len, recv_cap, r);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        if (r->message == 0u and (r->bits == 0u or r->len != 0u))
+        {
+            return INT32_MIN;
+        }
+        return static_cast<int32_t>(r->len);
+    }
+
     bool report_await(kos_cap_t ep, void* rep, size_t len)
     {
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        return kos_reply_recv(KOS_REPLY_NONE, rep, kos_call_lens_pack(0, len), &opts)
+        struct kos_recv opts = recv_on(ep, after_us(STALL_TOLERANT_US));
+        return recv_bytes(rep, len, &opts)
                == static_cast<int>(len);
     }
 

@@ -262,28 +262,26 @@ namespace
                 {
                     (void)release();
                 }
-                struct kos_reply_recv_opts opts;
-                kos_reply_recv_opts_init(&opts, every, 0u, KOS_NEVER);
+                struct kos_recv r = {};
+                r.until = KOS_NEVER;
+                r.ep = every;
                 if (held())
                 {
                     // The other clients wait on the first endpoint, in the kernel's queue.
-                    kos_reply_recv_opts_init(&opts, hold, 0u, until_);
+                    r.until = until_;
+                    r.ep = hold;
                 }
-                int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
-                client = KOS_REPLY_NONE;
+                int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
+                if (rc != 0 and rc != -KOS_ETIMEDOUT)
+                {
+                    end(rc);
+                }
+                client = r.reply_to;
                 answer = 0u;
-                if (n >= 0)
+                // A plain send is no request.
+                if (client != KOS_REPLY_NONE)
                 {
-                    // A plain send is no request.
-                    if (opts.info.reply_to != KOS_REPLY_NONE)
-                    {
-                        answer = serve(opts.info.badge, msg, static_cast<size_t>(n));
-                        client = opts.info.reply_to;
-                    }
-                }
-                else if (n != -KOS_ETIMEDOUT and not kos::serve_transaction_failed(n))
-                {
-                    end(n);
+                    answer = serve(r.badge, msg, r.len);
                 }
             }
         }

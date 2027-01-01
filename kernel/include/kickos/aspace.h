@@ -70,10 +70,19 @@ namespace kickos
     // Return false for a misaligned udst or failed acquisition.
     [[nodiscard]] bool kaccess_word_to_user(UserOwner dspace, uintptr_t udst, void const* kword);
 
+    // The end of a refused copy that could not be reached. BOTH is two ends that are the same memory.
+    enum class CopyRefused : uint8_t
+    {
+        NONE,
+        SRC,
+        DST,
+        BOTH
+    };
+
     // Copy between user ranges, each with its own space.
     // Reject overlapping ranges in the same space.
-    [[nodiscard]] bool ep_copy(UserOwner dspace, uintptr_t dst, UserOwner sspace, uintptr_t src,
-                               size_t n);
+    [[nodiscard]] CopyRefused ep_copy(UserOwner dspace, uintptr_t dst, UserOwner sspace, uintptr_t src,
+                                      size_t n);
 
 #if KICKOS_ALIAS_DCACHE
     // Maintain the data cache over a kernel pointer that reaches non-cacheable user memory

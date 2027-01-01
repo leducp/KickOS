@@ -47,16 +47,16 @@ int main(int, char**)
     }
     tally.refused = i2cshare::open(&bus, &other, i2cshare::MAIN_ADDR, i2cshare::PEER_HZ);
     tally.rate = i2cshare::open(&bus, &device, i2cshare::PEER_ADDR, i2cshare::PEER_HZ);
+    struct kos_recv r = {};
+    r.ep = kickos::apps::served("/svc/peer");
     uint8_t value = 0u;
     while (true)
     {
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, kickos::apps::served("/svc/peer"), 0u, i2cshare::in_ms(1));
+        r.until = i2cshare::in_ms(1);
         uint32_t asked = 0u;
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, &asked, kos_call_lens_pack(0u, sizeof(asked)), &opts);
-        if (n >= 0 and opts.info.reply_to != KOS_REPLY_NONE)
+        if (kos_recv(&asked, sizeof(asked), &r) == 0 and r.reply_to != KOS_REPLY_NONE)
         {
-            (void)kos_reply(opts.info.reply_to, &tally, sizeof(tally));
+            (void)kos_reply(r.reply_to, &tally, sizeof(tally));
         }
         value++;
         one_exchange(&device, value, &tally);

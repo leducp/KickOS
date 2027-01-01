@@ -9,6 +9,7 @@
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 #include <kickos/sys.h>
+#include <kickos/sys/call_lens.h>
 #include <kickos/sys/abi.h>
 
 #include <stdint.h>
@@ -50,15 +51,15 @@ namespace
     void server(void*) // caps: E(WAIT)@0
     {
         uint32_t buf[1] = {};
-        struct kos_reply_recv_opts opts = {};
-        opts.ep = g_ep;
-        opts.until = KOS_NEVER;
-        int const n = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+        struct kos_recv r = {};
+        r.until = KOS_NEVER;
+        r.ep = g_ep;
+        int const rc = kos_recv(buf, sizeof(buf), &r);
         peek();
         g_ran = true;
-        if (n >= 0 and opts.info.reply_to != KOS_REPLY_NONE)
+        if (rc == 0 and r.reply_to != KOS_REPLY_NONE)
         {
-            (void)kos_reply(opts.info.reply_to, buf, 0);
+            (void)kos_reply(r.reply_to, buf, 0);
         }
     }
 

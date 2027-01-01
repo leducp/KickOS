@@ -370,17 +370,21 @@ extern "C"
         return 0;
     }
 
-    int kos_reply_recv(kos_reply_t client, void* buf, uintptr_t lens, struct kos_reply_recv_opts* opts)
+    int kos_reply_recv(kos_reply_t client, void* buf, size_t reply_len, size_t, struct kos_recv* r)
     {
         if (client != KOS_REPLY_NONE)
         {
-            g.answers.push_back({client, std::string(static_cast<char const*>(buf), kos_call_lens_send(lens)), false});
+            g.answers.push_back({client, std::string(static_cast<char const*>(buf), reply_len), false});
         }
-        EXPECT_EQ(opts->ep, SERVED);
-        log_until(opts->until);
-        g.masks.push_back(opts->notify);
-        EXPECT_EQ(opts->notify_cap, EVENTS);
-        opts->notify = 0u;
+        EXPECT_EQ(r->ep, SERVED);
+        log_until(r->until);
+        g.masks.push_back(r->event.bits);
+        EXPECT_EQ(r->event.notification, EVENTS);
+        r->reply_to = KOS_REPLY_NONE;
+        r->badge = KOS_BADGE_NONE;
+        r->bits = 0u;
+        r->len = 0u;
+        r->message = 0u;
         if (g.script.empty())
         {
             throw Done{};
@@ -394,7 +398,7 @@ extern "C"
         if (a.interrupt)
         {
             interrupted(a);
-            opts->notify = LINE;
+            r->bits = LINE;
         }
         if (a.error != 0)
         {
@@ -403,15 +407,17 @@ extern "C"
         if (a.message)
         {
             memcpy(buf, a.bytes.data(), a.bytes.size());
-            opts->info.reply_to = a.client;
-            opts->info.badge = a.badge;
-            return static_cast<int>(a.bytes.size());
+            r->reply_to = a.client;
+            r->badge = a.badge;
+            r->len = static_cast<uint32_t>(a.bytes.size());
+            r->message = 1u;
+            return 0;
         }
         if (a.interrupt)
         {
-            return -KOS_ENOTIFY;
+            return 0;
         }
-        pass(opts->until);
+        pass(r->until);
         return -KOS_ETIMEDOUT;
     }
 
@@ -535,15 +541,9 @@ namespace
         });
     }
 
-    TEST(UartProgram, OnlyAClientsBadReplyBufferLeavesItRunning)
+    TEST(UartProgram, ARefusedReceiveEndsIt)
     {
-        alone([] {
-            g.room = 8u;
-            run({call(1u, request(KOS_UART_STATS)), failed(-KOS_EFAULT), raw("on")});
-            EXPECT_EQ(g.status, -1);
-            EXPECT_EQ(g.wire, "on");
-        });
-        for (int32_t error : {KOS_EBADF, KOS_EPIPE, KOS_EINVAL})
+        for (int32_t error : {KOS_EBADF, KOS_EFAULT, KOS_EINVAL})
         {
             alone([error] {
                 run({failed(-error)});

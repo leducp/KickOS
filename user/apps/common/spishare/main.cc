@@ -17,18 +17,18 @@ int main(int, char**)
     kos_cap_t const ep = kickos::apps::served("/svc/verdict");
     uint32_t reports = 0u;
     bool ok = true;
+    struct kos_recv from = {};
+    from.until = KOS_NEVER;
+    from.ep = ep;
     while (reports < spishare::CLIENTS)
     {
         struct spishare::Report r = {};
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
-        long const n = kos_reply_recv(KOS_REPLY_NONE, &r, kos_call_lens_pack(0u, sizeof(r)), &opts);
-        if (n != static_cast<long>(sizeof(r)))
+        if (kos_recv(&r, sizeof(r), &from) != 0 or from.len != sizeof(r))
         {
             ok = false;
             break;
         }
-        (void)kos_reply(opts.info.reply_to, &r, 0u);
+        (void)kos_reply(from.reply_to, &r, 0u);
         reports++;
         ok = ok and r.rc == 0 and r.bad == 0u and r.good != 0u;
         char m[96];

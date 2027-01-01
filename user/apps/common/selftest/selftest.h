@@ -520,6 +520,22 @@ namespace selftest
     // arm may read a refusal that outlived the bound as a verdict about ordering.
     constexpr uint64_t IRQ_EDGE_POLL_NS = 100000ull;
 
+    // A receive on `ep` until `until`, accepting no bit.
+    inline struct kos_recv recv_on(kos_cap_t ep, kos_monotonic_t until)
+    {
+        struct kos_recv r = {};
+        r.until = until;
+        r.ep = ep;
+        return r;
+    }
+    // kos_reply_recv answering as a send does: the bytes of the message that came, 0 for bits
+    // alone, or -KOS_E*. A 0 that brought neither is INT32_MIN, which no arm expects.
+    KICKOS_SELFTEST_LOCAL int32_t reply_recv_bytes(kos_reply_t reply_to, void* buf, size_t reply_len,
+                                                   size_t recv_cap, struct kos_recv* r);
+    inline int32_t recv_bytes(void* buf, size_t cap, struct kos_recv* r)
+    {
+        return reply_recv_bytes(KOS_REPLY_NONE, buf, 0u, cap, r);
+    }
     // One message of exactly `len` bytes off `ep`, STALL_TOLERANT_US at most.
     KICKOS_SELFTEST_LOCAL bool report_await(kos_cap_t ep, void* rep, size_t len);
     // Polls `cell`, sleeping between reads, until it reads `want` / anything but `from`, for

@@ -36,25 +36,23 @@ int main(void)
     atomic_store_explicit(&row->alive, port + 1u, memory_order_release);
 
     uint32_t served = 0;
+    struct kos_recv r = {.ep = ep};
     while (true)
     {
         unsigned char msg[16];
-        struct kos_reply_recv_opts opts = {0};
-        opts.until = kos_after(kos_monotonic_now(), kos_us(AMPPING_RECV_US));
-        opts.ep = ep;
-        int32_t const got = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
-        if (got < 0)
+        r.until = kos_after(kos_monotonic_now(), kos_us(AMPPING_RECV_US));
+        if (kos_recv(msg, sizeof(msg), &r) != 0)
         {
             kos_sleep_for(kos_ns(AMPPING_IDLE_NS));
             continue;
         }
-        if (opts.info.reply_to == KOS_REPLY_NONE)
+        if (r.reply_to == KOS_REPLY_NONE)
         {
             continue;
         }
-        if (got < 1)
+        if (r.len < 1)
         {
-            (void)kos_reply(opts.info.reply_to, msg, 0);
+            (void)kos_reply(r.reply_to, msg, 0);
             continue;
         }
         unsigned char rep[4];
@@ -67,6 +65,6 @@ int main(void)
         served++;
         atomic_store_explicit(&row->served, served, memory_order_release);
         ampping_gate_served(row, served);
-        (void)kos_reply(opts.info.reply_to, rep, sizeof(rep));
+        (void)kos_reply(r.reply_to, rep, sizeof(rep));
     }
 }

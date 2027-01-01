@@ -1376,7 +1376,7 @@ namespace
         EXPECT_EQ(in.head.v[SERVED_D.index].load(), in.tail.v[SERVED_D.index].load() + 1u)
             << "a held call gave its slot back";
         fix::g_node = NODE_D;
-        amp::inbound_refuse(fix::g_held[0], amp::REPLY_REFUSED);
+        amp::inbound_refuse(fix::g_held[0]);
         fix::g_node = 0;
         fix::g_held_count = 0;
         amp::Ring const& back = amp::ring_for(amp::Class::REPLY, NODE_B, NODE_D);
@@ -1933,7 +1933,7 @@ namespace
         }
         uint32_t const was_unsent = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT];
         fix::g_node = NODE_A;
-        amp::inbound_refuse(token, amp::REPLY_REFUSED);
+        amp::inbound_refuse(token);
         fix::g_node = 0;
         ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
 
@@ -2158,7 +2158,7 @@ namespace
         uint32_t const was_unsent = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT];
         // A REFUSAL: the reset below makes it "no answer", the route it refused on being gone.
         fix::g_node = NODE_A;
-        amp::inbound_refuse(token, amp::REPLY_REFUSED);
+        amp::inbound_refuse(token);
         fix::g_node = 0;
         ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
 

@@ -945,21 +945,20 @@ namespace selftest
     void xc_server(void*) // caps: E(WAIT)@0
     {
         char buf[16];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, handed(0), 0, KOS_NEVER);
+        struct kos_recv opts = recv_on(handed(0), KOS_NEVER);
         int32_t const got =
-            kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-        if (got < 0 or opts.info.reply_to == KOS_REPLY_NONE)
+            recv_bytes(buf, sizeof(buf), &opts);
+        if (got < 0 or opts.reply_to == KOS_REPLY_NONE)
         {
             g_xc_serve_rc = -1;
             return;
         }
         // Reply only once the caller is parked for it and the spinner holds the caller's core.
         kos_sem_wait(&g_xc_gate, KOS_NEVER);
-        kos_reply_t const reply = opts.info.reply_to;
-        kos_reply_recv_opts_init(&opts, handed(0), 0, KOS_NEVER);
+        kos_reply_t const reply = opts.reply_to;
+        opts = recv_on(handed(0), KOS_NEVER);
         memcpy(buf, "pong!", 5);
-        g_xc_serve_rc = kos_reply_recv(reply, buf, kos_call_lens_pack(5, sizeof(buf)), &opts);
+        g_xc_serve_rc = reply_recv_bytes(reply, buf, 5, sizeof(buf), &opts);
     }
     void xc_caller(void*) // caps: E(SIGNAL)@0
     {
@@ -1107,11 +1106,10 @@ namespace selftest
             {
                 g_cr_wrong = sent;
             }
-            struct kos_reply_recv_opts o;
-            kos_reply_recv_opts_init(&o, ep, 0, KOS_NEVER);
+            struct kos_recv o = recv_on(ep, KOS_NEVER);
             g_cr_at = ep;
             int32_t const got =
-                kos_reply_recv(KOS_REPLY_NONE, &word, kos_call_lens_pack(0, sizeof(word)), &o);
+                recv_bytes(&word, sizeof(word), &o);
             if (got != -KOS_EBADF)
             {
                 g_cr_wrong = got;
@@ -1199,15 +1197,14 @@ namespace selftest
     int32_t ao_receive(uint32_t round)
     {
         uint32_t req = 0;
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_ao_ep, 0, after_us(STALL_TOLERANT_US));
+        struct kos_recv o = recv_on(g_ao_ep, after_us(STALL_TOLERANT_US));
         int32_t const got =
-            kos_reply_recv(KOS_REPLY_NONE, &req, kos_call_lens_pack(0, sizeof(req)), &o);
+            recv_bytes(&req, sizeof(req), &o);
         if (got != static_cast<int32_t>(sizeof(req)) or req != round)
         {
             return -KOS_EPIPE;
         }
-        g_ao_to = o.info.reply_to;
+        g_ao_to = o.reply_to;
         g_ao_round = round;
         int const mine = ao_answer(0u, round, round);
         // Bounded: main, below this thread, could not end the wait for a sibling that never ran.
@@ -1341,13 +1338,12 @@ namespace selftest
     void lc_receiver(void*)
     {
         char req[4];
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_lc_ep, 0, after_us(STALL_TOLERANT_US));
-        if (kos_reply_recv(KOS_REPLY_NONE, req, kos_call_lens_pack(0, sizeof(req)), &o) <= 0)
+        struct kos_recv o = recv_on(g_lc_ep, after_us(STALL_TOLERANT_US));
+        if (recv_bytes(req, sizeof(req), &o) <= 0)
         {
             return;
         }
-        g_lc_to = o.info.reply_to;
+        g_lc_to = o.reply_to;
         kos_monotonic_t const until = after_us(STALL_TOLERANT_US);
         g_lc_taken = 1;
         while (g_lc_ready_ran == 0 and kos_monotonic_now().ns < until.ns)

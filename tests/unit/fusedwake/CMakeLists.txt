@@ -25,3 +25,14 @@ kickos_add_unit_test(NAME rendezvous SOURCES rendezvous.cc
 kickos_add_unit_test(NAME watch_lend_ipc SOURCES watch_lend.cc
   INCLUDES "${PROJECT_SOURCE_DIR}/kernel/syscall"
   LIBRARIES kickos_kseam_ipc_smp)
+
+# What a receive answers and writes, and which end hears of a refused buffer, at two cores and one.
+kickos_add_unit_test(NAME receive_smp SOURCES receive.cc TEST_PREFIX smp_
+  LIBRARIES kickos_kseam_ipc_smp)
+kickos_add_kseam(kickos_kseam_ipc
+  EXTRA ipc_seam.cc "${PROJECT_SOURCE_DIR}/kernel/syscall/syscall_ipc.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/kernel/syscall"
+  POSTURE KICKOS_NUM_CORES=1 KICKOS_KERNEL_CORES=1 KICKOS_MULTICORE_MODEL_SHARED=0
+          KICKOS_MEMORY_ENFORCED=1 ARCH_MPU_RO_KEEPS_KERNEL_WRITE=0)
+kickos_add_unit_test(NAME receive SOURCES receive.cc
+  LIBRARIES kickos_kseam_ipc)

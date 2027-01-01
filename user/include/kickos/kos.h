@@ -188,13 +188,6 @@ namespace kos
         return static_cast<kos_cap_t>(KOS_SPAWN_DELEGATED_CAP0 + i);
     }
 
-    // Whether a kos_reply_recv loop that got `rc` receives again: its buffers being its own,
-    // -KOS_EFAULT is the client's reply buffer. Any other refusal is the loop's own.
-    inline bool serve_transaction_failed(int32_t rc)
-    {
-        return rc == -KOS_EFAULT;
-    }
-
     // kos_print: the whole line to stdout, as libc's write(1) sends it.
     inline void print(char const* s)
     {

@@ -21,22 +21,23 @@ int main(int, char** argv)
     {
         return KOS_EACCES;
     }
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = ep;
     while (true)
     {
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, nullptr, kos_call_lens_pack(0u, 0u), &opts);
-        if (n < 0)
+        int const received = kos_recv(nullptr, 0u, &r);
+        if (received != 0)
         {
-            return -n;
+            return -received;
         }
         // A plain send waits for no answer.
-        if (opts.info.reply_to == KOS_REPLY_NONE)
+        if (r.reply_to == KOS_REPLY_NONE)
         {
             continue;
         }
         driver_witness::TwinAnswer const answer = {line.index, g_answered + 1u};
-        int const rc = kos_reply(opts.info.reply_to, &answer, sizeof(answer));
+        int const rc = kos_reply(r.reply_to, &answer, sizeof(answer));
         if (rc == 0)
         {
             g_answered++;

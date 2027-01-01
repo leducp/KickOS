@@ -29,22 +29,21 @@ namespace
     // The server's call: its report, and the reply address that ends that start.
     bool server_call(kos_cap_t svc, Report* out, kos_reply_t* reply)
     {
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, svc, 0u, kos::after(CALL_BOUND));
-        bool const heard = kos_reply_recv(KOS_REPLY_NONE, out, kos_call_lens_pack(0, sizeof(*out)),
-                                          &opts)
-                           == static_cast<int32_t>(sizeof(*out));
-        *reply = opts.info.reply_to;
+        struct kos_recv r = {};
+        r.until = kos::after(CALL_BOUND);
+        r.ep = svc;
+        bool const heard = kos_recv(out, sizeof(*out), &r) == 0 and r.len == sizeof(*out);
+        *reply = r.reply_to;
         return heard and *reply != KOS_REPLY_NONE;
     }
 
     template <class R>
     bool receive(kos_cap_t ep, R* out)
     {
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, KOS_RECV_NO_INFO, kos::after(CALL_BOUND));
-        return kos_reply_recv(KOS_REPLY_NONE, out, kos_call_lens_pack(0, sizeof(R)), &opts)
-               == static_cast<int32_t>(sizeof(R));
+        struct kos_recv r = {};
+        r.until = kos::after(CALL_BOUND);
+        r.ep = ep;
+        return kos_recv(out, sizeof(R), &r) == 0 and r.len == sizeof(R);
     }
 
     // Creates instance `instance` running `role`, its report endpoint `ep` at the first

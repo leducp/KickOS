@@ -14,6 +14,7 @@
 #include <kickos/cap.h>       // KCAP_INVALID (the minting out-parameter's failure value)
 #include <kickos/thread.h>    // the IPC state reply_wait_seat writes
 #include <kickos/sys/abi.h>   // kos_thread_params (thread_create_call parameter)
+#include <kickos/sys/call_lens.h>
 #include <kickos/sys/witness.h>
 #include <kickos/sys/errno.h>
 
@@ -159,12 +160,53 @@ namespace kickos
     // kickos/aspace.h. ep_copy's payloads here are bounded (<= KOS_EP_MSG_MAX) and copied
     // under IrqLock at the copy site.
 
-    // Write badge and reply_to to out in ospace; out == 0 skips metadata.
-    // KOS_REPLY_NONE marks a plain send. Return whether the write succeeded.
+    // The two halves of struct kos_recv, the first read whole at the entry of a receive, the second
+    // written whole. A receiver parks with the address of the second (Thread::ipc.recv_out).
+    struct RecvIn
+    {
+        kos_monotonic_t until;
+        kos_cap_t ep;
+        kos_event event;
+        uint32_t rsv0;
+    };
+    struct RecvOut
+    {
+        kos_reply_t reply_to;
+        uint32_t badge;
+        uint32_t bits;
+        uint32_t len;
+        uint32_t message;
+    };
+    constexpr size_t RECV_OUT_AT = offsetof(struct kos_recv, reply_to);
+    static_assert(offsetof(RecvIn, until) == offsetof(struct kos_recv, until)
+                      and offsetof(RecvIn, ep) == offsetof(struct kos_recv, ep)
+                      and offsetof(RecvIn, event) == offsetof(struct kos_recv, event)
+                      and offsetof(RecvIn, rsv0) == offsetof(struct kos_recv, rsv0)
+                      and sizeof(RecvIn) == RECV_OUT_AT,
+                  "RecvIn is the IN half of struct kos_recv");
+    static_assert(RECV_OUT_AT + offsetof(RecvOut, badge) == offsetof(struct kos_recv, badge)
+                      and RECV_OUT_AT + offsetof(RecvOut, bits) == offsetof(struct kos_recv, bits)
+                      and RECV_OUT_AT + offsetof(RecvOut, len) == offsetof(struct kos_recv, len)
+                      and RECV_OUT_AT + offsetof(RecvOut, message)
+                              == offsetof(struct kos_recv, message)
+                      and RECV_OUT_AT + sizeof(RecvOut) == sizeof(struct kos_recv),
+                  "RecvOut is the OUT half of struct kos_recv");
+
+    // What a message of `len` bytes tells. Field by field: an armv6m compiler makes a brace initialiser
+    // a memset call, on the path of every message.
+    inline void recv_out_message(RecvOut* what, kos_reply_t reply_to, uint32_t badge, uint32_t len)
+    {
+        what->reply_to = reply_to;
+        what->badge = badge;
+        what->bits = 0u;
+        what->len = len;
+        what->message = 1u;
+    }
+
+    // Write `what` to the receiver's OUT half at `out` in ospace. Return whether the write succeeded.
     // Do not assert on failure: fault reporting uses this path and a panic would
     // re-enter console output. It would also add console stack use to syscall paths.
-    [[nodiscard]] bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge,
-                                       kos_reply_t reply_to);
+    [[nodiscard]] bool write_recv_out(UserOwner ospace, uintptr_t out, RecvOut const& what);
 
     // --- A create's out word ----------------------------------------------------
     // Checked BEFORE the object is created: a create that cannot deliver its handle leaves
@@ -231,11 +273,10 @@ namespace kickos
     int32_t endpoint_call(uint32_t cap, uintptr_t buf, size_t send_len, size_t recv_cap,
                           uint64_t deadline);
     int endpoint_reply(kos_reply_t reply_to, uintptr_t buf, size_t len);
-    // KOS_SYS_REPLY_RECV. `lens` is kos_call_lens_pack(reply_len, recv_cap) and `opts` names a
-    // kos_reply_recv_opts the kernel reads and writes back; the dispatch answers a null one with
-    // endpoint_reply, so it never arrives here.
+    // KOS_SYS_REPLY_RECV. `lens` is kos_call_lens_pack(reply_len, recv_cap) and `recv` names a
+    // struct kos_recv; the dispatch answers a null one with endpoint_reply, so it never arrives here.
     int32_t endpoint_reply_recv(kos_reply_t reply_to, uintptr_t buf, uintptr_t lens,
-                                uintptr_t opts);
+                                uintptr_t recv);
 
     constexpr size_t ipc_len_min(size_t a, size_t b)
     {
@@ -246,8 +287,8 @@ namespace kickos
         return a;
     }
 
-    // A parked receiver's wait_result that sends it back through its own receive; never returned
-    // to user.
+    // What sends a receiver back through its own receive, a parked one's wait_result included; never
+    // returned to user. Distinct from RECV_NOTIFIED (kickos/notify.h).
     constexpr int32_t RECV_AGAIN = INT32_MIN + 2;
 
     // Whether `w`, parked receiving on `e`, may take a message. A dying receiver takes none, and
@@ -261,7 +302,6 @@ namespace kickos
     {
         t->ipc.buf = buf;
         t->ipc.len = recv_cap;
-        t->ipc.badge_out = 0;
         t->call_rx_cap = static_cast<uint16_t>(recv_cap);
         t->call_state = CALL_REPLY_WAIT;
     }

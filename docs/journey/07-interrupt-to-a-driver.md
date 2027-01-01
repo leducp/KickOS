@@ -679,12 +679,13 @@ thread, whose loop waits for a client's message and for the interrupt in one cal
 one bit of the program's notification, which the open of the UART found, and the program accepts that bit:
 
 ```
-        opts.until = kept_until();
-        opts.notify = uart_.event.bits;
-        int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
+        r.event = uart_.event; // once, before the loop
+        // ...
+        r.until = kept_until();
+        int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
         // ...
         // A request may come back with the interrupt.
-        if (opts.notify != 0u)
+        if (r.bits != 0u)
         {
             serve_interrupt();
         }

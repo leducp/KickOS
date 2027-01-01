@@ -1369,9 +1369,9 @@ namespace kickos
             inbound_answer(token, KOS_BADGE_NONE, payload, len);
         }
 
-        void inbound_refuse(uint32_t token, uint32_t word)
+        void inbound_refuse(uint32_t token)
         {
-            inbound_answer(token, word, nullptr, 0u);
+            inbound_answer(token, REPLY_REFUSED, nullptr, 0u);
         }
 
         void inbound_fault(uint32_t token)

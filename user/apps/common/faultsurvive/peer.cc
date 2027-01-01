@@ -9,6 +9,7 @@
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 #include <kickos/sys.h>
+#include <kickos/sys/call_lens.h>
 #include <kickos/sys/trap.h>
 
 #include <atomic>
@@ -191,18 +192,17 @@ namespace
     void head_server(void*)
     {
         uint32_t reply[FS_HEAD_REPLY / 4u] = {};
-        kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_forge_ep, 0, KOS_NEVER);
-        int const rc = kos_reply_recv(KOS_REPLY_NONE, reply, kos_call_lens_pack(0, sizeof(reply)),
-                                      &opts);
-        if (rc < 0 or opts.info.reply_to == KOS_REPLY_NONE)
+        struct kos_recv r = {};
+        r.until = KOS_NEVER;
+        r.ep = g_forge_ep;
+        if (kos_recv(reply, sizeof(reply), &r) != 0 or r.reply_to == KOS_REPLY_NONE)
         {
             kos::print("[fs] ERROR: the head server received no call\n");
             return;
         }
         reply[0] = g_head_pc;
         reply[1] = FS_HEAD_PSW;
-        int const replied = kos_reply(opts.info.reply_to, reply, sizeof(reply));
+        int const replied = kos_reply(r.reply_to, reply, sizeof(reply));
         if (replied != 0)
         {
             char line[64];

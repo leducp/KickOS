@@ -13,6 +13,7 @@
 #include <kickos/sys/abi.h>
 
 #include "ipc_seam.h"
+#include "syscall_internal.h"
 
 namespace kickos::testfix
 {
@@ -58,6 +59,10 @@ namespace kickos
 
     bool kaccess_to_user(UserOwner, uintptr_t udst, void const* ksrc, size_t n)
     {
+        if (not kstore_admitted(udst, n))
+        {
+            return false;
+        }
         if (testfix::g_ipc_seam_refuse_write != 0 and udst == testfix::g_ipc_seam_refuse_write)
         {
             return false;
@@ -69,11 +74,20 @@ namespace kickos
         return true;
     }
 
-    bool ep_copy(UserOwner, uintptr_t dst, UserOwner, uintptr_t src, size_t n)
+    CopyRefused ep_copy(UserOwner, uintptr_t dst, UserOwner, uintptr_t src, size_t n)
     {
-        if (testfix::g_ipc_seam_refuse_write != 0 and dst == testfix::g_ipc_seam_refuse_write)
+        if (n != 0 and dst < src + n and src < dst + n)
         {
-            return false;
+            return CopyRefused::BOTH;
+        }
+        if (not kstore_admitted(dst, n)
+            or (testfix::g_ipc_seam_refuse_write != 0 and dst == testfix::g_ipc_seam_refuse_write))
+        {
+            return CopyRefused::DST;
+        }
+        if (testfix::g_ipc_seam_refuse_read != 0 and src == testfix::g_ipc_seam_refuse_read)
+        {
+            return CopyRefused::SRC;
         }
         if (testfix::g_ipc_seam_refuse_write_from_copy != 0)
         {
@@ -84,16 +98,11 @@ namespace kickos
         {
             memcpy(reinterpret_cast<void*>(dst), reinterpret_cast<void const*>(src), n);
         }
-        return true;
+        return CopyRefused::NONE;
     }
 
-    bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge, kos_reply_t reply_to)
+    bool write_recv_out(UserOwner ospace, uintptr_t out, RecvOut const& what)
     {
-        if (out == 0)
-        {
-            return true;
-        }
-        kos_recv_info const info{reply_to, badge, 0u};
-        return kaccess_to_user(ospace, out, &info, sizeof(info));
+        return kaccess_to_user(ospace, out, &what, sizeof(what));
     }
 }

@@ -257,8 +257,9 @@ namespace
             {
                 end(served);
             }
-            struct kos_reply_recv_opts opts;
-            kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
+            struct kos_recv r = {};
+            r.until = KOS_NEVER;
+            r.ep = ep;
             unsigned char msg[KOS_EP_MSG_MAX];
             kos_reply_t client = KOS_REPLY_NONE;
             size_t answer = 0u;
@@ -274,21 +275,17 @@ namespace
                     (void)kos_i2c_bus_close(&bus_);
                     (void)open();
                 }
-                int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
-                client = KOS_REPLY_NONE;
-                answer = 0u;
-                if (n >= 0)
+                int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
+                if (rc != 0)
                 {
-                    // A plain send is no request.
-                    if (opts.info.reply_to != KOS_REPLY_NONE)
-                    {
-                        answer = serve(opts.info.badge, msg, static_cast<size_t>(n));
-                        client = opts.info.reply_to;
-                    }
+                    end(rc);
                 }
-                else if (not kos::serve_transaction_failed(n))
+                client = r.reply_to;
+                answer = 0u;
+                // A plain send is no request.
+                if (client != KOS_REPLY_NONE)
                 {
-                    end(n);
+                    answer = serve(r.badge, msg, r.len);
                 }
             }
         }

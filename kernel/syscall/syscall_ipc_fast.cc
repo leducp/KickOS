@@ -90,9 +90,9 @@ namespace kickos
         {
             return nullptr; // no parked receiver
         }
-        if (w->ipc.badge_out == 0 or not endpoint_takes_to(e, w))
+        if (not endpoint_takes_to(e, w))
         {
-            return nullptr; // info-less receiver cannot host a call
+            return nullptr;
         }
         // A receiver stays parked only while a WAIT cap is left, so the endpoint can be served.
         KICKOS_DEBUG_ASSERT(endpoint_servable(e));
@@ -111,12 +111,13 @@ namespace kickos
         // compiles on non-translating arches ONLY, where access_copy cannot fail and ep_copy's
         // refusals move no byte: the overlap test, and a destination the caller's map holds
         // read-only. A receiver that named a range inside this caller's saved frame, reachable
-        // through a task-mate's regions, is the first, and it must not be a panic. The info
-        // word, written past the commit, is asked before the copy, which a refusal must not
+        // through a task-mate's regions, is the first, and it must not be a panic. The OUT
+        // half, written past the commit, is asked before the copy, which a refusal must not
         // leave in a receiver that stays parked.
-        if (not kstore_admitted(w->ipc.badge_out, sizeof(kos_recv_info))
-            or not ep_copy(ipc_buf_space(w), w->ipc.buf, nullptr,
-                           reinterpret_cast<uintptr_t>(&args[3]), n))
+        if (not kstore_admitted(w->ipc.recv_out, sizeof(RecvOut))
+            or ep_copy(ipc_buf_space(w), w->ipc.buf, nullptr,
+                       reinterpret_cast<uintptr_t>(&args[3]), n)
+                   != CopyRefused::NONE)
         {
             return nullptr; // a fall-through, so endpoint_call answers it
         }
@@ -124,9 +125,10 @@ namespace kickos
         // Every refusal is behind us. From here the call completes.
         (void)wq_pop_highest(e->recv_waiters); // == w, nothing mutates under this mask
         c->call_id += REPLY_CALL_STEP;
-        (void)write_recv_info(user_space_of(w), w->ipc.badge_out, sender_badge(c, args[1]),
-                              c->call_id);
-        w->wait_result = static_cast<intptr_t>(n);
+        RecvOut what;
+        recv_out_message(&what, c->call_id, sender_badge(c, args[1]), static_cast<uint32_t>(n));
+        (void)write_recv_out(user_space_of(w), w->ipc.recv_out, what);
+        w->wait_result = 0;
 
         // The reply target is the caller's own saved frame, so endpoint_reply's ep_copy lands
         // the payload straight in the registers the restore will pop. call_frame_parked is

@@ -210,26 +210,9 @@ namespace kickos
             return oldest;
         }
 
-        // The word a far request `tag` routes is answered where a receiver, its metadata at
-        // `badge_out`, can answer no call, as a local call is refused; KOS_BADGE_NONE where it
-        // takes the request.
-        uint32_t far_call_refusal(uintptr_t badge_out, amp::ReplyTag const& tag)
-        {
-            if ((tag.seq & amp::REPLY_SEND) != 0u)
-            {
-                return KOS_BADGE_NONE;
-            }
-            if (badge_out == 0)
-            {
-                return amp::REPLY_NO_CALLS;
-            }
-            return KOS_BADGE_NONE;
-        }
-
-        // Hands `c`, its metadata at `badge_out`, the oldest send or call held for `e` that it can
-        // take, as a delivery would: the length it lands, with Thread::far_hold naming the record.
-        // The calls ahead of it are refused. -1 where none is held. Caller holds IrqLock.
-        int32_t far_held_take(Thread* c, Endpoint const* e, size_t cap_len, uintptr_t badge_out)
+        // Hands `c` the oldest send or call held for `e`, as a delivery would: the length it lands,
+        // with Thread::far_hold naming the record. -1 where none is held. Caller holds IrqLock.
+        int32_t far_held_take(Thread* c, Endpoint const* e, size_t cap_len)
         {
             if (g_far_held_count[amp::self()] == 0u)
             {
@@ -254,12 +237,6 @@ namespace kickos
                 if (amp::call_withdrawn(record))
                 {
                     amp::inbound_withdraw(record);
-                    continue;
-                }
-                uint32_t const refusal = far_call_refusal(badge_out, amp::inbound_at(record)->tag);
-                if (refusal != KOS_BADGE_NONE)
-                {
-                    amp::inbound_refuse(record, refusal);
                     continue;
                 }
                 c->far_hold = record + 1u;
@@ -461,11 +438,12 @@ namespace kickos
 
         // The receiver's half of a far call: `n` bytes out of the slot its record holds, with
         // interrupts open, and then the record settled under the lock. Every refusal answers
-        // the record, whose reply releases the slot; a record a resynchronisation freed
-        // mid-landing was answered by that resynchronisation and names a slot no longer this
-        // call's.
-        __attribute__((noinline)) int32_t far_call_land(Thread* c, uintptr_t buf,
-                                                        uintptr_t badge_out, int32_t n)
+        // the record, whose reply releases the slot. 0 with the OUT half written at `out`,
+        // -KOS_EFAULT for the receiver's own buffer or struct, or RECV_AGAIN where a
+        // resynchronisation freed the record mid-landing: it answered the caller and gave the slot
+        // to another.
+        __attribute__((noinline)) int32_t far_call_land(Thread* c, uintptr_t buf, uintptr_t out,
+                                                        int32_t n)
         {
             uint32_t const record = c->far_hold - 1u;
             int32_t copy = n;
@@ -483,7 +461,7 @@ namespace kickos
             if (copy == -KOS_EPIPE or not amp::hold_live(record))
             {
                 amp::inbound_reply(record, nullptr, 0u);
-                return -KOS_EPIPE;
+                return RECV_AGAIN;
             }
             bool const copied = copy == 0;
             amp::Inbound const* const in = amp::inbound_at(record);
@@ -500,11 +478,11 @@ namespace kickos
             {
                 reply_to = amp::inbound_take(record, reply_who(c->call_id));
             }
-            bool const info_ok = write_recv_info(user_space_of(c), badge_out, badge, reply_to);
-            if (not copied or not info_ok)
+            RecvOut what;
+            recv_out_message(&what, reply_to, badge, static_cast<uint32_t>(n));
+            if (not copied or not write_recv_out(user_space_of(c), out, what))
             {
                 amp::inbound_fault(record);
-                // One count per arrival, both copies refused included.
                 amp::count_deliver_fault();
                 return -KOS_EFAULT;
             }
@@ -518,7 +496,7 @@ namespace kickos
                 }
                 amp::inbound_reply(record, nullptr, taken);
             }
-            return n;
+            return 0;
         }
 
         // The caller's half of a far reply: the bytes out of the slot it holds, with interrupts
@@ -603,7 +581,7 @@ namespace kickos
     }
 
     static_assert(KCAP_BADGE_NONE == KOS_BADGE_NONE, "the unbadged value is the ABI's");
-    static_assert(sizeof(CapEntry::badge) == sizeof(kos_recv_info::badge),
+    static_assert(sizeof(CapEntry::badge) == sizeof(RecvOut::badge),
                   "the entry stores the badge at the width the receive delivers it");
 
     int endpoint_badge(Thread* c, uint32_t src_cap, uint32_t badge, uint32_t* out_cap)
@@ -663,17 +641,26 @@ namespace kickos
         // The room for a reply that makes a rendezvous a send. A call's is at most KOS_EP_MSG_MAX.
         constexpr size_t NO_REPLY = SIZE_MAX;
 
-        // The transfer of `s`'s message, in its ipc fields, into receiver `r`'s buffer and
-        // metadata, whichever of the two runs: the bytes taken, truncated as a datagram, with the
-        // reply address of a call.
+        // message_move's answer where the receiver's own buffer or struct refused the message: no byte
+        // count or -KOS_E* is this.
+        constexpr int32_t RECEIVER_FAULT = INT32_MIN + 4;
+
+        // The transfer of `s`'s message, in its ipc fields, into receiver `r`'s buffer and OUT half,
+        // whichever of the two runs: the bytes taken, truncated as a datagram, with the reply address
+        // of a call. -KOS_EFAULT where `s`'s buffer is the one refused, two that overlap included, and
+        // the receiver has been told nothing; else RECEIVER_FAULT.
         __attribute__((always_inline)) inline int32_t message_move(Thread* s, bool call, Thread* r,
                                                                    UserOwner space, uintptr_t buf,
-                                                                   size_t cap_len,
-                                                                   uintptr_t badge_out)
+                                                                   size_t cap_len, uintptr_t out)
         {
             size_t const n = ipc_len_min(s->ipc.len, cap_len);
-            if (not ep_copy(space, buf, ipc_buf_space(s), s->ipc.buf, n))
+            CopyRefused const refused = ep_copy(space, buf, ipc_buf_space(s), s->ipc.buf, n);
+            if (refused != CopyRefused::NONE)
             {
+                if (refused == CopyRefused::DST)
+                {
+                    return RECEIVER_FAULT;
+                }
                 return -KOS_EFAULT;
             }
             kos_reply_t reply_to = KOS_REPLY_NONE;
@@ -681,11 +668,39 @@ namespace kickos
             {
                 reply_to = s->call_id;
             }
-            if (not write_recv_info(user_space_of(r), badge_out, s->ipc.badge, reply_to))
+            RecvOut what;
+            recv_out_message(&what, reply_to, s->ipc.badge, static_cast<uint32_t>(n));
+            if (not write_recv_out(user_space_of(r), out, what))
             {
-                return -KOS_EFAULT;
+                return RECEIVER_FAULT;
             }
             return static_cast<int32_t>(n);
+        }
+
+        // What a wait that `limit` allows none of answers, else 0.
+        // always_inline: on the path of every call, and -Os would make it a function.
+        __attribute__((always_inline)) inline int32_t limit_refusal(WaitLimit const& limit)
+        {
+            if (limit.none())
+            {
+                return 0;
+            }
+            if (limit.poll())
+            {
+                return -KOS_EAGAIN;
+            }
+            if (ktime_limit_word_passed(limit.word, limit.kind))
+            {
+                return -KOS_ETIMEDOUT;
+            }
+            return 0;
+        }
+
+        // Whether the map loaded now admits every store a take into parked receiver `w` makes.
+        bool receiver_stores_admitted(Thread const* w)
+        {
+            return kstore_admitted(w->ipc.buf, w->ipc.len)
+                   and kstore_admitted(w->ipc.recv_out, sizeof(RecvOut));
         }
 
         // One attempt of a send or a call, under the lock: its answer, or PARKED with the park's
@@ -743,13 +758,10 @@ namespace kickos
             // send for the serving node's answer.
             if (call or w == nullptr)
             {
-                if (limit.poll())
+                int32_t const refusal = limit_refusal(limit);
+                if (refusal != 0)
                 {
-                    return -KOS_EAGAIN;
-                }
-                if (ktime_limit_passed(limit))
-                {
-                    return -KOS_ETIMEDOUT;
+                    return refusal;
                 }
             }
 #if KICKOS_AMP_NODE
@@ -761,28 +773,63 @@ namespace kickos
 #endif
             if (call)
             {
-                // Probe before removing the receiver so a refusal cannot strand it.
-                if (w != nullptr and w->ipc.badge_out == 0)
-                {
-                    return -KOS_ENOTSUP; // Calls require receive metadata.
-                }
                 c->call_id += REPLY_CALL_STEP;
             }
             c->ipc.buf = buf;
             c->ipc.len = len;
             c->ipc.badge = badge;
             Thread* woken = nullptr;
+            int32_t n = 0;
+            if (w != nullptr)
+            {
+                n = message_move(c, call, w, ipc_buf_space(w), w->ipc.buf, w->ipc.len,
+                                 w->ipc.recv_out);
+                if (n == -KOS_EFAULT)
+                {
+                    return n; // The receiver is still parked.
+                }
+                if (n < 0 and receiver_stores_admitted(w))
+                {
+                    (void)wq_pop_highest(e->recv_waiters); // IrqLock keeps w at the head.
+                    w->wait_result = -KOS_EFAULT;
+                    sched::wake(w, lock);
+                    return -KOS_EFAULT;
+                }
+                if (n < 0)
+                {
+                    int32_t const refusal = limit_refusal(limit);
+                    if (refusal != 0)
+                    {
+                        return refusal;
+                    }
+                    // `c`'s map refuses a store w's own takes: `c` queues, and the receivers receive
+                    // again. All of them: one left parked beside `c` would never hear of it where w
+                    // leaves without taking. `c` lends to w, the first to run.
+                    Thread* const before = e->server;
+                    endpoint_server_set(e, w);
+                    if (before != nullptr and before != w)
+                    {
+                        pi_settle(before, lock);
+                    }
+                    for (Thread* r = wq_pop_highest(e->recv_waiters); r != nullptr;
+                         r = wq_pop_highest(e->recv_waiters))
+                    {
+                        r->wait_result = RECV_AGAIN;
+                        if (sched::wake_no_resched(r, lock))
+                        {
+                            sched::keep_top(r, &woken, lock);
+                        }
+                    }
+                    w = nullptr;
+                }
+            }
             if (w != nullptr)
             {
                 (void)wq_pop_highest(e->recv_waiters); // IrqLock keeps w at the head.
-                int32_t const n = message_move(c, call, w, ipc_buf_space(w), w->ipc.buf,
-                                               w->ipc.len, w->ipc.badge_out);
-                // The receiver has left the queue, so it is woken with a fault too: a partial copy
-                // is not a zero-length message. A send that moved no byte consumed it as well: a
-                // writer offering the rest again then parks until the receiver receives again,
-                // rather than spinning on it.
-                w->wait_result = n;
-                if (n < 0 or not call)
+                w->wait_result = 0;
+                // A send that moved no byte consumed the receiver as well: a writer offering the rest
+                // again then parks until the receiver receives again, rather than spinning on it.
+                if (not call)
                 {
                     sched::wake(w, lock);
                     return n; // did not block: no resume barrier
@@ -918,59 +965,6 @@ namespace kickos
             dw->wake(s);
         }
 
-        // Refuses -KOS_ENOTSUP every SEND_WAIT caller on `e` that a pop would reach before the
-        // highest plain sender, and drops the donation they gave `r`.
-        // noinline: inlined, it widens the frame of every take.
-        __attribute__((noinline)) void callers_refuse_above_plain(Endpoint* e, Thread* r,
-                                                                  DeferredWake* dw)
-        {
-            Thread* top = nullptr;
-            Thread* plain = nullptr;
-            for (ListNode* n = e->send_waiters.head; n != nullptr; n = n->next)
-            {
-                Thread* const s = thread_of(n);
-                if (top == nullptr or s->prio > top->prio)
-                {
-                    top = s;
-                }
-                if (s->call_state != CALL_SEND_WAIT and (plain == nullptr or s->prio > plain->prio))
-                {
-                    plain = s;
-                }
-            }
-            if (top == plain)
-            {
-                return;
-            }
-            bool before_plain = true;
-            ListNode* n = e->send_waiters.head;
-            while (n != nullptr)
-            {
-                ListNode* const after = n->next;
-                Thread* const s = thread_of(n);
-                if (s == plain)
-                {
-                    before_plain = false;
-                }
-                else if (s->call_state == CALL_SEND_WAIT
-                         and (plain == nullptr or s->prio > plain->prio
-                              or (before_plain and s->prio == plain->prio)))
-                {
-                    e->send_waiters.unlink(&s->link);
-                    s->clear_wait_edge();
-                    s->call_state = CALL_NONE;
-                    s->wait_result = -KOS_ENOTSUP;
-                    dw->wake(s);
-                }
-                n = after;
-            }
-            uint8_t const np = thread_effective_prio(r);
-            if (np != r->prio)
-            {
-                sched::set_prio(r, np, dw->held());
-            }
-        }
-
         // Whether a receiver of `e` is to take a held record. None while the driver is about to end:
         // it would end with the record unwritten, which the reclaim then writes.
         [[gnu::hot]]
@@ -979,13 +973,13 @@ namespace kickos
             return e->console == EP_CONSOLE_SERVED and console_held_ready() != 0 and not task_console_ending();
         }
 
-        // The front of the held records, as much as `cap` takes, into a receiver's buffer and
-        // metadata, badged as a stdout seat's send. Taken on a refused copy too, or every receive
-        // into that buffer refuses it again; kept where the map loaded is not the receiver's
-        // (`foreign`) and refuses the store, for the receiver's own next receive. The caller has
-        // checked something is held.
-        int32_t held_copy(UserOwner buf_space, UserOwner info_space, uintptr_t buf, size_t cap,
-                          uintptr_t badge_out, bool foreign)
+        // The front of the held records, as much as `cap` takes, into a receiver's buffer and OUT
+        // half, badged as a stdout seat's send: 0, or -KOS_EFAULT. Taken on a refused copy too, or
+        // every receive into that buffer refuses it again; kept where the map loaded is not the
+        // receiver's (`foreign`) and refuses the store, for the receiver's own next receive. The
+        // caller has checked something is held.
+        int32_t held_copy(UserOwner buf_space, UserOwner out_space, uintptr_t buf, size_t cap,
+                          uintptr_t out, bool foreign)
         {
             uint32_t n = console_held_ready();
             if (cap < n)
@@ -993,14 +987,15 @@ namespace kickos
                 n = static_cast<uint32_t>(cap);
             }
             if (foreign
-                and (not kstore_admitted(buf, n)
-                     or (badge_out != 0 and not kstore_admitted(badge_out, sizeof(kos_recv_info)))))
+                and (not kstore_admitted(buf, n) or not kstore_admitted(out, sizeof(RecvOut))))
             {
                 return -KOS_EFAULT;
             }
-            int32_t result = static_cast<int32_t>(n);
+            int32_t result = 0;
+            RecvOut what;
+            recv_out_message(&what, KOS_REPLY_NONE, KOS_RIGHT_WRITE, n);
             if (not kaccess_to_user(buf_space, buf, console_held_data(), n)
-                or not write_recv_info(info_space, badge_out, KOS_RIGHT_WRITE, KOS_REPLY_NONE))
+                or not write_recv_out(out_space, out, what))
             {
                 result = -KOS_EFAULT;
             }
@@ -1010,14 +1005,16 @@ namespace kickos
 
         // What receiver `r`, its buffer `buf` of `cap_len` in `space`, takes of the work waiting on
         // `e`, in this order: a held kernel record of the served console, a parked sender or caller,
-        // a far send or call held for `e`. Bytes taken, -KOS_E* for `r`, or TAKE_NONE where no work
-        // waits. `foreign` where `r` is not the thread whose map is loaded. The one take of a
+        // a far send or call held for `e`. 0 with the message told at `out`, the length of a far one
+        // for `r` to land (Thread::far_hold), -KOS_EFAULT for `r`'s own buffer or struct, TAKE_NONE
+        // where no work waits, or RECV_AGAIN past a sender told that its own buffer is refused.
+        // `foreign` where `r` is not the thread whose map is loaded. The one take of a
         // receive and of the pairing at a console's serve.
         // noinline: inlined into the receive, its locals would widen every syscall chain's frame.
         [[gnu::hot]]
         __attribute__((noinline)) int32_t endpoint_take(Endpoint* e, Thread* r, UserOwner space,
                                                         uintptr_t buf, size_t cap_len,
-                                                        uintptr_t badge_out, bool foreign,
+                                                        uintptr_t out, bool foreign,
                                                         DeferredWake* dw)
         {
             // Back for more, so the driver has written what it was handed before.
@@ -1027,31 +1024,27 @@ namespace kickos
             }
             if (cap_len != 0 and held_waits(e))
             {
-                return held_copy(space, user_space_of(r), buf, cap_len, badge_out, foreign);
-            }
-            // A receive without metadata is told no reply address: the callers it would reach
-            // first are refused and a plain send still taken.
-            if (badge_out == 0)
-            {
-                callers_refuse_above_plain(e, r, dw);
+                return held_copy(space, user_space_of(r), buf, cap_len, out, foreign);
             }
             Thread* const s = wq_pop_highest(e->send_waiters);
             if (s != nullptr)
             {
                 bool const call = s->call_state == CALL_SEND_WAIT;
-                int32_t const n = message_move(s, call, r, space, buf, cap_len, badge_out);
+                int32_t const n = message_move(s, call, r, space, buf, cap_len, out);
                 if (n < 0)
                 {
-                    // Fail both ends and stop: our buffer may be the invalid one, and continuing
-                    // would fail every queued sender.
-                    caller_refuse(r, s, n, dw);
-                    return n;
+                    caller_refuse(r, s, -KOS_EFAULT, dw);
+                    if (n == RECEIVER_FAULT)
+                    {
+                        return -KOS_EFAULT;
+                    }
+                    return RECV_AGAIN;
                 }
                 if (not call)
                 {
                     s->wait_result = n;
                     dw->wake(s);
-                    return n;
+                    return 0;
                 }
                 reply_wait_seat(s, s->ipc.buf, s->call_rx_cap);
                 reply_donor_park(r, s);
@@ -1059,11 +1052,11 @@ namespace kickos
                 {
                     sched::set_prio(r, s->prio, dw->held());
                 }
-                return n;
+                return 0;
             }
 #if KICKOS_AMP_NODE
             {
-                int32_t const far = far_held_take(r, e, cap_len, badge_out);
+                int32_t const far = far_held_take(r, e, cap_len);
                 if (far >= 0)
                 {
                     return far;
@@ -1092,14 +1085,6 @@ namespace kickos
                 }
             }
             return first;
-        }
-
-        // Whether the map loaded now admits every store a take into parked receiver `w` makes.
-        bool receiver_stores_admitted(Thread const* w)
-        {
-            return kstore_admitted(w->ipc.buf, w->ipc.len)
-                   and (w->ipc.badge_out == 0
-                        or kstore_admitted(w->ipc.badge_out, sizeof(kos_recv_info)));
         }
 
         // Whether a take on `e` may find work. May answer true for a far-held record already
@@ -1150,7 +1135,7 @@ namespace kickos
                 continue;
             }
             int32_t const took = endpoint_take(e, w, ipc_buf_space(w), w->ipc.buf, w->ipc.len,
-                                               w->ipc.badge_out, true, &dw);
+                                               w->ipc.recv_out, true, &dw);
             // A caller w took or refused donated to the endpoint's server as it parked.
             if (e->server != nullptr and e->server != w)
             {
@@ -1160,6 +1145,8 @@ namespace kickos
             {
                 return dw.take();
             }
+            // Past a refused sender too: w meets the rest in its own receive, so this hold of the lock
+            // refuses no more senders than it finds receivers.
             receiver_answer(e, w, took, &dw);
         }
     }
@@ -1186,19 +1173,18 @@ namespace kickos
             }
             receiver_answer(e, w,
                             held_copy(ipc_buf_space(w), user_space_of(w), w->ipc.buf, w->ipc.len,
-                                      w->ipc.badge_out, true),
+                                      w->ipc.recv_out, true),
                             &dw);
             return;
         }
     }
 
-    // Receive with IrqLock held and cap_len clamped. badge_out is zero for a
-    // receive without metadata. Add wakes to dw; parking takes its pending wake.
-    // Returns bytes received or -KOS_E*. On park, sets parked and epoch; the caller
-    // must run wq_confirm_resume before reading wait_result.
+    // Receive with IrqLock held. Add wakes to dw; parking takes its pending wake.
+    // Returns endpoint_take's answer for a sender that waited, RECV_NOTIFIED or -KOS_E*. On park, sets
+    // parked and epoch; the caller must run wq_confirm_resume before reading wait_result.
     [[gnu::hot]]
     int32_t endpoint_recv_locked(ParkToken const& ask, Thread* c, uint32_t cap, uintptr_t buf,
-                                 size_t cap_len, uintptr_t badge_out, uint32_t accept,
+                                 size_t cap_len, uintptr_t out, uint32_t accept,
                                  WaitLimit const& limit, DeferredWake* dw, bool* parked,
                                  uint32_t* epoch)
     {
@@ -1235,7 +1221,7 @@ namespace kickos
         endpoint_server_set(e, c);
         // Defer rescheduling: changing current() here would make wq_block park the
         // woken caller instead of this receiver.
-        int32_t const took = endpoint_take(e, c, user_space_of(c), buf, cap_len, badge_out, false,
+        int32_t const took = endpoint_take(e, c, user_space_of(c), buf, cap_len, out, false,
                                            dw);
         // The callers still queued lend to `c` from here on, and no more to the server before.
         if (before != c)
@@ -1250,17 +1236,14 @@ namespace kickos
         {
             return took;
         }
-        if (limit.poll())
+        int32_t const refusal = limit_refusal(limit);
+        if (refusal != 0)
         {
-            return -KOS_EAGAIN;
-        }
-        if (ktime_limit_passed(limit))
-        {
-            return -KOS_ETIMEDOUT;
+            return refusal;
         }
         c->ipc.buf = buf;
         c->ipc.len = cap_len;
-        c->ipc.badge_out = badge_out;
+        c->ipc.recv_out = out;
         ktime_limit_arm(c, limit, dw->held());
         *epoch = wq_park(ask)(e->recv_waiters, WAIT_EP_RECV, e, dw->held());
         // Before the switch, which on an inline swap returns only at the wake.
@@ -1276,8 +1259,8 @@ namespace kickos
 
     // Send a request and receive its reply in one buffer. Returns reply bytes
     // or -KOS_E*: EINVAL for length, EFAULT for buffers, EBADF/EACCES for capability
-    // access, EPIPE for endpoint/server death, ENOTSUP for a receiver without metadata,
-    // ECONNREFUSED for an endpoint dead for good, EAGAIN, ETIMEDOUT, or ECANCELED. One deadline
+    // access, EPIPE for endpoint/server death, ECONNREFUSED for an endpoint dead for good, EAGAIN,
+    // ETIMEDOUT, or ECANCELED. One deadline
     // covers both send and reply waits, and a passed one takes nothing: KOS_POLL answers EAGAIN
     // and any other ETIMEDOUT before a receiver is taken or a far ring is read, the reply being a
     // park. A far call whose port's lane of the peer ring is full parks until a slot of it frees,
@@ -1329,10 +1312,10 @@ namespace kickos
         }
     }
 
-    // Reply with IrqLock held, adding wakes to dw. Returns 0, -KOS_EFAULT, or -KOS_ESRCH where
-    // `reply_to` names no call waiting on `c`'s task, whose refusal touches nothing. A server
-    // buffer the boundary check refused (`readable` false) is copied from nowhere: the caller is
-    // answered -KOS_EFAULT.
+    // Reply with IrqLock held, adding wakes to dw. Returns 0, -KOS_EFAULT for the server's own
+    // buffer, or -KOS_ESRCH where `reply_to` names no call waiting on `c`'s task, whose refusal
+    // touches nothing. The caller is answered -KOS_EFAULT whichever buffer is refused. A server
+    // buffer the boundary check refused (`readable` false) is copied from nowhere.
     [[gnu::hot]]
     int endpoint_reply_locked(Thread* c, kos_reply_t reply_to, uintptr_t buf, size_t len,
                               bool readable, DeferredWake* dw)
@@ -1367,12 +1350,14 @@ namespace kickos
         Thread* const server = caller->wait_server();
         reply_donor_unpark(caller);
         size_t const n = ipc_len_min(len, caller->call_rx_cap);
-        bool const ok =
-            readable
-            and ep_copy(ipc_buf_space(caller), caller->ipc.buf, user_space_of(c), buf, n);
+        CopyRefused refused = CopyRefused::SRC;
+        if (readable)
+        {
+            refused = ep_copy(ipc_buf_space(caller), caller->ipc.buf, user_space_of(c), buf, n);
+        }
         // The caller is off the server's list; wake it on error too.
         caller->wait_result = static_cast<intptr_t>(n);
-        if (not ok)
+        if (refused != CopyRefused::NONE)
         {
             caller->wait_result = -KOS_EFAULT;
         }
@@ -1387,7 +1372,7 @@ namespace kickos
         }
         // Defer rescheduling so a fused receive can park first.
         dw->wake(caller);
-        if (not ok)
+        if (refused == CopyRefused::SRC)
         {
             return -KOS_EFAULT;
         }
@@ -1411,63 +1396,111 @@ namespace kickos
 
     int endpoint_reply(kos_reply_t reply_to, uintptr_t buf, size_t len)
     {
-        len = ipc_len_min(len, KOS_EP_MSG_MAX); // the caller's capacity clamps it anyway
+        if (len > KOS_EP_MSG_MAX)
+        {
+            return -KOS_EINVAL;
+        }
         return reply_alone(reply_to, buf, len, user_readable_ok(buf, len));
+    }
+
+    namespace
+    {
+        // A receive that ends with no message: `why` told with an empty OUT half, or -KOS_EFAULT where
+        // that cannot be written.
+        __attribute__((noinline)) int32_t receive_refused(Thread* c, uintptr_t out, int32_t why)
+        {
+            RecvOut const nothing{};
+            if (not write_recv_out(user_space_of(c), out, nothing))
+            {
+                return -KOS_EFAULT;
+            }
+            return why;
+        }
+
+        // The end of a receive that accepts the bits `mask` on its window: `rc` is 0 for a message,
+        // its OUT half written without bits, RECV_NOTIFIED, or -KOS_E*. A timeout yields to a bit
+        // raised since; any other error takes no bit. Caller holds IrqLock.
+        [[gnu::hot]]
+        int32_t receive_leave(Thread* c, uintptr_t out, uint32_t mask, uint32_t handed, int32_t rc,
+                              Held held)
+        {
+            uint32_t bits = 0u;
+            if (rc == 0 or rc == RECV_NOTIFIED or rc == -KOS_ETIMEDOUT)
+            {
+                bits = notify_window_bits(c, handed, mask);
+            }
+            bool told = true;
+            if (rc != 0)
+            {
+                RecvOut const what{KOS_REPLY_NONE, KOS_BADGE_NONE, bits, 0u, 0u};
+                told = write_recv_out(user_space_of(c), out, what);
+                if (not told)
+                {
+                    rc = -KOS_EFAULT;
+                }
+                else if (bits != 0u)
+                {
+                    rc = 0;
+                }
+            }
+            else if (bits != 0u)
+            {
+                told = kaccess_to_user(user_space_of(c), out + offsetof(RecvOut, bits), &bits,
+                                       sizeof(bits));
+            }
+            notify_window_leave(c, handed, bits, told, held);
+            return rc;
+        }
+
+        // Whether the message `c` took is still in a slot of the shared window, for it to land with
+        // interrupts open.
+        inline bool landing_owed(Thread const* c)
+        {
+#if KICKOS_AMP_NODE
+            return c->far_hold != 0u;
+#else
+            (void)c;
+            return false;
+#endif
+        }
     }
 
     // Reply and receive using one syscall, lock, and shared buffer. The reply
     // is copied before the receive can overwrite it. lens packs two 9-bit lengths.
     // Defer wakes until receiving finishes or parks, so a resumed client can
     // find the server waiting for its next request.
-    // ESRCH still allows receiving: that transaction has already ended. EFAULT
-    // aborts receiving so its result cannot hide the reply error.
-    // After server-buffer validation, a reply EFAULT can be a client-buffer fault;
-    // service loops must handle it without terminating the shared service.
-    // opts->notify reads 0 from entry until a leave writes the consumed bits, which it takes
-    // only once written. A refused leave answers -KOS_EFAULT, except after a received message.
+    // Every -KOS_EFAULT is this server's own buffer or struct: a client that has gone, or whose own
+    // buffer is refused, is answered there and the receive goes on.
     [[gnu::hot]]
     int32_t endpoint_reply_recv(kos_reply_t reply_to, uintptr_t buf, uintptr_t lens,
-                                uintptr_t opts)
+                                uintptr_t recv)
     {
-        size_t reply_len = kos_call_lens_send(lens);
-        size_t recv_cap = kos_call_lens_recv(lens);
-        // Packing saturates at 511, so an oversized length reaches this clamp instead of
-        // wrapping.
-        reply_len = ipc_len_min(reply_len, KOS_EP_MSG_MAX);
-        recv_cap = ipc_len_min(recv_cap, KOS_EP_MSG_MAX);
-        if ((opts & (alignof(uint32_t) - 1)) != 0)
-        {
-            return -KOS_EINVAL; // reject misalignment before privileged accesses
-        }
-        Thread* c = sched::current();
-        if (not user_readable_and_writable_ok(opts, sizeof(kos_reply_recv_opts),
-                                              sizeof(kos_reply_recv_opts)))
-        {
-            return -KOS_EFAULT;
-        }
-        // Snapshot the user-writable inputs once before parking, including the
-        // in/out notify mask. info is output-only: neither copied nor read here.
-        kos_reply_recv_opts in;
-        if (not kaccess_from_user(&in, user_space_of(c), opts,
-                                  offsetof(kos_reply_recv_opts, info)))
-        {
-            return -KOS_EFAULT;
-        }
-        uint32_t const admit = in.notify;
-        uintptr_t const notify_out = opts + offsetof(kos_reply_recv_opts, notify);
-        if (admit != 0u)
-        {
-            uint32_t const none = 0;
-            if (not kaccess_to_user(user_space_of(c), notify_out, &none, sizeof(none)))
-            {
-                return -KOS_EFAULT;
-            }
-        }
-        int leave_rc = 0;
-        if ((in.flags & ~KOS_RECV_NO_INFO) != 0)
+        size_t const reply_len = kos_call_lens_send(lens);
+        size_t const recv_cap = kos_call_lens_recv(lens);
+        // Misalignment is refused before a privileged access.
+        if ((recv & (alignof(uint32_t) - 1)) != 0 or reply_len > KOS_EP_MSG_MAX
+            or recv_cap > KOS_EP_MSG_MAX)
         {
             return -KOS_EINVAL;
         }
+        Thread* c = sched::current();
+        if (not user_readable_and_writable_ok(recv, sizeof(struct kos_recv),
+                                              sizeof(struct kos_recv)))
+        {
+            return -KOS_EFAULT;
+        }
+        // The one read of the user's struct: another thread may write it while this one waits.
+        RecvIn in;
+        if (not kaccess_from_user(&in, user_space_of(c), recv, sizeof(in)))
+        {
+            return -KOS_EFAULT;
+        }
+        if (in.rsv0 != 0u)
+        {
+            return -KOS_EINVAL;
+        }
+        uintptr_t const out = recv + RECV_OUT_AT;
+        uint32_t const admit = in.event.bits;
         if (not user_readable_and_writable_ok(buf, reply_len, recv_cap))
         {
             // The reply half still answers its caller.
@@ -1475,17 +1508,11 @@ namespace kickos
             {
                 (void)reply_alone(reply_to, buf, reply_len, false);
             }
-            return -KOS_EFAULT;
-        }
-        uintptr_t badge_out = opts + offsetof(kos_reply_recv_opts, info);
-        if ((in.flags & KOS_RECV_NO_INFO) != 0)
-        {
-            badge_out = 0; // no metadata; reject calls
+            return receive_refused(c, out, -KOS_EFAULT);
         }
         uint32_t epoch = 0;
         bool parked = false;
         int32_t rc = 0;
-        bool reply_refused = false;
         {
             IrqLock lock;
             ParkToken const ask = park_cancel_pending(c);
@@ -1498,98 +1525,94 @@ namespace kickos
             if (admit != 0u)
             {
                 int nerr = 0;
-                named = notify_named(c, in.notify_cap, &nerr);
+                named = notify_named(c, in.event.notification, &nerr);
                 if (named == nullptr)
                 {
-                    return -nerr;
+                    return receive_refused(c, out, -nerr);
                 }
             }
+            // Complete the wake while IrqLock is held.
+            DeferredWake dw(lock);
+            if (reply_to != KOS_REPLY_NONE
+                and endpoint_reply_locked(c, reply_to, buf, reply_len, true, &dw) == -KOS_EFAULT)
             {
-                // Complete the wake while IrqLock is held.
-                DeferredWake dw(lock);
-                if (reply_to != KOS_REPLY_NONE)
-                {
-                    int const rrc =
-                        endpoint_reply_locked(c, reply_to, buf, reply_len, true, &dw);
-                    if (rrc != 0 and rrc != -KOS_ESRCH)
-                    {
-                        rc = rrc;
-                        reply_refused = true;
-                    }
-                }
-                if (not reply_refused)
-                {
-                    if (admit != 0u and notify_window_open(c, named, admit, lock))
-                    {
-                        // Return the notification now; a queued message can be received next
-                        // time.
-                        rc = -KOS_ENOTIFY;
-                    }
-                    else
-                    {
-                        rc = endpoint_recv_locked(ask, c, in.ep, buf, recv_cap, badge_out, admit,
-                                                  WaitLimit(kos_limit_word(in.until.ns)), &dw,
-                                                  &parked, &epoch);
-                    }
-                    if (not parked and admit != 0u)
-                    {
-                        leave_rc = notify_window_leave(c, 0u, admit, notify_out, lock);
-                    }
-                }
+                return receive_refused(c, out, -KOS_EFAULT);
+            }
+            if (admit != 0u and notify_window_open(c, named, admit, lock))
+            {
+                // Return the notification now; a queued message can be received next time.
+                rc = RECV_NOTIFIED;
+            }
+            else
+            {
+                rc = endpoint_recv_locked(ask, c, in.ep, buf, recv_cap, out, admit,
+                                          WaitLimit(kos_limit_word(in.until.ns)), &dw, &parked,
+                                          &epoch);
+            }
+            if (admit != 0u and not parked and rc != RECV_AGAIN and not landing_owed(c))
+            {
+                return receive_leave(c, out, admit, 0u, rc, lock);
             }
         }
-        bool resumed = false;
-        uint32_t handed = 0;
-        while (parked)
+        while (true)
         {
-            wq_confirm_resume(c, epoch);
-            resumed = true;
-            parked = false;
-            if (admit != 0u)
+            uint32_t handed = 0;
+            if (parked)
             {
+                wq_confirm_resume(c, epoch);
+                parked = false;
+                rc = static_cast<int32_t>(c->wait_result);
                 handed = c->notify_bits;
             }
-            rc = static_cast<int32_t>(c->wait_result);
-            if (rc == RECV_AGAIN)
-            {
-                IrqLock lock;
-                ParkToken const ask = park_cancel_pending(c);
-                if (ask.cancelled())
-                {
-                    sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN, &lock);
-                }
-                DeferredWake dw(lock);
-                rc = 0;
-                if (admit != 0u)
-                {
-                    rc = notify_window_again(c, admit);
-                }
-                if (rc == 0)
-                {
-                    rc = endpoint_recv_locked(ask, c, in.ep, buf, recv_cap, badge_out, admit,
-                                              WaitLimit(kos_limit_word(in.until.ns)), &dw,
-                                              &parked, &epoch);
-                }
-            }
-        }
 #if KICKOS_AMP_NODE
-        if (c->far_hold != 0u)
-        {
-            rc = far_call_land(c, buf, badge_out, rc);
-        }
+            if (landing_owed(c))
+            {
+                rc = far_call_land(c, buf, out, rc);
+            }
 #endif
-        if (resumed and admit != 0u)
-        {
+            if (admit == 0u and rc != RECV_AGAIN)
+            {
+                if (rc != 0)
+                {
+                    return receive_refused(c, out, rc);
+                }
+                return 0;
+            }
             // After the resume barrier: a deferred switch may not have run when
             // the park returns, and the barrier needs interrupts enabled.
             IrqLock lock;
-            leave_rc = notify_window_leave(c, handed, admit, notify_out, lock);
+            if (rc != RECV_AGAIN)
+            {
+                return receive_leave(c, out, admit, handed, rc, lock);
+            }
+            ParkToken const ask = park_cancel_pending(c);
+            if (ask.cancelled())
+            {
+                sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN, &lock);
+            }
+            DeferredWake dw(lock);
+            WaitLimit const limit(kos_limit_word(in.until.ns));
+            rc = 0;
+            if (admit != 0u)
+            {
+                rc = notify_window_again(c, admit);
+            }
+            // Ahead of the take, which looks at the limit only where nothing waits: clients refused one
+            // after the other would hold this receive past its deadline.
+            if (rc == 0)
+            {
+                rc = limit_refusal(limit);
+            }
+            if (rc == 0)
+            {
+                rc = endpoint_recv_locked(ask, c, in.ep, buf, recv_cap, out, admit, limit, &dw,
+                                          &parked, &epoch);
+            }
+            if (admit != 0u and not parked and rc != RECV_AGAIN and not landing_owed(c))
+            {
+                return receive_leave(c, out, admit, 0u, rc, lock);
+            }
         }
-        if (leave_rc != 0 and rc < 0)
-        {
-            return leave_rc;
-        }
-        return rc;
     }
 
 #if KICKOS_AMP_NODE
@@ -1620,10 +1643,6 @@ namespace kickos
         else if (word == amp::REPLY_FAULTED)
         {
             result = -KOS_EFAULT;
-        }
-        else if (word == amp::REPLY_NO_CALLS)
-        {
-            result = -KOS_ENOTSUP;
         }
         caller->far_hold = hold + 1u;
         caller->wait_result = result;
@@ -1778,8 +1797,7 @@ namespace kickos
     }
 
     // Runs in the doorbell handler with local interrupts masked; takes no lock and copies
-    // nothing. False pops no receiver, and dispatch_call holds or refuses the call. A call its
-    // receiver could not answer is refused here, true, the receiver still parked.
+    // nothing. False pops no receiver, and dispatch_call holds or refuses the call.
     bool endpoint_far_call_deliver(uint32_t from, uint32_t port, amp::ReplyTag const& tag,
                                    uint32_t badge, uint32_t len, uint32_t slot, Held held)
     {
@@ -1801,12 +1819,6 @@ namespace kickos
         if (record == amp::FAR_RECORD_NONE)
         {
             return false;
-        }
-        uint32_t const refusal = far_call_refusal(w->ipc.badge_out, tag);
-        if (refusal != KOS_BADGE_NONE)
-        {
-            amp::inbound_refuse(record, refusal);
-            return true;
         }
         (void)wq_pop_highest(e->recv_waiters); // IrqLock keeps w at the head.
         size_t const n = ipc_len_min(len, w->ipc.len);
@@ -1904,7 +1916,7 @@ namespace kickos
             far_held_clear(h);
             if (amp::hold_live(h.record))
             {
-                amp::inbound_refuse(h.record, amp::REPLY_REFUSED);
+                amp::inbound_refuse(h.record);
             }
         }
     }

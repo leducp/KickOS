@@ -35,7 +35,6 @@ namespace
         kos_reply_t reply_to;
         size_t reply_len;
         kos_cap_t ep;
-        uint32_t flags;
     };
 
     std::deque<Arrival> g_script;
@@ -104,31 +103,32 @@ extern "C"
         return 0;
     }
 
-    int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens, struct kos_reply_recv_opts* opts)
+    int kos_reply_recv(kos_reply_t reply_to, void* buf, size_t reply_len, size_t recv_cap, struct kos_recv* r)
     {
-        g_receives.push_back({reply_to, kos_call_lens_send(lens), opts->ep, opts->flags});
+        g_receives.push_back({reply_to, reply_len, r->ep});
         if (g_script.empty())
         {
             std::longjmp(g_spun, 1);
         }
         Arrival const a = g_script.front();
         g_script.pop_front();
+        r->reply_to = KOS_REPLY_NONE;
+        r->len = 0u;
+        r->message = 0u;
         if (a.error != 0)
         {
             return a.error;
         }
         size_t n = a.bytes.size();
-        if (n > kos_call_lens_recv(lens))
+        if (n > recv_cap)
         {
-            n = kos_call_lens_recv(lens);
+            n = recv_cap;
         }
         std::memcpy(buf, a.bytes.data(), n);
-        opts->info.reply_to = KOS_REPLY_NONE;
-        if ((opts->flags & KOS_RECV_NO_INFO) == 0u)
-        {
-            opts->info.reply_to = a.reply_to;
-        }
-        return static_cast<int>(n);
+        r->reply_to = a.reply_to;
+        r->len = static_cast<uint32_t>(n);
+        r->message = 1u;
+        return 0;
     }
 
     int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap, kos_monotonic_t)

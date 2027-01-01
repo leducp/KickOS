@@ -131,30 +131,29 @@ int main(int argc, char** argv)
     }
     kos_byte_ring_init(&g_tx, g_tx_bytes, TX_SIZE);
     kos_byte_ring_init(&g_rx, g_rx_bytes, RX_SIZE);
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kickos::apps::served(argv[1]), 0u, KOS_NEVER);
+    struct kos_recv r = {};
+    r.ep = kickos::apps::served(argv[1]);
     unsigned char msg[KOS_EP_MSG_MAX];
     kos_reply_t client = KOS_REPLY_NONE;
     size_t answer = 0u;
     kos_monotonic_t next = kos_monotonic_now();
     while (true)
     {
-        opts.until = KOS_NEVER;
+        r.until = KOS_NEVER;
         if (kos_byte_ring_used(&g_tx) != 0u)
         {
-            opts.until = next;
+            r.until = next;
         }
-        int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
-        client = KOS_REPLY_NONE;
+        int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
+        if (rc != 0 and rc != -KOS_ETIMEDOUT)
+        {
+            return -rc;
+        }
+        client = r.reply_to;
         answer = 0u;
-        if (n >= 0 and opts.info.reply_to != KOS_REPLY_NONE)
+        if (client != KOS_REPLY_NONE)
         {
-            client = opts.info.reply_to;
-            answer = serve(msg, static_cast<size_t>(n));
-        }
-        else if (n < 0 and n != -KOS_ETIMEDOUT and not kos::serve_transaction_failed(n))
-        {
-            return -n;
+            answer = serve(msg, r.len);
         }
         if (kos_monotonic_now().ns >= next.ns)
         {

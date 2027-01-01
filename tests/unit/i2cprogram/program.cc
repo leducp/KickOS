@@ -239,10 +239,10 @@ extern "C"
         return 0;
     }
 
-    int32_t kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens, struct kos_reply_recv_opts* opts)
+    int kos_reply_recv(kos_reply_t reply_to, void* buf, size_t reply_len, size_t recv_cap, struct kos_recv* r)
     {
-        EXPECT_EQ(opts->ep, SERVED);
-        EXPECT_EQ(opts->until.ns, kos_monotonic_t(KOS_NEVER).ns);
+        EXPECT_EQ(r->ep, SERVED);
+        EXPECT_EQ(r->until.ns, kos_monotonic_t(KOS_NEVER).ns);
         g.receives++;
         if (g.receives > RECEIVES_MAX or g.calls.size() > 8u * RECEIVES_MAX)
         {
@@ -256,7 +256,7 @@ extern "C"
         }
         if (reply_to != KOS_REPLY_NONE)
         {
-            answered(buf, kos_call_lens_send(lens));
+            answered(buf, reply_len);
         }
         if (g.script.empty())
         {
@@ -268,15 +268,17 @@ extern "C"
         {
             g.now = got.at;
         }
-        EXPECT_LE(got.request.size(), kos_call_lens_recv(lens));
+        EXPECT_LE(got.request.size(), recv_cap);
         std::copy(got.request.begin(), got.request.end(), static_cast<unsigned char*>(buf));
-        opts->info.badge = got.badge;
-        opts->info.reply_to = 77u;
+        r->badge = got.badge;
+        r->len = static_cast<uint32_t>(got.request.size());
+        r->message = 1u;
+        r->reply_to = 77u;
         if (got.plain)
         {
-            opts->info.reply_to = KOS_REPLY_NONE;
+            r->reply_to = KOS_REPLY_NONE;
         }
-        return static_cast<int32_t>(got.request.size());
+        return 0;
     }
 }
 
@@ -617,15 +619,14 @@ namespace
         EXPECT_EQ(run({}), KOS_EACCES);
     }
 
-    TEST_F(I2cProgram, a_receive_ends_it_only_for_a_fault_of_its_own)
+    TEST_F(I2cProgram, a_refused_receive_ends_it)
     {
-        g.refused_receive = 2u;
-        g.refusal = -KOS_EFAULT;
-        EXPECT_EQ(run({writes(A), writes(A)}), -1);
-        EXPECT_EQ(g.replies.size(), 1u);
-        g = Model();
-        g.refused_receive = 1u;
-        g.refusal = -KOS_EBADF;
-        EXPECT_EQ(run({}), KOS_EBADF);
+        for (int const error : {KOS_EBADF, KOS_EFAULT})
+        {
+            g = Model();
+            g.refused_receive = 1u;
+            g.refusal = -error;
+            EXPECT_EQ(run({}), error);
+        }
     }
 }

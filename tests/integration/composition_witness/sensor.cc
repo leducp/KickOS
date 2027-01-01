@@ -84,20 +84,20 @@ int main(int, char**)
         kos_sleep_for(kos_ms(RESTART_SLEEP_MS));
     }
 
-    struct kos_reply_recv_opts opts;
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = served;
     kos_reply_t reply = KOS_REPLY_NONE;
     struct sample s = {};
     uint32_t count = 0;
     while (count < READINGS)
     {
-        kos_reply_recv_opts_init(&opts, served, 0u, KOS_NEVER);
-        int32_t const n = kos_reply_recv(reply, &s, kos_call_lens_pack(sizeof(s), 0u), &opts);
-        reply = KOS_REPLY_NONE;
-        if (n < 0)
+        int const rc = kos_reply_recv(reply, &s, sizeof(s), 0u, &r);
+        reply = r.reply_to;
+        if (rc != 0)
         {
             continue;
         }
-        reply = opts.info.reply_to;
         value++;
         s.value = value;
         history_append(hist, value);
