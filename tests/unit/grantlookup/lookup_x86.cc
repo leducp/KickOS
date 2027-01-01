@@ -7,6 +7,7 @@
 #include "lookup_seam.h"
 
 #include <kickos/sys.h>
+#include <kickos/sys/rights.h>
 
 #include <gtest/gtest.h>
 
@@ -48,6 +49,15 @@ namespace
         EXPECT_EQ(cmos.out.size, CMOS_PORTS);
         EXPECT_EQ(cmos.out.place, 1u);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{1u});
+    }
+
+    // A task whose standard output is a path is a client of it: its server tells it, by its badge there.
+    TEST_F(Lookup, a_server_finds_the_task_that_prints_to_it_and_watches_it)
+    {
+        uint32_t badge = ~0u;
+        EXPECT_EQ(seam::watcher(seam::task("sensor"), 0u, &badge).rc, 0);
+        EXPECT_EQ(badge, (1u << KOS_BADGE_SELECT_BITS) | KOS_RIGHT_WRITE);
+        EXPECT_EQ(seam::event(seam::task("app"), "/svc/sensor").out.bits, 1u);
     }
 
     TEST_F(Lookup, each_window_kind_is_asked_at_its_own_place)

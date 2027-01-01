@@ -490,8 +490,9 @@ and returns null: `-KOS_EBADF` for "names nothing usable", `-KOS_EACCES` for "na
 thing but you may not do that with it". The caller, `rendezvous_once` under `endpoint_send`, holds an
 `IrqLock`, so nobody can close the object between the resolve and its use.
 
-Handle 0, the standard output, is the one exception: it names no slot of the table but one entry
-the kernel keeps for every thread, filled when a console is published. `hello` publishes none, so
+Handle 0, the standard output, is the one exception. It names slot 0 of the table where the composition gives the
+task a standard output of its own, and otherwise one entry
+the kernel keeps for every other task, filled when a console is published. `hello` does neither, so
 `stdout_entry_of` answers null.
 
 **Try it:** `break kickos::cap_resolve_e if cap_handle == 0`, `continue`:

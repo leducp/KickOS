@@ -301,8 +301,9 @@ namespace kickos
         kos_window window_stage[KICKOS_MAX_THREAD_WINDOWS] = {};
         // A create's delegations and their destinations, read once from the caller as it
         // starts: its admission and its build read these, under the same rule as window_stage.
-        kos_cap_grant grant_stage[KICKOS_MAX_SPAWN_GRANTS] = {};
-        uint16_t dest_stage[KICKOS_MAX_SPAWN_GRANTS] = {};
+        // The last place is the new task's own standard output's.
+        kos_cap_grant grant_stage[KICKOS_MAX_SPAWN_GRANTS + 1] = {};
+        uint16_t dest_stage[KICKOS_MAX_SPAWN_GRANTS + 1] = {};
 #ifdef KICKOS_CHIP_PIN_COUNT
         // Each pin's holder, by kos_pin_t: its task's pool slot plus one, 0 for none.
         uint8_t pin_owner[KICKOS_CHIP_PIN_COUNT] = {};

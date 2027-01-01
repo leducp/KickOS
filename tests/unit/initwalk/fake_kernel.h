@@ -93,6 +93,7 @@ namespace fake
         uint32_t authority = 0;
         kos_window const* windows = nullptr;
         uint16_t window_count = 0;
+        kos_cap_t stdout_cap = 0;
     };
 
     struct Thread
@@ -105,6 +106,7 @@ namespace fake
         std::vector<kos_window> windows;
         std::vector<Cap> caps; // the delegated capabilities, then the lines a create claimed for it
         std::vector<uint16_t> dest; // each delegated capability's destination, 0 for its default
+        int64_t stdout_cap;         // its own standard output's place in `caps`, the last, or -1
         bool live;
         bool sweeping; // ended, its capabilities not yet released
     };

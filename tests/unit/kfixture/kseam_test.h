@@ -33,8 +33,12 @@ namespace kickos
             task_console_serve(t);
             if (t != nullptr)
             {
-                cap_console_taken(held);
-                Thread* const top = cap_console_serve(held);
+                Thread* top = cap_console_taken(held);
+                Thread* const taken = cap_console_serve(held);
+                if (taken != nullptr)
+                {
+                    sched::keep_top(taken, &top, held);
+                }
                 if (top != nullptr)
                 {
                     sched::resched_after_wake(top, held);

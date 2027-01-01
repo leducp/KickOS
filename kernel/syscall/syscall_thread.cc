@@ -413,7 +413,7 @@ namespace kickos
                 return rc;
             }
             // An absent array, or a 0 entry, means default placement, and 0 is the only reserved
-            // index, so no destination names a reserved slot.
+            // index, so no destination a caller names is a reserved slot.
             static_assert(KOS_CAP_FIRST_DYNAMIC == 1,
                           "a second reserved index needs a destination refusal here");
             for (uint32_t i = 0; i < n; i++)
@@ -426,6 +426,19 @@ namespace kickos
             return 0;
         }
 
+        // Stages `cap` behind the create's `n` grants as the new task's own standard output, the one
+        // grant whose destination is KOS_CAP_STDOUT. The grants staged now.
+        uint16_t stdout_stage(kos_cap_t cap, uint16_t n)
+        {
+            if (cap == 0)
+            {
+                return n;
+            }
+            kernel().grant_stage[n] = {cap, CAP_SIGNAL};
+            kernel().dest_stage[n] = KOS_CAP_STDOUT;
+            return static_cast<uint16_t>(n + 1u);
+        }
+
         // The creator's entry behind staged grant `i`, once grants_admit has found it.
         CapEntry const& grant_source(Thread* spawner, int i)
         {
@@ -436,11 +449,13 @@ namespace kickos
         // the first it may not, then -KOS_EINVAL for two on one slot.
         int grants_admit(Thread* spawner, int n)
         {
+            uint16_t const* const dest = kernel().dest_stage;
             for (int i = 0; i < n; i++)
             {
                 kos_cap_grant const& g = kernel().grant_stage[i];
                 CapEntry const* const e = cap_lookup(spawner, g.source_cap);
-                if (e == nullptr or not cap_obj_live(*e))
+                if (e == nullptr or not cap_obj_live(*e)
+                    or (dest[i] == KOS_CAP_STDOUT and static_cast<CapType>(e->type) != CapType::CAP_ENDPOINT))
                 {
                     return -KOS_EBADF;
                 }
@@ -460,7 +475,6 @@ namespace kickos
             }
             // Defaulted destinations included: a second install on the same slot would silently
             // overwrite the first and leak its reference.
-            uint16_t const* const dest = kernel().dest_stage;
             for (int i = 1; i < n; i++)
             {
                 for (int j = 0; j < i; j++)
@@ -791,7 +805,7 @@ namespace kickos
     {
         Kernel& k = kernel();
         uint32_t const width = task_budget(t, BudgetKind::CAP_SLOTS);
-        if (width < static_cast<uint32_t>(KOS_CAP_FIRST_DYNAMIC + n) or width > KCAP_WIDTH_MAX
+        if (width < KOS_CAP_FIRST_DYNAMIC or width > KCAP_WIDTH_MAX
             or kcap_chunks_for(width) > cap_dir_length())
         {
             return -KOS_EINVAL;
@@ -1654,7 +1668,7 @@ namespace kickos
             {
                 return rc;
             }
-            args.grants = tp.cap_count;
+            args.grants = stdout_stage(tp.stdout_cap, tp.cap_count);
             int ready = -1;
             if (d.ready != 0)
             {
@@ -1744,10 +1758,11 @@ namespace kickos
                 return -KOS_EFAULT;
             }
             bool const console = task_declares_console(t);
+            Thread* top = nullptr;
             if (console)
             {
                 task_console_serve(t);
-                cap_console_taken(lock);
+                top = cap_console_taken(lock);
                 console_owner_set_user();
             }
             task_mark_started(t);
@@ -1755,7 +1770,12 @@ namespace kickos
             // One switch, last: a caller slain while switched out runs nothing past it.
             if (console)
             {
-                console_wake(lock, cap_console_serve(lock));
+                Thread* const taken = cap_console_serve(lock);
+                if (taken != nullptr)
+                {
+                    sched::keep_top(taken, &top, lock);
+                }
+                console_wake(lock, top);
             }
             return 0;
         }

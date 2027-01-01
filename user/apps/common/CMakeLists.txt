@@ -178,6 +178,10 @@ endif()
 if(KICKOS_BOARD MATCHES "^(sim|qemu-arm64)$" AND NOT KICKOS_AMP_NODE)
   kickos_shape_app(conrestart core)
 endif()
+# Tasks with a standard output of their own.
+if(KICKOS_BOARD MATCHES "^(sim|qemu-arm64|qemu-m33)$" AND NOT KICKOS_AMP_NODE)
+  kickos_shape_app(ownout core)
+endif()
 
 # --- Per-ISA ------------------------------------------------------------------------------
 # The PSP-bounds and privilege-ring probes move SP with ARM asm and read ARM system registers;

@@ -801,6 +801,10 @@ struct kos_task_params
     uint16_t window_count;
     uint8_t cap_count;
     uint8_t pin_count;
+    // The task's own standard output, an endpoint capability of the creator's with KOS_CAP_SIGNAL and
+    // KOS_CAP_TRANSFER, whose badge the copy keeps: what the task writes goes there. It draws on the task's
+    // ENDPOINTS budget and takes none of its indices. 0: the system's standard output.
+    kos_cap_t stdout_cap;
 };
 
 // KOS_SYS_TASK_CREATE's argument count and the size of its argument bytes in one word.

@@ -3321,7 +3321,7 @@ namespace kickos
                     IrqLock lock;
                     int const local = cap_lookup(parked, KICKOS_CAP_FIRST_DYNAMIC)->obj;
                     ASSERT_TRUE(cap_console_publish(local, lock));
-                    cap_console_taken(lock);
+                    EXPECT_EQ(cap_console_taken(lock), nullptr);
                     ASSERT_EQ(handle_close(parked, KICKOS_CAP_FIRST_DYNAMIC + 1, lock), 0);
                     ASSERT_EQ(kernel().endpoints.refs()[g_far_slot], 0u)
                         << "the publish kept the far endpoint";

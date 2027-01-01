@@ -123,9 +123,9 @@ namespace kickos::init
             kos_task_t handle;
             kos_cap_t lines[KICKOS_MAX_SPAWN_GRANTS];
             uint16_t line_count;
-            // The badged copies its badged uses and its watchers' signals are delegated from, in grant
-            // order.
-            kos_cap_t badged[KICKOS_MAX_SPAWN_GRANTS];
+            // The badged copies its badged uses, its standard output and its watchers' signals are
+            // delegated from, in grant order.
+            kos_cap_t badged[KICKOS_MAX_SPAWN_GRANTS + 1];
             uint16_t badged_count;
             char const* step; // the step that failed
         };
@@ -146,7 +146,8 @@ namespace kickos::init
         // until the task `handle` receives, or is dead: false, with the status it ended with. An ended task
         // is waited to its death, so its failed start is reported once the kernel has its console back.
         bool prove(uint16_t i, kos_task_t handle, kos_cap_t badged, int* status);
-        // A copy for each badged use and for each task that watches what this one serves.
+        // A copy for each badged use, for its own standard output and for each task that watches what this
+        // one serves.
         int mint_copies(Start& s);
         // The rights of task `i` over its own notification.
         uint8_t events_rights(uint16_t i) const;

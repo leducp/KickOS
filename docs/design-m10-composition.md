@@ -300,7 +300,7 @@ so two entries may name one pin.
 | `board` | string | no | the board, which names the chip; absent, the board of the kernel build the composition is admitted against, so one file fits every board whose files define what it names, and a name the build's board lacks is refused as it is under a named board; a board's default composition names it |
 | `cluster` | string | on a multi-architecture part, unless `board` is absent | the cluster this image runs on; admission against a manifest refuses one whose `arch` is not the kernel build's (`manifest.target`), a partition build checking only its own node's |
 | `boot` | mapping | no | on an armv8a image, the `psci_el1` of the firmware this system boots behind, in place of the board file's. Where the chip file says PSCI alone starts its cores (`release: psci`), a kernel driving several of them, or node 0 of a partition with a second such node, is refused at `none`, and the nodes of a partition state one conduit (`manifest.psci`) |
-| `stdout` | path, or `kernel` | yes | where every task's standard output goes |
+| `stdout` | path, or `kernel` | yes | where the standard output of every task goes that states none of its own |
 | `ends` | `never`, or a task's name | yes | what ends the system |
 | `accepts` | list of names | no | platform-wide limitations the composition runs with knowingly, and the grant-level ones its `dynamic_devices` need |
 | `heap` | integer | unless `board` is absent | the image's libc heap, in bytes, which the link carries and no kernel figure sets; `heap: 0` carves none |
@@ -360,13 +360,14 @@ GPIO port of each chip select of the board's SPI device in its `devices`; a use 
 uses of a path, and `read`, `write` or both under `rights`; and a use that holds rights over the service written
 `{ path: <path>, rights: [<right>...] }` (*What a client may do*, below), both minted into its badge; `maps`, shared region paths each `ro`
 or `rw`;
-`watches`, task names and paths (*What a task watches*, below); `pins`, chip-file pins it holds beside those of the board devices over its
+`stdout`, the endpoint path its own standard output goes to, a path a task above it serves with the console's two
+protocols (`reference/console.md`, *A task's own standard output*), the system's when absent; `watches`, task names and paths (*What a task watches*, below); `pins`, chip-file pins it holds beside those of the board devices over its
 raw devices, one task to a pin, the diagnostic LED's among them; `authority`, the kernel authorities it holds; `accepts`, the grant-level
 limitations it runs with; `budgets`, its own figure per budget kind, refused below what the
 composition shows it holding; `caps`, the slots of its capability table, refused below what it is
 passed; `restart` (*When a task ends*, below); and `start`, `init` (the default: the init starts
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
-only what that creator passes, its argv included, so it takes no `args`, `uses`, `maps`, `devices`,
+only what that creator passes, its argv included, so it takes no `args`, `uses`, `stdout`, `maps`, `devices`,
 `lines`, `watches` or `restart` and is never `ends`. It may `serves`: the create takes the
 endpoint from the creator's capabilities, and a `KOS_WATCH_TASK` watch reports the task's first
 receive on it. `stdout` may name that path. The kernel prints until the creator hands the console over on
@@ -599,11 +600,12 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 
 - **Form**: an unknown field, an ambiguous scalar, a missing required field, a version the tool
   does not know. `form.*`.
-- **Order**: a `uses` or `watches` naming something not declared above it, so references point
+- **Order**: a `uses`, a `watches` or a task's `stdout` naming something not declared above it, so references point
   backward and no dependency graph is solved; an `ends` naming no task; a watched AMP node the partition
   does not have, or any on a build that is no AMP node. `order.undeclared`,
-  `order.forward`. A watched node that is this one; a `uses` or
-  `watches` naming a task started on request, which the init never starts; a watched path the task does not use; a watched device the task drives itself that
+  `order.forward`. A watched node that is this one; a `uses`, a
+  `watches` or a task's `stdout` naming a task started on request, which the init never starts; a task's `stdout`
+  naming a bus or a crossing; a watched path the task does not use; a watched device the task drives itself that
   has no line, or whose lines another watched one has. `form.inapplicable`.
 - **Ownership**: a window, a line or a gate around them held twice; a kernel-owned device named
   in a grant; the line of a module that the kernel holds for its console on another channel; the board's console device granted to a task `stdout` does not name. Within a chip file, no
@@ -641,7 +643,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Scheduling**: a task outside
   the kernel build's priority range; a `ceiling` below its task's `priority` or outside that
   range; a declared core the kernel build lacks; a task taking a
-  line not on exactly one core; a task that writes standard output declared
+  line not on exactly one core; a task that writes the system's standard output, stating no `stdout` of its own, declared
   before the task `stdout` names, which the init starts; the init's priority, stated or defaulted, outside the kernel
   build's range. A thread at or above the init's priority that never blocks starves the init,
   which is the user's choice: the init then handles no death and does not end the system. A
@@ -704,7 +706,7 @@ task      name u32, program u32 (its program, a string the init finds it by),
           args u32 (its args, in bytes from the header, or 0 for its name alone),
           flags u16 (console: the task that takes the console; on_request),
           first_grant u16, grant_count u16, cap_grant_count u16,
-          first_use u16, use_count u16      -> ref[]: the tasks whose endpoints it uses
+          first_use u16, use_count u16      -> ref[]: the tasks whose endpoints it uses, its own standard output's included
           first_watch u16, watch_count u16  -> ref[]: the tasks it watches, a path's being its server, and the AMP nodes
           first_pin u16, pin_count u16      -> pin[]: the pins the init gives it
           priority u8, ceiling u8 (the grant's priority ceiling), cap_slots u8, restart_max u8
@@ -713,13 +715,13 @@ task      name u32, program u32 (its program, a string the init finds it by),
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port; watcher: a signal on the `/self/events` of task `target`, which watches the endpoint
           this task serves; hold_serve, hold_use: the second endpoint of a bus (`reference/bus-service.md`), as the
-          two endpoint kinds), flags u8 (ro, uncached; a line: level), cap_slot u16 (the slot a capability-bearing grant
+          two endpoint kinds; stdout: its own standard output, on the endpoint of task `target`), flags u8 (ro, uncached; a line: level), cap_slot u16 (the slot a capability-bearing grant
           lands at, or none), name u32 (what the task looks it up by), path u32,
           target u16 (the served endpoint's task, or the region), window u16 (a window-kind
           grant's place in the spawn's window list, or none),
           base u64 (a window's PHYSICAL base, or a port range's first port),
           size u32 (bytes, or ports), line_index u16, line u16 (the source number the kernel
-          takes), badge u32 (an endpoint use's badge, for a bus its chip selects and the client's number
+          takes), badge u32 (an endpoint use's or a standard output's badge, for a bus its chip selects and the client's number
           on it, then its rights, which the init
           mints the delegated copy with; for a watcher, and for a line of a device its holder
           watches, the bit it raises plus one; 0 for none), rsv0 u32 (zero)
@@ -761,7 +763,8 @@ rights it holds, one of a bus followed by its hold endpoint under the same badge
 read-only status window `/self/status`, the watcher's own status block, a crossing served or used a
 `port` grant whose flags are the right the init delegates from the port the kernel seated in root,
 `KOS_CAP_WAIT` to its server and `KOS_CAP_SIGNAL` to a user, its base the port and its target the
-node the partition list names its server, ordering nothing, each of
+node the partition list names its server, ordering nothing, `stdout` an endpoint whose target is the serving
+task, which lands at `KOS_CAP_STDOUT` and takes no slot, each of
 `devices` a window or a port range, named by its path, each of `maps` a region, `ro` as written, and each of `lines` a line by the name it is
 bound to. They are of two sorts. A grant that
 carries a capability, an endpoint served or used, a crossing, a notification or a line, is delegated at spawn,

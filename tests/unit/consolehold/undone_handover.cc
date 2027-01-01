@@ -279,7 +279,7 @@ TEST_F(ConsoleUndone, writers_of_the_console_before_wait_the_hand_over_out_and_g
         IrqLock lock;
         ASSERT_EQ(handle_close(g_writer, cap, lock), 0);
         EXPECT_EQ(first->wait_kind, WAIT_EP_SEND) << "refused with a hand-over under way";
-        cap_console_taken(lock);
+        EXPECT_EQ(cap_console_taken(lock), nullptr);
         EXPECT_EQ(old->console, EP_CONSOLE_NONE);
         EXPECT_EQ(g_ep->send_waiters.head, &first->link);
         EXPECT_EQ(first->link.next, &second->link);

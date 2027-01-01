@@ -147,7 +147,8 @@ that was not already held.
   authority word of the caller's task.
 - **Seated by the kernel.** When a console driver is published, the kernel writes one entry of its own, a
   send-only capability on the driver's endpoint, and capability 0,
-  `KOS_CAP_STDOUT`, names it in every thread outside the driver's task.
+  `KOS_CAP_STDOUT`, names it in every thread outside the driver's task, but in a task
+  whose creator gave it a standard output of its own.
 - **Closed.** `kos_handle_close` empties the slot, changes its generation so the
   old handle stops working, and drops one reference; the last reference destroys
   the object. A close by one thread is a close for its whole task. A thread that

@@ -31,6 +31,9 @@ ended and nobody can start another one on its endpoint), standard output goes ba
 a writer that waited writes its bytes there, and so does every later one. So a system whose console driver
 is out of restarts still prints.
 
+This is the system's standard output, the one of every task that was given none of its own ("A task's own
+standard output").
+
 ## The user's console contract
 
 A task writes its standard output through capability 0 with `kickos::stdout_write`
@@ -43,7 +46,8 @@ same whatever serves it:
   never drains, holds it for as long as that lasts. The refusals: `EFAULT` for a buffer the kernel cannot read,
   `ECANCELED` for a writer cancelled while it waited, `EBUSY` for a standard output of the kernel console
   while a console driver has the device, and
-  `EPIPE` or `EINVAL` where the route behind capability 0 refused the message.
+  `EPIPE` or `EINVAL` where the route behind capability 0 refused the message. A write to a standard output of the
+  task's own is refused `ECONNREFUSED` once nobody serves it.
 - **A non-blocking write never waits.** With `O_NONBLOCK` set ("Non-blocking stdout") a write that
   would wait returns the bytes that went, or -1 with `errno` `EAGAIN`.
 - **The atomic unit is one chunk.** A write of at most `KICKOS_KCONSOLE_CHUNK` bytes
@@ -51,6 +55,56 @@ same whatever serves it:
   lower) reaches the wire whole beside every other writer's; a longer one may meet another
   writer's bytes at a chunk boundary.
 - **A writer killed in a write leaves nothing held**, and the next writer goes on.
+
+## A task's own standard output
+
+A composition may send what one task prints to a service in place of the system's standard output:
+
+```yaml
+stdout: /svc/console
+
+tasks:
+  - name: console
+    program: uart
+    args: [/dev/uart0, /svc/console]
+    devices: [/raw/console]
+    watches: [/dev/uart0]
+    serves: /svc/console
+    priority: 12
+
+  - name: log
+    program: my_log
+    serves: /svc/log
+    priority: 6
+
+  - name: motor
+    program: motor
+    stdout: /svc/log
+    priority: 8
+```
+
+Here `motor` prints to `log`, and `log` prints to the console, as every task does that states no `stdout`. The program
+does not change: `printf`, `std::cout`, `kos_print`, `write(1)` and `kos_console_flush` all follow it.
+
+The path is one that a task above it in the file serves, which the tool checks. The init starts the task once that
+service is ready, as for a path in `uses`. The service takes "The two protocols a published console endpoint
+carries": each write is a plain send of up to `KOS_EP_MSG_MAX` bytes, and a flush is a call. The programs `uart` and
+`usbcon` serve them, and so may a program of yours. The badge carries the right `write` and the client's number
+among the uses of that path, so a service can tell its writers apart. The `i2c` and `spi` programs take no plain
+send, so the tool refuses them here.
+
+A write waits for the service, and for its restart, as for the console's. Once nobody can serve the path any more a
+write is refused, `ECONNREFUSED`, and goes nowhere else: not to the system's standard output, and not to the kernel
+console. A flush is refused the same way. The task itself runs on. If it then ends, the init does not start it
+again, whatever its `restart`, as for a path in `uses`: its service would never be ready.
+
+A program that creates a task itself passes an endpoint in `kos_task_params.stdout_cap`. It holds `KOS_CAP_SIGNAL` and
+`KOS_CAP_TRANSFER` on it. The new task gets a copy that can only send, as its capability 0, and cannot close it. The copy
+counts in that task's ENDPOINTS budget and takes none of its other indices. A task does not inherit the
+standard output of its creator: with `stdout_cap` 0 it has the system's.
+
+The kernel's own output never goes there: its fault records and its panics go to the console, whatever the
+failing task's standard output is.
 
 ## The pipeline
 
@@ -313,7 +367,7 @@ and, for a task that set O_NONBLOCK, stops where it would wait. `stdout_write` s
 the rendezvous consumed the receive, so the next send parks until the driver receives again and the
 retry never spins. An empty capability 0 (`-KOS_EBADF`) is a standard output of the kernel console,
 which takes the line while the kernel has the device and refuses it `-KOS_EBUSY` otherwise.
-Capability 0 is one entry of the kernel's for every thread (`stdout_entry`,
+Capability 0 is one entry of the kernel's for every task that has no standard output of its own (`stdout_entry`,
 `kernel/syscall/cap.cc`), held in no task's table: no holder may close or narrow it
 (`-KOS_EPERM`), it counts in no task's ENDPOINTS budget, and it names the published endpoint until the
 next publish moves it or that endpoint is dead for good. `kconsole_write_all`, the
@@ -350,7 +404,8 @@ is lost to the kernel console at once. The raw `kos_kconsole_write` is the same 
 the one call that drops, where its own task holds the console's registers: it answers how much it
 took. `<kickos/sys.h>` lists its answers.
 
-**A thread of the task that serves the console has no capability 0.** A send there would wait on
+**A thread of the task that serves the console has no capability 0**, unless its task has a standard output of its
+own. A send there would wait on
 the very receiver that is sending, so the lookup of capability 0 answers a member nothing
 (`stdout_entry_of`), until a publish names another task. Its `kos_print`, `printf`,
 `std::terminate` and exception reports take the kernel console, which refuses the line at once
@@ -679,7 +734,8 @@ next write goes to the new endpoint: a thread spawned before the first publish, 
 publish, and, once the new driver starts, one of the task that served the console before, if it still
 lives. No task's budget is asked. The replaced endpoint is kept until then, for an undo: a writer parked
 there keeps waiting, or is taken by a driver that still lives, though every holder of it goes
-(`EP_CONSOLE_HELD`). As the new driver starts, every sender still parked there moves, in its order and
+(`EP_CONSOLE_HELD`). As the new driver starts, every sender still parked there moves, but one that writes to its
+task's own standard output, in its order and
 ahead of those that came since, to the new endpoint's queue and keeps waiting there under its own
 deadline, its donation following it to the new server (`cap_console_taken`, `senders_move`,
 `kernel/syscall/cap.cc`). The serve that names the console's task hands the work
@@ -702,8 +758,8 @@ the driver among them, and is taken by the restarted instance. The next publish 
 console** (`endpoint_dead`, `cap_console_back` in `kernel/syscall/cap.cc`), whichever of the two comes last:
 capability 0 names nothing again. A writer parked there through its standard output wakes with nothing
 taken, as at an undone hand-over, and writes the same bytes to the kernel console: none is lost and none
-written twice. A sender holding a capability on the endpoint of its own is refused `-KOS_ECONNREFUSED`, as
-on any endpoint dead for good. Until the device is back every sender waits (`EP_CONSOLE_HELD`).
+written twice. A sender holding a capability on the endpoint of its own, its task's own standard output included,
+is refused `-KOS_ECONNREFUSED`, as on any endpoint dead for good. Until the device is back every sender waits (`EP_CONSOLE_HELD`).
 
 **The published endpoint losing its last receiver is no death.** A driver whose service thread exits
 while its task lives is a live endpoint with no receiver: a send parks there, receiver or not, as a
@@ -831,7 +887,7 @@ console that is a plain sink.
 the publish, so the claims come after it, and whatever is refused from there on undoes the hand-over. The
 init then says which call was refused, on the console it found: the kernel's at a first start, the one the
 kernel took back from the dead driver at a restart. From the publish to the
-driver's first receive, every task that writes standard output waits, so the publisher starts no
+driver's first receive, every task that writes the system's standard output waits, so the publisher starts no
 console-dependent task before the wait below ends. The publisher itself is one of them: it holds WAIT on
 the endpoint, so a line it writes there before the driver receives waits on itself.
 

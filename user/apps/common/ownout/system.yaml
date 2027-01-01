@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# Two log services, two tasks that print to one each, and main, which prints to the kernel console.
+
+version: 1
+stdout: kernel
+ends: main
+
+shared:
+  - name: /shm/ownout # ownout.h
+    size: 64
+    cache: cached
+
+tasks:
+  - name: log0
+    program: ownout_logger
+    args: [/svc/log0]
+    serves: /svc/log0
+    priority: 6
+    budgets: { threads: 1 }
+
+  - name: log1
+    program: ownout_logger
+    args: [/svc/log1]
+    serves: /svc/log1
+    priority: 6
+    budgets: { threads: 1 }
+
+  - name: writer0
+    program: ownout_writer
+    args: ["0"]
+    stdout: /svc/log0
+    maps: { /shm/ownout: rw }
+    priority: 3
+    budgets: { threads: 1 }
+
+  - name: writer1
+    program: ownout_writer
+    args: ["1"]
+    stdout: /svc/log1
+    maps: { /shm/ownout: rw }
+    priority: 3
+    budgets: { threads: 1 }
+
+  - name: main
+    program: main
+    priority: 2
+    uses: [/svc/log0, /svc/log1]
+    watches: [log0]
+    maps: { /shm/ownout: rw }
+    authority: [system]

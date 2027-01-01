@@ -641,7 +641,7 @@ namespace kickos::init
                 s.step = "kos_notify_badge";
                 rc = kos_notify_badge(record(g.target).notify, g.badge - 1u, &s.badged[s.badged_count]);
             }
-            else if (g.kind == KOS_GRANT_ENDPOINT_USE and g.badge != KOS_BADGE_NONE)
+            else if (g.kind == KOS_GRANT_STDOUT or (g.kind == KOS_GRANT_ENDPOINT_USE and g.badge != KOS_BADGE_NONE))
             {
                 s.step = "kos_endpoint_badge";
                 rc = kos_endpoint_badge(record(g.target).endpoint, g.badge, &s.badged[s.badged_count]);
@@ -673,6 +673,7 @@ namespace kickos::init
         uint16_t window_count = 0;
         uint16_t line = 0;
         uint16_t badged = 0;
+        kos_cap_t own_stdout = 0u;
         for (uint16_t k = 0; k < t.grant_count; k++)
         {
             kos_table_grant const& g = grants_[t.first_grant + k];
@@ -699,6 +700,11 @@ namespace kickos::init
                     w.kind = KOS_WINDOW_MEMORY;
                 }
                 window_count++;
+            }
+            if (g.kind == KOS_GRANT_STDOUT)
+            {
+                own_stdout = s.badged[badged];
+                badged++;
             }
             if (g.cap_slot == KOS_TABLE_NONE)
             {
@@ -748,6 +754,7 @@ namespace kickos::init
 
         kos_task_params p = params(s.task);
         p.cap_count = static_cast<uint8_t>(t.cap_grant_count);
+        p.stdout_cap = own_stdout;
         if (window_count != 0u)
         {
             p.windows = windows;

@@ -340,6 +340,31 @@ class Emitted(unittest.TestCase):
         self.assertEqual(held, {"sensor": [("endpoint_use", 0, first), ("hold_use", 1, first)],
                                 "app": [("endpoint_use", 1, second), ("hold_use", 2, second)]})
 
+    def test_a_task_s_own_standard_output_is_a_grant_of_no_slot(self):
+        write, read = 1 << RIGHT_BITS["write"], 1 << RIGHT_BITS["read"]
+        refusals, table, path, manifest = self.table(
+            "xmc4800-relax.yaml",
+            [("    uses: [/svc/sensor]\n", "    stdout: /svc/sensor\n    uses: [{ path: /svc/sensor, rights: [read] }]\n"),
+             ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n    stdout: /svc/sensor\n")])
+        self.assertEqual(refusals, [])
+        held = {task: [(g.kind, g.cap_slot, g.badge) for g in self.grants_of(table, task) if g.path == "/svc/sensor"]
+                for task in ("app", "health")}
+        self.assertEqual(held["app"], [("stdout", None, 2 << SELECT_BITS | write), ("endpoint_use", 0, 1 << SELECT_BITS | read)])
+        self.assertEqual(held["health"], [("stdout", None, 3 << SELECT_BITS | write)])
+        app, health = [[t for t in table.tasks if t.name == name][0] for name in ("app", "health")]
+        self.assertEqual((app.use_count, health.use_count), (1, 1), "each waits for its server once")
+        self.assertEqual(table.refs[health.first_use].name, "/svc/sensor")
+
+    def test_a_task_with_an_output_of_its_own_may_come_before_the_console(self):
+        console = ARM64_PROGRAM_CONSOLE[1][1][len("\ntasks:\n"):]
+        first = "\ntasks:\n  - name: log\n    program: log\n    stack: 4096\n    priority: 3\n    serves: /svc/log\n"
+        second = "  - name: early\n    program: early\n    stack: 4096\n    priority: 3\n"
+        for field, refused in (("", 2), ("    stdout: /svc/log\n", 1)):
+            with self.subTest(field=field):
+                refusals, table, path, manifest = self.table(
+                    "qemu-arm64.yaml", [ARM64_PROGRAM_CONSOLE[0], ("\ntasks:\n", first + second + field + console)])
+                self.assertEqual(len([r for r in refusals if "scheduling.stdout-order" in r]), refused, refusals)
+
     def test_the_uses_of_an_i2c_bus_are_badged_by_address_and_its_server_gets_the_list(self):
         write, read = 1 << RIGHT_BITS["write"], 1 << RIGHT_BITS["read"]
         refusals, table, path, manifest = self.table(
@@ -438,7 +463,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 16\n", "  table: 9\n")]
+        edits = [("  table: 17\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])

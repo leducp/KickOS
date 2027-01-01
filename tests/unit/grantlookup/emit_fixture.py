@@ -18,16 +18,19 @@ SENSOR_MAPS = "    maps: { /shm/history: rw }\n    restart"
 
 FIXTURES = {
     # A line by its role, two watched tasks whose table order is not their watch order, one of them by its
-    # endpoint too, which two tasks of other rights watch, and a second region of another size.
+    # endpoint too, which two tasks of other rights watch, the first with its standard output there too, and a
+    # second region of another size.
     "arm64": ("qemu-arm64.yaml", [SENSOR_ALARM,
                                   ("    uses: [/svc/sensor]\n",
-                                   "    uses: [{ path: /svc/sensor, rights: [write] }]\n    watches: [/svc/sensor]\n"),
+                                   "    stdout: /svc/sensor\n    uses: [{ path: /svc/sensor, rights: [write] }]\n"
+                                   "    watches: [/svc/sensor]\n"),
                                   ("    watches: [sensor]\n",
                                    "    watches: [app, sensor, /svc/sensor]\n    uses: [{ path: /svc/sensor, rights: [read] }]\n"),
                                   (HISTORY, "  - name: /shm/log\n    size: 8192\n    cache: cached\n" + HISTORY),
                                   (SENSOR_MAPS, "    maps: { /shm/history: rw, /shm/log: rw }\n    restart")]),
-    # A device window and a port range, ahead of the region.
-    "x86": ("qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/hpet, /raw/cmos_rtc]")]),
+    # A device window and a port range, ahead of the region, and a task that watches the path it prints to.
+    "x86": ("qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/hpet, /raw/cmos_rtc]"),
+                                 ("    uses: [/svc/sensor]\n", "    stdout: /svc/sensor\n    watches: [/svc/sensor]\n")]),
     # Two drivers, a used endpoint ahead of the served one, two lines named from the last, and a path that two
     # tasks use as an I2C bus.
     "xmc": ("xmc4800-relax.yaml", [("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n"

@@ -122,8 +122,8 @@ has generation 0, so on a fresh table the handle equals the index. That is why `
 driver can write `KOS_SPAWN_DELEGATED_CAP0` (the number 1) and mean "my slot 1".
 
 One slot is reserved in every table (`system/include/kickos/sys/cap_index.h`): slot 0,
-`KOS_CAP_STDOUT`, the standard output. It stays empty: the kernel answers that index itself, with
-one entry it keeps for every thread (Stop 12). Every other slot,
+`KOS_CAP_STDOUT`, the standard output. It stays empty unless the task's create gave it a standard output of
+its own, and the kernel then answers that index with one entry it keeps for every such task (Stop 12). Every other slot,
 from `KOS_CAP_FIRST_DYNAMIC` (1) up, is the task's own. A mutex is not in the table at all:
 it is a word in the memory of the threads that share it, the C library's locks included
 ([Mutex](04-mutex.md)).
