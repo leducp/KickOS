@@ -54,13 +54,12 @@ int main(int, char** argv)
         }
         else
         {
-            struct kos_uart_rsp rsp = {};
-            rsp.status = -KOS_ENOSYS;
+            int32_t result = -KOS_ENOSYS;
             if (r.len == sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
             {
-                rsp.status = 0;
+                result = 0;
             }
-            (void)kos_reply(r.reply_to, &rsp, sizeof(rsp));
+            (void)kos_reply(r.reply_to, &result, sizeof(result));
         }
     }
 }

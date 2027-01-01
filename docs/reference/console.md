@@ -973,18 +973,18 @@ names no right holds none.
 
 | op | answer |
 | --- | --- |
-| `KOS_UART_WRITE` | queues bytes; `rsp.len` is the count ACCEPTED, which may be short, and the client retries the remainder |
+| `KOS_UART_WRITE` | queues bytes; its result is the count ACCEPTED, which may be short, and the client retries the remainder |
 | `KOS_UART_READ` | up to `req.len` bytes, always 0 from a UART with no receive path, as the XMC4800's and the sim's console; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
 | `KOS_UART_STATS` | the driver's `struct kos_uart_stats` counters, and in `measured` one bit (`enum kos_uart_stat`) for each counter something on the channel counts: a counter whose bit is clear reads 0 and says nothing. `rx_dropped` is a lower bound: a ring's refusals always, a hardware overrun where the controller flags one |
 | `KOS_UART_SET_MODE` | the write policy below |
-| `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the reply carries the rate the channel then runs at. A request for the setting in place answers its rate and touches nothing: baud 0, the rate asked last or the rate the channel runs at, with the same frame. On a console still at the rate the kernel left, 115200 is that setting too where the rate is within 3 % of it. For any other, what was queued leaves first at the old setting, however long that takes, `-KOS_EAGAIN` as for a drain, and what was received before is dropped. A request for the setting in place is answered at once though a change waits, and that change is still made. A client has one change waiting at most: a newer request of it that is not refused at once, for the setting in place too, withdraws the older, which is answered `-KOS_ECANCELED`. The changes of several clients are made in the order they came. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
-| `KOS_UART_DRAIN` | `status` 0 once the TX ring and the device's transmit path have drained, `-KOS_EAGAIN` at once where the driver holds too many of them already. With `KOS_UART_F_NONBLOCK` it tests once and answers at once, `-KOS_EAGAIN` with bytes left; any other flag is refused `-KOS_EINVAL` |
+| `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the result is the rate the channel then runs at. A request for the setting in place answers its rate and touches nothing: baud 0, the rate asked last or the rate the channel runs at, with the same frame. On a console still at the rate the kernel left, 115200 is that setting too where the rate is within 3 % of it. For any other, what was queued leaves first at the old setting, however long that takes, `-KOS_EAGAIN` as for a drain, and what was received before is dropped. A request for the setting in place is answered at once though a change waits, and that change is still made. A client has one change waiting at most: a newer request of it that is not refused at once, for the setting in place too, withdraws the older, which is answered `-KOS_ECANCELED`. The changes of several clients are made in the order they came. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
+| `KOS_UART_DRAIN` | 0 once the TX ring and the device's transmit path have drained, `-KOS_EAGAIN` at once where the driver holds too many of them already. With `KOS_UART_F_NONBLOCK` it tests once and answers at once, `-KOS_EAGAIN` with bytes left; any other flag is refused `-KOS_EINVAL` |
 
 **`KOS_UART_DRAIN` answers the drain's real result.** The driver replies only once its TX ring
-and the device's transmit path have drained, and the reply's `status`
+and the device's transmit path have drained, and the result of the answer
 says how that ended. Every byte a sender's earlier sends delivered was taken before the request, so a
-status of 0 covers them. `kos_console_flush(until)` (`<kickos/sys.h>`) is that call on a
-thread's stdout, the whole call bounded by the deadline `until`, and answers the status, so a drain that
+result of 0 covers them. `kos_console_flush(until)` (`<kickos/sys.h>`) is that call on a
+thread's stdout, the whole call bounded by the deadline `until`, and answers that result, so a drain that
 failed or timed out is reported as a failure. It asks again, within `until`, where the driver answers
 `-KOS_EAGAIN`. The init ends the system after exactly that. A zero-length plain send carries
 nothing: the driver takes it and receives again.
@@ -1271,4 +1271,4 @@ count does not yet exist when the sender resumes. Loss on that path is reported 
 `stats.tx_dropped`, read off the hot path with `KOS_UART_STATS`. **That supports pacing, not
 retry**: a writer can see its own loss but not learn which bytes went missing. A caller needing
 an exact per-call count with retry uses the framed `KOS_UART_WRITE`, which already reports a
-short accept in `rsp.len`.
+short accept in its result.

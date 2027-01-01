@@ -79,6 +79,7 @@ namespace
         uint32_t framing = 0u; // errors the next read clears
         bool shifting = false;
         uint32_t flushes = 0u; // the looks at the shifter
+        bool shifts_what_it_takes = false;
         int64_t now = 1000;
         std::vector<int64_t> untils; // of every wait, -1 for none
         std::vector<uint32_t> masks; // of every receive
@@ -233,7 +234,15 @@ namespace
         body();
     }
 
-    // The status of the one answer `client` got, or 1 where it got none and 2 where it got several.
+    int32_t result_in(Answer const& a)
+    {
+        int32_t result = 0;
+        EXPECT_GE(a.bytes.size(), sizeof(result));
+        memcpy(&result, a.bytes.data(), sizeof(result));
+        return result;
+    }
+
+    // The status of the one answer `client` got, its refusal or 0, or 1 where it got none and 2 where it got several.
     int32_t status_of(kos_reply_t client, uint16_t* len = nullptr)
     {
         int32_t status = 1;
@@ -247,13 +256,11 @@ namespace
             {
                 return 2;
             }
-            struct kos_uart_rsp rsp = {};
-            EXPECT_GE(a.bytes.size(), sizeof(rsp));
-            memcpy(&rsp, a.bytes.data(), sizeof(rsp));
-            status = rsp.status;
+            int32_t const result = result_in(a);
+            status = std::min(result, 0);
             if (len != nullptr)
             {
-                *len = rsp.len;
+                *len = static_cast<uint16_t>(std::max(result, 0));
             }
         }
         return status;
@@ -265,7 +272,7 @@ namespace
         {
             if (a.client == client)
             {
-                return a.bytes.substr(sizeof(struct kos_uart_rsp));
+                return a.bytes.substr(KOS_ANSWER_DATA);
             }
         }
         return "none";
@@ -273,13 +280,15 @@ namespace
 
     int32_t rate_of(kos_reply_t client)
     {
-        int32_t rate = 0;
-        std::string const p = payload_of(client);
-        if (p.size() == sizeof(rate))
+        for (Answer const& a : g.answers)
         {
-            memcpy(&rate, p.data(), sizeof(rate));
+            if (a.client == client)
+            {
+                EXPECT_EQ(a.bytes.size(), static_cast<size_t>(KOS_ANSWER_DATA));
+                return std::max(result_in(a), 0);
+            }
         }
-        return rate;
+        return 0;
     }
 
     struct kos_uart_stats stats_of(kos_reply_t client)
@@ -294,6 +303,11 @@ namespace
 
 extern "C"
 {
+    [[noreturn]] void kos_thread_exit(int)
+    {
+        throw Done();
+    }
+
     [[noreturn]] void __wrap_exit(int status)
     {
         throw Exited{status};
@@ -496,6 +510,7 @@ extern "C"
         g.wire.append(reinterpret_cast<char const*>(src), took);
         g.room -= took;
         g.tx_armed = took < n;
+        g.shifting = g.shifting or (g.shifts_what_it_takes and took != 0u);
         if (n == 0u)
         {
             g.empty_writes++;
@@ -643,7 +658,7 @@ namespace
             }
             script.push_back(call(7u, request(KOS_UART_READ, "", 0u, 0xFFF0u)));
             run(script);
-            EXPECT_EQ(payload_of(7u).size(), KOS_EP_MSG_MAX - sizeof(struct kos_uart_rsp));
+            EXPECT_EQ(payload_of(7u).size(), static_cast<size_t>(KOS_EP_MSG_MAX - KOS_ANSWER_DATA));
         });
     }
 
@@ -842,6 +857,26 @@ namespace
             EXPECT_EQ(status_of(4u), 1);
             size_t const last = g.untils.size() - 2u;
             EXPECT_EQ(g.untils[last] - g.untils[last - 2u], 100000) << "from the look that answered the first";
+        });
+        // So does one that waited behind it, its bytes with it.
+        alone([] {
+            g.shifts_what_it_takes = true;
+            g.room = 100u;
+            std::deque<Arrival> script = {call(1u, request(KOS_UART_WRITE, "a")), call(2u, request(KOS_UART_DRAIN)),
+                                          call(3u, request(KOS_UART_WRITE, "b")), call(4u, request(KOS_UART_DRAIN))};
+            for (int i = 0; i < 20; i++)
+            {
+                script.push_back(quiet());
+            }
+            script.push_back(quiet([] { g.shifting = false; }));
+            script.push_back(quiet());
+            run(script);
+            EXPECT_EQ(g.wire, "ab");
+            EXPECT_EQ(status_of(2u), 0);
+            EXPECT_EQ(status_of(4u), 1);
+            size_t const last = g.untils.size() - 1u;
+            EXPECT_EQ(g.untils[last] - g.untils[last - 1u], 200000);
+            EXPECT_EQ(g.untils[last - 1u] - g.untils[last - 2u], 100000) << "from the look that answered the first";
         });
     }
 

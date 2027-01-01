@@ -12,6 +12,7 @@ foreach(_crlf "raw;0" "crlf;1")
   list(GET _crlf 1 _crlf_value)
   kickos_add_unit_test(NAME uartprogram_${_crlf_name} TEST_PREFIX "${_crlf_name}."
     SOURCES program.cc "${_uart}" "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
+            "${PROJECT_SOURCE_DIR}/user/src/server.cc"
     INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
              "${PROJECT_SOURCE_DIR}/kernel/include" "${PROJECT_BINARY_DIR}/generated/include"
     POSTURE KICKOS_CONSOLE_CRLF=${_crlf_value})

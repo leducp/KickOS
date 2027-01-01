@@ -6,7 +6,7 @@
 # byte the clients send (mortal.cc).
 add_executable(uart_mortal mortal.cc "${PROJECT_SOURCE_DIR}/system/service/uart/uart.cc")
 set_source_files_properties("${PROJECT_SOURCE_DIR}/system/service/uart/uart.cc" PROPERTIES
-  COMPILE_DEFINITIONS "kos_reply_recv=mortal_reply_recv;kos_uart_write=mortal_uart_write")
+  COMPILE_DEFINITIONS "kos_server_next=mortal_server_next;kos_uart_write=mortal_uart_write")
 kickos_link_class_backends(uart_mortal uart)
 target_link_libraries(uart_mortal PRIVATE KickOS::kickos)
 

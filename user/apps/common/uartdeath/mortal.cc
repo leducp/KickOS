@@ -7,6 +7,7 @@
 #include <kickos/driver/uart.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
+#include <kickos/sys/server.h>
 
 #include <stdint.h>
 
@@ -18,16 +19,15 @@ namespace
     bool g_stopped = false;
 }
 
-extern "C" int mortal_reply_recv(kos_reply_t client, void* buf, size_t reply_len, size_t recv_cap, struct kos_recv* r)
+extern "C" void mortal_server_next(struct kos_server* s, void* msg, size_t size)
 {
-    int const rc = kos_reply_recv(client, buf, reply_len, recv_cap, r);
-    if (r->len != 0u and static_cast<unsigned char const*>(buf)[r->len - 1u] == END)
+    kos_server_next(s, msg, size);
+    if (s->in.len != 0u and static_cast<unsigned char const*>(msg)[s->in.len - 1u] == END)
     {
         // Not every build resets a program's globals at a restart.
         g_stopped = false;
         kos_thread_exit(1);
     }
-    return rc;
 }
 
 extern "C" int32_t mortal_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)

@@ -177,21 +177,13 @@ extern "C" int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monoton
     char const* const names[] = {"service configure", "service write", "service read", "service stats",
                                  "service mode", "service drain"};
     g_calls.push_back(names[req.op]);
-    struct kos_uart_rsp rsp = {};
-    rsp.status = -KOS_EACCES;
+    int32_t result = -KOS_EACCES;
     if (req.op == KOS_UART_CONFIGURE)
     {
         g_asked = req;
-        rsp.status = 0;
-        rsp.len = sizeof(uint32_t);
-        if (g_service_rc < 0)
-        {
-            rsp.status = g_service_rc;
-        }
+        result = g_service_rc;
     }
-    memcpy(buf, &rsp, sizeof(rsp));
-    memcpy(static_cast<unsigned char*>(buf) + sizeof(rsp), &g_service_rc, sizeof(g_service_rc));
-    return static_cast<int32_t>(sizeof(rsp) + sizeof(g_service_rc));
+    return static_cast<int32_t>(kos_answer_put(buf, result, 0u));
 }
 
 TEST_F(UartFront, a_name_opens_the_window_its_raw_device_is_granted_as)

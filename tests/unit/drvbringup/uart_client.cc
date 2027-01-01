@@ -13,15 +13,14 @@
 
 namespace
 {
-    struct kos_uart_rsp g_forged;
-    int32_t g_forged_len = 0;
+    int32_t g_result = 0;
+    int32_t g_reply_len = 0;
 
-    // A reply of `message_len` bytes in all, whose header says `len`.
-    void forge(uint16_t len, int32_t message_len)
+    // An answer of `result` with `data` bytes behind it.
+    void forge(int32_t result, int32_t data)
     {
-        g_forged = {};
-        g_forged.len = len;
-        g_forged_len = message_len;
+        g_result = result;
+        g_reply_len = KOS_ANSWER_DATA + data;
     }
 
     int call(uint8_t op, uint16_t len)
@@ -35,36 +34,38 @@ extern "C"
 {
     int32_t kos_call(kos_cap_t, void* buf, size_t, size_t, kos_monotonic_t)
     {
-        memcpy(buf, &g_forged, sizeof(g_forged));
-        return g_forged_len;
+        memcpy(buf, &g_result, sizeof(g_result));
+        return g_reply_len;
     }
 }
 
-TEST(UartClient, a_reply_shorter_than_its_header_is_an_io_error)
+TEST(UartClient, an_answer_with_no_whole_result_is_an_io_error)
 {
-    forge(0u, static_cast<int32_t>(sizeof(struct kos_uart_rsp) - 1u));
+    forge(0, -1);
     EXPECT_EQ(call(KOS_UART_READ, 4), -KOS_EIO);
+    EXPECT_EQ(kos_uart_configure(2, 9600u, 8u, KOS_UART_PARITY_NONE, 1u, KOS_NEVER), -KOS_EIO);
 }
 
-TEST(UartClient, a_reply_counts_no_more_payload_than_it_carries)
+TEST(UartClient, a_result_that_promises_more_data_than_came_is_an_io_error)
 {
-    forge(200u, static_cast<int32_t>(sizeof(struct kos_uart_rsp) + 8u));
-    EXPECT_EQ(call(KOS_UART_READ, 24), 8);
-    EXPECT_EQ(call(KOS_UART_STATS, 0), 8);
+    forge(200, 8);
+    EXPECT_EQ(call(KOS_UART_READ, 24), -KOS_EIO);
+    EXPECT_EQ(call(KOS_UART_STATS, 0), -KOS_EIO);
+    EXPECT_EQ(call(KOS_UART_WRITE, 200), 200) << "a write's result counts bytes accepted";
+    forge(8, 8);
     uint8_t rx[24];
     EXPECT_EQ(kos_uart_call(2, KOS_UART_READ, 0, sizeof(rx), nullptr, rx, sizeof(rx)), 8);
-    EXPECT_EQ(call(KOS_UART_WRITE, 200), 200) << "a write's len counts bytes accepted";
 }
 
 TEST(UartClient, the_count_returned_is_the_count_copied)
 {
-    forge(16u, static_cast<int32_t>(sizeof(struct kos_uart_rsp) + 16u));
+    forge(16, 16);
     uint8_t rx[4];
     EXPECT_EQ(kos_uart_call(2, KOS_UART_READ, 0, 16, nullptr, rx, sizeof(rx)), 4);
 }
 
-TEST(UartClient, a_configure_reply_with_no_rate_is_an_io_error)
+TEST(UartClient, a_configure_returns_the_rate)
 {
-    forge(0u, static_cast<int32_t>(sizeof(struct kos_uart_rsp)));
-    EXPECT_EQ(kos_uart_configure(2, 9600u, 8u, KOS_UART_PARITY_NONE, 1u, KOS_NEVER), -KOS_EIO);
+    forge(9600, 0);
+    EXPECT_EQ(kos_uart_configure(2, 9600u, 8u, KOS_UART_PARITY_NONE, 1u, KOS_NEVER), 9600);
 }

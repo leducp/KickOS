@@ -25,7 +25,7 @@ namespace
     constexpr char NAME[] = "/svc/uart";
     constexpr uint32_t ALL = KOS_RIGHT_WRITE | KOS_RIGHT_READ | KOS_RIGHT_CONFIG;
     constexpr uint32_t WRITE_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_req);
-    constexpr uint32_t READ_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_rsp);
+    constexpr uint32_t READ_MAX = KOS_EP_MSG_MAX - KOS_ANSWER_DATA;
     constexpr uint32_t TX_ROOM = 1023u;
     constexpr uint32_t RX_ROOM = 511u;
 
@@ -42,9 +42,8 @@ namespace
     int32_t g_call_rc = 0;
     // From the call of this index on, a reply of g_forged_size bytes, g_forged at its head.
     uint32_t g_forge_from = UINT32_MAX;
-    struct kos_uart_rsp g_forged = {};
+    int32_t g_forged = 0;
     int32_t g_forged_size = 0;
-    uint32_t g_forged_rate = 0u;
     int64_t g_now = 0;
     std::vector<int64_t> g_untils; // the deadline of every call
     // The service holds no more drains or changes for this many calls.
@@ -62,8 +61,7 @@ namespace
             g_sent.clear();
             g_fail_from = UINT32_MAX;
             g_forge_from = UINT32_MAX;
-            g_forged = {};
-            g_forged_rate = 0u;
+            g_forged = 0;
             g_now = 1000000;
             g_full = 0u;
             g_answer_ns = 0;
@@ -87,12 +85,12 @@ namespace
             ASSERT_EQ(kos_byte_ring_push(&g_rx, src_, n), n);
         }
 
-        void forge(int32_t status, uint32_t len, int32_t size)
+        // An answer of `result` with `data` bytes behind it.
+        void forge(int32_t result, int32_t data = 0)
         {
             g_forge_from = 0u;
-            g_forged.status = status;
-            g_forged.len = static_cast<uint16_t>(len);
-            g_forged_size = size;
+            g_forged = result;
+            g_forged_size = KOS_ANSWER_DATA + data;
         }
 
         struct kos_uart_stats stats_ = {};
@@ -105,7 +103,8 @@ namespace
     // The service: the reply to `req` in place of it, its length.
     int32_t answered(struct kos_uart_req const& req, unsigned char* msg)
     {
-        struct kos_uart_rsp rsp = {};
+        int32_t result = 0;
+        size_t data = 0u;
         uint32_t right = KOS_RIGHT_WRITE;
         if (req.op == KOS_UART_READ)
         {
@@ -113,22 +112,18 @@ namespace
         }
         if (not kos_badge_grants(g_badge, right))
         {
-            rsp.status = -KOS_EACCES;
+            result = -KOS_EACCES;
         }
         else if (req.op == KOS_UART_WRITE)
         {
-            rsp.len = static_cast<uint16_t>(kos_byte_ring_push(&g_tx, msg + sizeof(req), req.len));
+            result = static_cast<int32_t>(kos_byte_ring_push(&g_tx, msg + sizeof(req), req.len));
         }
         else if (req.op == KOS_UART_READ)
         {
-            rsp.len = static_cast<uint16_t>(kos_byte_ring_pop(&g_rx, msg + sizeof(rsp), req.len));
+            data = kos_byte_ring_pop(&g_rx, msg + KOS_ANSWER_DATA, req.len);
+            result = static_cast<int32_t>(data);
         }
-        memcpy(msg, &rsp, sizeof(rsp));
-        if (req.op == KOS_UART_READ)
-        {
-            return static_cast<int32_t>(sizeof(rsp) + rsp.len);
-        }
-        return sizeof(rsp);
+        return static_cast<int32_t>(kos_answer_put(msg, result, data));
     }
 }
 
@@ -171,10 +166,6 @@ extern "C"
         if (at >= g_forge_from)
         {
             memcpy(buf, &g_forged, sizeof(g_forged));
-            if (g_forged_rate != 0u)
-            {
-                memcpy(static_cast<unsigned char*>(buf) + sizeof(g_forged), &g_forged_rate, sizeof(g_forged_rate));
-            }
             return g_forged_size;
         }
         if (req.op == KOS_UART_CONFIGURE or req.op == KOS_UART_DRAIN)
@@ -182,10 +173,7 @@ extern "C"
             if (g_full != 0u)
             {
                 g_full--;
-                struct kos_uart_rsp full = {};
-                full.status = -KOS_EAGAIN;
-                memcpy(buf, &full, sizeof(full));
-                return sizeof(full);
+                return static_cast<int32_t>(kos_answer_put(buf, -KOS_EAGAIN, 0u));
             }
             if ((req.flags & KOS_UART_F_NONBLOCK) == 0u and g_answer_ns >= until.ns - g_now)
             {
@@ -195,12 +183,7 @@ extern "C"
         }
         if (req.op == KOS_UART_CONFIGURE)
         {
-            struct kos_uart_rsp rsp = {};
-            int32_t const rate = static_cast<int32_t>(req.baud) - 1;
-            rsp.len = sizeof(rate);
-            memcpy(buf, &rsp, sizeof(rsp));
-            memcpy(static_cast<unsigned char*>(buf) + sizeof(rsp), &rate, sizeof(rate));
-            return sizeof(rsp) + sizeof(rate);
+            return static_cast<int32_t>(kos_answer_put(buf, static_cast<int32_t>(req.baud) - 1, 0u));
         }
         return answered(req, static_cast<unsigned char*>(buf));
     }
@@ -270,7 +253,7 @@ TEST_F(UartProxy, a_connect_sends_the_whole_setting)
 TEST_F(UartProxy, a_refused_connect_leaves_the_handle_closed_and_states_no_counter)
 {
     struct kos_uart u = {};
-    forge(-KOS_EACCES, 0u, sizeof(struct kos_uart_rsp));
+    forge(-KOS_EACCES);
     EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), -KOS_EACCES);
     g_fail_from = 0u;
     g_call_rc = -KOS_ECONNREFUSED;
@@ -282,28 +265,9 @@ TEST_F(UartProxy, a_refused_connect_leaves_the_handle_closed_and_states_no_count
 TEST_F(UartProxy, a_connect_answered_with_a_rate_of_0_is_an_io_error)
 {
     struct kos_uart u = {};
-    forge(0, sizeof(uint32_t), sizeof(struct kos_uart_rsp) + sizeof(uint32_t));
-    // The request's own baud field is where the reply's rate lies.
-    cfg_.baud = 0u;
-    cfg_.data_bits = 0u;
-    cfg_.stop_bits = 0u;
+    forge(0);
     EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), -KOS_EIO);
     EXPECT_EQ(u.calls, nullptr);
-}
-
-TEST_F(UartProxy, a_connect_answered_with_a_rate_past_the_return_type_is_an_io_error)
-{
-    struct kos_uart u = {};
-    forge(0, sizeof(uint32_t), sizeof(struct kos_uart_rsp) + sizeof(uint32_t));
-    for (uint32_t const rate : {0x80000000u, 0xFFFFFFF3u})
-    {
-        g_forged_rate = rate;
-        EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), -KOS_EIO) << rate;
-        EXPECT_EQ(u.calls, nullptr);
-    }
-    g_forged_rate = 9600u;
-    EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), 0);
-    EXPECT_EQ(u.baud, 9600u);
 }
 
 TEST_F(UartProxy, a_read_past_one_message_asks_again_until_the_service_has_no_more)
@@ -409,9 +373,9 @@ TEST_F(UartProxy, a_refusal_after_bytes_moved_gives_their_count_and_the_next_cal
     EXPECT_EQ(kos_uart_write(&uart_, src_, sizeof(src_)), -KOS_ECONNREFUSED);
 }
 
-TEST_F(UartProxy, a_reply_shorter_than_its_header_is_an_io_error)
+TEST_F(UartProxy, an_answer_with_no_whole_result_is_an_io_error)
 {
-    forge(0, 0u, static_cast<int32_t>(sizeof(struct kos_uart_rsp)) - 1);
+    forge(0, -1);
     EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_EIO);
     EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_EIO);
     EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), -KOS_EIO);
@@ -419,9 +383,9 @@ TEST_F(UartProxy, a_reply_shorter_than_its_header_is_an_io_error)
     EXPECT_EQ(kos_uart_connect(&uart_, NAME, &cfg_, KOS_NEVER), -KOS_EIO);
 }
 
-TEST_F(UartProxy, a_reply_that_claims_more_than_was_asked_is_an_io_error)
+TEST_F(UartProxy, an_answer_of_more_than_was_asked_is_an_io_error)
 {
-    forge(0, 8u, sizeof(struct kos_uart_rsp) + 8);
+    forge(8, 8);
     EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_EIO);
     EXPECT_EQ(dst_[0], 0u);
     EXPECT_EQ(dst_[4], 0u) << "written past the caller's buffer";
@@ -439,10 +403,10 @@ TEST_F(UartProxy, a_flush_is_one_drain_and_one_under_poll_waits_for_nothing)
     EXPECT_EQ(g_untils[0], until.ns);
     EXPECT_EQ(g_sent[1].op, KOS_UART_DRAIN);
     EXPECT_EQ(g_sent[1].flags, static_cast<uint8_t>(KOS_UART_F_NONBLOCK));
-    forge(-KOS_EAGAIN, 0u, sizeof(struct kos_uart_rsp));
+    forge(-KOS_EAGAIN);
     EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_EAGAIN) << "bytes left";
     EXPECT_EQ(g_sent.size(), 3u) << "asked once";
-    forge(-KOS_EIO, 0u, sizeof(struct kos_uart_rsp));
+    forge(-KOS_EIO);
     EXPECT_EQ(kos_uart_flush(&uart_, until), -KOS_EIO) << "the service's answer is the flush's";
 }
 
@@ -456,10 +420,10 @@ TEST_F(UartProxy, a_flush_past_its_deadline_asks_once_whether_the_bytes_have_lef
         EXPECT_EQ(kos_uart_flush(&uart_, {past}), 0) << past;
         ASSERT_EQ(g_sent.size(), 1u);
         EXPECT_EQ(g_sent[0].flags, static_cast<uint8_t>(KOS_UART_F_NONBLOCK));
-        forge(-KOS_EAGAIN, 0u, sizeof(struct kos_uart_rsp));
+        forge(-KOS_EAGAIN);
         EXPECT_EQ(kos_uart_flush(&uart_, {past}), -KOS_ETIMEDOUT) << "bytes left";
         EXPECT_EQ(g_sent.size(), 2u);
-        forge(-KOS_EIO, 0u, sizeof(struct kos_uart_rsp));
+        forge(-KOS_EIO);
         EXPECT_EQ(kos_uart_flush(&uart_, {past}), -KOS_EIO);
     }
 }

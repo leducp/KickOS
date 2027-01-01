@@ -1354,7 +1354,7 @@ or takes the registers with `kos_find_device`, then loops on `kos_server_next` (
 has it serve. It gives that call the event its lines raise (`kos_find_event`, or the `event` of the handle it opened), so one thread serves both its
 clients and its device. It ends with an errno when it cannot start. The composition gives it the rest:
 `devices`, `watches`, `serves`. `system/service/uart/uart.cc` is the full example, with interrupts, rights and
-queues; `user/apps/common/drvready/latecon.cc` is the smallest one, polled.
+queues, over the loop it shares with the USB console, `system/service/console_service.h`; `user/apps/common/drvready/latecon.cc` is the smallest one, polled.
 
 The class is written first and DEFINES the API; the service is a transport over that same API and
 is not allowed to invent its own.
