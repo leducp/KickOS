@@ -23,7 +23,7 @@ namespace
         while (done < n)
         {
             int32_t const took = kos_uart_write(uart, reinterpret_cast<unsigned char const*>(bytes) + done,
-                                                static_cast<uint32_t>(n - done));
+                                                static_cast<uint32_t>(n - done), KOS_POLL);
             if (took > 0)
             {
                 done += static_cast<size_t>(took);

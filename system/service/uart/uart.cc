@@ -58,7 +58,7 @@ namespace
                     have = may_leave;
                 }
                 // Called with nothing to send too, which is what disarms the transmit interrupt.
-                took = moved(kos_uart_write(&uart_, oldest, have));
+                took = moved(kos_uart_write(&uart_, oldest, have, KOS_POLL));
                 kos_byte_ring_drop(&tx_, took);
                 may_leave -= took;
             } while (took == have and may_leave != 0u);
@@ -81,7 +81,7 @@ namespace
             uint32_t const lost = rx_lost();
             bool const sending = kos_byte_ring_used(&tx_) != 0u;
             unsigned char seg[READ_STEP];
-            uint32_t const got = moved(kos_uart_read(&uart_, seg, READ_STEP));
+            uint32_t const got = moved(kos_uart_read(&uart_, seg, READ_STEP, KOS_POLL));
             uint32_t const queued = kos_byte_ring_push(&rx_, seg, got);
             kos_counter_increment(&stats_.rx_dropped, got - queued);
             send_queued();

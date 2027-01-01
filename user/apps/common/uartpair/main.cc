@@ -79,7 +79,7 @@ namespace
         int32_t n = 0;
         do
         {
-            n = kos_uart_read(&p.uart, bytes, sizeof(bytes));
+            n = kos_uart_read(&p.uart, bytes, sizeof(bytes), KOS_POLL);
             for (int32_t i = 0; i < n; i++)
             {
                 if (bytes[i] != byte_at(p, p.back))
@@ -100,7 +100,7 @@ namespace
                 have++;
             }
             took = 0u;
-            int32_t const rc = kos_uart_write(&p.uart, bytes, have);
+            int32_t const rc = kos_uart_write(&p.uart, bytes, have, KOS_POLL);
             if (rc > 0)
             {
                 took = static_cast<uint32_t>(rc);
@@ -164,7 +164,7 @@ namespace
             {
                 n = sizeof(bytes);
             }
-            int32_t const took = kos_uart_write(&p.uart, bytes, static_cast<uint32_t>(n));
+            int32_t const took = kos_uart_write(&p.uart, bytes, static_cast<uint32_t>(n), KOS_POLL);
             if (took > 0)
             {
                 sent += took;
@@ -188,7 +188,7 @@ namespace
         int32_t n = 0;
         do
         {
-            n = kos_uart_read(&p.uart, bytes, sizeof(bytes));
+            n = kos_uart_read(&p.uart, bytes, sizeof(bytes), KOS_POLL);
             if (n > 0)
             {
                 back += n;

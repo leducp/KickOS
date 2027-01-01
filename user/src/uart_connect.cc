@@ -9,6 +9,7 @@
 #include <kickos/sys.h>       // KOS_EP_MSG_MAX
 #include <kickos/sys/bytes.h> // mem_copy
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h>
 #include <kickos/sys/uart.h>
 
 #include <stdint.h>
@@ -17,91 +18,68 @@ namespace kickos::uart::proxy
 {
 namespace
 {
-    constexpr uint32_t WRITE_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_req);
-    constexpr uint32_t READ_MAX = KOS_EP_MSG_MAX - KOS_ANSWER_DATA;
+    // What one message holds either way.
+    constexpr uint32_t PIECE = KOS_EP_MSG_MAX - sizeof(struct kos_uart_req);
+    static_assert(sizeof(struct kos_uart_req) >= KOS_ANSWER_DATA);
 
-    // One message of `ask` bytes asked or carried. Returns the bytes the service moved, or the
-    // refusal, -KOS_EIO for a reply that claims more than was asked.
-    int32_t move(kos_cap_t ep, uint8_t* msg, uint8_t op, uint32_t ask, uint32_t carried)
+    // One message that asks for `ask` bytes, or carries them behind its header. Returns the bytes the service moved,
+    // or the refusal, -KOS_EIO for an answer of more than was asked or of another length.
+    int32_t move(kos_cap_t ep, unsigned char* msg, uint8_t op, uint32_t ask, kos_monotonic_t until)
     {
-        int32_t const moved = kos_uart_call_in_place(ep, msg, op, 0, static_cast<uint16_t>(ask), carried);
-        if (moved > static_cast<int32_t>(ask))
+        if (until.ns <= KOS_POLL.ns)
+        {
+            until = KOS_NEVER; // a call always waits for its answer
+        }
+        struct kos_uart_req req = {};
+        req.op = op;
+        req.len = static_cast<uint16_t>(ask);
+        mem_copy(msg, &req, sizeof(req));
+        size_t len = sizeof(req);
+        if (op == KOS_UART_WRITE)
+        {
+            len += ask;
+        }
+        size_t data = 0u;
+        int32_t const moved = kos_request_call(ep, msg, len, KOS_EP_MSG_MAX, until, &data);
+        if (moved < 0)
+        {
+            return moved;
+        }
+        if (static_cast<uint32_t>(moved) > ask or (op == KOS_UART_READ and data != static_cast<size_t>(moved)))
         {
             return -KOS_EIO;
         }
         return moved;
     }
 
-    // What a call returns that moved `done` bytes before `refusal`.
-    int32_t count_or(uint32_t done, int32_t refusal)
+    int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n, kos_monotonic_t until)
     {
-        if (done == 0u)
+        unsigned char msg[KOS_EP_MSG_MAX];
+        int32_t const got = move(u->ep, msg, KOS_UART_READ, n, until);
+        if (got == 0)
         {
-            return refusal;
+            return -KOS_EAGAIN;
         }
-        return static_cast<int32_t>(done);
+        if (got > 0)
+        {
+            mem_copy(dst, msg + KOS_ANSWER_DATA, static_cast<size_t>(got));
+            if (u->stats != nullptr)
+            {
+                kos_counter_increment(&u->stats->rx_bytes, static_cast<uint32_t>(got));
+            }
+        }
+        return got;
     }
 
-    int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+    int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n, kos_monotonic_t until)
     {
-        uint8_t msg[KOS_EP_MSG_MAX];
-        uint32_t done = 0;
-        int32_t got = 0;
-        while (done < n)
+        if (n == 0u)
         {
-            uint32_t ask = n - done;
-            if (ask > READ_MAX)
-            {
-                ask = READ_MAX;
-            }
-            got = move(u->ep, msg, KOS_UART_READ, ask, 0u);
-            if (got <= 0)
-            {
-                break;
-            }
-            mem_copy(dst + done, msg + KOS_ANSWER_DATA, static_cast<uint32_t>(got));
-            done += static_cast<uint32_t>(got);
-            if (static_cast<uint32_t>(got) < ask)
-            {
-                break;
-            }
+            return 0;
         }
-        if (u->stats != nullptr)
-        {
-            kos_counter_increment(&u->stats->rx_bytes, done);
-        }
-        if (got == 0 and n != 0u)
-        {
-            got = -KOS_EAGAIN;
-        }
-        return count_or(done, got);
-    }
-
-    int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
-    {
-        uint8_t msg[KOS_EP_MSG_MAX];
-        uint32_t done = 0;
-        int32_t took = 0;
-        while (done < n)
-        {
-            uint32_t ask = n - done;
-            if (ask > WRITE_MAX)
-            {
-                ask = WRITE_MAX;
-            }
-            mem_copy(msg + sizeof(struct kos_uart_req), src + done, ask);
-            took = move(u->ep, msg, KOS_UART_WRITE, ask, ask);
-            if (took <= 0)
-            {
-                break;
-            }
-            done += static_cast<uint32_t>(took);
-            if (static_cast<uint32_t>(took) < ask)
-            {
-                break;
-            }
-        }
-        return count_or(done, took);
+        unsigned char msg[KOS_EP_MSG_MAX];
+        mem_copy(msg + sizeof(struct kos_uart_req), src, n);
+        return move(u->ep, msg, KOS_UART_WRITE, n, until);
     }
 
     int32_t flush(struct kos_uart* u, kos_monotonic_t until)
@@ -130,6 +108,7 @@ namespace
     }
 
     constexpr struct kos_uart_calls SERVICE = {
+        .piece = PIECE,
         .read = read,
         .write = write,
         .flush = flush,

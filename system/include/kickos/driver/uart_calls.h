@@ -26,8 +26,12 @@ namespace kickos::uart
 
 struct kos_uart_calls
 {
-    int32_t (*read)(struct kos_uart* u, unsigned char* dst, uint32_t n);
-    int32_t (*write)(struct kos_uart* u, unsigned char const* src, uint32_t n);
+    // The most bytes of one try. user/src/uart_calls.cc makes the next try, and waits between two.
+    uint32_t piece;
+    // One try each, of `piece` bytes at most, which waits for no byte and for no room. `until` bounds the answer of a
+    // service, KOS_POLL for no bound, and an engine has no use of it.
+    int32_t (*read)(struct kos_uart* u, unsigned char* dst, uint32_t n, kos_monotonic_t until);
+    int32_t (*write)(struct kos_uart* u, unsigned char const* src, uint32_t n, kos_monotonic_t until);
     int32_t (*flush)(struct kos_uart* u, kos_monotonic_t until);
     int32_t (*close)(struct kos_uart* u);
 };

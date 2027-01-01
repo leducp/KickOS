@@ -102,7 +102,7 @@ namespace
                 out[n] = byte_at(sent + n);
                 n++;
             }
-            int32_t const took = moved(kos_uart_write(&g_uart, out, n));
+            int32_t const took = moved(kos_uart_write(&g_uart, out, n, KOS_POLL));
             if (took < 0)
             {
                 return took;
@@ -110,7 +110,7 @@ namespace
             sent += static_cast<uint32_t>(took);
             bool const cut = static_cast<uint32_t>(took) < n;
             unsigned char in[300];
-            int32_t const got = moved(kos_uart_read(&g_uart, in, sizeof(in)));
+            int32_t const got = moved(kos_uart_read(&g_uart, in, sizeof(in), KOS_POLL));
             if (got < 0)
             {
                 return got;
@@ -149,7 +149,7 @@ namespace
             {
                 n = sizeof(out);
             }
-            int32_t const took = moved(kos_uart_write(&g_uart, out, n));
+            int32_t const took = moved(kos_uart_write(&g_uart, out, n, KOS_POLL));
             if (took < 0)
             {
                 return took;
@@ -182,7 +182,7 @@ int main(int, char**)
     verdict("status", rc == 0 and st.deaths == UARTWATCH_DEATHS, rc);
     if (st.restarts_left != 0u)
     {
-        rc = kos_uart_write(&g_uart, &END, 1u);
+        rc = kos_uart_write(&g_uart, &END, 1u, KOS_POLL);
         // Where the driver ends before it answers, the call is told so.
         verdict("end sent", rc == 1 or rc == -KOS_EPIPE, rc);
         rc = 0;

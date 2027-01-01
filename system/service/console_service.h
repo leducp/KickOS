@@ -322,7 +322,7 @@ namespace kickos::console
             return kos_answer_put(msg, flushed(), 0u);
         }
 
-        // Answers the request in `msg` in place. Returns the answer's length, or 0 for a client kept.
+        // Answers the request in `msg` in place. Returns the answer's length, or 0 for a client kept or answered here.
         size_t serve(struct kos_recv const& from, unsigned char* msg)
         {
             struct kos_uart_req req;
@@ -360,8 +360,18 @@ namespace kickos::console
                     {
                         want = REPLY_ROOM;
                     }
-                    uint32_t const got = kos_byte_ring_pop(&rx_, msg + KOS_ANSWER_DATA, want);
-                    return kos_answer_put(msg, static_cast<int32_t>(got), got);
+                    uint32_t const got = kos_byte_ring_peek(&rx_, msg + KOS_ANSWER_DATA, want);
+                    size_t const len = kos_answer_put(msg, static_cast<int32_t>(got), got);
+                    if (got == 0u)
+                    {
+                        return len;
+                    }
+                    // Answered here, for what became of it: the bytes of a client that gave up are the next one's.
+                    if (kos_reply(from.reply_to, msg, len) == 0)
+                    {
+                        kos_byte_ring_drop(&rx_, got);
+                    }
+                    return 0u;
                 }
                 case KOS_UART_STATS:
                 {

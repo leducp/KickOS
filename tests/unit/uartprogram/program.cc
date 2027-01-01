@@ -489,8 +489,9 @@ extern "C"
         return 0;
     }
 
-    int32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+    int32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n, kos_monotonic_t until)
     {
+        EXPECT_EQ(until.ns, 0) << "the program waits in its receive alone";
         kos_counter_increment(&u->stats->rx_framing, g.framing);
         g.framing = 0u;
         size_t const got = std::min<size_t>(n, g.rx.size());
@@ -504,8 +505,9 @@ extern "C"
         return static_cast<int32_t>(got);
     }
 
-    int32_t kos_uart_write(struct kos_uart*, unsigned char const* src, uint32_t n)
+    int32_t kos_uart_write(struct kos_uart*, unsigned char const* src, uint32_t n, kos_monotonic_t until)
     {
+        EXPECT_EQ(until.ns, 0) << "the program waits in its receive alone";
         size_t const took = std::min<size_t>(n, g.room);
         g.wire.append(reinterpret_cast<char const*>(src), took);
         g.room -= took;
@@ -645,6 +647,19 @@ namespace
             EXPECT_EQ(status_of(7u, &len), 0);
             EXPECT_EQ(len, 3u);
             EXPECT_EQ(payload_of(7u), "gps");
+        });
+    }
+
+    TEST(UartProgram, AReaderThatGaveUpLeavesTheBytesToTheNextOne)
+    {
+        alone([] {
+            g.gone = {7u};
+            run({interrupt(0u, "gps"), call(7u, request(KOS_UART_READ, "", 0u, 2u)),
+                 call(8u, request(KOS_UART_READ, "", 0u, 2u)), call(9u, request(KOS_UART_READ, "", 0u, 2u)),
+                 call(10u, request(KOS_UART_READ, "", 0u, 2u))});
+            EXPECT_EQ(payload_of(8u), "gp");
+            EXPECT_EQ(payload_of(9u), "s");
+            EXPECT_EQ(payload_of(10u), "");
         });
     }
 

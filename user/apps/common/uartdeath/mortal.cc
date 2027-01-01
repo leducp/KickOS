@@ -30,19 +30,20 @@ extern "C" void mortal_server_next(struct kos_server* s, void* msg, size_t size)
     }
 }
 
-extern "C" int32_t mortal_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+extern "C" int32_t mortal_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n,
+                                     kos_monotonic_t until)
 {
     for (uint32_t i = 0u; i < n and not g_stopped; i++)
     {
         if (src[i] == STOP)
         {
             g_stopped = true;
-            return kos_uart_write(u, src, i);
+            return kos_uart_write(u, src, i, until);
         }
     }
     if (g_stopped)
     {
         return 0;
     }
-    return kos_uart_write(u, src, n);
+    return kos_uart_write(u, src, n, until);
 }
