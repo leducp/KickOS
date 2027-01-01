@@ -45,6 +45,8 @@
 #               refused: a stream checked only against itself passes whatever it lost.
 #   PEER_ERASE  `<from>:<to>` flash windows erased before the image is loaded, which bench.sh
 #               derives for an own-image AMP node's image loaded alone. Default: none.
+#   WHOLE_LOG   1 for an image given by bench.sh's IMAGE: the log is kept whole from the reset on
+#               and owes no KickOS banner. Default: 0.
 #   TEENSY_LOAD_SECS  per-load bound for teensy41's HalfKay flash. Default 60.
 set -u
 
@@ -95,6 +97,17 @@ refuse() {
   stop_capture
   printf 'REFUSING: %s\n' "$*" >&2
   exit 1
+}
+
+# <log> <bytes>: the log from the reset on, which starts past <bytes>. Prints why on a refusal.
+reset_cut() {
+  local part
+  if [ "${WHOLE_LOG:-0}" != 1 ]; then
+    reset_boot_cut "$1" "$2"
+    return
+  fi
+  part=$(mktemp) && tail -c +"$(($2 + 1))" "$1" > "$part" && cat "$part" > "$1" && rm -f "$part" \
+    || { echo "could not cut $1 at the reset"; return 1; }
 }
 
 picotool_why() {
@@ -372,7 +385,7 @@ case $BOARD in
     sleep "${CAP_SECS:-25}"
     note_reader
     stop_reader
-    _why=$(reset_boot_cut "$LOG" "$_reset_bytes") || refuse "$_why"
+    _why=$(reset_cut "$LOG" "$_reset_bytes") || refuse "$_why"
     ;;
   picopi|pizero2350)
     command -v picotool > /dev/null || refuse "picotool not on PATH"
@@ -485,6 +498,7 @@ case $BOARD in
       blackpill)     DEV=STM32F411CE ;;
       *) refuse "no -device row for $BOARD; add one rather than passing an empty -device" ;;
     esac
+    [ "${WHOLE_LOG:-0}" != 1 ] || [ -e "$IMG.hex" ] || refuse "no $IMG.hex (the J-Link loads it)"
     [ -n "$SN" ] || refuse "$BOARD needs its probe serial: two J-Links on one bench and JLinkExe grabs whichever it likes"
     command -v JLinkExe > /dev/null || refuse "JLinkExe not on PATH"
     # SEGGER's J-Link OpenSDA firmware shows a licence notice ONCE PER CALENDAR DAY, and
@@ -602,7 +616,7 @@ case $BOARD in
     note_reader
     stop_wrapped_reader
     if [ -n "$_reset_bytes" ]; then
-      _why=$(reset_boot_cut "$LOG" "$_reset_bytes") || refuse "$_why"
+      _why=$(reset_cut "$LOG" "$_reset_bytes") || refuse "$_why"
     fi
     ;;
 esac

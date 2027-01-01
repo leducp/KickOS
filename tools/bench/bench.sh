@@ -82,6 +82,10 @@ set -u
 #
 # BUILD_ONLY=1 configures and builds the image as a capture would, then stops before the flash,
 # so a caller can build every image before the first board is flashed.
+#
+# IMAGE=<base, without extension> flashes an image already built, KickOS's or not: nothing is
+# configured or built, the log is whole from the reset on, and no banner, label or judge is asked
+# of it. APP only names the log. VARIANT, EXTRA_CMAKE and the other build settings have no effect.
 if [ "${LIST_IMAGES:-0}" = "1" ]; then
   exec 3>&1 1>&2
 fi
@@ -176,6 +180,17 @@ fi
 LOG="$SESSION/logs/$TAG-$BOARD-$LABEL.log"
 mkdir -p "$SESSION/logs"
 
+if [ -n "${IMAGE:-}" ]; then
+  IMG=$IMAGE
+  JUDGE=none
+  EXPECT_COMMIT=-
+  APP_STDOUT=""
+  LEFT_OUT_FILE=""
+  PEER_ERASE=""
+  TAP_JUDGE=""
+  WHOLE_LOG=1
+else
+WHOLE_LOG=0
 # The RP boards cannot be reflashed once KickOS runs (J-Link finds the SW-DP and then fails to
 # power up the DAP), and teensy41's HalfKay is otherwise reachable only by a button press. The
 # selftest and bench apps end by asking for the bootloader, so those land back in it by
@@ -405,6 +420,7 @@ if [ -z "$IMG" ]; then
   [ -n "$CAND" ] && IMG="$CAND"
 fi
 [ -n "$IMG" ] || { echo "REFUSING: $APP built but no image under $BUILD/user/apps/{$BOARD,common}/$APP" >&2; exit 1; }
+fi
 
 # The usbcon program as stdout blinds the pin UART, so the route is the USB device's own ACM.
 # Derived from the image, not asked for: its composition is what moves the console.
@@ -448,6 +464,7 @@ cannot be held to it" >&2; return 1; }
 # EXPECT_COMMIT is the tree's HEAD as this run's build stamped it, -dirty included. Two builds of a dirty tree
 # carry one label, so they are not told apart, and a log with no whole commit row passes.
 own_log() {
+  [ "$WHOLE_LOG" = 0 ] || return 0
   local why
   if ! why=$(banner_verdict "$LOG" "$EXPECT_COMMIT"); then
     echo "REFUSING: $LOG is not a capture of this tree: $why" >&2
@@ -478,7 +495,7 @@ if [ -z "${BENCH_HOST:-}" ]; then
   # KICKOS_RIG is passed explicitly rather than left to the capture script's own
   # discovery: TREE may be a worktree, which has no .session/ to discover.
   ROOT="$PWD" KICKOS_RIG="$RIG_CONF" PYBIN="${RIG_PYBIN:-${PY:-}}" \
-    CONSOLE_USB_CDC="$CONSOLE_USB_CDC" PEER_ERASE="$PEER_ERASE" \
+    CONSOLE_USB_CDC="$CONSOLE_USB_CDC" PEER_ERASE="$PEER_ERASE" WHOLE_LOG="$WHOLE_LOG" \
     "$HERE/bench-capture.sh" "$BOARD" "$APP" "$IMG" "$LOG" "$SN" || exit $?
   own_log || exit $?
   route_identity || exit $?
@@ -567,7 +584,7 @@ RARGS=()
 for _ra in "$BOARD" "$APP" "$RRUN/$(basename "$IMG")" "$RLOG" "${SN:--}" "${CAP_SECS:--}" \
            "$RIG_REMOTE_ROOT" "${RIG_REMOTE_PYBIN:--}" "$CONSOLE_USB_CDC" "$EXPECT_COMMIT" \
            "${EXPECT_ARMS:--}" "${EXPECT_SKIPS:--}" "${EXPECT_PARTIALS:--}" "${EXPECT_FAULTS:--}" \
-           "${PEER_ERASE:--}" "${LEFT_OUT:--}"; do
+           "${PEER_ERASE:--}" "${LEFT_OUT:--}" "$WHOLE_LOG"; do
   RARGS+=("$(printf '%q' "$_ra")")
 done
 "${SSH[@]}" bash -s -- "${RARGS[@]}" \
@@ -604,6 +621,7 @@ FAULTS=${14}
 PEER_ERASE=${15}
 [ "$PEER_ERASE" != "-" ] && export PEER_ERASE
 [ "${16}" != "-" ] && export SELFTEST_LEFT_OUT="${16}"
+export WHOLE_LOG="${17}"
 exec bash "$ROOT/tools/bench/bench-capture.sh" "$1" "$2" "$HOME/$3" "$HOME/$4" "$SN"
 REMOTE
 RC=${PIPESTATUS[0]}
