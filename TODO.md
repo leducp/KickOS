@@ -42,9 +42,8 @@ another test red, or the entry says what is lost.
         they have another example.
 - [ ] **System call layer.**
       - A mapping too long for one pass may fail halfway, and is undone; the page tables are no longer
-        reserved first. A higher-priority creator that retries at once gets `-KOS_EAGAIN` until the slain
-        thread has run its exit. **Waits for
-        M11.9.2, whose design relies on that reserve and comes first.**
+        reserved first. Nothing waits on that reserve any more: a create refused half way is taken back
+        before it returns.
 
 ## Kernel
 

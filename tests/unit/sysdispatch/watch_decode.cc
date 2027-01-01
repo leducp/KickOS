@@ -60,6 +60,11 @@ namespace kickos
                     }
                     ASSERT_NE(task_, nullptr) << "fixture: no task (" << err << ")";
                     ASSERT_NE(foreign_, nullptr) << "fixture: no foreign task (" << err << ")";
+                    {
+                        IrqLock lock;
+                        task_ref(task_);
+                        task_ref(foreign_);
+                    }
                     ASSERT_EQ(notify_create(creator_, &note_), 0);
                     {
                         IrqLock lock;
@@ -122,6 +127,14 @@ namespace kickos
                     task_stop(task_, lock);
                 }
 
+                // As the end of its last thread leaves it.
+                void report_death()
+                {
+                    IrqLock lock;
+                    task_->refcount = 0;
+                    task_report_death(task_, task_gen(task_), lock);
+                }
+
                 void check_bit(uint32_t bit)
                 {
                     uint32_t badged = KCAP_INVALID;
@@ -130,23 +143,14 @@ namespace kickos
                     clear();
                     end_task();
                     EXPECT_EQ(pending(), 0u) << "an unasked ENDED raised";
-                    uint16_t const gen = task_gen(task_);
-                    {
-                        IrqLock lock;
-                        task_report_death(task_, gen, lock);
-                    }
+                    report_death();
                     EXPECT_EQ(pending(), 1u << bit);
                 }
 
                 void kill_task()
                 {
-                    uint16_t const gen = task_gen(task_);
-                    {
-                        IrqLock lock;
-                        task_stop(task_, lock);
-                    }
-                    IrqLock lock;
-                    task_report_death(task_, gen, lock);
+                    end_task();
+                    report_death();
                 }
 
                 Thread* creator_ = nullptr;
@@ -249,11 +253,7 @@ namespace kickos
             end_task();
             EXPECT_EQ(pending(), 1u) << "the end was missed";
             clear();
-            uint16_t const gen = task_gen(task_);
-            {
-                IrqLock lock;
-                task_report_death(task_, gen, lock);
-            }
+            report_death();
             EXPECT_EQ(pending(), 1u) << "the death was missed";
         }
 
@@ -264,11 +264,7 @@ namespace kickos
             end_task();
             EXPECT_EQ(pending(), 1u) << "the end was missed";
             clear();
-            uint16_t const gen = task_gen(task_);
-            {
-                IrqLock lock;
-                task_report_death(task_, gen, lock);
-            }
+            report_death();
             EXPECT_EQ(pending(), 0u) << "the death raised the end a second time";
         }
 
@@ -288,11 +284,7 @@ namespace kickos
             clear();
             end_task();
             EXPECT_EQ(pending(), 0u) << "a DEAD watch raised at the end";
-            uint16_t const gen = task_gen(task_);
-            {
-                IrqLock lock;
-                task_report_death(task_, gen, lock);
-            }
+            report_death();
             EXPECT_EQ(pending(), 1u) << "a DEAD watch missed the death";
         }
 
@@ -300,11 +292,7 @@ namespace kickos
         {
             ASSERT_EQ(watch(spec(KOS_WATCH_TASK, KOS_TASK_ENDED), handle(), note_), 0);
             clear();
-            uint16_t const gen = task_gen(task_);
-            {
-                IrqLock lock;
-                task_report_death(task_, gen, lock);
-            }
+            report_death();
             EXPECT_EQ(pending(), 1u);
         }
 

@@ -229,9 +229,10 @@ namespace kickos
     void presync_release(bool succeeded);
     // The calling thread is leaving inside a call: drop its record and free its stage.
     void presync_exit();
-    // The task the calling thread's create under way has built (PresyncRecord::building), which
-    // the record names no more: null where there is none. Caller holds IrqLock.
-    Task* presync_building_take();
+    // No lock held: one locked pass taking back the task of the create the calling thread has under
+    // way (PresyncRecord::building), its slot and the console handed over for it at the last. False
+    // once nothing of it is left.
+    bool presync_unbuild_step();
     // One locked pass taking back the frame mapping the calling thread holds in flight, ending the
     // waits on the words it unmapped: false once none is left.
     bool presync_map_unwind_pass(Held held);
@@ -403,9 +404,6 @@ namespace kickos
     // none. False once no window is left.
     bool aspace_window_unmap_pass(struct arch_aspace* space, VirtualRanges* ranges,
                                   Domain** lender, uintptr_t* lent);
-
-    // Every pass of aspace_window_unmap_pass in one go.
-    void aspace_windows_unmap(struct arch_aspace* space, VirtualRanges* ranges);
 
     // aspace_handoff's refusal that its arguments alone decide: 0, or -KOS_EPERM where
     // [base, base + size) is not one whole reservation `donor` may name.

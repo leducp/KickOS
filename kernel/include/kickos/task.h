@@ -196,9 +196,9 @@ namespace kickos
     //   KOS_ENOMEM  the task pool is full.
     Task* task_for(uint32_t caller, int* err);
 
-    // Resolve a handle to a created task, or null. The kernel's own tasks are unnameable: idle's
-    // carries the kernel domain, so a resolvable handle to it would let an unprivileged spawn
-    // join the whole arena.
+    // Resolve a handle to a created task, or null, as for one whose create is under way. The
+    // kernel's own tasks are unnameable: idle's carries the kernel domain, so a resolvable handle
+    // to it would let an unprivileged spawn join the whole arena.
     Task* task_resolve(kos_task_t handle);
     kos_task_t task_handle(Task const* t);
     // Whether `by` owns `t`. Null-safe: false.
@@ -206,11 +206,10 @@ namespace kickos
     // The task `task` names, owned by `c`'s task; else null with *err KOS_EBADF or KOS_EPERM.
     Task* task_resolve_owned(Thread const* c, kos_task_t task, int* err);
 
-    // The owner lets go of `t`, which ends it: every member is slain, one its create has not
-    // started yet started slain, and the slot and its domain go back at the death's report
-    // (task_report_death), at once where no member is left. A second call does nothing. Once it
-    // has returned or switched out, the caller owes `t` nothing more: it may be slain there.
-    // Caller holds IrqLock.
+    // The owner lets go of `t`, which ends it: every member is slain, and the slot and its domain
+    // go back at the death's report (task_report_death), at once where it has no member. A second
+    // call does nothing. Once it has returned or switched out, the caller owes `t` nothing more: it
+    // may be slain there. Caller holds IrqLock.
     void task_drop_hold(Task* t, Held held);
 
     // The TASK watch's halves (kernel/notify/watch.cc). Caller holds IrqLock.
@@ -399,10 +398,6 @@ namespace kickos
     // stays inside that grant. False when either side holds no task.
     bool task_same_group(Thread const* a, Thread const* b);
 
-    // The thread a create built and has not started, by its handle: null once it was started or
-    // its slot freed. Caller holds IrqLock.
-    Thread* task_built(int handle);
-
     // Whether every member of `t` is dying: no thread can reach what it holds again.
     // Null-safe: false. Caller holds IrqLock.
     bool task_sheds(Task const* t);
@@ -432,6 +427,9 @@ namespace kickos
     // Released members whose teardown has not finished. Null-safe (0).
     TaskThreads task_sweeping(Task const* t);
 
+    // `t`, which no thread runs in, holds no region and no window against another task any more.
+    // Caller holds IrqLock.
+    void task_regions_drop(Task* t);
     // No thread of `t` reaches the device window based at `base` any more: the device off and its
     // gate shut, then the record that refused every other holder. Caller holds IrqLock.
     void task_device_drop(Task* t, uintptr_t base);

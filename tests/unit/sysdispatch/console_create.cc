@@ -15,6 +15,7 @@
 
 #include <string>
 
+#include "stub_seam.h"
 #include "sys_fixture.h"
 
 #if not KICKOS_HAVE_ASPACE
@@ -47,7 +48,7 @@ extern "C"
 
     void arch_console_reclaim_window(uintptr_t* base, size_t* size)
     {
-        *base = 0x40000000u;
+        *base = kickos::testfix::STUB_DEVICE_BASE;
         *size = 0x100u;
     }
 
@@ -108,12 +109,38 @@ namespace kickos
             uintptr_t g_params = 0;
             uintptr_t g_out = 0;
 
-            Thread* driver_entry();
+            // Two console drivers, so that one can die while the other is created.
+            struct ConsolePair
+            {
+                kos_task_decl decl[2];
+                char names[8];
+            };
+
+            ConsolePair make_pair()
+            {
+                ConsolePair p = {};
+                memcpy(p.names, "one\0two", sizeof(p.names));
+                for (uint32_t i = 0; i < 2u; i++)
+                {
+                    p.decl[i] = CONSOLE.decl[0];
+                    p.decl[i].name = static_cast<uint32_t>(offsetof(ConsolePair, names) + i * 4u);
+                }
+                return p;
+            }
+
+            Thread* g_first = nullptr;
+
+            // Whether the running thread is the creator with the driver's task built, no thread in it.
+            bool building()
+            {
+                return running() == g_creator
+                       and presync_record()->building == task_decl_record(g_decl);
+            }
 
             // The creator killed at its first window past the build of the driver's task.
             void kill_mid_handover(uint32_t)
             {
-                if (running() == g_creator and driver_entry() != nullptr)
+                if (building())
                 {
                     IrqLock lock;
                     (void)thread_cancel_escalate(g_creator, CANCEL_ASK);
@@ -275,7 +302,7 @@ namespace kickos
             // At the first window past the locked pass, which has built the task.
             bool at_a_pass()
             {
-                return g_sibling != nullptr and running() == g_creator and driver_entry() != nullptr;
+                return g_sibling != nullptr and building();
             }
 
             void set_prio(Thread* t, uint8_t prio)
@@ -309,6 +336,18 @@ namespace kickos
                 {
                     g_sibling = nullptr;
                     refuse_acquire(g_out, 1);
+                }
+            }
+
+            // The first driver ends, and the second's create is refused.
+            void lose_both_mid_create(uint32_t at)
+            {
+                if (at_a_pass())
+                {
+                    running() = g_first;
+                    run_exit(0);
+                    running() = g_creator;
+                    lose_the_out_word_mid_create(at);
                 }
             }
 
@@ -438,10 +477,42 @@ namespace kickos
             EXPECT_EQ(g_sibling, nullptr) << "fixture: the create opened no window";
             EXPECT_EQ(rc, -KOS_EFAULT);
             expect_the_kernel_s();
-            ASSERT_NE(driver_entry(), nullptr);
-            EXPECT_EQ(driver_entry()->cancel_kind, CANCEL_SLAY);
-            end(driver_entry());
+            EXPECT_EQ(driver_entry(), nullptr);
             EXPECT_EQ(task_decl_state(g_decl), 0);
+            EXPECT_EQ(err(publish_as_current(ep_)), 0);
+            EXPECT_EQ(err(create_as_current()), 0) << "it cannot be made again at once";
+        }
+
+        // The kernel takes the device back from a driver that died only once no task holds it.
+        TEST_F(SysConsoleCreate, a_refused_second_driver_holding_the_device_leaves_it_to_the_kernel)
+        {
+            static ConsolePair const pair = make_pair();
+            declare(pair.decl, 2);
+            stage(LONG_PAGES);
+            ASSERT_EQ(err(publish_as_current(ep_)), 0);
+            ASSERT_EQ(err(create_as_current()), 0);
+            g_first = driver_entry();
+            ASSERT_NE(g_first, nullptr);
+
+            g_decl = free_decl();
+            kos_task_params* const p = host<kos_task_params>(g_params);
+            *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) = {
+                reinterpret_cast<void*>(STUB_DEVICE_BASE), static_cast<uint32_t>(STUB_DEVICE_SIZE), 0u,
+                KOS_WINDOW_DEVICE, 0u};
+            p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
+            p->window_count = 1;
+            ASSERT_EQ(err(publish_as_current(ep_)), 0);
+            g_sibling = other_;
+            on_window(lose_both_mid_create);
+            int32_t const rc = err(create_as_current());
+            on_window(nullptr);
+            EXPECT_EQ(g_sibling, nullptr) << "fixture: the create opened no window";
+            EXPECT_EQ(rc, -KOS_EFAULT);
+            EXPECT_TRUE(dev_window_free(STUB_DEVICE_BASE, STUB_DEVICE_SIZE));
+            EXPECT_EQ(console_handover_refused(), 0);
+            g_wire.clear();
+            kputs("after\n");
+            EXPECT_EQ(g_wire, "after\n") << "the device went back to nobody";
         }
 
         // Another program's refusal says nothing of the console.
@@ -560,13 +631,9 @@ namespace kickos
             on_window(nullptr);
             EXPECT_EQ(main_->cancel_kind, CANCEL_ASK) << "fixture: no window past the build";
             running() = other_;
-            ASSERT_NE(driver_entry(), nullptr);
-            EXPECT_EQ(driver_entry()->cancel_kind, CANCEL_SLAY);
-            expect_the_kernel_s(); // before the entry has run to its end
-            g_wire.clear();
-            end(driver_entry());
-            running() = other_;
             expect_the_kernel_s();
+            EXPECT_EQ(driver_entry(), nullptr);
+            EXPECT_EQ(task_decl_state(g_decl), 0);
         }
 
         // A sibling's refused create, its undo and its publish leave alone the hand-over a create
@@ -591,7 +658,7 @@ namespace kickos
         }
 
         // The handle of a task under construction can be guessed.
-        TEST_F(SysConsoleCreate, a_sibling_slays_the_driver_s_task_while_it_is_built)
+        TEST_F(SysConsoleCreate, a_sibling_s_kill_finds_no_driver_while_it_is_built)
         {
             stage(LONG_PAGES);
             ASSERT_EQ(err(publish_as_current(ep_)), 0);
@@ -601,14 +668,10 @@ namespace kickos
             int32_t const rc = err(create_as_current());
             on_window(nullptr);
             EXPECT_EQ(g_sibling, nullptr) << "fixture: the create opened no window";
-            EXPECT_EQ(g_slain, 0);
-            EXPECT_EQ(rc, -KOS_ECANCELED);
-            EXPECT_EQ(*host<uint32_t>(g_out), KOS_TASK_NONE) << "a cancelled create named its task";
-            expect_the_kernel_s();
-            ASSERT_NE(driver_entry(), nullptr);
-            EXPECT_EQ(driver_entry()->cancel_kind, CANCEL_SLAY);
-            end(driver_entry());
-            EXPECT_EQ(task_decl_state(g_decl), 0) << "the slain task keeps its declaration";
+            EXPECT_EQ(g_slain, -KOS_EBADF);
+            EXPECT_EQ(rc, 0);
+            ASSERT_NE(cap_console_endpoint(), nullptr);
+            EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_SERVED);
         }
 
         TEST_F(SysConsoleCreate, an_owner_that_ends_between_two_passes_takes_the_driver_s_task_with_it)
@@ -625,15 +688,11 @@ namespace kickos
             }
             on_window(nullptr);
             EXPECT_EQ(main_->cancel_kind, CANCEL_SLAY) << "fixture: the owner did not end";
-            Thread* const entry = driver_entry();
-            ASSERT_NE(entry, nullptr);
-            EXPECT_EQ(entry->state, ThreadState::INACTIVE);
+            EXPECT_NE(console_handover_refused(), 0) << "fixture: undone before the creator's end";
             end(main_);
-            EXPECT_EQ(entry->cancel_kind, CANCEL_SLAY) << "the unfinished task outlives its owner";
-            EXPECT_NE(entry->state, ThreadState::INACTIVE);
-            end(entry);
             running() = stranger_;
             expect_the_kernel_s();
+            EXPECT_EQ(driver_entry(), nullptr);
             EXPECT_EQ(task_decl_state(g_decl), 0);
         }
 

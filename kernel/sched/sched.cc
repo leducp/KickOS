@@ -1063,32 +1063,20 @@ namespace kickos
             }
         }
 
-        // One locked pass over what the dying thread leaves with no holder: the task of a create it
-        // did not finish, then, for the last thread of `emptied`, its console hand-over and each
-        // task it owns. False once nothing is left. Its caller opens the window between passes, as
-        // window_step's does.
+        // One locked pass over what the last thread of `emptied` leaves with no holder: the
+        // console hand-over, then each task it owns. False once nothing is left. Its caller opens
+        // the window between passes, as window_step's does.
         __attribute__((noinline)) bool leavings_step(Task const* emptied)
         {
             IrqLock lock;
-            Task* left = nullptr;
-            kos_task_t built = KOS_TASK_NONE;
-#if KICKOS_HAVE_ASPACE
-            left = presync_building_take();
-            built = task_handle(left);
-#endif
-            if (left == nullptr)
+            if (console_handover_undo(nullptr, emptied))
             {
-                if (console_handover_undo(nullptr, emptied))
-                {
-                    return true;
-                }
-                left = task_owned_next(emptied);
+                return true;
             }
+            Task* const left = task_owned_next(emptied);
             // Not from a callee: it may release a space, the deepest chain of the exit stubs, which
             // the trap stack reservations bound.
             task_drop_hold(left, lock);
-            // The console waits for no thread of a driver that never ran.
-            (void)console_handover_undo(nullptr, task_resolve(built));
             return left != nullptr;
         }
 
@@ -1171,9 +1159,11 @@ namespace kickos
                 // A thread leaving inside a call's work outside the lock: the run it staged has no
                 // other owner.
                 presync_exit();
-                // An ended task's windows and space go in passes outside this bracket.
-                split = task_ended(c->task) or presync_record()->map_into != nullptr
-                        or presync_record()->table_count != 0;
+                // An ended task's windows and space go in passes outside this bracket, and so does
+                // the task of a create this thread did not finish.
+                PresyncRecord const* const r = presync_record();
+                split = task_ended(c->task) or r->map_into != nullptr or r->table_count != 0
+                        or r->building != nullptr;
 #endif
                 if (not split)
                 {
@@ -1193,6 +1183,14 @@ namespace kickos
                 // Before release_locked, whose last one lets go of the task's devices: the record of
                 // a window goes last.
                 while (window_step(c))
+                {
+#if KICKOS_ARCH_IRQ_WINDOW
+                    arch_irq_window();
+#endif
+                }
+                // Before release_locked too: a sibling that leaves last would find the task among
+                // those its own one owns.
+                while (presync_unbuild_step())
                 {
 #if KICKOS_ARCH_IRQ_WINDOW
                     arch_irq_window();

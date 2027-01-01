@@ -247,28 +247,21 @@ namespace kickos
                 EXPECT_EQ(task_member_count(task_), members + 1u);
             }
 
-            TEST_F(OutDeliver, a_create_whose_handle_is_refused_ends_its_task)
+            TEST_F(OutDeliver, a_create_whose_handle_is_refused_leaves_no_task)
             {
                 uint32_t const holds = kernel().task_holds;
 
                 uint8_t const refs = note_refs();
+                size_t const frames = host_pool_used();
                 refuse_acquire(uva(EDIT_OUT), 1);
                 kos_task_t t = KOS_TASK_NONE;
                 EXPECT_EQ(create_granted(main_, {note_, KOS_CAP_SIGNAL}, &t, EDIT_OUT), -KOS_EFAULT);
                 EXPECT_EQ(t, KOS_TASK_NONE);
-                Thread* entry = nullptr;
-                for (Thread& th : kernel().threads.all())
+                for (Thread const& th : kernel().threads.all())
                 {
-                    if (th.task_role == TASK_ROLE_ENTRY and th.task != nullptr and th.task != task_
-                        and th.state != ThreadState::EXITED)
-                    {
-                        entry = &th;
-                    }
+                    EXPECT_NE(th.task_role, TASK_ROLE_ENTRY) << "a thread of the unnamed task";
                 }
-                ASSERT_NE(entry, nullptr);
-                EXPECT_EQ(entry->cancel_kind, CANCEL_SLAY) << "the unnamed task's entry runs";
-                exit_as(entry);
-                running() = main_;
+                EXPECT_EQ(host_pool_used(), frames) << "the unnamed task kept frames";
                 EXPECT_EQ(kernel().task_holds, holds) << "the unnamed task kept its owner's hold";
                 EXPECT_EQ(note_refs(), refs) << "the unnamed task kept its grant's reference";
 

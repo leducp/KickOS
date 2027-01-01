@@ -41,7 +41,9 @@ namespace
     {
         IrqLock lock;
         int err = 0;
-        return task_held(creator, &err, lock);
+        Task* const t = task_held(creator, &err, lock);
+        task_ref(t);
+        return t;
     }
 
     void stop(Task* t)

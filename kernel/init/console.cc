@@ -1138,9 +1138,8 @@ namespace kickos
         bool taker = task_serves_console(t);
         if (state == ConsoleState::HANDING_OFF)
         {
-            // Another task than its caller's: the task a create builds, no other spawn names one.
-            Thread const* const c = sched::current();
-            taker = console_handed_over_by(c->task) and t != c->task and task_declares_console(t);
+            // The task a create builds for it, and not the one that handed it over.
+            taker = t != sched::current()->task and console_handed_over_by(t);
         }
         return not taker and console_window_overlaps(base, size);
     }

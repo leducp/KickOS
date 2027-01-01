@@ -131,7 +131,7 @@ TEST_F(TaskStop, a_slay_ends_every_park_and_keeps_the_hold_until_the_death)
 }
 
 // No member left: the death is already reported, so the hold goes with the slay.
-TEST_F(TaskStop, a_slay_of_a_task_with_no_member_drops_the_hold_at_once)
+TEST_F(TaskStop, a_task_with_no_thread_yet_has_no_name)
 {
     Thread* const creator = seat_pool(0, PRIO_CREATOR);
     attach_caps(creator, KICKOS_SEAM_CAP_WIDTH);
@@ -149,11 +149,10 @@ TEST_F(TaskStop, a_slay_of_a_task_with_no_member_drops_the_hold_at_once)
     ASSERT_NE(group, nullptr) << "fixture: the create refused (" << err << ")";
     kos_task_t const handle = task_handle(group);
 
-    ASSERT_EQ(task_kill(handle), 0);
-
-    int32_t status = 0;
-    EXPECT_EQ(task_state_call(handle, &status), -KOS_EBADF) << "the hold outlived the slay";
     EXPECT_EQ(task_kill(handle), -KOS_EBADF);
+    int32_t status = 0;
+    EXPECT_EQ(task_state_call(handle, &status), -KOS_EBADF);
+    EXPECT_TRUE(task_owned_by(group, creator->task)) << "the kill took it";
 }
 
 // A slay runs on its caller: the console end's refusal of a sender above it is the first switch,
