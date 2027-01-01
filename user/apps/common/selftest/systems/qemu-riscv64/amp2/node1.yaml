@@ -2,8 +2,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # The suite on node 1, serving the first port the partition names it and using every port it
-# names another node, beside a dynamic window its device arms take: the node's locked PMP entries open
-# only what its composition names.
+# names another node, beside a dynamic window its device arms take.
 
 version: 1
 stdout: /amp/6

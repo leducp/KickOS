@@ -336,10 +336,13 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   - The window the nodes share is uncached on both. A load of it takes 0.2 us and a store 0.07.
   - They ring each other by the chip's mailbox: a channel for each, and one by which the second core says that its
     boot was refused before its kernel ran. Node 0 then prints that node 1 stopped, as for a panic there.
-  - Node 1 does not reach the clocks, the resets, the pads or the watchdogs. `kos_pinmux_set` answers `-KOS_EPERM`
-    there. A composition that gives node 1 an I2C, SPI, USB or Ethernet controller is refused, since the kernel there could
-    not stop it once its holder is dead. A GPIO port given to node 1 is its registers alone, since the GPIO class sets
-    the pads, and `/raw/uart1` is refused there for its pins.
+  - A driver runs on node 1 as on node 0, also once node 0 has stopped: both kernels reach the devices, the
+    clocks, the resets and the pads. SPI2, SPI3, USB and Ethernet have no line on the second core, so a driver there can
+    only poll them. The clock and reset registers hold bits of the devices of both nodes, and a lock between the two
+    kernels keeps each from losing the other's.
+  - `own_devices_only: true` in node 1's composition closes to it every device but its own. `kos_pinmux_set` then answers
+    `-KOS_EPERM` there, and the build refuses it pins, and the I2C, SPI, USB and Ethernet controllers, which the kernel there
+    could not stop once their holder is dead. A GPIO port given to it is its registers alone.
   - A node that stopped runs again only after a reset of the chip, which resets both.
 - **What this silicon needs that QEMU's `virt` does not:**
   - The loader must enter in machine mode, so its U-Boot is not the stock one (`docs/flashing.md`).

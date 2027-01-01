@@ -1108,6 +1108,8 @@ namespace kickos
         void stop_tell(void)
         {
             uint32_t const me = self();
+            // Ahead of the notice: a peer takes over a register this node was writing.
+            arch_ipi_fence();
             for (uint32_t to = 0; to < NODE_MAX; to++)
             {
                 if (to == me)

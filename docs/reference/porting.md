@@ -921,8 +921,8 @@ per-peripheral PSEL, emulated, or virtual). Each word is stated at the top of it
 - `imx8mp` names GPIO5's pads 22 to 29 alone, the UART1 to UART4 pads.
 - `cv1800b` has pads of three kinds, and refuses a bit the pad has no field for: the 1.8 V ones have four drives
   and a bus holder, those of 3.3 V or 1.8 V eight drives, and the Ethernet and audio ones, the blue LED's of
-  the Milk-V Duo among them, no pad control. Node 1 of an AMP partition answers `-KOS_EPERM` to every word: its
-  PMP entries close the pads. `pull: none` is a bit of the word, since a word that states no
+  the Milk-V Duo among them, no pad control. A node of an AMP partition whose composition states `own_devices_only` answers
+  `-KOS_EPERM` to every word: its PMP entries close the pads. `pull: none` is a bit of the word, since a word that states no
   pull leaves the pad's reset one. The Schmitt trigger is in the word, and no setting of a board row names it.
 - `esp32` and `esp32c6` set the IO MUX, the open drain of `GPIO_PINn` and both sides of the GPIO matrix. An
   output signal and an input signal are each armed by a bit of their own. The C6 refuses a pad put on the
@@ -3008,7 +3008,7 @@ abandoned (the system never returns to boot).
   Every chip answers `arch_window_gate_open`, asked on every device window of a task
   create: 0 refuses it `-KOS_EPERM`. The generated chip tables answer it for a chip with no silent bus gate, opening
   everything, but on rv64imac on a node of an own-image AMP partition, where the arch refuses what the node's
-  locked PMP entries close (`arch/riscv/rv64imac/node_rows.h`, `KICKOS_ARCH_NODE_GATE`). A chip whose bus gate refuses an access without a fault states
+  locked PMP entries close and the devices of the other nodes (`arch/riscv/rv64imac/node_rows.h`, `KICKOS_ARCH_NODE_GATE`). A chip whose bus gate refuses an access without a fault states
   `bus_gate: { traps: false }` in its chip file, which sets `KICKOS_CHIP_SILENT_BUS_GATE` to 1 in
   its `chip_limits.h`; the generated tables then leave the seam to the chip, so a port that declares
   its silent gate and forgets the seam fails to link, and one that does not declare it gets the

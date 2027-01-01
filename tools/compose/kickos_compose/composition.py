@@ -19,7 +19,7 @@ from .subset import (
 
 COMPOSITION_VERSIONS = (1,)
 COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts", "heap", "init", "budgets", "caps",
-                      "reserve", "shared", "tasks", "dynamic_devices", "dma", "boot")
+                      "reserve", "shared", "tasks", "dynamic_devices", "dma", "boot", "own_devices_only")
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
     "name", "program", "args", "stack", "priority", "ceiling", "cores", "devices", "lines", "serves", "uses",
@@ -79,9 +79,11 @@ class Grant:
 
 class Seat:
     """Where a composition's image runs: its node of the partition, or None outside one, the cluster whose
-    interrupt lines it takes, or None on a part of one, and the device its kernel drives as the console."""
+    interrupt lines it takes, or None on a part of one, the device its kernel drives as the console, and
+    whether its composition closes that kernel to every device but its own."""
 
-    def __init__(self, chip, cluster, board, manifest):
+    def __init__(self, chip, cluster, board, manifest, closed):
+        self.closed = closed
         self.node = None
         if manifest is not None:
             self.node = manifest.amp_node
@@ -269,6 +271,8 @@ class Admitted:
         self.psci_el1 = None
         self.psci_node = None
         self.psci_from = None
+        # Whether its kernel reaches its own devices alone, its `own_devices_only`.
+        self.closed = False
 
 
 def admit(paths, platform, manifest_path=None):
@@ -329,7 +333,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         chip = board.chip
     cluster = check_cluster(f, top, root, chip, base, manifest)
     psci = check_psci_el1(f, top, root, chip, cluster, board)
-    seat = Seat(chip, cluster, board, manifest)
+    seat = Seat(chip, cluster, board, manifest, check_own_devices_only(f, top, chip, manifest))
     accepts = []
     if "accepts" in top:
         accepts = check_accepts(f, top["accepts"], "the composition's `accepts`", composition_scope(top))
@@ -387,9 +391,30 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
                             manifest, translating, accepts, sizing, dynamic, dma)
         admitted.psci_el1, admitted.psci_node, admitted.psci_from = psci
         admitted.kernel_pins = kernel_pins
+        admitted.closed = seat.closed
         check_psci(f, admitted)
         return admitted
     return None
+
+
+def check_own_devices_only(f, top, chip, manifest):
+    """Whether `own_devices_only` closes the kernel of this node to every device but its own. Refused where
+    nothing would close them."""
+    node = top.get("own_devices_only")
+    if node is None or f.boolean(node, "`own_devices_only`") is not True:
+        return False
+    reason = None
+    if chip is not None and (chip.partition_gate is None or chip.partition_gate.kind != "pmp"):
+        reason = "no core of chip `%s` has entries that could close them to its kernel" % chip.name
+    elif manifest is not None and manifest.amp_node is None:
+        reason = "this composition is no node of an AMP partition"
+    elif manifest is not None and manifest.amp_node == 0:
+        reason = "node 0 starts the others and reaches every device"
+    if reason is None:
+        return True
+    f.refuse(node, "form.inapplicable",
+             "`own_devices_only` closes every device but its own to the kernel of a node, and %s" % reason)
+    return False
 
 
 def read_budgets(f, node, what):
@@ -1405,7 +1430,7 @@ def resolve_grant(f, chip, cluster, task, node, what, seat):
                  % (what, path, chip.name, from_cluster(cluster), raw_hint(path)))
         return None
     if device.owner == "kernel":
-        kernel_owned(f, node, "%s `%s`" % (what, path), chip, device, seat, chip.driving(device.name, parts[3:]))
+        kernel_owned(f, node, "%s `%s`" % (what, path), device, chip.driving(device.name, parts[3:]))
         return None
     window = device_window(device, parts)
     if window is None:
@@ -1469,7 +1494,7 @@ def device_line(f, chip, task, node, what, path, seat):
                                                                 line_hint(device)))
         return None
     if device.owner == "kernel":
-        kernel_owned(f, node, "%s, `%s`," % (what, path), chip, device, seat)
+        kernel_owned(f, node, "%s, `%s`," % (what, path), device)
         return None
     name = parts[-1]
     source = device.source(name, seat.cluster)
@@ -1631,15 +1656,8 @@ def line_hint(device):
     return "; device `%s` has lines %s" % (device.name, names)
 
 
-def kernel_owned(f, node, subject, chip, device, seat, driving=None):
+def kernel_owned(f, node, subject, device, driving=None):
     """`driving` is the window a task drives the device's pins through, where it has one."""
-    if node_0_holds(chip, device, seat):
-        f.refuse(node, "ownership.kernel",
-                 "%s is of device `%s`, which node 0's kernel alone reaches: the locked PMP entries of node %d leave it "
-                 "out, for what is set there can reach the devices of every node. What node %d's own devices need of "
-                 "it, a clock, a reset or a pad, node 0 does before it starts node %d"
-                 % (subject, device.name, seat.node, seat.node, seat.node))
-        return
     instead = ""
     if driving is not None:
         instead = ": its pins are driven through `%s`" % driving
@@ -1647,18 +1665,22 @@ def kernel_owned(f, node, subject, chip, device, seat, driving=None):
              "%s is of device `%s`, which the kernel holds for life%s" % (subject, device.name, instead))
 
 
-def node_0_holds(chip, device, seat):
-    """Whether locked PMP entries keep the kernel of this node, not node 0, from the kernel's own `device`."""
-    gate = chip.partition_gate
-    if gate is None or gate.kind != "pmp" or seat.node in (None, 0) or device.window is None:
+def closed_to(chip, device, seat):
+    """Whether this node's composition closes the kernel's own `device` to its kernel."""
+    if not seat.closed or device.window is None:
         return False
     base, size = device.window
-    return not any(w.base <= base and base + size <= w.base + w.size for w in gate.every_node)
+    return not any(w.base <= base and base + size <= w.base + w.size for w in chip.partition_gate.every_node)
 
 
 def out_of_reach(chip, names, seat):
     """Those of the kernel's devices `names` that the kernel of this node cannot reach, quoted for a refusal."""
-    return " and ".join("`%s`" % name for name in names if node_0_holds(chip, chip.devices[name], seat))
+    return " and ".join("`%s`" % name for name in names if closed_to(chip, chip.devices[name], seat))
+
+
+def closing(names):
+    """What closes the devices `names` to the kernel of a node, in a refusal's words."""
+    return "the composition's `own_devices_only` closes %s to it" % names
 
 
 def check_switched(f, chip, tasks, dynamic, seat):
@@ -1668,9 +1690,8 @@ def check_switched(f, chip, tasks, dynamic, seat):
         closed = out_of_reach(chip, grant.device.switched_by, seat)
         if closed:
             f.refuse(grant.node, "ownership.kernel",
-                     "%s holds `%s` on node %d, and the kernel there can switch that device neither on nor off, so it would "
-                     "run on once its holder is dead: the locked PMP entries of the node leave out %s, which node 0's kernel "
-                     "alone reaches" % (grant.task.label(), grant.path, seat.node, closed))
+                     "%s holds `%s`, and this node's kernel can switch that device neither on nor off, so it would run on once "
+                     "its holder is dead: %s" % (grant.task.label(), grant.path, closing(closed)))
 
 
 def name_tasks(f, tasks):
@@ -2197,9 +2218,8 @@ def check_pads(f, chip, tasks, seat):
             named.setdefault(id(node), (node, []))[1].append("`%s`" % pin)
         for node, pins in named.values():
             f.refuse(node, "ownership.pin",
-                     "%s holds pin %s on node %d, and the kernel there cannot set a pad: the locked PMP entries of the node "
-                     "leave out %s, which node 0's kernel alone reaches"
-                     % (task.label(), ", ".join(pins), seat.node, closed))
+                     "%s holds pin %s, and this node's kernel cannot set a pad: %s"
+                     % (task.label(), ", ".join(pins), closing(closed)))
 
 
 def console_device(board, manifest):

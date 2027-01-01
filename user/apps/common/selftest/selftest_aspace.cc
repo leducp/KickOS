@@ -2482,10 +2482,10 @@ namespace selftest
         // A megabyte past the spare device is outside every aperture this chip states.
         kos_window const outside = {reinterpret_cast<void*>(WA_DEV + 0x100000u), WA_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
         TAP_CHECK(PeerRun("nop").windows(&outside, 1).start(&other) == -KOS_EINVAL);
-#if defined(KICKOS_SELFTEST_CLOSED_DEV)
+#if defined(KICKOS_SELFTEST_PEER_NODE_DEV)
         // Main holds every authority this window takes, a bus master's included.
-        kos_window const closed = {reinterpret_cast<void*>(KICKOS_SELFTEST_CLOSED_DEV), WA_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
-        TAP_CHECK(PeerRun("nop").windows(&closed, 1).start(&other) == -KOS_EPERM);
+        kos_window const theirs = {reinterpret_cast<void*>(KICKOS_SELFTEST_PEER_NODE_DEV), WA_SIZE, 0u, KOS_WINDOW_DEVICE, 0};
+        TAP_CHECK(PeerRun("nop").windows(&theirs, 1).start(&other) == -KOS_EPERM);
 #endif
         (void)kos_notify(park);
         TAP_CHECK(heard_reached(ep));

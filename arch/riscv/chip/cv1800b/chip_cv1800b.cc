@@ -27,6 +27,7 @@
 #include "boot_layout.ld.h"
 #include "eth_gate.h"
 #include "i2c_gate.h"
+#include "node_lock.h"
 #include "pinmux.h"
 #include "regs/ns16550.h"
 #include "spi_gate.h"
@@ -51,12 +52,11 @@
 #error "KICKOS_AMP_CONSOLES names a UART this kernel drives no console on: it has /raw/uart0 alone"
 #endif
 
-// The clocks, the resets, the pads and the watchdog: node 0's alone in an AMP partition, whose PMP entries
-// close them to node 1 (platform/cv1800b/chip.yaml), so a store there would stop its kernel.
+// The node whose kernel drives the diagnostic LED, and which no composition closes to a device.
 #if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID != 0
-#define CV1800B_SYSTEM_BLOCKS 0
+#define CV1800B_FIRST_NODE 0
 #else
-#define CV1800B_SYSTEM_BLOCKS 1
+#define CV1800B_FIRST_NODE 1
 #endif
 
 extern "C"
@@ -179,7 +179,7 @@ namespace
         KICKOS_BOARD_CONSOLE_RX_SELECT << pinmux::FUNCTION_SHIFT);
     static_assert(CONSOLE_TX.rc == 0 and CONSOLE_RX.rc == 0, "the console's pins are none of PADS");
 
-#if defined(KICKOS_BOARD_LED_BIT) && CV1800B_SYSTEM_BLOCKS
+#if defined(KICKOS_BOARD_LED_BIT) && CV1800B_FIRST_NODE
     constexpr uintptr_t LED_PORT = DEV_VA + KICKOS_BOARD_LED_PORT_BASE;
     constexpr uintptr_t LED_DR = LED_PORT + 0x00;  // GPIO_SWPORTA_DR (datasheet, 12.5.5)
     constexpr uintptr_t LED_DDR = LED_PORT + 0x04; // GPIO_SWPORTA_DDR, 1: an output
@@ -237,6 +237,43 @@ namespace
     {
         __asm volatile("fence iorw, iorw" ::: "memory");
     }
+
+    // Whether this kernel reaches the clocks, the resets and the pads. The composition of a node may close them
+    // to it (`own_devices_only`), and a store there would then stop it.
+    bool system_blocks_open(void)
+    {
+#if CV1800B_FIRST_NODE
+        return true;
+#else
+        return arch_window_gate_open(kickos::cv1800b::mmap::CLKGEN_BASE, sizeof(uint32_t)) != 0;
+#endif
+    }
+
+#if KICKOS_AMP_OWN_IMAGE
+    KICKOS_AMP_SHARED("chip") constinit kickos::cv1800b::NodeLock g_switch_lock{};
+
+    struct Pair
+    {
+        static void fence(void) { arch_ipi_fence(); }
+        static bool peer_runs(void) { return kickos_amp_peer_runs() != 0; }
+    };
+
+    void switch_take(void) { g_switch_lock.take<Pair>(KICKOS_AMP_NODE_ID); }
+    void switch_give(void) { g_switch_lock.give<Pair>(KICKOS_AMP_NODE_ID); }
+
+    // Held over the accesses to CLKGEN and RSTGEN, whose words hold bits of the devices of both nodes.
+    // always_inline: a constructor left out of line has no size in what trap_redzone reads.
+    struct SwitchLock
+    {
+        [[gnu::always_inline]] SwitchLock() { switch_take(); }
+        [[gnu::always_inline]] ~SwitchLock() { switch_give(); }
+    };
+#else
+    struct SwitchLock
+    {
+        SwitchLock() {} // written out, or the compiler warns of each lock that nothing reads
+    };
+#endif
 
     // The devices of the chip file's `switched_by`.
     constexpr uintptr_t SWITCHED[] = {KICKOS_CHIP_SWITCHED_DEVICES};
@@ -417,18 +454,19 @@ void arch_console_reclaim(void)
     r32(UART0_BASE + ns::REG_IER) = 0;
     r32(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE;
     r32(UART0_BASE + ns::REG_MCR) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
-#if CV1800B_SYSTEM_BLOCKS
     // Last: a task may have given the pins another function.
-    pad_write(CONSOLE_TX);
-    pad_write(CONSOLE_RX);
-#endif
+    if (system_blocks_open())
+    {
+        pad_write(CONSOLE_TX);
+        pad_write(CONSOLE_RX);
+    }
 #endif
 }
 
 // The I2C, SPI and Ethernet controllers alone: the other blocks run on what the loader left them.
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
-    if (not CV1800B_SYSTEM_BLOCKS)
+    if (not system_blocks_open())
     {
         return 0;
     }
@@ -453,7 +491,7 @@ int arch_periph_enable(uintptr_t base)
     {
         return -KOS_EBUSY;
     }
-    if (not CV1800B_SYSTEM_BLOCKS and switched(base))
+    if (not system_blocks_open() and switched(base))
     {
         return -KOS_EPERM;
     }
@@ -462,18 +500,22 @@ int arch_periph_enable(uintptr_t base)
     bool running = false;
     if (i2c != i2c_gate::COUNT)
     {
+        SwitchLock const lock;
         running = i2c_gate::enable(DEV_VA, i2c);
     }
     else if (spi != spi_gate::COUNT)
     {
+        SwitchLock const lock;
         running = spi_gate::enable(DEV_VA, spi);
     }
     else if (base == USB0_BASE)
     {
+        SwitchLock const lock;
         running = usb_gate::enable(DEV_VA);
     }
     else if (base == ETH0_BASE)
     {
+        SwitchLock const lock;
         running = eth_gate::enable(DEV_VA);
     }
     else
@@ -492,7 +534,7 @@ int arch_periph_enable(uintptr_t base)
 // left as it is: its DMA goes on when its driver dies.
 int arch_periph_disable(uintptr_t base)
 {
-    if (not CV1800B_SYSTEM_BLOCKS and switched(base))
+    if (not system_blocks_open() and switched(base))
     {
         return -KOS_EPERM;
     }
@@ -501,16 +543,19 @@ int arch_periph_disable(uintptr_t base)
     if (i2c != i2c_gate::COUNT)
     {
         device_settle();
+        SwitchLock const lock;
         i2c_gate::reset(DEV_VA, i2c);
     }
     else if (spi != spi_gate::COUNT)
     {
         device_settle();
+        SwitchLock const lock;
         spi_gate::reset(DEV_VA, spi);
     }
     else if (base == USB0_BASE)
     {
         device_settle();
+        SwitchLock const lock;
         usb_gate::reset(DEV_VA);
     }
     return 0;
@@ -519,7 +564,7 @@ int arch_periph_disable(uintptr_t base)
 // KOS_SYS_PINMUX_SET over the pads the chip file lists (pinmux.h holds the func encoding).
 int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if (not CV1800B_SYSTEM_BLOCKS)
+    if (not system_blocks_open())
     {
         return -KOS_EPERM;
     }
@@ -531,9 +576,9 @@ int arch_pinmux_set(uint32_t pin, uint32_t func)
     return p.rc;
 }
 
-#if defined(KICKOS_BOARD_LED_BIT) && CV1800B_SYSTEM_BLOCKS
-// The port has no register for one pin: read-modify-writes, safe only because this runs on the one core
-// with interrupts masked.
+#if defined(KICKOS_BOARD_LED_BIT) && CV1800B_FIRST_NODE
+// The port has no register for one pin: read-modify-writes, so a task of
+// another node that writes the port at the same moment can lose its change.
 void arch_diag_led_set(int on)
 {
     uint32_t level = 0;

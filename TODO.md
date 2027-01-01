@@ -681,7 +681,8 @@ Owed to a real part:
 - [ ] `userbench` moves by about a quarter with where the image puts its code and data: 1.5 KiB more kernel data alone
       made a call between tasks 14 % slower, at equal instructions. Find what shares the cache's sets before reading
       a small difference on this board.
-- [ ] Devices on the second C906: node 0 prepares their clocks, resets and pads before it starts node 1.
+- [ ] I2C on the second C906: `i2cloop` of the `milkv-duo-amp2` pair, lines 32 and 33, which needs its two wires. No run has
+      taken lines 32 to 38, 42 to 44 or 48 there.
 - [ ] **A restart from the host.** The board's RUN pad stops the part, and a pulse did not start it again. Until
       then a run is bounded by a watchdog started from U-Boot (`tools/uboot-load.py --before`).
 

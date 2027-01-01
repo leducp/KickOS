@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A real capture of the milkv-duo-amp2 pair.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   milkv-duo
+   arch    rv64imac
+   cpu     rv64imac_zicsr_zifencei_zmmul_zaamo_zalrsc_zca
+   mmu     enforce
+   uaccess sum clear
+   sched   tickless
+   build   2026-12-31 19:09:12 +0100
+   app     duoswitch Dec 31 2026 17:52:35 +0100
+   commit  520fe1df6-dirty
+   heap    none
+   kstack  4096 B x 6 = 24576 B
+
+[duoswitch] ok - node 0 has node 1 beside it
+[duoswitch] ok - node 1 has node 0 beside it
+[duoswitch]   enables rc=981654
+[duoswitch]   the longest, in ns rc=12080
+[duoswitch]   enables that were lost rc=0
+[duoswitch]   disables that were lost rc=0
+[duoswitch]   enables rc=538399
+[duoswitch] ok - node 0 loses no enable
+[duoswitch] ok - node 0 loses no disable
+[duoswitch]   the longest, in ns rc=23720
+[duoswitch]   enables that were lost rc=0
+[duoswitch]   disables that were lost rc=0
+[duoswitch] ok - node 1 loses no enable
+[duoswitch] ok - node 1 loses no disable
+init: `main` is dead and released
+[duoswitch] ok - a life of the driver has its controller
+[duoswitch]   which held rc=85
+init: `driver` is dead and released
+[duoswitch] ok - as a reset leaves it
+[duoswitch] ok - and wrote it over
+[duoswitch] ok - a life of the driver has its controller
+init: `driver` is dead and released
+[duoswitch]   which held rc=85
+[duoswitch] ok - as a reset leaves it
+[duoswitch] ok - and wrote it over
+init: `driver` is dead and released
+[duoswitch] ok - a life of the driver has its controller
+[duoswitch]   which held rc=85
+[duoswitch] ok - as a reset leaves it
+[duoswitch] ok - and wrote it over
+[duoswitch] ok - node 0 ends
+[duoswitch] PASS (16 arms)

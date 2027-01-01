@@ -17,7 +17,8 @@
 # so the parked call and a later one end with -KOS_EPIPE, and node 0 goes on to its end.
 #
 # Two more boots have node 1's kernel end where no panic sees it, by a trap on its trap stack and by one
-# its machine mode takes: that must stop node 1 alone too.
+# its machine mode takes: that must stop node 1 alone too. And the store is made once more by a node 1 whose
+# composition closes it to every device but its own.
 #
 # Usage: check_amp_gate.sh <source-dir> <cmake> <preset> <scratch-dir>
 
@@ -62,11 +63,17 @@ said() { # <literal> <prose>
     printf '%s\n' "$OUT" | tr -d '\r' | grep -qF -e "$1" || fail "$END: $2"
 }
 
-for END in KOS_WITNESS_GATE_STORE KOS_WITNESS_GATE_NESTED KOS_WITNESS_GATE_MACHINE; do
-    "$CMAKE" -DKICKOS_WITNESS_AMP_GATE_END="$END" "$SCRATCH" > "$TMP/cfg.log" 2>&1 \
+for _run in KOS_WITNESS_GATE_STORE:OFF KOS_WITNESS_GATE_NESTED:OFF KOS_WITNESS_GATE_MACHINE:OFF KOS_WITNESS_GATE_STORE:ON; do
+    END="${_run%:*}"
+    _closed="${_run#*:}"
+    "$CMAKE" -DKICKOS_WITNESS_AMP_GATE_END="$END" -DKICKOS_WITNESS_AMP_GATE_CLOSED="$_closed" "$SCRATCH" > "$TMP/cfg.log" 2>&1 \
         || { tail -20 "$TMP/cfg.log" >&2; fail "configure of the witness partition failed for $END"; }
     "$CMAKE" --build "$SCRATCH" --target amp_partition > "$TMP/build.log" 2>&1 \
         || { tail -20 "$TMP/build.log" >&2; fail "build of the witness partition failed in $SCRATCH"; }
+
+    _every=ON
+    grep -q 'every device, .*: rw$' "$SCRATCH/amp-peers/node1/kickos_compose/ampping_system/gate.c" || _every=OFF
+    [ "$_every" != "$_closed" ] || fail "$END: node 1 was built with closed $_closed, and its entries open every device: $_every"
 
     poll_image "$SCRATCH/kickos-partition.elf" '^ampping: node 0 done' || :
 
@@ -89,6 +96,6 @@ for END in KOS_WITNESS_GATE_STORE KOS_WITNESS_GATE_NESTED KOS_WITNESS_GATE_MACHI
     said "ampping: gate: node 0's call parked on node 1 ended rc -32, a later one rc -32" \
         "node 1's kernel stopped without its peer's calls ending with -KOS_EPIPE"
     said "ampping: node 0 done" "node 0 did not go on"
-    echo "== $END: node 1 ended alone, node 0's word unchanged, its calls ended"
+    echo "== $END, closed $_closed: node 1 ended alone, node 0's word unchanged, its calls ended"
 done
 echo "PASS: node 1's kernel stored to its own memory, was stopped at node 0's, and node 0 went on"
