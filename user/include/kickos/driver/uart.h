@@ -26,10 +26,11 @@
 // line discipline belong to each consumer: system/service/uart for the
 // service route, kernel/init/console.cc for the panic route.
 //
-// READ AND WRITE NEVER WAIT FOR THE LINE AND OWN NO BUFFER. Each carries an explicit length and
-// returns what actually moved, so a short transfer is the ordinary case and the retry policy
-// is the caller's. flush is the ONE call that waits for the line, to the caller's deadline. On a served UART
-// every call but close also waits for the service's reply. The service takes one request at a time: while a plain
+// READ AND WRITE OWN NO BUFFER. Each carries an explicit length and returns what actually moved. Under KOS_POLL they
+// never wait for the line, so a short transfer is the ordinary case and the retry policy is the caller's. Under any
+// other deadline a read waits for a first byte and a write until all is taken. A flush waits until all has left.
+// ON A SERVED UART EVERY CALL BUT CLOSE ALSO WAITS FOR THE SERVICE'S REPLY, under KOS_POLL for as long as it takes.
+// The service takes one request at a time: while a plain
 // send of another client waits for room in its queue, which the line makes, it answers nobody. For a flush, and for
 // a connect that changes the setting, it replies once the bytes it held have left, however long the line takes, so
 // both take a deadline.
@@ -240,22 +241,36 @@ extern "C"
     int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct kos_uart_config const* cfg,
                              kos_monotonic_t until);
 
-    // Take up to n bytes from the receiver and return how many were delivered, or a negative
-    // kos_errno where none was. -KOS_EAGAIN IS NOTHING TO READ NOW: wait on u->event and call again. It is the
-    // only refusal of an own UART. A closed handle answers -KOS_EBADF, here and in the two calls below, and a
-    // null `u` -KOS_EINVAL.
+    // Wait for a first byte, to `until` at most, then take up to n bytes from the receiver and return how many were
+    // delivered, or a negative kos_errno where none was. It does not wait for n. An `n` of 0 returns 0.
+    //
+    //   -KOS_EAGAIN     KOS_POLL with nothing to read now: wait on u->event and call again.
+    //   -KOS_ETIMEDOUT  `until` passed with no byte. One that has passed before the call: an own UART is tried once, and a
+    //                   served one is not asked.
+    //   -KOS_ENOTSUP    any other deadline than KOS_POLL, in a task that does not watch the UART: u->event is
+    //                   all zero then, and nothing could end the wait.
+    //   -KOS_EBADF      a closed handle, here and in the two calls below.
+    //   -KOS_EINVAL     a null `u`.
+    //   What kos_event_wait answers. On an own UART there is no other refusal.
+    //
+    // THE WAIT IS ON u->event, WHICH ONE THREAD AT A TIME WAITS FOR: a bit goes to one waiter, and it is the same for
+    // received bytes and for room. A thread that waits for both directions uses KOS_POLL and waits itself.
+    // On an own UART a read that waits also disarms the transmit interrupt a short write armed.
+    // A service that dies wakes the call: it goes on with a service that is started again, which has its first setting,
+    // and answers -KOS_ECONNREFUSED where none comes any more.
     //
     // A RETURN BELOW n SAYS THERE IS NOTHING MORE NOW, so a caller woken by an event reads until one
     // and then waits. On an own UART that holds unless the call dropped a byte (below). On a served
     // one the call sends as many requests as n takes, stops at the first the service answers short,
-    // and also returns below n where a request was refused after others moved bytes: the next call
-    // answers that refusal.
+    // and also returns below n where a request was refused after others moved bytes. The next call answers a
+    // refusal that lasts.
     //
     // On a served UART a refusal is what the service or kos_call answered: -KOS_EACCES without
     // `read`, -KOS_ECONNREFUSED for a service dead for good, -KOS_EPIPE for one that died with the request
     // in hand, which says nothing of what it did with it, -KOS_EIO for a reply that is not one of the
-    // protocol's. The service has read the receiver and handled its errors already, so what follows
-    // is of an own UART.
+    // protocol's. A call that gives up at `until` takes no byte along: what the service had for it stays there for
+    // the next read. Only through a relay from another node can they be lost. The service has read the receiver and
+    // handled its errors already, so what follows is of an own UART.
     //
     // This is also the place the chip's receive-error latches are read and cleared, which is why it
     // must be called even by a consumer that discards the bytes: on several parts an uncleared
@@ -264,7 +279,7 @@ extern "C"
     // A BYTE RECEIVED WITH A FRAMING OR PARITY ERROR IS DROPPED: counted in stats.rx_framing or
     // rx_parity, not delivered, not counted in rx_bytes, and the call returns no error for it.
     // A controller that does not tag the byte the error belongs to delivers it and counts the
-    // error. The call examines at most n received words, dropped ones included, SO 0 DOES NOT SAY THE
+    // error. Under KOS_POLL the call examines at most n received words, dropped ones included, SO 0 DOES NOT SAY THE
     // RECEIVER IS EMPTY: it is n words all dropped, with perhaps more behind them. Read again: only
     // -KOS_EAGAIN, or a return below n with nothing dropped by the call, says to wait.
     //
@@ -279,17 +294,24 @@ extern "C"
     // EVERY READ OF A REGISTER THAT CLEARS ERROR LATCHES COUNTS THEM, whichever call makes it.
     //
     // Counts stats.rx_bytes: the bytes delivered.
-    int32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n);
+    int32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n, kos_monotonic_t until);
 
-    // Hand up to n bytes to the transmitter and return how many it took, or a negative kos_errno where it
-    // took none: -KOS_EAGAIN when the transmit buffer or FIFO is full, and on a served UART the refusals of
-    // kos_uart_read, with `write` for the right. NEVER spins waiting for room. An `n` of 0 returns 0.
+    // Hand n bytes to the transmitter, waiting for room to `until` at most, and return how many it took, or a
+    // negative kos_errno where it took none: -KOS_EAGAIN under KOS_POLL when the transmit buffer or FIFO is
+    // full, and else the refusals of kos_uart_read, with `write` for the right. An `n` of 0 returns 0.
     //
-    // A RETURN BELOW n SAYS THERE IS NO MORE ROOM NOW. A served UART takes the bytes into its
+    // KOS_POLL takes what there is room for now. Any other deadline waits until all n are taken, and returns below n
+    // at `until` or at a refusal. ON A SERVED UART A PIECE PAST THE COUNT MAY THEN HAVE BEEN TAKEN TOO, its answer
+    // lost or late, -KOS_ETIMEDOUT and -KOS_EPIPE included: who sends the rest again may send those bytes twice.
+    //
+    // While it waits on an own UART, a byte received and not read wakes it again and again: where the line brings
+    // bytes too, use KOS_POLL and serve both directions.
+    //
+    // UNDER KOS_POLL A RETURN BELOW n SAYS THERE IS NO MORE ROOM NOW. A served UART takes the bytes into its
     // service's queue, in as many requests as n takes, stopping at the first one taken short. One
-    // refused after others moved bytes also returns below n, and the next call answers the refusal.
+    // refused after others moved bytes also returns below n, and the next call answers a refusal that lasts.
     //
-    // ON AN OWN UART THIS CALL OWNS THE TX INTERRUPT. A return below n arms the source, so the next
+    // ON AN OWN UART THIS CALL OWNS THE TX INTERRUPT. Under KOS_POLL a return below n arms the source, so the next
     // drain-room event wakes the consumer; a return of exactly n disarms it. A consumer
     // arming on its own guess would arm an IDLE transmitter, which on a transition-triggered
     // part raises nothing and waits forever.
@@ -301,7 +323,7 @@ extern "C"
     // The count is what the DEVICE accepted, so a caller staging out of a ring must release
     // exactly that many (kos_byte_ring_peek then kos_byte_ring_drop) rather than popping
     // first. stats.tx_bytes belongs to the producer that queued the bytes.
-    int32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n);
+    int32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n, kos_monotonic_t until);
 
     // Wait until every byte written has left, to `until` at most, on an own UART and on a served one alike:
     //

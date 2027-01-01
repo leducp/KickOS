@@ -32,7 +32,7 @@ namespace
         {
             unsigned char const byte = static_cast<unsigned char>(bytes[i]);
             uint32_t polls = 0u;
-            while (kos_uart_write(dev, &byte, 1u) != 1)
+            while (kos_uart_write(dev, &byte, 1u, KOS_POLL) != 1)
             {
                 polls++;
                 if (polls == TX_POLL_TIMEOUT)

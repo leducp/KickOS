@@ -75,14 +75,14 @@ int main(int, char**)
         exit(1);
     }
     verdict("open", uart.baud >= BAUD - BAUD_OFF_BY and uart.baud <= BAUD + BAUD_OFF_BY, static_cast<int>(uart.baud));
-    rc = kos_uart_write(&uart, FRAMED, sizeof(FRAMED) - 1u);
+    rc = kos_uart_write(&uart, FRAMED, sizeof(FRAMED) - 1u, KOS_POLL);
     verdict("write", rc == static_cast<int32_t>(sizeof(FRAMED) - 1u), rc);
     struct kos_uart slow = {};
     cfg.baud = TOO_SLOW;
     rc = reach(&slow, &cfg);
     verdict("a rate past the divider refused", rc == -KOS_ENOTSUP, rc);
 #if UARTSERVE_OWN
-    rc = kos_uart_write(&uart, RAW, sizeof(RAW) - 1u);
+    rc = kos_uart_write(&uart, RAW, sizeof(RAW) - 1u, KOS_POLL);
     verdict("second write", rc == static_cast<int32_t>(sizeof(RAW) - 1u), rc);
 #else
     rc = kos_send(kickos::apps::endpoint("/dev/uart1"), RAW, sizeof(RAW) - 1u, KOS_NEVER);
@@ -94,26 +94,18 @@ int main(int, char**)
     uint8_t got[WANT] = {};
     uint32_t n = 0u;
     kos_monotonic_t const until = kos::after(std::chrono::seconds{5});
-    int waited = 0;
-    while (waited == 0 and n < WANT)
+    rc = 0;
+    while (rc >= 0 and n < WANT)
     {
-        rc = kos_uart_read(&uart, got + n, WANT - n);
-        if (rc >= 0)
+        rc = kos_uart_read(&uart, got + n, WANT - n, until);
+        if (rc > 0)
         {
             n += static_cast<uint32_t>(rc);
         }
-        else if (rc == -KOS_EAGAIN)
-        {
-            waited = kos_event_wait(uart.event, until, nullptr);
-        }
-        else
-        {
-            break;
-        }
     }
-    verdict("read", rc >= 0 or rc == -KOS_EAGAIN, rc);
+    verdict("read", rc >= 0 or rc == -KOS_ETIMEDOUT, rc);
     // Sent back on the wire it came from.
-    rc = kos_uart_write(&uart, got, n);
+    rc = kos_uart_write(&uart, got, n, kos::after(std::chrono::seconds{5}));
     verdict("received and sent back", rc == static_cast<int32_t>(n), rc);
     rc = kos_uart_flush(&uart, kos::after(std::chrono::seconds{5}));
     verdict("last flush", rc == 0, rc);

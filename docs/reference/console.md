@@ -1085,8 +1085,8 @@ The board's own USB port is served by another program, `usbcon` (*The USB consol
 struct kos_uart gps = {0};
 kos_monotonic_t until = kos_after(kos_monotonic_now(), kos_s(1));
 int32_t rc = kos_uart_connect(&gps, "/svc/gps", &cfg, until); // 0, the real rate is in gps.baud
-int32_t sent = kos_uart_write(&gps, request, request_len);
-int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
+int32_t sent = kos_uart_write(&gps, request, request_len, until);
+int32_t got = kos_uart_read(&gps, answer, sizeof(answer), until); // waits for a first byte
 ```
 
 - `kos_uart_connect` is for a UART another task serves, under any path. It answers `-KOS_EACCES` for a path
@@ -1102,9 +1102,16 @@ int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
   USB console has no rate, so a connect to it is refused `-KOS_ENOTSUP`.
 - Other tasks may use the same service. They share one receive queue, so a byte one client reads is gone
   for the others.
-- `kos_uart_read` and `kos_uart_write` send as many messages as the length takes and stop at the first
+- `kos_uart_read` waits for a first byte and `kos_uart_write` until all is taken, to their deadline, `-KOS_ETIMEDOUT`.
+  The wait is the client's, for the event of the handle, so the service keeps no reader, and a UART of the task's own
+  works in the same way. A task that does not watch the UART has no event, and every deadline but `KOS_POLL` is
+  refused there, `-KOS_ENOTSUP`.
+- A read that gives up takes no byte along. The service drops a byte from its queue once its client has it. Only a
+  client on another node, whose calls a relay makes, may lose the bytes of a read it gave up.
+- With `KOS_POLL` neither waits. They send as many messages as the length takes and stop at the first
   one the service answers short. A count below the length therefore says there is nothing more to read,
-  or no more room, now, and `-KOS_EAGAIN` says that nothing moved. A refusal is a negative error where nothing
+  or no more room, now, and `-KOS_EAGAIN` says that nothing moved.
+- A refusal is a negative error where nothing
   moved, and otherwise the next call answers it.
 - `kos_uart_flush(&gps, until)` is a `KOS_UART_DRAIN`, and with `KOS_POLL` one with `KOS_UART_F_NONBLOCK`. It means the
   same on a UART of the task's own: 0 once the bytes have left, `-KOS_ETIMEDOUT` at the deadline, and `-KOS_EAGAIN` for
@@ -1162,7 +1169,7 @@ kos_task_status(0, &st); // the first entry of `watches`
 uint32_t deaths = st.deaths;
 while (st.alive)
 {
-    int32_t const n = kos_uart_read(&uart, buf, sizeof(buf));
+    int32_t const n = kos_uart_read(&uart, buf, sizeof(buf), KOS_POLL);
     if (n > 0)
     {
         use(buf, n);

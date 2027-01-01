@@ -65,7 +65,7 @@ enum kos_uart_flags
 {
     // KOS_UART_READ: a blocking read. A driver that does not implement it MUST refuse the
     // flag with -KOS_ENOSYS rather than silently returning 0 bytes, so a client cannot
-    // mistake "not supported" for "no data".
+    // mistake "not supported" for "no data". kos_uart_read waits in the client and never sets it.
     KOS_UART_F_BLOCK = 1 << 0,
     // KOS_UART_DRAIN: answer -KOS_EAGAIN at once with bytes still in flight. Any other flag there is
     // refused with -KOS_EINVAL.

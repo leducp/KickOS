@@ -36,7 +36,7 @@ int main(int, char**)
         kos::print(m);
         exit(1);
     }
-    int32_t const sent = kos_uart_write(&uart, LINE, LINE_LEN);
+    int32_t const sent = kos_uart_write(&uart, LINE, LINE_LEN, KOS_POLL);
     int32_t const flushed = kos_uart_flush(&uart, kos_after(kos_monotonic_now(), kos_s(1)));
     if (sent != static_cast<int32_t>(LINE_LEN) or flushed != 0)
     {

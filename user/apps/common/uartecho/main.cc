@@ -111,7 +111,7 @@ namespace
     // UART's own line, so a line heard is one its receive interrupt told of.
     int echo(struct kos_uart* uart)
     {
-        int32_t const sent = kos_uart_write(uart, LINE, LINE_LEN);
+        int32_t const sent = kos_uart_write(uart, LINE, LINE_LEN, KOS_POLL);
         kos_monotonic_t const until = kos_after(kos_monotonic_now(), kos_s(1));
         if (sent != static_cast<int32_t>(LINE_LEN) or kos_uart_flush(uart, until) != 0)
         {
@@ -122,7 +122,7 @@ namespace
         while (n < sizeof(got)
                and kos_event_wait(uart->event, kos_after(kos_monotonic_now(), kos_ns(SETTLE_NS)), nullptr) == 0)
         {
-            int32_t const more = kos_uart_read(uart, got + n, static_cast<uint32_t>(sizeof(got)) - n);
+            int32_t const more = kos_uart_read(uart, got + n, static_cast<uint32_t>(sizeof(got)) - n, KOS_POLL);
             if (more > 0)
             {
                 n += static_cast<uint32_t>(more);

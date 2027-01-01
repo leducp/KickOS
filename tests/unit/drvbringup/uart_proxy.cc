@@ -17,6 +17,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <deque>
+#include <functional>
 #include <vector>
 
 namespace
@@ -25,7 +27,7 @@ namespace
     constexpr char NAME[] = "/svc/uart";
     constexpr uint32_t ALL = KOS_RIGHT_WRITE | KOS_RIGHT_READ | KOS_RIGHT_CONFIG;
     constexpr uint32_t WRITE_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_req);
-    constexpr uint32_t READ_MAX = KOS_EP_MSG_MAX - KOS_ANSWER_DATA;
+    constexpr uint32_t READ_MAX = WRITE_MAX; // one piece either way
     constexpr uint32_t TX_ROOM = 1023u;
     constexpr uint32_t RX_ROOM = 511u;
 
@@ -210,6 +212,68 @@ extern "C"
     }
 }
 
+// What the service does before it raises the event, one entry a wait, and nothing past the last.
+static std::deque<std::function<void()>> g_raises;
+
+extern "C" int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
+{
+    EXPECT_EQ(notify, 0x42u);
+    EXPECT_EQ(mask, 4u);
+    if (g_raises.empty())
+    {
+        g_now = until.ns;
+        return -KOS_ETIMEDOUT;
+    }
+    g_raises.front()();
+    g_raises.pop_front();
+    return 0;
+}
+
+TEST_F(UartProxy, a_read_with_a_deadline_waits_for_the_service_to_have_a_byte)
+{
+    uart_.event = {0x42u, 4u};
+    kos_monotonic_t const until = {g_now + 5000};
+    g_raises = {[] {}, [this] { received(3u); }};
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 8u, until), 3);
+    EXPECT_EQ(memcmp(dst_, src_, 3u), 0);
+    EXPECT_EQ(g_untils, (std::vector<int64_t>(3u, until.ns))) << "each call ends by it too";
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 8u, until), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_now, until.ns);
+
+    g_raises = {[] { g_fail_from = 0u; g_call_rc = -KOS_ECONNREFUSED; }};
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 8u, KOS_NEVER), -KOS_ECONNREFUSED) << "the death of the service wakes it";
+}
+
+TEST_F(UartProxy, a_write_with_a_deadline_goes_on_as_the_service_makes_room)
+{
+    uart_.event = {0x42u, 4u};
+    kos_monotonic_t const until = {g_now + 5000};
+    unsigned char left[TX_ROOM];
+    g_raises = {[&left] { (void)kos_byte_ring_pop(&g_tx, left, sizeof(left)); }};
+    ASSERT_EQ(kos_uart_write(&uart_, src_, sizeof(src_), until), static_cast<int32_t>(sizeof(src_)));
+    EXPECT_EQ(memcmp(left, src_, TX_ROOM), 0);
+    unsigned char last = 0u;
+    ASSERT_EQ(kos_byte_ring_pop(&g_tx, &last, 1u), 1u);
+    EXPECT_EQ(last, src_[TX_ROOM]) << "where the short answer stopped";
+
+    ASSERT_EQ(kos_byte_ring_push(&g_tx, src_, TX_ROOM), TX_ROOM);
+    EXPECT_EQ(kos_uart_write(&uart_, src_, 4u, until), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_now, until.ns);
+}
+
+// A service that dies with a piece in hand may have sent it.
+TEST_F(UartProxy, a_write_never_sends_a_piece_again_after_a_refusal)
+{
+    uart_.event = {0x42u, 4u};
+    g_raises = {[] { g_fail_from = UINT32_MAX; }};
+    g_fail_from = 1u;
+    g_call_rc = -KOS_EPIPE;
+    EXPECT_EQ(kos_uart_write(&uart_, src_, WRITE_MAX + 5u, {g_now + 5000}), static_cast<int32_t>(WRITE_MAX));
+    EXPECT_EQ(g_sent.size(), 2u);
+    EXPECT_EQ(g_raises.size(), 1u) << "no wait for the next service";
+    g_raises.clear();
+}
+
 TEST_F(UartProxy, a_connect_carries_the_event_of_the_path_it_watches)
 {
     struct kos_uart u = {};
@@ -273,7 +337,7 @@ TEST_F(UartProxy, a_connect_answered_with_a_rate_of_0_is_an_io_error)
 TEST_F(UartProxy, a_read_past_one_message_asks_again_until_the_service_has_no_more)
 {
     received(RX_ROOM);
-    ASSERT_EQ(kos_uart_read(&uart_, dst_, sizeof(dst_)), static_cast<int32_t>(RX_ROOM));
+    ASSERT_EQ(kos_uart_read(&uart_, dst_, sizeof(dst_), KOS_POLL), static_cast<int32_t>(RX_ROOM));
     EXPECT_EQ(memcmp(dst_, src_, RX_ROOM), 0);
     ASSERT_EQ(g_sent.size(), RX_ROOM / READ_MAX + 1u) << "the last one came back short";
     EXPECT_EQ(g_sent[0].len, READ_MAX);
@@ -287,13 +351,13 @@ TEST_F(UartProxy, a_handle_with_no_counters_reads)
     cfg_.stats = nullptr;
     ASSERT_EQ(kos_uart_connect(&u, NAME, &cfg_, KOS_NEVER), 0);
     received(1u);
-    EXPECT_EQ(kos_uart_read(&u, dst_, sizeof(dst_)), 1);
+    EXPECT_EQ(kos_uart_read(&u, dst_, sizeof(dst_), KOS_POLL), 1);
 }
 
 TEST_F(UartProxy, a_read_stops_at_n)
 {
     received(RX_ROOM);
-    ASSERT_EQ(kos_uart_read(&uart_, dst_, READ_MAX + 2u), static_cast<int32_t>(READ_MAX + 2u));
+    ASSERT_EQ(kos_uart_read(&uart_, dst_, READ_MAX + 2u, KOS_POLL), static_cast<int32_t>(READ_MAX + 2u));
     ASSERT_EQ(g_sent.size(), 2u);
     EXPECT_EQ(g_sent[1].len, 2u);
     EXPECT_EQ(memcmp(dst_, src_, READ_MAX + 2u), 0);
@@ -303,13 +367,13 @@ TEST_F(UartProxy, a_read_stops_at_n)
 
 TEST_F(UartProxy, a_read_of_an_empty_receiver_returns_0)
 {
-    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_EAGAIN);
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u, KOS_POLL), -KOS_EAGAIN);
     EXPECT_EQ(g_sent.size(), 1u);
 }
 
 TEST_F(UartProxy, a_write_past_one_message_goes_on_until_the_service_takes_one_short)
 {
-    ASSERT_EQ(kos_uart_write(&uart_, src_, sizeof(src_)), static_cast<int32_t>(TX_ROOM));
+    ASSERT_EQ(kos_uart_write(&uart_, src_, sizeof(src_), KOS_POLL), static_cast<int32_t>(TX_ROOM));
     ASSERT_EQ(g_sent.size(), TX_ROOM / WRITE_MAX + 1u);
     EXPECT_EQ(g_sent[0].len, WRITE_MAX);
     unsigned char queued[TX_ROOM];
@@ -320,21 +384,21 @@ TEST_F(UartProxy, a_write_past_one_message_goes_on_until_the_service_takes_one_s
 
 TEST_F(UartProxy, a_write_the_service_takes_whole_returns_n)
 {
-    EXPECT_EQ(kos_uart_write(&uart_, src_, 300u), 300);
+    EXPECT_EQ(kos_uart_write(&uart_, src_, 300u, KOS_POLL), 300);
     ASSERT_EQ(g_sent.size(), 2u);
     EXPECT_EQ(g_sent[1].len, 300u - WRITE_MAX);
 }
 
 TEST_F(UartProxy, a_write_into_a_full_queue_returns_0)
 {
-    ASSERT_EQ(kos_uart_write(&uart_, src_, TX_ROOM), static_cast<int32_t>(TX_ROOM));
-    EXPECT_EQ(kos_uart_write(&uart_, src_, 1u), -KOS_EAGAIN);
+    ASSERT_EQ(kos_uart_write(&uart_, src_, TX_ROOM, KOS_POLL), static_cast<int32_t>(TX_ROOM));
+    EXPECT_EQ(kos_uart_write(&uart_, src_, 1u, KOS_POLL), -KOS_EAGAIN);
 }
 
 TEST_F(UartProxy, nothing_to_move_sends_nothing)
 {
-    EXPECT_EQ(kos_uart_read(&uart_, dst_, 0u), 0);
-    EXPECT_EQ(kos_uart_write(&uart_, src_, 0u), 0);
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 0u, KOS_POLL), 0);
+    EXPECT_EQ(kos_uart_write(&uart_, src_, 0u, KOS_POLL), 0);
     EXPECT_TRUE(g_sent.empty());
 }
 
@@ -342,10 +406,10 @@ TEST_F(UartProxy, a_call_without_its_right_is_refused)
 {
     received(4u);
     g_badge = KOS_RIGHT_WRITE;
-    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_EACCES);
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u, KOS_POLL), -KOS_EACCES);
     EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 0u);
     g_badge = KOS_RIGHT_READ;
-    EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_EACCES);
+    EXPECT_EQ(kos_uart_write(&uart_, src_, 4u, KOS_POLL), -KOS_EACCES);
     EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), -KOS_EACCES);
     EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_EACCES);
 }
@@ -354,8 +418,8 @@ TEST_F(UartProxy, a_refusal_before_any_byte_moved_is_returned)
 {
     g_fail_from = 0u;
     g_call_rc = -KOS_ECONNREFUSED;
-    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_ECONNREFUSED);
-    EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_ECONNREFUSED);
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u, KOS_POLL), -KOS_ECONNREFUSED);
+    EXPECT_EQ(kos_uart_write(&uart_, src_, 4u, KOS_POLL), -KOS_ECONNREFUSED);
     EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), -KOS_ECONNREFUSED);
     EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_ECONNREFUSED);
 }
@@ -365,19 +429,19 @@ TEST_F(UartProxy, a_refusal_after_bytes_moved_gives_their_count_and_the_next_cal
     received(RX_ROOM);
     g_fail_from = 1u;
     g_call_rc = -KOS_ECONNREFUSED;
-    EXPECT_EQ(kos_uart_read(&uart_, dst_, sizeof(dst_)), static_cast<int32_t>(READ_MAX));
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, sizeof(dst_), KOS_POLL), static_cast<int32_t>(READ_MAX));
     EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), READ_MAX);
-    EXPECT_EQ(kos_uart_read(&uart_, dst_, sizeof(dst_)), -KOS_ECONNREFUSED);
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, sizeof(dst_), KOS_POLL), -KOS_ECONNREFUSED);
     g_sent.clear();
-    EXPECT_EQ(kos_uart_write(&uart_, src_, sizeof(src_)), static_cast<int32_t>(WRITE_MAX));
-    EXPECT_EQ(kos_uart_write(&uart_, src_, sizeof(src_)), -KOS_ECONNREFUSED);
+    EXPECT_EQ(kos_uart_write(&uart_, src_, sizeof(src_), KOS_POLL), static_cast<int32_t>(WRITE_MAX));
+    EXPECT_EQ(kos_uart_write(&uart_, src_, sizeof(src_), KOS_POLL), -KOS_ECONNREFUSED);
 }
 
 TEST_F(UartProxy, an_answer_with_no_whole_result_is_an_io_error)
 {
     forge(0, -1);
-    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_EIO);
-    EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_EIO);
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u, KOS_POLL), -KOS_EIO);
+    EXPECT_EQ(kos_uart_write(&uart_, src_, 4u, KOS_POLL), -KOS_EIO);
     EXPECT_EQ(kos_uart_flush(&uart_, KOS_NEVER), -KOS_EIO);
     EXPECT_EQ(kos_uart_flush(&uart_, KOS_POLL), -KOS_EIO);
     EXPECT_EQ(kos_uart_connect(&uart_, NAME, &cfg_, KOS_NEVER), -KOS_EIO);
@@ -386,10 +450,10 @@ TEST_F(UartProxy, an_answer_with_no_whole_result_is_an_io_error)
 TEST_F(UartProxy, an_answer_of_more_than_was_asked_is_an_io_error)
 {
     forge(8, 8);
-    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), -KOS_EIO);
+    EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u, KOS_POLL), -KOS_EIO);
     EXPECT_EQ(dst_[0], 0u);
     EXPECT_EQ(dst_[4], 0u) << "written past the caller's buffer";
-    EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_EIO);
+    EXPECT_EQ(kos_uart_write(&uart_, src_, 4u, KOS_POLL), -KOS_EIO);
 }
 
 TEST_F(UartProxy, a_flush_is_one_drain_and_one_under_poll_waits_for_nothing)

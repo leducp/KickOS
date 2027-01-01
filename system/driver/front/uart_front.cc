@@ -45,9 +45,20 @@ namespace
         return 0;
     }
 
+    int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n, kos_monotonic_t)
+    {
+        return engine::read(u, dst, n);
+    }
+
+    int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n, kos_monotonic_t)
+    {
+        return engine::write(u, src, n);
+    }
+
     constexpr struct kos_uart_calls ENGINE = {
-        .read = engine::read,
-        .write = engine::write,
+        .piece = UINT32_MAX,
+        .read = read,
+        .write = write,
         .flush = flush,
         .close = engine::close,
     };

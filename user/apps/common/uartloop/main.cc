@@ -74,7 +74,7 @@ namespace
             {
                 want = SUSTAIN_CHUNK;
             }
-            int const took = kos_uart_write(&g_uart, chunk, want);
+            int const took = kos_uart_write(&g_uart, chunk, want, KOS_POLL);
             if (took < 0 and took != -KOS_EAGAIN)
             {
                 g_sustained = took;
@@ -86,7 +86,7 @@ namespace
                 zeros = 0;
                 // Drain the loopback's RX ring so that IT is never what saturates.
                 unsigned char sink[240];
-                (void)kos_uart_read(&g_uart, sink, sizeof(sink));
+                (void)kos_uart_read(&g_uart, sink, sizeof(sink), KOS_POLL);
                 continue;
             }
             zeros++;
@@ -175,7 +175,8 @@ namespace
     void client()
     {
         int const n = payload_len();
-        g_wrote = kos_uart_write(&g_uart, reinterpret_cast<unsigned char const*>(PAYLOAD), static_cast<uint32_t>(n));
+        g_wrote = kos_uart_write(&g_uart, reinterpret_cast<unsigned char const*>(PAYLOAD),
+                                 static_cast<uint32_t>(n), KOS_POLL);
 
         // The write returns when the service has queued the bytes, so the read must be polled.
         // Bounded, so a genuine failure fails the gate instead of hanging it.
@@ -183,7 +184,7 @@ namespace
         int got = 0;
         for (int spin = 0; spin < 100 and got < n; spin++)
         {
-            int const r = kos_uart_read(&g_uart, back + got, static_cast<uint32_t>(n - got));
+            int const r = kos_uart_read(&g_uart, back + got, static_cast<uint32_t>(n - got), KOS_POLL);
             if (r == -KOS_EAGAIN)
             {
                 kos_sleep_for(kos_ms(1));
