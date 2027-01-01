@@ -64,6 +64,9 @@ namespace
     // TCSR frame-control base (start-on-TDV + single-shot); SOF/EOF added per word.
     constexpr uint32_t TCSR_BASE = ru::TCSR_TDEN_TDV | ru::TCSR_TDSSM;
 
+    // TCSR between two transfers: no word starts (TDEN, RM p.18-190). TDEN still set there is a word nobody waited for.
+    constexpr uint32_t TCSR_REST = ru::TCSR_TDSSM;
+
     // FEM holds the CS across a multi-word frame (RM 18.4.5.1).
     constexpr uint32_t PCR_CS = ru::PCR_MSLSEN | ru::PCR_SELCTR_DIRECT | ru::PCR_SELINV_LOW | ru::PCR_FEM;
 
@@ -124,6 +127,7 @@ namespace
             __asm volatile("" : : "r"(released) : "memory");
         }
         r32(win + ru::off::PSCR) = ru::PSCR_MSLS | PSCR_CLEAR_RX;
+        r32(win + ru::off::TCSR) = TCSR_REST;
         return 0;
     }
 
@@ -140,6 +144,10 @@ namespace
         while (true)
         {
             int const waited = kos_event_wait(b->event, wake, nullptr);
+            if (waited == -KOS_ECANCELED)
+            {
+                return waited; // though the word may be there: the next system call ends the thread
+            }
             if ((r32(b->regs + ru::off::PSR) & (ru::PSR_RIF | ru::PSR_AIF)) != 0u)
             {
                 return 0;
@@ -273,7 +281,6 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     // transfer needs a device handle, so nothing ever clocks on these values.
     r32(win + ru::off::SCTR) = ru::SCTR_TRM_ACTIVE | (7u << SCTR_WLE_SHIFT) | ru::SCTR_SDIR_MSB
                              | (7u << SCTR_FLE_SHIFT);
-    r32(win + ru::off::TCSR) = TCSR_BASE;
     r32(win + ru::off::PCR) = ru::PCR_MSLSEN;
 
     // Internal loop-back: DX0 receives the channel's own transmitter (input "G"). Input-stage
@@ -383,6 +390,17 @@ int32_t select(struct kos_spi_device* d)
     struct kos_spi_bus const* const b = d->bus;
     uintptr_t const win = b->regs;
 
+    // A thread that ended in a transfer left a word in hand, or a frame open, which would send the next words to
+    // its own chip select (PCR is shadowed, RM 18.4.2.1).
+    if ((r32(win + ru::off::TCSR) & ru::TCSR_TDEN_TDV) != 0u or (r32(win + ru::off::PSR) & ru::PSR_MSLS) != 0u)
+    {
+        int32_t const stopped = stop_channel(b);
+        if (stopped != 0)
+        {
+            return stopped;
+        }
+    }
+
     // A stalled transfer left the channel stopped.
     if (r32(win + ru::off::CCR) != CCR_WORD)
     {
@@ -429,6 +447,10 @@ int32_t clock(struct kos_spi_device* d, unsigned char const* tx, unsigned char* 
             r32(win + ru::off::TBUF0) = byte_out(tx, i); // TDV=1 -> clock one frame
             failed = wait_word(b, kos_after(now, bound), until);
         }
+        if (failed == -KOS_ECANCELED)
+        {
+            return failed; // the next select stops the channel, which takes a system call
+        }
         if (failed != 0)
         {
             int32_t const stopped = stop_channel(b);
@@ -444,6 +466,7 @@ int32_t clock(struct kos_spi_device* d, unsigned char const* tx, unsigned char* 
         r32(win + ru::off::PSCR) = PSCR_CLEAR_RX;
     }
 
+    r32(win + ru::off::TCSR) = TCSR_REST;
     return 0;
 }
 

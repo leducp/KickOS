@@ -11,6 +11,9 @@
 
 namespace
 {
+    // kos_spi_bus.held_rc while a transfer runs. A thread that ends there leaves it.
+    constexpr int32_t TRANSFER_RUNS = 1;
+
     // 0 with the open bus of `d` in `b`, or the refusal.
     int32_t open_bus(struct kos_spi_device const* d, struct kos_spi_bus** b)
     {
@@ -108,6 +111,10 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, void const* tx, void* rx, uin
         {
             return -KOS_EBUSY;
         }
+        if (b->held_rc == TRANSFER_RUNS)
+        {
+            return -KOS_ECANCELED;
+        }
         if (b->held_rc != 0)
         {
             return b->held_rc;
@@ -116,21 +123,24 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, void const* tx, void* rx, uin
         {
             until = b->held_until;
         }
+        b->held_rc = TRANSFER_RUNS;
     }
-    if (b->calls->served and kickos::spi::served_deadline_too_far(until))
+    else if (b->calls->served and kickos::spi::served_deadline_too_far(until)) // the begin checked a transaction's
     {
         return -KOS_EINVAL;
     }
     if (passed(until))
     {
+        rc = -KOS_ETIMEDOUT;
         if (held)
         {
             (void)b->calls->end(d, b->held_until);
-            b->held_rc = -KOS_ETIMEDOUT;
         }
-        return -KOS_ETIMEDOUT;
     }
-    rc = b->calls->transfer(d, static_cast<unsigned char const*>(tx), static_cast<unsigned char*>(rx), len, until);
+    else
+    {
+        rc = b->calls->transfer(d, static_cast<unsigned char const*>(tx), static_cast<unsigned char*>(rx), len, until);
+    }
     if (held)
     {
         b->held_rc = rc;
@@ -182,11 +192,16 @@ int32_t kos_spi_end(struct kos_spi_device* d)
         return -KOS_EPERM;
     }
     rc = b->held_rc;
+    b->held = nullptr; // ahead of the release: a thread may end between the two
+    if (rc == TRANSFER_RUNS)
+    {
+        (void)b->calls->end(d, b->held_until);
+        return -KOS_ECANCELED;
+    }
     if (rc == 0)
     {
         rc = b->calls->end(d, b->held_until);
     }
-    b->held = nullptr;
     return rc;
 }
 

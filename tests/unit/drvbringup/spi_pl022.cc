@@ -9,6 +9,7 @@
 
 #include <spi_contract.h>
 
+#include <board_devices.h>
 #include <kickos/chip_mmap.h>
 
 #include "pl022_regs.h"
@@ -24,6 +25,8 @@ namespace
     constexpr uint32_t CLOCK_HZ = 125000000u;
     constexpr kos_pin_t CS_PIN = 17u;
     constexpr uint32_t CS_BIT = 1u << CS_PIN;
+    constexpr kos_pin_t SECOND_PIN = 20u; // the board names none
+    constexpr uint32_t SECOND_BIT = 1u << SECOND_PIN;
     constexpr uint32_t WORD_HIGH = 0x80000u; // platform/rp2040/chip.yaml, `gpio` output
     constexpr uintptr_t SIO_SET = mmap::SIO_BASE + 0x14u;
     constexpr uintptr_t SIO_CLEAR = mmap::SIO_BASE + 0x18u;
@@ -163,8 +166,8 @@ namespace
         void port_write(uintptr_t at, uint32_t value) override
         {
             EXPECT_TRUE(at == SIO_SET or at == SIO_CLEAR) << "a write of 0x" << std::hex << at;
-            EXPECT_EQ(value, CS_BIT);
-            spi::select(at == SIO_CLEAR);
+            EXPECT_TRUE(value == CS_BIT or value == SECOND_BIT) << value;
+            spi::select(at == SIO_CLEAR, value == SECOND_BIT);
         }
 
         void pad_write(kos_pin_t pin, uint32_t word) override
@@ -191,6 +194,8 @@ namespace
         static constexpr bool LSB_FIRST = false;
         static constexpr kos_pin_t PINS[] = {CS_PIN, 18u, 19u, 16u};
         static constexpr char SELECT[] = "GPIO17";
+        static constexpr uint32_t LEFTOVER_HZ = 1000000u;
+        static constexpr bool CLOCK_IS_A_CALL = true;
 
         Pl022 part[2];
         Pico pico;
@@ -218,6 +223,11 @@ namespace
         }
 
         void drop_port() { kickos::test::g_added.pop_back(); }
+
+        void wire_second(struct kos_spi_bus& bus)
+        {
+            spi::add_chip_select<kickos::rp2040::board::device>(bus, SECOND_PIN);
+        }
     };
 
     class SpiPl022 : public spi::SpiContract<PicoBench>
@@ -229,6 +239,7 @@ namespace kickos::test::spi
 {
     INSTANTIATE_TYPED_TEST_SUITE_P(Pl022, SpiContract, PicoBench);
     INSTANTIATE_TYPED_TEST_SUITE_P(Pl022, SpiPaced, PicoBench);
+    INSTANTIATE_TYPED_TEST_SUITE_P(Pl022, SpiLeftover, PicoBench);
 }
 
 TEST_F(SpiPl022, the_rate_is_the_fastest_the_divider_reaches_at_or_under_the_request)

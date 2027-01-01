@@ -276,6 +276,15 @@ namespace
         }
     }
 
+    void chip_selects_release(struct kos_spi_bus const* b)
+    {
+        for (uint32_t k = 0u; row_of(b) != nullptr and k < row_of(b)->chip_select_count; k++)
+        {
+            struct kos_gpio const cs = chip_select(row_of(b)->chip_selects[k].pin);
+            kos_gpio_set(&cs, cs.mask);
+        }
+    }
+
     void cs_release(struct kos_spi_device const* d)
     {
         if (d->cs != KOS_SPI_CS_NONE)
@@ -425,7 +434,10 @@ int32_t select(struct kos_spi_device* d)
     uintptr_t const win = d->bus->regs;
     // CTAR0 is written only while the module is stopped. SCK idles at the PREVIOUS profile's CPOL, so a
     // CPOL=1 device sees one idle-level change before its own CS asserts.
-    if (not stop(win))
+    bool const stopped = stop(win);
+    // A thread that ended in a transfer left its own asserted. Its device gets its last byte whole.
+    chip_selects_release(d->bus);
+    if (not stopped)
     {
         return -KOS_EIO;
     }
@@ -497,11 +509,7 @@ void release(struct kos_spi_device* d)
 int32_t bus_close(struct kos_spi_bus* b)
 {
     (void)stop(b->regs);
-    for (uint32_t k = 0u; row_of(b) != nullptr and k < row_of(b)->chip_select_count; k++)
-    {
-        struct kos_gpio const cs = chip_select(row_of(b)->chip_selects[k].pin);
-        kos_gpio_set(&cs, cs.mask);
-    }
+    chip_selects_release(b);
     // Last: every register access above needs the slot open.
     return kos_periph_disable(b->window);
 }

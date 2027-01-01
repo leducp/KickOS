@@ -12,6 +12,7 @@
 
 #include <spi_contract.h>
 
+#include <board_devices.h>
 #include <kickos/chip_limits.h>
 
 namespace spi = kickos::test::spi;
@@ -24,6 +25,8 @@ namespace
     constexpr uintptr_t PORT_AT = 0x3000450000u;
     constexpr uint32_t CS_BIT = 1u << 18; // PWR_GPIO[18]
     constexpr kos_pin_t CS_PIN = 4u * 32u + 18u;
+    constexpr uint32_t SECOND_BIT = 1u << 19; // PWR_GPIO[19], which the board does not name
+    constexpr kos_pin_t SECOND_PIN = CS_PIN + 1u;
     constexpr uint32_t LOOP = 1u << 11;
 
     struct DwSsi : spi::Part
@@ -97,6 +100,10 @@ namespace
             }
             switch (offset)
             {
+                case 0x10u:
+                {
+                    return ser;
+                }
                 case 0x14u:
                 {
                     return baudr;
@@ -214,8 +221,13 @@ namespace
         uint32_t direction = 0u;
         uint32_t function = 6u; // PWR_SPINOR1_CS_X at reset
         uint32_t accesses = 0u;
+        uint32_t others = ~CS_BIT; // the pins no bus drives
 
-        void settle() { spi::select(function == 3u and (direction & CS_BIT) != 0u and (level & CS_BIT) == 0u); }
+        void settle()
+        {
+            spi::select(function == 3u and (direction & CS_BIT) != 0u and (level & CS_BIT) == 0u);
+            spi::select(((others | level) & SECOND_BIT) == 0u, true);
+        }
 
         uint32_t port_read(uintptr_t at) override
         {
@@ -233,7 +245,7 @@ namespace
             accesses++;
             if (at == PORT_AT)
             {
-                EXPECT_EQ(value & ~CS_BIT, level & ~CS_BIT) << "another pin of the port moved";
+                EXPECT_EQ(value & others, level & others) << "another pin of the port moved";
                 level = value;
             }
             else
@@ -272,6 +284,8 @@ namespace
         static constexpr bool LSB_FIRST = false;
         static constexpr kos_pin_t PINS[] = {CS_PIN, KICKOS_PIN_SD1_CLK, KICKOS_PIN_SD1_CMD, KICKOS_PIN_SD1_D0};
         static constexpr char SELECT[] = "SD1_D3";
+        static constexpr uint32_t LEFTOVER_HZ = 1000000u;
+        static constexpr bool CLOCK_IS_A_CALL = false;
 
         DwSsi part[2];
         Duo duo;
@@ -301,6 +315,14 @@ namespace
         }
 
         void drop_port() { kickos::test::g_added.pop_back(); }
+
+        void wire_second(struct kos_spi_bus& bus)
+        {
+            duo.level |= SECOND_BIT;
+            duo.direction |= SECOND_BIT;
+            duo.others &= ~SECOND_BIT;
+            spi::add_chip_select<kickos::cv1800b::board::device>(bus, SECOND_PIN);
+        }
     };
 
     class SpiDwSsi : public spi::SpiContract<DuoBench>
@@ -317,6 +339,7 @@ namespace kickos::test::spi
 {
     INSTANTIATE_TYPED_TEST_SUITE_P(DwSsi, SpiContract, DuoBench);
     INSTANTIATE_TYPED_TEST_SUITE_P(DwSsi, SpiPaced, DuoBench);
+    INSTANTIATE_TYPED_TEST_SUITE_P(DwSsi, SpiLeftover, DuoBench);
 }
 
 TEST_F(SpiDwSsi, the_rate_is_the_fastest_the_divider_reaches_at_or_under_the_request)
@@ -428,6 +451,17 @@ TEST_F(SpiDwSsi, the_block_stays_enabled_between_two_transfers_of_a_transaction)
     }
     EXPECT_EQ(kos_spi_end(&device), 0);
     EXPECT_FALSE(block().enabled());
+}
+
+// The grant of the port is asked for at the device open, and by a transfer that finds a chip select left asserted.
+TEST_F(SpiDwSsi, a_transfer_on_a_bus_at_rest_asks_for_no_window)
+{
+    uint32_t asked = 0u;
+    kickos::test::g_on_window_call = [&]() { asked++; };
+    exchange(9u, 0x15u);
+    exchange(9u, 0x25u);
+    kickos::test::g_on_window_call = nullptr;
+    EXPECT_EQ(asked, 0u);
 }
 
 TEST_F(SpiDwSsi, a_device_open_touches_no_register)

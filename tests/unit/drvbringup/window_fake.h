@@ -51,6 +51,9 @@ namespace kickos::test
     inline int32_t g_arm_rc = 0;
     inline std::function<void()> g_on_arm;
 
+    // What a test does at each call below that enters the kernel.
+    inline std::function<void()> g_on_window_call;
+
     inline void events_reset()
     {
         g_events.clear();
@@ -84,6 +87,10 @@ extern "C"
 {
     int kos_window_get(uint32_t index, struct kos_window* out)
     {
+        if (kickos::test::g_on_window_call)
+        {
+            kickos::test::g_on_window_call();
+        }
         kickos::test::WindowFake const* const w = kickos::test::window_at(index);
         if (w == nullptr)
         {
@@ -95,6 +102,10 @@ extern "C"
 
     int kos_find_device(char const* name, struct kos_window* out)
     {
+        if (kickos::test::g_on_window_call)
+        {
+            kickos::test::g_on_window_call();
+        }
         std::vector<kickos::test::WindowFake const*> held = {&kickos::test::g_window, &kickos::test::g_second};
         for (kickos::test::WindowFake const& w : kickos::test::g_added)
         {

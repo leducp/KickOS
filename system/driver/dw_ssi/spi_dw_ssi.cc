@@ -9,7 +9,8 @@
 //
 // The block's own chip select cannot bracket a transaction: a transfer ends, and the select rises, whenever
 // the transmit FIFO runs dry (DW 4.10.9.1.3). A chip select is a GPIO, opened through the task's grant of
-// its port.
+// its port. The port's address is in the device handle: the grant answers it in a system call, which a cancelled
+// thread does not survive, and it still has to release the chip select.
 //
 // CTRLR0 and BAUDR take a write only while the block is disabled, which is how it rests with no chip select
 // asserted. It stays enabled for as long as one is, so that nothing moves its clock output between two
@@ -63,8 +64,11 @@ namespace
     constexpr uint32_t BAUDR_MIN = 2u;
     constexpr uint32_t BAUDR_MAX = 65534u;
 
-    // kos_spi_device.prog: CTRLR0 in 15:0 and BAUDR in 31:16.
+    // kos_spi_device.prog: CTRLR0 in 15:0 and BAUDR in 31:16, then the address of the chip select's port,
+    // shifted. The user addresses of a chip that translates (Sv39) are under 2^38.
     constexpr unsigned PROG_CLOCKING = 0u;
+    constexpr unsigned PROG_PORT = 1u;
+    constexpr unsigned PORT_SHIFT = 8u;
 
     board::device const* row_of(struct kos_spi_bus const* b)
     {
@@ -90,31 +94,39 @@ namespace
         return 0;
     }
 
-    // The handle of a chip select chip_selects_open opened. A chip that translates has its port at an address
-    // the grant alone gives.
-    struct kos_gpio chip_select(struct kos_spi_bus const* b, uint32_t index)
+    // Where the task reaches the port of `pin`, which a chip that translates has at an address the grant alone gives.
+    uintptr_t port_of(uint32_t pin)
     {
-        uint32_t const pin = row_of(b)->chip_selects[index].pin;
-        uint32_t const place = pin % board::GPIO_PORT_PINS;
-        struct kos_gpio g = {};
         struct kos_window port;
         (void)kos_find_device(board::gpio_ports[pin / board::GPIO_PORT_PINS], &port); // the open found it
-        g.regs = reinterpret_cast<uintptr_t>(port.address);
+        return reinterpret_cast<uintptr_t>(port.address);
+    }
+
+    // The handle of a chip select chip_selects_open opened.
+    struct kos_gpio chip_select(uint32_t pin, uintptr_t port)
+    {
+        uint32_t const place = pin % board::GPIO_PORT_PINS;
+        struct kos_gpio g = {};
+        g.regs = port;
         g.bank = place / board::GPIO_GROUP_PINS;
         g.mask = 1u << (place % board::GPIO_GROUP_PINS);
         return g;
     }
 
-    void chip_select_assert(struct kos_spi_bus const* b, uint32_t index)
+    struct kos_gpio chip_select_of(struct kos_spi_device const* d)
     {
-        struct kos_gpio const cs = chip_select(b, index);
-        kos_gpio_clear(&cs, cs.mask);
+        return chip_select(row_of(d->bus)->chip_selects[d->cs].pin,
+                           static_cast<uintptr_t>(d->prog[PROG_PORT]) << PORT_SHIFT);
     }
 
-    void chip_select_release(struct kos_spi_bus const* b, uint32_t index)
+    void chip_selects_release(struct kos_spi_bus const* b)
     {
-        struct kos_gpio const cs = chip_select(b, index);
-        kos_gpio_set(&cs, cs.mask);
+        for (uint32_t i = 0u; row_of(b) != nullptr and i < row_of(b)->chip_select_count; i++)
+        {
+            uint32_t const pin = row_of(b)->chip_selects[i].pin;
+            struct kos_gpio const cs = chip_select(pin, port_of(pin));
+            kos_gpio_set(&cs, cs.mask);
+        }
     }
 
     // `clocks` bit clocks at `hz`, rounded up.
@@ -184,15 +196,23 @@ namespace
             {
                 wake = stall;
             }
-            int const waited = kos_event_wait(b->event, wake, nullptr);
-            // The interrupt may have raced the expiry.
-            if (waited != 0 and kos_event_wait(b->event, KOS_POLL, nullptr) != 0)
+            int waited = kos_event_wait(b->event, wake, nullptr);
+            if (waited == -KOS_ETIMEDOUT)
             {
-                if (waited == -KOS_ETIMEDOUT and stall.ns < until.ns)
+                // The interrupt may have raced the expiry.
+                waited = kos_event_wait(b->event, KOS_POLL, nullptr);
+                if (waited == -KOS_EAGAIN)
                 {
-                    return -KOS_EIO;
+                    waited = -KOS_ETIMEDOUT;
+                    if (stall.ns < until.ns)
+                    {
+                        waited = -KOS_EIO;
+                    }
                 }
-                return waited;
+            }
+            if (waited != 0)
+            {
+                return waited; // with no second look: a cancelled thread ends at its next system call
             }
             uint32_t take = r32(regs + reg::REG_RXFLR);
             // The last `level` frames stay in the FIFO until all of them are there: fewer raise nothing.
@@ -370,10 +390,22 @@ int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_
         ctrlr0 |= reg::CTRLR0_SCPH;
     }
 
+    uintptr_t port = 0u;
+    if (cfg->cs != KOS_SPI_CS_NONE)
+    {
+        port = port_of(row_of(b)->chip_selects[cfg->cs].pin);
+    }
+    uint32_t const port_word = static_cast<uint32_t>(port >> PORT_SHIFT);
+    if ((static_cast<uintptr_t>(port_word) << PORT_SHIFT) != port)
+    {
+        return -KOS_ENOTSUP;
+    }
+
     *d = {};
     d->bus = b;
     d->hz = clk / divider;
     d->prog[PROG_CLOCKING] = ctrlr0 | (divider << 16);
+    d->prog[PROG_PORT] = port_word;
     d->cs = cfg->cs;
     d->mode = cfg->mode;
     d->word_bits = bits;
@@ -383,6 +415,12 @@ int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_
 int32_t select(struct kos_spi_device* d)
 {
     uintptr_t const regs = d->bus->regs;
+    // SER is clear at rest. Set, a thread that ended in a transfer left the block enabled, or a chip select asserted.
+    if (r32(regs + reg::REG_SER) != 0u)
+    {
+        chip_selects_release(d->bus);
+        stop(regs);
+    }
     // The clock is at this device's idle level before its chip select falls.
     r32(regs + reg::REG_CTRLR0) = d->prog[PROG_CLOCKING] & 0xFFFFu;
     r32(regs + reg::REG_BAUDR) = d->prog[PROG_CLOCKING] >> 16;
@@ -390,7 +428,8 @@ int32_t select(struct kos_spi_device* d)
     r32(regs + reg::REG_SSIENR) = reg::SSIENR_SSI_EN;
     if (d->cs != KOS_SPI_CS_NONE)
     {
-        chip_select_assert(d->bus, d->cs);
+        struct kos_gpio const cs = chip_select_of(d);
+        kos_gpio_clear(&cs, cs.mask);
     }
     return 0;
 }
@@ -416,18 +455,17 @@ void release(struct kos_spi_device* d)
 {
     if (d->cs != KOS_SPI_CS_NONE)
     {
-        chip_select_release(d->bus, d->cs);
+        struct kos_gpio const cs = chip_select_of(d);
+        kos_gpio_set(&cs, cs.mask);
     }
     stop(d->bus->regs);
+    r32(d->bus->regs + reg::REG_SER) = 0u; // last: still set, it is the mark of what a thread that ended left
 }
 
 int32_t bus_close(struct kos_spi_bus* b)
 {
     stop(b->regs);
-    for (uint32_t i = 0u; row_of(b) != nullptr and i < row_of(b)->chip_select_count; i++)
-    {
-        chip_select_release(b, i);
-    }
+    chip_selects_release(b);
     return kos_periph_disable(b->window);
 }
 
