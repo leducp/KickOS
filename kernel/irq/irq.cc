@@ -321,10 +321,8 @@ namespace kickos
             {
                 return;
             }
-            Task* const payer = &k.tasks()[b->payer - 1];
-            task_irq_retiring(payer)->unlink(&b->retiring);
+            task_irq_retiring(&k.tasks()[b->payer - 1])->unlink(&b->retiring);
             b->payer = 0;
-            task_irq_retired(payer);
         }
 
         void pub_reclaim(int slot)
@@ -1059,6 +1057,14 @@ namespace kickos
         IrqLock lock;
         pub_drain();
         return not irq_line_retiring(line);
+    }
+
+    bool irq_task_settled(Task const* t)
+    {
+        IrqLock lock;
+        pub_drain();
+        HeadList const* const retiring = task_irq_retiring(t);
+        return retiring == nullptr or retiring->head == nullptr;
     }
 
     bool irq_retire_serve(Held)

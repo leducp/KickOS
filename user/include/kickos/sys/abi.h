@@ -360,7 +360,7 @@ enum kos_task_state
 {
     KOS_TASK_LIVE = 1 << 0,  // it has members
     KOS_TASK_READY = 1 << 1, // a member has waited on its ready endpoint since it last emptied
-    KOS_TASK_DEAD = 1 << 2,  // it is empty and every member's teardown is done: its death
+    KOS_TASK_DEAD = 1 << 2,  // nothing of it is left but its status: its death
     KOS_TASK_ENDED = 1 << 3  // its status is set and it takes no member; set by its death too
 };
 
@@ -727,9 +727,8 @@ struct kos_task_params
     uint16_t const* cap_dest;
     // The task's windows, admitted in this order, each at its place in the list.
     struct kos_window const* windows;
-    // The pins the task holds until it, or a task that lent them, is dead, each a kos_pin_t the
-    // creator's task holds and lends. A creator holding KOS_AUTH_PINS, the init, gives free pins
-    // instead.
+    // The pins the task holds until it is dead, each a kos_pin_t the creator's task holds and
+    // lends. A creator holding KOS_AUTH_PINS, the init, gives free pins instead.
     uint16_t const* pins;
     // The entry thread's stack, as kos_thread_params' stack_base, or NULL for the kernel's.
     void* stack;

@@ -1665,8 +1665,8 @@ namespace kickos
                 on_window(nullptr);
                 EXPECT_EQ(g_span.windows, 3u) << "a window after each pass";
                 EXPECT_EQ(g_span.most, ASPACE_MAP_PASS_PAGES);
-                ASSERT_NE(domain_space(d), nullptr) << "fixture: the creator hold kept no space";
-                EXPECT_EQ(space_mapped(d, blk), 0u);
+                EXPECT_EQ(g_span.last, 0u) << "left to the one step that ends the space";
+                EXPECT_EQ(domain_space(d), nullptr) << "the owner's hold kept the space";
                 for (uint32_t i = 0; GetParam() == Trim::OWNED and i < LONG_PAGES; i++)
                 {
                     EXPECT_FALSE(frame_taken(aspace_frame_of(blk) + i * G)) << "page " << i;
@@ -1677,7 +1677,6 @@ namespace kickos
                 }
                 size_t const doubles = host_pool_double_frees();
                 ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_KILL, h), 0u);
-                EXPECT_EQ(domain_space(d), nullptr);
                 EXPECT_EQ(host_pool_double_frees(), doubles);
                 for (uint32_t i = 0; GetParam() == Trim::HANDOFF and i < LONG_PAGES; i++)
                 {
@@ -2007,6 +2006,7 @@ namespace kickos
                 Task const* const own = g_victim->task;
                 Task const* const built = record_of(g_victim).building;
                 ASSERT_NE(built, nullptr);
+                Domain const* const lender = task_domain(own);
                 kernel().live++; // the system goes on
                 running() = g_victim;
                 run_exit(KOS_EXIT_CANCELLED);
@@ -2015,16 +2015,8 @@ namespace kickos
                 EXPECT_TRUE(g_kept) << "another thread's end took the half-built task";
                 EXPECT_FALSE(task_owned_by(built, own));
                 EXPECT_EQ(building_over(blk), nullptr);
-                Domain const* const left = task_domain(own);
-                ASSERT_NE(left, nullptr) << "fixture: its owner's hold kept no space";
-                EXPECT_EQ(left->refcount, 1u) << "the built task's window still holds its lender";
-                for (Domain const& d : kernel().domains())
-                {
-                    if (&d != left)
-                    {
-                        EXPECT_EQ(domain_space(&d), nullptr) << "the built task's space stayed";
-                    }
-                }
+                EXPECT_EQ(lender->refcount, 0u) << "the built task's window still holds its lender";
+                EXPECT_EQ(domain_spaces_held(), 0u) << "the built task's space stayed";
                 EXPECT_EQ(host_pool_double_frees(), 0u);
             }
 

@@ -316,14 +316,6 @@ namespace kickos
         }
     }
 
-    void domain_retire_space(Domain* d)
-    {
-        if (d != nullptr)
-        {
-            aspace_release_runs(d->space, &d->ranges);
-        }
-    }
-
     Domain* domain_retire_handoff(Domain* d)
     {
         if (d == nullptr or d->borrowed_from == nullptr)

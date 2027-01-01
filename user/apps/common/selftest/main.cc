@@ -8921,7 +8921,7 @@ namespace
 
 #if KICKOS_HAVE_MPU || defined(KICKOS_SELFTEST_SPARE_DEV)
     // The end of a task ends the tasks it owns, whichever of its threads made them. peer0's worker
-    // starts peer1 and ends; peer1 lives on until peer0 ends.
+    // starts peer1 and ends; peer1 lives on until peer0 ends, and is gone once peer0 is dead.
 #if KICKOS_SELFTEST_PEER
     int32_t g_eo_started = -99;
     void eo_maker(void*)
@@ -8941,28 +8941,48 @@ namespace
         return 0;
     }
 #endif
+    // Above every peer, so nothing of them runs between the report and the create.
+    struct EoRun
+    {
+        kos_task_t owner, next;
+        kos_cap_t release, note;
+        int dead, again;
+    };
+    void eo_watcher(void* arg)
+    {
+        EoRun* const r = static_cast<EoRun*>(arg);
+        uint32_t bits = 0;
+        r->dead = kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, r->owner, r->note, nullptr);
+        (void)kos_notify(r->release);
+        if (r->dead == 0)
+        {
+            r->dead = kos_notify_wait(r->note, 1u, after_us(STALL_TOLERANT_US), &bits);
+        }
+        r->again = PeerRun("nop").try_start("peer1", &r->next);
+    }
     void t_task_ends_with_its_owner()
     {
-        TAP_ASK(.tasks = 2, .endpoints = 1, .notifies = 2, .peer_workers = 1);
+        TAP_ASK(.workers = 1, .tasks = 2, .endpoints = 1, .notifies = 2, .peer_workers = 1);
+        static EoRun r;
+        r = {KOS_TASK_NONE, KOS_TASK_NONE, KOS_CAP_NONE, KOS_CAP_NONE, -99, -99};
+        kos::thread::Handle w;
         kos_cap_t ep = KOS_CAP_NONE;
-        kos_cap_t release = KOS_CAP_NONE;
-        kos_task_t owner = KOS_TASK_NONE;
-        kos_task_t next = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.cap(&release) and hold.task(&owner) and hold.task(&next));
-        TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_notify_create(&release) == 0);
-        kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}, {release, KOS_CAP_WAIT}};
-        TAP_CHECK(PeerRun("eo").caps(caps, 2).start(&owner) == 0);
+        TAP_HOLD(hold.cap(&ep) and hold.cap(&r.release) and hold.task(&r.owner) and hold.task(&r.next)
+                 and hold.notify(&r.note) and hold.thread(&w));
+        TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_notify_create(&r.release) == 0);
+        kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}, {r.release, KOS_CAP_WAIT}};
+        TAP_CHECK(PeerRun("eo").caps(caps, 2).start(&r.owner) == 0);
         int32_t started = -99;
         TAP_CHECK(report_await(ep, &started, sizeof(started)));
         TAP_CHECK(started == 0);
-        PeerRun again("nop");
-        TAP_CHECK(again.try_start("peer1", &next) == -KOS_EBUSY);
-        TAP_CHECK(kos_notify(release) == 0);
-        TAP_CHECK(peer_dead_status(owner) == 0);
-        again.p.instance = "peer1";
-        TAP_CHECK(again.start(&next) == 0);
-        TAP_CHECK(peer_dead_status(next) == 0);
+        TAP_CHECK(PeerRun("nop").try_start("peer1", &r.next) == -KOS_EBUSY);
+        TAP_CHECK(kos_notify_create(&r.note) == 0);
+        w = kos::thread::create(eo_watcher, &r, "eowt", 14);
+        TAP_CHECK(w.valid());
+        TAP_CHECK(thread_end(&w) == 0);
+        TAP_CHECK(r.dead == 0 and r.again == 0);
+        TAP_CHECK(peer_dead_status(r.next) == 0);
     }
 #endif
 

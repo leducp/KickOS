@@ -938,21 +938,22 @@ namespace selftest
     // Minimum expected cost: one root, two image tables and one private data page.
     constexpr uint32_t CHURN_MIN_FRAMES = 4;
 
-    // `held` is read with the space ALIVE and before its entry runs, so it is the space's own
-    // cost.
-    bool churn_cycle(uint32_t* held)
+    // The frames free with the space alive in *held, and in *dead once its task is, whose record
+    // the creator still holds.
+    bool churn_cycle(uint32_t* held, uint32_t* dead)
     {
         kos_task_t t = KOS_TASK_NONE;
-        if (PeerRun("nop").start(&t) != 0)
+        if (PeerRun("hold").start(&t) != 0)
         {
             return false;
         }
-        if (held != nullptr)
+        *held = mem_count(KOS_MEM_FRAMES_FREE);
+        if (task_end(&t) != 0 or PeerRun("nop").start(&t) != 0)
         {
-            *held = mem_count(KOS_MEM_FRAMES_FREE);
+            return false;
         }
         bool const joined = peer_dead_status(t) == 0;
-        // Drop the creator hold before checking reclamation; thread exit leaves it live.
+        *dead = mem_count(KOS_MEM_FRAMES_FREE);
         bool const reaped = task_end(&t) == 0;
         return joined and reaped;
     }
@@ -961,14 +962,16 @@ namespace selftest
     {
         TAP_ASK(.workers = 1, .tasks = 1);
         // Warm up first: initial mappings allocate intermediate tables retained for reuse.
-        TAP_CHECK(churn_cycle(nullptr));
+        uint32_t held = 0;
+        uint32_t dead = 0;
+        TAP_CHECK(churn_cycle(&held, &dead));
         uint32_t const frames0 = mem_count(KOS_MEM_FRAMES_FREE);
         uint32_t const roots0 = mem_count(KOS_MEM_SPACES_HELD);
         uint32_t low = frames0;
         for (int i = 0; i < 4; i++)
         {
-            uint32_t held = frames0;
-            TAP_CHECK(churn_cycle(&held));
+            TAP_CHECK(churn_cycle(&held, &dead));
+            TAP_CHECK(dead == frames0);
             if (held < low)
             {
                 low = held;

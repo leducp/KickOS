@@ -239,18 +239,19 @@ namespace kickos
             return p;
         }
 
-        // What the watches on ended task `r`'s death lend its threads, the highest waiter parked
-        // on a bit its TASK watch or an INSTANCE watch armed on its declaration, or on that of
-        // the ended task which owns it, raises; 0 for a task that has not ended, after one flag test.
+        // What the watches on ended task `r`'s death, and on that of each ended task above it, which
+        // waits for `r`'s, lend its threads: the highest waiter parked on a bit a TASK watch or an
+        // INSTANCE watch of one of them raises; 0 for a task that has not ended, after one flag test.
         __attribute__((always_inline)) inline uint8_t task_lend(Task const* r)
         {
-            if (not task_ended(r))
+            uint8_t p = 0;
+            while (task_ended(r))
             {
-                return 0;
+                p = task_watch_lend(r, p);
+                p = decl_lend(task_decl_of(r), p);
+                r = task_owner(r);
             }
-            uint8_t p = task_watch_lend(r, 0);
-            p = decl_lend(task_decl_of(r), p);
-            return decl_lend(task_owner_decl_of(r), p);
+            return p;
         }
 
         // The task whose ending lends to `t`: its own, or, for the last member's sweep, whose
@@ -320,7 +321,8 @@ namespace kickos
 
     // The single effective-priority funnel. Runs under IrqLock on every mutex unlock,
     // reply and close, so NO term added here may walk the capability table: the watch term walks
-    // only the watches armed on one declaration, and only for a thread of an ended task.
+    // only the watches on the thread's task and on each ended task above it, and only where its own
+    // has ended.
     [[gnu::hot]]
     uint8_t thread_effective_prio(Thread* t)
     {
@@ -394,9 +396,9 @@ namespace kickos
             }
         }
 
-        // Each task a watch waiter's move marked has its threads recomputed, which can move
-        // another waiter and mark another task. One priority change moves every thread the same
-        // way, up or down, so a drain ends.
+        // Each task a watch waiter's move marked has its threads recomputed, then each ending task
+        // it owns, which can move another waiter and mark another task. One priority change moves
+        // every thread the same way, up or down, so a drain ends.
         void pi_drain_deaths(Held held)
         {
             Kernel& k = kernel();
@@ -416,6 +418,7 @@ namespace kickos
                         Thread* const o = KICKOS_CONTAINER_OF(n, Thread, member);
                         pi_settle_from(o, lent_prio(o, lend), held);
                     }
+                    task_watch_lend_owe_below(&t);
                 }
             }
         }

@@ -521,7 +521,6 @@ namespace kickos
     }
 
     // No fake domain holds a space.
-    void domain_retire_space(Domain*) {}
     Domain* domain_retire_handoff(Domain*) { return nullptr; }
     void domain_shed(Domain*) {}
 #endif

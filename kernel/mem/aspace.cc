@@ -2121,7 +2121,9 @@ namespace kickos
         activate_locked(space);
     }
 
-    void aspace_release_runs(struct arch_aspace* space, VirtualRanges* ranges)
+    // Unmap every frame run the space maps and drop each mapping's reference. Caller holds
+    // IrqLock.
+    static void aspace_release_runs(struct arch_aspace* space, VirtualRanges* ranges)
     {
         for (size_t i = 0; space != nullptr and ranges != nullptr and i < VirtualRanges::capacity();
              i++)

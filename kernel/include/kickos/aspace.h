@@ -158,10 +158,6 @@ namespace kickos
     // Free the frames of the reservation in slot `i` a shed space names, and forget it.
     void aspace_shed_free(VirtualRanges* ranges, size_t i);
 
-    // Unmap every frame run the space maps and drop each mapping's reference. Caller holds
-    // IrqLock.
-    void aspace_release_runs(struct arch_aspace* space, VirtualRanges* ranges);
-
     // Whether every live mapping of [pa, pa + pages granules) in any space, `self` aside, carries
     // `memtype`: one block mapped cacheable in one place and not in another is incoherent.
     bool aspace_frames_type_ok(arch_phys_addr_t pa, size_t pages, uint8_t memtype,

@@ -163,9 +163,8 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       - The death of one thread still answers its open call and leaves the endpoints it serves.
       - A switch inside one task could load the stack region alone. It needs a change in each MPU backend.
 - [ ] **M11.9.2:**
-      - Above one core `KOS_TASK_DEAD` waits until the task's last line has retired, and a create moves a line to
-        the child instead of copying it.
-      - The late report may run in the interrupt from another core, which must not free an address space.
+      - Every watcher of a task is told, and `KOS_WATCH_INSTANCE` leaves: a create that follows `KOS_TASK_DEAD` is
+        never refused for what the dead one left.
 - [ ] **M11.9.3:**
       - On a board with an MMU the compose tool sums pages and RAM bytes, which it does not today. On every
         board it adds a creator's children to its share.
@@ -177,7 +176,7 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 
 ### Time spent with interrupts masked
 
-- [ ] **A task's final teardown in bounded passes.** `arch_aspace_destroy`, called from `free_task`,
+- [ ] **A task's final teardown in bounded passes.** `arch_aspace_destroy`, called from `task_release`,
       frees the image's mapping, the stacks and the tables in one step with interrupts masked, and
       `aspace_image_seed` and `data_map` map a whole image in one step on every create. A task that
       faults and is restarted again and again charges both to every other task of its core. Use the

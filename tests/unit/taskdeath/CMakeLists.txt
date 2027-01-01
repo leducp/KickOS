@@ -7,7 +7,7 @@
 # the claim is about ORDER, which has no on-target observable. sweep_wait.cc runs one member's
 # whole exit inside another's sweep gap, an interleaving one core reaches only through a wake.
 kickos_add_unit_test(NAME task_death SOURCES group_kill.cc owner_hold.cc sweep_wait.cc
-  slay_walk.cc
+  slay_walk.cc death_order.cc
   LIBRARIES kickos_kseam)
 
 # Waiters on a death's watch timing out in one timer interrupt, over the real time.cc: the members

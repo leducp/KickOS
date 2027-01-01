@@ -88,6 +88,7 @@ namespace kickos
             Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
             Task* const group = create_for(creator);
             ASSERT_NE(group, nullptr);
+            creator->task_role = TASK_ROLE_ENTRY;
             Task* const owner = creator->task;
             size_t const decl = static_cast<size_t>(KICKOS_SEAM_TASKS - (owner - kernel().tasks().base));
             Thread* const member = seat_pool(SLOT_MEMBER, PRIO_LOW);
@@ -102,6 +103,123 @@ namespace kickos
             EXPECT_EQ(task_resolve(handle), nullptr);
             EXPECT_FALSE(task_owned_by(group, owner));
             EXPECT_EQ(task_decl_state(decl), 0);
+        }
+
+        namespace
+        {
+            // `depth` tasks, each owned by the one before it, the first by `creator`'s, each with one
+            // thread, from SLOT_MEMBER up.
+            constexpr int DEPTH = 3;
+            struct Chain
+            {
+                Task* task[DEPTH] = {};
+                Thread* thread[DEPTH] = {};
+                kos_task_t handle[DEPTH] = {};
+            };
+
+            Chain chain_under(Thread* creator)
+            {
+                Chain c;
+                Thread* above = creator;
+                for (int i = 0; i < DEPTH; i++)
+                {
+                    c.task[i] = create_for(above);
+                    c.thread[i] = seat_pool(SLOT_MEMBER + i, PRIO_LOW);
+                    join_task(c.thread[i], c.task[i]);
+                    c.thread[i]->task_role = TASK_ROLE_ENTRY;
+                    c.handle[i] = task_handle(c.task[i]);
+                    above = c.thread[i];
+                }
+                return c;
+            }
+
+            int state_of(Thread* owner, kos_task_t t)
+            {
+                kernel().current(kickos_kernel_core()) = owner;
+                int32_t status = 0;
+                return task_state_call(t, &status);
+            }
+
+            size_t decl_of(Task const* t)
+            {
+                return static_cast<size_t>(KICKOS_SEAM_TASKS - (t - kernel().tasks().base));
+            }
+        }
+
+        // Each thread leaves before the tasks its own one owned: the last of the last child reports
+        // them all.
+        TEST_F(OwnerHold, a_task_is_dead_once_every_task_below_it_is_gone)
+        {
+            bystander();
+            Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
+            Chain const c = chain_under(creator);
+            int note = 0;
+            {
+                IrqLock lock;
+                (void)notification_for(creator->task, &note);
+                task_watch_arm(c.task[0], note, 0u, KOS_TASK_DEAD, lock);
+            }
+            Notification const* const n = kernel().notifies.resolve(note);
+
+            exits(c.thread[0]);
+            EXPECT_EQ(state_of(creator, c.handle[0]), KOS_TASK_ENDED) << "dead over a live grandchild";
+            EXPECT_EQ(n->pending, 0u);
+            EXPECT_EQ(task_decl_state(decl_of(c.task[0])), -KOS_EAGAIN);
+
+            exits(c.thread[1]);
+            EXPECT_EQ(state_of(creator, c.handle[0]), KOS_TASK_ENDED) << "dead over a live grandchild";
+            EXPECT_EQ(task_owned_by(c.task[1], c.task[0]), true) << "its number went to another task";
+            EXPECT_EQ(n->pending, 0u);
+
+            exits(c.thread[2]);
+            EXPECT_EQ(state_of(creator, c.handle[0]), KOS_TASK_DEAD | KOS_TASK_ENDED);
+            EXPECT_EQ(n->pending, 1u);
+            for (int i = 0; i < DEPTH; i++)
+            {
+                EXPECT_EQ(task_decl_state(decl_of(c.task[i])), 0) << "level " << i;
+            }
+            EXPECT_EQ(task_resolve(c.handle[1]), nullptr);
+            EXPECT_EQ(task_resolve(c.handle[2]), nullptr);
+        }
+
+        // The other order: each child is gone while its owner's last thread still tears down.
+        TEST_F(OwnerHold, a_child_gone_first_leaves_the_report_to_its_owner)
+        {
+            bystander();
+            Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
+            Chain const c = chain_under(creator);
+            {
+                IrqLock lock;
+                task_drop_hold(c.task[1], lock);
+            }
+            exits(c.thread[2]);
+            exits(c.thread[1]);
+            EXPECT_EQ(task_resolve(c.handle[1]), nullptr);
+            EXPECT_EQ(state_of(creator, c.handle[0]), KOS_TASK_LIVE) << "a child's death ended its owner";
+
+            exits(c.thread[0]);
+            EXPECT_EQ(state_of(creator, c.handle[0]), KOS_TASK_DEAD | KOS_TASK_ENDED);
+        }
+
+        // Let go of between its last thread and its last child: the record stays, for the child
+        // names it.
+        TEST_F(OwnerHold, a_kill_of_a_task_that_waits_for_its_children_frees_it_with_the_last)
+        {
+            bystander();
+            Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
+            Chain const c = chain_under(creator);
+            exits(c.thread[0]);
+            {
+                IrqLock lock;
+                task_drop_hold(c.task[0], lock);
+            }
+            EXPECT_EQ(task_resolve(c.handle[0]), c.task[0]);
+            EXPECT_EQ(task_decl_state(decl_of(c.task[0])), -KOS_EAGAIN);
+
+            exits(c.thread[1]);
+            exits(c.thread[2]);
+            EXPECT_EQ(task_resolve(c.handle[0]), nullptr);
+            EXPECT_EQ(task_decl_state(decl_of(c.task[0])), 0);
         }
 
         // No member to hold it, so the drop frees the slot outright. The generation bump is

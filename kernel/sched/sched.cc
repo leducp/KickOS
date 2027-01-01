@@ -1048,12 +1048,10 @@ namespace kickos
 
         // The dying thread leaves its task. Inlined as leave_locked.
         inline __attribute__((always_inline)) void release_locked(Thread* c, Task** left_task,
-                                                                  uint16_t* left_gen,
                                                                   bool* emptied_task, Held lock)
         {
             // Capture task identity before retiring membership.
             *left_task = c->task;
-            *left_gen = task_gen(c->task);
             *emptied_task = task_release(c->task, lock);
             // Clear the task pointer if this death empties the group, since its slot
             // may be freed during teardown gaps.
@@ -1074,8 +1072,6 @@ namespace kickos
                 return true;
             }
             Task* const left = task_owned_next(emptied);
-            // Not from a callee: it may release a space, the deepest chain of the exit stubs, which
-            // the trap stack reservations bound.
             task_drop_hold(left, lock);
             return left != nullptr;
         }
@@ -1083,10 +1079,9 @@ namespace kickos
         void exit_current(int code, ExitCause cause, IrqLock* held)
         {
             Thread* c = nullptr;
-            // Save the task pointer across preemptible teardown. Identity remains valid
-            // because task_resolve rejects slots without an owner.
+            // Save the task pointer across preemptible teardown: its slot is not seated again while
+            // this thread sweeps.
             Task* left_task = nullptr;
-            uint16_t left_gen = 0;
             bool emptied_task = false;
             int slot = -1;
             bool split = false;
@@ -1168,7 +1163,7 @@ namespace kickos
                 if (not split)
                 {
                     leave_locked(c, lock);
-                    release_locked(c, &left_task, &left_gen, &emptied_task, lock);
+                    release_locked(c, &left_task, &emptied_task, lock);
                 }
             }
             // Ended only past `dying`, so a cancel read under the caller's bracket reaches the
@@ -1208,7 +1203,7 @@ namespace kickos
                 }
                 {
                     IrqLock lock;
-                    release_locked(c, &left_task, &left_gen, &emptied_task, lock);
+                    release_locked(c, &left_task, &emptied_task, lock);
                 }
             }
 #endif
@@ -1227,6 +1222,15 @@ namespace kickos
             // The last thread of its task closes every cap the task holds, else object references
             // leak (destroy-on-last-close).
             cap_teardown(c, emptied);
+            // A handler of its lines on another core may end by writing its device.
+            while (emptied != nullptr and not irq_task_settled(emptied))
+            {
+#if KICKOS_ARCH_IRQ_WINDOW
+                arch_irq_window();
+#endif
+            }
+            // In a hold of its own: a pass over every pin of the chip.
+            task_pins_return(emptied);
             {
                 IrqLock lock;
                 Kernel& k = kernel();
@@ -1245,9 +1249,6 @@ namespace kickos
                 {
                     k.live--;
                 }
-                // By the last member to finish its sweep, so a watch it raises and a restart the
-                // report prompts find everything the task's threads held already free.
-                bool const task_dead = task_sweep_done(left_task);
                 // EXITED suppresses switching while this loop scans ThreadPool for joiners.
                 for (int s = 0; s < k.threads.next; s++)
                 {
@@ -1259,10 +1260,7 @@ namespace kickos
                         thread_abort_park(w, 0, lock);
                     }
                 }
-                if (task_dead)
-                {
-                    task_report_death(left_task, left_gen, lock);
-                }
+                task_sweep_done(left_task, lock);
                 if (k.live == 0)
                 {
                     // The init's end is what ended the others.
