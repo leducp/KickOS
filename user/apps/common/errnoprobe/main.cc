@@ -314,18 +314,17 @@ namespace
         g_fast.server_addr = errno_addr();
         g_fast.server_provoked = provoke(1); // EINVAL
         unsigned char buf[KOS_CALL_REG_BYTES];
-        struct kos_recv_info info = {};
         g_fast_ready.post();
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_fast_ep, 0, KOS_NEVER);
-        g_fast.recv_rc = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-        info = opts.info;
+        struct kos_recv r = {};
+        r.until = KOS_NEVER;
+        r.ep = g_fast_ep;
+        g_fast.recv_rc = kos_recv(buf, sizeof(buf), &r);
         // The first thing this thread does after the fastpath put it back on the CPU.
         g_fast.server_in_dispatch = errno;
-        if (info.reply_to != KOS_REPLY_NONE)
+        if (r.reply_to != KOS_REPLY_NONE)
         {
             g_fast.was_a_call = 1;
-            g_fast.reply_rc = kos_reply(info.reply_to, buf, 4);
+            g_fast.reply_rc = kos_reply(r.reply_to, buf, 4);
         }
         g_fast.server_done = 1;
         g_fast_done.post();

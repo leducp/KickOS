@@ -204,7 +204,7 @@ namespace kickos
                 memcpy(&g_mem[PAGE + 64], g_bytes, LEN);
                 dcache_reset(g_bytes);
                 UserOwner const o = user_space_of(owner_);
-                ASSERT_TRUE(ep_copy(o, user(PAGE + 8), o, user(PAGE + 64), LEN));
+                ASSERT_EQ(ep_copy(o, user(PAGE + 8), o, user(PAGE + 64), LEN), CopyRefused::NONE);
                 EXPECT_EQ(memcmp(&g_mem[PAGE + 8], g_bytes, LEN), 0);
                 ASSERT_EQ(dcache_count(), 3u);
                 expect_op(0, PAGE + 64, LEN, true);
@@ -221,7 +221,7 @@ namespace kickos
                 ASSERT_TRUE(kaccess_to_user(o, user(8), g_bytes, LEN));
                 ASSERT_TRUE(kaccess_from_user(out, o, user(64), LEN));
                 ASSERT_TRUE(kaccess_word_to_user(o, user(128), &word));
-                ASSERT_TRUE(ep_copy(o, user(256), o, user(64), LEN));
+                ASSERT_EQ(ep_copy(o, user(256), o, user(64), LEN), CopyRefused::NONE);
                 EXPECT_EQ(memcmp(&g_mem[256], g_bytes, LEN), 0);
                 EXPECT_EQ(dcache_count(), 0u);
             }

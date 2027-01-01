@@ -298,9 +298,8 @@ namespace selftest
         TAP_CHECK(live == named);
         // Far endpoints have only CAP_SIGNAL, so receive resolution must fail.
         char rbuf[AMP_FAR_LEN];
-        struct kos_reply_recv_opts fo;
-        kos_reply_recv_opts_init(&fo, eps[first], KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, rbuf, kos_call_lens_pack(0, sizeof(rbuf)), &fo)
+        struct kos_recv fo = recv_on(eps[first], after_us(STALL_TOLERANT_US));
+        TAP_CHECK(recv_bytes(rbuf, sizeof(rbuf), &fo)
                   == -KOS_EACCES);
 
         unsigned echoed = 0;
@@ -431,20 +430,18 @@ namespace selftest
             {
                 TAP_CHECK(kos_amp_port_is_local(node, port) == 1);
                 // Resolves with the wait right, so the receive parks and times out.
-                struct kos_reply_recv_opts opts = {};
+                struct kos_recv opts = {};
                 opts.until = after_us(AMP_SEAT_PROBE_US);
                 opts.ep = cap;
-                TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, probe, kos_call_lens_pack(0, sizeof(probe)), &opts) == -KOS_ETIMEDOUT);
+                TAP_CHECK(recv_bytes(probe, sizeof(probe), &opts) == -KOS_ETIMEDOUT);
                 local++;
             }
             else
             {
                 TAP_CHECK(kos_amp_port_is_local(node, port) == 0);
                 // Far endpoints have only CAP_SIGNAL, so receive resolution must fail.
-                struct kos_reply_recv_opts po;
-                kos_reply_recv_opts_init(&po, cap, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-                TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, probe,
-                                         kos_call_lens_pack(0, sizeof(probe)), &po)
+                struct kos_recv po = recv_on(cap, after_us(STALL_TOLERANT_US));
+                TAP_CHECK(recv_bytes(probe, sizeof(probe), &po)
                           == -KOS_EACCES);
                 far++;
             }
@@ -492,9 +489,8 @@ namespace selftest
         }
         char body[4] = {};
         TAP_CHECK(kos_send(KOS_CAP_NONE, body, sizeof(body), KOS_NEVER) == -KOS_EBADF);
-        struct kos_reply_recv_opts uo;
-        kos_reply_recv_opts_init(&uo, KOS_CAP_NONE, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, body, kos_call_lens_pack(0, sizeof(body)), &uo)
+        struct kos_recv uo = recv_on(KOS_CAP_NONE, after_us(STALL_TOLERANT_US));
+        TAP_CHECK(recv_bytes(body, sizeof(body), &uo)
                   == -KOS_EBADF);
         tap::diag("unnamed crossing: port %u is named for no node, and its capability is none",
                   static_cast<unsigned>(unnamed));

@@ -13,7 +13,7 @@
 # static_assert on it, so this library is also what proves that assert is silent at the one
 # posture the fastpath is admitted at.
 #
-# syscall_mem.cc comes along because ep_copy and write_recv_info are the fastpath's only calls
+# syscall_mem.cc comes along because ep_copy and write_recv_out are the fastpath's only calls
 # into the memory layer and its refusal is one of the paths below; fast_seam.cc answers what
 # that file and the forced arm leave undefined.
 kickos_add_kseam(kickos_kseam_fastpath

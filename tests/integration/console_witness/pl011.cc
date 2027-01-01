@@ -79,19 +79,20 @@ int main(int, char** argv)
     }
     uintptr_t const base = reinterpret_cast<uintptr_t>(window.address);
     write_text(base, "pl011: serving\n");
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = ep;
     char msg[KOS_EP_MSG_MAX];
     uint32_t served = 0;
     while (served < WRITES)
     {
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
-        if (n < 0)
+        int const rc = kos_recv(msg, sizeof(msg), &r);
+        if (rc != 0)
         {
-            return -n;
+            return -rc;
         }
-        bool const writer = kos_badge_grants(opts.info.badge, KOS_RIGHT_WRITE);
-        if (opts.info.reply_to != KOS_REPLY_NONE)
+        bool const writer = kos_badge_grants(r.badge, KOS_RIGHT_WRITE);
+        if (r.reply_to != KOS_REPLY_NONE)
         {
             struct kos_uart_rsp rsp = {};
             rsp.status = -KOS_ENOSYS;
@@ -99,15 +100,15 @@ int main(int, char** argv)
             {
                 rsp.status = -KOS_EACCES;
             }
-            else if (static_cast<size_t>(n) >= sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
+            else if (r.len >= sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
             {
                 rsp.status = drain(base);
             }
-            (void)kos_reply(opts.info.reply_to, &rsp, sizeof(rsp));
+            (void)kos_reply(r.reply_to, &rsp, sizeof(rsp));
         }
-        else if (writer and n != 0)
+        else if (writer and r.len != 0u)
         {
-            write(base, msg, static_cast<size_t>(n));
+            write(base, msg, r.len);
             served++;
         }
     }

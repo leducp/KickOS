@@ -12,22 +12,20 @@
 
 int main(int, char**)
 {
-    kos_cap_t const ep = kickos::apps::served("/svc/note");
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = kickos::apps::served("/svc/note");
     uint32_t told = 0u;
     while (true)
     {
         uint32_t msg = 0u;
-        opts.info.reply_to = KOS_REPLY_NONE;
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, &msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
-        if (n < 0 or opts.info.reply_to == KOS_REPLY_NONE)
+        if (kos_recv(&msg, sizeof(msg), &r) != 0 or r.reply_to == KOS_REPLY_NONE)
         {
             continue;
         }
         uint32_t const asked = msg;
         msg = told;
-        (void)kos_reply(opts.info.reply_to, &msg, sizeof(msg));
+        (void)kos_reply(r.reply_to, &msg, sizeof(msg));
         if (asked == 0u)
         {
             continue;

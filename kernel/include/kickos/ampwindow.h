@@ -226,14 +226,10 @@ namespace kickos
         constexpr uint32_t REPLY_REFUSED = 1u;
         static_assert(REPLY_REFUSED != KOS_BADGE_NONE, "a refusal is not an answer");
         // A reply's badge where the answer's bytes could not be read, or the request's could not
-        // be landed: its caller is answered -KOS_EFAULT, as the local rendezvous answers both ends
-        // of a refused copy.
+        // be landed: its caller is answered -KOS_EFAULT.
         constexpr uint32_t REPLY_FAULTED = 2u;
         static_assert(REPLY_FAULTED != KOS_BADGE_NONE and REPLY_FAULTED != REPLY_REFUSED,
                       "a fault is neither an answer nor a refusal");
-        // A reply's badge where the receiver the call met took no metadata: the caller is answered
-        // -KOS_ENOTSUP, as a local one is.
-        constexpr uint32_t REPLY_NO_CALLS = 3u;
 
         // A CALL ring is split into LANES, one per port the partition names its receiving node,
         // each owning an equal power-of-two run of the ring's slots with a head and a tail of its
@@ -531,8 +527,8 @@ namespace kickos
         // peer read a ring it has stopped reading.
         void inbound_reply(uint32_t token, void const* payload, uint32_t len);
 
-        // Answer the record `token` names `word`: REPLY_REFUSED or REPLY_NO_CALLS.
-        void inbound_refuse(uint32_t token, uint32_t word);
+        // Answer the record `token` names REPLY_REFUSED.
+        void inbound_refuse(uint32_t token);
 
         // Answer the record `token` names REPLY_FAULTED.
         void inbound_fault(uint32_t token);

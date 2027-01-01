@@ -72,9 +72,10 @@ int main(int, char**)
     }
     // The child wrote A: the control half passed.
     uint8_t mark = 0;
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, done, KOS_RECV_NO_INFO, kos::after(REPORT));
-    (void)kos_reply_recv(KOS_REPLY_NONE, &mark, kos_call_lens_pack(0, sizeof(mark)), &opts);
+    struct kos_recv r = {};
+    r.until = kos::after(REPORT);
+    r.ep = done;
+    (void)kos_recv(&mark, sizeof(mark), &r);
     if (mark != 1)
     {
         kos::print("[rootfault] ERROR: the child never reported\n");

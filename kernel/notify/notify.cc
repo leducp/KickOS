@@ -103,7 +103,7 @@ namespace kickos
             if (t->wait_kind == WAIT_EP_RECV)
             {
                 t->wait_queue->unlink(&t->link);
-                t->wait_result = -KOS_ENOTIFY;
+                t->wait_result = RECV_NOTIFIED;
             }
             t->clear_wait_edge();
             if (lend_owe(n))
@@ -428,6 +428,7 @@ namespace kickos
     bool notify_window_open(Thread* c, Notification* n, uint32_t mask, Held held)
     {
         c->notify_on = n;
+        c->notify_bits = 0; // what notify_thread_ended gives back until a park is handed some
         irq_signallers_rearm(n, mask, held);
         return (n->pending & mask) != 0u;
     }
@@ -441,7 +442,7 @@ namespace kickos
         }
         if ((n->pending & mask) != 0u)
         {
-            return -KOS_ENOTIFY;
+            return RECV_NOTIFIED;
         }
         return 0;
     }
@@ -453,30 +454,33 @@ namespace kickos
     }
 
     [[gnu::hot]]
-    int notify_window_leave(Thread* c, uint32_t handed, uint32_t mask, uintptr_t out, Held held)
+    uint32_t notify_window_bits(Thread const* c, uint32_t handed, uint32_t mask)
     {
         // Null where the notification was freed since the wake.
+        Notification const* const n = c->notify_on;
+        if (n == nullptr)
+        {
+            return handed;
+        }
+        return handed | (n->pending & mask);
+    }
+
+    [[gnu::hot]]
+    void notify_window_leave(Thread* c, uint32_t handed, uint32_t bits, bool told, Held held)
+    {
         Notification* const n = c->notify_on;
         c->notify_on = nullptr;
-        uint32_t bits = handed;
-        if (n != nullptr)
+        if (n == nullptr)
         {
-            bits = bits | (n->pending & mask);
+            return;
         }
-        if (not kaccess_to_user(user_space_of(c), out, &bits, sizeof(bits)))
+        if (not told)
         {
-            if (n != nullptr)
-            {
-                raise_set(n, handed, held);
-            }
-            return -KOS_EFAULT;
+            raise_set(n, handed, held);
+            return;
         }
-        if (n != nullptr)
-        {
-            n->pending = n->pending & ~bits;
-            irq_signallers_owe_rearm(n, bits);
-        }
-        return 0;
+        n->pending = n->pending & ~bits;
+        irq_signallers_owe_rearm(n, bits);
     }
 
     [[gnu::hot]]

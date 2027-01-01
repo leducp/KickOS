@@ -38,7 +38,7 @@ if(KICKOS_KERNEL_CORES GREATER 1)
     fifo_order preempt_on_ready irq_thread_ctx sleep_order
     mutex_pi_donation mutex_chain_boost mutex_deadlock
     prio_self_raise_lower prio_self_boosted
-    call_timeout_revert call_infoless_revert
+    call_timeout_revert call_faulted_revert
     call_donation_hold call_donation_slow call_donation_pending narrow_ends_own_loan
     reply_recv_notify reply_recv_notify_park
     thread_slay_timeout

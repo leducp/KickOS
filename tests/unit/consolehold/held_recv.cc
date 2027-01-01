@@ -22,6 +22,7 @@
 
 #include "ipc_seam.h"
 #include "kseam_test.h"
+#include "recv_form.h"
 #include "syscall_internal.h"
 
 using namespace kickos;
@@ -98,14 +99,11 @@ namespace
     int32_t serve(Console* c, uint32_t* badge = nullptr)
     {
         memset(c->driver_buf, 0, sizeof(c->driver_buf));
-        kos_reply_recv_opts opts{};
-        kos_reply_recv_opts_init(&opts, c->ep_cap, 0, KOS_NEVER);
-        int32_t const n = endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(c->driver_buf),
-                                              kos_call_lens_pack(0, sizeof(c->driver_buf)),
-                                              reinterpret_cast<uintptr_t>(&opts));
+        struct kos_recv opts = recv_on(c->ep_cap, KOS_NEVER);
+        int32_t const n = recv_bytes(c->driver_buf, sizeof(c->driver_buf), &opts);
         if (badge != nullptr)
         {
-            *badge = opts.info.badge;
+            *badge = opts.badge;
         }
         return n;
     }
@@ -148,7 +146,8 @@ TEST_F(ConsoleHeldRecv, a_serve_hands_a_driver_already_parked_the_held_record_fi
     testfix::seat_blocked(w);
     w->ipc.buf = reinterpret_cast<uintptr_t>(wbuf);
     w->ipc.len = sizeof(wbuf);
-    w->ipc.badge_out = 0;
+    static struct kos_recv told;
+    w->ipc.recv_out = out_of(&told);
     w->wait_result = WAIT_RESULT_POISON;
     w->wait_kind = WAIT_EP_RECV;
     w->wait_obj = c.ep;
@@ -158,7 +157,9 @@ TEST_F(ConsoleHeldRecv, a_serve_hands_a_driver_already_parked_the_held_record_fi
 
     testfix::console_serve(task(1), lock);
 
-    EXPECT_EQ(w->wait_result, 4) << "the parked driver was handed nothing";
+    EXPECT_EQ(w->wait_result, 0) << "the parked driver was handed nothing";
+    EXPECT_EQ(told.len, 4u);
+    EXPECT_EQ(told.badge, static_cast<uint32_t>(KOS_RIGHT_WRITE));
     EXPECT_EQ(std::string(wbuf, 4), "REC\n") << "a sender went ahead of the held record";
     EXPECT_EQ(c.sender->state, ThreadState::BLOCKED);
     EXPECT_EQ(g_held_off, 4u);
@@ -209,7 +210,8 @@ namespace
         testfix::seat_blocked(w);
         w->ipc.buf = reinterpret_cast<uintptr_t>(buf);
         w->ipc.len = len;
-        w->ipc.badge_out = 0;
+        static struct kos_recv told;
+        w->ipc.recv_out = out_of(&told);
         w->wait_result = WAIT_RESULT_POISON;
         w->wait_kind = WAIT_EP_RECV;
         w->wait_obj = ep;
@@ -279,7 +281,7 @@ TEST_F(ConsoleHeldRecv, a_held_record_passes_over_a_dying_receiver)
         IrqLock lock;
         cap_console_deliver(lock);
     }
-    EXPECT_EQ(live->wait_result, 4) << "the record went to a dying receiver";
+    EXPECT_EQ(live->wait_result, 0) << "the record went to a dying receiver";
     EXPECT_EQ(std::string(g_live_buf, 4), "REC\n");
     EXPECT_EQ(dying->wait_kind, WAIT_EP_RECV);
     dying->dying = false;
@@ -298,7 +300,7 @@ TEST_F(ConsoleHeldRecv, a_held_record_passes_over_a_receiver_with_no_room)
         IrqLock lock;
         cap_console_deliver(lock);
     }
-    EXPECT_EQ(live->wait_result, 4) << "the record stuck behind a receiver with no room";
+    EXPECT_EQ(live->wait_result, 0) << "the record stuck behind a receiver with no room";
     EXPECT_EQ(std::string(g_live_buf, 4), "REC\n");
     EXPECT_EQ(roomless->wait_kind, WAIT_EP_RECV);
 }
@@ -324,7 +326,7 @@ TEST_F(ConsoleHeldRecv, a_serve_passes_a_held_record_over_a_receiver_with_no_roo
         c.ep->console = EP_CONSOLE_ENDED;
         testfix::console_serve(task(1), lock);
     }
-    EXPECT_EQ(live->wait_result, 4) << "the record stuck behind a receiver with no room";
+    EXPECT_EQ(live->wait_result, 0) << "the record stuck behind a receiver with no room";
     EXPECT_EQ(std::string(g_live_buf, 4), "REC\n");
     EXPECT_EQ(roomless->wait_kind, WAIT_EP_RECV);
 }

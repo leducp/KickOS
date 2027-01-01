@@ -4,6 +4,7 @@
 // Userspace syscall stubs. Identical source across arches; only arch_syscall() differs.
 
 #include <kickos/sys.h>
+#include <kickos/sys/call_lens.h>
 #include <kickos/libc/string.h>
 #include <kickos/arch/arch.h>
 #include <kickos/lock_id.h>
@@ -159,6 +160,10 @@ int32_t kos_call_generic(kos_cap_t ep, void* buf, size_t send_len, size_t recv_c
 
 int kos_reply(kos_reply_t reply_to, void const* buf, size_t len)
 {
+    if (len > KOS_EP_MSG_MAX)
+    {
+        return -KOS_EINVAL;
+    }
     return static_cast<int>(arch_syscall(KOS_SYS_REPLY_RECV, kos_u64_lo(reply_to),
                                          reinterpret_cast<uintptr_t>(buf),
                                          kos_call_lens_pack(len, 0), 0, kos_u64_hi(reply_to)));
@@ -403,13 +408,17 @@ int kos_irq_claim(int line, unsigned int flags, kos_cap_t* out_cap)
     return mint_call(out_cap, KOS_SYS_IRQ_CLAIM, static_cast<uintptr_t>(line), flags);
 }
 
-int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens,
-                   struct kos_reply_recv_opts* opts)
+int kos_reply_recv(kos_reply_t reply_to, void* buf, size_t reply_len, size_t recv_cap,
+                   struct kos_recv* r)
 {
+    if (reply_len > KOS_EP_MSG_MAX or recv_cap > KOS_EP_MSG_MAX)
+    {
+        return -KOS_EINVAL;
+    }
     return static_cast<int>(
         arch_syscall(KOS_SYS_REPLY_RECV, kos_u64_lo(reply_to),
-                     reinterpret_cast<uintptr_t>(buf), lens,
-                     reinterpret_cast<uintptr_t>(opts), kos_u64_hi(reply_to)));
+                     reinterpret_cast<uintptr_t>(buf), kos_call_lens_pack(reply_len, recv_cap),
+                     reinterpret_cast<uintptr_t>(r), kos_u64_hi(reply_to)));
 }
 
 int kos_notify_create(kos_cap_t* out_cap)

@@ -218,9 +218,9 @@ extern "C"
     }
 
     // Takes a message before it looks at the deadline, as the kernel does.
-    int32_t kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens, struct kos_reply_recv_opts* opts)
+    int kos_reply_recv(kos_reply_t reply_to, void* buf, size_t reply_len, size_t, struct kos_recv* r)
     {
-        g.passes.push_back({opts->ep, opts->until.ns});
+        g.passes.push_back({r->ep, r->until.ns});
         if (g.passes.size() > PASSES_MAX)
         {
             fprintf(stderr, "the program's loop never ends: %zu receives\n", g.passes.size());
@@ -234,33 +234,37 @@ extern "C"
         if (reply_to != KOS_REPLY_NONE)
         {
             unsigned char const* const p = static_cast<unsigned char const*>(buf);
-            g.replies.emplace_back(p, p + kos_call_lens_send(lens));
+            g.replies.emplace_back(p, p + reply_len);
         }
         Queue* queue = &g.every;
-        if (opts->ep == HOLD)
+        if (r->ep == HOLD)
         {
             queue = &g.hold;
         }
-        if (queue->empty() or queue->front().at > opts->until.ns)
+        if (queue->empty() or queue->front().at > r->until.ns)
         {
-            if (opts->until.ns == kos_monotonic_t(KOS_NEVER).ns)
+            if (r->until.ns == kos_monotonic_t(KOS_NEVER).ns)
             {
                 throw Done{};
             }
-            g.now = opts->until.ns;
+            g.now = r->until.ns;
+            r->reply_to = KOS_REPLY_NONE;
+            r->message = 0u;
             return -KOS_ETIMEDOUT;
         }
         Arrival const got = queue->front();
         queue->pop_front();
         g.now = std::max(g.now, got.at);
         memcpy(buf, got.request.data(), got.request.size());
-        opts->info.badge = got.badge;
-        opts->info.reply_to = 77u;
+        r->badge = got.badge;
+        r->len = static_cast<uint32_t>(got.request.size());
+        r->message = 1u;
+        r->reply_to = 77u;
         if (got.plain)
         {
-            opts->info.reply_to = KOS_REPLY_NONE;
+            r->reply_to = KOS_REPLY_NONE;
         }
-        return static_cast<int32_t>(got.request.size());
+        return 0;
     }
 }
 
@@ -406,16 +410,15 @@ namespace
         EXPECT_TRUE(g.passes.empty());
     }
 
-    TEST_F(SpiProgram, a_client_s_bad_buffer_does_not_end_it_and_a_refused_receive_does)
+    TEST_F(SpiProgram, a_refused_receive_ends_it)
     {
-        g.refused_pass = 2u;
-        g.refusal = -KOS_EFAULT;
-        EXPECT_EQ(run({xfer(A), xfer(B)}), (Statuses{2})) << "the second client is served";
-        EXPECT_EQ(g.calls.size(), 2u);
-        g = {};
-        g.refused_pass = 1u;
-        g.refusal = -KOS_EBADF;
-        EXPECT_EQ(run_program({"/dev/spi1", "/svc/flash"}), KOS_EBADF);
+        for (int const error : {KOS_EBADF, KOS_EFAULT})
+        {
+            g = {};
+            g.refused_pass = 1u;
+            g.refusal = -error;
+            EXPECT_EQ(run_program({"/dev/spi1", "/svc/flash"}), error);
+        }
     }
 
     TEST_F(SpiProgram, a_plain_send_is_dropped_with_no_answer)
@@ -649,16 +652,6 @@ namespace
         g.transfer_ns = 20 * MS;
         EXPECT_EQ(run({takes(A), config(B)}, {xfer(A, {}, 1u, 10)}), (Statuses{0, -KOS_ETIMEDOUT, 4}));
         EXPECT_EQ(g.now, in_ms(10).ns) << "well before the deadline of the transaction";
-    }
-
-    // The client never learns that it holds the bus, and nobody waits for it past the deadline it asked for.
-    TEST_F(SpiProgram, a_begin_whose_reply_is_refused_holds_the_bus_to_its_deadline)
-    {
-        g.refused_pass = 2u;
-        g.refusal = -KOS_EFAULT;
-        EXPECT_EQ(run({takes(A), xfer(B, {1u}, 1u)}), (Statuses{1}));
-        EXPECT_EQ(g.calls, (Calls{"begin cs0 at 1000000", "end cs0 at 1000000", "transfer cs1 at 1000000"}));
-        EXPECT_EQ(g.now, in_ms(500).ns);
     }
 
     // The receive takes a message that is there before it looks at its deadline.

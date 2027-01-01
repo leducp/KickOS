@@ -35,18 +35,19 @@ extern "C"
         return 0;
     }
 
-    int kos_reply_recv(kos_reply_t, void*, uintptr_t, struct kos_reply_recv_opts* opts)
+    int kos_reply_recv(kos_reply_t, void*, size_t, size_t, struct kos_recv* r)
     {
         g_receives++;
         if (g_receives > 32u)
         {
             return -KOS_EBADF;
         }
-        opts->info.reply_to = REPLY_TO;
+        r->reply_to = REPLY_TO;
+        r->message = 1u;
         if (g_sends != 0u)
         {
             g_sends--;
-            opts->info.reply_to = KOS_REPLY_NONE;
+            r->reply_to = KOS_REPLY_NONE;
         }
         return 0;
     }

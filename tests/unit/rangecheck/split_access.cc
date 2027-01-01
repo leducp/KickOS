@@ -119,7 +119,7 @@ namespace kickos
             {
                 memcpy(lo(1), pat_, HALF);
                 memcpy(hi(1), pat_ + HALF, HALF);
-                ASSERT_TRUE(ep_copy(space(0), CROSS, space(1), CROSS, sizeof(pat_)));
+                ASSERT_EQ(ep_copy(space(0), CROSS, space(1), CROSS, sizeof(pat_)), CopyRefused::NONE);
                 EXPECT_EQ(memcmp(lo(0), pat_, HALF), 0);
                 EXPECT_EQ(memcmp(hi(0), pat_ + HALF, HALF), 0);
                 EXPECT_TRUE(spill_untouched(0));
@@ -132,8 +132,8 @@ namespace kickos
 
             TEST_F(SplitAccess, a_copy_refused_at_its_second_page_gives_back_every_hold)
             {
-                EXPECT_FALSE(ep_copy(space(0), CROSS, space(2), CROSS, sizeof(pat_)));
-                EXPECT_FALSE(ep_copy(space(2), CROSS, space(0), CROSS, sizeof(pat_)));
+                EXPECT_EQ(ep_copy(space(0), CROSS, space(2), CROSS, sizeof(pat_)), CopyRefused::SRC);
+                EXPECT_EQ(ep_copy(space(2), CROSS, space(0), CROSS, sizeof(pat_)), CopyRefused::DST);
                 EXPECT_FALSE(kaccess_to_user(space(2), CROSS, pat_, sizeof(pat_)));
                 EXPECT_TRUE(spill_untouched(2));
             }

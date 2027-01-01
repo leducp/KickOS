@@ -26,11 +26,12 @@ namespace
     int next_holder(kos_cap_t turn, kos_reply_t* reply)
     {
         int rc = KOS_EIO;
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, turn, 0u, kos::after(BOUND));
-        int32_t const got = kos_reply_recv(KOS_REPLY_NONE, &rc, kos_call_lens_pack(0, sizeof(rc)), &opts);
-        *reply = opts.info.reply_to;
-        if (got != static_cast<int32_t>(sizeof(rc)))
+        struct kos_recv r = {};
+        r.until = kos::after(BOUND);
+        r.ep = turn;
+        int const received = kos_recv(&rc, sizeof(rc), &r);
+        *reply = r.reply_to;
+        if (received != 0 or r.len != sizeof(rc))
         {
             return KOS_EIO;
         }

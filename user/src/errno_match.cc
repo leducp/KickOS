@@ -46,10 +46,6 @@ namespace
             KICKOS_SAME_ERRNO(EOVERFLOW)
             KICKOS_SAME_ERRNO(ECANCELED)
             KICKOS_SAME_ERRNO(EOWNERDEAD)
-            case KOS_ENOTIFY:
-            {
-                break;
-            }
         }
     }
 }

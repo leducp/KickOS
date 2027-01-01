@@ -30,6 +30,7 @@
 #include "isolated_arm.h"
 #include "kseam_test.h"
 #include "syscall_internal.h"
+#include "recv_form.h"
 
 using namespace kickos;
 using namespace kickos::testfix;
@@ -94,7 +95,8 @@ namespace
         testfix::seat_blocked(g_driver);
         g_driver->ipc.buf = reinterpret_cast<uintptr_t>(g_taken);
         g_driver->ipc.len = sizeof(g_taken);
-        g_driver->ipc.badge_out = 0;
+        static struct kos_recv told;
+        g_driver->ipc.recv_out = out_of(&told);
         g_driver->wait_kind = WAIT_EP_RECV;
         g_driver->wait_obj = g_ep;
         g_driver->wait_queue = &g_ep->recv_waiters;

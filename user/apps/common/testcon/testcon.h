@@ -25,25 +25,26 @@ namespace testcon
     // or the receive's refusal.
     inline int32_t serve(kos_cap_t endpoint, uint32_t lines)
     {
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, endpoint, 0u, KOS_NEVER);
+        struct kos_recv r = {};
+        r.until = KOS_NEVER;
+        r.ep = endpoint;
         char msg[KOS_EP_MSG_MAX];
         uint32_t done = 0u;
         while (done < lines)
         {
-            int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
-            if (n < 0)
+            int const rc = kos_recv(msg, sizeof(msg), &r);
+            if (rc != 0)
             {
-                return n;
+                return rc;
             }
-            if (opts.info.reply_to != KOS_REPLY_NONE)
+            if (r.reply_to != KOS_REPLY_NONE)
             {
                 struct kos_uart_rsp const taken = {};
-                (void)kos_reply(opts.info.reply_to, &taken, sizeof(taken));
+                (void)kos_reply(r.reply_to, &taken, sizeof(taken));
                 continue;
             }
-            kickos_host_write(msg, static_cast<size_t>(n));
-            for (int32_t i = 0; i < n; i++)
+            kickos_host_write(msg, r.len);
+            for (uint32_t i = 0; i < r.len; i++)
             {
                 if (msg[i] == '\n')
                 {

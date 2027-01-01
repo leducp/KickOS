@@ -157,21 +157,17 @@ int main(void)
     printf("ampecho: node %u echoing on port %u\n", (unsigned)KOS_AMP_SELF_NODE,
            (unsigned)port);
 
+    struct kos_recv r = {.until = KOS_NEVER, .ep = ep};
     while (true)
     {
         unsigned char msg[KOS_EP_MSG_MAX];
-        struct kos_recv_info info;
-        int32_t got;
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, 0, KOS_NEVER);
-        got = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
-        info = opts.info;
-        if (got < 0)
+        if (kos_recv(msg, sizeof(msg), &r) != 0)
         {
             continue;
         }
+        size_t const got = r.len;
         uint32_t word = AMP_SEEN_WORD;
-        if (info.reply_to == KOS_REPLY_NONE)
+        if (r.reply_to == KOS_REPLY_NONE)
         {
             word = AMP_SENT_WORD;
         }
@@ -180,7 +176,7 @@ int main(void)
             uint32_t* const seen = (uint32_t*)(view + KOS_AMP_SELF_NODE * AMP_SHARE_LINE + word);
             __atomic_store_n(seen, __atomic_load_n(seen, __ATOMIC_RELAXED) + 1u, __ATOMIC_RELEASE);
         }
-        if (info.reply_to == KOS_REPLY_NONE)
+        if (r.reply_to == KOS_REPLY_NONE)
         {
             continue; // a send and not a call: there is nothing to answer
         }
@@ -201,14 +197,14 @@ int main(void)
         }
         if (got >= 1 and msg[0] == AMP_POOL_MARK)
         {
-            if (ampecho_pool(info.reply_to, msg, (size_t)got))
+            if (ampecho_pool(r.reply_to, msg, got))
             {
                 continue;
             }
             msg[0] = 0;
         }
         // The caller's own bytes, unchanged: the far-call arms check the payload.
-        (void)kos_reply(info.reply_to, msg, (size_t)got);
+        (void)kos_reply(r.reply_to, msg, got);
         if (got >= 2 and msg[0] == AMP_BUSY_MARK)
         {
             (void)ampecho_hold(view, msg[1]);

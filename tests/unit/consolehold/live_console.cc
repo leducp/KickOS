@@ -25,6 +25,7 @@
 
 #include "ipc_seam.h"
 #include "kseam_test.h"
+#include "recv_form.h"
 #include "syscall_internal.h"
 
 using namespace kickos;
@@ -122,6 +123,7 @@ namespace
 {
     Thread* g_receiver = nullptr;
     char g_receiver_buf[8];
+    struct kos_recv g_receiver_recv;
 
     // A receiver parked on the console that its task's end does not reach: one of that task not
     // slain yet, or one of another task.
@@ -134,7 +136,7 @@ namespace
         testfix::seat_blocked(g_receiver);
         g_receiver->ipc.buf = reinterpret_cast<uintptr_t>(g_receiver_buf);
         g_receiver->ipc.len = sizeof(g_receiver_buf);
-        g_receiver->ipc.badge_out = 0;
+        g_receiver->ipc.recv_out = out_of(&g_receiver_recv);
         g_receiver->wait_result = WAIT_RESULT_POISON;
         g_receiver->wait_kind = WAIT_EP_RECV;
         g_receiver->wait_obj = l->ep;
@@ -213,7 +215,7 @@ TEST_F(ConsoleLive, a_serve_hands_a_driver_parked_before_it_the_first_writers_li
         IrqLock lock;
         testfix::console_serve(task(1), lock);
         EXPECT_EQ(first->wait_result, 4) << "the line waited for its writer to run";
-        EXPECT_EQ(g_receiver->wait_result, 4) << "the driver waited for a writer to run";
+        EXPECT_EQ(g_receiver->wait_result, 0) << "the driver waited for a writer to run";
     }
     EXPECT_EQ(memcmp(g_receiver_buf, LINE_FIRST, 4), 0);
     EXPECT_EQ(second->state, ThreadState::BLOCKED);
@@ -239,13 +241,12 @@ namespace
     struct Parked
     {
         char buf[8];
-        kos_recv_info info;
+        struct kos_recv recv;
     };
     Parked g_parked_bufs[4];
 
-    // A receiver parked on `ep` as endpoint_recv_locked leaves it, on a thread not running;
-    // `info` selects a receive with metadata.
-    Thread* park_receiver_at(int slot, uint8_t prio, Endpoint* ep, Parked* at, bool info)
+    // A receiver parked on `ep` as endpoint_recv_locked leaves it, on a thread not running.
+    Thread* park_receiver_at(int slot, uint8_t prio, Endpoint* ep, Parked* at)
     {
         Thread* const r = seat_pool(slot, prio);
         detach_ready(r);
@@ -254,11 +255,7 @@ namespace
         testfix::seat_blocked(r);
         r->ipc.buf = reinterpret_cast<uintptr_t>(at->buf);
         r->ipc.len = sizeof(at->buf);
-        r->ipc.badge_out = 0;
-        if (info)
-        {
-            r->ipc.badge_out = reinterpret_cast<uintptr_t>(&at->info);
-        }
+        r->ipc.recv_out = out_of(&at->recv);
         r->wait_result = WAIT_RESULT_POISON;
         r->wait_kind = WAIT_EP_RECV;
         r->wait_obj = ep;
@@ -316,41 +313,51 @@ namespace
         IrqLock lock;
         testfix::console_serve(task(1), lock);
     }
+
+    // The same while the parked caller's own buffer is out of reach.
+    void serve_again_with_the_call_unreadable()
+    {
+        testfix::g_ipc_seam_refuse_read = reinterpret_cast<uintptr_t>(g_call_buf);
+        serve_again();
+        testfix::g_ipc_seam_refuse_read = 0;
+    }
 }
 
-// A take that lowers its receiver's priority, refusing a call it boosted it for, still hands its
-// line to that receiver and not to the one now ahead of it.
-TEST_F(ConsoleLive, a_serve_hands_the_line_to_the_receiver_whose_take_it_was)
+// A call refused for its own buffer sends the receiver that met it back to receive, its loan ended, and
+// the line goes to the next one.
+TEST_F(ConsoleLive, a_serve_past_a_refused_call_hands_the_line_to_the_next_receiver)
 {
     ASSERT_NO_FATAL_FAILURE(stage_ended());
-    Thread* const boosted = park_receiver_at(2, PRIO_WRITER - 3, g_live.ep, &g_parked_bufs[0], false);
+    Thread* const boosted = park_receiver_at(2, PRIO_WRITER - 3, g_live.ep, &g_parked_bufs[0]);
     boosted->prio = PRIO_WRITER + 6;
-    Thread* const other = park_receiver_at(3, PRIO_WRITER + 1, g_live.ep, &g_parked_bufs[1], false);
+    Thread* const other = park_receiver_at(3, PRIO_WRITER + 1, g_live.ep, &g_parked_bufs[1]);
     Thread* const caller = park_caller(4, PRIO_WRITER + 4, g_live.ep);
     Thread* const writer = park_sender(5, PRIO_WRITER, g_live.ep, LINE_FIRST);
 
-    serve_again();
+    serve_again_with_the_call_unreadable();
 
-    EXPECT_EQ(caller->wait_result, -KOS_ENOTSUP) << "a call reached a receive without metadata";
+    EXPECT_EQ(caller->wait_result, -KOS_EFAULT) << "the caller is not told of its own buffer";
     EXPECT_EQ(writer->wait_result, 4);
-    EXPECT_EQ(boosted->wait_result, 4) << "the receiver that took the line was not answered";
-    EXPECT_EQ(memcmp(g_parked_bufs[0].buf, LINE_FIRST, 4), 0);
-    EXPECT_EQ(other->wait_kind, WAIT_EP_RECV) << "another receiver was answered for the line";
+    EXPECT_EQ(other->wait_result, 0) << "the receiver that took the line was not answered";
+    EXPECT_EQ(memcmp(g_parked_bufs[1].buf, LINE_FIRST, 4), 0);
+    EXPECT_EQ(boosted->prio, PRIO_WRITER - 3);
+    EXPECT_EQ(boosted->wait_result, RECV_AGAIN) << "the first receiver sleeps past the refused call";
 }
 
 // A dying receiver ahead of a live one does not stop the serve handing the line to the live one.
 TEST_F(ConsoleLive, a_serve_passes_over_a_dying_receiver_to_a_live_one)
 {
     ASSERT_NO_FATAL_FAILURE(stage_ended());
-    Thread* const dying = park_receiver_at(2, PRIO_WRITER + 6, g_live.ep, &g_parked_bufs[0], false);
+    Thread* const dying = park_receiver_at(2, PRIO_WRITER + 6, g_live.ep, &g_parked_bufs[0]);
     dying->dying = true;
-    Thread* const live = park_receiver_at(3, PRIO_WRITER - 1, g_live.ep, &g_parked_bufs[1], false);
+    Thread* const live = park_receiver_at(3, PRIO_WRITER - 1, g_live.ep, &g_parked_bufs[1]);
     Thread* const writer = park_sender(4, PRIO_WRITER, g_live.ep, LINE_FIRST);
 
     serve_again();
 
     EXPECT_EQ(writer->wait_result, 4) << "the line stayed parked beside a live receiver";
-    EXPECT_EQ(live->wait_result, 4);
+    EXPECT_EQ(live->wait_result, 0);
+    EXPECT_EQ(g_parked_bufs[1].recv.len, 4u);
     EXPECT_EQ(memcmp(g_parked_bufs[1].buf, LINE_FIRST, 4), 0);
     EXPECT_EQ(dying->wait_kind, WAIT_EP_RECV);
     dying->dying = false;
@@ -360,7 +367,7 @@ TEST_F(ConsoleLive, a_serve_passes_over_a_dying_receiver_to_a_live_one)
 TEST_F(ConsoleLive, a_serve_settles_the_donation_a_taken_caller_gave_the_server)
 {
     ASSERT_NO_FATAL_FAILURE(stage_ended());
-    Thread* const taker = park_receiver_at(2, PRIO_WRITER, g_live.ep, &g_parked_bufs[0], true);
+    Thread* const taker = park_receiver_at(2, PRIO_WRITER, g_live.ep, &g_parked_bufs[0]);
     attach_caps(taker, KICKOS_SEAM_CAP_WIDTH);
     Thread* const server = seat_pool(3, PRIO_WRITER - 5);
     detach_ready(server);
@@ -376,16 +383,17 @@ TEST_F(ConsoleLive, a_serve_settles_the_donation_a_taken_caller_gave_the_server)
     serve_again();
 
     EXPECT_EQ(caller->wait_kind, WAIT_EP_REPLY) << "the call was not taken";
-    EXPECT_EQ(taker->wait_result, 4);
+    EXPECT_EQ(taker->wait_result, 0);
+    EXPECT_EQ(g_parked_bufs[0].recv.reply_to, caller->call_id);
     EXPECT_EQ(server->prio, PRIO_WRITER - 5) << "the server kept the boost of a call it never took";
 }
 
-// A call refused to a receiver taking without metadata leaves no boost on the server, when the
-// server is not that receiver.
+// A call refused for its own buffer leaves no boost on the server, when the server is not the
+// receiver that met it.
 TEST_F(ConsoleLive, a_serve_settles_the_donation_of_a_call_it_refused)
 {
     ASSERT_NO_FATAL_FAILURE(stage_ended());
-    Thread* const taker = park_receiver_at(2, PRIO_WRITER, g_live.ep, &g_parked_bufs[0], false);
+    Thread* const taker = park_receiver_at(2, PRIO_WRITER, g_live.ep, &g_parked_bufs[0]);
     Thread* const server = seat_pool(3, PRIO_WRITER - 5);
     detach_ready(server);
     Thread* const caller = park_caller(4, PRIO_WRITER + 6, g_live.ep);
@@ -397,11 +405,27 @@ TEST_F(ConsoleLive, a_serve_settles_the_donation_of_a_call_it_refused)
     }
     ASSERT_EQ(server->prio, caller->prio) << "fixture: the caller boosted the server";
 
-    serve_again();
+    serve_again_with_the_call_unreadable();
 
-    EXPECT_EQ(caller->wait_result, -KOS_ENOTSUP);
-    EXPECT_EQ(taker->wait_kind, WAIT_EP_RECV) << "the receiver was answered with nothing taken";
+    EXPECT_EQ(caller->wait_result, -KOS_EFAULT);
+    EXPECT_EQ(taker->wait_result, RECV_AGAIN) << "the receiver sleeps past the refused call";
     EXPECT_EQ(server->prio, PRIO_WRITER - 5) << "the server kept the boost of a refused call";
+}
+
+// A serve refuses one bad sender for each receiver, whatever the queue holds: the rest are met in the
+// receiver's own receive, the lock given up between two.
+TEST_F(ConsoleLive, a_serve_refuses_no_more_senders_than_it_finds_receivers)
+{
+    ASSERT_NO_FATAL_FAILURE(stage_ended());
+    Thread* const taker = park_receiver_at(2, PRIO_WRITER, g_live.ep, &g_parked_bufs[0]);
+    Thread* const first = park_caller(3, PRIO_WRITER + 2, g_live.ep);
+    Thread* const second = park_caller(4, PRIO_WRITER + 1, g_live.ep);
+
+    serve_again_with_the_call_unreadable();
+
+    EXPECT_EQ(first->wait_result, -KOS_EFAULT);
+    EXPECT_EQ(second->wait_kind, WAIT_EP_SEND) << "the whole queue was refused in one hold of the lock";
+    EXPECT_EQ(taker->wait_result, RECV_AGAIN) << "a receiver sleeps beside a sender";
 }
 
 // A receiver whose buffer the loaded map cannot store into is woken to receive again, nothing
@@ -409,9 +433,8 @@ TEST_F(ConsoleLive, a_serve_settles_the_donation_of_a_call_it_refused)
 TEST_F(ConsoleLive, a_serve_wakes_a_receiver_it_cannot_store_into_and_hands_the_line_to_the_next)
 {
     ASSERT_NO_FATAL_FAILURE(stage_ended());
-    Thread* const unmapped = park_receiver_at(2, PRIO_WRITER + 2, g_live.ep, &g_parked_bufs[0],
-                                              false);
-    Thread* const mapped = park_receiver_at(3, PRIO_WRITER - 1, g_live.ep, &g_parked_bufs[1], false);
+    Thread* const unmapped = park_receiver_at(2, PRIO_WRITER + 2, g_live.ep, &g_parked_bufs[0]);
+    Thread* const mapped = park_receiver_at(3, PRIO_WRITER - 1, g_live.ep, &g_parked_bufs[1]);
     Thread* const writer = park_sender(4, PRIO_WRITER, g_live.ep, LINE_FIRST);
 
     testfix::g_ipc_seam_refuse_store = reinterpret_cast<uintptr_t>(g_parked_bufs[0].buf);
@@ -422,7 +445,7 @@ TEST_F(ConsoleLive, a_serve_wakes_a_receiver_it_cannot_store_into_and_hands_the_
     EXPECT_FALSE(queued_on(g_live.ep->recv_waiters, unmapped));
     EXPECT_EQ(g_parked_bufs[0].buf[0], 0);
     EXPECT_EQ(writer->wait_result, 4) << "the line stayed parked beside a receiver it could reach";
-    EXPECT_EQ(mapped->wait_result, 4);
+    EXPECT_EQ(mapped->wait_result, 0);
     EXPECT_EQ(memcmp(g_parked_bufs[1].buf, LINE_FIRST, 4), 0);
 }
 
@@ -435,7 +458,7 @@ namespace
     uint32_t g_note = KCAP_INVALID;
     kos_monotonic_t g_until = KOS_NEVER;
     uint32_t g_admit = 0;
-    kos_reply_recv_opts g_opts;
+    struct kos_recv g_opts;
     int32_t g_own_rc = 0;
 
     // The console ended, and its writer, holding WAIT on it, receives on it as its driver.
@@ -472,12 +495,9 @@ namespace
 
     void own_receive()
     {
-        kos_reply_recv_opts_init(&g_opts, g_wait_cap, 0u, g_until);
-        g_opts.notify = g_admit;
-        g_opts.notify_cap = g_note;
-        g_own_rc = endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_own_buf),
-                                       kos_call_lens_pack(0, sizeof(g_own_buf)),
-                                       reinterpret_cast<uintptr_t>(&g_opts));
+        g_opts = recv_on(g_wait_cap, g_until);
+        g_opts.event = {g_note, g_admit};
+        g_own_rc = recv_bytes(g_own_buf, sizeof(g_own_buf), &g_opts);
     }
 }
 
@@ -500,14 +520,14 @@ TEST_F(ConsoleLive, a_receive_again_keeps_the_receives_deadline)
     ASSERT_NO_FATAL_FAILURE(stage_own_receiver());
     g_until.ns = static_cast<int64_t>(testfix::deadline_in(1000));
     wake_next_park([](Thread*) {
-        g_other = park_receiver_at(3, PRIO_WRITER - 2, g_live.ep, &g_parked_bufs[1], false);
+        g_other = park_receiver_at(3, PRIO_WRITER - 2, g_live.ep, &g_parked_bufs[1]);
         testfix::g_now_ns += 2000;
         serve_unmapped();
     });
     own_receive();
     ASSERT_NE(g_other, nullptr) << "the receive never parked";
     EXPECT_EQ(g_own_rc, -KOS_ETIMEDOUT);
-    EXPECT_EQ(g_other->wait_result, 4);
+    EXPECT_EQ(g_other->wait_result, 0);
     EXPECT_EQ(g_own_buf[0], 0);
 }
 
@@ -538,8 +558,9 @@ TEST_F(ConsoleLive, a_receive_again_answers_a_notification_raised_before_it)
     });
     own_receive();
     ASSERT_NE(g_queued, nullptr) << "the receive never parked";
-    EXPECT_EQ(g_own_rc, -KOS_ENOTIFY);
-    EXPECT_EQ(g_opts.notify, 1u);
+    EXPECT_EQ(g_own_rc, 0);
+    EXPECT_EQ(g_opts.message, 0u);
+    EXPECT_EQ(g_opts.bits, 1u);
     EXPECT_EQ(g_queued->wait_kind, WAIT_EP_SEND) << "the line was taken over a notification";
 }
 
@@ -564,7 +585,7 @@ void receive_again_without_its_notification(bool freed)
     own_receive();
     ASSERT_NE(g_queued, nullptr) << "the receive never parked";
     EXPECT_EQ(g_own_rc, -KOS_EBADF);
-    EXPECT_EQ(g_opts.notify, 0u);
+    EXPECT_EQ(g_opts.bits, 0u);
     EXPECT_EQ(g_queued->wait_kind, WAIT_EP_SEND) << "the line was taken over the refusal";
 }
 
@@ -587,7 +608,7 @@ TEST_F(ConsoleLive, a_receive_again_its_own_map_refuses_answers_efault)
     ASSERT_NO_FATAL_FAILURE(stage_own_receiver());
     wake_next_park([](Thread*) {
         serve_unmapped();
-        testfix::g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(&g_opts.info);
+        testfix::g_ipc_seam_refuse_write = out_of(&g_opts);
     });
     own_receive();
     testfix::g_ipc_seam_refuse_write = 0;
@@ -715,11 +736,8 @@ TEST_F(ConsoleLive, a_writer_parked_on_a_replaced_console_moves_to_the_new_one)
             sched::reschedule(nullptr, lock);
         }
         ASSERT_EQ(sched::current(), g_next_receiver);
-        kos_reply_recv_opts opts{};
-        kos_reply_recv_opts_init(&opts, wait_cap, KOS_RECV_NO_INFO, KOS_NEVER);
-        g_next_rc = endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_next_buf),
-                                        kos_call_lens_pack(0, sizeof(g_next_buf)),
-                                        reinterpret_cast<uintptr_t>(&opts));
+        struct kos_recv opts = recv_on(wait_cap, KOS_NEVER);
+        g_next_rc = recv_bytes(g_next_buf, sizeof(g_next_buf), &opts);
     });
     int32_t const rc = endpoint_send(KOS_CAP_STDOUT, reinterpret_cast<uintptr_t>(g_live.buf),
                                      sizeof(g_live.buf), KOS_LIMIT_NONE);

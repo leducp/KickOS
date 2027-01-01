@@ -18,6 +18,7 @@
 #include <kickos/sys/errno.h>
 
 #include "kseam_test.h"
+#include "recv_form.h"
 #include "syscall_internal.h"
 
 using namespace kickos;
@@ -33,7 +34,7 @@ namespace
 
     uint8_t g_tx[4];
     uint8_t g_rx[4];
-    kos_recv_info g_info;
+    struct kos_recv g_recv;
     uint64_t g_deadline_seen;
 
     class Rendezvous : public KSeam
@@ -63,7 +64,7 @@ namespace
         }
 
         // A receiver parked on `ep_` as endpoint_recv_locked leaves it.
-        void park_receiver(bool with_info, int slot = 1)
+        void park_receiver(int slot = 1)
         {
             receiver_ = seat_pool(slot, PRIO_RECEIVER);
             receiver_->affinity = ON_ME;
@@ -73,11 +74,7 @@ namespace
             testfix::seat_blocked(receiver_);
             receiver_->ipc.buf = reinterpret_cast<uintptr_t>(g_rx);
             receiver_->ipc.len = sizeof(g_rx);
-            receiver_->ipc.badge_out = 0;
-            if (with_info)
-            {
-                receiver_->ipc.badge_out = reinterpret_cast<uintptr_t>(&g_info);
-            }
+            receiver_->ipc.recv_out = out_of(&g_recv);
             receiver_->wait_result = WAIT_RESULT_POISON;
             receiver_->wait_kind = WAIT_EP_RECV;
             receiver_->wait_obj = ep_;
@@ -131,12 +128,14 @@ TEST_F(Rendezvous, a_send_to_a_waiting_receiver_is_taken_whatever_its_deadline)
     int slot = 1;
     for (uint64_t const deadline : {POLL, PASSED})
     {
-        ASSERT_NO_FATAL_FAILURE(park_receiver(true, slot));
+        ASSERT_NO_FATAL_FAILURE(park_receiver(slot));
         slot++;
         EXPECT_EQ(send(deadline), static_cast<int32_t>(sizeof(g_tx)));
-        EXPECT_EQ(receiver_->wait_result, static_cast<intptr_t>(sizeof(g_tx)));
+        EXPECT_EQ(receiver_->wait_result, 0);
+        EXPECT_EQ(g_recv.message, 1u);
+        EXPECT_EQ(g_recv.len, sizeof(g_tx));
         EXPECT_EQ(g_rx[0], 0x5A);
-        EXPECT_EQ(g_info.reply_to, KOS_REPLY_NONE) << "a send leaves nothing to answer";
+        EXPECT_EQ(g_recv.reply_to, KOS_REPLY_NONE) << "a send leaves nothing to answer";
     }
 }
 
@@ -146,19 +145,11 @@ TEST_F(Rendezvous, a_send_no_receiver_waits_for_answers_its_deadline)
     EXPECT_EQ(send(PASSED), -KOS_ETIMEDOUT);
 }
 
-// The receiver without metadata could take no call: the deadline is asked first.
-TEST_F(Rendezvous, a_call_answers_its_deadline_ahead_of_what_the_receiver_lacks)
+TEST_F(Rendezvous, a_call_answers_its_deadline_whoever_waits_to_receive)
 {
-    ASSERT_NO_FATAL_FAILURE(park_receiver(false));
+    ASSERT_NO_FATAL_FAILURE(park_receiver());
     EXPECT_EQ(call(POLL), -KOS_EAGAIN);
     EXPECT_EQ(call(PASSED), -KOS_ETIMEDOUT);
-    expect_receiver_untouched();
-}
-
-TEST_F(Rendezvous, a_call_to_a_receiver_without_metadata_is_refused)
-{
-    ASSERT_NO_FATAL_FAILURE(park_receiver(false));
-    EXPECT_EQ(call(KOS_LIMIT_NONE), -KOS_ENOTSUP);
     expect_receiver_untouched();
 }
 
@@ -204,7 +195,7 @@ TEST_F(Rendezvous, every_park_arms_its_deadline)
     EXPECT_EQ(call(deadline_in(SOON_NS)), -KOS_ETIMEDOUT);
     EXPECT_NE(g_deadline_seen, 0u) << "a call no receiver took waits for ever";
 
-    ASSERT_NO_FATAL_FAILURE(park_receiver(true));
+    ASSERT_NO_FATAL_FAILURE(park_receiver());
     wake_next_park(time_out);
     g_deadline_seen = 0;
     caller_->deadline_ns = 0;

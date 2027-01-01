@@ -912,7 +912,7 @@ uint64_t syscall_body(uintptr_t nr,
         {
             kos_reply_t const reply_to =
                 kos_u64_join(static_cast<uint32_t>(a0), static_cast<uint32_t>(a4));
-            // A null opts is a reply alone, which never blocks the replier, so
+            // A null struct kos_recv is a reply alone, which never blocks the replier, so
             // endpoint_reply's own lock covers the whole job.
             if (a3 == 0)
             {

@@ -2,13 +2,14 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // condrv <the UART> <the path it serves> <lines>: a console driver, polled, which ends once it wrote <lines>
-// lines.
+// lines. It serves no call, and answers each one so.
 
 #include <kickos/apps/given.h>
 #include <kickos/driver/uart.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
+#include <kickos/sys/uart.h>
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -57,19 +58,27 @@ int main(int argc, char** argv)
     char const UP[] = "[condrv] up\n";
     put(&uart, UP, strlen(UP));
 
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kickos::apps::served(argv[2]), KOS_RECV_NO_INFO, KOS_NEVER);
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = kickos::apps::served(argv[2]);
     uint32_t lines = static_cast<uint32_t>(strtoul(argv[3], nullptr, 10));
     char msg[KOS_EP_MSG_MAX];
     while (lines != 0u)
     {
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
-        if (n < 0)
+        int const rc = kos_recv(msg, sizeof(msg), &r);
+        if (rc != 0)
         {
-            return -n;
+            return -rc;
         }
-        put(&uart, msg, static_cast<size_t>(n));
-        for (int32_t i = 0; i < n and lines != 0u; i++)
+        if (r.reply_to != KOS_REPLY_NONE)
+        {
+            struct kos_uart_rsp rsp = {};
+            rsp.status = -KOS_ENOSYS;
+            (void)kos_reply(r.reply_to, &rsp, sizeof(rsp));
+            continue;
+        }
+        put(&uart, msg, r.len);
+        for (uint32_t i = 0u; i < r.len and lines != 0u; i++)
         {
             if (msg[i] == '\n')
             {

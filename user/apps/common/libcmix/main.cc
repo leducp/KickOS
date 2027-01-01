@@ -195,18 +195,6 @@ namespace
         verdict(ran and g_thread_ok and errno == 0, "thread");
     }
 
-    kos_cap_t g_ep = KOS_CAP_NONE;
-
-    // A receive that takes no caller's address refuses a call and stays for the send that ends it.
-    void takes_no_call(void*)
-    {
-        char message[4];
-        kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, KOS_RECV_NO_INFO, KOS_NEVER);
-        (void)kos_reply_recv(KOS_REPLY_NONE, message, kos_call_lens_pack(0, sizeof(message)),
-                             &opts);
-    }
-
     // `rc` is a call's answer: it is refused with the errno `code`, whose libc sentence is `says`.
     bool refused_as(char const* call, int rc, int code, char const* says)
     {
@@ -232,14 +220,13 @@ namespace
         ok = refused_as("a second lock", twice, EDEADLK, "Deadlock") and ok;
         ok = kos_mutex_unlock(&mutex) == 0 and ok;
 
-        ok = kos_endpoint_create(&g_ep) == 0 and ok;
-        auto receiver = kos::thread::create(takes_no_call, nullptr, "nocall", 10);
+        // Nobody can receive on it, or give another that right.
+        kos_cap_t ep = KOS_CAP_NONE;
+        ok = kos_endpoint_create(&ep) == 0 and kos_cap_narrow(ep, KOS_CAP_SIGNAL) == 0 and ok;
         char message[4] = {};
-        int const called = kos_call(g_ep, message, sizeof(message), sizeof(message), KOS_NEVER);
-        ok = refused_as("a call", called, ENOTSUP, "Not supported") and ok;
-        (void)kos_send(g_ep, message, sizeof(message), KOS_NEVER);
-        ok = receiver.valid() and receiver.join() == 0 and ok;
-        ok = kos_handle_close(g_ep) == 0 and ok;
+        int const called = kos_call(ep, message, sizeof(message), sizeof(message), KOS_NEVER);
+        ok = refused_as("a call", called, ECONNREFUSED, "Connection refused") and ok;
+        ok = kos_handle_close(ep) == 0 and ok;
         verdict(ok, "errno");
     }
 

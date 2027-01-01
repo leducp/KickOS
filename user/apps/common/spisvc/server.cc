@@ -51,20 +51,20 @@ namespace
 
 int main(int, char**)
 {
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kickos::apps::served("/svc/spi"), 0u, KOS_NEVER);
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = kickos::apps::served("/svc/spi");
     unsigned char msg[KOS_EP_MSG_MAX];
     kos_reply_t client = KOS_REPLY_NONE;
     size_t answer = 0u;
     while (true)
     {
-        int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
-        client = KOS_REPLY_NONE;
+        (void)kos_reply_recv(client, msg, answer, sizeof(msg), &r);
+        client = r.reply_to;
         answer = 0u;
-        if (n >= 0 and opts.info.reply_to != KOS_REPLY_NONE)
+        if (client != KOS_REPLY_NONE)
         {
-            answer = serve(msg, static_cast<size_t>(n));
-            client = opts.info.reply_to;
+            answer = serve(msg, r.len);
         }
     }
 }

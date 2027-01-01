@@ -63,30 +63,27 @@ namespace
     void server(void*)
     {
         uint32_t buf[2] = {};
-        struct kos_reply_recv_opts opts = {};
-        opts.ep = g_ep;
-        opts.until = KOS_NEVER;
+        struct kos_recv r = {};
+        r.until = KOS_NEVER;
+        r.ep = g_ep;
         kos_reply_t reply_to = KOS_REPLY_NONE;
         while (true)
         {
-            opts.info.reply_to = KOS_REPLY_NONE;
-            int const n = kos_reply_recv(reply_to, buf,
-                                         kos_call_lens_pack(sizeof(buf), sizeof(buf)), &opts);
-            reply_to = KOS_REPLY_NONE;
-            if (n < 0 or opts.info.reply_to == KOS_REPLY_NONE)
+            int const rc = kos_reply_recv(reply_to, buf, sizeof(buf), sizeof(buf), &r);
+            reply_to = r.reply_to;
+            if (rc != 0 or reply_to == KOS_REPLY_NONE)
             {
                 break; // main's reply-less stop
             }
-            if (opts.info.badge != BADGE_CALLER)
+            if (r.badge != BADGE_CALLER)
             {
                 g_wrong_badges = g_wrong_badges + 1;
                 char msg[96];
                 ksnprintf(msg, sizeof(msg), "[callrace] FAIL: a call arrived with badge 0x%x\n",
-                          static_cast<unsigned>(opts.info.badge));
+                          static_cast<unsigned>(r.badge));
                 kos::print(msg);
             }
             buf[0] = buf[0] + 1u;
-            reply_to = opts.info.reply_to;
         }
     }
 

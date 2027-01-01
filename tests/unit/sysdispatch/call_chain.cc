@@ -20,6 +20,7 @@
 #include <kickos/time.h>
 
 #include <kickos/sys/abi.h>
+#include <kickos/sys/call_lens.h>
 #include <kickos/sys/errno.h>
 
 #include "kseam_test.h"
@@ -49,8 +50,8 @@ namespace kickos
             constexpr int SLOT_BETWEEN = 4;
             constexpr int SLOT_SIBLING = 5;
 
-            // The options of a receive, in the memory its caller reaches as its stack.
-            alignas(64) kos_reply_recv_opts g_opts;
+            // The struct of a receive, in the memory its caller reaches as its stack.
+            alignas(64) struct kos_recv g_recv;
 
             class SysCallChain : public KSeam
             {
@@ -295,15 +296,17 @@ namespace kickos
             call_on(c_, ep);
             ASSERT_EQ(l_->prio, PRIO_C) << "fixture: C lends through M to L";
             Thread* const sibling = member(SLOT_SIBLING, PRIO_OVER);
-            sibling->stack_base = &g_opts;
-            sibling->stack_size = sizeof(g_opts);
+            sibling->stack_base = &g_recv;
+            sibling->stack_size = sizeof(g_recv);
             pass();
             ASSERT_EQ(running(), sibling);
-            kos_reply_recv_opts_init(&g_opts, cap_, 0u, KOS_NEVER);
+            g_recv = {};
+            g_recv.until = KOS_NEVER;
+            g_recv.ep = cap_;
 
             EXPECT_EQ(static_cast<int32_t>(
                           syscall_dispatch(KOS_SYS_REPLY_RECV, 0, 0, kos_call_lens_pack(0, 0),
-                                           reinterpret_cast<uintptr_t>(&g_opts), 0)),
+                                           reinterpret_cast<uintptr_t>(&g_recv), 0)),
                       0);
 
             ASSERT_EQ(c_->wait_server(), sibling) << "fixture: the call was not taken";

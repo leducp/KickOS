@@ -289,7 +289,8 @@ namespace kickos
 #endif
 
         intptr_t wait_result = 0; // wake-status channel (mutex: 0 / -KOS_EOWNERDEAD;
-                                  // endpoint: byte count >= 0, or -KOS_EPIPE); the waker
+                                  // endpoint: a sender's byte count, a
+                                  // receiver's 0, or -KOS_E*); the waker
                                   // writes it before sched::wake, the sleeper reads it
                                   // after wq_block returns. Timed wait shares it.
 
@@ -315,7 +316,7 @@ namespace kickos
             };
             union
             {
-                uintptr_t badge_out; // receiver: where to store the badge (0 => none)
+                uintptr_t recv_out;  // receiver: the OUT half of its struct kos_recv
                 uint32_t badge;      // sender: the badge of the capability it sends through
                 uint32_t far_lane;   // WAIT_EP_FAR_SEND and _REPLY: the lane of that ring
             };

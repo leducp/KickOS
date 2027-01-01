@@ -20,46 +20,47 @@ int main(int, char** argv)
 {
     static char text[ownout::TEXT_MAX];
     uint32_t held = 0u;
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kickos::apps::served(argv[1]), 0u, KOS_NEVER);
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = kickos::apps::served(argv[1]);
     char msg[KOS_EP_MSG_MAX];
     while (true)
     {
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
-        if (n < 0)
+        int const rc = kos_recv(msg, sizeof(msg), &r);
+        if (rc != 0)
         {
-            return -n;
+            return -rc;
         }
-        bool const call = opts.info.reply_to != KOS_REPLY_NONE;
+        bool const call = r.reply_to != KOS_REPLY_NONE;
         if (not call)
         {
-            uint32_t const client = opts.info.badge >> KOS_BADGE_SELECT_BITS;
-            uint32_t took = static_cast<uint32_t>(n);
-            if (not kos_badge_grants(opts.info.badge, KOS_RIGHT_WRITE) or client == 0u or took > sizeof(text) - held)
+            uint32_t const client = r.badge >> KOS_BADGE_SELECT_BITS;
+            uint32_t took = r.len;
+            if (not kos_badge_grants(r.badge, KOS_RIGHT_WRITE) or client == 0u or took > sizeof(text) - held)
             {
                 took = 0u;
             }
             memcpy(text + held, msg, took);
             held += took;
         }
-        else if (n == 1 and msg[0] == ownout::TEXT)
+        else if (r.len == 1u and msg[0] == ownout::TEXT)
         {
-            (void)kos_reply(opts.info.reply_to, text, held);
+            (void)kos_reply(r.reply_to, text, held);
         }
-        else if (n == 1 and msg[0] == ownout::END)
+        else if (r.len == 1u and msg[0] == ownout::END)
         {
-            (void)kos_reply(opts.info.reply_to, msg, 0u);
+            (void)kos_reply(r.reply_to, msg, 0u);
             return 0;
         }
         else
         {
             struct kos_uart_rsp rsp = {};
             rsp.status = -KOS_ENOSYS;
-            if (n == static_cast<int32_t>(sizeof(struct kos_uart_req)) and msg[0] == KOS_UART_DRAIN)
+            if (r.len == sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
             {
                 rsp.status = 0;
             }
-            (void)kos_reply(opts.info.reply_to, &rsp, sizeof(rsp));
+            (void)kos_reply(r.reply_to, &rsp, sizeof(rsp));
         }
     }
 }

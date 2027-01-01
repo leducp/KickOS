@@ -154,7 +154,7 @@ namespace
         }
 
         // Returns 0 for a client kept, for answer_kept to answer.
-        size_t drain(unsigned char* msg, struct kos_recv_info const& from, struct kos_uart_req const& req)
+        size_t drain(unsigned char* msg, struct kos_recv const& from, struct kos_uart_req const& req)
         {
             if ((req.flags & ~static_cast<uint32_t>(KOS_UART_F_NONBLOCK)) != 0u)
             {
@@ -179,10 +179,10 @@ namespace
         }
 
         // Answers the request in `msg` in place. Returns the reply's length, or 0 for a client kept.
-        size_t serve(struct kos_recv_info const& from, unsigned char* msg, size_t n)
+        size_t serve(struct kos_recv const& from, unsigned char* msg)
         {
             struct kos_uart_req req;
-            if (n < sizeof(req))
+            if (from.len < sizeof(req))
             {
                 return status_reply(msg, -KOS_EINVAL, 0u);
             }
@@ -195,7 +195,7 @@ namespace
             {
                 case KOS_UART_WRITE:
                 {
-                    if (req.len > n - sizeof(req))
+                    if (req.len > from.len - sizeof(req))
                     {
                         return status_reply(msg, -KOS_EINVAL, 0u);
                     }
@@ -331,41 +331,38 @@ namespace
             {
                 end(served);
             }
-            struct kos_reply_recv_opts opts;
-            kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
-            opts.notify_cap = event_.notification;
+            struct kos_recv r = {};
+            r.until = KOS_NEVER;
+            r.ep = ep;
+            r.event = event_;
             unsigned char msg[KOS_EP_MSG_MAX];
             kos_reply_t client = KOS_REPLY_NONE;
             size_t answer = 0u;
             while (true)
             {
-                opts.notify = event_.bits;
-                int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
+                int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
+                if (rc != 0)
+                {
+                    end(rc);
+                }
                 client = KOS_REPLY_NONE;
                 answer = 0u;
                 // A request may come back with the interrupt.
-                if (opts.notify != 0u)
+                if (r.bits != 0u)
                 {
                     serve_interrupt();
                 }
-                if (n >= 0 and opts.info.reply_to != KOS_REPLY_NONE)
+                if (r.reply_to != KOS_REPLY_NONE)
                 {
-                    answer = serve(opts.info, msg, static_cast<size_t>(n));
+                    answer = serve(r, msg);
                     if (answer != 0u)
                     {
-                        client = opts.info.reply_to;
+                        client = r.reply_to;
                     }
                 }
-                else if (n >= 0)
+                else if (kos_badge_grants(r.badge, KOS_RIGHT_WRITE))
                 {
-                    if (kos_badge_grants(opts.info.badge, KOS_RIGHT_WRITE))
-                    {
-                        send(msg, static_cast<uint32_t>(n));
-                    }
-                }
-                else if (n != -KOS_ENOTIFY and not kos::serve_transaction_failed(n))
-                {
-                    end(n);
+                    send(msg, r.len);
                 }
                 answer_kept();
             }

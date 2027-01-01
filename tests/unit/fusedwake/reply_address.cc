@@ -20,6 +20,7 @@
 
 #include "ipc_seam.h"
 #include "kseam_test.h"
+#include "recv_form.h"
 #include "syscall_internal.h"
 
 using namespace kickos;
@@ -77,15 +78,12 @@ namespace
                 t->call_state = CALL_SEND_WAIT;
             }
             uint8_t request[4] = {};
-            kos_reply_recv_opts opts{};
-            kos_reply_recv_opts_init(&opts, cap_, 0u, KOS_NEVER);
-            EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(request),
-                                          kos_call_lens_pack(0, sizeof(request)),
-                                          reinterpret_cast<uintptr_t>(&opts)),
+            struct kos_recv opts = recv_on(cap_, KOS_NEVER);
+            EXPECT_EQ(recv_bytes(request, sizeof(request), &opts),
                       static_cast<int32_t>(sizeof(request)));
             EXPECT_EQ(t->wait_server(), server_) << "fixture: the call was not taken";
             t->wait_result = WAIT_RESULT_POISON;
-            return opts.info.reply_to;
+            return opts.reply_to;
         }
 
         // A second thread of the server's task.
@@ -310,11 +308,8 @@ TEST_F(ReplyAddress, a_sibling_answers_then_receives_the_next_call)
         next->call_state = CALL_SEND_WAIT;
     }
     uint8_t msg[4] = {0x60u};
-    kos_reply_recv_opts opts{};
-    kos_reply_recv_opts_init(&opts, cap_, 0u, KOS_NEVER);
-    EXPECT_EQ(endpoint_reply_recv(address, reinterpret_cast<uintptr_t>(msg),
-                                  kos_call_lens_pack(1u, sizeof(msg)),
-                                  reinterpret_cast<uintptr_t>(&opts)),
+    struct kos_recv opts = recv_on(cap_, KOS_NEVER);
+    EXPECT_EQ(reply_recv_bytes(address, msg, 1u, sizeof(msg), &opts),
               static_cast<int32_t>(sizeof(msg)));
     EXPECT_EQ(first->wait_result, 1);
     EXPECT_EQ(g_buf[0][0], 0x60u);
@@ -324,7 +319,7 @@ TEST_F(ReplyAddress, a_sibling_answers_then_receives_the_next_call)
     EXPECT_EQ(worker->prio, 9);
     EXPECT_EQ(server_->prio, PRIO_SERVER);
     run(server_);
-    EXPECT_EQ(answer(opts.info.reply_to, 0x61u), 0) << "the first receiver answers the worker's";
+    EXPECT_EQ(answer(opts.reply_to, 0x61u), 0) << "the first receiver answers the worker's";
     EXPECT_EQ(worker->prio, PRIO_WORKER);
 }
 
@@ -359,7 +354,7 @@ TEST_F(ReplyAddress, a_sibling_reaches_no_caller_that_left_and_tells_one_of_a_fa
     EXPECT_EQ(server_->prio, 9);
 
     g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(g_buf[1]);
-    EXPECT_EQ(answer(from_bad, 0xBAu), -KOS_EFAULT);
+    EXPECT_EQ(answer(from_bad, 0xBAu), 0) << "the server hears of its client's buffer";
     g_ipc_seam_refuse_write = 0;
     EXPECT_EQ(bad->wait_result, -KOS_EFAULT);
     EXPECT_EQ(server_->prio, PRIO_SERVER) << "a faulted answer left the loan";

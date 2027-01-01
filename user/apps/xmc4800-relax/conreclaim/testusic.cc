@@ -76,18 +76,19 @@ int main(int, char** argv)
     }
     put_text(&dev, "[testusic] driver up (polled TX)\n");
 
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kickos::apps::served(argv[2]), 0u, KOS_NEVER);
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = kickos::apps::served(argv[2]);
     char msg[KOS_EP_MSG_MAX];
     while (true)
     {
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
-        if (n < 0)
+        int const rc = kos_recv(msg, sizeof(msg), &r);
+        if (rc != 0)
         {
-            return -n;
+            return -rc;
         }
-        bool const writer = kos_badge_grants(opts.info.badge, KOS_RIGHT_WRITE);
-        if (opts.info.reply_to != KOS_REPLY_NONE)
+        bool const writer = kos_badge_grants(r.badge, KOS_RIGHT_WRITE);
+        if (r.reply_to != KOS_REPLY_NONE)
         {
             struct kos_uart_rsp rsp = {};
             rsp.status = -KOS_ENOSYS;
@@ -95,7 +96,7 @@ int main(int, char** argv)
             {
                 rsp.status = -KOS_EACCES;
             }
-            else if (n == 0)
+            else if (r.len == 0u)
             {
                 put_text(&dev, "[testusic] scrambling the channel, its clock gated last\n");
                 (void)kos_uart_flush(&dev, KOS_NEVER);
@@ -103,15 +104,15 @@ int main(int, char** argv)
                 put_text(&dev, "[testusic] past the scramble (must NOT reach the wire)\n");
                 rsp.status = 0;
             }
-            else if (static_cast<size_t>(n) >= sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
+            else if (r.len >= sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
             {
                 rsp.status = kos_uart_flush(&dev, KOS_NEVER); // the deadline is its client's
             }
-            (void)kos_reply(opts.info.reply_to, &rsp, sizeof(rsp));
+            (void)kos_reply(r.reply_to, &rsp, sizeof(rsp));
         }
         else if (writer)
         {
-            put(&dev, msg, static_cast<size_t>(n));
+            put(&dev, msg, r.len);
         }
     }
 }

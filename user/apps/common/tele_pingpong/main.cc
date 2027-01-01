@@ -55,12 +55,12 @@ namespace
     void server(void*)
     {
         uint32_t word = 0;
-        kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
+        struct kos_recv r = {};
+        r.until = KOS_NEVER;
+        r.ep = g_ep;
         while (true)
         {
-            (void)kos_reply_recv(opts.info.reply_to, &word,
-                                 kos_call_lens_pack(sizeof(word), sizeof(word)), &opts);
+            (void)kos_reply_recv(r.reply_to, &word, sizeof(word), sizeof(word), &r);
         }
     }
     // KOS_NEVER and one word: the shape a fast path takes.

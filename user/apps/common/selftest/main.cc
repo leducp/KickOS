@@ -14,6 +14,7 @@
 #endif
 #include <kickos/chip_limits.h> // KICKOS_IRQ_FREE_BASE
 #include <kickos/config/priorities.h> // KICKOS_PRIO_MIN
+#include <kickos/sys/call_lens.h>
 #include <kickos/sys/image.h>
 #include <kickos/sys/task_enter.h>
 #include <kickos/sys/trap.h>
@@ -2549,22 +2550,19 @@ namespace
     int32_t volatile g_nw_recv = 0;
     void nw_receiver(void*)
     {
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_nw_ep, KOS_RECV_NO_INFO, KOS_NEVER);
-        opts.notify_cap = g_nw_note;
+        struct kos_recv opts = recv_on(g_nw_ep, KOS_NEVER);
+        opts.event = {g_nw_note, NW_A | NW_B};
         char msg[4];
         while (true)
         {
-            opts.notify = NW_A | NW_B;
-            int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg,
-                                             kos_call_lens_pack(0, sizeof(msg)), &opts);
-            g_nw_recv = n;
-            if (n < 0 and n != -KOS_ENOTIFY)
+            int const rc = kos_recv(msg, sizeof(msg), &opts);
+            g_nw_recv = rc;
+            if (rc != 0)
             {
                 nw_put('!', 'r');
                 return;
             }
-            nw_put('r', static_cast<char>('0' + opts.notify));
+            nw_put('r', static_cast<char>('0' + opts.bits));
         }
     }
     void t_notify_waiters_recv()
@@ -2909,9 +2907,8 @@ namespace
             return t.error();
         }
         char b = 0;
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_cstk_ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        int32_t const rc = kos_reply_recv(KOS_REPLY_NONE, &b, kos_call_lens_pack(0, 0), &o);
+        struct kos_recv o = recv_on(g_cstk_ep, after_us(STALL_TOLERANT_US));
+        int32_t const rc = recv_bytes(&b, 0, &o);
         int const jrc = thread_end(&t);
         if (rc < 0)
         {
@@ -3779,9 +3776,8 @@ namespace
         PeerHex const at = peer_hex(reinterpret_cast<uintptr_t>(theirs));
         TAP_CHECK(PeerRun("xg", at.s).caps(caps, 1).start(&t) == 0);
         int32_t rep[XG_WORDS] = {1, 1, 1, 1};
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, rep, kos_call_lens_pack(0, sizeof(rep)), &o)
+        struct kos_recv o = recv_on(ep, after_us(STALL_TOLERANT_US));
+        TAP_CHECK(recv_bytes(rep, sizeof(rep), &o)
                   == static_cast<int32_t>(sizeof(rep)));
         TAP_CHECK(peer_dead_status(t) == 0);
         TAP_CHECK(rep[XG_AUTH] == -KOS_EINVAL);
@@ -3969,17 +3965,17 @@ namespace
     // --- A kernel store into a block the loaded map holds read-only --------------------------
     // Peers hold main's blocks through windows, main never reaching them. A receiver holds one
     // read-write and a sender read-only, so the kernel delivers under the sender's map. Where a
-    // read-only region binds the kernel too (ARCH_USER_STORE_CHECKED) the send and the receive
-    // answer -KOS_EFAULT and the block is untouched; so do a send and a call meeting a receive whose
-    // info lies in the block, and a reply into a caller whose stack the server holds read-only. A
+    // read-only region binds the kernel too (ARCH_USER_STORE_CHECKED) the receiver takes the message
+    // under its own map instead, and so it does where its struct kos_recv lies in the block; a reply
+    // into a caller whose stack the server holds read-only answers that caller -KOS_EFAULT. A
     // thread spawned on a stack another task holds read-only runs, first switched in from that task.
     constexpr uint32_t RS_WORD = 0xA5C3E10Fu;
     constexpr uint32_t RS_STACK = 4096;
 #if ARCH_USER_STORE_CHECKED
-    // A receive's options lie from the second granule on, past one granule of 32 bytes, and block 2,
+    // A receive's struct lies from the second granule on, past one granule of 32 bytes, and block 2,
     // outside every read-only window, holds its buffer. A window is a power of two on some units.
     constexpr uint32_t RS_GRANULES = 4;
-    static_assert(sizeof(struct kos_reply_recv_opts) <= (RS_GRANULES - 1u) * 32u);
+    static_assert(sizeof(struct kos_recv) <= (RS_GRANULES - 1u) * 32u);
     constexpr RamAsk RS_RAM = {ST_GRANULES(RS_GRANULES), RS_STACK, ST_GRANULES(1)};
     constexpr uint32_t RS_WORD_REG = 0x5A3C1EF0u;
 #else
@@ -4035,9 +4031,8 @@ namespace
     {
         void* const at = reinterpret_cast<void*>(rs_window(0) + sizeof(uint32_t));
         RsRep rep = {RS_TAKER, 1, 1, 0};
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, child_cap(0), KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        rep.rc = kos_reply_recv(KOS_REPLY_NONE, at, kos_call_lens_pack(0, sizeof(uint32_t)), &o);
+        struct kos_recv o = recv_on(child_cap(0), after_us(STALL_TOLERANT_US));
+        rep.rc = recv_bytes(at, sizeof(uint32_t), &o);
         rep.seen = *static_cast<uint32_t volatile*>(at);
         return rs_report(rep);
     }
@@ -4050,26 +4045,25 @@ namespace
         return rs_report(rep);
     }
 #if ARCH_USER_STORE_CHECKED
-    // Its buffer is window 1; its options lie in window 0, or on its own stack.
+    // Its buffer is window 1; its struct lies in window 0, or on its own stack.
     int rs_info_receiver(bool own_stack) // caps: E(WAIT)@0, R(SIGNAL)@1
     {
-        struct kos_reply_recv_opts own;
-        struct kos_reply_recv_opts* o = &own;
+        struct kos_recv own;
+        struct kos_recv* o = &own;
         if (not own_stack)
         {
-            o = reinterpret_cast<struct kos_reply_recv_opts*>(rs_window(0) + arena_granule());
+            o = reinterpret_cast<struct kos_recv*>(rs_window(0) + arena_granule());
         }
-        kos_reply_recv_opts_init(o, child_cap(0), 0, after_us(STALL_TOLERANT_US));
+        *o = recv_on(child_cap(0), after_us(STALL_TOLERANT_US));
         uint32_t volatile* const box = reinterpret_cast<uint32_t volatile*>(rs_window(1));
         *box = 0;
         RsRep rep = {RS_TAKER, 1, 1, 0};
-        rep.rc = kos_reply_recv(KOS_REPLY_NONE, const_cast<uint32_t*>(box),
-                                kos_call_lens_pack(0, sizeof(uint32_t)), o);
+        rep.rc = recv_bytes(const_cast<uint32_t*>(box), sizeof(uint32_t), o);
         rep.seen = *box;
-        if (rep.rc >= 0 and o->info.reply_to != KOS_REPLY_NONE)
+        if (rep.rc >= 0 and o->reply_to != KOS_REPLY_NONE)
         {
             uint32_t const back = RS_WORD;
-            rep.second = kos_reply(o->info.reply_to, &back, sizeof(back));
+            rep.second = kos_reply(o->reply_to, &back, sizeof(back));
         }
         return rs_report(rep);
     }
@@ -4096,9 +4090,8 @@ namespace
     {
         uint32_t got = 0;
         RsRep rep = {RS_TAKER, 1, 1, 0};
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, child_cap(0), 0, after_us(STALL_TOLERANT_US));
-        rep.rc = kos_reply_recv(KOS_REPLY_NONE, &got, kos_call_lens_pack(0, sizeof(got)), &o);
+        struct kos_recv o = recv_on(child_cap(0), after_us(STALL_TOLERANT_US));
+        rep.rc = recv_bytes(&got, sizeof(got), &o);
         if (rep.rc >= 0)
         {
             if (sleeps)
@@ -4106,7 +4099,7 @@ namespace
                 kos_sleep_for(kos_us(1000));
             }
             uint32_t const back = RS_WORD;
-            rep.second = kos_reply(o.info.reply_to, &back, sizeof(back));
+            rep.second = kos_reply(o.reply_to, &back, sizeof(back));
         }
         return rs_report(rep);
     }
@@ -4189,11 +4182,11 @@ namespace
         tap::diag("send %ld, receive %ld, word 0x%x", static_cast<long>(giver.rc),
                   static_cast<long>(taker.rc), static_cast<unsigned>(taker.seen));
 #if ARCH_USER_STORE_CHECKED
-        TAP_CHECK(giver.rc == -KOS_EFAULT and taker.rc == -KOS_EFAULT);
-        TAP_CHECK(taker.seen != RS_WORD);
+        TAP_CHECK(giver.rc == static_cast<int32_t>(sizeof(uint32_t)) and taker.rc == giver.rc);
+        TAP_CHECK(taker.seen == RS_WORD);
         // The same block, read-write to the receiver and read-only to its peer, holds the
-        // receive's info, its buffer in block 2: a send, then the register and the buffer form of
-        // a call, and the register form again meeting a receive whose info is on its stack.
+        // receive's struct, its buffer in block 2: a send, then the register and the buffer form of
+        // a call, and the register form again meeting a receive whose struct is on its stack.
         void* const box = st_ram<RS_RAM, 2>();
         TAP_CHECK(box != nullptr);
         uint32_t const box_size = static_cast<uint32_t>(arena_granule());
@@ -4205,7 +4198,7 @@ namespace
         TAP_CHECK(rs_pair(info, sender, rep, t, heard));
         tap::diag("info: send %ld, receive %ld, seen 0x%x", static_cast<long>(giver.rc),
                   static_cast<long>(taker.rc), static_cast<unsigned>(taker.seen));
-        TAP_CHECK(giver.rc == -KOS_EFAULT and taker.rc == -KOS_EFAULT);
+        TAP_CHECK(giver.rc == static_cast<int32_t>(sizeof(uint32_t)) and taker.rc == giver.rc);
         TAP_CHECK(taker.seen == RS_WORD);
         PeerRun caller("rsl");
         TAP_CHECK(rs_pair(info, caller.caps(gives, 2).windows(ro_info, 2), rep, t, heard));
@@ -4216,8 +4209,8 @@ namespace
 #if KICKOS_ARCH_HAS_IPC_FASTPATH
         TAP_CHECK(giver.second == KOS_CALL_REG_FALLBACK and giver.seen == 0);
 #endif
-        TAP_CHECK(giver.rc == -KOS_EFAULT and taker.rc == -KOS_EFAULT);
-        TAP_CHECK(taker.seen == RS_WORD);
+        TAP_CHECK(giver.rc == static_cast<int32_t>(sizeof(uint32_t)) and taker.rc == giver.rc);
+        TAP_CHECK(taker.seen == RS_WORD and taker.second == 0);
 #if KICKOS_ARCH_HAS_IPC_FASTPATH
         PeerRun own_info("rsio");
         PeerRun reg_caller("rslr");
@@ -4246,7 +4239,7 @@ namespace
         TAP_CHECK(thread_end(&w) == 0 and task_end(&t[0]) == 0);
         tap::diag("reply %ld, call %ld", static_cast<long>(served.second),
                   static_cast<long>(g_rs_call));
-        TAP_CHECK(served.second == -KOS_EFAULT and g_rs_call == -KOS_EFAULT);
+        TAP_CHECK(served.second == 0 and g_rs_call == -KOS_EFAULT);
         g_rs_fresh_ran = 0;
         TAP_CHECK(main_above(RS_MAIN_PRIO));
         w = kos::thread::create(rs_fresh, nullptr, "rsf", RS_FRESH_PRIO,
@@ -4697,8 +4690,8 @@ namespace
 #if not KICKOS_ARCH_SIM
         // Below _ebss, never at _sdata: RAM starts at address zero on RX, so _sdata there is
         // the null pointer that marks a subject absent.
-        uintptr_t const span = sizeof(struct kos_reply_recv_opts);
-        uintptr_t const align = alignof(struct kos_reply_recv_opts);
+        uintptr_t const span = sizeof(struct kos_recv);
+        uintptr_t const align = alignof(struct kos_recv);
         g_unreached[0] = reinterpret_cast<void*>((reinterpret_cast<uintptr_t>(_ebss) - span)
                                                  & ~(align - 1));
 #endif
@@ -4945,13 +4938,15 @@ namespace
     // ep_copy refuses a copy whose two ends are the same memory under one owner, because the
     // primitive under it is the ascending-only kmemcpy. Two threads of ONE task reach that:
     // they share a space, so one static array is one address for both, and neither end had to
-    // be granted anything. The refusal must reach BOTH of them as -KOS_EFAULT.
+    // be granted anything. The sender hears -KOS_EFAULT, and the receiver takes the next message.
     constexpr size_t SB_LEN = 32;
     char g_sb_buf[SB_LEN];
     int32_t g_sb_sent = 1; // 1 is no answer a send can give
+    int32_t g_sb_next = 1;
     void sb_sender(void*)  // caps: E(SIGNAL)@0
     {
         g_sb_sent = kos_send(handed(0), g_sb_buf, SB_LEN, KOS_NEVER);
+        g_sb_next = kos_send(handed(0), "next", 4, KOS_NEVER);
     }
     void t_ipc_one_buffer_both_ends()
     {
@@ -4966,19 +4961,19 @@ namespace
             g_sb_buf[i] = static_cast<char>('a' + (i & 15u));
         }
         g_sb_sent = 1;
+        g_sb_next = 1;
         // No task named, so the child is a thread of main's task and the array below is one
         // address in one space.
         hand(ep);
         w = kos::thread::create(sb_sender, nullptr, "sbuf", 10);
         TAP_CHECK(w.valid());
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
+        struct kos_recv o = recv_on(ep, after_us(STALL_TOLERANT_US));
         int32_t const got =
-            kos_reply_recv(KOS_REPLY_NONE, g_sb_buf, kos_call_lens_pack(0, SB_LEN), &o);
+            recv_bytes(g_sb_buf, SB_LEN, &o);
         TAP_CHECK(hold.joined());
-        tap::diag("one buffer both ends: recv %d, send %d",
-                  static_cast<int>(got), static_cast<int>(g_sb_sent));
-        TAP_CHECK(got == -KOS_EFAULT);
+        tap::diag("one buffer both ends: recv %d, send %d, next %d", static_cast<int>(got),
+                  static_cast<int>(g_sb_sent), static_cast<int>(g_sb_next));
+        TAP_CHECK(got == 4 and memcmp(g_sb_buf, "next", 4) == 0 and g_sb_next == 4);
         TAP_CHECK(g_sb_sent == -KOS_EFAULT);
     }
 
@@ -5057,15 +5052,13 @@ namespace
         // (user_writable_ok has a static-data fallback, covered by endpoint_zero_accept) and
         // would make this arm about the writable check instead of the rendezvous.
         char buf[64];
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_ep, 0, KOS_NEVER);
-        o.info.badge = 0xdeadu; // sentinel: both outputs must be overwritten
-        o.info.reply_to = 0x55;
-        int32_t n = kos_reply_recv(KOS_REPLY_NONE, buf,
-                                   kos_call_lens_pack(0, static_cast<size_t>(g_ep_rcap)), &o);
+        struct kos_recv o = recv_on(g_ep, KOS_NEVER);
+        o.badge = 0xdeadu; // sentinel: both outputs must be overwritten
+        o.reply_to = 0x55;
+        int32_t n = recv_bytes(buf, static_cast<size_t>(g_ep_rcap), &o);
         g_ep_rn = n;
-        g_ep_rbadge = o.info.badge;
-        g_ep_rcall = static_cast<int>(o.info.reply_to != KOS_REPLY_NONE);
+        g_ep_rbadge = o.badge;
+        g_ep_rcall = static_cast<int>(o.reply_to != KOS_REPLY_NONE);
         size_t k = 0;
         if (n > 0)
         {
@@ -5111,14 +5104,13 @@ namespace
         TAP_CHECK(w.valid());
         kos_yield();
         char rbuf[64];
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_ep, 0, after_us(STALL_TOLERANT_US));
-        o.info.badge = 0xdeadu; // sentinel for write-back
-        o.info.reply_to = 0x55;
-        int32_t rc = kos_reply_recv(KOS_REPLY_NONE, rbuf, kos_call_lens_pack(0, sizeof(rbuf)), &o);
+        struct kos_recv o = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+        o.badge = 0xdeadu; // sentinel for write-back
+        o.reply_to = 0x55;
+        int32_t rc = recv_bytes(rbuf, sizeof(rbuf), &o);
         TAP_CHECK(rc == static_cast<int32_t>(mlen) and memcmp(rbuf, EP_MSG, mlen) == 0);
-        TAP_CHECK(o.info.badge == 0);
-        TAP_CHECK(o.info.reply_to == KOS_REPLY_NONE); // a plain send carries no reply address
+        TAP_CHECK(o.badge == 0);
+        TAP_CHECK(o.reply_to == KOS_REPLY_NONE); // a plain send carries no reply address
         TAP_CHECK(thread_end(&w) == 0);
         int32_t const ep_sn = g_ep_sn;
         TAP_CHECK(ep_sn == static_cast<int32_t>(mlen));
@@ -5161,9 +5153,8 @@ namespace
         // Bad caps reject at the resolve boundary on both paths with -KOS_EBADF.
         char one[1] = {0};
         TAP_CHECK(kos_send(0x7fffffff, one, 1, KOS_NEVER) == -KOS_EBADF);
-        struct kos_reply_recv_opts bad_ep;
-        kos_reply_recv_opts_init(&bad_ep, 0x7fffffff, KOS_RECV_NO_INFO, KOS_NEVER);
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, g_ep_rbuf, kos_call_lens_pack(0, 1), &bad_ep)
+        struct kos_recv bad_ep = recv_on(0x7fffffff, KOS_NEVER);
+        TAP_CHECK(recv_bytes(g_ep_rbuf, 1, &bad_ep)
                   == -KOS_EBADF);
         TAP_CHECK(hold.close(&g_ep) == 0);
     }
@@ -5180,9 +5171,8 @@ namespace
         TAP_CHECK(kos_cap_narrow(g_ep, EP_WAIT_ONLY) == 0);
         char b[8] = {0};
         TAP_CHECK(kos_send(g_ep, b, 1, KOS_POLL) == -KOS_EACCES);
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, signal_only, KOS_RECV_NO_INFO, KOS_POLL);
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, b, kos_call_lens_pack(0, sizeof(b)), &o)
+        struct kos_recv o = recv_on(signal_only, KOS_POLL);
+        TAP_CHECK(recv_bytes(b, sizeof(b), &o)
                   == -KOS_EACCES);
     }
 
@@ -5245,9 +5235,8 @@ namespace
             return;
         }
         char none = 0;
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, handed(2), KOS_RECV_NO_INFO, KOS_POLL);
-        g_wl_rc = kos_reply_recv(KOS_REPLY_NONE, &none, kos_call_lens_pack(0, 1), &o);
+        struct kos_recv o = recv_on(handed(2), KOS_POLL);
+        g_wl_rc = recv_bytes(&none, 1, &o);
     }
     void t_worker_leaves_objects()
     {
@@ -5275,10 +5264,9 @@ namespace
         w = kos::thread::create(ep_send_worker, nullptr, "wlS", 10);
         TAP_CHECK(w.valid());
         char buf[sizeof(EP_MSG)];
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
+        struct kos_recv o = recv_on(g_ep, after_us(STALL_TOLERANT_US));
         int32_t const mlen = static_cast<int32_t>(strlen(EP_MSG));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &o)
+        TAP_CHECK(recv_bytes(buf, sizeof(buf), &o)
                   == mlen);
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_ep_sn == mlen);
@@ -5299,14 +5287,12 @@ namespace
     void re_receiver(void* arg) // caps: E@0, note@1
     {
         uint32_t buf = 0;
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, handed(0), 0, KOS_NEVER);
+        struct kos_recv o = recv_on(handed(0), KOS_NEVER);
         if (reinterpret_cast<uintptr_t>(arg) == RE_NOTIFY_OPEN)
         {
-            o.notify_cap = handed(1);
-            o.notify = NOTE_ALL;
+            o.event = {handed(1), NOTE_ALL};
         }
-        g_re_rc = kos_reply_recv(KOS_REPLY_NONE, &buf, kos_call_lens_pack(0, sizeof(buf)), &o);
+        g_re_rc = recv_bytes(&buf, sizeof(buf), &o);
     }
     void t_recv_ends_with_last_cap()
     {
@@ -5361,9 +5347,8 @@ namespace
     int ho_receiver() // caps: E(WAIT)@0
     {
         char buf[sizeof(EP_MSG)];
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, child_cap(0), KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        return kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &o);
+        struct kos_recv o = recv_on(child_cap(0), after_us(STALL_TOLERANT_US));
+        return recv_bytes(buf, sizeof(buf), &o);
     }
 #endif
     void ho_sender(void*)
@@ -5390,9 +5375,8 @@ namespace
         TAP_CHECK(kos_send(g_ep, EP_MSG, strlen(EP_MSG), KOS_POLL) == -KOS_EAGAIN);
         TAP_CHECK(kos_send(g_ep, EP_MSG, strlen(EP_MSG), after_us(HO_WAIT_US)) == -KOS_ETIMEDOUT);
         char buf[sizeof(EP_MSG)];
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &o)
+        struct kos_recv o = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+        TAP_CHECK(recv_bytes(buf, sizeof(buf), &o)
                   == -KOS_EACCES);
         g_ho_sent = -99;
         snd = irq_spawn(ho_sender, nullptr, "hoS", TAP_PRIO_PARKS);
@@ -5510,10 +5494,8 @@ namespace
                 cap = sizeof(g_za_buf) - got;
             }
             g_za_posted = g_za_posted.load() + 1;
-            struct kos_reply_recv_opts o;
-            kos_reply_recv_opts_init(&o, g_ep, KOS_RECV_NO_INFO,
-                                     after_us(STALL_TOLERANT_US));
-            rc = kos_reply_recv(KOS_REPLY_NONE, g_za_buf + got, kos_call_lens_pack(0, cap), &o);
+            struct kos_recv o = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+            rc = recv_bytes(g_za_buf + got, cap, &o);
             if (rc < 0)
             {
                 break;
@@ -5639,10 +5621,9 @@ namespace
         TAP_CHECK(ep_timed_awaited());
         EpTimedSend r;
         memset(&r, 0, sizeof(r));
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
+        struct kos_recv o = recv_on(g_ep, after_us(STALL_TOLERANT_US));
         int32_t const n =
-            kos_reply_recv(KOS_REPLY_NONE, &r, kos_call_lens_pack(0, sizeof(r)), &o);
+            recv_bytes(&r, sizeof(r), &o);
         TAP_CHECK(n == static_cast<int32_t>(sizeof(r))); // the untimed report parked and landed
         TAP_CHECK(r.rc == -KOS_ETIMEDOUT);            // expired, and no bytes crossed
         // Both clock reads bracket the syscall, so this cannot pass on a deadline the
@@ -5671,14 +5652,13 @@ namespace
     {
         kos_sleep_for(kos_ms(1));
         char buf[DHW_LEN];
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_ep, 0, after_us(STALL_TOLERANT_US));
+        struct kos_recv o = recv_on(g_ep, after_us(STALL_TOLERANT_US));
         int32_t const n =
-            kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &o);
+            recv_bytes(buf, sizeof(buf), &o);
         g_dhw_got = n;
-        if (n >= 0 and o.info.reply_to != KOS_REPLY_NONE)
+        if (n >= 0 and o.reply_to != KOS_REPLY_NONE)
         {
-            g_dhw_replied = kos_reply(o.info.reply_to, DHW_REPLY, sizeof(DHW_REPLY));
+            g_dhw_replied = kos_reply(o.reply_to, DHW_REPLY, sizeof(DHW_REPLY));
         }
     }
     void t_send_call_deadline_high_word()
@@ -5753,18 +5733,15 @@ namespace
         w = kos::thread::create(ep_call_pending_worker, nullptr, "cltp", 12);
         TAP_CHECK(w.valid());
         char warm[1] = {0};
-        struct kos_reply_recv_opts warm_o;
-        kos_reply_recv_opts_init(&warm_o, g_ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, warm, kos_call_lens_pack(0, sizeof(warm)),
-                                 &warm_o)
+        struct kos_recv warm_o = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+        TAP_CHECK(recv_bytes(warm, sizeof(warm), &warm_o)
                   == 1);
         TAP_CHECK(ep_timed_awaited());
         EpTimedSend r;
         memset(&r, 0, sizeof(r));
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, g_ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
+        struct kos_recv o = recv_on(g_ep, after_us(STALL_TOLERANT_US));
         int32_t const n =
-            kos_reply_recv(KOS_REPLY_NONE, &r, kos_call_lens_pack(0, sizeof(r)), &o);
+            recv_bytes(&r, sizeof(r), &o);
         TAP_CHECK(n == static_cast<int32_t>(sizeof(r))); // the untimed report parked and landed
         TAP_CHECK(r.rc == -KOS_ETIMEDOUT);            // expired on send_waiters, never taken
         // Both clock reads bracket the syscall, so this cannot pass on a deadline the
@@ -5814,13 +5791,11 @@ namespace
         char req[8];
         // The caller is already queued. Check that writing receive metadata
         // preserves the input deadline.
-        struct kos_reply_recv_opts opts;
+        struct kos_recv opts;
         kos_monotonic_t const recv_until = after_us(EP_RECV_GENEROUS_US);
-        kos_reply_recv_opts_init(&opts, g_ep, 0, recv_until);
-        int32_t const got = kos_reply_recv(KOS_REPLY_NONE, req,
-                                           kos_call_lens_pack(0, sizeof(req)),
-                                           &opts); // slow-path pop + migration
-        reply_to = opts.info.reply_to;
+        opts = recv_on(g_ep, recv_until);
+        int32_t const got = recv_bytes(req, sizeof(req), &opts); // slow-path pop + migration
+        reply_to = opts.reply_to;
         TAP_CHECK(caller_first == 1);
         if (got == static_cast<int32_t>(sizeof(EpTimedSend)) and reply_to == KOS_REPLY_NONE)
         {
@@ -5839,10 +5814,9 @@ namespace
         TAP_CHECK(ep_timed_awaited());
         EpTimedSend r;
         memset(&r, 0, sizeof(r));
-        struct kos_reply_recv_opts ro;
-        kos_reply_recv_opts_init(&ro, g_ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
+        struct kos_recv ro = recv_on(g_ep, after_us(STALL_TOLERANT_US));
         int32_t const n =
-            kos_reply_recv(KOS_REPLY_NONE, &r, kos_call_lens_pack(0, sizeof(r)), &ro);
+            recv_bytes(&r, sizeof(r), &ro);
         TAP_CHECK(n == static_cast<int32_t>(sizeof(r)));
         TAP_CHECK(r.rc == -KOS_ETIMEDOUT); // the deadline crossed the handoff and fired
         TAP_CHECK(r.waited_us >= EP_CALL_REPLY_TIMEOUT_US);
@@ -5895,13 +5869,12 @@ namespace
                                 {.core_mask = TAP_PIN_CORE});
         TAP_CHECK(w.valid());
         char req[8];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
+        struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
         g_rpst_main_receiving = 1;
         int32_t const got =
-            kos_reply_recv(KOS_REPLY_NONE, req, kos_call_lens_pack(0, sizeof(req)), &opts);
+            recv_bytes(req, sizeof(req), &opts);
         g_rpst_main_got = 1;
-        reply_to = opts.info.reply_to;
+        reply_to = opts.reply_to;
         TAP_CHECK(g_rpst_caller_saw.load() == 1);
         TAP_CHECK(got == 4 and reply_to != KOS_REPLY_NONE);
         TAP_CHECK(ep_timed_awaited());
@@ -5910,9 +5883,8 @@ namespace
         TAP_CHECK(kos_reply(reply_to, rep, sizeof(rep)) == -KOS_ESRCH);
         EpTimedSend r;
         memset(&r, 0, sizeof(r));
-        struct kos_reply_recv_opts opts2;
-        kos_reply_recv_opts_init(&opts2, g_ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, &r, kos_call_lens_pack(0, sizeof(r)), &opts2);
+        struct kos_recv opts2 = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+        int32_t const n = recv_bytes(&r, sizeof(r), &opts2);
         TAP_CHECK(n == static_cast<int32_t>(sizeof(r)));
         TAP_CHECK(r.rc == -KOS_ETIMEDOUT); // expired on the reply park, not on send_waiters
         TAP_CHECK(r.waited_us >= EP_CALL_TIMEOUT_US);
@@ -5985,17 +5957,16 @@ namespace
     kos_reply_t sr_take()
     {
         char req[8];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
+        struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
         g_sr_main_receiving = 1;
         int32_t const got =
-            kos_reply_recv(KOS_REPLY_NONE, req, kos_call_lens_pack(0, sizeof(req)), &opts);
+            recv_bytes(req, sizeof(req), &opts);
         g_sr_main_got = 1;
         if (got != 4)
         {
             return KOS_REPLY_NONE;
         }
-        return opts.info.reply_to;
+        return opts.reply_to;
     }
     void sr_reset()
     {
@@ -6100,11 +6071,10 @@ namespace
         char from[KEPT_CALLS];
         for (int i = 0; i < KEPT_CALLS; i++)
         {
-            struct kos_reply_recv_opts opts;
-            kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
-            TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, &from[i], kos_call_lens_pack(0, 1), &opts)
+            struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+            TAP_CHECK(recv_bytes(&from[i], 1, &opts)
                       == 1);
-            kept[i] = opts.info.reply_to;
+            kept[i] = opts.reply_to;
             TAP_CHECK(kept[i] != KOS_REPLY_NONE);
         }
         // Numbers that name none of the three answer no one.
@@ -6135,13 +6105,12 @@ namespace
         cl = kos::thread::create(kept_caller, nullptr, "kept", 12);
         TAP_CHECK(cl.valid());
         char msg[2] = {};
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, 1), &opts) == 1);
-        kos_reply_t const kept = opts.info.reply_to;
+        struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+        TAP_CHECK(recv_bytes(msg, 1, &opts) == 1);
+        kos_reply_t const kept = opts.reply_to;
         TAP_CHECK(kept != KOS_REPLY_NONE);
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_POLL);
-        TAP_CHECK(kos_reply_recv(kept + (1ull << 32), msg, kos_call_lens_pack(1, 1), &opts)
+        opts = recv_on(g_ep, KOS_POLL);
+        TAP_CHECK(reply_recv_bytes(kept + (1ull << 32), msg, 1, 1, &opts)
                   == -KOS_EAGAIN);
         msg[1] = '!';
         TAP_CHECK(kos_reply(kept, msg, sizeof(msg)) == 0);
@@ -6157,9 +6126,8 @@ namespace
         for (int i = 0; i < KEPT_AT_DEATH; i++)
         {
             char b[4];
-            struct kos_reply_recv_opts opts;
-            kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
-            (void)kos_reply_recv(KOS_REPLY_NONE, b, kos_call_lens_pack(0, sizeof(b)), &opts);
+            struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+            (void)recv_bytes(b, sizeof(b), &opts);
         }
         log_put('d');
     }
@@ -6202,11 +6170,10 @@ namespace
     void sib_receiver(void*)
     {
         char req[4];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
-        if (kos_reply_recv(KOS_REPLY_NONE, req, kos_call_lens_pack(0, sizeof(req)), &opts) > 0)
+        struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+        if (recv_bytes(req, sizeof(req), &opts) > 0)
         {
-            g_sib_first = opts.info.reply_to;
+            g_sib_first = opts.reply_to;
         }
         (void)kos_sem_wait(&g_sib_go, after_us(STALL_TOLERANT_US));
         log_put('r');
@@ -6215,11 +6182,10 @@ namespace
     void sib_ending_receiver(void*)
     {
         char req[4];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
-        if (kos_reply_recv(KOS_REPLY_NONE, req, kos_call_lens_pack(0, sizeof(req)), &opts) > 0)
+        struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+        if (recv_bytes(req, sizeof(req), &opts) > 0)
         {
-            g_sib_first = opts.info.reply_to;
+            g_sib_first = opts.reply_to;
         }
     }
     void sib_medium(void*)
@@ -6289,10 +6255,9 @@ namespace
         TAP_CHECK(g_sib_first != KOS_REPLY_NONE);
         char msg[8];
         memcpy(msg, SR_GOOD, 4);
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(g_sib_first, msg, kos_call_lens_pack(4, sizeof(msg)), &opts) == 4);
-        g_sib_second = opts.info.reply_to;
+        struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+        TAP_CHECK(reply_recv_bytes(g_sib_first, msg, 4, sizeof(msg), &opts) == 4);
+        g_sib_second = opts.reply_to;
         TAP_CHECK(g_sib_second != KOS_REPLY_NONE and g_sib_second != g_sib_first);
         TAP_CHECK(kos_sem_post(&g_sib_go) >= 0);
         TAP_CHECK(hold.joined());
@@ -6357,28 +6322,28 @@ namespace
 
     // --- Timed recv: the deadline expires with nobody sending ---------------------------
     // Runs in main with NO worker: nothing arrives, so the deadline alone is what expires
-    // and no cross-domain copy is involved. Both lengths are past KOS_EP_MSG_MAX: a length
-    // refused rather than clamped turns the expiry into EINVAL.
+    // and no cross-domain copy is involved. The IN half is
+    // left as it was, and the OUT half says nothing came.
     void t_recv_timeout()
     {
         ArmHold hold;
         TAP_HOLD(hold.cap(&g_ep));
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
-        // KOS_EP_MSG_MAX bytes, so buffer validation does not hide the clamp.
-        char buf[KOS_EP_MSG_MAX];
-        memset(buf, 0, sizeof(buf));
-        struct kos_reply_recv_opts opts;
+        char buf[8];
         kos_monotonic_t const recv_until = after_us(EP_CALL_TIMEOUT_US);
-        kos_reply_recv_opts_init(&opts, g_ep, 0, recv_until);
-        opts.notify = 0u; // no accepted IRQs; output must stay zero
-        uintptr_t const over = kos_call_lens_pack(2 * KOS_EP_MSG_MAX, 2 * KOS_EP_MSG_MAX);
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, buf, over, &opts);
+        struct kos_recv opts;
+        memset(&opts, 0xFF, sizeof(opts));
+        opts.until = recv_until;
+        opts.ep = g_ep;
+        opts.event = {};
+        opts.rsv0 = 0u;
+        int const rc = kos_recv(buf, sizeof(buf), &opts);
         kos_monotonic_t const ended = kos_monotonic_now();
-        TAP_CHECK(n == -KOS_ETIMEDOUT); // expired, and no bytes arrived
+        TAP_CHECK(rc == -KOS_ETIMEDOUT);
         TAP_CHECK(ended.ns >= recv_until.ns);
-        TAP_CHECK(opts.until.ns == recv_until.ns); // an input, never written back
-        // With no accepted IRQs, notify must remain zero.
-        TAP_CHECK(opts.notify == 0u);
+        TAP_CHECK(opts.until.ns == recv_until.ns and opts.ep == g_ep);
+        TAP_CHECK(opts.reply_to == KOS_REPLY_NONE and opts.badge == KOS_BADGE_NONE);
+        TAP_CHECK(opts.bits == 0u and opts.len == 0u and opts.message == 0u);
         TAP_CHECK(hold.close(&g_ep) == 0);
     }
 
@@ -6392,24 +6357,25 @@ namespace
         TAP_HOLD(hold.cap(&g_ep));
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
         char buf[8];
-        uintptr_t const lens = kos_call_lens_pack(0, sizeof(buf));
-        // Missing opts is the reply alone, which receives nothing: here to no call.
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, buf, lens, nullptr) == -KOS_ESRCH);
-        // Misaligned opts must return EINVAL before any privileged word access.
-        alignas(alignof(struct kos_reply_recv_opts))
-            unsigned char raw[sizeof(struct kos_reply_recv_opts) + alignof(uint32_t)];
+        // A missing struct is the reply alone, which receives nothing: here to no call.
+        TAP_CHECK(kos_recv(buf, sizeof(buf), nullptr) == -KOS_ESRCH);
+        // A misaligned one must return EINVAL before any privileged word access.
+        alignas(alignof(struct kos_recv))
+            unsigned char raw[sizeof(struct kos_recv) + alignof(uint32_t)];
         memset(raw, 0, sizeof(raw));
-        struct kos_reply_recv_opts* const skewed =
-            reinterpret_cast<struct kos_reply_recv_opts*>(raw + 1);
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, buf, lens, skewed) == -KOS_EINVAL);
-        // An undefined flag bit is refused and never masked: the field is an INPUT in a
-        // struct callers declare, so a word nobody set must not read as a posture nobody
-        // asked for. Refused before the park, so nothing here can block.
-        struct kos_reply_recv_opts bad;
-        kos_reply_recv_opts_init(&bad, g_ep, KOS_RECV_NO_INFO | 0x2u, after_us(EP_CALL_TIMEOUT_US));
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, buf, lens, &bad) == -KOS_EINVAL);
-        bad.flags = 0xFFFFFFFFu;
-        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, buf, lens, &bad) == -KOS_EINVAL);
+        struct kos_recv* const skewed = reinterpret_cast<struct kos_recv*>(raw + 1);
+        TAP_CHECK(kos_recv(buf, sizeof(buf), skewed) == -KOS_EINVAL);
+        struct kos_recv bad = recv_on(g_ep, after_us(EP_CALL_TIMEOUT_US));
+        bad.rsv0 = 1u;
+        TAP_CHECK(kos_recv(buf, sizeof(buf), &bad) == -KOS_EINVAL);
+        // Neither length is cut to what a message carries, whatever its packed field could hold.
+        bad.rsv0 = 0u;
+        for (size_t const over : {size_t{KOS_EP_MSG_MAX} + 1u, size_t{512}, size_t{1024} + 4u})
+        {
+            TAP_CHECK(kos_recv(buf, over, &bad) == -KOS_EINVAL);
+            TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, buf, over, sizeof(buf), &bad) == -KOS_EINVAL);
+            TAP_CHECK(kos_reply(KOS_REPLY_NONE, buf, over) == -KOS_EINVAL);
+        }
         // The timed call packs both lengths into one argument word and SATURATES rather than
         // masking. A masked 512 would arrive as 0 and become a silent zero-length call; the
         // saturated value is still above KOS_EP_MSG_MAX, so the oversize refusal survives it.
@@ -6449,9 +6415,8 @@ namespace
     void ctr_server(void*)
     {
         char buf[16];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, KOS_RECV_NO_INFO, KOS_NEVER);
-        kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts); // takes main's plain send; ep->server = us
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
+        recv_bytes(buf, sizeof(buf), &opts); // takes main's plain send; ep->server = us
         log_put('a');
         window_open(g_ctr_spin1);
         mtx_spin(g_call_unit * 6);  // the caller wakes and D2-boosts us inside this
@@ -6540,39 +6505,36 @@ namespace
         TAP_CHECK(nth('m', 1) < nth('z', 1)); // REVERT: the unwind put the server back at base
     }
 
-    // An info-less receive rejects a high-priority call with ENOSYS and removes
-    // its donation. Check u before m while boosted, then m before z after rejection.
+    // A receive that meets a high-priority call whose own buffer is refused answers it -KOS_EFAULT
+    // and removes its donation. Check u before m while boosted, then m before z after the refusal.
     // Stage both plain sends through the filler so the second receive sees only
-    // the call, rejects it, and parks. main must not add another sender.
+    // the call, refuses it, and parks. main must not add another sender.
     Atomic<int32_t, Order::RELAXED> g_ci_rc{-99};
     kos_sem_t g_ci_bounced = KOS_SEM_INIT(0); // caller -> filler: the call has bounced
+    char g_ci_buf[16]; // the server's and the caller's: one memory is no copy
     void ci_server(void*)
     {
-        char buf[16];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, KOS_RECV_NO_INFO, KOS_NEVER);
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
         // Receive the filler's first send and register this server.
-        kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+        recv_bytes(g_ci_buf, sizeof(g_ci_buf), &opts);
         log_put('a');
         // Only now is the caller released: the D2 boost is conditional on ep->server, which
         // recv#1 above is what seats, so a caller that ran first would boost nothing.
         kos_sem_post(&g_gate);
         mtx_spin(g_call_unit * 4);              // the caller D2-boosted us inside this
         log_put('u');
-        struct kos_reply_recv_opts opts2;
-        kos_reply_recv_opts_init(&opts2, g_ep, KOS_RECV_NO_INFO, KOS_NEVER);
-        // Reject the queued call, remove its donation, then park.
-        kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts2);
+        struct kos_recv opts2 = recv_on(g_ep, KOS_NEVER);
+        // Refuse the queued call, remove its donation, then park.
+        recv_bytes(g_ci_buf, sizeof(g_ci_buf), &opts2);
         log_put('z');                          // reached at base prio: spoiler ran first IFF we reverted
     }
     void ci_caller(void*)
     {
-        char buf[8] = {0};
         kos_sem_wait(&g_gate, KOS_NEVER); // the server is seated
         kos_sem_post(&g_gate);
-        g_ci_rc = kos_call(g_ep, buf, 4, sizeof(buf), KOS_NEVER);
+        g_ci_rc = kos_call_generic(g_ep, g_ci_buf, 4, sizeof(g_ci_buf), KOS_NEVER);
         log_put('c');
-        // The reject and the park are one masked window, so the bounce returning here is
+        // The refusal and the park are one masked window, so the bounce returning here is
         // the proof recv#2 is already on recv_waiters.
         kos_sem_post(&g_ci_bounced);
     }
@@ -6588,7 +6550,7 @@ namespace
         kos_sem_wait(&g_ci_bounced, KOS_NEVER);
         kos_send(g_ep, b, 4, KOS_NEVER);   // wakes the parked recv#2
     }
-    void t_call_infoless_revert()
+    void t_call_faulted_revert()
     {
         TAP_SKIP_ONE_CORE_ORDER();
         TAP_ASK(.workers = 4, .endpoints = 1);
@@ -6618,7 +6580,7 @@ namespace
         TAP_CHECK(hold.joined());
         TAP_CHECK(hold.close(&g_ep) == 0);
         int32_t const ci_rc = g_ci_rc;
-        TAP_CHECK(ci_rc == -KOS_ENOTSUP); // the call bounced off the info-less receiver
+        TAP_CHECK(ci_rc == -KOS_EFAULT); // the caller hears it, the server parked on
         TAP_CHECK(count('a') == 1 and count('u') == 1 and count('m') == 1 and count('z') == 1);
         TAP_CHECK(nth('u', 1) < nth('m', 1)); // BOOST held: boosted server outran the spoiler's wake
         TAP_CHECK(nth('m', 1) < nth('z', 1)); // REVERT: server back at base, spoiler ran before it resumed
@@ -6630,11 +6592,8 @@ namespace
     void echo_server(void*)          // caps: E(WAIT)@0
     {
         char buf[16];
-        struct kos_recv_info info = {};
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
-        int32_t n = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-        info = opts.info;
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
+        int32_t n = recv_bytes(buf, sizeof(buf), &opts);
         g_echo_reqn = n;
         if (n > 0)
         {
@@ -6642,11 +6601,11 @@ namespace
             if (k > sizeof(g_echo_reqbuf)) { k = sizeof(g_echo_reqbuf); }
             memcpy(g_echo_reqbuf, buf, k);
         }
-        if (info.reply_to != KOS_REPLY_NONE)
+        if (opts.reply_to != KOS_REPLY_NONE)
         {
             char rpl[8];
             memcpy(rpl, "pong!", 5); // reply from the server's OWN stack (unpriv-readable)
-            kos_reply(info.reply_to, rpl, 5);
+            kos_reply(opts.reply_to, rpl, 5);
         }
         kos_sem_post(&g_done);
     }
@@ -6657,16 +6616,13 @@ namespace
     void frr_server(void*)
     {
         char buf[16];
-        struct kos_reply_recv_opts opts;
-        memset(&opts, 0, sizeof(opts));
-        opts.ep = g_ep;
-        opts.until = KOS_NEVER;
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
         kos_reply_t reply_to = KOS_REPLY_NONE;
         int served = 0;
         while (served < 2)
         {
             int32_t const n =
-                kos_reply_recv(reply_to, buf, kos_call_lens_pack(5, sizeof(buf)), &opts);
+                reply_recv_bytes(reply_to, buf, 5, sizeof(buf), &opts);
             reply_to = KOS_REPLY_NONE;
             if (n != 4 or memcmp(buf, "ping", 4) != 0)
             {
@@ -6674,7 +6630,7 @@ namespace
             }
             served++;
             memcpy(buf, "pong!", 5);
-            reply_to = opts.info.reply_to;
+            reply_to = opts.reply_to;
             if (reply_to == KOS_REPLY_NONE)
             {
                 break;
@@ -6711,20 +6667,19 @@ namespace
     void frb_server(void*)
     {
         char buf[16];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
         int32_t const got =
-            kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-        if (got < 0 or opts.info.reply_to == KOS_REPLY_NONE)
+            recv_bytes(buf, sizeof(buf), &opts);
+        if (got < 0 or opts.reply_to == KOS_REPLY_NONE)
         {
             g_frb_rc = -1;
             return;
         }
-        kos_reply_t const reply = opts.info.reply_to;
+        kos_reply_t const reply = opts.reply_to;
         // An invalid endpoint fails the receive after the reply has woken its caller.
-        kos_reply_recv_opts_init(&opts, 0x7fffu, 0, KOS_NEVER);
+        opts = recv_on(0x7fffu, KOS_NEVER);
         memcpy(buf, "pong!", 5);
-        g_frb_rc = kos_reply_recv(reply, buf, kos_call_lens_pack(5, sizeof(buf)), &opts);
+        g_frb_rc = reply_recv_bytes(reply, buf, 5, sizeof(buf), &opts);
         g_frb_server_saw = g_frb_caller_ran.load();
     }
     void frb_caller(void*)
@@ -6774,50 +6729,36 @@ namespace
     Atomic<int32_t, Order::RELAXED> g_f4_bad{-99};
     Atomic<int32_t, Order::RELAXED> g_f4_good{-99};
     Atomic<int32_t, Order::RELAXED> g_f4_served{-99};
-    Atomic<int32_t, Order::RELAXED> g_f4_dropped{-99};
 
     void f4_service(void*)
     {
-        struct kos_reply_recv_opts opts;
-        memset(&opts, 0, sizeof(opts));
-        opts.ep = g_ep;
-        opts.until = after_us(STALL_TOLERANT_US);
+        struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
         kos_reply_t reply_to = KOS_REPLY_NONE;
         size_t reply_len = 0;
         int served = 0;
-        int dropped = 0;
         while (served < F4_CALLS)
         {
-            opts.info.reply_to = KOS_REPLY_NONE;
-            int32_t const n = kos_reply_recv(reply_to, g_f4_aliased + F4_SKEW,
-                                             kos_call_lens_pack(reply_len, F4_CAP), &opts);
+            int32_t const n = reply_recv_bytes(reply_to, g_f4_aliased + F4_SKEW, reply_len, F4_CAP, &opts);
             reply_to = KOS_REPLY_NONE;
             reply_len = 0;
             if (n < 0)
             {
-                // Exercise the same error classifier as production service loops.
-                if (kos::serve_transaction_failed(n))
-                {
-                    dropped++;
-                    continue;
-                }
                 break;
             }
-            if (opts.info.reply_to == KOS_REPLY_NONE)
+            if (opts.reply_to == KOS_REPLY_NONE)
             {
                 continue;
             }
             served++;
             memcpy(g_f4_aliased + F4_SKEW, "pong!", 5);
             reply_len = F4_REPLY_LEN;
-            reply_to = opts.info.reply_to;
+            reply_to = opts.reply_to;
         }
         if (reply_to != KOS_REPLY_NONE)
         {
             (void)kos_reply(reply_to, g_f4_aliased + F4_SKEW, reply_len);
         }
         g_f4_served = served;
-        g_f4_dropped = dropped;
     }
     void f4_client(void*)
     {
@@ -6832,7 +6773,6 @@ namespace
         g_f4_bad = -99;
         g_f4_good = -99;
         g_f4_served = -99;
-        g_f4_dropped = -99;
         memset(g_f4_aliased, 0, sizeof(g_f4_aliased));
         memset(g_f4_clean, 0, sizeof(g_f4_clean));
         kos::thread::Handle sv;
@@ -6847,12 +6787,9 @@ namespace
         TAP_CHECK(cl.valid());
         TAP_CHECK(hold.joined());
         TAP_CHECK(hold.close(&g_ep) == 0);
-        tap::diag("aliased reply %d, next call %d, served %d, dropped %d",
-                  static_cast<int>(g_f4_bad.load()), static_cast<int>(g_f4_good.load()),
-                  static_cast<int>(g_f4_served.load()),
-                  static_cast<int>(g_f4_dropped.load()));
+        tap::diag("aliased reply %d, next call %d, served %d", static_cast<int>(g_f4_bad.load()),
+                  static_cast<int>(g_f4_good.load()), static_cast<int>(g_f4_served.load()));
         TAP_CHECK(g_f4_bad.load() == -KOS_EFAULT);
-        TAP_CHECK(g_f4_dropped.load() == 1);
         TAP_CHECK(g_f4_good.load() == static_cast<int32_t>(F4_REPLY_LEN));
         TAP_CHECK(g_f4_served.load() == F4_CALLS);
     }
@@ -6888,10 +6825,7 @@ namespace
         g_frn_mask = m1 | m2;
         g_frn_m1 = m1;
         g_frn_m2 = m2;
-        struct kos_reply_recv_opts opts;
-        memset(&opts, 0, sizeof(opts));
-        opts.ep = handed(0);
-        opts.notify_cap = handed(1);
+        struct kos_recv opts = recv_on(handed(0), KOS_NEVER);
         for (int round = 0; round < 3; round++)
         {
             // Wait on a semaphore while main raises both IRQs. Semaphore waits
@@ -6903,30 +6837,29 @@ namespace
             {
                 accept = m1;
             }
-            opts.notify = accept; // IN: the lines this wait accepts
+            opts.event = {handed(1), accept};
             opts.until = after_us(FRN_WAIT_US);
             int32_t const n =
-                kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+                recv_bytes(buf, sizeof(buf), &opts);
             if (round == 0)
             {
-                g_frn_bits1 = opts.notify; // OUT: the bits it consumed
+                g_frn_bits1 = opts.bits;
                 g_frn_r1 = n;
             }
             else if (round == 1)
             {
-                g_frn_bits2 = opts.notify;
+                g_frn_bits2 = opts.bits;
                 g_frn_r2 = n;
             }
             else
             {
-                g_frn_bits3 = opts.notify;
+                g_frn_bits3 = opts.bits;
                 g_frn_r3 = n;
                 // The unaccepted line must remain pending for the next wait.
-                opts.notify = m2;
+                opts.event.bits = m2;
                 opts.until = after_us(FRN_WAIT_US);
-                g_frn_r4 = kos_reply_recv(KOS_REPLY_NONE, buf,
-                                          kos_call_lens_pack(0, sizeof(buf)), &opts);
-                g_frn_bits4 = opts.notify;
+                g_frn_r4 = recv_bytes(buf, sizeof(buf), &opts);
+                g_frn_bits4 = opts.bits;
             }
             // No ack: the next receive's own accept mask is what rearms the lines chained on
             // this object, and round 2 leaving one unaccepted is what says it rearms only
@@ -6971,15 +6904,11 @@ namespace
         char buf[16];
         uint32_t const mask = FRN_BIT1; // main attached the line through an unbadged copy
         g_frp_mask = mask;
-        struct kos_reply_recv_opts opts;
-        memset(&opts, 0, sizeof(opts));
-        opts.ep = handed(0);
-        opts.notify_cap = handed(1);
-        opts.notify = mask; // no event pending; this receive must park
-        opts.until = after_us(FRN_WAIT_US);
+        struct kos_recv opts = recv_on(handed(0), after_us(FRN_WAIT_US));
+        opts.event = {handed(1), mask}; // no event pending; this receive must park
         g_frp_rc =
-            kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-        g_frp_bits = opts.notify;
+            recv_bytes(buf, sizeof(buf), &opts);
+        g_frp_bits = opts.bits;
     }
     Atomic<int32_t, Order::RELAXED> g_frp_raised{-99};
     void frp_raiser(void*) // caps: line@2
@@ -7014,7 +6943,7 @@ namespace
         uint32_t const mask = g_frp_mask.load();
         TAP_CHECK(g_frp_raised.load() == 0);
         TAP_CHECK(mask != 0);
-        TAP_CHECK(g_frp_rc.load() == -KOS_ENOTIFY and g_frp_bits.load() == mask);
+        TAP_CHECK(g_frp_rc.load() == 0 and g_frp_bits.load() == mask);
     }
 
     void t_reply_recv_notify()
@@ -7077,12 +7006,12 @@ namespace
         uint32_t const mask = g_frn_mask.load();
         TAP_CHECK(mask != 0);
         // One wait consumes both accepted bits.
-        TAP_CHECK(g_frn_r1.load() == -KOS_ENOTIFY and g_frn_bits1.load() == mask);
+        TAP_CHECK(g_frn_r1.load() == 0 and g_frn_bits1.load() == mask);
         // Repeat to check rearming.
-        TAP_CHECK(g_frn_r2.load() == -KOS_ENOTIFY and g_frn_bits2.load() == mask);
+        TAP_CHECK(g_frn_r2.load() == 0 and g_frn_bits2.load() == mask);
         // Accept one line and leave the other pending for the next wait.
-        TAP_CHECK(g_frn_r3.load() == -KOS_ENOTIFY and g_frn_bits3.load() == g_frn_m1.load());
-        TAP_CHECK(g_frn_r4.load() == -KOS_ENOTIFY and g_frn_bits4.load() == g_frn_m2.load());
+        TAP_CHECK(g_frn_r3.load() == 0 and g_frn_bits3.load() == g_frn_m1.load());
+        TAP_CHECK(g_frn_r4.load() == 0 and g_frn_bits4.load() == g_frn_m2.load());
     }
 
     void t_reply_recv_loop()
@@ -7123,19 +7052,16 @@ namespace
     void fp_server(void*)
     {
         unsigned char buf[64];
-        struct kos_recv_info info = {};
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-        info = opts.info;
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
+        int32_t const n = recv_bytes(buf, sizeof(buf), &opts);
         g_fp_reqn = n;
-        if (info.reply_to != KOS_REPLY_NONE and n >= 0)
+        if (opts.reply_to != KOS_REPLY_NONE and n >= 0)
         {
             for (int32_t i = 0; i < n; i++)
             {
                 buf[i] = static_cast<unsigned char>(buf[i] ^ FP_XOR);
             }
-            kos_reply(info.reply_to, buf, static_cast<size_t>(n));
+            kos_reply(opts.reply_to, buf, static_cast<size_t>(n));
         }
     }
     void fp_caller(void*)
@@ -7312,11 +7238,8 @@ namespace
     void trunc_server(void*) // caps: E(WAIT)@0
     {
         char buf[3]; // smaller than the 8-byte request
-        struct kos_recv_info info = {};
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
-        int32_t n = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-        info = opts.info;
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
+        int32_t n = recv_bytes(buf, sizeof(buf), &opts);
         g_trunc_reqn = n;
         if (n > 0)
         {
@@ -7324,11 +7247,11 @@ namespace
             if (k > sizeof(g_trunc_reqbuf)) { k = sizeof(g_trunc_reqbuf); }
             memcpy(g_trunc_reqbuf, buf, k);
         }
-        if (info.reply_to != KOS_REPLY_NONE)
+        if (opts.reply_to != KOS_REPLY_NONE)
         {
             char rpl[8];
             memcpy(rpl, "12345678", 8);
-            kos_reply(info.reply_to, rpl, 8); // 8 offered, caller cap is 3 -> clamps to 3
+            kos_reply(opts.reply_to, rpl, 8); // 8 offered, caller cap is 3 -> clamps to 3
         }
     }
     void trunc_caller(void*) // caps: E(SIGNAL)@0
@@ -7403,21 +7326,18 @@ namespace
     {
         kos_mutex_lock(mtx_arg(arg), KOS_NEVER);
         char buf[16];
-        struct kos_recv_info info = {};
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
-        kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts); // parks first (no senders); D1-boosted at the call
-        info = opts.info;
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
+        recv_bytes(buf, sizeof(buf), &opts); // parks first (no senders); D1-boosted at the call
         log_put('a');
         kos_sem_post(&g_don_go); // the spoiler is ready from here, under the boost
         // the reply donor must hold the boost across the unlock
         kos_mutex_unlock(mtx_arg(arg));
         log_put('r');
-        if (info.reply_to != KOS_REPLY_NONE)
+        if (opts.reply_to != KOS_REPLY_NONE)
         {
             char rpl[8];
             memcpy(rpl, "pong!", 5);
-            kos_reply(info.reply_to, rpl, 5);
+            kos_reply(opts.reply_to, rpl, 5);
         }
     }
     void don_caller(void*)
@@ -7493,23 +7413,20 @@ namespace
     void ds_server(void* arg)
     {
         char buf[16];
-        struct kos_recv_info info = {};
         kos_mutex_lock(mtx_arg(arg), KOS_NEVER);
         log_put('s');
         kos_sem_post(&g_don_go);
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
-        kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-        info = opts.info;
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
+        recv_bytes(buf, sizeof(buf), &opts);
         log_put('a');
         kos_sem_post(&g_don_go);
         kos_mutex_unlock(mtx_arg(arg));
         log_put('r');
-        if (info.reply_to != KOS_REPLY_NONE)
+        if (opts.reply_to != KOS_REPLY_NONE)
         {
             char rpl[8];
             memcpy(rpl, "pong!", 5);
-            kos_reply(info.reply_to, rpl, 5);
+            kos_reply(opts.reply_to, rpl, 5);
         }
     }
     void t_call_donation_slow()
@@ -7548,17 +7465,14 @@ namespace
     void dp_server(void* arg)
     {
         char buf[16];
-        struct kos_recv_info i1 = {};
         kos_mutex_lock(mtx_arg(arg), KOS_NEVER);
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_NEVER);
-        kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts); // call #1, fastpath
-        i1 = opts.info;
-        if (i1.reply_to != KOS_REPLY_NONE)
+        struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
+        recv_bytes(buf, sizeof(buf), &opts); // call #1, fastpath
+        if (opts.reply_to != KOS_REPLY_NONE)
         {
             char rpl[4];
             memcpy(rpl, "1", 1);
-            kos_reply(i1.reply_to, rpl, 1); // no caller waits for a reply past here
+            kos_reply(opts.reply_to, rpl, 1); // no caller waits for a reply past here
         }
         g_dp_parked = g_dp_call2.load();
         log_put('a');
@@ -7566,16 +7480,13 @@ namespace
         // the SEND_WAIT donor must hold the boost across the unlock
         kos_mutex_unlock(mtx_arg(arg));
         log_put('r');
-        struct kos_recv_info i2 = {};
-        struct kos_reply_recv_opts opts2;
-        kos_reply_recv_opts_init(&opts2, g_ep, 0, KOS_NEVER);
-        kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts2);
-        i2 = opts2.info;
-        if (i2.reply_to != KOS_REPLY_NONE)
+        struct kos_recv opts2 = recv_on(g_ep, KOS_NEVER);
+        recv_bytes(buf, sizeof(buf), &opts2);
+        if (opts2.reply_to != KOS_REPLY_NONE)
         {
             char rpl[4];
             memcpy(rpl, "2", 1);
-            kos_reply(i2.reply_to, rpl, 1);
+            kos_reply(opts2.reply_to, rpl, 1);
         }
     }
     void dp_caller(void*)
@@ -7634,25 +7545,23 @@ namespace
     void ln_server(void*)
     {
         char buf[4];
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ln_ep, 0, KOS_NEVER);
-        kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+        struct kos_recv opts = recv_on(g_ln_ep, KOS_NEVER);
+        recv_bytes(buf, sizeof(buf), &opts);
         kos_sem_post(&g_ln_call); // the caller parks on E before this returns
         kos_sem_post(&g_don_go);  // the spoiler is ready from here
         log_put('a');
         g_ln_narrowed = kos_cap_narrow(g_ep, EP_HANDOUT_ONLY);
         log_put('n');
-        kos_reply(opts.info.reply_to, buf, 1);
+        kos_reply(opts.reply_to, buf, 1);
         (void)kos_handle_close(g_ep); // ends the caller's wait
         g_ep = KOS_CAP_NONE;
     }
     void ln_middle(void*)
     {
         char buf[4] = {};
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, 0, KOS_POLL);
+        struct kos_recv opts = recv_on(g_ep, KOS_POLL);
         g_ln_polled =
-            kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+            recv_bytes(buf, sizeof(buf), &opts);
         g_ln_middle = kos_call(g_ln_ep, buf, 1, sizeof(buf), KOS_NEVER);
     }
     void ln_caller(void*)
@@ -7704,7 +7613,7 @@ namespace
     // One per g_unreached subject.
     Atomic<int32_t, Order::RELAXED> g_ep_badrecv_rc[UNREACHED];
     Atomic<int32_t, Order::RELAXED> g_ep_badsend_rc[UNREACHED];
-    Atomic<int32_t, Order::RELAXED> g_ep_badopts_rc[UNREACHED];
+    Atomic<int32_t, Order::RELAXED> g_ep_badstruct_rc[UNREACHED];
     void ep_bound_worker(void*) // caps: E@0 (unpriv)
     {
         for (int i = 0; i < UNREACHED; i++)
@@ -7714,19 +7623,17 @@ namespace
             {
                 continue;
             }
-            struct kos_reply_recv_opts opts;
-            kos_reply_recv_opts_init(&opts, g_ep, KOS_RECV_NO_INFO, KOS_NEVER);
-            g_ep_badrecv_rc[i] = kos_reply_recv(KOS_REPLY_NONE, bad, kos_call_lens_pack(0, 8), &opts); // write oracle -> -KOS_EFAULT
+            struct kos_recv opts = recv_on(g_ep, KOS_NEVER);
+            g_ep_badrecv_rc[i] = recv_bytes(bad, 8, &opts); // write oracle -> -KOS_EFAULT
             // cross-domain read -> -KOS_EFAULT
             g_ep_badsend_rc[i] =
                 kos_send(g_ep, static_cast<char const*>(bad), 8, KOS_NEVER);
-            // The opts struct is IN-OUT, and both subjects are word-aligned, so this clears
-            // the alignment gate above and lands on the readable+writable check. The message
-            // buffer is a valid stack local: the refusal is about opts alone.
+            // Both subjects are word-aligned, so the struct clears the alignment gate and lands on
+            // the readable+writable check. The message buffer is a valid stack local: the refusal
+            // is about the struct alone.
             char obuf[8];
-            g_ep_badopts_rc[i] =
-                kos_reply_recv(KOS_REPLY_NONE, obuf, kos_call_lens_pack(0, sizeof(obuf)),
-                               static_cast<struct kos_reply_recv_opts*>(bad));
+            g_ep_badstruct_rc[i] =
+                recv_bytes(obuf, sizeof(obuf), static_cast<struct kos_recv*>(bad));
         }
     }
     void t_endpoint_bound()
@@ -7741,7 +7648,7 @@ namespace
         {
             g_ep_badrecv_rc[i] = -99;
             g_ep_badsend_rc[i] = -99;
-            g_ep_badopts_rc[i] = -99;
+            g_ep_badstruct_rc[i] = -99;
         }
         w = kos::thread::create(ep_bound_worker, nullptr, "epbn", 12);
         TAP_CHECK(w.valid());
@@ -7753,7 +7660,7 @@ namespace
             {
                 TAP_CHECK(g_ep_badrecv_rc[i].load() == -KOS_EFAULT); // rejected, never parked
                 TAP_CHECK(g_ep_badsend_rc[i].load() == -KOS_EFAULT); // rejected, never parked
-                TAP_CHECK(g_ep_badopts_rc[i].load() == -KOS_EFAULT); // no deadline read
+                TAP_CHECK(g_ep_badstruct_rc[i].load() == -KOS_EFAULT); // no deadline read
             }
         }
         unreached_partial();
@@ -7771,10 +7678,8 @@ namespace
     void xd_worker(void* arg) // caps: E(FULL)@0; arg = its task's block
     {
         char* b = static_cast<char*>(arg);
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, handed(0), KOS_RECV_NO_INFO,
-                                 after_us(STALL_TOLERANT_US));
-        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, b, kos_call_lens_pack(0, 8), &opts);
+        struct kos_recv opts = recv_on(handed(0), after_us(STALL_TOLERANT_US));
+        int32_t const n = recv_bytes(b, 8, &opts);
         int32_t verdict = n;
         for (int i = 0; i < 8; i++)
         {
@@ -7806,9 +7711,8 @@ namespace
         }
         int32_t const sent = kos_send(g_ep, out, 8, after_us(STALL_TOLERANT_US));
         int32_t verdict = -99;
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, g_ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        int32_t const got = kos_reply_recv(KOS_REPLY_NONE, &verdict, kos_call_lens_pack(0, sizeof(verdict)), &opts);
+        struct kos_recv opts = recv_on(g_ep, after_us(STALL_TOLERANT_US));
+        int32_t const got = recv_bytes(&verdict, sizeof(verdict), &opts);
         TAP_CHECK(peer_dead_status(w) == 0);
         int const closed = hold.close(&g_ep); // both delegated caps torn down -> freed
         TAP_CHECK(sent == 8);
@@ -8552,9 +8456,8 @@ namespace
     int wl_server() // caps: E(WAIT)@0
     {
         char b[4];
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, child_cap(0), 0, KOS_NEVER);
-        (void)kos_reply_recv(KOS_REPLY_NONE, b, kos_call_lens_pack(0, sizeof(b)), &o);
+        struct kos_recv o = recv_on(child_cap(0), KOS_NEVER);
+        (void)recv_bytes(b, sizeof(b), &o);
         return 0;
     }
 #endif
@@ -9084,9 +8987,8 @@ namespace
     void tw_recv(kos_cap_t ep)
     {
         char b[4];
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(TW_MEMBER_US));
-        (void)kos_reply_recv(KOS_REPLY_NONE, b, kos_call_lens_pack(0, sizeof(b)), &o);
+        struct kos_recv o = recv_on(ep, after_us(TW_MEMBER_US));
+        (void)recv_bytes(b, sizeof(b), &o);
     }
     int tw_member() // caps: served E(WAIT)@0, other E(WAIT)@1
     {
@@ -9289,9 +9191,8 @@ namespace
     int32_t tx_recv_one(kos_cap_t ep)
     {
         char r = 0;
-        struct kos_reply_recv_opts o;
-        kos_reply_recv_opts_init(&o, ep, KOS_RECV_NO_INFO, after_us(TX_WAIT_US));
-        return kos_reply_recv(KOS_REPLY_NONE, &r, kos_call_lens_pack(0, 1), &o);
+        struct kos_recv o = recv_on(ep, after_us(TX_WAIT_US));
+        return recv_bytes(&r, 1, &o);
     }
     void t_task_exit_entry_return()
     {
@@ -9744,9 +9645,8 @@ namespace
         }
         // An absence after the death, not an order: the entry never woke to report.
         char woke = 0;
-        struct kos_reply_recv_opts lo;
-        kos_reply_recv_opts_init(&lo, ep, KOS_RECV_NO_INFO, after_us(20000));
-        bool const late = kos_reply_recv(KOS_REPLY_NONE, &woke, kos_call_lens_pack(0, 1), &lo) >= 0;
+        struct kos_recv lo = recv_on(ep, after_us(20000));
+        bool const late = recv_bytes(&woke, 1, &lo) >= 0;
         TAP_CHECK(heard and spun == '1');
         TAP_CHECK(dead);
         TAP_CHECK(state_ended(got) and status == KOS_EXIT_FAULT);
@@ -9849,14 +9749,12 @@ namespace
             if (r.spawned)
             {
                 kos_thread_t entry = KOS_THREAD_NONE;
-                struct kos_reply_recv_opts o;
-                kos_reply_recv_opts_init(&o, ready, 0, after_us(TX_WAIT_US));
-                r.said = kos_reply_recv(KOS_REPLY_NONE, &entry, kos_call_lens_pack(0, sizeof(entry)),
-                                        &o);
+                struct kos_recv o = recv_on(ready, after_us(TX_WAIT_US));
+                r.said = recv_bytes(&entry, sizeof(entry), &o);
                 // The task's creator, but of another task: its end is the task's to tell.
                 r.cancel_refusal = kos_thread_cancel(entry, KOS_CANCEL_SLAY);
                 r.join_refusal = kos_thread_join(entry, nullptr, after_us(TX_WAIT_US));
-                (void)kos_reply(o.info.reply_to, &entry, sizeof(entry));
+                (void)kos_reply(o.reply_to, &entry, sizeof(entry));
                 // The entry is gone once its task has ended.
                 r.ended = -KOS_ETIMEDOUT;
                 if (tx_await(t, KOS_TASK_ENDED))
@@ -10226,11 +10124,9 @@ namespace
         }
         for (int i = 0; i < 2; i++)
         {
-            struct kos_reply_recv_opts o;
-            kos_reply_recv_opts_init(&o, handed(0), KOS_RECV_NO_INFO,
-                                     after_us(STALL_TOLERANT_US));
+            struct kos_recv o = recv_on(handed(0), after_us(STALL_TOLERANT_US));
             int32_t const n =
-                kos_reply_recv(KOS_REPLY_NONE, g_ug_blk[i], kos_call_lens_pack(0, UG_LEN), &o);
+                recv_bytes(g_ug_blk[i], UG_LEN, &o);
             int32_t rc = n;
             if (n == static_cast<int32_t>(UG_LEN))
             {
@@ -12421,7 +12317,7 @@ int main(int, char**)
     TAP_ADD_PINNED("reply_stale_caller", t_reply_stale_caller);
     TAP_ADD_PINNED("reply_abandoned", t_reply_abandoned);
     TAP_ADD_PINNED("reply_slot_reuse", t_reply_slot_reuse);
-    TAP_ADD("call_infoless_revert", t_call_infoless_revert);
+    TAP_ADD("call_faulted_revert", t_call_faulted_revert);
 #undef TAP_ADD
 // Region 4.
 #if KICKOS_SELFTEST_REGION(4)

@@ -40,26 +40,22 @@ namespace bench
     inline void callreply_server(void*)
     {
         unsigned char buf[KOS_EP_MSG_MAX];
-        struct kos_reply_recv_opts opts;
-        memset(&opts, 0, sizeof(opts));
-        opts.ep = g_cr_ep;
-        opts.until = KOS_NEVER;
+        struct kos_recv r = {};
+        r.until = KOS_NEVER;
+        r.ep = g_cr_ep;
         kos_reply_t reply_to = KOS_REPLY_NONE;
         size_t reply_len = 0;
         for (uint32_t i = 0; i < CALLREPLY_REPS; i++)
         {
-            opts.info.reply_to = KOS_REPLY_NONE;
-            long const n = kos_reply_recv(reply_to, buf,
-                                          kos_call_lens_pack(reply_len, sizeof(buf)), &opts);
-            reply_to = KOS_REPLY_NONE;
-            if (n < 0 or opts.info.reply_to == KOS_REPLY_NONE)
+            int const rc = kos_reply_recv(reply_to, buf, reply_len, sizeof(buf), &r);
+            reply_to = r.reply_to;
+            if (rc != 0 or reply_to == KOS_REPLY_NONE)
             {
                 // A reply-less message is the stop sentinel of the row whose other peer was
                 // refused: it reaches a server in a task of its own too.
                 break;
             }
-            reply_to = opts.info.reply_to;
-            reply_len = static_cast<size_t>(n);
+            reply_len = r.len;
         }
         if (reply_to != KOS_REPLY_NONE)
         {

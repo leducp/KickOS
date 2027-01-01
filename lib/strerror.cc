@@ -27,7 +27,6 @@
     X(KOS_EPIPE,      "the server died holding the request")                                      \
     X(KOS_EDEADLK,    "self, recursive or cycle-closing lock, or a join of oneself")              \
     X(KOS_ENOSYS,     "not implemented on this chip")                                             \
-    X(KOS_ENOTIFY,    "an interrupt notification ended the wait, no message")                     \
     X(KOS_EOVERFLOW,  "a count is at its maximum and cannot take one more")                       \
     X(KOS_EMSGSIZE,   "longer than the device or the protocol takes")                             \
     X(KOS_ENOTSUP,    "well formed, but this backend cannot express it")                          \
@@ -40,7 +39,7 @@
 
 // Casting a value the enumeration cannot represent is what the guard below prevents; the
 // range is the smallest bit-field holding every enumerator, so this is the bound to test.
-static_assert(KOS_ENOTIFY < 256, "kos_errno no longer fits the range kos_strerror guards");
+static_assert(KOS_EOWNERDEAD < 256, "kos_errno no longer fits the range kos_strerror guards");
 
 char const* kos_strerror(int rc)
 {

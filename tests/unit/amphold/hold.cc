@@ -35,6 +35,7 @@
 #include "amp_hold_seam.h"
 #include "ipc_seam.h"
 #include "kseam_test.h"
+#include "recv_form.h"
 #include "syscall_internal.h"
 
 // The trap's entry point. Returns the incoming thread's context, or nullptr for a refusal.
@@ -265,12 +266,10 @@ namespace kickos
                 return r;
             }
 
-            int32_t receive(uint32_t ep, kos_reply_recv_opts* opts, uint32_t flags)
+            int32_t receive(uint32_t ep, struct kos_recv* opts)
             {
-                kos_reply_recv_opts_init(opts, ep, flags, KOS_NEVER);
-                return endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
-                                           kos_call_lens_pack(0, RECV_CAP),
-                                           reinterpret_cast<uintptr_t>(opts));
+                *opts = recv_on(ep, KOS_NEVER);
+                return recv_bytes(g_rbuf, RECV_CAP, opts);
             }
         }
 
@@ -284,8 +283,8 @@ namespace kickos
             ASSERT_EQ(sched::current(), r);
             wake_next_park(call_arrives);
 
-            kos_reply_recv_opts opts{};
-            int32_t const rc = receive(ep, &opts, 0);
+            struct kos_recv opts{};
+            int32_t const rc = receive(ep, &opts);
 
             EXPECT_TRUE(rbuf_untouched(g_rbuf_at_service))
                 << "the masked service copied the payload into the receiver's buffer";
@@ -294,21 +293,21 @@ namespace kickos
             ASSERT_EQ(rc, static_cast<int32_t>(CALL_LEN));
             EXPECT_TRUE(rbuf_holds_the_call(g_rbuf));
             EXPECT_EQ(r->far_hold, 0u) << "the landing left the hold standing";
-            ASSERT_NE(opts.info.reply_to, KOS_REPLY_NONE);
+            ASSERT_NE(opts.reply_to, KOS_REPLY_NONE);
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), g_tail_before)
                 << "the slot left the caller's record before the reply";
 
             ASSERT_EQ(sched::current(), r);
             uint32_t const answers = answer_ring().head.v[0].load();
             uint8_t const answer[4] = {1u, 2u, 3u, 4u};
-            ASSERT_EQ(endpoint_reply(opts.info.reply_to, reinterpret_cast<uintptr_t>(answer),
+            ASSERT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(answer),
                                      sizeof(answer)),
                       0);
             EXPECT_EQ(answer_ring().head.v[0].load(), answers + 1u);
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), g_tail_before + 1u)
                 << "the reply held the slot";
 
-            EXPECT_EQ(endpoint_reply(opts.info.reply_to, reinterpret_cast<uintptr_t>(answer),
+            EXPECT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(answer),
                                      sizeof(answer)),
                       -KOS_ESRCH)
                 << "the address survived the reply it answered";
@@ -322,14 +321,11 @@ namespace kickos
             Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
             ASSERT_EQ(sched::current(), r);
             wake_next_park(call_arrives);
-            kos_reply_recv_opts opts{};
-            kos_reply_recv_opts_init(&opts, ep, 0, KOS_NEVER);
-            EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
-                                          kos_call_lens_pack(0, CALL_LEN - 1u),
-                                          reinterpret_cast<uintptr_t>(&opts)),
+            struct kos_recv opts = recv_on(ep, KOS_NEVER);
+            EXPECT_EQ(recv_bytes(g_rbuf, CALL_LEN - 1u, &opts),
                       static_cast<int32_t>(CALL_LEN - 1u));
             EXPECT_EQ(g_rbuf[CALL_LEN - 1u], POISON) << "the landing ran past the buffer";
-            EXPECT_EQ(endpoint_reply(opts.info.reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u), 0);
+            EXPECT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u), 0);
         }
 
         // A reply from a buffer the boundary check refuses still answers the far caller, as a
@@ -340,14 +336,14 @@ namespace kickos
             Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
             ASSERT_EQ(sched::current(), r);
             wake_next_park(call_arrives);
-            kos_reply_recv_opts opts{};
-            ASSERT_EQ(receive(ep, &opts, 0), static_cast<int32_t>(CALL_LEN));
-            ASSERT_NE(opts.info.reply_to, KOS_REPLY_NONE);
+            struct kos_recv opts{};
+            ASSERT_EQ(receive(ep, &opts), static_cast<int32_t>(CALL_LEN));
+            ASSERT_NE(opts.reply_to, KOS_REPLY_NONE);
 
             uint32_t const answers = answer_ring().head.v[0].load();
             uint8_t const answer[4] = {1u, 2u, 3u, 4u};
             g_ipc_seam_refuse_rw = reinterpret_cast<uintptr_t>(answer);
-            int const rc = endpoint_reply(opts.info.reply_to,
+            int const rc = endpoint_reply(opts.reply_to,
                                           reinterpret_cast<uintptr_t>(answer), sizeof(answer));
             g_ipc_seam_refuse_rw = 0;
 
@@ -356,7 +352,7 @@ namespace kickos
                 << "the far caller was left waiting on a spent address";
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), g_tail_before + 1u)
                 << "the refusal held the slot";
-            EXPECT_EQ(endpoint_reply(opts.info.reply_to, reinterpret_cast<uintptr_t>(answer),
+            EXPECT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(answer),
                                      sizeof(answer)),
                       -KOS_ESRCH)
                 << "the address outlived the refusal";
@@ -373,13 +369,13 @@ namespace kickos
             uint32_t const faults = amp::counts(ME).of[KOS_AMP_COUNT_DELIVER_FAULT].load();
             g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(g_rbuf);
 
-            kos_reply_recv_opts opts{};
-            int32_t const rc = receive(ep, &opts, 0);
+            struct kos_recv opts{};
+            int32_t const rc = receive(ep, &opts);
             g_ipc_seam_refuse_write = 0;
 
             EXPECT_EQ(g_tail_at_service, g_tail_before);
             EXPECT_EQ(rc, -KOS_EFAULT);
-            EXPECT_EQ(opts.info.reply_to, KOS_REPLY_NONE);
+            EXPECT_EQ(opts.reply_to, KOS_REPLY_NONE);
             EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_DELIVER_FAULT].load(), faults + 1u);
             ASSERT_EQ(answer_ring().head.v[0].load(), answers + 1u);
             EXPECT_TRUE(faulted_at(answers, PEER_TAG)) << "the far caller was told it was answered";
@@ -397,8 +393,8 @@ namespace kickos
             doorbell();
             g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(g_rbuf);
 
-            kos_reply_recv_opts opts{};
-            int32_t const rc = receive(ep, &opts, KOS_RECV_NO_INFO);
+            struct kos_recv opts{};
+            int32_t const rc = receive(ep, &opts);
             g_ipc_seam_refuse_write = 0;
 
             EXPECT_EQ(rc, -KOS_EFAULT);
@@ -413,14 +409,14 @@ namespace kickos
             uint32_t ep = KCAP_INVALID;
             seat_receiver(1, PRIO_RECEIVER, &ep);
             wake_next_park(call_arrives);
-            kos_reply_recv_opts opts{};
-            ASSERT_EQ(receive(ep, &opts, 0), static_cast<int32_t>(CALL_LEN));
-            ASSERT_NE(opts.info.reply_to, KOS_REPLY_NONE);
+            struct kos_recv opts{};
+            ASSERT_EQ(receive(ep, &opts), static_cast<int32_t>(CALL_LEN));
+            ASSERT_NE(opts.reply_to, KOS_REPLY_NONE);
             uint32_t const answers = answer_ring().head.v[0].load();
             uint8_t const answer[4] = {1u, 2u, 3u, 4u};
             g_ipc_seam_refuse_read = reinterpret_cast<uintptr_t>(answer);
 
-            int const rc = endpoint_reply(opts.info.reply_to, reinterpret_cast<uintptr_t>(answer),
+            int const rc = endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(answer),
                                           sizeof(answer));
             g_ipc_seam_refuse_read = 0;
 
@@ -453,8 +449,8 @@ namespace kickos
         void received_once(uint32_t ep)
         {
             wake_next_park(send_arrives);
-            kos_reply_recv_opts opts{};
-            ASSERT_EQ(receive(ep, &opts, KOS_RECV_NO_INFO), static_cast<int32_t>(CALL_LEN));
+            struct kos_recv opts{};
+            ASSERT_EQ(receive(ep, &opts), static_cast<int32_t>(CALL_LEN));
             ASSERT_TRUE(rbuf_holds(0x70u));
         }
 
@@ -492,8 +488,8 @@ namespace kickos
 
             g_receiver_parked = false;
             wake_next_park(refuse_the_park);
-            kos_reply_recv_opts opts{};
-            int32_t const rc = receive(ep, &opts, KOS_RECV_NO_INFO);
+            struct kos_recv opts{};
+            int32_t const rc = receive(ep, &opts);
             EXPECT_FALSE(g_receiver_parked) << "the receiver parked beside a send waiting for it";
             ASSERT_EQ(rc, static_cast<int32_t>(CALL_LEN));
             EXPECT_TRUE(rbuf_holds_the_call(g_rbuf));
@@ -504,7 +500,7 @@ namespace kickos
             EXPECT_TRUE(acked_at(answers, CALL_LEN));
         }
 
-        // A send's receiver asking for metadata is handed none to reply with, and a receiver
+        // A send's receiver is handed no address to reply to, and one
         // taking less than the send is the count its sender is answered.
         TEST_F(AmpHold, a_far_send_landed_is_answered_its_receivers_count_and_no_reply_address)
         {
@@ -518,82 +514,15 @@ namespace kickos
             g_receiver_parked = false;
             wake_next_park(refuse_the_park);
             constexpr uint32_t SHORT = 3u;
-            kos_reply_recv_opts opts{};
-            kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
-            opts.info.reply_to = 0u;
-            int32_t const rc = endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
-                                                   kos_call_lens_pack(0, SHORT),
-                                                   reinterpret_cast<uintptr_t>(&opts));
+            struct kos_recv opts = recv_on(ep, KOS_NEVER);
+            opts.reply_to = 0u;
+            int32_t const rc = recv_bytes(g_rbuf, SHORT, &opts);
 
             EXPECT_FALSE(g_receiver_parked);
             ASSERT_EQ(rc, static_cast<int32_t>(SHORT));
-            EXPECT_EQ(opts.info.reply_to, KOS_REPLY_NONE) << "a send handed its receiver a reply";
+            EXPECT_EQ(opts.reply_to, KOS_REPLY_NONE) << "a send handed its receiver a reply";
             ASSERT_EQ(answer_ring().head.v[0].load(), answers + 1u);
             EXPECT_TRUE(acked_at(answers, SHORT));
-        }
-
-        namespace
-        {
-            uint32_t g_call_answered = 0;
-            bool g_parked_past_the_call = false;
-
-            // A call the parked receiver cannot answer, then a send it takes.
-            void unanswerable_call_then_send(Thread* parked)
-            {
-                uint32_t const answers = answer_ring().head.v[0].load();
-                peer_calls(CALL_FILL);
-                amp::node_service(kickos::IrqLock());
-                g_call_answered = answer_ring().head.v[0].load() - answers;
-                g_parked_past_the_call =
-                    parked->state == ThreadState::BLOCKED and parked->far_hold == 0u;
-                send_arrives(parked);
-            }
-
-            // The call answered `word` with its slot back, and the send behind it taken.
-            void expect_call_refused_and_send_taken(uint32_t word, uint32_t answers, uint32_t tail)
-            {
-                ASSERT_EQ(answer_ring().head.v[0].load(), answers + 2u);
-                EXPECT_TRUE(answered_with_at(answers, word)) << "the call's answer";
-                EXPECT_TRUE(rbuf_holds(0x70u)) << "the receiver was handed the call";
-                EXPECT_TRUE(acked_at(answers + 1u, CALL_LEN)) << "the send behind it";
-                EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 2u);
-            }
-        }
-
-        // A receiver taking no metadata answers no call: a far one is refused with the reason a
-        // local one is, by a receiver still parked for the next send.
-        TEST_F(AmpHold, a_far_call_reaching_an_infoless_receiver_is_refused_and_leaves_it_parked)
-        {
-            uint32_t ep = KCAP_INVALID;
-            seat_receiver(1, PRIO_RECEIVER, &ep);
-            uint32_t const answers = answer_ring().head.v[0].load();
-            uint32_t const tail = call_ring().tail.v[SERVED.index].load();
-            wake_next_park(unanswerable_call_then_send);
-
-            kos_reply_recv_opts opts{};
-            ASSERT_EQ(receive(ep, &opts, KOS_RECV_NO_INFO), static_cast<int32_t>(CALL_LEN));
-
-            EXPECT_EQ(g_call_answered, 1u) << "the call was not answered as it arrived";
-            EXPECT_TRUE(g_parked_past_the_call) << "the refused call took the receiver";
-            expect_call_refused_and_send_taken(amp::REPLY_NO_CALLS, answers, tail);
-        }
-
-        // The same for a call held before the receive that meets it.
-        TEST_F(AmpHold, a_held_far_call_an_infoless_receive_meets_is_refused_and_the_send_behind_taken)
-        {
-            uint32_t ep = KCAP_INVALID;
-            seat_receiver(1, PRIO_RECEIVER, &ep);
-            uint32_t const answers = answer_ring().head.v[0].load();
-            uint32_t const tail = call_ring().tail.v[SERVED.index].load();
-            peer_calls(CALL_FILL);
-            peer_sends(0x70u);
-            doorbell();
-
-            wake_next_park(refuse_the_park);
-            kos_reply_recv_opts opts{};
-            ASSERT_EQ(receive(ep, &opts, KOS_RECV_NO_INFO), static_cast<int32_t>(CALL_LEN));
-
-            expect_call_refused_and_send_taken(amp::REPLY_NO_CALLS, answers, tail);
         }
 
         namespace
@@ -602,10 +531,10 @@ namespace kickos
             void take_and_keep(uint32_t ep, kos_reply_t* reply_to)
             {
                 wake_next_park(call_arrives);
-                kos_reply_recv_opts opts{};
-                ASSERT_EQ(receive(ep, &opts, 0), static_cast<int32_t>(CALL_LEN));
-                ASSERT_NE(opts.info.reply_to, KOS_REPLY_NONE);
-                *reply_to = opts.info.reply_to;
+                struct kos_recv opts{};
+                ASSERT_EQ(receive(ep, &opts), static_cast<int32_t>(CALL_LEN));
+                ASSERT_NE(opts.reply_to, KOS_REPLY_NONE);
+                *reply_to = opts.reply_to;
             }
 
             int answer_one(kos_reply_t reply_to)
@@ -743,8 +672,8 @@ namespace kickos
                 uint8_t const fill = static_cast<uint8_t>(0x10u * (i + 1u));
                 g_receiver_parked = false;
                 wake_next_park(refuse_the_park);
-                kos_reply_recv_opts opts{};
-                ASSERT_EQ(receive(ep, &opts, KOS_RECV_NO_INFO), static_cast<int32_t>(CALL_LEN));
+                struct kos_recv opts{};
+                ASSERT_EQ(receive(ep, &opts), static_cast<int32_t>(CALL_LEN));
                 EXPECT_FALSE(g_receiver_parked);
                 EXPECT_TRUE(rbuf_holds(fill)) << "send " << i << " out of order";
             }
@@ -834,8 +763,8 @@ namespace kickos
             {
                 g_receiver_parked = false;
                 wake_next_park(refuse_the_park);
-                kos_reply_recv_opts opts{};
-                ASSERT_EQ(receive(second_ep, &opts, KOS_RECV_NO_INFO),
+                struct kos_recv opts{};
+                ASSERT_EQ(receive(second_ep, &opts),
                           static_cast<int32_t>(CALL_LEN));
                 EXPECT_FALSE(g_receiver_parked);
                 EXPECT_TRUE(rbuf_holds(fill)) << "send " << (fill >> 4) << " out of order";
@@ -867,8 +796,8 @@ namespace kickos
 
             g_receiver_parked = false;
             wake_next_park(refuse_the_park);
-            kos_reply_recv_opts opts{};
-            ASSERT_EQ(receive(ep, &opts, KOS_RECV_NO_INFO), static_cast<int32_t>(CALL_LEN));
+            struct kos_recv opts{};
+            ASSERT_EQ(receive(ep, &opts), static_cast<int32_t>(CALL_LEN));
             EXPECT_FALSE(g_receiver_parked);
             EXPECT_TRUE(rbuf_holds_the_call(g_rbuf));
         }
@@ -893,14 +822,14 @@ namespace kickos
 
             g_receiver_parked = false;
             wake_next_park(refuse_the_park);
-            kos_reply_recv_opts opts{};
-            int32_t const rc = receive(ep, &opts, 0);
+            struct kos_recv opts{};
+            int32_t const rc = receive(ep, &opts);
             EXPECT_FALSE(g_receiver_parked) << "the receiver parked beside a call waiting for it";
             ASSERT_EQ(rc, static_cast<int32_t>(CALL_LEN));
             EXPECT_TRUE(rbuf_holds_the_call(g_rbuf));
-            ASSERT_NE(opts.info.reply_to, KOS_REPLY_NONE) << "the call reached its receiver as a send";
+            ASSERT_NE(opts.reply_to, KOS_REPLY_NONE) << "the call reached its receiver as a send";
             uint8_t const answer[4] = {1u, 2u, 3u, 4u};
-            ASSERT_EQ(endpoint_reply(opts.info.reply_to, reinterpret_cast<uintptr_t>(answer),
+            ASSERT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(answer),
                                      sizeof(answer)),
                       0);
             ASSERT_EQ(answer_ring().head.v[0].load(), answers + 1u);
@@ -1006,8 +935,8 @@ namespace kickos
             EXPECT_EQ(answer_ring().head.v[0].load(), answers) << "a withdrawn call was answered";
             g_receiver_parked = false;
             wake_next_park(refuse_the_park);
-            kos_reply_recv_opts opts{};
-            EXPECT_EQ(receive(ep, &opts, 0), -KOS_ETIMEDOUT);
+            struct kos_recv opts{};
+            EXPECT_EQ(receive(ep, &opts), -KOS_ETIMEDOUT);
             EXPECT_TRUE(g_receiver_parked) << "a receiver was handed a withdrawn call";
         }
 
@@ -1024,8 +953,8 @@ namespace kickos
 
             g_receiver_parked = false;
             wake_next_park(refuse_the_park);
-            kos_reply_recv_opts opts{};
-            EXPECT_EQ(receive(ep, &opts, 0), -KOS_ETIMEDOUT);
+            struct kos_recv opts{};
+            EXPECT_EQ(receive(ep, &opts), -KOS_ETIMEDOUT);
             EXPECT_TRUE(g_receiver_parked) << "a receiver was handed a withdrawn call";
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail_before + 1u);
             EXPECT_EQ(answer_ring().head.v[0].load(), answers);
@@ -1046,8 +975,8 @@ namespace kickos
             EXPECT_EQ(answer_ring().head.v[0].load(), answers);
             g_receiver_parked = false;
             wake_next_park(refuse_the_park);
-            kos_reply_recv_opts opts{};
-            EXPECT_EQ(receive(ep, &opts, 0), -KOS_ETIMEDOUT);
+            struct kos_recv opts{};
+            EXPECT_EQ(receive(ep, &opts), -KOS_ETIMEDOUT);
             EXPECT_TRUE(g_receiver_parked);
         }
 
@@ -1070,14 +999,14 @@ namespace kickos
             g_after_service = withdrawn_after_the_delivery;
             wake_next_park(call_arrives);
 
-            kos_reply_recv_opts opts{};
-            ASSERT_EQ(receive(ep, &opts, 0), static_cast<int32_t>(CALL_LEN));
+            struct kos_recv opts{};
+            ASSERT_EQ(receive(ep, &opts), static_cast<int32_t>(CALL_LEN));
             EXPECT_TRUE(rbuf_holds_the_call(g_rbuf));
-            ASSERT_NE(opts.info.reply_to, KOS_REPLY_NONE);
+            ASSERT_NE(opts.reply_to, KOS_REPLY_NONE);
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), g_tail_before)
                 << "the withdrawal released a slot its receiver holds";
             uint8_t const answer[1] = {0x33u};
-            ASSERT_EQ(endpoint_reply(opts.info.reply_to, reinterpret_cast<uintptr_t>(answer),
+            ASSERT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(answer),
                                      sizeof(answer)),
                       0);
             EXPECT_EQ(answer_ring().head.v[0].load(), answers + 1u);
@@ -1099,21 +1028,21 @@ namespace kickos
                 << "the refused call kept its slot";
         }
 
-        TEST_F(AmpHold, a_receive_whose_info_write_is_refused_answers_the_far_caller_the_fault)
+        TEST_F(AmpHold, a_receive_whose_out_half_is_refused_answers_the_far_caller_the_fault)
         {
             uint32_t ep = KCAP_INVALID;
             Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
             wake_next_park(call_arrives);
             uint32_t const answers = answer_ring().head.v[0].load();
             uint32_t const faults = amp::counts(ME).of[KOS_AMP_COUNT_DELIVER_FAULT].load();
-            kos_reply_recv_opts refused{};
-            g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(&refused.info);
+            struct kos_recv refused{};
+            g_ipc_seam_refuse_write = out_of(&refused);
 
-            int32_t const rc = receive(ep, &refused, 0);
+            int32_t const rc = receive(ep, &refused);
             g_ipc_seam_refuse_write = 0;
 
             ASSERT_EQ(rc, -KOS_EFAULT);
-            EXPECT_EQ(refused.info.reply_to, KOS_REPLY_NONE);
+            EXPECT_EQ(refused.reply_to, ~KOS_REPLY_NONE) << "an address was disclosed";
             {
                 IrqLock lock;
                 EXPECT_EQ(amp::inbound_owed_by(reply_who(r->call_id)), amp::FAR_RECORD_NONE)
@@ -1127,19 +1056,19 @@ namespace kickos
                 << "the slot was never released";
 
             wake_next_park(call_arrives);
-            kos_reply_recv_opts opts{};
-            ASSERT_EQ(receive(ep, &opts, 0), static_cast<int32_t>(CALL_LEN));
-            EXPECT_NE(opts.info.reply_to, KOS_REPLY_NONE) << "the control is handed no address";
+            struct kos_recv opts{};
+            ASSERT_EQ(receive(ep, &opts), static_cast<int32_t>(CALL_LEN));
+            EXPECT_NE(opts.reply_to, KOS_REPLY_NONE) << "the control is handed no address";
             // A far record outlives amp_reset; left live, a later case's resynchronisation
             // answers it.
-            EXPECT_EQ(endpoint_reply(opts.info.reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u),
+            EXPECT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u),
                       0);
         }
 
         namespace
         {
             // A receive park as endpoint_recv_locked leaves it, on a thread not running.
-            void park_receiver(Thread* r, uint32_t ep_cap, kos_reply_recv_opts* opts)
+            void park_receiver(Thread* r, uint32_t ep_cap, struct kos_recv* opts)
             {
                 IrqLock lock;
                 int err = 0;
@@ -1150,7 +1079,7 @@ namespace kickos
                 policy_on_remove(r);
                 r->ipc.buf = reinterpret_cast<uintptr_t>(g_rbuf);
                 r->ipc.len = RECV_CAP;
-                r->ipc.badge_out = reinterpret_cast<uintptr_t>(&opts->info);
+                r->ipc.recv_out = out_of(opts);
                 r->wait_queue = &e->recv_waiters;
                 r->wait_kind = WAIT_EP_RECV;
                 r->wait_obj = e;
@@ -1172,8 +1101,7 @@ namespace kickos
             uint32_t ep = KCAP_INVALID;
             Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
             ASSERT_EQ(sched::current(), above);
-            kos_reply_recv_opts opts{};
-            kos_reply_recv_opts_init(&opts, ep, 0, KOS_NEVER);
+            struct kos_recv opts = recv_on(ep, KOS_NEVER);
             ASSERT_NO_FATAL_FAILURE(park_receiver(r, ep, &opts));
 
             peer_calls(CALL_FILL);
@@ -1204,6 +1132,8 @@ namespace kickos
 
         namespace
         {
+            constexpr uint8_t LATER_FILL = 0x90u;
+
             // A depth no lane can hold, standing for the whole strike bound, which resynchronises
             // the lane under the record the receiver has not landed yet. A whole multiple of the
             // lane's width, so the adopted tail masks back onto the held slot.
@@ -1222,7 +1152,15 @@ namespace kickos
             {
                 resync_under_the_hold();
                 // The reset gave this same masked slot back to the producer.
-                peer_calls(0x90u);
+                peer_calls(LATER_FILL);
+            }
+
+            bool g_untouched_at_the_later_call = false;
+
+            void serve_the_later_call(Thread*)
+            {
+                g_untouched_at_the_later_call = rbuf_untouched(g_rbuf);
+                amp::node_service(kickos::IrqLock());
             }
 
             void reset_call_after_snapshot()
@@ -1233,27 +1171,101 @@ namespace kickos
         }
 
         // The record dies before the landing: the resynchronisation answered its caller, so the
-        // receiver reports the lost message and discloses no address.
+        // receiver is told nothing of it and waits on.
         TEST_F(AmpHold, a_record_a_resynchronisation_freed_before_the_landing_is_neither_disclosed_nor_released)
         {
             uint32_t ep = KCAP_INVALID;
             seat_receiver(1, PRIO_RECEIVER, &ep);
             uint32_t const answers = answer_ring().head.v[0].load();
-            g_after_service = resync_under_the_hold;
+            g_after_service = []() {
+                resync_under_the_hold();
+                wake_next_park(refuse_the_park);
+            };
             wake_next_park(call_arrives);
+            g_receiver_parked = false;
 
-            kos_reply_recv_opts opts{};
-            int32_t const rc = receive(ep, &opts, 0);
+            struct kos_recv opts{};
+            int32_t const rc = receive(ep, &opts);
 
             uint32_t const resynced = call_ring().head.v[SERVED.index].load();
             ASSERT_EQ(call_ring().tail.v[SERVED.index].load(), resynced)
                 << "the resynchronisation never ran";
-            EXPECT_EQ(rc, -KOS_EPIPE);
+            EXPECT_EQ(rc, -KOS_ETIMEDOUT) << "the receiver heard of a call it never got";
+            EXPECT_TRUE(g_receiver_parked) << "the receiver did not wait on";
             EXPECT_TRUE(rbuf_untouched(g_rbuf));
-            EXPECT_EQ(opts.info.reply_to, KOS_REPLY_NONE);
+            EXPECT_EQ(opts.reply_to, KOS_REPLY_NONE);
             EXPECT_EQ(answer_ring().head.v[0].load(), answers + 1u)
                 << "the caller was answered by the landing as well as by the resynchronisation";
             EXPECT_TRUE(answered_empty_at(answers));
+        }
+
+        namespace
+        {
+            uint32_t g_bell = KCAP_INVALID;
+
+            void ring_the_bell()
+            {
+                ASSERT_EQ(notify_signal(sched::current(), g_bell), 0);
+            }
+
+            void call_then_bell(Thread* parked)
+            {
+                call_arrives(parked);
+                ASSERT_EQ(notify_signal(parked, g_bell), 0);
+            }
+
+            // What the end of a thread slain in its landing gives back of its window.
+            void end_the_window()
+            {
+                IrqLock lock;
+                notify_thread_ended(sched::current(), lock);
+            }
+        }
+
+        // The bits are told beside a far call once it has landed, whoever raises them meanwhile.
+        TEST_F(AmpHold, a_far_call_and_the_bits_raised_before_it_landed_come_together)
+        {
+            uint32_t ep = KCAP_INVALID;
+            Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
+            ASSERT_EQ(notify_create(r, &g_bell), 0);
+            struct kos_recv opts = recv_on(ep, KOS_NEVER);
+            opts.event = {g_bell, 1u};
+            wake_next_park(call_then_bell);
+            ASSERT_EQ(recv_bytes(g_rbuf, RECV_CAP, &opts), static_cast<int32_t>(CALL_LEN));
+            EXPECT_EQ(opts.bits, 1u);
+            EXPECT_EQ(opts.message, 1u);
+            EXPECT_TRUE(rbuf_holds_the_call(g_rbuf));
+            EXPECT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u), 0);
+
+            peer_calls(CALL_FILL);
+            doorbell();
+            amphold::g_after_snapshot = ring_the_bell;
+            ASSERT_EQ(recv_bytes(g_rbuf, RECV_CAP, &opts), static_cast<int32_t>(CALL_LEN));
+            EXPECT_EQ(opts.bits, 1u);
+            EXPECT_EQ(pending_on(r, g_bell), 0u);
+            EXPECT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u), 0);
+        }
+
+        // A receiver that ends in its landing was handed no bit by this receive, whatever its last one
+        // was handed.
+        TEST_F(AmpHold, a_receiver_that_ends_as_it_lands_gives_back_no_bit_of_an_earlier_receive)
+        {
+            uint32_t ep = KCAP_INVALID;
+            Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
+            ASSERT_EQ(notify_create(r, &g_bell), 0);
+            struct kos_recv opts = recv_on(ep, KOS_NEVER);
+            opts.event = {g_bell, 1u};
+            wake_next_park([](Thread* parked) { ASSERT_EQ(notify_signal(parked, g_bell), 0); });
+            ASSERT_EQ(recv_bytes(g_rbuf, RECV_CAP, &opts), 0);
+            ASSERT_EQ(opts.bits, 1u);
+
+            peer_calls(CALL_FILL);
+            doorbell();
+            amphold::g_after_snapshot = end_the_window;
+            ASSERT_EQ(recv_bytes(g_rbuf, RECV_CAP, &opts), static_cast<int32_t>(CALL_LEN));
+            EXPECT_EQ(opts.bits, 0u);
+            EXPECT_EQ(pending_on(r, g_bell), 0u) << "a bit already told was raised again";
+            EXPECT_EQ(endpoint_reply(opts.reply_to, reinterpret_cast<uintptr_t>(g_rbuf), 0u), 0);
         }
 
         // A server keeps a call's address across a resynchronisation, which answered that caller
@@ -1282,19 +1294,24 @@ namespace kickos
             EXPECT_EQ(answer_ring().head.v[0].load(), answers + 1u);
         }
 
-        TEST_F(AmpHold, a_reset_and_reuse_cannot_land_a_later_calls_payload)
+        // The later call reaches the receiver as itself, by the receive that goes on.
+        TEST_F(AmpHold, a_receive_whose_call_a_reset_dropped_takes_the_call_that_reused_its_slot)
         {
             uint32_t ep = KCAP_INVALID;
             seat_receiver(1, PRIO_RECEIVER, &ep);
-            g_after_service = resync_and_reuse_call_slot;
+            g_after_service = []() {
+                resync_and_reuse_call_slot();
+                wake_next_park(serve_the_later_call);
+            };
             wake_next_park(call_arrives);
 
-            kos_reply_recv_opts opts{};
-            int32_t const rc = receive(ep, &opts, 0);
+            struct kos_recv opts{};
+            int32_t const rc = receive(ep, &opts);
 
-            EXPECT_EQ(rc, -KOS_EPIPE);
-            EXPECT_TRUE(rbuf_untouched(g_rbuf));
-            EXPECT_EQ(opts.info.reply_to, KOS_REPLY_NONE);
+            EXPECT_EQ(rc, static_cast<int32_t>(CALL_LEN));
+            EXPECT_TRUE(g_untouched_at_the_later_call) << "the old call's landing copied";
+            EXPECT_TRUE(rbuf_holds(LATER_FILL));
+            ASSERT_NE(opts.reply_to, KOS_REPLY_NONE);
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load() + 1u,
                       call_ring().head.v[SERVED.index].load())
                 << "the old receiver released the later call's slot";
@@ -1305,7 +1322,7 @@ namespace kickos
             bool g_old_hold_live = true;
             Thread* g_second = nullptr;
             uint32_t g_second_ep = KCAP_INVALID;
-            kos_reply_recv_opts g_second_opts{};
+            struct kos_recv g_second_opts{};
 
             void reset_reuse_and_probe_old_hold()
             {
@@ -1324,13 +1341,13 @@ namespace kickos
             uint32_t ep = KCAP_INVALID;
             g_second = seat_receiver(1, PRIO_RECEIVER, &ep);
             g_second_ep = ep;
-            kos_reply_recv_opts_init(&g_second_opts, ep, 0, KOS_NEVER);
+            g_second_opts = recv_on(ep, KOS_NEVER);
             g_old_hold_live = true;
             g_after_service = reset_reuse_and_probe_old_hold;
             wake_next_park(call_arrives);
 
-            kos_reply_recv_opts opts{};
-            receive(ep, &opts, 0);
+            struct kos_recv opts{};
+            receive(ep, &opts);
 
             ASSERT_NE(g_hold_at_service, 0u);
             EXPECT_FALSE(g_old_hold_live);
@@ -1341,15 +1358,16 @@ namespace kickos
             uint32_t ep = KCAP_INVALID;
             seat_receiver(1, PRIO_RECEIVER, &ep);
             amphold::g_after_snapshot = reset_call_after_snapshot;
+            g_after_service = []() { wake_next_park(refuse_the_park); };
             wake_next_park(call_arrives);
 
-            kos_reply_recv_opts opts{};
-            int32_t const rc = receive(ep, &opts, 0);
+            struct kos_recv opts{};
+            int32_t const rc = receive(ep, &opts);
 
             EXPECT_EQ(amphold::g_snapshot_hooks, 1u);
-            EXPECT_EQ(rc, -KOS_EPIPE);
+            EXPECT_EQ(rc, -KOS_ETIMEDOUT) << "the receiver heard of a call it never got";
             EXPECT_TRUE(rbuf_untouched(g_rbuf));
-            EXPECT_EQ(opts.info.reply_to, KOS_REPLY_NONE);
+            EXPECT_EQ(opts.reply_to, KOS_REPLY_NONE);
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load() + 1u,
                       call_ring().head.v[SERVED.index].load())
                 << "the old receiver released the later call's slot";
@@ -1639,32 +1657,6 @@ namespace kickos
             EXPECT_EQ(amphold::g_raise_mask & PEER_CORE_BIT, PEER_CORE_BIT);
         }
 
-        namespace
-        {
-            uint32_t g_refusal_word = 0;
-
-            void answer_with_the_word(Thread*)
-            {
-                peer_answers(published_tag(), 0u, g_refusal_word);
-                amp::node_service(kickos::IrqLock());
-            }
-        }
-
-        // A receiver there that can answer no call: the errno a local caller reads for it.
-        TEST_F(AmpReplyHold, a_far_call_its_receiver_cannot_answer_reads_the_local_calls_errno)
-        {
-            uint32_t far = KCAP_INVALID;
-            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
-            uint32_t const reply_tail = reply_ring().tail.v[0].load();
-
-            g_refusal_word = amp::REPLY_NO_CALLS;
-            wake_next_park(answer_with_the_word);
-            EXPECT_EQ(call(far), -KOS_ENOTSUP);
-
-            EXPECT_EQ(c->far_hold, 0u);
-            EXPECT_EQ(reply_ring().tail.v[0].load(), reply_tail + 1u);
-        }
-
         TEST_F(AmpReplyHold, a_zero_length_far_reply_completes_the_call_with_zero)
         {
             uint32_t far = KCAP_INVALID;
@@ -1806,7 +1798,6 @@ namespace kickos
                 amp::ReplyTag const tag = amp::reply_tag(c->call_id);
                 c->ipc.buf = reinterpret_cast<uintptr_t>(g_cbuf);
                 c->ipc.far_node = endpoint_far_node(e);
-                c->ipc.badge_out = 0;
                 c->call_rx_cap = RECV_CAP;
                 c->call_state = CALL_REPLY_WAIT;
                 testfix::seat_blocked(c);
@@ -2230,12 +2221,8 @@ namespace kickos
 
             for (uint64_t const until : {DEADLINE_POLL, NOW})
             {
-                kos_reply_recv_opts opts{};
-                kos_reply_recv_opts_init(&opts, local, KOS_RECV_NO_INFO,
-                                         kos_monotonic_t{static_cast<int64_t>(until)});
-                int32_t const rc = endpoint_reply_recv(
-                    KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
-                    kos_call_lens_pack(0, RECV_CAP), reinterpret_cast<uintptr_t>(&opts));
+                struct kos_recv opts = recv_on(local, kos_monotonic_t{static_cast<int64_t>(until)});
+                int32_t const rc = recv_bytes(g_rbuf, RECV_CAP, &opts);
                 if (until == DEADLINE_POLL)
                 {
                     EXPECT_EQ(rc, -KOS_EAGAIN);
@@ -2312,8 +2299,8 @@ namespace kickos
                     sched::reschedule(nullptr, lock);
                 }
                 EXPECT_EQ(sched::current(), r);
-                kos_reply_recv_opts opts{};
-                g_seated_rc = receive(g_seated_ep, &opts, KOS_RECV_NO_INFO);
+                struct kos_recv opts{};
+                g_seated_rc = receive(g_seated_ep, &opts);
             }
 
             void last_handout_closes(Thread*)
@@ -2381,11 +2368,11 @@ namespace kickos
 
             void live_receiver_takes_and_answers(Thread*)
             {
-                kos_reply_recv_opts opts{};
-                g_live_rc = receive(g_live_ep, &opts, 0u);
-                if (opts.info.reply_to != KOS_REPLY_NONE)
+                struct kos_recv opts{};
+                g_live_rc = receive(g_live_ep, &opts);
+                if (opts.reply_to != KOS_REPLY_NONE)
                 {
-                    EXPECT_EQ(endpoint_reply(opts.info.reply_to,
+                    EXPECT_EQ(endpoint_reply(opts.reply_to,
                                              reinterpret_cast<uintptr_t>(g_rbuf), 1u),
                               0);
                 }
@@ -2401,7 +2388,7 @@ namespace kickos
                 {
                     *out_ep = ep;
                 }
-                static kos_reply_recv_opts opts;
+                static struct kos_recv opts;
                 opts = {};
                 park_receiver(dying, ep, &opts);
                 dying->dying = true;
@@ -3161,7 +3148,7 @@ namespace kickos
                 uint32_t cap;
                 uint32_t args[KOS_CALL_REG_WORDS + 3];
                 uint32_t recv_buf[KOS_CALL_REG_WORDS];
-                kos_recv_info info;
+                struct kos_recv recv;
             };
             FastStage g_fs;
 
@@ -3189,7 +3176,7 @@ namespace kickos
                     g_fs.w->wait_obj = g_fs.ep;
                     g_fs.w->ipc.buf = reinterpret_cast<uintptr_t>(g_fs.recv_buf);
                     g_fs.w->ipc.len = sizeof(g_fs.recv_buf);
-                    g_fs.w->ipc.badge_out = reinterpret_cast<uintptr_t>(&g_fs.info);
+                    g_fs.w->ipc.recv_out = out_of(&g_fs.recv);
                     g_fs.ep->recv_waiters.push_back(&g_fs.w->link);
                     sched::reschedule(nullptr, lock);
                 }
@@ -3573,11 +3560,8 @@ namespace kickos
 
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 1u);
             EXPECT_EQ(answer_ring().head.v[0].load(), answers);
-            kos_reply_recv_opts opts{};
-            kos_reply_recv_opts_init(&opts, ep, 0, KOS_POLL);
-            EXPECT_EQ(endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
-                                          kos_call_lens_pack(0, RECV_CAP),
-                                          reinterpret_cast<uintptr_t>(&opts)),
+            struct kos_recv opts = recv_on(ep, KOS_POLL);
+            EXPECT_EQ(recv_bytes(g_rbuf, RECV_CAP, &opts),
                       -KOS_EAGAIN);
             EXPECT_TRUE(rbuf_untouched(g_rbuf));
         }
@@ -3597,22 +3581,20 @@ namespace kickos
 
         namespace
         {
-            int32_t receive_now(uint32_t ep, kos_reply_recv_opts* opts)
+            int32_t receive_now(uint32_t ep, struct kos_recv* opts)
             {
                 poison_rbuf();
-                kos_reply_recv_opts_init(opts, ep, 0, KOS_POLL);
-                return endpoint_reply_recv(KOS_REPLY_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
-                                           kos_call_lens_pack(0, RECV_CAP),
-                                           reinterpret_cast<uintptr_t>(opts));
+                *opts = recv_on(ep, KOS_POLL);
+                return recv_bytes(g_rbuf, RECV_CAP, opts);
             }
 
             void takes_the_send(uint32_t ep, uint8_t fill)
             {
                 uint32_t const tail = call_ring().tail.v[SERVED.index].load();
-                kos_reply_recv_opts opts{};
+                struct kos_recv opts{};
                 ASSERT_EQ(receive_now(ep, &opts), static_cast<int32_t>(CALL_LEN)) << "the send was lost";
                 EXPECT_TRUE(rbuf_holds(fill));
-                EXPECT_EQ(opts.info.reply_to, KOS_REPLY_NONE);
+                EXPECT_EQ(opts.reply_to, KOS_REPLY_NONE);
                 EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail + 1u) << "the send kept its slot";
             }
 
@@ -3632,7 +3614,7 @@ namespace kickos
             doorbell();
             peer_dies(nullptr);
             ASSERT_NO_FATAL_FAILURE(takes_the_send(ep, CALL_FILL));
-            kos_reply_recv_opts opts{};
+            struct kos_recv opts{};
             EXPECT_EQ(receive_now(ep, &opts), -KOS_EAGAIN) << "the send was taken twice";
         }
 
@@ -3714,7 +3696,7 @@ namespace kickos
             peer_dies(nullptr);
             fill_answer_ring();
             resync_under_the_hold();
-            kos_reply_recv_opts opts{};
+            struct kos_recv opts{};
             EXPECT_EQ(receive_now(ep, &opts), -KOS_EAGAIN);
             EXPECT_TRUE(rbuf_untouched(g_rbuf));
         }

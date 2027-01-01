@@ -157,17 +157,22 @@ namespace kickos
     // The bit INDEX a CAP_NOTIFY capability raises: its badge's, or 0 unbadged.
     uint32_t notify_cap_bit(CapEntry const& e);
 
+    // A parked receiver's wait_result where a bit it accepts ended the park; never returned to user.
+    constexpr int32_t RECV_NOTIFIED = INT32_MIN + 3;
+
     // The fused receive's window. open() names the notification and rearms the signallers `mask`
     // covers: true where a bit of it is pending, and nothing parks. again() asks before a
-    // second park: 0 to park, -KOS_ENOTIFY with a bit pending, or -KOS_EBADF where nobody can wait
+    // second park: 0 to park, RECV_NOTIFIED with a bit pending, or -KOS_EBADF where nobody can wait
     // on the notification any more. park() lists `c`, parked on its endpoint
-    // in the caller's span. leave() closes the window and writes `handed`, the notify_bits of a
-    // park that ended, with the pending bits of `mask` to `c`'s word at `out`, consuming them only
-    // once written: 0, or -KOS_EFAULT with none consumed. Caller holds IrqLock.
+    // in the caller's span. bits() is what the wait may report: `handed`, the notify_bits of a
+    // park that ended, with the pending bits of `mask`. leave() closes the window and consumes
+    // `bits`; where the caller could not report them (`told` false), `handed` goes to the next waiter
+    // or back to pending and the rest stays. Caller holds IrqLock.
     bool notify_window_open(Thread* c, Notification* n, uint32_t mask, Held held);
     int notify_window_again(Thread const* c, uint32_t mask);
     void notify_window_park(Thread* c, uint32_t mask, Held held);
-    int notify_window_leave(Thread* c, uint32_t handed, uint32_t mask, uintptr_t out, Held held);
+    uint32_t notify_window_bits(Thread const* c, uint32_t handed, uint32_t mask);
+    void notify_window_leave(Thread* c, uint32_t handed, uint32_t bits, bool told, Held held);
 
     // An ended task's watch on its death raises into `n`. Null-safe. Caller holds IrqLock.
     void notify_lend_mark(Notification* n);

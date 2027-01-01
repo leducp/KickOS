@@ -22,32 +22,32 @@ int main(int, char**)
         struct kos_uart_rsp rsp;
         int32_t count;
     } msg;
-    struct kos_reply_recv_opts opts;
-    kos_reply_recv_opts_init(&opts, kickos::apps::served("/svc/console"), 0u, KOS_NEVER);
+    struct kos_recv r = {};
+    r.until = KOS_NEVER;
+    r.ep = kickos::apps::served("/svc/console");
     kos_reply_t reply_to = KOS_REPLY_NONE;
     size_t reply_len = 0;
     int32_t total = 0;
     while (true)
     {
-        int32_t const n = kos_reply_recv(reply_to, msg.bytes, kos_call_lens_pack(reply_len, sizeof(msg)), &opts);
-        reply_to = KOS_REPLY_NONE;
+        int const rc = kos_reply_recv(reply_to, msg.bytes, reply_len, sizeof(msg), &r);
+        reply_to = r.reply_to;
         reply_len = 0;
-        if (n < 0)
+        if (rc != 0)
         {
             return 0;
         }
-        bool const writes = kos_badge_grants(opts.info.badge, KOS_RIGHT_WRITE);
-        if (opts.info.reply_to == KOS_REPLY_NONE)
+        bool const writes = kos_badge_grants(r.badge, KOS_RIGHT_WRITE);
+        if (reply_to == KOS_REPLY_NONE)
         {
             if (writes)
             {
-                total = total + n;
+                total = total + static_cast<int32_t>(r.len);
             }
             continue;
         }
-        reply_to = opts.info.reply_to;
         // The count answers the endpoint's creator alone, whose copy is unbadged.
-        if (n == 1 and msg.bytes[0] == 'Q' and opts.info.badge == KOS_BADGE_NONE)
+        if (r.len == 1u and msg.bytes[0] == 'Q' and r.badge == KOS_BADGE_NONE)
         {
             msg.count = total;
             reply_len = sizeof(msg.count);

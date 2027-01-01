@@ -55,26 +55,28 @@ namespace
         exit(1);
     }
 
-    int32_t receive_now(unsigned char (&msg)[4], kos_reply_recv_opts* opts)
+    int receive_until(kos_monotonic_t until, unsigned char (&msg)[4], struct kos_recv* r)
     {
-        kos_reply_recv_opts_init(opts, crossing(SELF), 0, KOS_POLL);
-        return kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), opts);
+        *r = {};
+        r->until = until;
+        r->ep = crossing(SELF);
+        return kos_recv(msg, sizeof(msg), r);
     }
 
     void take_what_is_left(uint32_t victim)
     {
         unsigned char msg[4] = {};
-        kos_reply_recv_opts opts;
-        int32_t const n = receive_now(msg, &opts);
-        if (n != static_cast<int32_t>(sizeof(msg)))
+        struct kos_recv r;
+        int const rc = receive_until(KOS_POLL, msg, &r);
+        if (rc != 0 or r.len != sizeof(msg))
         {
-            give_up("the send left behind was not taken, rc", n);
+            give_up("the send left behind was not taken, rc", rc);
         }
-        if (msg[0] != OP_KEEP or msg[1] != victim or msg[2] != 1u or opts.info.reply_to != KOS_REPLY_NONE)
+        if (msg[0] != OP_KEEP or msg[1] != victim or msg[2] != 1u or r.reply_to != KOS_REPLY_NONE)
         {
             give_up("another message was taken, of caller", msg[2]);
         }
-        int32_t const more = receive_now(msg, &opts);
+        int const more = receive_until(KOS_POLL, msg, &r);
         if (more != -KOS_EAGAIN)
         {
             give_up("a second message was left behind, rc", more);
@@ -229,14 +231,13 @@ namespace
                 continue;
             }
             unsigned char msg[4];
-            kos_reply_recv_opts opts;
-            kos_reply_recv_opts_init(&opts, crossing(SELF), 0, KOS_NEVER);
-            int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
-            if (n < 1)
+            struct kos_recv r;
+            int const rc = receive_until(KOS_NEVER, msg, &r);
+            if (rc != 0 or r.len == 0u)
             {
-                give_up("a receive failed, rc", n);
+                give_up("a receive failed, rc", rc);
             }
-            if (opts.info.reply_to == KOS_REPLY_NONE)
+            if (r.reply_to == KOS_REPLY_NONE)
             {
                 continue;
             }
@@ -245,7 +246,7 @@ namespace
             kept = msg[0] == OP_KEEP;
             if (not kept)
             {
-                (void)kos_reply(opts.info.reply_to, msg, static_cast<size_t>(n));
+                (void)kos_reply(r.reply_to, msg, r.len);
             }
         }
         leave_behind();

@@ -9,9 +9,9 @@
 // Lives in the kickos_system library alongside cap_index.h; keep it dependency-free.
 // Shared verbatim by the kernel dispatch and the userspace wrappers.
 //
-// The magnitude is the C library's errno: `errno = -rc` and `strerror(-rc)` are right, except
-// for KOS_ENOTIFY, which is KickOS's own. The numbers are newlib's, which user/src/errno_match.cc
-// checks. Every code is returned NEGATIVE; there is no positive success-variant.
+// The magnitude is the C library's errno: `errno = -rc` and `strerror(-rc)` are right.
+// The numbers are newlib's, which user/src/errno_match.cc checks. Every code is returned NEGATIVE;
+// there is no positive success-variant.
 // -KOS_EOWNERDEAD is the one a caller must special-case as HELD: the mutex was ACQUIRED (see
 // kos_mutex_lock).
 
@@ -46,8 +46,7 @@ enum kos_errno
     KOS_EOVERFLOW = 139, // a count would exceed its field: a refcount or semaphore at its maximum
     KOS_ECANCELED = 140, // operation cancelled before it completed: the wait of a killed thread, which is
                          // expected to exit, or a request that a newer one of its client withdrew
-    KOS_EOWNERDEAD = 142, // a mutex acquired after owner death
-    KOS_ENOTIFY = 255    // IRQ notification without a message; service the notified lines
+    KOS_EOWNERDEAD = 142 // a mutex acquired after owner death
 };
 
 #endif
