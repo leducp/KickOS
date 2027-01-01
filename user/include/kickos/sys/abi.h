@@ -35,9 +35,8 @@ typedef uint32_t kos_cap_t;
 // `h < 0` is not an error test here either.
 typedef uint32_t kos_thread_t;
 
-// "No thread". The thread pool never seats the all-ones index, so no generation can mint
-// this word.
-#define KOS_THREAD_NONE 0xFFFFFFFFu
+// "No thread", so a zeroed struct holds none. No thread's handle is this word.
+#define KOS_THREAD_NONE 0u
 
 // Bit 31 of a word the kernel waits on (a mutex's, a plain word's): a thread is or was parked
 // on it, so the word's release or wake enters the kernel. A plain word's value is bits 30..0
@@ -210,8 +209,12 @@ static inline uint64_t kos_limit_word(int64_t ns)
 // unrelated to either pool above. The bias is what makes the all-zero word unmintable.
 typedef uint32_t kos_task_t;
 
-// "No task": a task answer that names none, and kos_task_cores' own-task argument.
+// "No task", so a zeroed struct holds none.
 #define KOS_TASK_NONE 0u
+
+// The caller's own task, for kos_task_state and kos_task_cores alone: it is no handle, and every
+// other call answers it -KOS_EBADF.
+#define KOS_TASK_SELF 0xFFFFFFFFu
 
 // KOS_EXIT_FAULT, from <kickos/sys/exit_status.h>, is the exit code of a thread that a CPU fault or a
 // stack pointer outside its stack ended: its task's status (kos_task_state), and the process status

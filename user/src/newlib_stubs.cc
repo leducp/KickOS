@@ -89,7 +89,7 @@ extern "C"
 {
 
 // Fds 0 to 2 are the console, a terminal that reads nothing; no call opens another. MUST NOT
-// cache how a write fared: a publish seats cap 0 after a send failed on it.
+// cache how a write fared: a publish seats KOS_CAP_STDOUT after a send failed on it.
 int _write(int fd, char const* buf, int len)
 {
     if ((fd != 1 and fd != 2) or not kickos::console_fd_open(fd))

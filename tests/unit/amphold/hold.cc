@@ -1922,7 +1922,7 @@ namespace kickos
             }
 
             // A route no thread of this node answers to.
-            constexpr amp::ReplyTag STRAY_TAG = {KOS_THREAD_NONE, 0u};
+            constexpr amp::ReplyTag STRAY_TAG = {0xFFFFFFFFu, 0u};
 
             // The peer takes nothing, so every slot of the port's lane toward it stays outstanding.
             void fill_outbound(uint32_t)

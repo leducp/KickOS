@@ -596,7 +596,7 @@ int main(int, char**)
     // and a dropped restore passes.
     uint32_t core_mask = 0;
 #if KICKOS_KERNEL_CORES > 1
-    int const cores = kos_task_cores(KOS_TASK_NONE);
+    int const cores = kos_task_cores(KOS_TASK_SELF);
     if (cores <= 0)
     {
         kos::print("  FP FAIL: this task has no core to pin the pair to\n");

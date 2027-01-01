@@ -427,15 +427,15 @@ namespace kickos
         }
 
         // Stages `cap` behind the create's `n` grants as the new task's own standard output, the one
-        // grant whose destination is KOS_CAP_STDOUT. The grants staged now.
+        // grant whose destination is KCAP_STDOUT_INDEX. The grants staged now.
         uint16_t stdout_stage(kos_cap_t cap, uint16_t n)
         {
-            if (cap == 0)
+            if (cap == KOS_CAP_NONE)
             {
                 return n;
             }
             kernel().grant_stage[n] = {cap, CAP_SIGNAL};
-            kernel().dest_stage[n] = KOS_CAP_STDOUT;
+            kernel().dest_stage[n] = KCAP_STDOUT_INDEX;
             return static_cast<uint16_t>(n + 1u);
         }
 
@@ -455,7 +455,7 @@ namespace kickos
                 kos_cap_grant const& g = kernel().grant_stage[i];
                 CapEntry const* const e = cap_lookup(spawner, g.source_cap);
                 if (e == nullptr or not cap_obj_live(*e)
-                    or (dest[i] == KOS_CAP_STDOUT and static_cast<CapType>(e->type) != CapType::CAP_ENDPOINT))
+                    or (dest[i] == KCAP_STDOUT_INDEX and static_cast<CapType>(e->type) != CapType::CAP_ENDPOINT))
                 {
                     return -KOS_EBADF;
                 }
@@ -1366,7 +1366,7 @@ namespace kickos
         IrqLock lock;
         Thread* const c = sched::current();
         Task const* t = c->task;
-        if (task != KOS_TASK_NONE)
+        if (task != KOS_TASK_SELF)
         {
             t = task_resolve(task);
             if (t == nullptr)

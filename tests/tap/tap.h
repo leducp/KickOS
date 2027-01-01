@@ -9,7 +9,7 @@
 // unrunnable here (tap::skip), both checked when the test function returns.
 //
 // Output route: every line goes through one publish-aware writer (stdout cap
-// index 0, kernel-console fallback; see tap.cc emit()). Test bodies must use
+// KOS_CAP_STDOUT, kernel-console fallback; see tap.cc emit()). Test bodies must use
 // tap::diag/tap::skip, not kos::print: the kernel console drops everything once a
 // composition hands the UART to a userspace driver.
 

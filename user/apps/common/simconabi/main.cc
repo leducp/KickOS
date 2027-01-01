@@ -23,7 +23,7 @@
 namespace
 {
     kos_cap_t CH_EP = KOS_CAP_NONE;
-    constexpr kos_cap_t STDOUT_SEAT = 0;
+    constexpr kos_cap_t STDOUT_SEAT = KOS_CAP_STDOUT;
 
     // Clear of kos_uart_op, so a future op cannot turn this into a valid request.
     constexpr uint8_t OP_BOGUS = 200;

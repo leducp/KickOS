@@ -111,9 +111,9 @@ namespace
     Atomic<int, Order::RELAXED> g_root_kill_rc{1};  // 1 == the child never got that far
 
     // Root, which runs the init, takes the FIRST slot the thread pool ever allocates, so it is
-    // index 0 at generation 0 on every board and posture, and handle_for(0) is the bare 0.
+    // index 0 on every board and posture, and its generation stays 1.
     // Change that encoding and this case silently names some other thread instead.
-    constexpr kos_thread_t ROOT_THREAD = 0;
+    constexpr kos_thread_t ROOT_THREAD = 0x10000u;
 
     void nest_grandchild(void*)
     {
@@ -135,8 +135,7 @@ namespace
     void kill_gate_matrix(int* bad_handle_rc, int* big_handle_rc, int* grandchild_kill_rc,
                           int* child_kill_rc, int* child_twice_rc)
     {
-        // Both carry the reserved all-ones index (0x7fffffff at an aged generation), so
-        // neither is mintable and both must fail to resolve.
+        // The word no thread's handle is, and one whose index no pool seats, so neither resolves.
         *bad_handle_rc = kos_thread_cancel(KOS_THREAD_NONE);
         *big_handle_rc = kos_thread_cancel(0x7fffffffu);
         // None is a legal answer, so an unrun matrix fails.

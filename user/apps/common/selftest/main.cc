@@ -5465,7 +5465,7 @@ namespace
     uint32_t za_core_mask()
     {
 #if KICKOS_KERNEL_CORES > 1
-        int const cores = kos_task_cores(KOS_TASK_NONE);
+        int const cores = kos_task_cores(KOS_TASK_SELF);
         if (cores <= 0)
         {
             return 1u;
@@ -7800,7 +7800,7 @@ namespace
         // then leaves the released slot as the free list's ONLY node, forcing the next install
         // back onto that index; with any slot still free the mint lands elsewhere (a release
         // goes to the TAIL, cap.h) and the cap-gen test stays unreachable.
-        kos_cap_t refused = 0; // not KOS_CAP_NONE: the refusal must be what writes that word
+        kos_cap_t refused = 1u; // not KOS_CAP_NONE: the refusal must be what writes that word
         TAP_CHECK(fill_one_cap(fill.held[0], &refused) == -KOS_EMFILE
                   and refused == KOS_CAP_NONE);
 
@@ -8604,8 +8604,8 @@ namespace
 
     // --- Join: a handle whose slot changed hands --------------------------------
     // ThreadPool::resolve has two ways to answer nullptr, and t_thread_join's refusals reach only
-    // the first (KOS_THREAD_NONE and 0x7fffffff both mask to an index no pool seats). The
-    // second is reached by RECLAIM: the pool hands out the LOWEST exited slot, so the second
+    // the first by its index (0x7fffffff, which no pool seats; KOS_THREAD_NONE has a generation no
+    // thread has). The second is reached by RECLAIM: the pool hands out the LOWEST exited slot, so the second
     // spawn lands on the first target's slot and bumps its generation, leaving the first
     // handle with a seated index and a generation nothing holds.
     // Reclamation is LAZY, at the next spawn, and WHICH slot that spawn takes is not
@@ -8790,6 +8790,9 @@ namespace
         TAP_CHECK(task != KOS_TASK_NONE); // the bias is what makes this assertion possible
         // The two words nothing can mint: the sentinel, and a generation the slot never held.
         TAP_CHECK(kos_task_kill(KOS_TASK_NONE) == -KOS_EBADF);
+        TAP_CHECK(kos_task_state(KOS_TASK_NONE, nullptr) == -KOS_EBADF);
+        TAP_CHECK(kos_task_kill(KOS_TASK_SELF) == -KOS_EBADF);
+        TAP_CHECK(kos_task_state(KOS_TASK_SELF, nullptr) == KOS_TASK_LIVE);
         TAP_CHECK(kos_task_kill(task ^ 0xFFFF0000u) == -KOS_EBADF);
         // An out-of-range index, whatever generation rides it.
         TAP_CHECK(kos_task_kill(0x0000FFFFu) == -KOS_EBADF);
@@ -10492,11 +10495,12 @@ namespace
         sibling_change(SB_PRIO, sb_slice);
     }
 
-    // The init's first thread, slot 0 at generation 0, is of another task.
+    // The init's first thread, slot 0 at generation 1: alive, and of another task.
+    constexpr kos_thread_t INIT_THREAD = 0x10000u;
     void t_sched_sibling_refused()
     {
-        TAP_CHECK(kos_thread_set_priority(0, KICKOS_PRIO_MIN) == -KOS_EPERM);
-        TAP_CHECK(kos_thread_set_policy(0, KOS_POLICY_FIFO, kos_ns(0)) == -KOS_EPERM);
+        TAP_CHECK(kos_thread_set_priority(INIT_THREAD, KICKOS_PRIO_MIN) == -KOS_EPERM);
+        TAP_CHECK(kos_thread_set_policy(INIT_THREAD, KOS_POLICY_FIFO, kos_ns(0)) == -KOS_EPERM);
         TAP_CHECK(kos_thread_set_priority(KOS_THREAD_NONE, KICKOS_PRIO_MIN) == -KOS_EBADF);
         TAP_CHECK(kos_thread_set_policy(KOS_THREAD_NONE, KOS_POLICY_FIFO, kos_ns(0)) == -KOS_EBADF);
         TAP_CHECK(kos_thread_set_policy(g_main, static_cast<enum kos_policy>(2), kos_ns(0))
@@ -10864,8 +10868,7 @@ namespace
         kos_thread_t const exited = probe.id();
         TAP_CHECK(thread_end(&probe) == 0);
         TAP_CHECK(kos_thread_kill(exited) == -KOS_EBADF);
-        // The init's first thread, slot 0 at generation 0: alive, and of another task.
-        TAP_CHECK(kos_thread_kill(0) == -KOS_EPERM);
+        TAP_CHECK(kos_thread_kill(INIT_THREAD) == -KOS_EPERM);
         victim = kos::thread::create(slay_gate_victim, nullptr, "slvt", 10);
         TAP_CHECK(victim.valid());
         g_gate_victim = victim.id();

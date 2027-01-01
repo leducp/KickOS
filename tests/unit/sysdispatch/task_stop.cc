@@ -349,7 +349,7 @@ TEST_F(TaskStop, the_end_of_a_task_ends_the_tasks_it_owns)
 
     int32_t status = 0;
     kernel().current(kickos_kernel_core()) = first;
-    ASSERT_EQ(task_state_call(KOS_TASK_NONE, &status), KOS_TASK_LIVE);
+    ASSERT_EQ(task_state_call(KOS_TASK_SELF, &status), KOS_TASK_LIVE);
     kernel().current(kickos_kernel_core()) = creator;
     run_exit(0);
 
@@ -358,6 +358,6 @@ TEST_F(TaskStop, the_end_of_a_task_ends_the_tasks_it_owns)
         EXPECT_EQ(th->cancel_kind, kickos::CANCEL_SLAY) << "a task outlived its owner";
     }
     kernel().current(kickos_kernel_core()) = first;
-    EXPECT_EQ(task_state_call(KOS_TASK_NONE, &status), KOS_TASK_LIVE | KOS_TASK_ENDED);
+    EXPECT_EQ(task_state_call(KOS_TASK_SELF, &status), KOS_TASK_LIVE | KOS_TASK_ENDED);
     EXPECT_EQ(status, KOS_EXIT_CANCELLED);
 }

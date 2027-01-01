@@ -468,7 +468,7 @@ through the bounce seam (which is why it clamps the length and bounds the buffer
 the caller's own regions before reading a byte).
 
 The libc bottom edge shows the intended shape working end to end: `_write` sends on
-capability 0, the standard output. Until a console driver is published it names nothing,
+`KOS_CAP_STDOUT`, the standard output. Until a console driver is published it names nothing,
 and the bytes go through the kernel console. A publish makes it name the driver, in every
 thread at once but the driver's own, and from then on the kernel refuses user
 output. A driver that is gone does not send its clients back to the kernel; their writes

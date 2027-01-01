@@ -371,7 +371,7 @@ namespace kickos
     // Placement, and the task's core read: each answers a mask, which cannot reach bit 31, or
     // -KOS_E*. The thread call sets the mask it answers, or reads it for KOS_AFFINITY_QUERY,
     // over a thread of the caller's task; the task read reaches a task the caller's owns,
-    // KOS_TASK_NONE naming the caller's own task.
+    // KOS_TASK_SELF naming the caller's own task.
     int thread_affinity_call(kos_thread_t thread, uint32_t core_mask);
     int task_cores(kos_task_t task);
 #endif

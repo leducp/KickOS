@@ -89,19 +89,6 @@ namespace
     Run* s_detached = nullptr;
 
     constexpr uint32_t HANDLE_INDEX_MASK = (1u << KICKOS_HANDLE_INDEX_BITS) - 1u;
-    // Root's thread handle is 0, the threads model's "no thread": its id is this handle instead,
-    // whose index no slot holds.
-    constexpr __gthread_t ROOT_ID = HANDLE_INDEX_MASK;
-
-    __gthread_t self_id()
-    {
-        kos_thread_t const h = kos_thread_self();
-        if (h == 0u)
-        {
-            return ROOT_ID;
-        }
-        return h;
-    }
 
     kos_mutex_t* word_of(__gthread_mutex_t* m)
     {
@@ -578,7 +565,7 @@ int __kickos_gthr_create(__gthread_t* thread, void* (*func)(void*), void* arg)
 // slot free again. A thread that did not return from its function leaves a null value.
 int __kickos_gthr_join(__gthread_t thread, void** value)
 {
-    if (thread == self_id())
+    if (thread == kos_thread_self())
     {
         return EDEADLK;
     }
@@ -631,7 +618,7 @@ int __kickos_gthr_detach(__gthread_t thread)
 
 __gthread_t __kickos_gthr_self(void)
 {
-    return self_id();
+    return kos_thread_self();
 }
 
 int __kickos_gthr_yield(void)

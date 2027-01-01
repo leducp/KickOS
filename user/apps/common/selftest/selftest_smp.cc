@@ -79,7 +79,7 @@ namespace selftest
 
     uint32_t pl_task_cores()
     {
-        return static_cast<uint32_t>(kos_task_cores(KOS_TASK_NONE));
+        return static_cast<uint32_t>(kos_task_cores(KOS_TASK_SELF));
     }
 
     // The gate SLEEPS rather than yields: a worker above main's priority that spun here would
@@ -245,7 +245,7 @@ namespace selftest
     {
         peer_seat(11);
         int32_t rep[XS_WORDS] = {0, 0, -99, -99};
-        rep[XS_CORES] = static_cast<int32_t>(kos_task_cores(KOS_TASK_NONE));
+        rep[XS_CORES] = static_cast<int32_t>(kos_task_cores(KOS_TASK_SELF));
         g_pl_stop = 0;
         auto s = kos::thread::create(pl_park_worker, nullptr, "sibpk", 9);
         if (s.valid())
@@ -426,7 +426,7 @@ namespace selftest
     {
         peer_seat(11);
         int32_t rep[GN_WORDS];
-        rep[GN_CORES] = static_cast<int32_t>(kos_task_cores(KOS_TASK_NONE));
+        rep[GN_CORES] = static_cast<int32_t>(kos_task_cores(KOS_TASK_SELF));
         rep[GN_AFF] =
             static_cast<int32_t>(kos_thread_affinity(kos_thread_self(), KOS_AFFINITY_QUERY));
         rep[GN_CORE] = static_cast<int32_t>(kos_core_current());
@@ -466,7 +466,7 @@ namespace selftest
         TAP_CHECK(hold.joined());
         TAP_CHECK(kos_thread_affinity(w.id(), 0x1u) == -KOS_EBADF);
         TAP_CHECK(kos::thread::affinity(w.id()) == -KOS_EBADF);
-        TAP_CHECK(kos_task_cores(0xFFFFFFFFu) == -KOS_EBADF);
+        TAP_CHECK(kos_task_cores(KOS_TASK_NONE) == -KOS_EBADF);
     }
 
     // A thread that names no core is given the task's set less the isolated cores.

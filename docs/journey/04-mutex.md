@@ -159,7 +159,7 @@ are the slot's generation, a counter that moves on each time the slot is used ag
 thread's id does not name the slot's next thread. `LOCK_ID_SLOT_BITS` is wide enough for the
 largest thread pool any system may declare (`KICKOS_THREAD_SLOT_CEILING`, 254 here), so the slot
 part is the low 8 bits whatever this system's pool holds. Root, the thread that runs the system's
-init, is slot 0 with generation 0, so its id is 1. Each `Thread` keeps its own id in
+init, is slot 0 with generation 1, so its id is 257 (`0x101`). Each `Thread` keeps its own id in
 `Thread::lock_id`.
 
 The kernel writes each thread's id into user memory when it creates the thread. Every thread
@@ -196,9 +196,9 @@ So it is not a point where a cancel (`kos_thread_cancel`) can end the thread
 (gdb) break kickos::reent_cell_seat
 (gdb) break kickos::reent_seat
 (gdb) continue
-Breakpoint 1, kickos::reent_cell_seat (home=home@entry=0x20022000, state=state@entry=0x20022000, self=self@entry=1, carve=384) at .../kernel/thread/reent.cc:61
+Breakpoint 1, kickos::reent_cell_seat (home=home@entry=0x20022000, state=state@entry=0x20022000, self=self@entry=257, carve=384) at .../kernel/thread/reent.cc:61
 (gdb) bt 2
-#0  kickos::reent_cell_seat (home=home@entry=0x20022000, state=state@entry=0x20022000, self=self@entry=1, carve=384) at .../kernel/thread/reent.cc:61
+#0  kickos::reent_cell_seat (home=home@entry=0x20022000, state=state@entry=0x20022000, self=self@entry=257, carve=384) at .../kernel/thread/reent.cc:61
 #1  0x00001a12 in kickos::thread_create (t=<optimized out>, entry=0x10aa1 <kickos_root_entry(void*)>, arg=0x0 <g_isr_vector>, stack_base=0x20022000, stack_size=8192, attr=...) at .../kernel/thread/thread.cc:701
 (gdb) continue
 Breakpoint 2, kickos::reent_seat (t=t@entry=0x20002d50 <kickos::(anonymous namespace)::system_pools+8720>) at .../kernel/thread/reent.cc:95
@@ -218,13 +218,13 @@ $3 = (void *) 0x20022000
 (gdb) x/wx $seat
 0x20020000 <_impure_ptr>:	0x20022000
 (gdb) x/wx (char*)*$seat + 380
-0x2002217c:	0x00000001
+0x2002217c:	0x00000101
 ```
 
 The first `ldr` fetches the address of `_impure_ptr` from a constant stored beside the code, the
 second loads the state's address, and the third loads the id at offset 380, the last word of the
 384-byte carve. Root's cell is written when root is created: state and stack block both at
-`0x20022000`, id 1. The first seat is the first switch of the run, into root: its state's address
+`0x20022000`, id 257. The first seat is the first switch of the run, into root: its state's address
 replaces the C library's static state, `_impure_data`, in `_impure_ptr`, and the id sits where
 the third load finds it. The listing is the init program's copy of `kickos_self_lock_id`, the
 program root runs.
@@ -320,7 +320,7 @@ Breakpoint 3.1, kickos_user_cas () at .../user/src/arch/armv7m/user_cas.S:21
 (gdb) info registers r0 r1 r2
 r0             0x20020164          537002340
 r1             0x0                 0
-r2             0x1                 1
+r2             0x101               257
 (gdb) p $w = (unsigned*)$r0
 $1 = (unsigned int *) 0x20020164 <__lock___sfp_recursive_mutex>
 (gdb) tbreak *($lr & ~1)
@@ -329,28 +329,28 @@ Temporary breakpoint 4, (anonymous namespace)::lock (m=0x20020164 <__lock___sfp_
 (gdb) p/x $r0
 $2 = 0x0
 (gdb) x/xw $w
-0x20020164 <__lock___sfp_recursive_mutex>:	0x00000001
+0x20020164 <__lock___sfp_recursive_mutex>:	0x00000101
 (gdb) continue
 Breakpoint 3.1, kickos_user_cas () at .../user/src/arch/armv7m/user_cas.S:21
 (gdb) info symbol $lr
 kos_mutex_unlock + 21 in section .kickos_image0_text
 (gdb) info registers r0 r1 r2
 r0             0x20020164          537002340
-r1             0x1                 1
+r1             0x101               257
 r2             0x0                 0
 (gdb) tbreak *($lr & ~1)
 (gdb) continue
 Temporary breakpoint 5, kos_mutex_unlock (m=0x20020164 <__lock___sfp_recursive_mutex>) at .../user/src/mutex.cc:53
 (gdb) p/x $r0
-$3 = 0x1
+$3 = 0x101
 (gdb) x/xw $w
 0x20020164 <__lock___sfp_recursive_mutex>:	0x00000000
 ```
 
 The first compare-and-swap of the run is root's, in the init program (`.kickos_image0_text`): its
 image's start takes and gives back the C library's stream lock (`kickos_image_start_once`,
-`user/src/image_start.cc`). The take swaps 0 for 1, root's id, and returns 0, what it found. The
-release swaps 1 back for 0 and returns 1. Breakpoints 1 and 2 never stopped in between: the
+`user/src/image_start.cc`). The take swaps 0 for 257, root's id, and returns 0, what it found. The
+release swaps 257 back for 0 and returns 257. Breakpoints 1 and 2 never stopped in between: the
 kernel's mutex code did not run for either call.
 
 **Why, and the contract:** [Book: An atomic buys definedness, not atomicity](../book/an-atomic-buys-definedness-not-atomicity.md),

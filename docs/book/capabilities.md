@@ -146,8 +146,8 @@ that was not already held.
   the pseudo-handle `KOS_CAP_AUTHORITY`, it drops bits from the
   authority word of the caller's task.
 - **Seated by the kernel.** When a console driver is published, the kernel writes one entry of its own, a
-  send-only capability on the driver's endpoint, and capability 0,
-  `KOS_CAP_STDOUT`, names it in every thread outside the driver's task, but in a task
+  send-only capability on the driver's endpoint, and
+  `KOS_CAP_STDOUT` names it in every thread outside the driver's task, but in a task
   whose creator gave it a standard output of its own.
 - **Closed.** `kos_handle_close` empties the slot, changes its generation so the
   old handle stops working, and drops one reference; the last reference destroys
@@ -253,7 +253,7 @@ tasks:
 
 So the task that runs `main` holds:
 
-- **Capability 0, `KOS_CAP_STDOUT`: nothing.** No console driver was published.
+- **`KOS_CAP_STDOUT`: nothing.** No console driver was published.
 - **Every other slot: empty**, for objects the app creates itself. The C
   library's two locks are not in the table at all; they belong to whatever owns
   the heap (Chapter 0.6,
@@ -266,7 +266,7 @@ So the task that runs `main` holds:
 
 Why may this app print at all? `printf` ends in `_write`, which calls
 `stdout_write` (`user/include/kickos/sys/emit.h`). That function first sends the
-bytes on capability 0. Nothing is published, so the send answers `-KOS_EBADF`, and
+bytes on `KOS_CAP_STDOUT`. Nothing is published, so the send answers `-KOS_EBADF`, and
 `stdout_write` hands the bytes to `kos_kconsole_write`, the kernel's debug console,
 which takes user output only until a console driver is published. That one system call needs no capability and no authority bit: it is the single
 sanctioned exception to the capability rule, because the kernel must print a
@@ -284,7 +284,7 @@ board both name USART2, and the watch gives the task its interrupt, line 38. Bef
 creates that driver's task, it hands the console over: one call,
 `kos_console_publish`, makes the driver's endpoint the
 console (which
-needs `KOS_AUTH_CONSOLE`), and capability 0 names it, send-only, in every
+needs `KOS_AUTH_CONSOLE`), and `KOS_CAP_STDOUT` names it, send-only, in every
 thread but the driver's. The same `printf` now succeeds on its first send: the right
 to write the console is a capability every app possesses, and it costs none of
 them a slot or a place in a budget. The source does not change, and the

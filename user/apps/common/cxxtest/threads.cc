@@ -1031,7 +1031,7 @@ void cxxtest_threads(void (*report)(char const*, bool))
         report("a std::thread's native_handle takes a new priority and policy",
                native_handle_sets_scheduling());
         {
-            int const mask = kos_task_cores(KOS_TASK_NONE);
+            int const mask = kos_task_cores(KOS_TASK_SELF);
             unsigned cores = 1u;
             if (mask != -KOS_ENOSYS)
             {

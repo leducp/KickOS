@@ -262,11 +262,11 @@ board's default composition runs one task, named `main`, whose code calls
 The task holds grants on its code, data, stack and an 8 KiB heap, and none on
 USART2: a store from the app to `0x40004404` faults, and the kernel kills the task.
 
-Capability 0 is kept for standard output. This
+One capability, `KOS_CAP_STDOUT`, is kept for standard output. This
 composition leaves standard output with the kernel, so it names nothing, and
 `printf` ends in a syscall that asks the kernel to print. In this example, the
 kernel owns the UART and writes the bytes itself. When a composition names a
-console driver instead, the kernel makes capability 0 of every other task's threads
+console driver instead, the kernel makes `KOS_CAP_STDOUT` of every other task's threads
 a capability on that driver's endpoint. Holding it is the app's whole permission
 to use the console, and the rights it carries decide what the app may do there:
 send text to print, for instance.
@@ -321,7 +321,7 @@ which is a small step toward a hybrid: the kernel owns one more device, and no
 driver task runs for it.
 
 `printf` does not need to know which owner is active. KickOS's `_write`, which the
-C library calls, sends the bytes as a message on capability 0. Until a driver is
+C library calls, sends the bytes as a message on `KOS_CAP_STDOUT`. Until a driver is
 published it names nothing, and the bytes go through the kernel console; from the
 publish on it names the driver, in every thread but the driver's own. The application is the same either way.
 

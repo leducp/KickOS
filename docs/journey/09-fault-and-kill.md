@@ -594,7 +594,7 @@ its id in the word, and the next thread to take it finds that id dead and is tol
 (gdb) p emptied->caps.width
 $1 = 24
 (gdb) p *emptied->caps.chunks[0]@2
-$2 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}, {obj = 1572867, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
+$2 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 0}, {obj = 1572867, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
 (gdb) p c->held_list
 $3 = (kickos::WordRecord *) 0x0 <g_isr_vector>
 (gdb) p $k->word_active

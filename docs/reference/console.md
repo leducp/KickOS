@@ -36,7 +36,7 @@ standard output").
 
 ## The user's console contract
 
-A task writes its standard output through capability 0 with `kickos::stdout_write`
+A task writes its standard output through `KOS_CAP_STDOUT` with `kickos::stdout_write`
 (`<kickos/sys/emit.h>`), which `write(1)`, `printf` and `kos_print` all use. The contract is the
 same whatever serves it:
 
@@ -46,7 +46,7 @@ same whatever serves it:
   never drains, holds it for as long as that lasts. The refusals: `EFAULT` for a buffer the kernel cannot read,
   `ECANCELED` for a writer cancelled while it waited, `EBUSY` for a standard output of the kernel console
   while a console driver has the device, and
-  `EPIPE` or `EINVAL` where the route behind capability 0 refused the message. A write to a standard output of the
+  `EPIPE` or `EINVAL` where the route behind `KOS_CAP_STDOUT` refused the message. A write to a standard output of the
   task's own is refused `ECONNREFUSED` once nobody serves it.
 - **A non-blocking write never waits.** With `O_NONBLOCK` set ("Non-blocking stdout") a write that
   would wait returns the bytes that went, or -1 with `errno` `EAGAIN`.
@@ -99,7 +99,7 @@ console. A flush is refused the same way. The task itself runs on. If it then en
 again, whatever its `restart`, as for a path in `uses`: its service would never be ready.
 
 A program that creates a task itself passes an endpoint in `kos_task_params.stdout_cap`. It holds `KOS_CAP_SIGNAL` and
-`KOS_CAP_TRANSFER` on it. The new task gets a copy that can only send, as its capability 0, and cannot close it. The copy
+`KOS_CAP_TRANSFER` on it. The new task gets a copy that can only send, as its `KOS_CAP_STDOUT`, and cannot close it. The copy
 counts in that task's ENDPOINTS budget and takes none of its other indices. A task does not inherit the
 standard output of its creator: with `stdout_cap` 0 it has the system's.
 
@@ -365,9 +365,9 @@ worse than losing the line.
 and, for a task that set O_NONBLOCK, stops where it would wait. `stdout_write` sends on capability
 0, and a receiver taking fewer bytes than a chunk, none included, is offered the rest again there:
 the rendezvous consumed the receive, so the next send parks until the driver receives again and the
-retry never spins. An empty capability 0 (`-KOS_EBADF`) is a standard output of the kernel console,
+retry never spins. An empty `KOS_CAP_STDOUT` (`-KOS_EBADF`) is a standard output of the kernel console,
 which takes the line while the kernel has the device and refuses it `-KOS_EBUSY` otherwise.
-Capability 0 is one entry of the kernel's for every task that has no standard output of its own (`stdout_entry`,
+`KOS_CAP_STDOUT` is one entry of the kernel's for every task that has no standard output of its own (`stdout_entry`,
 `kernel/syscall/cap.cc`), held in no task's table: no holder may close or narrow it
 (`-KOS_EPERM`), it counts in no task's ENDPOINTS budget, and it names the published endpoint until the
 next publish moves it or that endpoint is dead for good. `kconsole_write_all`, the
@@ -404,9 +404,9 @@ is lost to the kernel console at once. The raw `kos_kconsole_write` is the same 
 the one call that drops, where its own task holds the console's registers: it answers how much it
 took. `<kickos/sys.h>` lists its answers.
 
-**A thread of the task that serves the console has no capability 0**, unless its task has a standard output of its
+**A thread of the task that serves the console has no `KOS_CAP_STDOUT`**, unless its task has a standard output of its
 own. A send there would wait on
-the very receiver that is sending, so the lookup of capability 0 answers a member nothing
+the very receiver that is sending, so the lookup of `KOS_CAP_STDOUT` answers a member nothing
 (`stdout_entry_of`), until a publish names another task. Its `kos_print`, `printf`,
 `std::terminate` and exception reports take the kernel console, which refuses the line at once
 (`-KOS_EBUSY`), RTT included. A driver that needs a line on the wire writes it through its own
@@ -729,7 +729,7 @@ other path moves one. The holder the reclaim waits for is therefore the task who
 end it follows, whose last thread closes the window, so the reclaim always comes.
 
 **A publish moves the standard output of every thread, and the start of its driver the writers parked
-on the old console.** Capability 0 is one entry, so the publish writes it once and every thread's
+on the old console.** `KOS_CAP_STDOUT` is one entry, so the publish writes it once and every thread's
 next write goes to the new endpoint: a thread spawned before the first publish, one spawned during a
 publish, and, once the new driver starts, one of the task that served the console before, if it still
 lives. No task's budget is asked. The replaced endpoint is kept until then, for an undo: a writer parked
@@ -756,7 +756,7 @@ the driver among them, and is taken by the restarted instance. The next publish 
 
 **Once neither remains and the kernel has the device back, standard output goes back to the kernel
 console** (`endpoint_dead`, `cap_console_back` in `kernel/syscall/cap.cc`), whichever of the two comes last:
-capability 0 names nothing again. A writer parked there through its standard output wakes with nothing
+`KOS_CAP_STDOUT` names nothing again. A writer parked there through its standard output wakes with nothing
 taken, as at an undone hand-over, and writes the same bytes to the kernel console: none is lost and none
 written twice. A sender holding a capability on the endpoint of its own, its task's own standard output included,
 is refused `-KOS_ECONNREFUSED`, as on any endpoint dead for good. Until the device is back every sender waits (`EP_CONSOLE_HELD`).
@@ -927,7 +927,7 @@ included. To say why it stops it writes on the UART it opened, or ends with a st
 when the program ends before it serves.
 
 **Two windows are dark on the wire.** The first runs from the publish to the driver
-serving capability 0: `console_emit`'s chip path already drops (RTT
+serving `KOS_CAP_STDOUT`: `console_emit`'s chip path already drops (RTT
 still carries it) while no receiver exists yet, and a client `send` parks on `send_waiters`
 (bounded when timed), the console being live, so the rendezvous absorbs the gap and there is no
 "handover in progress" state to size. A restart's window is the same.

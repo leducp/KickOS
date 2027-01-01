@@ -599,18 +599,15 @@ TEST(GthrCreate, a_thread_no_memory_is_left_for_answers_eagain)
     EXPECT_EQ(__kickos_gthr_create(&thread, nullptr, nullptr), EAGAIN);
 }
 
-TEST(GthrSelf, root_has_a_thread_id_and_others_their_handle)
+TEST(GthrSelf, a_thread_id_is_its_handle_and_joining_ones_own_is_a_deadlock)
 {
-    g_self = 0u;
-    uint32_t const root = __kickos_gthr_self();
-    int const rc = __kickos_gthr_join(root, nullptr);
     g_self = 7u;
-    uint32_t const other = __kickos_gthr_self();
+    uint32_t const self = __kickos_gthr_self();
+    int const rc = __kickos_gthr_join(self, nullptr);
     g_self = 1u;
 
-    EXPECT_NE(root, 0u) << "0 is the threads model's no thread";
-    EXPECT_EQ(rc, EDEADLK) << "root joining its own id";
-    EXPECT_EQ(other, 7u);
+    EXPECT_EQ(self, 7u);
+    EXPECT_EQ(rc, EDEADLK);
 }
 
 INSTANTIATE_TEST_SUITE_P(

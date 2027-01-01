@@ -29,7 +29,7 @@ long __wrap_sysconf(int name)
         case _SC_NPROCESSORS_CONF:
         case _SC_NPROCESSORS_ONLN:
         {
-            int const mask = kos_task_cores(KOS_TASK_NONE);
+            int const mask = kos_task_cores(KOS_TASK_SELF);
             if (mask <= 0)
             {
                 return 1;

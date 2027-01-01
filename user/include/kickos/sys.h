@@ -42,7 +42,7 @@ extern "C"
 int32_t kos_kconsole_write(void const* buf, size_t len, uint32_t flags);
 
 // The whole of s to this thread's stdout, as libc's write(1) sends it (kickos::stdout_write,
-// sys/emit.h): to the service its capability 0 names, else to the kernel console, waiting out a full
+// sys/emit.h): to the service KOS_CAP_STDOUT names, else to the kernel console, waiting out a full
 // ring. A task that set O_NONBLOCK (fcntl) stops at the
 // first byte that would make it wait, and a refusal of either route ends it; the rest is dropped.
 void kos_print(char const* s);
@@ -451,7 +451,7 @@ int kos_thread_set_priority(kos_thread_t thread, uint8_t priority);
 // nanoseconds, EPERM for another task's thread, EBADF for an invalid or exited handle.
 int kos_thread_set_policy(kos_thread_t thread, enum kos_policy policy, kos_duration_t quantum);
 
-// The core grant of `task`, KOS_TASK_NONE for the caller's own, as its declaration gave it
+// The core grant of `task`, KOS_TASK_SELF for the caller's own, as its declaration gave it
 // (its creator's grant where it declares none). The mask (non-negative), or -KOS_E*:
 // EBADF, EPERM (a task the caller's does not own), ENOSYS (one-core kernel).
 int kos_task_cores(kos_task_t task);
@@ -624,7 +624,7 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
               kos_cap_t* out_watch);
 
-// The enum kos_task_state bits for the task `task` names, KOS_TASK_NONE for your own, or
+// The enum kos_task_state bits for the task `task` names, KOS_TASK_SELF for your own, or
 // -KOS_EBADF once your task's hold is gone, which for a task it killed is its death (kos_task_kill),
 // -KOS_EPERM for a task yours does not own, -KOS_EINVAL for a misaligned `status`.
 // ENDED comes first, at the end's cause, with its members stopped and possibly still tearing
@@ -774,8 +774,8 @@ int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value);
 // It answers 0 at once: the stop is committed, not every member gone. Your task's hold on it goes
 // at its death, the DEAD a KOS_WATCH_TASK watch reports, and at once where no member is left:
 // until then kos_task_state answers ENDED, and a second kill 0; from then on the handle names
-// nothing. Errors: EBADF for an invalid task, KOS_TASK_NONE included, EPERM for a caller whose
-// task does not own it, a member of the task included. Error codes are negative.
+// nothing. Errors: EBADF for an invalid task, KOS_TASK_NONE and KOS_TASK_SELF included, EPERM for a
+// caller whose task does not own it, a member of the task included. Error codes are negative.
 int kos_task_kill(kos_task_t task);
 
 // Wait for a thread of the caller's task, until `until`, for it to be gone by any path: its slot

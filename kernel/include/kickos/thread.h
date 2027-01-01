@@ -638,11 +638,8 @@ namespace kickos
     struct ThreadPool
     {
         static constexpr int INDEX_BITS = HANDLE_INDEX_BITS;
-        static_assert(handle_index(KOS_THREAD_NONE) == HANDLE_INDEX_MASK,
-                      "KOS_THREAD_NONE must carry the reserved all-ones index");
-
         static_assert(KICKOS_THREAD_SLOT_CEILING < HANDLE_INDEX_MASK,
-                      "a slot would seat the index KOS_THREAD_NONE reserves");
+                      "a slot would seat the reserved all-ones index");
 
         // The TCBs.
         Thread* slots() const
@@ -734,10 +731,13 @@ namespace kickos
         }
 
         // Root's slot, which kmain claims before root's task has a member: the init's THREADS
-        // budget is that slot.
+        // budget is that slot. Its generation is 1 for the life of the system, so that
+        // KOS_THREAD_NONE, slot 0 at generation 0, names no thread.
         [[nodiscard]] int claim_boot()
         {
-            return claim();
+            int const s = claim();
+            gen_step(s);
+            return s;
         }
 
     private:

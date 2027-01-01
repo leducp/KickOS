@@ -110,7 +110,7 @@ __attribute__((noinline)) inline int32_t stdout_send(char const* s, size_t n, bo
     {
         until = KOS_POLL;
     }
-    return kos_send(0, s, n, until);
+    return kos_send(KOS_CAP_STDOUT, s, n, until);
 }
 
 // The bytes of s taken, all of them where error is 0. Short with -KOS_EAGAIN where this task

@@ -125,7 +125,9 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   a table width, so the same logical capability prints the same value on every board. The
   word is spendable in full because the handle shares no 32-bit word with an errno: a minting
   syscall answers its status and the handle in two halves of its result. The all-ones index
-  is never a slot, which is what makes `KOS_CAP_AUTHORITY` and `KOS_CAP_NONE` unmintable. A table
+  is never a slot, which is what makes `KOS_CAP_AUTHORITY` unmintable. `KOS_CAP_NONE` is 0, so a
+  zeroed struct holds no capability: slot 0 is the standard output's, and its generation is 1 in every
+  table. A table
   is at most `KICKOS_CAP_WIDTH_MAX` (248) slots wide, whole chunks within the byte the kernel
   counts a table's IRQ capabilities in (`cmake/cap_geometry.cmake`). **No board states a width at
   all**: a task has one table, for all its threads, taken whole when it is created and never grown.
@@ -693,8 +695,8 @@ are not, it ends the system. On the other arches the division returns a value an
 
 **Root's thread slot.** A core's `idle` is the only TCB the thread pool does not seat, and it
 issues no syscall, so every thread that can reach `syscall_dispatch` occupies a `ThreadPool` slot. `kmain`
-claims root's slot through `ThreadPool::alloc` before any spawn can run, so root is slot 0 at
-generation 0. Two mechanisms rest on that and neither has a fallback: a reply address names
+claims root's slot through `ThreadPool::claim_boot` before any spawn can run, so root is slot 0 at
+generation 1, and `KOS_THREAD_NONE`, the word 0, names no thread. Two mechanisms rest on that and neither has a fallback: a reply address names
 its caller by pool slot (`Thread::call_id`), and
 `ThreadPool::is_root` is the slot comparison `KOS_SYS_EXIT` reads to send root's exit to
 `kickos_terminate`. Root may die by another route (a fault, a cancel by another thread of the init,
@@ -1928,7 +1930,7 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   `KICKOS_CAP_FIRST_DYNAMIC`, and nothing ever fills a slot below it --
   so no pop can hand back a well-known index. A release goes to the list **tail**, never the head,
   so with `F` free slots each slot's cap-gen advances once per `F` mints instead of one counter
-  taking every mint. No table holds the standard output: `cap_lookup` answers index 0 with one entry
+  taking every mint. No table holds the standard output: `cap_lookup` answers `KOS_CAP_STDOUT` with one entry
   of the kernel's, the same for every thread, and with nothing for a member of the console's own task.
   Userspace only *names* a reserved slot by these constants -- it never chooses the index. The
   range is not frozen, but either direction is an ABI break: renumber **downward** only for a
@@ -1942,10 +1944,10 @@ of those then writes to whatever task holds the frame next, so a driver gives it
 - **Where a grant lands (every in-tree app that builds a grant list depends on it):** only a task's
   create delegates. A new thread is handed nothing: it reaches what its task holds, and its creator
   passes it the numbers, in its argument or in a variable. A fresh
-  table has cap-gen 0 in every slot, so
+  table has cap-gen 0 in every dynamic slot, so
   on a fresh table `handle == index`; delegation places delegated cap `i` at the new task's index
   `KOS_SPAWN_DELEGATED_CAP0 + i` (`KICKOS_CAP_FIRST_DYNAMIC + i`, today `i + 1`, so a default grant
-  list fills the first dynamic slots and the task's own-creates follow it). Index 0 answers while a console is published, in a thread
+  list fills the first dynamic slots and the task's own-creates follow it). `KOS_CAP_STDOUT` answers while a console is published, in a thread
   created before that as in a later one (`console.md`). Before any publish, and once the published console is gone
   for good, it names nothing, and output goes to the kernel console through `kos_kconsole_write`. A plain app
   needs no manifest.
@@ -1967,9 +1969,9 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   together, and the reservation carries the owning task's generation for the same reason a
   handle does.
 - **Low-barrier is a hard constraint.** A plain app never writes a capability manifest: its
-  standard output is at reserved index 0 while a console is published, whoever created it, and
+  standard output is `KOS_CAP_STDOUT` while a console is published, whoever created it, and
   nothing is there before, nor once that console is gone for good -- `write`/`printf` reach the console service
-  through index 0 where it names one, and the kernel console through its syscall where it names nothing
+  through it where it names one, and the kernel console through its syscall where it names nothing
   (`console.md`). Customization is opt-in
   delegation. Do not resurrect CapDL-manifest-to-boot friction -- the exact seL4 pain KickOS
   exists to avoid.

@@ -673,7 +673,7 @@ namespace kickos::init
         uint16_t window_count = 0;
         uint16_t line = 0;
         uint16_t badged = 0;
-        kos_cap_t own_stdout = 0u;
+        kos_cap_t own_stdout = KOS_CAP_NONE;
         for (uint16_t k = 0; k < t.grant_count; k++)
         {
             kos_table_grant const& g = grants_[t.first_grant + k];

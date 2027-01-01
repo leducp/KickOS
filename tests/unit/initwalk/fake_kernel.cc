@@ -2239,7 +2239,7 @@ static int spawn_thread(fake::EntryParams const* params, kos_task_t into, kos_th
         }
         thread.stdout_cap = static_cast<int64_t>(thread.caps.size());
         thread.caps.push_back(Cap{KOS_CAP_STDOUT, source->object, KOS_CAP_SIGNAL, source->badge});
-        thread.dest.push_back(KOS_CAP_STDOUT);
+        thread.dest.push_back(0u);
     }
     if (full(live_threads(), g_config.limits.threads))
     {

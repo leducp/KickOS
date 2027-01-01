@@ -5,7 +5,7 @@
 # CI gate for the POST-PUBLISH console posture: run the selftest image whose composition names
 # the uart program as `stdout` (user/apps/common/selftest/console.yaml.in; a task owns the
 # "wire", see system/service/uart/uart.cc) and require the TAP stream to arrive over it, clean. Every other sim and QEMU selftest gate runs under
-# `stdout: kernel`, where cap index 0 is unseated and the endpoint route is never touched, so a
+# `stdout: kernel`, where KOS_CAP_STDOUT is unseated and the endpoint route is never touched, so a
 # handover that silences the whole test harness passes all of them.
 #
 # The suite says which route its own standard output took, which a run on the kernel's console

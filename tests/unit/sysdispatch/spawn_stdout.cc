@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A child's capability 0 is the far standard output the composition names, or the published
+// A child's KOS_CAP_STDOUT is the far standard output the composition names, or the published
 // console, and takes no reference of its own.
 
 #include <kickos/cap.h>

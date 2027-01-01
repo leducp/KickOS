@@ -467,7 +467,7 @@ namespace kickos
         TEST_F(MutexTimed, a_word_given_back_dead_tells_every_taker_until_one_unlocks_it)
         {
             Thread* const taker = seat_waiter_over_holder();
-            uint32_t word = LOCK_ID_DEAD + 1u; // slot 0's id at a generation it does not have
+            uint32_t word = 2u * LOCK_ID_DEAD + 1u; // slot 0's id at a generation it does not have
             ASSERT_EQ(mutex_lock(va(&word), 0), -KOS_EOWNERDEAD);
             for (int i = 0; i < 2; i++)
             {

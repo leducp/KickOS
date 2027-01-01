@@ -16,6 +16,7 @@
 #include <kickos/chip_limits.h>
 #include <kickos/config.h>
 #include <kickos/instance_local.h>
+#include <kickos/sys/abi.h> // kos_thread_t, KOS_THREAD_NONE
 
 // Whether a task of this build may hold a device that reads or writes memory by itself.
 #ifndef KICKOS_HAVE_DMA
@@ -44,9 +45,9 @@ namespace kickos
         // The task last given the block, as dma_task_key answers it.
         uint32_t last = 0;
 #endif
-        // The thread clearing the block for its task, by handle plus one, 0 for none. It counts
+        // The thread clearing the block for its task, KOS_THREAD_NONE for none. It counts
         // only while that thread is not dying: no exit takes it back.
-        uint32_t clearing = 0;
+        kos_thread_t clearing = KOS_THREAD_NONE;
     };
 
     // Largest block first. Instance i's blocks start at blocks + i * count.
