@@ -41,7 +41,7 @@ extern "C"
         // THE LIMITS OF A SERVED BUS, whose other clients wait meanwhile. The bytes of one transfer, which is
         // what one message holds:
         KOS_SPI_SERVED_LEN_MAX = KOS_EP_MSG_MAX - (int)sizeof(struct kos_bus_req)
-                                 - (int)sizeof(struct kos_bus_deadline),
+                                 - (int)sizeof(kos_monotonic_t),
         // and how far out a deadline may lie, in milliseconds.
         KOS_SPI_SERVED_DEADLINE_MAX_MS = 1000,
 

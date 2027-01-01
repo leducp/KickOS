@@ -63,7 +63,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
       heapbreak i2cclass i2cprogram imagecrt0 imx8mppinmux imx8mpwdog imxrtgate initwalk irqquiesce isrresume kstring
       k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv padword pinirq placeadmit presync ramalign ramowner regionsync
       reschedowed rp2350gate rp2xxxbringup rv64plic rv64rows simfsbase slotpool
-      spiprogram
+      serverlib spiprogram
       stdoutwrite taskbudget taskcreate uartclass uartprogram usbconprogram useratomic usersem valuecall vrange windowholder wrapextend)
     add_subdirectory(${_unit})
   endforeach()

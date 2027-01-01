@@ -26,9 +26,9 @@ enum kos_bus_proto
 
 // op (kos_bus_req.op). XFER clocks, CONFIG answers the rate the request's setting gives and keeps nothing.
 // BEGIN holds the bus for the caller until END or the deadline that follows its header: between the two the
-// service takes requests on its hold endpoint alone, XFER and END, and from the holder alone. CS_FIND answers
-// the number of a chip select, one byte, for its name in the board file, which follows the header with its final
-// zero: the setting in the header says nothing. I2C has XFER and CONFIG only.
+// service takes requests on its hold endpoint alone, XFER and END, and from the holder alone. CS_FIND answers the
+// number of a chip select for its name in the board file, which follows the header with its final zero: the setting
+// in the header says nothing. I2C has XFER and CONFIG only.
 enum kos_bus_op
 {
     KOS_BUS_OP_XFER = 0,
@@ -60,9 +60,10 @@ enum kos_bus_mode
     KOS_BUS_ADDR_10BIT = 1 << 0      // I2C 10-bit addressing (overlaps CPOL: distinct protos)
 };
 
-// Every call to a bus service starts with this header. A kos_bus_deadline follows it in an XFER and in an SPI
-// BEGIN, and in no other op. Then, for I2C, nseg kos_bus_seg, then the payload bytes (SPI: the bytes to send, as
-// many as come back; I2C: wr-segment bytes only, rd segments carry no request bytes).
+// Every call to a bus service starts with this header. Behind it an XFER and an SPI BEGIN carry the deadline of the
+// transfer or of the transaction, the 8 bytes of a kos_monotonic_t, and no other op does. Then, for I2C, nseg
+// kos_bus_seg, then the payload bytes (SPI: the bytes to send, as many as come back; I2C: wr-segment bytes only, rd
+// segments carry no request bytes).
 struct kos_bus_req
 {
     uint8_t proto;  // enum kos_bus_proto
@@ -76,14 +77,6 @@ struct kos_bus_req
     uint8_t word_bits; // SPI frame size, 0 for 8
 };
 
-// The kos_monotonic_t by which a transfer or an SPI transaction is over, in two words so that every ABI lays the
-// struct out alike.
-struct kos_bus_deadline
-{
-    uint32_t lo;
-    uint32_t hi;
-};
-
 struct kos_bus_seg
 {
     uint16_t len;  // bytes clocked in this segment
@@ -91,21 +84,18 @@ struct kos_bus_seg
     uint8_t rsv;
 };
 
-// Reply payload: the SERVICE-level result. The kernel-level status is kos_call's
-// return; this status is the driver's own outcome. rx bytes follow (SPI: as many as were sent;
-// I2C: rd-segment data concatenated).
-struct kos_bus_rsp
-{
-    int16_t status; // 0, or a negative KOS_E*-taxonomy service error
-    uint16_t len;   // rx bytes following
-};
+// The answer has the form of <kickos/sys/request.h>. Its result is
+//   - XFER: the bytes that went through, in both directions for I2C. Its data are the bytes that came in, for I2C
+//     those of the segments that read, one after the other. An I2C transfer that the engine refused or
+//     failed has as its data a uint32_t, the bytes that went through before.
+//   - CONFIG: the rate in hertz.
+//   - CS_FIND: the number of the chip select.
+//   - BEGIN and END: 0.
 
 // Inline budget under KOS_EP_MSG_MAX (256): the 12 B header and the 8 B deadline leave an SPI transfer 236 B of
 // data, and 8 * 4 B segs an I2C one 204 B.
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_req) == 12, "kos_bus_req must stay 12 bytes (wire ABI)");
-KOS_STATIC_ASSERT(sizeof(struct kos_bus_deadline) == 8, "kos_bus_deadline must stay 8 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_seg) == 4, "kos_bus_seg must stay 4 bytes (wire ABI)");
-KOS_STATIC_ASSERT(sizeof(struct kos_bus_rsp) == 4, "kos_bus_rsp must stay 4 bytes (wire ABI)");
 
 #ifdef __cplusplus
 }

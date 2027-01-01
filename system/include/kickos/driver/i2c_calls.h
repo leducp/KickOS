@@ -11,19 +11,8 @@
 #define KICKOS_DRIVER_I2C_CALLS_H
 
 #include <kickos/driver/i2c.h>
-#include <kickos/sys.h>
 
 #include <stdint.h>
-
-namespace kickos::i2c
-{
-    // Whether a served bus refuses the deadline `until`, which its service checks too: a client is free to
-    // send what it likes.
-    inline bool served_deadline_too_far(kos_monotonic_t until)
-    {
-        return until.ns > kos_monotonic_now().ns + static_cast<int64_t>(KOS_I2C_SERVED_DEADLINE_MAX_MS) * 1000000;
-    }
-}
 
 struct kos_i2c_calls
 {

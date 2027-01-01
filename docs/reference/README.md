@@ -25,8 +25,8 @@ and, for hardware facts, the TRM section.)
 - **`ipc-call-reply.md`** -- the synchronous call/reply contract: the reply
   address, `KOS_SYS_CALL`/`KOS_SYS_REPLY_RECV`, `struct kos_recv`, the priority-donation funnel, the death matrix, and the documented
   limits.
-- **`bus-service.md`** -- the SPI/I2C bus-service wire ABI over call/reply: `kos_bus_req`/`deadline`/`seg`/
-  `rsp`, the inline budget, the payload, the deadlines, the chip selects and the addresses a client may name, and the `spi` and `i2c`
+- **`bus-service.md`** -- the SPI/I2C bus-service wire ABI over call/reply: `kos_bus_req`, the deadline,
+  `kos_bus_seg`, the answers, the inline budget, the payload, the deadlines, the chip selects and the addresses a client may name, and the `spi` and `i2c`
   programs.
 - **`dma.md`** -- the memory a device reads and writes by itself: what the composition states, what
   `kos_dma_get` gives, where it comes from on each kind of board, and the limits.

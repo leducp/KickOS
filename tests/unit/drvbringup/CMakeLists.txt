@@ -23,7 +23,7 @@ kickos_add_unit_test(NAME drv_spi_front
   SOURCES spi_front.cc
           "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
           "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/spi_connect.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/spi_connect.cc" "${PROJECT_SOURCE_DIR}/user/src/request.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/classfront"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
@@ -33,7 +33,7 @@ target_compile_definitions(drv_spi_front PRIVATE KICKOS_CHIP_NAMESPACE=kickos::t
 # HOST-ONLY: spi_client.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_spi_proxy
   SOURCES spi_client.cc "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/spi_connect.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/spi_connect.cc" "${PROJECT_SOURCE_DIR}/user/src/request.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
@@ -41,7 +41,7 @@ kickos_add_unit_test(NAME drv_spi_proxy
 # HOST-ONLY: i2c_client.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_i2c_proxy
   SOURCES i2c_client.cc "${PROJECT_SOURCE_DIR}/user/src/i2c_calls.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/i2c_connect.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/i2c_connect.cc" "${PROJECT_SOURCE_DIR}/user/src/request.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 

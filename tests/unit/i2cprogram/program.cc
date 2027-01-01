@@ -10,6 +10,7 @@
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h>
 #include <kickos/sys/rights.h>
 
 #include <gtest/gtest.h>
@@ -30,8 +31,7 @@ namespace
 {
     constexpr kos_cap_t SERVED = 0x41;
     constexpr int64_t MS = 1000000;
-    constexpr int64_t START = 0x300000000; // past 32 bits, as a deadline crosses in two words
-    constexpr int32_t HEADER = sizeof(struct kos_bus_rsp);
+    constexpr int64_t START = 0x300000000; // past 32 bits, so that a deadline cut to a word shows
 
     constexpr uint16_t ADDRESSES[] = {0x68u, 0x1Eu, 0x268u};
 
@@ -192,6 +192,11 @@ namespace
 
 extern "C"
 {
+    [[noreturn]] void kos_thread_exit(int)
+    {
+        throw Done();
+    }
+
     [[noreturn]] void __wrap_exit(int status)
     {
         throw Exited{status};
@@ -314,11 +319,10 @@ namespace
     {
         struct kos_bus_req req = header(KOS_BUS_OP_XFER, s);
         req.nseg = static_cast<uint8_t>(segments.size());
-        uint64_t const until = static_cast<uint64_t>(START + ms * MS);
-        struct kos_bus_deadline const deadline = {static_cast<uint32_t>(until), static_cast<uint32_t>(until >> 32)};
+        kos_monotonic_t const until = {START + ms * MS};
         Bytes out;
         append(out, req);
-        append(out, deadline);
+        append(out, until);
         for (struct kos_bus_seg const& seg : segments)
         {
             append(out, seg);
@@ -369,31 +373,32 @@ namespace
         return run_program({"/dev/i2c1", "/svc/i2c"});
     }
 
-    struct kos_bus_rsp reply(size_t i)
+    int32_t result(size_t i)
     {
-        struct kos_bus_rsp rsp = {};
+        int32_t out = 0;
         EXPECT_LT(i, g.replies.size());
         if (i < g.replies.size())
         {
-            EXPECT_GE(g.replies[i].size(), sizeof(rsp));
-            memcpy(&rsp, g.replies[i].data(), sizeof(rsp));
+            EXPECT_GE(g.replies[i].size(), sizeof(out));
+            memcpy(&out, g.replies[i].data(), sizeof(out));
         }
-        return rsp;
+        return out;
     }
 
+    // Each answer's refusal, or 0.
     Statuses statuses()
     {
         Statuses out;
         for (size_t i = 0u; i < g.replies.size(); i++)
         {
-            out.push_back(reply(i).status);
+            out.push_back(std::min(result(i), 0));
         }
         return out;
     }
 
     Bytes data(size_t i)
     {
-        return Bytes(g.replies.at(i).begin() + HEADER, g.replies.at(i).end());
+        return Bytes(g.replies.at(i).begin() + KOS_ANSWER_DATA, g.replies.at(i).end());
     }
 
     class I2cProgram : public ::testing::Test
@@ -437,14 +442,23 @@ namespace
         EXPECT_EQ(statuses(), (Statuses{-KOS_EACCES, -KOS_EACCES, 0, 0, -KOS_EACCES, -KOS_EACCES, 0, -KOS_EACCES}));
     }
 
+    TEST_F(I2cProgram, a_client_that_was_given_nothing_is_refused_every_op)
+    {
+        for (uint32_t const nobody : {0u, client(1u, 0u, 0u), client(1u, 0u, WRITE | READ)})
+        {
+            g = Model();
+            EXPECT_EQ(run({writes(nobody), config(nobody), {nobody, transfer_request({}, {R(2u)}, {})}}), -1);
+            EXPECT_EQ(statuses(), Statuses(3u, -KOS_EACCES)) << nobody;
+            EXPECT_EQ(g.calls, (Calls{"open", "answer", "answer", "answer"}));
+        }
+    }
+
     TEST_F(I2cProgram, asking_for_a_rate_needs_no_right_and_answers_the_real_one)
     {
         EXPECT_EQ(run({config(client(3u, 1u, 0u)), config(A, {0x68u, 0u, 0u})}), -1);
         EXPECT_EQ(statuses(), (Statuses{0, -KOS_EINVAL}));
-        uint32_t hz = 0u;
-        ASSERT_EQ(data(0u).size(), sizeof(hz));
-        memcpy(&hz, data(0u).data(), sizeof(hz));
-        EXPECT_EQ(hz, 99999u);
+        EXPECT_EQ(result(0u), 99999);
+        EXPECT_TRUE(data(0u).empty());
     }
 
     TEST_F(I2cProgram, the_bytes_of_each_segment_go_where_it_says)
@@ -453,7 +467,7 @@ namespace
         EXPECT_EQ(run({{A, transfer_request({}, mixed, {1u, 2u, 3u, 4u, 5u, 6u, 7u})}}), -1);
         EXPECT_EQ(g.written, (Bytes{1u, 2u, 3u, 4u, 5u, 6u, 7u}));
         EXPECT_EQ(statuses(), (Statuses{0}));
-        EXPECT_EQ(reply(0u).len, 5u);
+        EXPECT_EQ(result(0u), 12);
         EXPECT_EQ(data(0u), (Bytes{0xA0u, 0xA1u, 0xA2u, 0xA3u, 0xA4u})) << "the reads alone come back";
     }
 
@@ -464,7 +478,7 @@ namespace
         Segments most(KOS_I2C_SEG_MAX, R(UINT16_MAX, false));
         most.back() = R(UINT16_MAX);
         Bytes never = transfer_request({}, {W(1u, true)}, {1u});
-        struct kos_bus_deadline const no_deadline = {0xFFFFFFFFu, 0x7FFFFFFFu};
+        kos_monotonic_t const no_deadline = KOS_NEVER;
         memcpy(never.data() + sizeof(struct kos_bus_req), &no_deadline, sizeof(no_deadline));
         // One segment leaves room in the message for more bytes than the class takes.
         Bytes const long_write = transfer_request({}, {W(KOS_I2C_SERVED_LEN_MAX + 1, true)},
@@ -501,7 +515,7 @@ namespace
 
         g = Model();
         EXPECT_EQ(run({{A, transfer_request({}, {R(KOS_I2C_SERVED_LEN_MAX)}, {})}}), -1);
-        EXPECT_EQ(reply(0u).len, KOS_I2C_SERVED_LEN_MAX);
+        EXPECT_EQ(result(0u), KOS_I2C_SERVED_LEN_MAX);
         EXPECT_EQ(data(0u).size(), static_cast<size_t>(KOS_I2C_SERVED_LEN_MAX));
         EXPECT_EQ(data(0u).back(), static_cast<unsigned char>(0xA0u + KOS_I2C_SERVED_LEN_MAX - 1));
     }
@@ -515,8 +529,7 @@ namespace
         EXPECT_EQ(statuses(), (Statuses{-KOS_EIO, -KOS_ENXIO, -KOS_EAGAIN, -KOS_ETIMEDOUT, 0}));
         for (size_t i = 0u; i < 4u; i++)
         {
-            EXPECT_EQ(reply(i).len, 2u);
-            EXPECT_EQ(data(i).size(), 0u) << "what an earlier read stored goes to nobody";
+            EXPECT_EQ(data(i), (Bytes{2u, 0u, 0u, 0u})) << "the count alone: what an earlier read stored goes to nobody";
         }
         EXPECT_EQ(g.calls.front(), "open");
         EXPECT_EQ(std::count(g.calls.begin(), g.calls.end(), "open"), 1) << "only a held bus is opened again";
@@ -535,7 +548,7 @@ namespace
         Bytes const late = transfer_request({}, {W(1u, true)}, {1u}, 7);
         EXPECT_EQ(run({{A, late, START + 7 * MS}, {A, late, START + 8 * MS}}), -1);
         EXPECT_EQ(statuses(), (Statuses{-KOS_ETIMEDOUT, -KOS_ETIMEDOUT}));
-        EXPECT_EQ(reply(0u).len, 0u);
+        EXPECT_TRUE(data(0u).empty());
         EXPECT_EQ(g.calls, (Calls{"open", "answer", "answer"}));
     }
 

@@ -8,6 +8,7 @@
 
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h> // kos_deadline_too_far
 
 #include <stdint.h>
 
@@ -52,7 +53,7 @@ int32_t kos_i2c_transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg
     {
         return -KOS_EMSGSIZE;
     }
-    if (calls->served and kickos::i2c::served_deadline_too_far(until))
+    if (calls->served and kos_deadline_too_far(until, KOS_I2C_SERVED_DEADLINE_MAX_MS) != 0)
     {
         return -KOS_EINVAL;
     }

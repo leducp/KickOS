@@ -8,6 +8,7 @@
 
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h> // kos_deadline_too_far
 
 namespace
 {
@@ -125,7 +126,7 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, void const* tx, void* rx, uin
         }
         b->held_rc = TRANSFER_RUNS;
     }
-    else if (b->calls->served and kickos::spi::served_deadline_too_far(until)) // the begin checked a transaction's
+    else if (b->calls->served and kos_deadline_too_far(until, KOS_SPI_SERVED_DEADLINE_MAX_MS) != 0) // the begin checked a transaction's
     {
         return -KOS_EINVAL;
     }
@@ -160,7 +161,7 @@ int32_t kos_spi_begin(struct kos_spi_device* d, kos_monotonic_t until)
     {
         return -KOS_EDEADLK;
     }
-    if (b->calls->served and kickos::spi::served_deadline_too_far(until))
+    if (b->calls->served and kos_deadline_too_far(until, KOS_SPI_SERVED_DEADLINE_MAX_MS) != 0)
     {
         return -KOS_EINVAL;
     }

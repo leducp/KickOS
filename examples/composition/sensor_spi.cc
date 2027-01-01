@@ -9,6 +9,7 @@
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>
+#include <kickos/sys/server.h>
 #include <kickos/driver/spi.h>
 
 #include "sample.h"
@@ -43,14 +44,11 @@ namespace
 
 int main(int, char**)
 {
-    // Delegated by the init before this task ran; the name is the path the composition
-    // declares. A name this task was not given is refused with -KOS_EACCES, and one the composition
+    // Declared shared memory, mapped by the init before this task ran, never by hand. The name is the path the
+    // composition declares. A name this task was not given is refused with -KOS_EACCES, and one the composition
     // does not have with -KOS_ENOENT.
-    kos_cap_t served = KOS_CAP_NONE;
-    // Declared shared memory, mapped by the init before this task ran, never by hand.
     struct kos_window shared;
-    if (kos_find_served("/svc/sensor", &served) != 0 or kos_find_memory("/shm/history", &shared) != 0
-        or shared.size < sizeof(history))
+    if (kos_find_memory("/shm/history", &shared) != 0 or shared.size < sizeof(history))
     {
         return 0;
     }
@@ -78,26 +76,22 @@ int main(int, char**)
     }
 
     uint32_t counter = 0;
-    struct kos_recv r = {};
-    r.until = KOS_NEVER;
-    r.ep = served;
-    kos_reply_t reply = KOS_REPLY_NONE;
+    // Each turn answers the last client and waits for the next one.
+    struct kos_server server;
+    kos_server_open(&server, "/svc/sensor");
     struct sample s = {};
     while (true)
     {
-        if (kos_reply_recv(reply, &s, sizeof(s), 0u, &r) != 0)
-        {
-            return 0;
-        }
-        reply = r.reply_to;
+        kos_server_next(&server, &s, 0u);
 
         bool ok = false;
         s.value = measure(&dev, counter++, &ok);
-        s.error = -KOS_EIO;
+        s.result = -KOS_EIO;
         if (ok)
         {
-            s.error = 0;
+            s.result = 0;
             history_append(hist, s.value);
         }
+        server.answer = sizeof(s);
     }
 }

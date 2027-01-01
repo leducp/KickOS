@@ -9,11 +9,11 @@
 
 #include <stdint.h>
 
-// The one message /svc/sensor answers with.
+// What /svc/sensor answers a request of no bytes with, in the form of <kickos/sys/request.h>.
 struct sample
 {
+    int32_t result; // 0, or the negative KOS_E* that kept the sensor from a reading
     uint32_t value;
-    int32_t error; // 0, or the negative KOS_E* that kept the sensor from a reading
 };
 
 // /shm/history: the sensor's last readings, which the health checker reads after a death to

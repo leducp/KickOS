@@ -7,15 +7,15 @@
 //
 // A new call on the class is a new op here and a new op in the service, together or not at all.
 //
-// kos_call is IN-PLACE, the reply overwriting the request buffer, so recv_cap is the full
-// buffer size and the reply is read back from the same buffer.
+// An answer overwrites the request in its buffer.
 
 #include <kickos/driver/spi_calls.h>
 
-#include <kickos/sys.h>       // kos_call, KOS_EP_MSG_MAX
-#include <kickos/sys/bus.h>   // kos_bus_req/deadline/rsp wire ABI
+#include <kickos/sys.h>
+#include <kickos/sys/bus.h>   // the messages
 #include <kickos/sys/bytes.h> // mem_copy
 #include <kickos/sys/errno.h>
+#include <kickos/sys/request.h>
 
 #include <stdint.h>
 #include <stddef.h>
@@ -41,34 +41,6 @@ namespace
         return req;
     }
 
-    // TWO statuses to split: the kernel-level one is kos_call's own return, the service-level
-    // one is kos_bus_rsp.status. Returns the payload byte count, or a negative kos_errno.
-    int32_t reply_payload(unsigned char const* buf, int32_t rc, size_t* off)
-    {
-        if (rc < 0)
-        {
-            return rc;
-        }
-        if (static_cast<size_t>(rc) < sizeof(struct kos_bus_rsp))
-        {
-            return -KOS_EIO; // reply too short to carry a status header
-        }
-        struct kos_bus_rsp rsp;
-        mem_copy(&rsp, buf, sizeof(rsp));
-        if (rsp.status < 0)
-        {
-            return rsp.status;
-        }
-        size_t got = rsp.len;
-        size_t const avail = static_cast<size_t>(rc) - sizeof(struct kos_bus_rsp);
-        if (got > avail)
-        {
-            got = avail; // reply clamped in transit
-        }
-        *off = sizeof(struct kos_bus_rsp);
-        return static_cast<int32_t>(got);
-    }
-
     // The answer to a request on the hold endpoint. -KOS_EPERM says that another client holds the bus. One that
     // came past the deadline of this transaction is late, and one before it is from a new service, which
     // never had it.
@@ -88,31 +60,21 @@ namespace
     // Puts `until` in the message at `at`, and returns where it ends.
     size_t put_deadline(unsigned char* msg, size_t at, kos_monotonic_t until)
     {
-        struct kos_bus_deadline deadline;
-        deadline.lo = static_cast<uint32_t>(until.ns);
-        deadline.hi = static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32);
-        mem_copy(msg + at, &deadline, sizeof(deadline));
-        return at + sizeof(deadline);
+        mem_copy(msg + at, &until, sizeof(until));
+        return at + sizeof(until);
     }
 
-    // A request that carries no data, to be answered by `until`, which a BEGIN carries too. Returns the bytes
-    // answered, at `payload` as far as `size`.
-    int32_t ask(kos_cap_t ep, struct kos_bus_req const& req, kos_monotonic_t until, void* payload, size_t size)
+    // A request that carries no data, to be answered by `until`, which a BEGIN carries too.
+    int32_t ask(kos_cap_t ep, struct kos_bus_req const& req, kos_monotonic_t until)
     {
-        unsigned char buf[sizeof(req) + sizeof(struct kos_bus_deadline)];
-        mem_copy(buf, &req, sizeof(req));
+        unsigned char msg[sizeof(req) + sizeof(until)];
+        mem_copy(msg, &req, sizeof(req));
         size_t len = sizeof(req);
         if (req.op == KOS_BUS_OP_BEGIN)
         {
-            len = put_deadline(buf, len, until);
+            len = put_deadline(msg, len, until);
         }
-        size_t off = 0u;
-        int32_t const got = reply_payload(buf, kos_call(ep, buf, len, sizeof(buf), until), &off);
-        if (got >= 0 and static_cast<size_t>(got) >= size)
-        {
-            mem_copy(payload, buf + off, size);
-        }
-        return got;
+        return kos_request_call(ep, msg, len, sizeof(msg), until, nullptr);
     }
 
     int32_t cs_find(struct kos_spi_bus const* b, char const* name, uint8_t* cs)
@@ -133,17 +95,16 @@ namespace
             len++;
             name++;
         } while (msg[len - 1u] != 0u);
-        size_t off = 0u;
-        int32_t const got = reply_payload(msg, kos_call(b->ep, msg, len, sizeof(msg), KOS_NEVER), &off);
-        if (got < 0)
+        int32_t const rc = kos_request_call(b->ep, msg, len, sizeof(msg), KOS_NEVER, nullptr);
+        if (rc < 0)
         {
-            return got;
+            return rc;
         }
-        if (got != 1)
+        if (rc > UINT8_MAX)
         {
             return -KOS_EIO;
         }
-        *cs = msg[off];
+        *cs = static_cast<uint8_t>(rc);
         return 0;
     }
 
@@ -161,24 +122,18 @@ namespace
         made.mode = cfg->mode;
         made.word_bits = cfg->word_bits;
 
-        uint32_t hz = 0u;
-        int32_t const got =
-            ask(b->ep, request(KOS_BUS_OP_CONFIG, &made), KOS_NEVER, &hz, sizeof(hz));
-        if (got < 0)
+        int32_t const hz = ask(b->ep, request(KOS_BUS_OP_CONFIG, &made), KOS_NEVER);
+        if (hz < 0)
         {
-            return got;
+            return hz;
         }
-        if (static_cast<size_t>(got) < sizeof(hz))
-        {
-            return -KOS_EIO; // a CONFIG reply without an achieved rate is not an answer
-        }
-        if (hz == 0u or hz > static_cast<uint32_t>(INT32_MAX))
+        if (hz == 0)
         {
             return -KOS_EIO; // the far side reported no rate: never echo the request
         }
-        made.hz = hz;
+        made.hz = static_cast<uint32_t>(hz);
         *d = made;
-        return static_cast<int32_t>(hz);
+        return hz;
     }
 
     int32_t transfer(struct kos_spi_device* d, unsigned char const* tx, unsigned char* rx, uint32_t len,
@@ -205,17 +160,17 @@ namespace
             ep = d->bus->hold;
             until = d->bus->held_until;
         }
-        size_t off = 0u;
-        int32_t const got = reply_payload(msg, kos_call(ep, msg, framing + len, sizeof(msg), until), &off);
-        if (got < 0 and d->bus->held != nullptr)
+        size_t data = 0u;
+        int32_t const rc = kos_request_call(ep, msg, framing + len, sizeof(msg), until, &data);
+        if (rc < 0 and d->bus->held != nullptr)
         {
-            return held_answer(d->bus, got);
+            return held_answer(d->bus, rc);
         }
-        if (got < 0)
+        if (rc < 0)
         {
-            return got;
+            return rc;
         }
-        if (static_cast<uint32_t>(got) != len)
+        if (static_cast<uint32_t>(rc) != len or data != len)
         {
             // Full duplex: a transfer that clocked returns exactly as many bytes as it sent, so
             // anything else is a truncated transaction the caller cannot resume.
@@ -223,7 +178,7 @@ namespace
         }
         if (rx != nullptr)
         {
-            mem_copy(rx, msg + off, len);
+            mem_copy(rx, msg + KOS_ANSWER_DATA, len);
         }
         return 0;
     }
@@ -234,12 +189,12 @@ namespace
         {
             return -KOS_ENOTSUP;
         }
-        return ask(d->bus->ep, request(KOS_BUS_OP_BEGIN, d), until, nullptr, 0u);
+        return ask(d->bus->ep, request(KOS_BUS_OP_BEGIN, d), until);
     }
 
     int32_t end(struct kos_spi_device* d, kos_monotonic_t until)
     {
-        return held_answer(d->bus, ask(d->bus->hold, request(KOS_BUS_OP_END, d), until, nullptr, 0u));
+        return held_answer(d->bus, ask(d->bus->hold, request(KOS_BUS_OP_END, d), until));
     }
 
     int32_t bus_close(struct kos_spi_bus*)

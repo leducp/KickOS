@@ -8,6 +8,7 @@
 // prints.
 
 #include <kickos/sys.h>
+#include <kickos/sys/request.h>
 
 #include "sample.h"
 
@@ -38,24 +39,21 @@ int main(int, char**)
     while (true)
     {
         struct sample s = {};
-        int32_t const n = kos_call(sensor, &s, 0u, sizeof(s), until);
+        size_t data = 0u;
+        int32_t const rc = kos_request_call(sensor, &s, 0u, sizeof(s), until, &data);
         // No answer is ever a park: each code says what became of the request. A motor
         // controller would brake on both.
-        if (n == -KOS_EPIPE)
+        if (rc == -KOS_EPIPE)
         {
             printf("sensor: died holding the request\n");
         }
-        else if (n == -KOS_ECONNREFUSED)
+        else if (rc == -KOS_ECONNREFUSED)
         {
             printf("sensor: not served\n");
         }
-        else if (n != static_cast<int32_t>(sizeof(s)))
+        else if (rc != 0 or data != sizeof(s.value))
         {
-            printf("sensor: no reading (%d)\n", static_cast<int>(n));
-        }
-        else if (s.error != 0)
-        {
-            printf("sensor: no reading (%d)\n", static_cast<int>(s.error));
+            printf("sensor: no reading (%d)\n", static_cast<int>(rc));
         }
         else if (s.value == last)
         {
