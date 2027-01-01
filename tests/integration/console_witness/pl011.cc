@@ -94,17 +94,16 @@ int main(int, char** argv)
         bool const writer = kos_badge_grants(r.badge, KOS_RIGHT_WRITE);
         if (r.reply_to != KOS_REPLY_NONE)
         {
-            struct kos_uart_rsp rsp = {};
-            rsp.status = -KOS_ENOSYS;
+            int32_t result = -KOS_ENOSYS;
             if (not writer)
             {
-                rsp.status = -KOS_EACCES;
+                result = -KOS_EACCES;
             }
             else if (r.len >= sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
             {
-                rsp.status = drain(base);
+                result = drain(base);
             }
-            (void)kos_reply(r.reply_to, &rsp, sizeof(rsp));
+            (void)kos_reply(r.reply_to, &result, sizeof(result));
         }
         else if (writer and r.len != 0u)
         {

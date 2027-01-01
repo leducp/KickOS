@@ -9,91 +9,35 @@
 
 #include "usbcon_engine.h"
 
-#include <kickos/config/system.h> // KICKOS_MAX_SPAWN_GRANTS
+#include "../console_service.h"
+
 #include <kickos/driver/line_arm.h>
 #include <kickos/driver/usb_cdc_device.h>
-#include <kickos/kos.h>
-#include <kickos/sys.h>
-#include <kickos/sys/byte_ring.h>
-#include <kickos/sys/console_ring.h>
-#include <kickos/sys/errno.h>
-#include <kickos/sys/rights.h>
-#include <kickos/sys/table.h>
-#include <kickos/sys/uart.h>
 
 #include <new>
 
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 namespace
 {
-    namespace console = kickos::console;
     namespace usb = kickos::usb;
     namespace engine = kickos::usbcon;
+    using kickos::console::end;
 
     // A boot's output waits here until a host reads it.
     constexpr uint32_t TX_SIZE = 1024u;
-    constexpr uint32_t SEGMENT = 64u;
-    constexpr uint32_t REPLY_ROOM = KOS_EP_MSG_MAX - sizeof(struct kos_uart_rsp);
 
-    struct Watcher
+    // No write waits: the one mode there is is KOS_UART_F_NONBLOCK.
+    class UsbConsole final : public kickos::console::Service
     {
-        kos_cap_t cap;
-        uint32_t badge;
-    };
-
-    // A drain whose client waits until the host has every byte taken before it.
-    struct Kept
-    {
-        kos_reply_t client;
-        uint32_t sent; // stats.tx_bytes when it came
-        uint32_t lost; // the class's count then
-    };
-    constexpr uint32_t KEPT_MAX = 4u;
-
-    [[noreturn]] void end(int32_t error)
-    {
-        exit(-error);
-    }
-
-    size_t status_reply(unsigned char* msg, int32_t status, uint32_t len)
-    {
-        struct kos_uart_rsp rsp = {};
-        rsp.status = status;
-        rsp.len = static_cast<uint16_t>(len);
-        memcpy(msg, &rsp, sizeof(rsp));
-        return sizeof(rsp);
-    }
-
-    class Service
-    {
-        void tell(uint32_t right)
+        struct kos_event event() const override
         {
-            for (uint32_t i = 0u; i < watcher_count_; i++)
-            {
-                if (kos_badge_grants(watchers_[i].badge, right))
-                {
-                    (void)kos_notify(watchers_[i].cap);
-                }
-            }
-        }
-
-        // The queued bytes that may leave now: those behind a kept drain wait for its end.
-        uint32_t sendable() const
-        {
-            uint32_t const queued = kos_byte_ring_used(&tx_);
-            if (kept_count_ == 0u)
-            {
-                return queued;
-            }
-            return queued - (kos_counter_load(&stats_.tx_bytes) - kept_[0].sent);
+            return event_;
         }
 
         // One look at the controller, which also sends: no interrupt says that it could take a packet.
-        // Returns whether it had raised anything.
-        bool serve_device()
+        void push() override
         {
             uint32_t const received = kos_counter_load(&stats_.rx_bytes);
             uint32_t const events = cdc_.pass(sendable());
@@ -105,184 +49,36 @@ namespace
             {
                 tell(KOS_RIGHT_READ);
             }
-            if (tx_short_ and kos_byte_ring_used(&tx_) <= TX_SIZE / 2u)
-            {
-                tx_short_ = false;
-                tell(KOS_RIGHT_WRITE);
-            }
-            return events != 0u;
+            raised_ = events != 0u;
         }
 
-        void serve_interrupt()
+        void interrupt() override
         {
             kos_counter_increment(&stats_.irq_wakes, 1u);
-            if (not serve_device())
+            send_queued();
+            if (not raised_)
             {
                 kos_counter_increment(&stats_.irq_spurious, 1u);
             }
         }
 
-        uint32_t queue(unsigned char const* bytes, uint32_t n)
+        int32_t flushed() override
         {
-            uint32_t const took = kos_byte_ring_push(&tx_, bytes, n);
-            kos_counter_increment(&stats_.tx_bytes, took);
-            return took;
+            if (not cdc_.all_acknowledged())
+            {
+                return -KOS_EAGAIN;
+            }
+            return 0;
         }
 
-        // Answers each kept drain whose bytes the host has, or never will.
-        void answer_kept()
+        uint32_t lost() const override
         {
-            while (kept_count_ != 0u)
-            {
-                Kept const kept = kept_[0];
-                int32_t status = 0;
-                if (cdc_.lost() != kept.lost)
-                {
-                    status = -KOS_EIO;
-                }
-                else if (sendable() != 0u or not cdc_.all_acknowledged())
-                {
-                    return;
-                }
-                kept_count_--;
-                memmove(&kept_[0], &kept_[1], kept_count_ * sizeof(Kept));
-                unsigned char msg[sizeof(struct kos_uart_rsp)];
-                // -KOS_ESRCH where the client gave up.
-                (void)kos_reply(kept.client, msg, status_reply(msg, status, 0u));
-                (void)serve_device();
-            }
-        }
-
-        // Returns 0 for a client kept, for answer_kept to answer.
-        size_t drain(unsigned char* msg, struct kos_recv const& from, struct kos_uart_req const& req)
-        {
-            if ((req.flags & ~static_cast<uint32_t>(KOS_UART_F_NONBLOCK)) != 0u)
-            {
-                return status_reply(msg, -KOS_EINVAL, 0u);
-            }
-            if ((req.flags & KOS_UART_F_NONBLOCK) != 0u)
-            {
-                (void)serve_device();
-                if (kos_byte_ring_used(&tx_) != 0u or not cdc_.all_acknowledged())
-                {
-                    return status_reply(msg, -KOS_EAGAIN, 0u);
-                }
-                return status_reply(msg, 0, 0u);
-            }
-            if (kept_count_ == KEPT_MAX)
-            {
-                return status_reply(msg, -KOS_EAGAIN, 0u);
-            }
-            kept_[kept_count_] = {from.reply_to, kos_counter_load(&stats_.tx_bytes), cdc_.lost()};
-            kept_count_++;
-            return 0u;
-        }
-
-        // Answers the request in `msg` in place. Returns the reply's length, or 0 for a client kept.
-        size_t serve(struct kos_recv const& from, unsigned char* msg)
-        {
-            struct kos_uart_req req;
-            if (from.len < sizeof(req))
-            {
-                return status_reply(msg, -KOS_EINVAL, 0u);
-            }
-            memcpy(&req, msg, sizeof(req));
-            if (not kos_badge_grants(from.badge, console::op_right(req.op)))
-            {
-                return status_reply(msg, -KOS_EACCES, 0u);
-            }
-            switch (req.op)
-            {
-                case KOS_UART_WRITE:
-                {
-                    if (req.len > from.len - sizeof(req))
-                    {
-                        return status_reply(msg, -KOS_EINVAL, 0u);
-                    }
-                    uint32_t const took = queue(msg + sizeof(req), req.len);
-                    tx_short_ = tx_short_ or took < req.len;
-                    (void)serve_device();
-                    return status_reply(msg, 0, took);
-                }
-                case KOS_UART_READ:
-                {
-                    if ((req.flags & KOS_UART_F_BLOCK) != 0u)
-                    {
-                        return status_reply(msg, -KOS_ENOSYS, 0u);
-                    }
-                    uint32_t want = req.len;
-                    if (want > REPLY_ROOM)
-                    {
-                        want = REPLY_ROOM;
-                    }
-                    uint32_t const got = kos_byte_ring_pop(&rx_, msg + sizeof(struct kos_uart_rsp), want);
-                    return status_reply(msg, 0, got) + got;
-                }
-                case KOS_UART_STATS:
-                {
-                    size_t const at = status_reply(msg, 0, sizeof(stats_));
-                    console::stats_pack(msg + at, &stats_, from.badge);
-                    return at + sizeof(stats_);
-                }
-                case KOS_UART_SET_MODE:
-                {
-                    // Judged and not kept: the one mode there is is the one it runs in.
-                    kickos::Atomic<uint32_t, kickos::Order::RELAXED> mode{KOS_UART_F_NONBLOCK};
-                    return status_reply(msg, console::mode_apply(&mode, req.flags, KOS_UART_F_NONBLOCK), 0u);
-                }
-                case KOS_UART_CONFIGURE:
-                {
-                    return status_reply(msg, -KOS_ENOTSUP, 0u);
-                }
-                case KOS_UART_DRAIN:
-                {
-                    return drain(msg, from, req);
-                }
-                default:
-                {
-                    return status_reply(msg, -KOS_EINVAL, 0u);
-                }
-            }
-        }
-
-        // Returns the bytes given that were taken, to the last whole segment.
-        uint32_t send_expanded(unsigned char const* bytes, uint32_t n)
-        {
-            uint32_t done = 0u;
-            while (done < n)
-            {
-                unsigned char cooked[SEGMENT];
-                uint32_t taken = 0u;
-                uint32_t const len = console::cook_crlf(bytes + done, n - done, cooked, sizeof(cooked), &taken);
-                uint32_t const took = queue(cooked, len);
-                (void)serve_device();
-                if (took < len)
-                {
-                    return done;
-                }
-                done += taken;
-            }
-            return done;
-        }
-
-        // A raw send, or what fits of it.
-        void send(unsigned char const* bytes, uint32_t n)
-        {
-            uint32_t took = 0u;
-            if (KICKOS_CONSOLE_CRLF and console_)
-            {
-                took = send_expanded(bytes, n);
-            }
-            else
-            {
-                took = queue(bytes, n);
-                (void)serve_device();
-            }
-            kos_counter_increment(&stats_.tx_dropped, n - took);
+            return cdc_.lost();
         }
 
     public:
-        void start(char const* device)
+        explicit UsbConsole(char const* device)
+            : Service(tx_bytes_, TX_SIZE, rx_bytes_, engine::RX_SIZE, KOS_UART_F_NONBLOCK)
         {
             if (strcmp(device, engine::DEVICE) != 0)
             {
@@ -292,15 +88,6 @@ namespace
             if (kos_find_device(device, &window) != 0)
             {
                 end(-KOS_EACCES);
-            }
-            console_ = (kos_self()->flags & KOS_TABLE_TASK_CONSOLE) != 0u;
-            kos_byte_ring_init(&tx_, tx_bytes_, TX_SIZE);
-            kos_byte_ring_init(&rx_, rx_bytes_, engine::RX_SIZE);
-            Watcher found = {};
-            while (kos_find_watcher(watcher_count_, &found.cap, &found.badge) == 0)
-            {
-                watchers_[watcher_count_] = found;
-                watcher_count_++;
             }
             // Arming drops what an edge line raised before, so it comes ahead of the bring-up.
             int32_t const armed = kickos::driver::lines_arm(device, {}, &event_);
@@ -323,70 +110,17 @@ namespace
             }
         }
 
-        [[noreturn]] void run(char const* path)
-        {
-            kos_cap_t ep = KOS_CAP_NONE;
-            int const served = kos_find_served(path, &ep);
-            if (served != 0)
-            {
-                end(served);
-            }
-            struct kos_recv r = {};
-            r.until = KOS_NEVER;
-            r.ep = ep;
-            r.event = event_;
-            unsigned char msg[KOS_EP_MSG_MAX];
-            kos_reply_t client = KOS_REPLY_NONE;
-            size_t answer = 0u;
-            while (true)
-            {
-                int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
-                if (rc != 0)
-                {
-                    end(rc);
-                }
-                client = KOS_REPLY_NONE;
-                answer = 0u;
-                // A request may come back with the interrupt.
-                if (r.bits != 0u)
-                {
-                    serve_interrupt();
-                }
-                if (r.reply_to != KOS_REPLY_NONE)
-                {
-                    answer = serve(r, msg);
-                    if (answer != 0u)
-                    {
-                        client = r.reply_to;
-                    }
-                }
-                else if (kos_badge_grants(r.badge, KOS_RIGHT_WRITE))
-                {
-                    send(msg, r.len);
-                }
-                answer_kept();
-            }
-        }
-
     private:
-        struct kos_uart_stats stats_ = {};
-        struct kos_byte_ring tx_ = {};
-        struct kos_byte_ring rx_ = {};
         engine::Controller controller_;
         usb::Cdc<engine::Controller, engine::Speed> cdc_{controller_, &tx_, &rx_, &stats_};
-        bool console_ = false;
         struct kos_event event_ = {};
-        bool tx_short_ = false;
-        Watcher watchers_[KICKOS_MAX_SPAWN_GRANTS];
-        uint32_t watcher_count_ = 0u;
-        Kept kept_[KEPT_MAX]; // the oldest first
-        uint32_t kept_count_ = 0u;
+        bool raised_ = false; // by the controller, as the last look found it
         unsigned char tx_bytes_[TX_SIZE];
         unsigned char rx_bytes_[engine::RX_SIZE];
     };
 
     // Not on main's stack: the link then counts its queues, and a composition's `stack` need not.
-    alignas(Service) unsigned char g_room[sizeof(Service)];
+    alignas(UsbConsole) unsigned char g_room[sizeof(UsbConsole)];
 }
 
 int main(int argc, char** argv)
@@ -395,7 +129,6 @@ int main(int argc, char** argv)
     {
         end(-KOS_EINVAL);
     }
-    Service* const service = new (g_room) Service;
-    service->start(argv[1]);
+    UsbConsole* const service = new (g_room) UsbConsole(argv[1]);
     service->run(argv[2]);
 }

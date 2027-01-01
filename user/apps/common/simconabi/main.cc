@@ -32,37 +32,16 @@ namespace
     char const wire_line[] = "[conabi] framed payload on the wire\n";
     constexpr uint16_t WIRE_LEN = sizeof(wire_line) - 1; // no NUL on the wire
 
-    // The reply header's status, with its len apart: kos_uart_call folds the two into one number.
-    int uart_status(kos_cap_t ep, uint8_t* buf, uint8_t op, uint8_t flags, uint16_t len, size_t carried,
-                    uint16_t* got)
-    {
-        int const rc = kos_uart_call_in_place(ep, buf, op, flags, len, carried);
-        if (rc < 0)
-        {
-            return rc;
-        }
-        struct kos_uart_rsp rsp;
-        uint8_t* dp = reinterpret_cast<uint8_t*>(&rsp);
-        for (size_t i = 0; i < sizeof(rsp); i++)
-        {
-            dp[i] = buf[i];
-        }
-        *got = rsp.len;
-        return rsp.status;
-    }
-
     void t_set_mode_nonblock()
     {
         uint8_t buf[KOS_EP_MSG_MAX];
-        uint16_t got = 0;
-        TAP_CHECK(uart_status(CH_EP, buf, KOS_UART_SET_MODE, KOS_UART_F_NONBLOCK, 0, 0, &got) == 0);
+        TAP_CHECK(kos_uart_call_in_place(CH_EP, buf, KOS_UART_SET_MODE, KOS_UART_F_NONBLOCK, 0, 0) == 0);
     }
 
     void t_set_mode_blocking()
     {
         uint8_t buf[KOS_EP_MSG_MAX];
-        uint16_t got = 0;
-        TAP_CHECK(uart_status(CH_EP, buf, KOS_UART_SET_MODE, 0, 0, 0, &got) == 0);
+        TAP_CHECK(kos_uart_call_in_place(CH_EP, buf, KOS_UART_SET_MODE, 0, 0, 0) == 0);
     }
 
     void t_set_mode_bad_bit()
@@ -107,9 +86,7 @@ namespace
         {
             buf[sizeof(struct kos_uart_req) + i] = static_cast<uint8_t>(wire_line[i]);
         }
-        uint16_t took = 0;
-        TAP_CHECK(uart_status(STDOUT_SEAT, buf, KOS_UART_WRITE, 0, WIRE_LEN, WIRE_LEN, &took) == 0);
-        TAP_CHECK(took == WIRE_LEN);
+        TAP_CHECK(kos_uart_call_in_place(STDOUT_SEAT, buf, KOS_UART_WRITE, 0, WIRE_LEN, WIRE_LEN) == WIRE_LEN);
     }
 
     // The floor is the framed write alone; the TAP stream reaches the same driver as
@@ -117,11 +94,10 @@ namespace
     void t_stats()
     {
         uint8_t buf[KOS_EP_MSG_MAX];
-        uint16_t stlen = 0;
-        TAP_CHECK(uart_status(STDOUT_SEAT, buf, KOS_UART_STATS, 0, 0, 0, &stlen) == 0);
-        TAP_CHECK(stlen == sizeof(struct kos_uart_stats));
+        TAP_CHECK(kos_uart_call_in_place(STDOUT_SEAT, buf, KOS_UART_STATS, 0, 0, 0)
+                  == static_cast<int>(sizeof(struct kos_uart_stats)));
         struct kos_uart_stats s;
-        kickos::console::stats_unpack(&s, buf + sizeof(struct kos_uart_rsp));
+        kickos::console::stats_unpack(&s, buf + KOS_ANSWER_DATA);
         TAP_CHECK(kos_counter_load(&s.tx_bytes) >= WIRE_LEN);
         // The stdout seat holds `write` alone, and a writer is told of the transmit counters only.
         TAP_CHECK(kos_counter_load(&s.measured)
@@ -131,13 +107,12 @@ namespace
     uint32_t tx_bytes()
     {
         uint8_t buf[KOS_EP_MSG_MAX];
-        uint16_t stlen = 0;
-        if (uart_status(STDOUT_SEAT, buf, KOS_UART_STATS, 0, 0, 0, &stlen) != 0)
+        if (kos_uart_call_in_place(STDOUT_SEAT, buf, KOS_UART_STATS, 0, 0, 0) < 0)
         {
             return UINT32_MAX;
         }
         struct kos_uart_stats s;
-        kickos::console::stats_unpack(&s, buf + sizeof(struct kos_uart_rsp));
+        kickos::console::stats_unpack(&s, buf + KOS_ANSWER_DATA);
         return kos_counter_load(&s.tx_bytes);
     }
 

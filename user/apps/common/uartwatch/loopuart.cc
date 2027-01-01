@@ -80,8 +80,8 @@ namespace
     size_t serve(unsigned char* msg, size_t n)
     {
         struct kos_uart_req req = {};
-        struct kos_uart_rsp rsp = {};
-        size_t payload = 0u;
+        int32_t result = -KOS_EINVAL;
+        size_t data = 0u;
         if (n >= sizeof(req))
         {
             memcpy(&req, msg, sizeof(req));
@@ -90,36 +90,33 @@ namespace
         {
             case KOS_UART_CONFIGURE:
             {
-                payload = sizeof(RATE);
-                memcpy(msg + sizeof(rsp), &RATE, payload);
-                rsp.len = sizeof(RATE);
+                result = static_cast<int32_t>(RATE);
                 break;
             }
             case KOS_UART_WRITE:
             {
-                rsp.len = static_cast<uint16_t>(kos_byte_ring_push(&g_tx, msg + sizeof(req), req.len));
-                g_tx_short = g_tx_short or rsp.len < req.len;
+                uint32_t const took = kos_byte_ring_push(&g_tx, msg + sizeof(req), req.len);
+                g_tx_short = g_tx_short or took < req.len;
+                result = static_cast<int32_t>(took);
                 break;
             }
             case KOS_UART_READ:
             {
-                uint32_t want = KOS_EP_MSG_MAX - sizeof(rsp);
+                uint32_t want = KOS_EP_MSG_MAX - KOS_ANSWER_DATA;
                 if (req.len < want)
                 {
                     want = req.len;
                 }
-                payload = kos_byte_ring_pop(&g_rx, msg + sizeof(rsp), want);
-                rsp.len = static_cast<uint16_t>(payload);
+                data = kos_byte_ring_pop(&g_rx, msg + KOS_ANSWER_DATA, want);
+                result = static_cast<int32_t>(data);
                 break;
             }
             default:
             {
-                rsp.status = -KOS_EINVAL;
                 break;
             }
         }
-        memcpy(msg, &rsp, sizeof(rsp));
-        return sizeof(rsp) + payload;
+        return kos_answer_put(msg, result, data);
     }
 }
 

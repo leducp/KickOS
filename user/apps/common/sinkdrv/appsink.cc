@@ -19,8 +19,7 @@ int main(int, char**)
     union
     {
         char bytes[KOS_EP_MSG_MAX];
-        struct kos_uart_rsp rsp;
-        int32_t count;
+        int32_t result;
     } msg;
     struct kos_recv r = {};
     r.until = KOS_NEVER;
@@ -49,15 +48,15 @@ int main(int, char**)
         // The count answers the endpoint's creator alone, whose copy is unbadged.
         if (r.len == 1u and msg.bytes[0] == 'Q' and r.badge == KOS_BADGE_NONE)
         {
-            msg.count = total;
-            reply_len = sizeof(msg.count);
+            msg.result = total;
+            reply_len = sizeof(msg.result);
             continue;
         }
-        msg.rsp = {};
+        msg.result = 0;
         if (not writes)
         {
-            msg.rsp.status = -KOS_EACCES;
+            msg.result = -KOS_EACCES;
         }
-        reply_len = sizeof(msg.rsp);
+        reply_len = sizeof(msg.result);
     }
 }

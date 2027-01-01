@@ -2410,7 +2410,7 @@ int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap, kos_
         return finish(call, -KOS_EBADF);
     }
     struct kos_uart_req req = {};
-    if (send_len < sizeof(req) or recv_cap < sizeof(struct kos_uart_rsp))
+    if (send_len < sizeof(req) or recv_cap < sizeof(int32_t))
     {
         throw Panic{"fake: a call on the console that is no drain"};
     }
@@ -2432,15 +2432,14 @@ int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap, kos_
     }
     if (waits(object))
     {
-        struct kos_uart_rsp rsp = {};
-        rsp.status = g_config.console_drain;
+        int32_t result = g_config.console_drain;
         if (g_config.console_full != 0u)
         {
             g_config.console_full--;
-            rsp.status = -KOS_EAGAIN;
+            result = -KOS_EAGAIN;
         }
-        memcpy(buf, &rsp, sizeof(rsp));
-        return finish(call, static_cast<int>(sizeof(rsp)));
+        memcpy(buf, &result, sizeof(result));
+        return finish(call, static_cast<int>(sizeof(result)));
     }
     if (receiving(object))
     {

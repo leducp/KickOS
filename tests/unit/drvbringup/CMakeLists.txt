@@ -6,7 +6,7 @@
 # The client calls of <kickos/sys/uart.h>, over a reply forged there. HOST-ONLY: uart_client.cc defines
 # public kos_* names.
 kickos_add_unit_test(NAME drv_uart_client
-  SOURCES uart_client.cc
+  SOURCES uart_client.cc "${PROJECT_SOURCE_DIR}/user/src/request.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
@@ -294,6 +294,7 @@ kickos_add_unit_test(NAME drv_uart_front
           "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_connect.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/request.cc"
           "${PROJECT_SOURCE_DIR}/user/src/console_flush.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/classfront"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
@@ -306,6 +307,7 @@ kickos_add_unit_test(NAME drv_uart_proxy
   SOURCES uart_proxy.cc
           "${PROJECT_SOURCE_DIR}/user/src/uart_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_connect.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/request.cc"
           "${PROJECT_SOURCE_DIR}/user/src/console_flush.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")

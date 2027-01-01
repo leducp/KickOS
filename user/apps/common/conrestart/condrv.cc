@@ -72,9 +72,8 @@ int main(int argc, char** argv)
         }
         if (r.reply_to != KOS_REPLY_NONE)
         {
-            struct kos_uart_rsp rsp = {};
-            rsp.status = -KOS_ENOSYS;
-            (void)kos_reply(r.reply_to, &rsp, sizeof(rsp));
+            int32_t result = -KOS_ENOSYS;
+            (void)kos_reply(r.reply_to, &result, sizeof(result));
             continue;
         }
         put(&uart, msg, r.len);

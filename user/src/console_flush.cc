@@ -25,24 +25,13 @@ int32_t served_drain(kos_cap_t ep, kos_monotonic_t until)
 {
     while (true)
     {
-        union
+        struct kos_uart_req msg = {};
+        msg.op = KOS_UART_DRAIN;
+        int32_t const result = kos_request_call(ep, &msg, sizeof(msg), sizeof(msg), until, nullptr);
+        // Only the service says that it is full. KOS_POLL has the same code.
+        if (result != -KOS_EAGAIN or until.ns <= KOS_POLL.ns)
         {
-            struct kos_uart_req req;
-            struct kos_uart_rsp rsp;
-        } msg = {};
-        msg.req.op = KOS_UART_DRAIN;
-        int32_t const n = kos_call(ep, &msg, sizeof(msg.req), sizeof(msg.rsp), until);
-        if (n < 0)
-        {
-            return n;
-        }
-        if (static_cast<size_t>(n) < sizeof(msg.rsp))
-        {
-            return -KOS_EIO;
-        }
-        if (msg.rsp.status != -KOS_EAGAIN)
-        {
-            return msg.rsp.status;
+            return result;
         }
         served_retry_wait(until);
     }

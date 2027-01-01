@@ -651,7 +651,7 @@ $15 = {waiters = 0x0, pending = 0x0, signallers = 0x8, lend_mark = 0x0, wait_hol
 
 ### Stop 11: servicing the device
 **Where (qemu):** `user/apps/common/selftest/main.cc`, `irq_driver`.
-**Where (f411):** `system/service/uart/uart.cc`, `main` and `serve_interrupt`;
+**Where (f411):** `system/service/console_service.h`, `run`; `system/service/uart/uart.cc`, `interrupt`;
 `system/driver/stm32f411/uart_stm32f4.cc`, `read`, which `kos_uart_read` calls
 
 On qemu the "device" is word 0 of the block, and servicing it is one line of user code,
@@ -679,19 +679,18 @@ thread, whose loop waits for a client's message and for the interrupt in one cal
 one bit of the program's notification, which the open of the UART found, and the program accepts that bit:
 
 ```
-        r.event = uart_.event; // once, before the loop
+        s.in.event = event(); // once, before the loop: the one of the open UART
         // ...
-        r.until = kept_until();
-        int const rc = kos_reply_recv(client, msg, answer, sizeof(msg), &r);
-        // ...
+        s.in.until = next_look();
+        kos_server_next(&s, msg, sizeof(msg));
         // A request may come back with the interrupt.
-        if (r.bits != 0u)
+        if (s.in.bits != 0u)
         {
-            serve_interrupt();
+            interrupt();
         }
 ```
 
-`serve_interrupt` moves received bytes from the device into a queue and queued bytes from a queue into the
+The loop is the one of every console driver, and `interrupt` is the UART's own. It moves received bytes from the device into a queue and queued bytes from a queue into the
 device. The device access is plain loads and stores: `kos_uart_read` reads the USART status
 register `SR`, then the data register `DR`, at `u->regs + ru::SR_OFFSET` and
 `u->regs + ru::DR_OFFSET`. `u->regs` is the USART2 register block, which the driver's task holds as a

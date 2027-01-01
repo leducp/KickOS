@@ -18,7 +18,7 @@ namespace kickos::uart::proxy
 namespace
 {
     constexpr uint32_t WRITE_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_req);
-    constexpr uint32_t READ_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_rsp);
+    constexpr uint32_t READ_MAX = KOS_EP_MSG_MAX - KOS_ANSWER_DATA;
 
     // One message of `ask` bytes asked or carried. Returns the bytes the service moved, or the
     // refusal, -KOS_EIO for a reply that claims more than was asked.
@@ -59,7 +59,7 @@ namespace
             {
                 break;
             }
-            mem_copy(dst + done, msg + sizeof(struct kos_uart_rsp), static_cast<uint32_t>(got));
+            mem_copy(dst + done, msg + KOS_ANSWER_DATA, static_cast<uint32_t>(got));
             done += static_cast<uint32_t>(got);
             if (static_cast<uint32_t>(got) < ask)
             {

@@ -91,17 +91,16 @@ int main(int, char** argv)
         bool const writer = kos_badge_grants(r.badge, KOS_RIGHT_WRITE);
         if (r.reply_to != KOS_REPLY_NONE)
         {
-            struct kos_uart_rsp rsp = {};
-            rsp.status = -KOS_ENOSYS;
+            int32_t result = -KOS_ENOSYS;
             if (not writer)
             {
-                rsp.status = -KOS_EACCES;
+                result = -KOS_EACCES;
             }
             else if (r.len >= sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
             {
-                rsp.status = kos_uart_flush(&uart, KOS_NEVER); // the deadline is its client's
+                result = kos_uart_flush(&uart, KOS_NEVER); // the deadline is its client's
             }
-            (void)kos_reply(r.reply_to, &rsp, sizeof(rsp));
+            (void)kos_reply(r.reply_to, &result, sizeof(result));
         }
         else if (writer)
         {

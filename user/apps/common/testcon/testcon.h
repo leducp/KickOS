@@ -39,7 +39,7 @@ namespace testcon
             }
             if (r.reply_to != KOS_REPLY_NONE)
             {
-                struct kos_uart_rsp const taken = {};
+                int32_t const taken = 0;
                 (void)kos_reply(r.reply_to, &taken, sizeof(taken));
                 continue;
             }

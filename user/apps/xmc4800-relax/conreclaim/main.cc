@@ -23,12 +23,11 @@ int main(int, char**)
     printf("[conreclaim] writing through the test console driver\n");
     fflush(stdout);
 
-    struct kos_uart_rsp rsp = {};
-    int32_t const n = kos_call(KOS_CAP_STDOUT, &rsp, 0u, sizeof(rsp), KOS_NEVER);
-    if (n != static_cast<int32_t>(sizeof(rsp)) or rsp.status != 0)
+    int32_t answer = 0;
+    int32_t const result = kos_request_call(KOS_CAP_STDOUT, &answer, 0u, sizeof(answer), KOS_NEVER, nullptr);
+    if (result != 0)
     {
-        printf("[conreclaim] ERROR: the scramble request was answered %d, status %d\n",
-               static_cast<int>(n), static_cast<int>(rsp.status));
+        printf("[conreclaim] ERROR: the scramble request was answered %d\n", static_cast<int>(result));
         fflush(stdout);
         return 1;
     }
