@@ -115,6 +115,8 @@ ended() {
 }
 
 start_three() {
+    # Emptied here: the run does it as it starts, and the count below may read the lines of the run before.
+    : > "$TMP/three.log"
     KICKOS_SIM_INSTANCES=3 "$SIMRUN" > "$TMP/three.log" 2>&1 &
     RUN=$!
     _st_n=0
