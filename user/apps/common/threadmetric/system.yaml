@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2027 Philippe Leduc
+
+version: 1
+stdout: kernel
+ends: main
+heap: 4096
+
+tasks:
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 31
+    authority: [system, irq]
+    budgets: { threads: 8 } # main, the suite's six, the interrupt's

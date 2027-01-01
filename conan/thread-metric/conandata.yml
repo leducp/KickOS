@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2027 Philippe Leduc
+
+sources:
+  "2026.05.13":
+    url: "https://github.com/sysprog21/thread-metric-benchmark/archive/f61cbf5503d9851bed4780f593e1e1c4a805abe7.tar.gz"
+    filename: "thread-metric-f61cbf5.tar.gz"
+    sha256: "7d0e7a15bac5e1077c7ba117337bc3328b543ae815111a077dde85c70225580a"
