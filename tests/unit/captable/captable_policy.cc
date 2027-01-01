@@ -712,6 +712,10 @@ TEST(CapTable, reserved_plane_is_never_handed_out)
         }
     }
     EXPECT_TRUE(reserved_intact) << "the reserved plane is what it was before the refusals";
+
+    // A task's own standard output, at a reserved index, vacated by its task's sweep.
+    kickos::cap_run_free_release(run.chunk, 0u, cap_slot(run, 0), &head);
+    EXPECT_EQ(take(run, &head), KCAP_NO_SLOT) << "a vacated reserved slot is handed out";
 }
 
 // A runless thread has capacity 0, and a run whose list was never threaded is the same

@@ -395,11 +395,16 @@ namespace kickos
         }
     }
 
-    // Return index to the free-list tail: a dynamic one, no reserved slot being ever filled.
+    // Return index to the free-list tail. An index below the first dynamic one is a no-op, as in
+    // cap_run_free_unlink.
     // `e` must be this slot's entry; its obj field is overwritten by free-list links.
     inline void cap_run_free_release(CapEntry* const* run, uint32_t index, CapEntry* e,
                                      uint16_t* head)
     {
+        if (index < KICKOS_CAP_FIRST_DYNAMIC)
+        {
+            return;
+        }
         uint16_t const self = kcap_free_ref(index);
         if (*head == KCAP_FREE_NONE)
         {
@@ -553,7 +558,9 @@ namespace kickos
     // exit_current retry it still gates is conservative rather than load-bearing.
     bool cap_teardown_active();
 
-    // KOS_CAP_STDOUT resolves, in every task, to one entry of the kernel's own: a SEND-ONLY
+    // KOS_CAP_STDOUT resolves to the task's own standard output, index 0 of its table, where its create
+    // gave it one, which nothing changes after. In every other task it resolves to one entry of the
+    // kernel's own: a SEND-ONLY
     // (CAP_SIGNAL) capability on the published console, one whose driver may still be started again
     // included, or on the far standard output. No table holds it, no budget pays for it and no
     // holder may close it. Empty where the kernel console takes standard output: before a publish and
@@ -578,8 +585,10 @@ namespace kickos
 
     // The hand-over ends in a task that takes the console: the senders parked on the endpoint
     // standard output named before move to the published one, ahead of its own, and nothing is kept
-    // for an undo any more. No switch.
-    void cap_console_taken(Held held);
+    // for an undo any more. One that writes to its task's own standard output stays, and is refused where
+    // nobody can serve that endpoint any more. No switch: the highest thread readied, or null, for the
+    // caller to reschedule for.
+    [[nodiscard]] Thread* cap_console_taken(Held held);
 
     // The published endpoint takes sends until the task marked to serve it (task_console_serve)
     // ends. After cap_console_taken. No switch: the highest thread readied, or null, for the caller

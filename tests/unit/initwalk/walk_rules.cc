@@ -1307,6 +1307,58 @@ namespace
         return nullptr;
     }
 
+    // Its own standard output is a badged copy of the service's endpoint, in none of its slots, and the task waits
+    // for the service as for one it uses.
+    TEST_F(Walk, a_task_is_handed_its_own_standard_output)
+    {
+        use("own_stdout");
+        expect_idle(run());
+        EXPECT_EQ(spawned(), (std::vector<std::string>{"log"})) << "started before the service it prints to";
+        use("own_stdout");
+        fake::script({step::ready_all(), step::die("both"), step::die("log"), step::ready_all(), step::die("log")});
+        expect_idle(run());
+        int64_t const log = fake::instance("log")->ready_object;
+        for (char const* task : {"both", "prints"})
+        {
+            SCOPED_TRACE(task);
+            fake::Thread const* const thread = fake::spawned(task).at(0);
+            ASSERT_GE(thread->stdout_cap, 0) << "it prints to the system's";
+            fake::Cap const& out = thread->caps.at(static_cast<size_t>(thread->stdout_cap));
+            EXPECT_EQ(static_cast<int64_t>(out.object), log);
+            EXPECT_EQ(out.rights, KOS_CAP_SIGNAL);
+        }
+        // Each a client of its own: `both` calls as the first and prints as the second.
+        auto const badge = [](char const* task)
+        {
+            fake::Thread const* const thread = fake::spawned(task).at(0);
+            return thread->caps.at(static_cast<size_t>(thread->stdout_cap)).badge;
+        };
+        EXPECT_EQ(badge("both"), (2 << KOS_BADGE_SELECT_BITS) | KOS_RIGHT_WRITE);
+        EXPECT_EQ(badge("prints"), (3 << KOS_BADGE_SELECT_BITS) | KOS_RIGHT_WRITE);
+        EXPECT_EQ(fake::spawned("both").at(0)->caps.size(), 2u);
+        EXPECT_EQ(starts("both"), 2u);
+        EXPECT_EQ(fake::spawned("log").at(0)->stdout_cap, -1);
+    }
+
+    // The service it prints to is gone for good: the task runs on, and once it ends it is not started again.
+    TEST_F(Walk, a_task_whose_own_standard_output_is_gone_runs_on_and_is_not_restarted)
+    {
+        use("own_stdout");
+        bool ran_on = false;
+        fake::script({step::ready_all(), step::die("log"), step::ready_all(), step::die("log"),
+                      [this, &ran_on]()
+                      {
+                          ran_on = fake::spawned("prints").at(0)->live
+                                   and status("prints").state == kickos::init::STATUS_ALIVE;
+                          fake::die("prints");
+                      }});
+        expect_idle(run());
+        EXPECT_TRUE(ran_on) << "it ended with its service";
+        EXPECT_EQ(starts("prints"), 1u) << "started again with nobody to print to";
+        EXPECT_EQ(status("prints").state, kickos::init::STATUS_DEPENDENCY_DOWN);
+        EXPECT_EQ(status("prints").restarts_left, 0u);
+    }
+
     TEST_F(Walk, the_server_of_a_bus_receives_on_both_its_endpoints)
     {
         use("golden_xmc");

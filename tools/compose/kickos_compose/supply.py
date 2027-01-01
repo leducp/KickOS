@@ -92,12 +92,12 @@ def kept_by_init(tasks, manifest):
 def start_of(task):
     """What the init holds past what it keeps while it starts or restarts `task`: the badged copy of
     the init's notification and of each notification of a task that watches it, its
-    lines, the copy each AMP node and each line it watches is bound through, one at a time, and the
-    badged copy of each endpoint a use of it is badged on, two for a bus."""
+    lines, the copy each AMP node and each line it watches is bound through, one at a time, the
+    badged copy of each endpoint a use of it is badged on, two for a bus, and that of its own standard output."""
     held = Held()
     held.lines = len(task.lines)
     held.copies = (1 + len(task.watchers) + len([badge for badge in task.use_badges.values() if badge])
-                   + len(task.hold_uses))
+                   + len(task.hold_uses) + int(task.stdout is not None))
     # The nodes come ahead of everything but the copy of the init's own.
     if task.watched_nodes:
         held.copies = max(held.copies, 2 - held.lines)
@@ -268,7 +268,11 @@ def has_console(stdout):
 def task_needs(task):
     """What `task` holds by kind as far as the composition states it: the least a budget of each kind may be."""
     held = held_by(task)
-    return {"threads": 1, "endpoints": held.endpoints, "notifications": held.notifications,
+    endpoints = held.endpoints
+    # Its own standard output takes no slot of its table, and one endpoint reached twice is one held.
+    if task.stdout is not None and task.stdout[0] not in [path for path, node in task.uses]:
+        endpoints = endpoints + 1
+    return {"threads": 1, "endpoints": endpoints, "notifications": held.notifications,
             "irq_bindings": held.lines}
 
 
@@ -695,7 +699,7 @@ def check_scheduling(f, tasks, stdout, manifest):
     if not has_console(stdout) or isinstance(stdout, FarStdout) or stdout.on_request:
         return
     for task in tasks:
-        if task.index < stdout.index:
+        if task.index < stdout.index and task.stdout is None:
             f.refuse(task.node, "scheduling.stdout-order",
                      "%s writes standard output and is declared before %s, which serves `stdout`"
                      % (task.label(), stdout.label()))

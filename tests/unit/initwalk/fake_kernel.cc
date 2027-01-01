@@ -1563,6 +1563,7 @@ static int create_declared(char const* program, struct kos_task_params const* pa
     p.cap_count = params->cap_count;
     p.caps = params->caps;
     p.cap_dest = params->cap_dest;
+    p.stdout_cap = params->stdout_cap;
     p.windows = params->windows;
     p.window_count = params->window_count;
     p.stack_base = params->stack;
@@ -2227,6 +2228,22 @@ static int spawn_thread(fake::EntryParams const* params, kos_task_t into, kos_th
             dest = params->cap_dest[i];
         }
         thread.dest.push_back(dest);
+    }
+    thread.stdout_cap = -1;
+    if (params->stdout_cap != 0u)
+    {
+        Cap const* const source = find_cap(params->stdout_cap);
+        if (source == nullptr or g_objects[source->object].kind != Kind::ENDPOINT)
+        {
+            return finish(call, -KOS_EBADF);
+        }
+        if ((source->rights & (KOS_CAP_TRANSFER | KOS_CAP_SIGNAL)) != (KOS_CAP_TRANSFER | KOS_CAP_SIGNAL))
+        {
+            return finish(call, -KOS_EACCES);
+        }
+        thread.stdout_cap = static_cast<int64_t>(thread.caps.size());
+        thread.caps.push_back(Cap{KOS_CAP_STDOUT, source->object, KOS_CAP_SIGNAL, source->badge});
+        thread.dest.push_back(KOS_CAP_STDOUT);
     }
     if (full(live_threads(), g_config.limits.threads))
     {

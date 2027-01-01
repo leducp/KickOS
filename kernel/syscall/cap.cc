@@ -121,8 +121,8 @@ namespace kickos
         struct CapState
         {
             CapChunkList free_chunks;
-            // Every task's standard output, KOS_CAP_STDOUT: the published console, or the far
-            // endpoint `stdout: /amp/N` names, or empty. Holds one reference.
+            // The system's standard output, KOS_CAP_STDOUT of every task that has none of its own: the
+            // published console, or the far endpoint `stdout: /amp/N` names, or empty. Holds one reference.
             CapEntry stdout_entry;
             // What stdout_entry was before the hand-over under way, its reference kept for an undo.
             // Empty where it was, and between hand-overs.
@@ -298,8 +298,24 @@ namespace kickos
             }
         }
 
+        // `t`'s own standard output, or null where it uses the system's.
+        CapEntry* own_stdout(Task const* t)
+        {
+            if (t == nullptr or t->caps.width == 0)
+            {
+                return nullptr;
+            }
+            CapEntry* const e = cap_slot(t->caps.chunks, KOS_CAP_STDOUT);
+            if (e->type == static_cast<uint8_t>(CapType::CAP_EMPTY))
+            {
+                return nullptr;
+            }
+            return e;
+        }
+
         // Every sender parked on `from` moves, in its order and ahead of those that came to `to`
-        // since; the serve that follows hands it to a receiver already waiting there. No switch.
+        // since, but one writing to its task's own standard output; the serve that follows hands it to a
+        // receiver already waiting there. No switch.
         void senders_move(Endpoint* from, Endpoint* to, Held held)
         {
             ListNode* n = from->send_waiters.tail;
@@ -307,6 +323,10 @@ namespace kickos
             {
                 Thread* const s = thread_of(n);
                 n = n->prev;
+                if (s->sent_to_stdout != 0 and own_stdout(s->task) != nullptr)
+                {
+                    continue;
+                }
                 from->send_waiters.unlink(&s->link);
                 to->send_waiters.push_front(&s->link);
                 sender_seat(s, to, held);
@@ -320,7 +340,7 @@ namespace kickos
 #endif
         }
 
-        // The senders that reached `from` through the standard output go to `to`, the endpoint it
+        // The senders that reached `from` through the system's standard output go to `to`, the endpoint it
         // names again. Where that is null, no endpoint of this node, each wakes: a send with
         // nothing taken, which its writer offers again, and a call refused. The senders holding
         // `from` themselves stay. No switch.
@@ -331,7 +351,7 @@ namespace kickos
             {
                 Thread* const s = thread_of(n);
                 n = n->next;
-                if (s->sent_to_stdout == 0)
+                if (s->sent_to_stdout == 0 or own_stdout(s->task) != nullptr)
                 {
                     continue;
                 }
@@ -1016,10 +1036,16 @@ namespace kickos
 
     namespace
     {
-        // The standard output of every task but the one serving the console, whose member would
-        // send to itself. noinline: inlined, it makes every other lookup save more registers.
+        // The task's own standard output, else the system's, which the task serving the console has
+        // not: its member would send to itself. noinline: inlined, it makes every other lookup save
+        // more registers.
         __attribute__((noinline)) CapEntry* stdout_entry_of(Task const* t)
         {
+            CapEntry* const own = own_stdout(t);
+            if (own != nullptr)
+            {
+                return own;
+            }
             CapEntry* const e = &cap_state().stdout_entry;
             if (e->type == static_cast<uint8_t>(CapType::CAP_EMPTY) or task_serves_console(t))
             {
@@ -1307,7 +1333,7 @@ namespace kickos
     [[gnu::hot]]
     bool cap_slot_vacant(CapTable const& t, int index)
     {
-        if (index < KOS_CAP_FIRST_DYNAMIC or index >= static_cast<int>(t.width))
+        if (index < 0 or index >= static_cast<int>(t.width))
         {
             return false;
         }
@@ -1773,21 +1799,28 @@ namespace kickos
         return top;
     }
 
-    void cap_console_taken(Held held)
+    Thread* cap_console_taken(Held held)
     {
         CapEntry const prior = cap_state().stdout_before;
         cap_state().stdout_before = CapEntry{};
         Endpoint* const old = entry_endpoint(prior);
         Endpoint* const ep = cap_console_endpoint();
+        Thread* top = nullptr;
         if (old != nullptr and ep != nullptr and old != ep)
         {
             old->console = EP_CONSOLE_NONE;
             senders_move(old, ep, held);
+            if (not endpoint_servable(old))
+            {
+                endpoint_dead(old, &top, held);
+            }
+            pair_waiting(old, &top, held);
         }
         if (not entry_empty(prior))
         {
             obj_ref_drop(prior, held);
         }
+        return top;
     }
 
     Thread* cap_console_serve(Held held)

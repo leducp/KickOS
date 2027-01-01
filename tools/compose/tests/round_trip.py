@@ -46,7 +46,7 @@ VARIANTS = [
         ("heap: 65536\n", "heap: 65536\ninit: { priority: 5 }\n"),
         ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n"),
         ("    program: sensor\n", "    program: sensor\n    args: [/dev/uart1, \"\", 'two \"words\" \\ ??/7', \"\\u00e97\"]\n"),
-        ("    program: main\n", "    program: main\n    args: [-v]\n"),
+        ("    program: main\n", "    program: main\n    args: [-v]\n    stdout: /svc/sensor\n"),
     ], None),
     ("xmc4800-relax.yaml", "xmc4800-relax-i2c.yaml", XMC_TWO_I2C, None),
     # Node 0 of a partition, emitted with the node 1 composition PARTNERS names.
@@ -119,6 +119,8 @@ EXPECTED = {
         ("grant", {"path": "/raw/gpio"}, {"base": "0x9030000", "size": "0x1000", "window": "1"}),
         ("grant", {"kind": "line"}, {"window": "none", "cap_slot": "cap0+0"}),
         ("grant", {"kind": "line"}, {"path": "/raw/virtio/3/irq", "line": "51", "line_index": "0"}),
+        ("grant", {"kind": "stdout"}, {"path": "/svc/sensor", "target": "0", "cap_slot": "none", "window": "none",
+                                       "badge": "0x%X" % (1 << SELECT_BITS | 1 << RIGHT_BITS["write"])}),
         ("header", {}, {"flags": "ends_task", "ends_task": "2", "init_priority": "5"}),
         ("region", {"#": "0"}, {"flags": "uncached"}),
     ],

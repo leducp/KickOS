@@ -1910,7 +1910,8 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   a wait for a reply does not need the endpoint. The entry is emptied before any of them is woken, and the switch is the close's last act.
 - **Well-known reserved cap indices (`system/include/kickos/sys/cap_index.h`).** Indices
   `[0 .. KICKOS_CAP_FIRST_DYNAMIC)` (today `[0..1)`) are reserved well-known slots: index 0 =
-  `KOS_CAP_STDOUT` (the standard output, send-only). A service is reached by
+  `KOS_CAP_STDOUT` (the standard output, send-only: the task's own where its create gave one, else the
+  system's; [console.md](console.md), "A task's own standard output"). A service is reached by
   path, never by a well-known index. Axis-3 authority is deliberately **not** one of them: the
   authority word names no pool object, holds no refcount and bumps no generation, so it lives in
   the task record as `Task::authority` (one 32-bit word) and costs no index on any board. A check

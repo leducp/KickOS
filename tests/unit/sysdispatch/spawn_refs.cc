@@ -4,7 +4,7 @@
 // A task create refused at an object's reference ceiling takes back every reference it took before
 // it, bumps none at or past the refused one, and hands back its thread slot and kernel stack.
 // Two grants on one slot are refused with nothing taken, and the handout right alone lets a create
-// hand out the right to receive.
+// hand out the right to receive. A standard output of the new task's own is one more grant, at index 0.
 
 #include <string.h>
 
@@ -38,11 +38,21 @@ namespace
 
     constexpr kos_task_t UNWRITTEN = 0x5A5A5A5Au;
 
-    // Two on-request tasks holding nothing of their own.
+// A fixture declaration's last fields, its budget of endpoints 1.
+#define ONE_ENDPOINT                                                                              \
+    0u,                                                                                           \
+    {                                                                                             \
+        KICKOS_SEAM_BUDGET_THREADS, KICKOS_SEAM_BUDGET_RAM_BYTES, KICKOS_SEAM_BUDGET_RAM_BLOCKS,  \
+            KICKOS_SEAM_BUDGET_PAGES, 1u, KICKOS_SEAM_BUDGET_NOTIFICATIONS,                       \
+            KICKOS_SEAM_BUDGET_IRQ_BINDINGS, KICKOS_SEAM_BUDGET_FRAME_RUNS,                       \
+            KICKOS_SEAM_BUDGET_CAP_SLOTS                                                          \
+    }
+
+    // Three on-request tasks holding nothing of their own, the last with a budget of one endpoint.
     struct Decls
     {
-        kos_task_decl decl[2];
-        char names[8];
+        kos_task_decl decl[3];
+        char names[12];
     };
     constexpr uint32_t name_at(uint32_t at)
     {
@@ -52,8 +62,9 @@ namespace
         {
             {name_at(0), 0u, 0u, 0u, 0u, 0u, KOS_DECL_ON_REQUEST, 1u, 1u, 0u, KICKOS_SEAM_DECL_BUDGETS},
             {name_at(3), 0u, 0u, 0u, 0u, 0u, KOS_DECL_ON_REQUEST, 1u, 1u, 0u, KICKOS_SEAM_DECL_BUDGETS},
+            {name_at(6), 0u, 0u, 0u, 0u, 0u, KOS_DECL_ON_REQUEST, 1u, 1u, 0u, ONE_ENDPOINT},
         },
-        "p0\0p1",
+        "p0\0p1\0p2",
     };
 
     void entry(void*) {}
@@ -79,7 +90,7 @@ namespace kickos
                 {
                     KSeam::SetUp();
                     g_arena_used = 0;
-                    declare(g_decls.decl, 2);
+                    declare(g_decls.decl, 3);
                     decl_start(reinterpret_cast<uintptr_t>(&entry));
                 }
 
@@ -135,6 +146,32 @@ namespace kickos
                     p.cap_count = static_cast<uint8_t>(grants);
                     p.cap_dest = dest;
                     return create(decl);
+                }
+
+                // The same create with the endpoint of grant `out` as the new task's standard output.
+                int spawn_with_stdout(uint32_t out, int grants = 0, uint32_t decl = 0)
+                {
+                    kos_task_params& p = g_refs.p;
+                    p = {};
+                    p.caps = g_refs.grants;
+                    p.cap_count = static_cast<uint8_t>(grants);
+                    p.stdout_cap = out;
+                    return create(decl);
+                }
+
+                // The entry thread of the task the last create made.
+                Thread* child_entry()
+                {
+                    IrqLock lock;
+                    Task const* const t = task_resolve(g_refs.out);
+                    for (Thread& th : kernel().threads.all())
+                    {
+                        if (t != nullptr and th.task == t)
+                        {
+                            return &th;
+                        }
+                    }
+                    return nullptr;
                 }
 
                 uint8_t refs(int g) const { return kernel().endpoints.refs()[idx_[g]]; }
@@ -333,6 +370,72 @@ namespace kickos
             }
             g_refs.grants[0].source_cap = plain;
             EXPECT_EQ(spawn(1, nullptr, 1), -KOS_EACCES) << "the right is the capability's, not the endpoint's";
+        }
+
+        // The new task's capability 0 is what its creator gave, whatever the system's names, send-only
+        // under its badge, and its other indices are what they were.
+        TEST_F(SpawnRefs, a_task_given_a_standard_output_writes_there)
+        {
+            constexpr uint32_t BADGE = 0x10002u;
+            Thread* const spawner = spawner_with_grants();
+            cap_badge_seat(cap_slot(spawner->task->caps.chunks, KICKOS_CAP_FIRST_DYNAMIC + 1), BADGE);
+            {
+                IrqLock lock;
+                ASSERT_TRUE(cap_stdout_far_seat(kernel().endpoints.handle_for(idx_[2]), lock));
+            }
+            ASSERT_EQ(spawn_with_stdout(g_refs.grants[1].source_cap, 1), 0);
+            Thread* const child = child_entry();
+            ASSERT_NE(child, nullptr);
+            CapEntry const* const out = cap_lookup(child, KOS_CAP_STDOUT);
+            ASSERT_NE(out, nullptr);
+            EXPECT_EQ(cap_obj(*out), kernel().endpoints.handle_for(idx_[1]));
+            EXPECT_EQ(out->rights, static_cast<uint8_t>(CAP_SIGNAL));
+            EXPECT_EQ(cap_badge(*out), BADGE);
+            EXPECT_EQ(refs(1), 2u) << "the copy counts in the endpoint's references";
+            CapEntry const* const first = cap_lookup(child, KOS_SPAWN_DELEGATED_CAP0);
+            ASSERT_NE(first, nullptr) << "a grant lost its default index";
+            EXPECT_EQ(cap_obj(*first), kernel().endpoints.handle_for(idx_[0]));
+            EXPECT_EQ(cap_obj(*cap_lookup(spawner, KOS_CAP_STDOUT)), kernel().endpoints.handle_for(idx_[2]))
+                << "its creator's standard output moved";
+
+            // None given: the system's.
+            ASSERT_EQ(spawn_with_stdout(0u, 0, 1), 0);
+            Thread* const plain = child_entry();
+            ASSERT_NE(plain, nullptr);
+            EXPECT_EQ(cap_obj(*cap_lookup(plain, KOS_CAP_STDOUT)), kernel().endpoints.handle_for(idx_[2]));
+        }
+
+        TEST_F(SpawnRefs, a_standard_output_its_creator_may_not_pass_is_refused_and_takes_nothing)
+        {
+            Thread* const spawner = spawner_with_grants();
+            CapEntry* const source = cap_slot(spawner->task->caps.chunks, KICKOS_CAP_FIRST_DYNAMIC + 1);
+            uint32_t const out = g_refs.grants[1].source_cap;
+            snapshot();
+            source->rights = CAP_SIGNAL;
+            EXPECT_EQ(spawn_with_stdout(out, 1), -KOS_EACCES) << "a capability it may not pass on";
+            source->rights = CAP_WAIT | CAP_TRANSFER;
+            EXPECT_EQ(spawn_with_stdout(out, 1), -KOS_EACCES) << "one it may not send on";
+            source->rights = CAP_SIGNAL | CAP_TRANSFER;
+            EXPECT_EQ(spawn_with_stdout(KOS_CAP_NONE, 1), -KOS_EBADF);
+            source->type = static_cast<uint8_t>(CapType::CAP_NOTIFY);
+            EXPECT_EQ(spawn_with_stdout(out, 1), -KOS_EBADF) << "no endpoint";
+            source->type = static_cast<uint8_t>(CapType::CAP_ENDPOINT);
+            kernel().endpoints.refs()[idx_[1]] = UINT8_MAX;
+            EXPECT_EQ(spawn_with_stdout(out, 1), -KOS_EOVERFLOW);
+            EXPECT_EQ(refs(0), 1u) << "the grant before it kept the refused create's reference";
+            kernel().endpoints.refs()[idx_[1]] = 1;
+            EXPECT_EQ(g_refs.out, UNWRITTEN);
+            expect_handed_back();
+        }
+
+        // The new task's own budget pays, once for an endpoint it reaches twice.
+        TEST_F(SpawnRefs, a_standard_output_draws_on_the_new_task_s_endpoints)
+        {
+            (void)spawner_with_grants();
+            EXPECT_EQ(spawn_with_stdout(g_refs.grants[1].source_cap, 1, 2), -KOS_EAGAIN);
+            EXPECT_EQ(refs(1), 1u);
+            ASSERT_EQ(spawn_with_stdout(g_refs.grants[0].source_cap, 1, 2), 0) << "one endpoint under two names";
+            EXPECT_EQ(refs(0), 3u);
         }
     }
 }

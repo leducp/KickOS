@@ -3,7 +3,8 @@
 //
 // A thread of the task serving the published console holds no stdout: the REAL kernel/syscall/
 // cap.cc resolves none for it, and the REAL
-// kernel/init/console.cc then refuses its line at once instead of waiting.
+// kernel/init/console.cc then refuses its line at once instead of waiting. A task with a standard output of
+// its own writes there, whatever the console does.
 
 #include <string.h>
 
@@ -11,6 +12,7 @@
 
 #include <kickos/cap.h>
 #include <kickos/console_tx.h>
+#include <kickos/diag.h>
 #include <kickos/endpoint.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
@@ -154,5 +156,192 @@ TEST_F(ConsoleOwnTask, no_task_closes_or_narrows_the_standard_output)
             EXPECT_EQ(cap_badge(*e), static_cast<uint32_t>(KOS_RIGHT_WRITE));
         }
         EXPECT_EQ(kernel().endpoints.refs()[idx], refs);
+    });
+}
+
+namespace
+{
+    int handle_of(Endpoint const* ep)
+    {
+        return kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
+    }
+
+    // `t`'s task given endpoint `ep` as its own standard output, as a create does.
+    void give_stdout(Thread* t, Endpoint* ep)
+    {
+        IrqLock lock;
+        ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, handle_of(ep), CAP_SIGNAL));
+        (void)cap_install_at(&t->task->caps, KOS_CAP_STDOUT, handle_of(ep), CapType::CAP_ENDPOINT, CAP_SIGNAL,
+                             KOS_RIGHT_WRITE);
+    }
+
+    Endpoint* stdout_of(Thread* t)
+    {
+        IrqLock lock;
+        int err = 0;
+        return static_cast<Endpoint*>(cap_resolve_e(t, KOS_CAP_STDOUT, CapType::CAP_ENDPOINT, CAP_SIGNAL, &err));
+    }
+
+    int32_t write_now()
+    {
+        static char const line[] = "line\n";
+        return endpoint_send(KOS_CAP_STDOUT, reinterpret_cast<uintptr_t>(line), 5, 0u);
+    }
+
+    // `t` parked on `ep` by a write to its standard output.
+    void park_writer(Thread* t, Endpoint* ep)
+    {
+        park_plain_sender(t, ep);
+        t->sent_to_stdout = 1u;
+    }
+}
+
+// The console's publish, its driver's end for good and the task that serves it move the system's standard
+// output alone. The private one is refused once nobody serves it, and nothing reaches the kernel console.
+TEST_F(ConsoleOwnTask, a_task_s_own_standard_output_never_moves)
+{
+    run_isolated([]() {
+        deviceseam::reset();
+        Thread* const own = seat_pool(0, PRIO_MEMBER);
+        attach_caps(own, KICKOS_SEAM_CAP_WIDTH);
+        join_task(own, task(1));
+        Thread* const other = seat_pool(1, PRIO_OTHER);
+        attach_caps(other, KICKOS_SEAM_CAP_WIDTH);
+        join_task(other, task(2));
+        {
+            IrqLock lock;
+            sched::reschedule(nullptr, lock);
+        }
+        ASSERT_EQ(sched::current(), own);
+        Endpoint* const sink = endpoint();
+        sink->handout_holders = 1;
+        ASSERT_NO_FATAL_FAILURE(give_stdout(own, sink));
+        EXPECT_EQ(stdout_of(own), sink);
+        EXPECT_EQ(stdout_of(other), nullptr) << "another task writes to it";
+
+        Endpoint* const console = endpoint();
+        Task* const driver = task(0);
+        ASSERT_TRUE(deviceseam::publish(console, driver));
+        EXPECT_EQ(stdout_of(own), sink);
+        EXPECT_EQ(stdout_of(other), console);
+        EXPECT_EQ(write_now(), -KOS_EAGAIN) << "a write waits for the task's own service";
+        {
+            IrqLock lock;
+            task_end(driver, 0, true, lock);
+        }
+        ASSERT_EQ(stdout_of(other), nullptr) << "fixture: the console's driver is not gone for good";
+        EXPECT_EQ(stdout_of(own), sink);
+
+        sink->handout_holders = 0;
+        EXPECT_EQ(write_now(), -KOS_ECONNREFUSED);
+        EXPECT_EQ(deviceseam::g_wire, diag::kConsoleReclaimed);
+
+        // Even where it serves the console itself.
+        ASSERT_TRUE(deviceseam::publish(console, own->task));
+        EXPECT_EQ(stdout_of(own), sink);
+        IrqLock lock;
+        EXPECT_EQ(handle_close(own, KOS_CAP_STDOUT, lock), -KOS_EPERM);
+        EXPECT_EQ(cap_narrow(own, KOS_CAP_STDOUT, 0u, lock), -KOS_EPERM);
+    });
+}
+
+namespace
+{
+    Thread* g_own = nullptr;
+    Thread* g_other = nullptr;
+    Endpoint* g_console = nullptr;
+
+    // The console's endpoint is a task's own standard output too. Its writer and one of the system's are parked
+    // there, and the driver has ended, with a holder left who can start another.
+    void stage_shared_endpoint()
+    {
+        deviceseam::reset();
+        g_own = seat_pool(1, PRIO_MEMBER);
+        attach_caps(g_own, KICKOS_SEAM_CAP_WIDTH);
+        join_task(g_own, task(1));
+        g_other = seat_pool(2, PRIO_OTHER);
+        attach_caps(g_other, KICKOS_SEAM_CAP_WIDTH);
+        join_task(g_other, task(2));
+        g_console = endpoint();
+        g_console->handout_holders = 1;
+        Task* const driver = task(0);
+        ASSERT_NO_FATAL_FAILURE(give_stdout(g_own, g_console));
+        ASSERT_TRUE(deviceseam::publish(g_console, driver));
+        park_writer(g_own, g_console);
+        park_writer(g_other, g_console);
+        IrqLock lock;
+        task_end(driver, 0, true, lock);
+        ASSERT_EQ(g_own->wait_kind, WAIT_EP_SEND) << "its service may still be started again";
+    }
+}
+
+TEST_F(ConsoleOwnTask, a_writer_to_its_own_output_is_refused_where_the_system_s_go_to_the_kernel_console)
+{
+    run_isolated([]() {
+        ASSERT_NO_FATAL_FAILURE(stage_shared_endpoint());
+        g_console->handout_holders = 0;
+        IrqLock lock;
+        g_console->console = EP_CONSOLE_HELD;
+        console_wake(lock, cap_console_back(lock));
+        EXPECT_EQ(g_other->wait_result, 0);
+        EXPECT_EQ(g_own->wait_result, -KOS_ECONNREFUSED);
+        EXPECT_NE(g_own->state, ThreadState::BLOCKED);
+    });
+}
+
+TEST_F(ConsoleOwnTask, a_writer_to_its_own_output_does_not_follow_the_console_to_another_endpoint)
+{
+    run_isolated([]() {
+        ASSERT_NO_FATAL_FAILURE(stage_shared_endpoint());
+        Endpoint* const next = endpoint();
+        ASSERT_TRUE(deviceseam::publish(next, task(3)));
+        EXPECT_EQ(g_other->wait_obj, next);
+        EXPECT_EQ(g_own->wait_obj, g_console);
+        EXPECT_EQ(g_own->wait_kind, WAIT_EP_SEND) << "its service may still be started again";
+    });
+}
+
+// The first endpoint has nobody left to serve it once the console is another's.
+TEST_F(ConsoleOwnTask, a_writer_to_its_own_output_is_refused_where_the_console_leaves_it_dead)
+{
+    run_isolated([]() {
+        ASSERT_NO_FATAL_FAILURE(stage_shared_endpoint());
+        Endpoint* const next = endpoint();
+        IrqLock lock;
+        ASSERT_TRUE(cap_console_publish(handle_of(next), lock));
+        g_console->handout_holders = 0;
+        task_console_serve(task(3));
+        console_wake(lock, cap_console_taken(lock));
+        EXPECT_EQ(g_other->wait_obj, next);
+        EXPECT_EQ(g_own->wait_result, -KOS_ECONNREFUSED);
+        EXPECT_NE(g_own->state, ThreadState::BLOCKED);
+    });
+}
+
+// An undone hand-over takes the system's writers back to the console before, and leaves this one where its
+// task's output is.
+TEST_F(ConsoleOwnTask, a_writer_to_its_own_output_stays_through_an_undone_hand_over)
+{
+    run_isolated([]() {
+        ASSERT_NO_FATAL_FAILURE(stage_shared_endpoint());
+        Endpoint* const next = endpoint();
+        next->handout_holders = 1;
+        Thread* const own = seat_pool(3, PRIO_MEMBER);
+        attach_caps(own, KICKOS_SEAM_CAP_WIDTH);
+        join_task(own, task(3));
+        ASSERT_NO_FATAL_FAILURE(give_stdout(own, next));
+        Thread* const other = seat_pool(4, PRIO_OTHER);
+        attach_caps(other, KICKOS_SEAM_CAP_WIDTH);
+        join_task(other, task(4));
+        Thread* const publisher = sched::current();
+        IrqLock lock;
+        ASSERT_TRUE(cap_console_publish(handle_of(next), lock));
+        console_handover_begin();
+        park_writer(own, next);
+        park_writer(other, next);
+        ASSERT_TRUE(console_handover_undo(publisher, nullptr));
+        EXPECT_EQ(other->wait_obj, g_console);
+        EXPECT_EQ(own->wait_obj, next) << "it went to the system's console";
+        EXPECT_EQ(own->wait_kind, WAIT_EP_SEND);
     });
 }

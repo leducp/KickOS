@@ -681,6 +681,11 @@ ARM64_OWN_UART = ("    devices: [/raw/rtc]\n", "    devices: [/raw/rtc, /raw/uar
 # The arm64 golden's `health` using the sensor it watches, declared past `watches`.
 ARM64_HEALTH_USES = ("    watches: [sensor]\n", "    watches: [sensor]\n    uses: [/svc/sensor]\n")
 
+def app_stdout(path):
+    """The arm64 golden's `app` printing to `path`."""
+    return ("    cores: [2]\n", "    cores: [2]\n    stdout: %s\n" % path)
+
+
 COMPOSITION_ARMS = [
     ("form.unknown-field", "xmc4800-relax.yaml", [("ends: never\n", "ends: never\nlog: verbose\n")], False),
     ("form.unknown-field", "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    weight: 1\n")], False),
@@ -813,6 +818,22 @@ COMPOSITION_ARMS = [
      [("    serves: /dev/spi0\n", "    serves: /dev/spi0\n    uses: [/svc/sensor]\n")],
      False),
     ("order.forward", "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }, /svc/sensor]")], False),
+    # A task's own standard output is a path a task above it serves with plain sends.
+    (None, "qemu-arm64.yaml", [app_stdout("/svc/sensor")], False),
+    (None, "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE + [app_stdout("/svc/console")], False),
+    (None, "qemu-arm64.yaml", [app_stdout("/svc/sensor\n    watches: [/svc/sensor]"),
+                               ("    uses: [/svc/sensor]\n", "")], False),
+    ("order.undeclared", "qemu-arm64.yaml", [app_stdout("/svc/sensors")], False),
+    ("order.forward", "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    stdout: /svc/sensor\n")],
+     False),
+    ("order.forward", "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    stdout: /svc/app\n"),
+                                          ("    cores: [2]\n", "    cores: [2]\n    serves: /svc/app\n")], False),
+    ("form.path", "qemu-arm64.yaml", [app_stdout("kernel")], False),
+    ("name.reserved", "qemu-arm64.yaml", [app_stdout("/raw/uart1")], False),
+    ("form.inapplicable", "qemu-arm64.yaml", [app_stdout("/amp/3")], False),
+    ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("stdout: /svc/spare")], True),
+    ("form.inapplicable", "qemu-arm64.yaml",
+     [ON_REQUEST, ("    start: on_request\n", "    start: on_request\n    stdout: /svc/sensor\n")], False),
     ("order.undeclared", "qemu-x86_64.yaml", [("watches: [sensor]", "watches: [sensors]")], False),
     ("order.forward", "qemu-x86_64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [health]\n")],
      False),
@@ -937,7 +958,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 16
+  table: 17
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -1367,6 +1388,19 @@ ADMISSION_ARMS = [
       ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n    uses: [{ path: /svc/sensor, chip_selects: [none] }]\n")], [], False),
     (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, addresses: [0x68] }]\n")], [], False),
+    # A bus takes no plain send, whether its program or a use of it tells.
+    ("form.inapplicable", "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    stdout: /dev/spi0\n")], [], False),
+    ("form.inapplicable", "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, addresses: [0x68], rights: [read] }]\n"
+       "    stdout: /svc/sensor\n")], [], False),
+    # It is one endpoint more of its task's budget, unless a use of its path counts it.
+    ("supply.budget", "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    stdout: /svc/console\n    budgets: { endpoints: 1 }\n")], [],
+     False),
+    (None, "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    stdout: /svc/sensor\n    budgets: { endpoints: 1 }\n")], [],
+     False),
     # A crossing hands its server no badge, so a right of one is refused whether or not it exists.
     (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, rights: [write] }]\n")], [], False),
@@ -1427,7 +1461,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 16\n", "  table: 16\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 17\n", "  table: 17\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1456,11 +1490,11 @@ MANIFEST_ARMS = [
     ("form.missing", [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n", "  enforced: false\n")], True),
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 16\n", "  table: 9\n")], False),
+    ("form.version", [("  table: 17\n", "  table: 9\n")], False),
     ("form.boolean", [("  enforced: true\n", "  enforced: yes\n")], False),
     ("form.type", [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: six\n")], False),
     ("form.type", [("  chip: platform/xmc4800/chip.yaml\n", "  chip: [platform/xmc4800/chip.yaml]\n")], False),
-    ("form.range", [("  table: 16\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 17\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
     ("form.missing", [("  select_bits: %d\n" % SELECT_BITS, "")], True),

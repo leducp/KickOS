@@ -78,6 +78,37 @@ tasks:
 """
 
 
+# A log service that may restart, a client that calls it and prints there, and one that only prints there.
+OWN_STDOUT = """version: 1
+board: qemu-x86_64
+stdout: kernel
+ends: never
+heap: 0
+
+tasks:
+  - name: log
+    program: log
+    stack: 4096
+    priority: 9
+    serves: /svc/log
+    restart: { max: 1 }
+
+  - name: both
+    program: both
+    stack: 4096
+    priority: 8
+    uses: [{ path: /svc/log, rights: [read] }]
+    stdout: /svc/log
+    restart: { max: 1 }
+
+  - name: prints
+    program: prints
+    stack: 4096
+    priority: 8
+    stdout: /svc/log
+    restart: { max: 1 }
+"""
+
 # A driver with a restart, a client of it and a watcher of it, on the Relax Kit.
 DRIVER_RESTART = """version: 1
 board: xmc4800-relax
@@ -163,6 +194,7 @@ FIXTURES = {
                       MANIFESTS["qemu-arm64.yaml"]),
     "driver_restart": (DRIVER_RESTART, MANIFESTS["xmc4800-relax.yaml"]),
     "node_watch": (NODE_WATCH, ARM64_AMP),
+    "own_stdout": (OWN_STDOUT, MANIFESTS["qemu-x86_64.yaml"]),
     "chain_ends": (CHAIN.replace("ends: never", "ends: top"), MANIFESTS["qemu-x86_64.yaml"]),
 }
 for board, manifest in DEFAULTS.items():

@@ -67,7 +67,10 @@ enum kos_grant_kind
     // The second endpoint of a bus service, on which it takes the requests of a transaction: its server's,
     // and a client's under the badge of its use.
     KOS_GRANT_HOLD_SERVE = 10,
-    KOS_GRANT_HOLD_USE = 11
+    KOS_GRANT_HOLD_USE = 11,
+    // The task's own standard output, on the endpoint task `target` serves, under `badge`. It has no `cap_slot`: it is
+    // KOS_CAP_STDOUT.
+    KOS_GRANT_STDOUT = 12
 };
 
 // kos_table_region.flags, beside KOS_MEM_NOCACHE
@@ -119,7 +122,7 @@ struct kos_table_task
     uint16_t first_grant;
     uint16_t grant_count;
     uint16_t cap_grant_count;
-    uint16_t first_use; // ref[]: the tasks whose endpoints it uses
+    uint16_t first_use; // ref[]: the tasks whose endpoints it uses, its own standard output's included
     uint16_t use_count;
     uint16_t first_watch; // ref[]: the tasks and AMP nodes it watches
     uint16_t watch_count;
@@ -156,8 +159,9 @@ struct kos_table_grant
     uint32_t size; // bytes, ports, or addresses
     uint16_t line_index;
     uint16_t line;
-    // What the init mints its copy with: the badge of an endpoint use or a hold use, or KOS_BADGE_NONE. For a watcher, and
-    // for a line whose device its holder watches, the bit of /self/events it raises, plus one; 0 for none.
+    // What the init mints its copy with: the badge of an endpoint use, a hold use or a standard output, or
+    // KOS_BADGE_NONE. For a watcher, and for a line whose device its holder watches, the bit of /self/events
+    // it raises, plus one; 0 for none.
     uint32_t badge;
     uint32_t rsv0;
 };

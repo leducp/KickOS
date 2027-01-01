@@ -138,9 +138,9 @@ namespace
     {
         uint32_t badge = ~0u;
         expect_cap(seam::watcher(seam::task("sensor"), 0u, &badge), CAP0 + 2u);
-        EXPECT_EQ(badge, (1u << KOS_BADGE_SELECT_BITS) | KOS_RIGHT_WRITE) << "app's";
+        EXPECT_EQ(badge, (1u << KOS_BADGE_SELECT_BITS) | KOS_RIGHT_WRITE) << "app's use, not its standard output";
         expect_cap(seam::watcher(seam::task("sensor"), 1u, &badge), CAP0 + 3u);
-        EXPECT_EQ(badge, (2u << KOS_BADGE_SELECT_BITS) | KOS_RIGHT_READ) << "health's";
+        EXPECT_EQ(badge, (3u << KOS_BADGE_SELECT_BITS) | KOS_RIGHT_READ) << "health's";
         expect_no_cap(seam::watcher(seam::task("sensor"), 2u, &badge), -KOS_ENOENT);
         EXPECT_EQ(badge, KOS_BADGE_NONE) << "past the last";
         badge = ~0u;

@@ -100,8 +100,8 @@ class GrantEntry:
         self.addresses = []
         self.line_index = None
         self.line = None
-        # The badge of an endpoint use or a hold use, or, plus one, the bit a watcher's signal or a line its
-        # holder watches raises; 0 for none.
+        # The badge of an endpoint use, a hold use or a standard output, or, plus one, the bit a watcher's
+        # signal or a line its holder watches raises; 0 for none.
         self.badge = 0
 
 
@@ -362,6 +362,10 @@ def build(admitted):
                             made = grant("hold_use", used, used)
                             made.target = served[used]
                             made.badge = task.use_badges[used]
+            elif field == "stdout":
+                made = grant("stdout", task.stdout[0], task.stdout[0])
+                made.target = served[task.stdout[0]]
+                made.badge = task.stdout_badge
             elif field == "watches" and task.watches:
                 grant("notification", EVENTS, EVENTS)
                 made = grant("status", STATUS, STATUS)
@@ -400,6 +404,8 @@ def build(admitted):
         entry.grant_count = len(table.grants) - entry.first_grant
         entry.first_use = len(table.refs)
         local = [used for used, node in task.uses if amp_port(used) is None]
+        if task.stdout is not None and task.stdout[0] not in local:
+            local.append(task.stdout[0])
         table.refs.extend(RefEntry(pool.add(used), served[used]) for used in local)
         entry.use_count = len(local)
         entry.first_watch = len(table.refs)

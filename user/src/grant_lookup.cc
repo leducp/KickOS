@@ -215,9 +215,11 @@ namespace
         return false;
     }
 
-    // The badge `client` reaches the endpoint of task `server` under.
+    // The badge `client` reaches the endpoint of task `server` under: its use's, else that of its own
+    // standard output.
     uint32_t badge_of(Table const& t, kos_table_task const& client, uint16_t server)
     {
+        uint32_t badge = KOS_BADGE_NONE;
         for (uint16_t k = 0; k < client.grant_count; k++)
         {
             kos_table_grant const& grant = t.grant[client.first_grant + k];
@@ -225,8 +227,12 @@ namespace
             {
                 return grant.badge;
             }
+            if (grant.kind == KOS_GRANT_STDOUT and grant.target == server)
+            {
+                badge = grant.badge;
+            }
         }
-        return KOS_BADGE_NONE;
+        return badge;
     }
 }
 

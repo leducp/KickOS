@@ -42,7 +42,7 @@ extern "C"
 int32_t kos_kconsole_write(void const* buf, size_t len, uint32_t flags);
 
 // The whole of s to this thread's stdout, as libc's write(1) sends it (kickos::stdout_write,
-// sys/emit.h): to the driver its capability 0 names, else to the kernel console, waiting out a full
+// sys/emit.h): to the service its capability 0 names, else to the kernel console, waiting out a full
 // ring. A task that set O_NONBLOCK (fcntl) stops at the
 // first byte that would make it wait, and a refusal of either route ends it; the rest is dropped.
 void kos_print(char const* s);
@@ -320,13 +320,13 @@ int kos_reply(kos_reply_t reply_to, void const* buf, size_t len);
 int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens,
                    struct kos_reply_recv_opts* opts);
 
-// Wait until the console driver holding this thread's stdout has written every byte sent to it
+// Wait until the service behind this thread's stdout has written every byte sent to it
 // before, as far as its device can tell: a KOS_UART_DRAIN call on KOS_CAP_STDOUT, the whole call
 // bounded by `until` as kos_call bounds it (docs/reference/console.md). Bytes stdio still
 // buffers were never sent: fflush(stdout) first. The uart and usbcon programs set no bound of their
 // own, so KOS_NEVER waits for good on a line that never moves, a USB console with no host among
 // them. -> 0 once drained, what another driver answers where it gives up first, or the call's
-// -KOS_E*: EBADF where stdout is the kernel console,
+// -KOS_E*: EBADF where stdout is the kernel console, ECONNREFUSED where nobody serves it any more,
 // ETIMEDOUT where no answer came in time, EAGAIN for KOS_POLL, EIO for an answer shorter than a reply or
 // for bytes a USB host never got.
 // A driver that holds too many drains answers one more -KOS_EAGAIN at once: this asks again until `until`.
@@ -519,8 +519,9 @@ int kos_instance_find(char const* program, char const* instance);
 // A region board refuses (-KOS_EINVAL) a task whose data, windows and stack overlap in a way its MPU
 // cannot decide as the kernel does: any overlap on ARMv8-M.
 //   -KOS_EFAULT  a pointer in the params that the kernel reads: caps, cap_dest, windows or pins.
-//   -KOS_EBADF   a grant naming no live capability.
-//   -KOS_EACCES  a grant whose source lacks KOS_CAP_TRANSFER or a right it asks to pass on.
+//   -KOS_EBADF   a grant naming no live capability, or a stdout_cap naming no endpoint.
+//   -KOS_EACCES  a grant whose source lacks KOS_CAP_TRANSFER or a right it asks to pass on, which for
+//                stdout_cap is KOS_CAP_SIGNAL.
 //   -KOS_EOVERFLOW  a delegated object's reference count at its ceiling.
 //   -KOS_ENOENT  no such program, or no declared instance of that name.
 //   -KOS_EPERM   no KOS_AUTH_TASKS, an `init` instance and a caller other than the init, a declared

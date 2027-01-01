@@ -348,8 +348,8 @@ namespace kickos
         // claim (thread_slay_claim_pending) is owed and its slay exit is the fault exit. Written
         // once, under IrqLock, by the fault handler on its own core.
         uint8_t fault_deferred : 1 = 0;
-        // Parked on send_waiters by a send or call on KOS_CAP_STDOUT, not on a capability of its
-        // own. Written before that park, under IrqLock.
+        // Parked on send_waiters by a send or call on KOS_CAP_STDOUT, not on another capability of its
+        // task. Written before that park, under IrqLock.
         uint8_t sent_to_stdout : 1 = 0;
         WaitKind wait_kind = WAIT_NONE;
 #if KICKOS_AMP_NODE

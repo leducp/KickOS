@@ -23,7 +23,7 @@ COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts"
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
     "name", "program", "args", "stack", "priority", "ceiling", "cores", "devices", "lines", "serves", "uses",
-    "maps", "watches", "authority", "accepts", "restart", "start", "budgets", "caps", "pins",
+    "maps", "watches", "authority", "accepts", "restart", "start", "budgets", "caps", "pins", "stdout",
 )
 # The widest figure a budget states: a declaration carries each in 32 bits.
 BUDGET_BITS = 32
@@ -132,6 +132,9 @@ class Task:
         # endpoint for a client's transaction.
         self.use_badges = {}
         self.hold_uses = []
+        # The path of its own standard output as (path, node), None for the system's, and its badge there.
+        self.stdout = None
+        self.stdout_badge = 0
         # Whether what it serves has that endpoint: a use of it names chip selects.
         self.serves_hold = False
         # The different I2C addresses the uses of what it serves name, each at its bit of a client's badge.
@@ -827,6 +830,14 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
         for node in items or ():
             check_use(f, node, task, what)
         unique(f, task.uses, "%s uses" % what)
+    if "stdout" in values:
+        path = endpoint_path(f, values["stdout"], "%s standard output" % what)
+        if path is not None and amp_port(path) is not None:
+            f.refuse(values["stdout"], "form.inapplicable",
+                     "%s has crossing `%s` as its standard output, and a task's own is a path a task of this "
+                     "composition serves" % (what, path))
+        elif path is not None:
+            task.stdout = (path, values["stdout"])
     if "maps" in values:
         maps = f.mapping(values["maps"], "%s maps" % what)
         for name, (key, value) in (maps or {}).items():
@@ -883,7 +894,7 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, seat):
         task.caps = read_caps(f, values["caps"], "%s `caps`" % what)
     if task.on_request:
         # It serves the endpoint its creator passes it.
-        for field in ("uses", "maps", "devices", "lines", "watches", "restart", "pins", "args"):
+        for field in ("uses", "maps", "devices", "lines", "watches", "restart", "pins", "args", "stdout"):
             if field in values:
                 f.refuse(values[field], "form.inapplicable",
                          "%s starts on request, from a creator that passes it what it holds, so the init "
@@ -1139,6 +1150,8 @@ def select_mask(f, task, path, server, manifest, board):
 
 # The programs KickOS ships, a folder each under system/service.
 SHIPPED_PROGRAMS = ("amprelay", "i2c", "spi", "uart", "usbcon")
+# Those of them that serve a path a standard output may name.
+CONSOLE_PROGRAMS = ("uart", "usbcon")
 # What the badge of an I2C client may hold: the service checks no other right.
 I2C_RIGHTS = ("read", "write")
 
@@ -1212,10 +1225,38 @@ def find_buses(f, tasks, served):
     return buses
 
 
+def check_task_stdout(f, task, served, buses):
+    """The server of `task`'s own standard output takes plain sends, as far as the tool can tell. Returns whether it
+    does."""
+    path, node = task.stdout
+    server = served.get(path)
+    if server is None:
+        return False
+    why = None
+    if server.program in SHIPPED_PROGRAMS and server.program not in CONSOLE_PROGRAMS:
+        why = "%s runs the program `%s`, which is no console service" % (server.label(), server.program)
+    elif path in buses:
+        why = buses[path][1] + ": a bus takes no plain send"
+    if why is not None:
+        f.refuse(node, "form.inapplicable", "%s has `%s` as its standard output, and %s" % (task.label(), path, why))
+    return why is None
+
+
+def client_number(f, task, path, node, clients, manifest):
+    """The number of one more client of `path`, `task`, at its place in a badge."""
+    clients[path] = clients.get(path, 0) + 1
+    if clients[path] >= 1 << manifest.client_bits:
+        f.refuse(node, "form.range",
+                 "%s is client %d of `%s`, and a badge numbers %d" % (task.label(), clients[path], path,
+                                                                    (1 << manifest.client_bits) - 1))
+    return clients[path] << manifest.select_bits
+
+
 def check_uses(f, tasks, served, manifest, chip, board):
     """Each use of a bus (find_buses) names chip selects or I2C addresses of it, as the bus has. Chip selects are ones
     the board wires to it, and its server holds their ports. A use's badge is its chip selects or addresses, its
-    number among the uses of that path and the rights it names. One that names none of the three has no badge."""
+    number among the uses of that path and the rights it names. One that names none of the three has no badge. A
+    task's own standard output is one more client of its path, with the right `write`."""
     buses = find_buses(f, tasks, served)
     for server in tasks:
         if server.serves_hold:
@@ -1244,12 +1285,7 @@ def check_uses(f, tasks, served, manifest, chip, board):
                              "%s uses `%s`, a bus: %s. So the use names the %s it reaches, `{ path: %s, %s: [...] }`"
                              % (task.label(), path, why, field.replace("_", " "), path, field))
             elif field is not None or badge != 0:
-                clients[path] = clients.get(path, 0) + 1
-                if clients[path] >= 1 << manifest.client_bits:
-                    f.refuse(node, "form.range",
-                             "%s is client %d of `%s`, and a badge numbers %d" % (task.label(), clients[path], path,
-                                                                                (1 << manifest.client_bits) - 1))
-                badge = badge | clients[path] << manifest.select_bits
+                badge = badge | client_number(f, task, path, node, clients, manifest)
                 if field == "addresses":
                     if serves_i2c(server):
                         check_i2c_rights(f, task, path, node)
@@ -1258,6 +1294,9 @@ def check_uses(f, tasks, served, manifest, chip, board):
                     badge = badge | select_mask(f, task, path, server, manifest, board)
                     task.hold_uses.append(path)
             task.use_badges[path] = badge
+        if task.stdout is not None and check_task_stdout(f, task, served, buses):
+            number = client_number(f, task, task.stdout[0], task.stdout[1], clients, manifest)
+            task.stdout_badge = number | 1 << manifest.rights["write"]
 
 
 def from_cluster(cluster):
@@ -1686,6 +1725,13 @@ def check_watched_node(f, task, path, node, manifest):
                  "nothing tells when it stops" % (task.label(), path))
 
 
+def is_client(task, path):
+    """Whether `task` uses `path`, or has it as its own standard output."""
+    if task.stdout is not None and task.stdout[0] == path:
+        return True
+    return any(used == path for used, node in task.uses)
+
+
 def check_watched_paths(f, tasks, served, chip, board, manifest, seat):
     """Each path a task watches: another AMP node, a device it drives itself, whose lines raise the bit, or
     the endpoint of a server that signals its watchers."""
@@ -1731,7 +1777,7 @@ def check_watched_paths(f, tasks, served, chip, board, manifest, seat):
                 f.refuse(node, "order.forward",
                          "%s watches `%s`, which %s serves on line %d, not above it"
                          % (task.label(), path, server.label(), line_of(server.serves[1])))
-            elif not any(used == path for used, use in task.uses):
+            elif not is_client(task, path):
                 f.refuse(node, "form.inapplicable",
                          "%s watches `%s` and does not use it: what its server tells is a client's to know. The end "
                          "of %s is watched under its name" % (task.label(), path, server.label()))
@@ -1813,20 +1859,27 @@ def serve_endpoints(f, tasks):
 def check_order(f, top, tasks, named, served, shared, manifest):
     """References point backward. Returns `stdout`: "kernel", its server, a FarStdout, or None when unknown."""
     for task in tasks:
-        for path, node in task.uses:
+        needed = [(path, node, "uses `%s`" % path) for path, node in task.uses]
+        if task.stdout is not None:
+            needed.append(task.stdout + ("has `%s` as its standard output" % task.stdout[0],))
+        for path, node, need in needed:
             if amp_port(path) is not None:
                 continue
             server = served.get(path)
             if server is None:
-                f.refuse(node, "order.undeclared", "%s uses `%s`, which no task serves" % (task.label(), path))
+                f.refuse(node, "order.undeclared", "%s %s, which no task serves" % (task.label(), need))
+            elif server is task and task.stdout is not None and node is task.stdout[1]:
+                f.refuse(node, "order.forward",
+                         "%s %s, which it serves itself: its writes would wait on its own receive"
+                         % (task.label(), need))
             elif server.index >= task.index:
                 f.refuse(node, "order.forward",
-                         "%s uses `%s`, which %s serves on line %d, not above it"
-                         % (task.label(), path, server.label(), line_of(server.serves[1])))
+                         "%s %s, which %s serves on line %d, not above it"
+                         % (task.label(), need, server.label(), line_of(server.serves[1])))
             elif server.on_request:
                 f.refuse(node, "form.inapplicable",
-                         "%s uses `%s`, and %s, which serves it, starts on request: the init never starts it, "
-                         "so %s would wait for it for ever" % (task.label(), path, server.label(), task.label()))
+                         "%s %s, and %s, which serves it, starts on request: the init never starts it, "
+                         "so %s would wait for it for ever" % (task.label(), need, server.label(), task.label()))
         for name, node in task.watches:
             if name.startswith("/"):
                 continue

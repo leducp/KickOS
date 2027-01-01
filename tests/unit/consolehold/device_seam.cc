@@ -46,7 +46,7 @@ namespace deviceseam
             kickos::task_console_serve(served);
             if (served != nullptr)
             {
-                kickos::cap_console_taken(lock);
+                kickos::console_wake(lock, kickos::cap_console_taken(lock));
                 kickos::console_wake(lock, kickos::cap_console_serve(lock));
             }
             console_handover_begin();
