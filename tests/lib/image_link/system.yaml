@@ -20,7 +20,7 @@ tasks:
 
   - name: peer
     program: image_link_program
-    heap: 16384
+    heap: 4096
     priority: 3
     budgets: { threads: 1 }
 

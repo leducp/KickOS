@@ -420,7 +420,7 @@ symbol_span() { # <rows of readelf -sW> <start> <end>: the bytes from symbol <st
 }
 # The init, which has no heap, then main, peer and twin, as tests/lib/image_link/system.yaml states them.
 _n=0
-for _want in 0 256 16384 512; do
+for _want in 0 256 4096 512; do
   if [ "$PKG_EMBED" = OFF ]; then
     _image="${ILK_PREFIX}__kickos_image${_n}"
     _heap="$(symbol_span "$TMP/ilk_elf_syms" "${_image}_heap_start" "${_image}_heap_end")" || exit 1
