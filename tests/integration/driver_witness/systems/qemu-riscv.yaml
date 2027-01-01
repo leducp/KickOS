@@ -11,6 +11,18 @@ ends: never
 heap: 16384
 
 tasks:
+  - name: traps_client
+    program: traps_client
+    stack: 4096
+    priority: 8
+    uses: [/svc/traps]
+
+  - name: fails_client
+    program: fails_client
+    stack: 4096
+    priority: 8
+    uses: [/svc/fails]
+
   - name: exits
     program: exits
     args: [/svc/exits]
@@ -41,20 +53,8 @@ tasks:
     priority: 8
     uses: [/svc/exits]
 
-  - name: traps_client
-    program: traps_client
-    stack: 4096
-    priority: 8
-    uses: [/svc/traps]
-
-  - name: fails_client
-    program: fails_client
-    stack: 4096
-    priority: 8
-    uses: [/svc/fails]
-
   - name: watcher
     program: main
     stack: 4096
     priority: 9
-    watches: [exits, traps, fails, fails_client]
+    watches: [exits, traps, fails]

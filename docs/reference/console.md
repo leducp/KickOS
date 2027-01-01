@@ -86,17 +86,16 @@ tasks:
 Here `motor` prints to `log`, and `log` prints to the console, as every task does that states no `stdout`. The program
 does not change: `printf`, `std::cout`, `kos_print`, `write(1)` and `kos_console_flush` all follow it.
 
-The path is one that a task above it in the file serves, which the tool checks. The init starts the task once that
-service is ready, as for a path in `uses`. The service takes "The two protocols a published console endpoint
+The path is one that any task of the file serves, above or below, as for a path in `uses`. The service takes "The two protocols a published console endpoint
 carries": each write is a plain send of up to `KOS_EP_MSG_MAX` bytes, and a flush is a call. The programs `uart` and
 `usbcon` serve them, and so may a program of yours. The badge carries the right `write` and the client's number
 among the uses of that path, so a service can tell its writers apart. The `i2c` and `spi` programs take no plain
 send, so the tool refuses them here.
 
-A write waits for the service, and for its restart, as for the console's. Once nobody can serve the path any more a
+A write waits for the service, at its first start and at a restart, as for the console's. Once nobody can serve the path any more a
 write is refused, `ECONNREFUSED`, and goes nowhere else: not to the system's standard output, and not to the kernel
-console. A flush is refused the same way. The task itself runs on. If it then ends, the init does not start it
-again, whatever its `restart`, as for a path in `uses`: its service would never be ready.
+console. A flush is refused the same way. The task itself runs on, and its restarts are those its `restart`
+gives it.
 
 A program that creates a task itself passes an endpoint in `kos_task_params.stdout_cap`. It holds `KOS_CAP_SIGNAL` and
 `KOS_CAP_TRANSFER` on it. The new task gets a copy that can only send, as its `KOS_CAP_STDOUT`, and cannot close it. The copy
@@ -905,25 +904,30 @@ Its task's end then gives the kernel its console back, and a send waits for the 
 while the init's HANDOUT remains (`endpoint_servable` in `kernel/include/kickos/endpoint.h`). The
 endpoint outlives the instances
 of its driver: a restart publishes the SAME endpoint again through that HANDOUT, which
-seats the init's WAIT, and the init narrows, as the first start did. The init drops the endpoint once its driver is out of restarts, which
+seats the init's WAIT, and the init narrows, as the first start did. The init drops HANDOUT once its driver is out of restarts, which
 leaves it dead for good and gives standard output back to the kernel console.
 
 **The handover ends only once the driver is proven to receive.** After the drop, the init waits on
 the driver task's watch until the task reads `KOS_TASK_READY`, a member having waited on the
-endpoint, or `KOS_TASK_DEAD`, and no client runs before the wait ends. The wait has no deadline
+endpoint, or `KOS_TASK_DEAD`, and it starts no task below the console in the file before the wait ends. The tasks
+above it, and at a restart those that run already, go on: what they print waits for the driver. The init still handles
+their deaths and restarts. The wait has no deadline
 (maintainer, 2026-11-25): a slow bring-up is never cut short, and a
-driver that neither serves nor ends holds every later start: no later task starts, and the wire is silent
+driver that neither serves nor ends holds every later start: no task below it starts, and the wire is silent
 from the hand-over on, a panic aside. The only bound on a bring-up is the
 driver's own, so a driver that cannot start its device ends with an errno. A task that ends before it is
 ready, whose end gives the kernel its console back, is waited to its death, then counted a failed start and
 reported there: ``init: `console` failed to start: it ended with status 1 before its first receive``. A
 console that starts silent and stays so is a program that never reached its first receive on the path it
-serves. `user/apps/common/drvready` shows both: a first instance that gives up, and a second one that is
-ready late.
+serves. Once such a start has failed the tasks below the console start, and the console is started again after
+them, while its `restart` lasts. `user/apps/common/drvready` shows both: a first instance that gives up, and a
+second one that is ready late, for which its client's send waits.
 
 **What a console's program prints is lost.** It serves the standard output, so it has none: its own `printf`,
 `kos_print` and exception reports are refused `-KOS_EBUSY` and reach no wire, those just before its death
-included. To say why it stops it writes on the UART it opened, or ends with a status, which the init prints
+included. **Before its first receive the driver must not print to a path it serves itself, and a server it needs must
+not print to its own path or to the console**: that print waits for a receive that cannot come, and the init waits with
+it for ever. To say why it stops it writes on the UART it opened, or ends with a status, which the init prints
 when the program ends before it serves.
 
 **Two windows are dark on the wire.** The first runs from the publish to the driver

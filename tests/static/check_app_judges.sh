@@ -346,13 +346,17 @@ tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||main-line|dro
 tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||main-line|order|the kernel console refuses a line|[main] line
 tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||worker-line|drop|[worker] line 3|
 tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||worker-done|drop|[worker] done|
+tests/integration/check_drvready.sh|drvready.capture||early|drop|[drvready] early|
+tests/integration/check_drvready.sh|drvready.capture||never|order|[drvready] early|[latecon] never ready
 tests/integration/check_drvready.sh|drvready.capture||never|drop|[latecon] never ready|
 tests/integration/check_drvready.sh|drvready.capture||reclaimed|drop|console reclaimed|
 tests/integration/check_drvready.sh|drvready.capture||reclaimed|order|[latecon] never ready|console reclaimed
 tests/integration/check_drvready.sh|drvready.capture||late|drop|[latecon] ready late|
 tests/integration/check_drvready.sh|drvready.capture||failed|swap|with status 116|with status 5
+tests/integration/check_drvready.sh|drvready.capture||waited|drop|[drvready] waited|
+tests/integration/check_drvready.sh|drvready.capture||waited|order|[latecon] ready late|[drvready] waited
 tests/integration/check_drvready.sh|drvready.capture||pass|drop|[drvready] PASS|
-tests/integration/check_drvready.sh|drvready.capture||pass|order|[latecon] ready late|[drvready] PASS
+tests/integration/check_drvready.sh|drvready.capture||pass|order|[drvready] waited|[drvready] PASS
 tests/integration/check_drvready.sh|drvready.capture||error|after|[latecon] ready late|[drvready] FAIL
 tests/integration/check_drvready.sh|drvready.capture||fault|after|[latecon] ready late|=== THREAD FAULT === thread 'console' killed
 tests/integration/check_conreclaim.sh|conreclaim.capture||live|after|scrambling the channel|[testusic] past the scramble (must NOT reach the wire)

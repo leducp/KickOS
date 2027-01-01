@@ -6,7 +6,8 @@
 // arm64 golden whose sensor takes the RTC's alarm line on core 1), `init_priority` (the arm64
 // golden stating `init: { priority: 7 }`), and `chain` and `chain_ends` (sensor and slow serve,
 // mid uses sensor and serves, late uses both servers, top uses mid, and watcher watches sensor,
-// mid, top and late, in that order).
+// mid, top and late, in that order), and `any_order` (client uses and watches what server, below it,
+// serves; ping and pong use and watch each other).
 
 #include "harness.h"
 
@@ -68,6 +69,24 @@ namespace
     size_t served_object(char const* name, uint16_t slot)
     {
         return fake::spawned(name).at(0)->caps.at(slot).object;
+    }
+
+    // The capability a spawn of `task` was handed for its use of `path`, or for the hold endpoint of it.
+    fake::Cap const* use_cap(systems::System const& system, char const* task, char const* path,
+                             uint8_t kind = KOS_GRANT_ENDPOINT_USE)
+    {
+        TableView const v = view(system);
+        kos_table_task const& t = v.tasks[harness::index_of(system, task)];
+        char const* const strings = kos_table_strings(v.header);
+        for (uint16_t k = 0; k < t.grant_count; k++)
+        {
+            kos_table_grant const& g = v.grants[t.first_grant + k];
+            if (g.kind == kind and std::string{strings + g.path} == path)
+            {
+                return &fake::spawned(task).at(0)->caps.at(g.cap_slot - CAP0);
+            }
+        }
+        return nullptr;
     }
 
     using Walk = harness::Fixture;
@@ -160,129 +179,65 @@ namespace
 
     // --- the scan ----------------------------------------------------------------------------
 
-    TEST_F(Walk, tasks_start_in_file_order)
+    TEST_F(Walk, every_task_starts_in_file_order_and_waits_for_no_server)
     {
         use("chain");
-        fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
         expect_idle(run());
-        EXPECT_EQ(spawned(), (std::vector<std::string>{"sensor", "slow", "watcher", "mid", "late", "top"}));
+        EXPECT_EQ(spawned(), (std::vector<std::string>{"sensor", "slow", "mid", "late", "top", "watcher"}));
+        use("any_order");
+        expect_idle(run());
+        EXPECT_EQ(spawned(), (std::vector<std::string>{"client", "server", "ping", "pong"}));
     }
 
-    TEST_F(Walk, a_task_whose_server_is_not_ready_is_skipped_and_started_on_readiness)
+    // What lets a first call wait in the kernel: the init can still start a server on that endpoint.
+    TEST_F(Walk, a_client_above_its_server_starts_with_the_endpoint_its_server_will_serve)
     {
-        use("chain");
-        fake::script({
-            []
+        use("any_order");
+        std::vector<bool> servable;
+        fake::on_spawn = [&servable](fake::Thread const& t)
+        {
+            for (fake::Cap const& c : t.caps)
             {
-                EXPECT_EQ(spawned(), (std::vector<std::string>{"sensor", "slow", "watcher"}));
-                fake::ready("sensor");
-            },
-            []
-            {
-                EXPECT_EQ(spawned(), (std::vector<std::string>{"sensor", "slow", "watcher", "mid"}));
-                fake::ready("slow");
-            },
-            []
-            {
-                EXPECT_EQ(spawned(), (std::vector<std::string>{"sensor", "slow", "watcher", "mid", "late"}));
-                fake::ready("mid");
-            },
-        });
+                if (fake::objects()[c.object].kind == fake::Kind::ENDPOINT and c.rights == KOS_CAP_SIGNAL)
+                {
+                    servable.push_back(fake::handout(c.object));
+                }
+            }
+        };
         expect_idle(run());
-        EXPECT_EQ(spawned(), (std::vector<std::string>{"sensor", "slow", "watcher", "mid", "late", "top"}));
+        EXPECT_EQ(servable, (std::vector<bool>{true, true, true}));
+        struct Use
+        {
+            char const* client;
+            char const* path;
+            char const* server;
+        };
+        for (Use const& u : {Use{"client", "/svc/server", "server"}, Use{"ping", "/svc/pong", "pong"},
+                             Use{"pong", "/svc/ping", "ping"}})
+        {
+            SCOPED_TRACE(u.client);
+            fake::Cap const* const cap = use_cap(*system_, u.client, u.path);
+            ASSERT_NE(cap, nullptr);
+            EXPECT_EQ(static_cast<int64_t>(cap->object), fake::instance(u.server)->ready_object);
+        }
     }
 
     // --- the wait ----------------------------------------------------------------------------
 
-    TEST_F(Walk, a_death_and_a_readiness_in_one_wake_both_take_effect)
+    TEST_F(Walk, two_deaths_in_one_wake_are_both_restarted)
     {
-        use("chain");
-        fake::script({
-            step::ready("sensor"),
-            []
-            {
-                // The sensor's death and the slow server's readiness in one wake: late, using both,
-                // starts once the sensor's next instance is ready.
-                fake::die("sensor");
-                fake::ready("slow");
-            },
-            []
-            {
-                EXPECT_EQ(starts("sensor"), 2u);
-                EXPECT_EQ(starts("late"), 0u);
-                fake::ready("sensor");
-            },
-        });
+        use("any_order");
+        fake::script({[]
+                      {
+                          fake::die("ping");
+                          fake::die("pong");
+                      }});
         expect_idle(run());
-        EXPECT_EQ(starts("late"), 1u);
-        EXPECT_EQ(starts("mid"), 1u);
-    }
-
-    TEST_F(Walk, a_ready_report_of_an_ended_instance_is_ignored)
-    {
-        use("chain");
-        fake::script({
-            []
-            {
-                fake::ready("sensor");
-                fake::end("sensor", 0);
-            },
-            []
-            {
-                EXPECT_EQ(starts("mid"), 0u);
-                fake::die("sensor");
-            },
-            []
-            {
-                // Its clients wait for the instance it runs now, the endpoint kept for them.
-                EXPECT_EQ(starts("sensor"), 2u);
-                EXPECT_EQ(starts("mid"), 0u);
-                EXPECT_TRUE(fake::handout(served_object("sensor", 0)));
-                fake::ready("sensor");
-            },
-        });
-        expect_idle(run());
-        EXPECT_EQ(starts("mid"), 1u);
-    }
-
-    TEST_F(Walk, a_restarted_server_is_ready_only_once_its_new_instance_is)
-    {
-        use("chain");
-        fake::script({
-            step::ready("sensor"),
-            step::die("sensor"),
-            step::ready("slow"),
-            []
-            {
-                EXPECT_EQ(starts("late"), 0u) << "the readiness was the dead instance's";
-                fake::ready("sensor");
-            },
-        });
-        expect_idle(run());
-        EXPECT_EQ(starts("late"), 1u);
-    }
-
-    TEST_F(Walk, a_server_that_has_ended_serves_no_new_client)
-    {
-        use("chain");
-        fake::script({
-            step::ready("sensor"),
-            []
-            {
-                // Ready before, ended now and not yet dead: late, which also waited on slow, waits on.
-                fake::end("sensor", 0);
-                fake::ready("slow");
-            },
-            []
-            {
-                EXPECT_EQ(starts("late"), 0u);
-                fake::die("sensor");
-            },
-            step::ready("sensor"),
-        });
-        expect_idle(run());
-        EXPECT_EQ(starts("late"), 1u);
-        EXPECT_EQ(fake::spawned("late").at(0)->task, fake::tasks().back().handle);
+        for (char const* name : {"ping", "pong"})
+        {
+            EXPECT_EQ(starts(name), 2u) << name;
+            EXPECT_EQ(status(name).state, kickos::init::STATUS_ALIVE) << name;
+        }
     }
 
     TEST_F(Walk, a_task_without_a_live_handle_is_skipped_by_the_wait)
@@ -502,65 +457,41 @@ namespace
         expect_idle(run());
         size_t const endpoint = served_object("sensor", 0);
         EXPECT_FALSE(fake::handout(endpoint));
-        EXPECT_EQ(fake::objects()[endpoint].refs, 1u) << "app's SIGNAL copy alone";
+        EXPECT_EQ(fake::objects()[endpoint].refs, 2u) << "app's SIGNAL copy, and the init's for a restart of app";
     }
 
-    TEST_F(Walk, dependency_down_reaches_every_pending_dependant_in_turn_and_their_watchers)
+    // Gone before its client's start or after it, above its client or below: the client runs with an endpoint nobody
+    // can serve, which refuses its calls, and so does its restart.
+    TEST_F(Walk, a_client_runs_whatever_became_of_its_server)
     {
-        use("chain");
-        uint32_t told = 0;
-        fake::script({step::die("sensor"), step::die("sensor"), step::die("sensor"),
-                      [&told]
-                      {
-                          size_t const events = fake::spawned("watcher").at(0)->caps.at(0).object;
-                          told = fake::objects()[events].pending;
-                      }});
+        use("any_order");
+        fake::refuse_if("kos_task_create", -KOS_ENOMEM, 2, [](fake::Call const& c) { return c.text == "server"; });
+        fake::script({step::die("client"), step::die("ping"), step::die("ping"), step::die("pong")});
         expect_idle(run());
-
-        // watcher watches sensor, mid, top and late, bits 0 to 3.
-        EXPECT_EQ(told, 0xFu);
-        for (char const* name : {"mid", "top", "late"})
+        EXPECT_EQ(starts("server"), 0u);
+        EXPECT_EQ(status("server").state, 0u);
+        EXPECT_EQ(starts("ping"), 2u);
+        EXPECT_EQ(status("ping").state, 0u);
+        for (char const* name : {"client", "pong"})
         {
-            StatusFields const s = status(name);
-            EXPECT_EQ(s.state, kickos::init::STATUS_DEPENDENCY_DOWN) << name;
-            EXPECT_EQ(starts(name), 0u) << name;
-        }
-        EXPECT_EQ(status("sensor").state, 0u);
-        EXPECT_EQ(status("slow").state, kickos::init::STATUS_ALIVE);
-        // mid's endpoint goes with it, so top's callers would be refused.
-        size_t mid_endpoints = 0;
-        for (fake::Cap const& c : fake::table())
-        {
-            if (fake::objects()[c.object].kind == fake::Kind::ENDPOINT)
+            SCOPED_TRACE(name);
+            EXPECT_EQ(starts(name), 2u) << "its server, gone for good, kept it from its restart";
+            EXPECT_EQ(status(name).state, kickos::init::STATUS_ALIVE);
+            std::vector<size_t> used;
+            for (fake::Thread const* t : fake::spawned(name))
             {
-                mid_endpoints++;
+                for (fake::Cap const& c : t->caps)
+                {
+                    if (fake::objects()[c.object].kind == fake::Kind::ENDPOINT and c.rights == KOS_CAP_SIGNAL)
+                    {
+                        used.push_back(c.object);
+                    }
+                }
             }
+            ASSERT_EQ(used.size(), 2u);
+            EXPECT_EQ(used[0], used[1]);
+            EXPECT_FALSE(fake::handout(used[1]));
         }
-        EXPECT_EQ(mid_endpoints, 1u) << "slow's alone";
-    }
-
-    TEST_F(Walk, a_running_client_of_a_dead_server_goes_down_at_its_restart)
-    {
-        use("chain");
-        fake::script({step::ready("sensor"),
-                      step::die("sensor"),
-                      step::die("sensor"),
-                      step::die("sensor"),
-                      [this]
-                      {
-                          // mid runs on, and top, waiting on mid rather than on the sensor, with it.
-                          EXPECT_EQ(status("mid").state, kickos::init::STATUS_ALIVE);
-                          EXPECT_EQ(status("top").state, kickos::init::STATUS_ALIVE);
-                          EXPECT_EQ(status("late").state, kickos::init::STATUS_DEPENDENCY_DOWN);
-                          fake::die("mid");
-                      }});
-        expect_idle(run());
-        StatusFields const mid = status("mid");
-        EXPECT_EQ(mid.state, kickos::init::STATUS_DEPENDENCY_DOWN);
-        EXPECT_EQ(mid.deaths, 1u);
-        EXPECT_EQ(mid.restarts_left, 0u);
-        EXPECT_EQ(starts("mid"), 1u);
-        EXPECT_EQ(status("top").state, kickos::init::STATUS_DEPENDENCY_DOWN);
     }
 
     // --- an end before its death -------------------------------------------------------------
@@ -609,14 +540,14 @@ namespace
         }
     }
 
-    TEST_F(Walk, an_ends_task_dependency_down_ends_the_system_cancelled)
+    TEST_F(Walk, the_ends_task_runs_on_without_its_server_and_ends_the_system_itself)
     {
         use("chain_ends");
-        fake::script({step::die("sensor"), step::die("sensor"), step::die("sensor")});
+        fake::script({step::die("sensor"), step::die("sensor"), step::die("sensor"), step::die("mid"), step::die("mid"),
+                      step::end("top", 4)});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::SHUTDOWN) << outcome.message;
-        EXPECT_EQ(outcome.status, KOS_EXIT_CANCELLED);
-        EXPECT_EQ(starts("top"), 0u);
+        EXPECT_EQ(outcome.status, 4);
     }
 
     TEST_F(Walk, an_ends_task_whose_start_fails_ends_the_system_cancelled)
@@ -866,8 +797,8 @@ namespace
         EXPECT_EQ(s.state, 0u);
         EXPECT_EQ(starts("sensor"), 0u);
         EXPECT_EQ(fake::calls_of("kos_notify").size(), 4u) << "health told each time";
-        // app uses it, so it goes down; health runs.
-        EXPECT_EQ(status("app").state, kickos::init::STATUS_DEPENDENCY_DOWN);
+        // app uses it, and runs as health does.
+        EXPECT_EQ(starts("app"), 1u);
         EXPECT_EQ(starts("health"), 1u);
     }
 
@@ -896,7 +827,7 @@ namespace
                           StatusFields const s = status("sensor");
                           EXPECT_EQ(s.state, kickos::init::STATUS_ALIVE) << "not dead for good";
                           EXPECT_EQ(s.deaths, 0u);
-                          EXPECT_EQ(status("app").state, kickos::init::STATUS_ALIVE) << "its user is not down";
+                          EXPECT_EQ(starts("app"), 1u) << "its user waited with it";
                           fake::retired("sensor");
                       },
                       step::ready_all()});
@@ -1089,25 +1020,6 @@ namespace
         EXPECT_EQ(harness::watches_held(), 0u);
     }
 
-    TEST_F(Walk, a_start_waiting_on_its_watch_goes_down_with_its_server_and_closes_it)
-    {
-        harness::Patched patched{systems::find("golden_arm64")};
-        patched.task("sensor").restart_max = 0u;
-        use(patched);
-        fake::retire("app");
-        fake::script({step::ready_all(),
-                      [this]
-                      {
-                          EXPECT_EQ(harness::record(index("app")).phase, kickos::init::Phase::STARTWAIT);
-                          fake::die("sensor");
-                      }});
-        expect_idle(run());
-        EXPECT_EQ(status("app").state, kickos::init::STATUS_DEPENDENCY_DOWN);
-        EXPECT_EQ(status("app").deaths, 0u);
-        EXPECT_EQ(harness::watches_held(), 0u);
-        EXPECT_EQ(starts("app"), 0u);
-    }
-
     TEST_F(Walk, a_task_that_ends_the_system_waits_out_its_last_incarnation)
     {
         use("chain_ends");
@@ -1289,31 +1201,9 @@ namespace
         EXPECT_EQ(health->windows[1].address, fake::reservations()[2].base);
     }
 
-    // The capability a spawn of `task` was handed for its use of `path`, or for the hold endpoint of it.
-    fake::Cap const* use_cap(systems::System const& system, char const* task, char const* path,
-                             uint8_t kind = KOS_GRANT_ENDPOINT_USE)
-    {
-        TableView const v = view(system);
-        kos_table_task const& t = v.tasks[harness::index_of(system, task)];
-        char const* const strings = kos_table_strings(v.header);
-        for (uint16_t k = 0; k < t.grant_count; k++)
-        {
-            kos_table_grant const& g = v.grants[t.first_grant + k];
-            if (g.kind == kind and std::string{strings + g.path} == path)
-            {
-                return &fake::spawned(task).at(0)->caps.at(g.cap_slot - CAP0);
-            }
-        }
-        return nullptr;
-    }
-
-    // Its own standard output is a badged copy of the service's endpoint, in none of its slots, and the task waits
-    // for the service as for one it uses.
+    // Its own standard output is a badged copy of the service's endpoint, in none of its slots.
     TEST_F(Walk, a_task_is_handed_its_own_standard_output)
     {
-        use("own_stdout");
-        expect_idle(run());
-        EXPECT_EQ(spawned(), (std::vector<std::string>{"log"})) << "started before the service it prints to";
         use("own_stdout");
         fake::script({step::ready_all(), step::die("both"), step::die("log"), step::ready_all(), step::die("log")});
         expect_idle(run());
@@ -1340,12 +1230,12 @@ namespace
         EXPECT_EQ(fake::spawned("log").at(0)->stdout_cap, -1);
     }
 
-    // The service it prints to is gone for good: the task runs on, and once it ends it is not started again.
-    TEST_F(Walk, a_task_whose_own_standard_output_is_gone_runs_on_and_is_not_restarted)
+    // The service it prints to is gone for good: the task runs on, and is started again as any other.
+    TEST_F(Walk, a_task_whose_own_standard_output_is_gone_runs_on_and_is_restarted)
     {
         use("own_stdout");
         bool ran_on = false;
-        fake::script({step::ready_all(), step::die("log"), step::ready_all(), step::die("log"),
+        fake::script({step::die("log"), step::die("log"),
                       [this, &ran_on]()
                       {
                           ran_on = fake::spawned("prints").at(0)->live
@@ -1354,9 +1244,11 @@ namespace
                       }});
         expect_idle(run());
         EXPECT_TRUE(ran_on) << "it ended with its service";
-        EXPECT_EQ(starts("prints"), 1u) << "started again with nobody to print to";
-        EXPECT_EQ(status("prints").state, kickos::init::STATUS_DEPENDENCY_DOWN);
-        EXPECT_EQ(status("prints").restarts_left, 0u);
+        ASSERT_EQ(starts("prints"), 2u);
+        fake::Thread const* const again = fake::spawned("prints").at(1);
+        ASSERT_GE(again->stdout_cap, 0) << "it prints to the system's";
+        EXPECT_EQ(static_cast<int64_t>(again->caps.at(static_cast<size_t>(again->stdout_cap)).object),
+                  fake::instance("log")->ready_object);
     }
 
     TEST_F(Walk, the_server_of_a_bus_receives_on_both_its_endpoints)
@@ -1549,30 +1441,6 @@ namespace
     }
 
     // --- the generation ----------------------------------------------------------------------
-
-    TEST_F(Walk, a_restart_under_a_reused_handle_is_not_ready_until_its_own_report)
-    {
-        use("chain");
-        fake::Config c = harness::config(*system_);
-        c.reuse_handles = true;
-        fake::reset(c);
-        fake::script({
-            step::ready("sensor"),
-            step::die("sensor"),
-            []
-            {
-                ASSERT_EQ(fake::instance("sensor")->handle, fake::tasks()[0].handle) << "the handle came back";
-                fake::ready("slow");
-            },
-            []
-            {
-                EXPECT_EQ(starts("late"), 0u) << "the readiness was the dead instance's";
-                fake::ready("sensor");
-            },
-        });
-        expect_idle(run());
-        EXPECT_EQ(starts("late"), 1u);
-    }
 
     TEST_F(Walk, each_restart_releases_the_dead_instance_before_it_creates_the_next)
     {

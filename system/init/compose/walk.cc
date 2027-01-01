@@ -16,15 +16,12 @@ namespace kickos::init
 {
     namespace
     {
-        bool dead_for_good(Phase phase)
-        {
-            return phase == Phase::GONE or phase == Phase::DOWN;
-        }
-
         static_assert(Message::CAPACITY <= KOS_EP_MSG_MAX, "a diagnostic line is one send");
 
-        // What the init keeps on an endpoint a task serves.
-        constexpr uint32_t KEPT = KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | KOS_CAP_HANDOUT;
+        // What the init delegates a client its copy from, whether or not the server is gone for good.
+        constexpr uint32_t CLIENTS = KOS_CAP_SIGNAL | KOS_CAP_TRANSFER;
+        // What it keeps on an endpoint a task serves while that task can still be started.
+        constexpr uint32_t KEPT = CLIENTS | KOS_CAP_HANDOUT;
 
         // The bound of a send or a call to the console, on which the init must not park.
         constexpr std::chrono::seconds CONSOLE_WAIT{1};
@@ -80,7 +77,9 @@ namespace kickos::init
         , private_{nullptr}
         , reports_{}
         , report_count_{0}
+        , lost_{0}
         , retry_{false}
+        , proving_{false}
     {
         if ((table->flags & KOS_TABLE_ENDS_TASK) != 0u)
         {
@@ -176,7 +175,11 @@ namespace kickos::init
         while (true)
         {
             scan();
-            flush();
+            // Past its publish the console takes no line before its first receive.
+            if (not proving_)
+            {
+                flush();
+            }
             wake();
         }
     }
@@ -204,7 +207,6 @@ namespace kickos::init
             kos_table_task const& t = tasks_[i];
             TaskRecord& r = record(i);
             r.handle = KOS_TASK_NONE;
-            r.ready = KOS_TASK_NONE;
             r.endpoint = KOS_CAP_NONE;
             r.hold = KOS_CAP_NONE;
             r.notify = KOS_CAP_NONE;
@@ -309,7 +311,7 @@ namespace kickos::init
     int Walk::watch(uint16_t i, kos_task_t handle, kos_cap_t copy)
     {
         uint32_t events = KOS_TASK_ENDED | KOS_TASK_DEAD;
-        if (record(i).endpoint != KOS_CAP_NONE)
+        if (i == console_)
         {
             events = events | KOS_TASK_READY;
         }
@@ -342,44 +344,21 @@ namespace kickos::init
         }
     }
 
-    bool Walk::serving(uint16_t i)
-    {
-        TaskRecord& r = record(i);
-        return r.phase == Phase::RUNNING and r.handle != KOS_TASK_NONE and r.ready == r.handle;
-    }
-
-    bool Walk::startable(uint16_t i)
-    {
-        TaskRecord& r = record(i);
-        if (r.phase != Phase::WAITING)
-        {
-            return false;
-        }
-        kos_table_task const& t = tasks_[i];
-        if ((t.flags & KOS_TABLE_TASK_ON_REQUEST) != 0u)
-        {
-            return false;
-        }
-        for (uint16_t k = 0; k < t.use_count; k++)
-        {
-            if (not serving(refs_[t.first_use + k].task))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
     void Walk::scan()
     {
-        // Uses point backward, so one pass in file order starts every task its servers allow. A
-        // failed start's restart is the next pass's: a task whose starts all fail holds back no death.
-        retry_ = false;
+        // A start that failed in this wake waits out its pause first.
+        bool const paused = retry_;
         for (uint16_t i = 0; i < header_->task_count; i++)
         {
-            if (startable(i))
+            TaskRecord const& r = record(i);
+            bool const asked = (tasks_[i].flags & KOS_TABLE_TASK_ON_REQUEST) != 0u;
+            if (r.phase == Phase::WAITING and not asked and not (paused and r.failing))
             {
                 start(i);
+            }
+            if (i == console_ and proving_)
+            {
+                return;
             }
         }
     }
@@ -392,8 +371,6 @@ namespace kickos::init
 
         kos_task_t handle = KOS_TASK_NONE;
         char const* step = nullptr;
-        int status = 0;
-        bool proven = true;
         int rc = attempt(i, &step, &handle);
         if (rc == -KOS_EAGAIN or rc == -KOS_EBUSY)
         {
@@ -411,10 +388,6 @@ namespace kickos::init
             // The task runs already: a watch armed after its end or its readiness reports it, and
             // a refused one would leave its death unreported.
             check(watch(i, handle, copy), "kos_watch", i);
-            if (i == console_)
-            {
-                proven = prove(i, handle, copy, &status);
-            }
         }
         close(copy, "kos_handle_close of the badged copy", i);
         if (rc == PARKED)
@@ -427,24 +400,16 @@ namespace kickos::init
             failed(i, handle, step, rc);
             return;
         }
-        if (not proven)
-        {
-            if (i == ends_ and (status == 0 or r.restarts_left == 0u))
-            {
-                end(status);
-            }
-            failed(i, handle, nullptr, status);
-            return;
-        }
         r.handle = handle;
         r.phase = Phase::RUNNING;
-        r.failing = false;
         narrow_crossing(i, r.restarts_left != 0u);
-        // A server is ready once a member waits on its endpoint, which the watch reports.
-        r.ready = KOS_TASK_NONE;
-        if (r.endpoint == KOS_CAP_NONE)
+        if (i == console_)
         {
-            r.ready = handle;
+            proving_ = true;
+        }
+        else
+        {
+            r.failing = false;
         }
     }
 
@@ -584,34 +549,19 @@ namespace kickos::init
         return 0;
     }
 
-    bool Walk::prove(uint16_t i, kos_task_t handle, kos_cap_t badged, int* status)
+    void Walk::prove(uint16_t i, int state, int status)
     {
-        uint32_t const bit = 1u << (i % 32u);
-        bool taken = false;
-        int state = 0;
-        while (true)
+        TaskRecord& r = record(i);
+        if ((state & KOS_TASK_DEAD) != 0)
         {
-            state = kos_task_state(handle, status);
-            if (state < 0)
-            {
-                check(state, "kos_task_state", i);
-            }
-            if ((state & KOS_TASK_DEAD) != 0
-                or ((state & KOS_TASK_READY) != 0 and (state & KOS_TASK_ENDED) == 0))
-            {
-                break;
-            }
-            uint32_t bits = 0u;
-            check(kos_notify_wait(notify_, bit, KOS_NEVER, &bits), "kos_notify_wait", i);
-            taken = true;
+            proving_ = false;
+            failed(i, r.handle, nullptr, status);
         }
-        // The bit is also every other task's that shares it, and the walk's next wake reads a
-        // task's state only where its bit is raised.
-        if (taken)
+        else if ((state & KOS_TASK_READY) != 0 and (state & KOS_TASK_ENDED) == 0)
         {
-            (void)kos_notify(badged);
+            proving_ = false;
+            r.failing = false;
         }
-        return (state & KOS_TASK_DEAD) == 0;
     }
 
     uint8_t Walk::events_rights(uint16_t i) const
@@ -629,31 +579,34 @@ namespace kickos::init
         return rights;
     }
 
+    bool Walk::minted(kos_table_grant const& g)
+    {
+        bool const client = g.kind == KOS_GRANT_STDOUT or g.kind == KOS_GRANT_HOLD_USE
+                            or (g.kind == KOS_GRANT_ENDPOINT_USE and g.badge != KOS_BADGE_NONE);
+        // The kernel mints a client's badge from HANDOUT alone, and nobody is left to read it.
+        return g.kind == KOS_GRANT_WATCHER or (client and record(g.target).phase != Phase::GONE);
+    }
+
     int Walk::mint_copies(Start& s)
     {
         kos_table_task const& t = tasks_[s.task];
         for (uint16_t k = 0; k < t.grant_count; k++)
         {
             kos_table_grant const& g = grants_[t.first_grant + k];
+            if (not minted(g))
+            {
+                continue;
+            }
             int rc = 0;
             if (g.kind == KOS_GRANT_WATCHER)
             {
                 s.step = "kos_notify_badge";
                 rc = kos_notify_badge(record(g.target).notify, g.badge - 1u, &s.badged[s.badged_count]);
             }
-            else if (g.kind == KOS_GRANT_STDOUT or (g.kind == KOS_GRANT_ENDPOINT_USE and g.badge != KOS_BADGE_NONE))
-            {
-                s.step = "kos_endpoint_badge";
-                rc = kos_endpoint_badge(record(g.target).endpoint, g.badge, &s.badged[s.badged_count]);
-            }
-            else if (g.kind == KOS_GRANT_HOLD_USE)
-            {
-                s.step = "kos_endpoint_badge";
-                rc = kos_endpoint_badge(record(g.target).hold, g.badge, &s.badged[s.badged_count]);
-            }
             else
             {
-                continue;
+                s.step = "kos_endpoint_badge";
+                rc = kos_endpoint_badge(used(g), g.badge, &s.badged[s.badged_count]);
             }
             if (rc != 0)
             {
@@ -662,6 +615,15 @@ namespace kickos::init
             s.badged_count++;
         }
         return 0;
+    }
+
+    kos_cap_t Walk::used(kos_table_grant const& g)
+    {
+        if (g.kind == KOS_GRANT_HOLD_USE)
+        {
+            return record(g.target).hold;
+        }
+        return record(g.target).endpoint;
     }
 
     int Walk::create(Start& s)
@@ -701,10 +663,19 @@ namespace kickos::init
                 }
                 window_count++;
             }
+            kos_cap_t copy = KOS_CAP_NONE;
+            if (minted(g))
+            {
+                copy = s.badged[badged];
+                badged++;
+            }
+            else if (g.kind == KOS_GRANT_STDOUT or g.kind == KOS_GRANT_HOLD_USE or g.kind == KOS_GRANT_ENDPOINT_USE)
+            {
+                copy = used(g);
+            }
             if (g.kind == KOS_GRANT_STDOUT)
             {
-                own_stdout = s.badged[badged];
-                badged++;
+                own_stdout = copy;
             }
             if (g.cap_slot == KOS_TABLE_NONE)
             {
@@ -722,16 +693,9 @@ namespace kickos::init
                 c.source_cap = r.hold;
                 c.rights_mask = KOS_CAP_WAIT;
             }
-            else if (g.kind == KOS_GRANT_WATCHER or g.kind == KOS_GRANT_HOLD_USE
-                     or (g.kind == KOS_GRANT_ENDPOINT_USE and g.badge != KOS_BADGE_NONE))
+            else if (copy != KOS_CAP_NONE)
             {
-                c.source_cap = s.badged[badged];
-                c.rights_mask = KOS_CAP_SIGNAL;
-                badged++;
-            }
-            else if (g.kind == KOS_GRANT_ENDPOINT_USE)
-            {
-                c.source_cap = record(g.target).endpoint;
+                c.source_cap = copy;
                 c.rights_mask = KOS_CAP_SIGNAL;
             }
             else if (g.kind == KOS_GRANT_NOTIFICATION)
@@ -822,9 +786,10 @@ namespace kickos::init
         {
             check(waited, "kos_notify_wait", KOS_TABLE_NONE);
         }
+        retry_ = false;
 
         // The state says what happened and the bit only where to look: one wake may carry an
-        // end, a death and a readiness, and tasks share a bit.
+        // end and a death, and tasks share a bit.
         bool ending = false;
         int ends_status = 0;
         for (uint16_t i = 0; i < header_->task_count; i++)
@@ -860,22 +825,17 @@ namespace kickos::init
                 ends_status = status;
                 continue;
             }
+            if (i == console_ and proving_)
+            {
+                prove(i, state, status);
+                continue;
+            }
+            // Where it has ended and is not dead its members are stopped, and the DEAD bit follows their sweeps.
             if ((state & KOS_TASK_DEAD) != 0)
             {
                 check(kos_task_kill(r.handle), "kos_task_kill", i);
                 report(Report::Kind::RELEASED, i, nullptr, 0);
                 death(i);
-                continue;
-            }
-            // Ended and not dead: its members are stopped, and the DEAD bit follows their sweeps.
-            if (ended)
-            {
-                r.ready = KOS_TASK_NONE;
-                continue;
-            }
-            if ((state & KOS_TASK_READY) != 0)
-            {
-                r.ready = r.handle;
             }
         }
 
@@ -890,7 +850,6 @@ namespace kickos::init
     {
         TaskRecord& r = record(i);
         r.handle = KOS_TASK_NONE;
-        r.ready = KOS_TASK_NONE;
         if (r.deaths != UINT32_MAX)
         {
             r.deaths++;
@@ -912,9 +871,12 @@ namespace kickos::init
         if (r.phase == Phase::GONE)
         {
             drop(i);
+            // It failed its last start: wake() takes every other end of it.
+            if (i == ends_)
+            {
+                end(KOS_EXIT_CANCELLED);
+            }
         }
-        propagate();
-        end_if_cancelled();
     }
 
     StatusFields status_of(TaskRecord const& record)
@@ -923,13 +885,9 @@ namespace kickos::init
         fields.deaths = record.deaths;
         fields.restarts_left = record.restarts_left;
         fields.state = 0u;
-        if (not dead_for_good(record.phase))
+        if (record.phase != Phase::GONE)
         {
             fields.state = STATUS_ALIVE;
-        }
-        if (record.phase == Phase::DOWN)
-        {
-            fields.state = STATUS_DEPENDENCY_DOWN;
         }
         return fields;
     }
@@ -952,6 +910,11 @@ namespace kickos::init
 
     void Walk::report(Report::Kind kind, uint16_t task, char const* step, int rc)
     {
+        if (report_count_ == REPORTS and proving_)
+        {
+            lost_++;
+            return;
+        }
         if (report_count_ == REPORTS)
         {
             flush();
@@ -986,6 +949,13 @@ namespace kickos::init
             say(m);
         }
         report_count_ = 0;
+        if (lost_ != 0)
+        {
+            Message m;
+            m.add("init: ").add(lost_).add(" more lines lost while the console started");
+            say(m);
+            lost_ = 0;
+        }
     }
 
     void Walk::tell(uint16_t i)
@@ -1015,15 +985,14 @@ namespace kickos::init
     void Walk::drop(uint16_t i)
     {
         TaskRecord& r = record(i);
+        // Kept for a client still to be started, whose calls are refused as those of one that runs.
         if (r.endpoint != KOS_CAP_NONE)
         {
-            close(r.endpoint, "kos_handle_close of the endpoint", i);
-            r.endpoint = KOS_CAP_NONE;
+            check(kos_cap_narrow(r.endpoint, CLIENTS), "kos_cap_narrow of the endpoint", i);
         }
         if (r.hold != KOS_CAP_NONE)
         {
-            close(r.hold, "kos_handle_close of the hold endpoint", i);
-            r.hold = KOS_CAP_NONE;
+            check(kos_cap_narrow(r.hold, CLIENTS), "kos_cap_narrow of the hold endpoint", i);
         }
         narrow_crossing(i, false);
     }
@@ -1031,10 +1000,10 @@ namespace kickos::init
     void Walk::narrow_crossing(uint16_t i, bool restartable)
     {
         // SIGNAL stays: a task of this node that uses the crossing is delegated from this copy.
-        uint32_t mask = KOS_CAP_SIGNAL | KOS_CAP_TRANSFER;
+        uint32_t mask = CLIENTS;
         if (restartable)
         {
-            mask = mask | KOS_CAP_HANDOUT;
+            mask = KEPT;
         }
         kos_table_task const& t = tasks_[i];
         for (uint16_t k = 0; k < t.grant_count; k++)
@@ -1048,48 +1017,15 @@ namespace kickos::init
         }
     }
 
-    void Walk::propagate()
-    {
-        // Uses point backward, so one pass in file order reaches every dependant in turn.
-        for (uint16_t i = 0; i < header_->task_count; i++)
-        {
-            TaskRecord& r = record(i);
-            if (r.phase != Phase::WAITING and r.phase != Phase::STARTWAIT)
-            {
-                continue;
-            }
-            kos_table_task const& t = tasks_[i];
-            for (uint16_t k = 0; k < t.use_count; k++)
-            {
-                if (dead_for_good(record(refs_[t.first_use + k].task).phase))
-                {
-                    unpark(i);
-                    r.phase = Phase::DOWN;
-                    write_status(i);
-                    tell(i);
-                    drop(i);
-                    break;
-                }
-            }
-        }
-    }
-
-    void Walk::end_if_cancelled()
-    {
-        // The task `ends` names failed its last start, or a server it uses is gone: wake() and
-        // start() take every other end of it.
-        if (ends_ != KOS_TABLE_NONE and dead_for_good(record(ends_).phase))
-        {
-            end(KOS_EXIT_CANCELLED);
-        }
-    }
-
     void Walk::end(int status)
     {
-        flush();
-        if (console_ != KOS_TABLE_NONE)
+        if (not proving_)
         {
-            (void)kos_console_flush(kos::after(CONSOLE_WAIT));
+            flush();
+            if (console_ != KOS_TABLE_NONE)
+            {
+                (void)kos_console_flush(kos::after(CONSOLE_WAIT));
+            }
         }
         Message answer;
         refused("kos_shutdown", KOS_TABLE_NONE,

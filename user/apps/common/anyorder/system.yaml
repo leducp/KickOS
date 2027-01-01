@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# main watches three tasks declared below it. The two tasks of each pair use each other, and `alone` uses and prints to
+# the path it serves itself.
+
+version: 1
+stdout: kernel
+ends: main
+
+shared:
+  - name: /shm/anyorder # anyorder.h
+    size: 160
+    cache: cached
+
+tasks:
+  - name: main
+    program: main
+    priority: 2
+    watches: [server0, server1, alone]
+    maps: { /shm/anyorder: ro }
+
+  - name: client0
+    program: anyorder_peer
+    args: [client, /svc/client0, /svc/server0, "0"]
+    serves: /svc/client0
+    uses: [{ path: /svc/server0, rights: [write] }]
+    maps: { /shm/anyorder: rw }
+    priority: 4
+    budgets: { threads: 1 }
+
+  - name: server0
+    program: anyorder_peer
+    args: [server, /svc/server0, /svc/client0, "1"]
+    serves: /svc/server0
+    uses: [{ path: /svc/client0, rights: [write] }]
+    maps: { /shm/anyorder: rw }
+    priority: 5
+    restart: { max: 2 }
+    budgets: { threads: 1 }
+
+  - name: server1
+    program: anyorder_peer
+    args: [server, /svc/server1, /svc/client1, "2"]
+    serves: /svc/server1
+    uses: [/svc/client1]
+    maps: { /shm/anyorder: rw }
+    priority: 5
+    restart: { max: 2 }
+    budgets: { threads: 1 }
+
+  - name: client1
+    program: anyorder_peer
+    args: [client, /svc/client1, /svc/server1, "3"]
+    serves: /svc/client1
+    uses: [/svc/server1]
+    maps: { /shm/anyorder: rw }
+    priority: 4
+    budgets: { threads: 1 }
+
+  - name: alone
+    program: anyorder_peer
+    args: [alone, /svc/alone, /svc/alone, "4"]
+    serves: /svc/alone
+    uses: [/svc/alone]
+    stdout: /svc/alone
+    maps: { /shm/anyorder: rw }
+    priority: 4
+    budgets: { threads: 2 }

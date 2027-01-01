@@ -160,7 +160,6 @@ namespace
         ASSERT_EQ(seam::task_status(seam::task("health"), 1, &st), 0);
         EXPECT_STREQ(st.name, "sensor");
         EXPECT_FALSE(st.alive);
-        EXPECT_FALSE(st.dependency_down);
         EXPECT_EQ(st.deaths, 3u);
         EXPECT_EQ(seam::task_status(seam::task("health"), 2, &st), -KOS_EINVAL);
     }

@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The init's walk over the emitted table (docs/design-m10-composition.md, "The init's walk"): what it holds
-// from boot, the start of each task once the servers it uses are ready, each death and readiness
-// the kernel reports, and the end of the system.
+// from boot, the start of each task in file order, each death the kernel reports, and the end of the
+// system.
 
 #ifndef KICKOS_SYSTEM_INIT_COMPOSE_WALK_H
 #define KICKOS_SYSTEM_INIT_COMPOSE_WALK_H
@@ -35,16 +35,14 @@ namespace kickos::init
         WAITING,   // never started, or dead with a restart to come
         RUNNING,   // `handle` names its instance
         STARTWAIT, // a past incarnation in the way of its start, which `startwait` reports gone
-        GONE,      // dead for good
-        DOWN       // dependency-down: a server it uses is gone, so it never starts
+        GONE       // dead for good
     };
 
     // One task's record in the private block.
     struct TaskRecord
     {
         kos_task_t handle;  // the current instance, or KOS_TASK_NONE
-        kos_task_t ready;   // the instance that last became ready and has not ended since
-        kos_cap_t endpoint; // the endpoint it serves, kept with HANDOUT
+        kos_cap_t endpoint; // the endpoint it serves, kept for life, with HANDOUT until it is GONE
         kos_cap_t hold;     // a bus service's second one, kept likewise
         kos_cap_t notify;   // a watcher's notification
         kos_cap_t startwait; // the INSTANCE watch a STARTWAIT record holds, or KOS_CAP_NONE
@@ -92,8 +90,8 @@ namespace kickos::init
         [[noreturn]] void refused(char const* step, uint16_t task, char const* answer) const;
         // Refuses with `rc` unless it is 0.
         void check(int rc, char const* step, uint16_t task) const;
-        // Watches task `i`'s instance `handle` into `copy`: its end, its death and, for a task
-        // serving an endpoint, its readiness. kos_watch's answer.
+        // Watches task `i`'s instance `handle` into `copy`: its end, its death and, for the task that
+        // takes the console, its readiness. kos_watch's answer.
         int watch(uint16_t i, kos_task_t handle, kos_cap_t copy);
         // After a refused start of task `i`: arms its INSTANCE watch into `copy`. PARKED with the watch
         // in the record, 0 where nothing is in the way, or the watch's refusal.
@@ -132,9 +130,8 @@ namespace kickos::init
 
         void boot();
         void check_crossings(uint16_t i);
+        // Starts each task that is due, in file order, up to the console while it is not proven.
         void scan();
-        bool startable(uint16_t i);
-        bool serving(uint16_t i);
         void start(uint16_t i);
         // One try at creating task `i`, holding nothing of its own after: 0 with *out, or the refusal
         // of the kernel call *step.
@@ -142,12 +139,14 @@ namespace kickos::init
         // Arms the watch of each AMP node the task watches, on its own notification.
         int watch_nodes(Start& s);
         int take_lines(Start& s);
-        // Past the create of the task that takes the console: waits on its watch, armed through `badged`,
-        // until the task `handle` receives, or is dead: false, with the status it ended with. An ended task
-        // is waited to its death, so its failed start is reported once the kernel has its console back.
-        bool prove(uint16_t i, kos_task_t handle, kos_cap_t badged, int* status);
-        // A copy for each badged use, for its own standard output and for each task that watches what this
-        // one serves.
+        // What a wake says of the task `i` that takes the console before its first receive: once it receives the
+        // later starts go on, and its death is a failed start, reported once the kernel has its console back.
+        void prove(uint16_t i, int state, int status);
+        // Whether a start mints a copy for grant `g`: a badged use, its own standard output, or the signal of a
+        // task that watches what it serves.
+        bool minted(kos_table_grant const& g);
+        // What the init keeps of the endpoint a use, or a standard output, `g` names.
+        kos_cap_t used(kos_table_grant const& g);
         int mint_copies(Start& s);
         // The rights of task `i` over its own notification.
         uint8_t events_rights(uint16_t i) const;
@@ -163,8 +162,6 @@ namespace kickos::init
         void flush();
         void drop(uint16_t i);
         void narrow_crossing(uint16_t i, bool restartable);
-        void propagate();
-        void end_if_cancelled();
         [[noreturn]] void end(int status);
         void close(kos_cap_t cap, char const* step, uint16_t task);
         // A new endpoint of task `i`, narrowed to what the init keeps for life.
@@ -186,8 +183,12 @@ namespace kickos::init
         PrivateRecord* private_;
         Report reports_[REPORTS];
         uint16_t report_count_;
-        // A failed start of this pass left a restart, which no event announces.
+        // The reports dropped on a full queue while no line could be sent.
+        int lost_;
+        // A failed start left a restart, which no event announces.
         bool retry_;
+        // The console is handed over and its task has not received yet: no later task starts.
+        bool proving_;
     };
 }
 

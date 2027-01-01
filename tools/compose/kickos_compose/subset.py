@@ -43,7 +43,7 @@ RULES = (
     "form.duplicate-entry", "form.scope",
     "name.board-unknown", "name.board-ambiguous", "name.cluster-unknown", "name.device-unknown",
     "name.line-unknown", "name.right-unknown", "name.namespace", "name.reserved", "name.duplicate",
-    "order.undeclared", "order.forward",
+    "order.undeclared",
     "ownership.device", "ownership.line", "ownership.gate", "ownership.kernel", "ownership.console",
     "ownership.pin",
     "encoding.window", "encoding.budget", "encoding.page", "encoding.table",

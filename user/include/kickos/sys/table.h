@@ -122,8 +122,6 @@ struct kos_table_task
     uint16_t first_grant;
     uint16_t grant_count;
     uint16_t cap_grant_count;
-    uint16_t first_use; // ref[]: the tasks whose endpoints it uses, its own standard output's included
-    uint16_t use_count;
     uint16_t first_watch; // ref[]: the tasks and AMP nodes it watches
     uint16_t watch_count;
     uint16_t first_pin; // pin[]: the pins the init gives it
@@ -132,6 +130,7 @@ struct kos_table_task
     uint8_t ceiling; // the highest priority the task's threads may take, at least `priority`
     uint8_t cap_slots; // the slots of its capability table
     uint8_t restart_max; // or KOS_RESTART_ALWAYS
+    uint32_t rsv0;
 };
 
 // The argv of a task whose composition states `args`, its name first, as KOS_SYS_TASK_CREATE takes
@@ -168,7 +167,7 @@ struct kos_table_grant
 
 struct kos_table_ref
 {
-    uint32_t name; // the path used, or what `watches` names: a task, a path or an AMP node
+    uint32_t name; // what `watches` names: a task, a path or an AMP node
     uint16_t task; // KOS_TABLE_NONE for a watched AMP node
     uint16_t node; // that AMP node's index, else 0
 };
@@ -244,24 +243,21 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_task, grant_count) == 36,
                   "task.grant_count (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, cap_grant_count) == 38,
                   "task.cap_grant_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_use) == 40,
-                  "task.first_use (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, use_count) == 42,
-                  "task.use_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_watch) == 44,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_watch) == 40,
                   "task.first_watch (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, watch_count) == 46,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, watch_count) == 42,
                   "task.watch_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_pin) == 48,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_pin) == 44,
                   "task.first_pin (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, pin_count) == 50,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, pin_count) == 46,
                   "task.pin_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, priority) == 52, "task.priority (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, ceiling) == 53, "task.ceiling (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, cap_slots) == 54,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, priority) == 48, "task.priority (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, ceiling) == 49, "task.ceiling (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, cap_slots) == 50,
                   "task.cap_slots (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, restart_max) == 55,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, restart_max) == 51,
                   "task.restart_max (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, rsv0) == 52, "task.rsv0 (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_grant) == 40, "a grant is 40 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, kind) == 0, "grant.kind (table layout)");

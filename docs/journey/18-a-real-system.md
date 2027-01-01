@@ -282,7 +282,7 @@ service](../reference/architecture.md#driver-packaging-class-versus-service)
 
 The init is the first unprivileged program; it holds every authority bit and hands them down
 ([08, Stop 4](08-spawn-and-caps.md)). `Walk::run` is three steps in a loop: `boot` once, then
-`scan` (start what can start) and `wake` (sleep until a task changes state).
+`scan` (start each task that is due) and `wake` (sleep until a task changes state).
 
 `Walk::boot` creates the endpoint before any task exists, one for every task with a `KOS_GRANT_ENDPOINT_SERVE`,
 and a second one where the task also has a `KOS_GRANT_HOLD_SERVE`. Then it **narrows** its own capability on it
@@ -290,7 +290,7 @@ to `KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | KOS_CAP_HANDOUT`: the init can call, can
 hand out the rights it no longer holds, but it can never receive. So the driver will be the endpoint's only
 receiver. That matters again in Stop 12.
 
-`Walk::scan` goes through the tasks in file order. The driver uses nothing, so it starts first.
+`Walk::scan` goes through the tasks in file order. The driver is first in this one.
 `Walk::create` turns its grants into one `kos_task_create`: a capability on each of the two endpoints with
 `KOS_CAP_WAIT` alone (the init can hand out a right it does not hold because it kept
 `KOS_CAP_HANDOUT`), the two windows, the task's pins and its `args`. The kernel seats the window
@@ -421,8 +421,7 @@ DSPI0 register map](../reference/bus-service.md)
 
 ### Stop 5: the driver parks in its receive, and the init starts the client
 **Where:** `system/service/spi/spi.cc`, `run`; `kernel/task/task.cc`,
-`task_note_receive`; `system/init/compose/walk.cc`, `Walk::wake`, `Walk::startable`,
-`Walk::serving`, `Walk::create`
+`task_note_receive`; `system/init/compose/walk.cc`, `Walk::scan`, `Walk::create`
 
 The bus is open. The driver enters `run` and never leaves it while the system runs:
 
@@ -462,12 +461,13 @@ remembers from a request to the next: it keeps nothing of its clients or of thei
 
 Parking is also the driver's signal that it is ready, as it is for any program that serves a path. The
 declaration names the endpoint as the task's ready one, so the first time a member of the task waits on it,
-`task_note_receive` marks the task ready and raises the init's watch bit. The init, asleep in `Walk::wake`,
-reads the task's state, sees `KOS_TASK_READY`, and records it.
+`task_note_receive` marks the task ready, which a watch may ask for. The init asks for it of one task, the one that
+takes the console: it waits for no other server.
 
-On the next `Walk::scan`, `Walk::startable` lets the client start: every task it `uses` is now `serving`. This
-is what the composition's `uses:` line buys. A client is never started against an endpoint nobody receives on,
-so its first call cannot meet an empty endpoint. `Walk::create` turns each of its two grants into a delegated
+The driver outranks the init, so on this one core the init goes on with `Walk::scan` once the driver has parked, and
+starts the client. Were the client first in the file, or the driver on another core and slower, nothing would
+change for it: the init made the endpoint in `boot`, so a call sent there before the driver receives waits in the
+kernel. `Walk::create` turns each of its two grants into a delegated
 capability: source a copy of the init's endpoint capability that carries the client's badge, rights mask
 `KOS_CAP_SIGNAL`, landing at slots `KOS_SPAWN_DELEGATED_CAP0 + 0` and `+ 1`. The client cannot receive on either
 endpoint, and since its copies carry no `KOS_CAP_TRANSFER`, it cannot pass them on.
@@ -917,7 +917,7 @@ are not symmetric)](../reference/ipc-call-reply.md), [09](09-fault-and-kill.md)
 ### Stop 12: when the driver dies
 **Where:** `system/service/spi/spi.cc`, `end`; `kernel/syscall/cap.cc`, `cap_teardown`, `reply_orphan_one`,
 `endpoint_rights_dropped`, `refuse_senders`; `kernel/include/kickos/endpoint.h`, `endpoint_servable`;
-`system/init/compose/walk.cc`, `Walk::wake`, `Walk::death`, `Walk::drop`, `Walk::propagate`
+`system/init/compose/walk.cc`, `Walk::wake`, `Walk::death`, `Walk::drop`
 
 A driver that cannot go on ends as any program does: `end` calls `exit` with the errno as its status. A refused
 open in Stop 4 takes that road, and so does a receive refused for a reason of the driver's own. A driver with a bug
@@ -939,11 +939,11 @@ had not ([09, Stop 7](09-fault-and-kill.md)). Two things matter to the client.
 
 Then the init wakes. `Walk::wake` sees `KOS_TASK_DEAD`, kills the task to reclaim it, and calls
 `Walk::death`. This composition sets no `restart:` on the driver, so its `restart_max` is 0: the
-task goes to the `GONE` phase, and `Walk::drop` closes the init's own capability on the endpoint.
+task goes to the `GONE` phase, and `Walk::drop` narrows the init's own capability on the endpoint.
 That was the last `HANDOUT`, so no receiver can ever be seated on this endpoint again: it is dead
 for good. `endpoint_rights_dropped` calls `refuse_senders`, which answers every parked caller
-`-KOS_ECONNREFUSED`, and every later call gets the same answer at once, whatever its deadline. `Walk::propagate` would mark a task still waiting to start on this
-service as `DOWN`; the client is already running, so it learns from its calls instead.
+`-KOS_ECONNREFUSED`, and every later call gets the same answer at once, whatever its deadline. A client the init
+started only now would get the same answer.
 
 What the client sees, through the class, is the kernel's code unchanged: `reply_payload` returns
 `rc` when it is negative. So `kos_spi_transfer` returns `-32` (`-KOS_EPIPE`) for the call in

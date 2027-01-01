@@ -4,7 +4,7 @@
 #
 # A console's program that cannot open its UART, for progconsole_badname (user/apps/common/progconsole)
 # under QEMU. It ends before it serves, at its start and at its one restart, and each time the kernel takes
-# the console back: the init's reason for both must reach the wire, no client may run, and the system ends.
+# the console back: the init's reason for both must reach the wire, its client is refused, and the system ends.
 #
 #   check_progconsole_badname.sh <image>
 
@@ -19,8 +19,6 @@ _n="$(count_of "$_why")" || _n=0
 [ "$_n" -eq 2 ] || fail "the init said why the console failed $_n time(s), and it failed twice"
 _n="$(count_of 'kernel: console driver task ended, console reclaimed')" || _n=0
 [ "$_n" -eq 2 ] || fail "the kernel took the console back $_n time(s), and it was handed over twice"
-if has_e '\[progconsole\]'; then
-    fail "a client ran on a console nobody serves"
-fi
+has_e '^\[progconsole\] ERROR: .* \(-111\)$' || fail "the client was not refused with ECONNREFUSED"
 [ "$RC" -ne 124 ] || fail "the system did not end"
 echo "PASS: a console that fails to start is taken back, and the init says why"

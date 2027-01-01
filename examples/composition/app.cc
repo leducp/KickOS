@@ -33,11 +33,12 @@ int main(int, char**)
 
     uint32_t last = 0;
     unsigned same = 0;
+    // The sensor may not be up yet: the first call waits for it.
+    kos_monotonic_t until = KOS_NEVER;
     while (true)
     {
         struct sample s = {};
-        int32_t const n = kos_call(sensor, &s, 0u, sizeof(s),
-                                   kos_after(kos_monotonic_now(), kos_us(CALL_TIMEOUT_US)));
+        int32_t const n = kos_call(sensor, &s, 0u, sizeof(s), until);
         // No answer is ever a park: each code says what became of the request. A motor
         // controller would brake on both.
         if (n == -KOS_EPIPE)
@@ -71,5 +72,6 @@ int main(int, char**)
             printf("sensor: %lu\n", static_cast<unsigned long>(s.value));
         }
         kos_sleep_for(kos_ns(PERIOD_NS));
+        until = kos_after(kos_monotonic_now(), kos_us(CALL_TIMEOUT_US));
     }
 }

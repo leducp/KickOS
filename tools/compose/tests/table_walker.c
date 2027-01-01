@@ -133,9 +133,9 @@ int main(int argc, char** argv)
         print_bits("flags", t->flags, task_flag_names);
         printf(" core_mask=0x%" PRIX32, t->core_mask);
         print_bits("authority", t->authority, authority_names);
-        printf(" grants=%u+%u cap_grants=%u uses=%u+%u watches=%u+%u", (unsigned)t->first_grant,
-               (unsigned)t->grant_count, (unsigned)t->cap_grant_count, (unsigned)t->first_use,
-               (unsigned)t->use_count, (unsigned)t->first_watch, (unsigned)t->watch_count);
+        printf(" grants=%u+%u cap_grants=%u watches=%u+%u", (unsigned)t->first_grant,
+               (unsigned)t->grant_count, (unsigned)t->cap_grant_count, (unsigned)t->first_watch,
+               (unsigned)t->watch_count);
         printf(" pins=%u+%u", (unsigned)t->first_pin, (unsigned)t->pin_count);
         printf(" program=%s\n", text_at(strings, h->strings_size, t->program));
     }

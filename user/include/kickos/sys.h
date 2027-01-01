@@ -737,10 +737,9 @@ int kos_find_watcher(uint32_t i, kos_cap_t* out, uint32_t* badge);
 struct kos_task_status
 {
     char const* name;     // in the table
-    bool alive;           // running, or a restart of it is coming
+    bool alive;           // running, or a start of it is coming
     uint32_t deaths;      // stops at UINT32_MAX
     uint8_t restarts_left; // KOS_RESTART_ALWAYS (<kickos/sys/table.h>) for `restart: always`, whatever the deaths
-    bool dependency_down; // never started: a server it uses is dead for good
 };
 
 // The i-th task the caller's declaration watches, the one bit i of /self/events stands for, or the

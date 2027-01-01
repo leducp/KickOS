@@ -9,16 +9,15 @@
 #
 # Admission refuses, each refusal naming its rule:
 #   * a field the schema does not know, and a required one missing;
-#   * a path in `uses` that no task declared above it serves, and a `watches` naming a task not
-#     declared above it, so references point backward and nothing is solved; ready tasks start
-#     in file order, and one waiting on a server is skipped and revisited;
+#   * a path in `uses` that no task serves, and a `watches` naming no task. Tasks start in file
+#     order, and one may use or watch another further down;
 #   * a device window or interrupt line held by two tasks, and the board's console device
 #     granted to any task but the one `stdout` names;
 #   * a use of a bus that names no `chip_selects` where another use of it does, and one the board does not
 #     wire to it;
 #   * a grant the platform cannot enforce, unless the limitation the chip file names is listed
 #     under `accepts`;
-#   * a task writing stdout declared before the task `stdout` names;
+#   * a server that the task `stdout` names uses, declared below it: the init waits for that task;
 #   * a priority outside the kernel build's range, a `ceiling` below its task's
 #     `priority`, and counts and sizes past what the kernel build exports, a supply
 #     refusal naming the Kconfig knob that would have to grow.

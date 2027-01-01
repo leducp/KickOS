@@ -58,8 +58,6 @@ DEATH_LINE='init: `console` is dead and released'
 FAILED_LINE='init: `console` failed to start: it ended with status 1 before its first receive'
 RECLAIMED_LINE='kernel: console driver task ended, console reclaimed'
 RECORD="$(thread_fault_re dfault)"
-# KOS_EXIT_CANCELLED, the status a system ends with when the task it ends on never ran.
-CANCELLED_STATUS=130
 
 CASE="the driver ends after one line"
 boot "$SERVED"
@@ -77,19 +75,16 @@ in_order '\[testcon\] served its last line' "$RECLAIMED_LINE" "the console was r
 in_order "$RECLAIMED_LINE" "$RECORD" "the record is not behind the reclaim"
 [ "$RC" -eq 0 ] || fail "$CASE: expected a clean exit 0, got $RC (drvdeath/main.cc names each status)"
 
-# The init counts a failed start and, with no restart, marks main, which uses the console,
-# dependency-down: no app runs on a console nobody serves. The init says why on the console the
-# kernel took back.
+# The init counts a failed start, says why on the console the kernel took back, and then starts main, whose
+# prints go there too.
 CASE="the driver ends before it receives"
 boot "$UNSERVED"
 once '\[testcon\] ending before its first receive' "the driver's last word"
 once "$FAILED_LINE" "the init's line on the failed start"
 once "$RECLAIMED_LINE" "the kernel's line on the driver's death"
-if has '\[drvdeath\]'; then
-    fail "$CASE: the app ran anyway, on a console with no driver; the failure was not loud"
-fi
-[ "$RC" -eq "$CANCELLED_STATUS" ] \
-  || fail "$CASE: expected KOS_EXIT_CANCELLED ($CANCELLED_STATUS) from a main that never ran, got $RC"
+once '\[drvdeath\] a print with no driver' "the app's print"
+in_order "$RECLAIMED_LINE" '\[drvdeath\] a print with no driver' "the app ran before the driver had ended"
+[ "$RC" -eq 0 ] || fail "$CASE: expected a clean exit 0, got $RC (drvdeath/unserved.cc names each status)"
 
 # The receiver's end alone is no death: the console stays the driver's, a non-blocking write is
 # refused at once, a blocking writer parks, and a thread faulting in a task of its own leaves its
@@ -118,4 +113,4 @@ in_order '\[testcon\] released, ending its task' "$RECORD" "the held record reac
 in_order "$RECORD" "$RECLAIMED_LINE" "the kernel's line on the driver's death came before the held record it follows"
 [ "$RC" -eq 0 ] || fail "$CASE: expected a clean exit 0, got $RC (drvdeath/main.cc names each status)"
 
-echo "PASS: the console returns to the kernel when its driver's task ends, a failed start ends the system, a driver with no receiver parks its writers, and a record held for it is written at its task's end"
+echo "PASS: the console returns to the kernel when its driver's task ends, a failed start leaves its clients the kernel console, a driver with no receiver parks its writers, and a record held for it is written at its task's end"

@@ -46,6 +46,18 @@ namespace
         return c.args.at(i) - c.at;
     }
 
+    uint32_t rights_of(kos_cap_t cap)
+    {
+        for (fake::Cap const& c : fake::table())
+        {
+            if (c.handle == cap)
+            {
+                return c.rights;
+            }
+        }
+        return 0u;
+    }
+
     // The calls of the `n`-th start of the console `name`, from its hand-over up to the first read of the
     // task's state.
     std::vector<std::string> start_of(char const* name, size_t n)
@@ -91,15 +103,16 @@ namespace
     }
 
     // The console handed over, its line claimed and bound to its bit, the create, what the start made closed,
-    // the WAIT the hand-over seated dropped, and the task watched and proven.
+    // the WAIT the hand-over seated dropped, the task watched, and waited for.
     std::vector<std::string> const CONSOLE_START = {
         "kos_console_publish", "kos_irq_claim", "kos_notify_badge", "kos_watch", "kos_handle_close",
-        "kos_task_create", "kos_handle_close", "kos_cap_narrow", "kos_watch", "kos_task_state"};
+        "kos_task_create", "kos_handle_close", "kos_cap_narrow", "kos_watch", "kos_handle_close", "kos_notify_wait",
+        "kos_task_state"};
     // The same above one core, where the init pinned itself to the line's core first.
     std::vector<std::string> const PINNED_START = {
         "kos_console_publish", "kos_irq_claim", "kos_notify_badge", "kos_watch", "kos_handle_close",
         "kos_task_create", "kos_handle_close", "kos_cap_narrow", "kos_thread_affinity", "kos_watch",
-        "kos_task_state"};
+        "kos_handle_close", "kos_notify_wait", "kos_task_state"};
 
     // The init's capability on the endpoint the console's receiver holds.
     fake::Cap const* console_endpoint()
@@ -183,16 +196,20 @@ namespace
         EXPECT_EQ(spi.state, 0u);
         EXPECT_TRUE(fake::spawned("spi0").empty());
         EXPECT_TRUE(fake::slays().empty()) << "a refused create leaves no task to slay";
-        EXPECT_EQ(status("sensor").state, kickos::init::STATUS_DEPENDENCY_DOWN);
-        // health watches spi0 at bit 0 and sensor at bit 1, told of each.
-        EXPECT_EQ(fake::calls_of("kos_notify").size(), 5u);
+        EXPECT_EQ(fake::spawned("sensor").size(), 1u) << "its client runs without it";
+        EXPECT_EQ(fake::calls_of("kos_notify").size(), 4u) << "health, which watches spi0, told of each";
         EXPECT_NE(fake::console().find("init: `spi0` failed to start: kos_task_create answered -12\n"),
                   std::string::npos)
             << fake::console();
-        // What spi0 served, the bus and its hold endpoint, and what sensor would have are closed for good.
+        // The bus and its hold endpoint stay for its clients, and nobody can serve them any more.
+        kickos::init::TaskRecord const& bus = harness::record(harness::index_of(*system_, "spi0"));
+        for (kos_cap_t const kept : {bus.endpoint, bus.hold})
+        {
+            EXPECT_EQ(rights_of(kept), static_cast<uint32_t>(KOS_CAP_SIGNAL | KOS_CAP_TRANSFER));
+        }
         EXPECT_EQ(fake::calls_of("kos_handle_close").size(),
                   fake::calls_of("kos_notify_badge").size() + fake::calls_of("kos_endpoint_badge").size()
-                      + fake::calls_of("kos_irq_claim").size() + 3u)
+                      + fake::calls_of("kos_irq_claim").size())
             << "every copy and line a refused start made goes back";
     }
 
@@ -201,13 +218,14 @@ namespace
         use("golden_xmc");
         uint16_t const spi = harness::index_of(*system_, "spi0");
         fake::retire("spi0");
-        fake::script({[this, spi]
+        fake::script({step::nothing(),
+                      [this, spi]
                       {
                           EXPECT_EQ(harness::record(spi).phase, kickos::init::Phase::STARTWAIT);
                           EXPECT_EQ(harness::watches_held(), 1u);
                           EXPECT_TRUE(fake::spawned("spi0").empty());
                           EXPECT_EQ(status("spi0").state, kickos::init::STATUS_ALIVE);
-                          EXPECT_EQ(status("sensor").state, kickos::init::STATUS_ALIVE);
+                          EXPECT_EQ(fake::spawned("sensor").size(), 1u) << "its client waited with it";
                           fake::retired("spi0");
                       },
                       step::ready_all(), step::ready_all()});
@@ -309,18 +327,6 @@ namespace
         EXPECT_EQ(fake::releases().size(), 1u);
         EXPECT_TRUE(fake::slays().empty()) << "an ended task is never slain";
         EXPECT_EQ(status("drv").deaths, 1u);
-    }
-
-    uint32_t rights_of(kos_cap_t cap)
-    {
-        for (fake::Cap const& c : fake::table())
-        {
-            if (c.handle == cap)
-            {
-                return c.rights;
-            }
-        }
-        return 0u;
     }
 
     // A start that only waits on its instance's watch gives the console back and keeps no WAIT either.
@@ -471,18 +477,16 @@ namespace
         }
     }
 
-    // The handover's waits on the console's watch bit.
-    std::vector<fake::Call> handover_waits(uint16_t console)
+    bool every_wait_has_no_deadline()
     {
-        std::vector<fake::Call> out;
         for (fake::Call const& w : fake::calls_of("kos_notify_wait"))
         {
-            if (w.args[0] == (1u << (console % 32u)))
+            if (static_cast<int64_t>(w.args[1]) != KOS_NEVER.ns)
             {
-                out.push_back(w);
+                return false;
             }
         }
-        return out;
+        return true;
     }
 
     // No later start runs before the console is ready, however long its bring-up takes.
@@ -491,13 +495,10 @@ namespace
         fake::Config c = harness::config(systems::find(GetParam()));
         c.console_receives = false;
         use(GetParam(), c);
-        uint16_t const console = harness::index_of(*system_, "console");
         fake::script({[] { fake::advance(std::chrono::nanoseconds(std::chrono::seconds(10)).count()); }});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        std::vector<fake::Call> const waits = handover_waits(console);
-        ASSERT_FALSE(waits.empty());
-        EXPECT_EQ(static_cast<int64_t>(waits.back().args[1]), KOS_NEVER.ns);
+        EXPECT_TRUE(every_wait_has_no_deadline());
         EXPECT_TRUE(fake::slays().empty()) << "a slow bring-up was slain";
         EXPECT_EQ(fake::calls_of("kos_task_create").size(), 1u) << "a later task started before the console was ready";
         EXPECT_EQ(status("console").deaths, 0u);
@@ -522,13 +523,131 @@ namespace
         EXPECT_EQ(status("console").deaths, 0u);
     }
 
+    // While the console is not ready the init still serves the tasks above it, one the console may be calling
+    // included, and keeps its own lines, which would wait on that console.
+    TEST_F(Driver, a_server_above_the_console_is_restarted_while_the_console_is_not_ready)
+    {
+        fake::Config c = harness::config(systems::find("console_uses_log"));
+        c.console_receives = false;
+        use("console_uses_log", c);
+        fake::script({step::die("log"),
+                      []
+                      {
+                          EXPECT_EQ(fake::spawned("log").size(), 2u);
+                          EXPECT_EQ(fake::calls_of("kos_task_create").size(), 3u) << "a later task started";
+                          EXPECT_TRUE(fake::calls_of("kos_send").empty());
+                          fake::refuse_if("kos_task_create", -KOS_ENOMEM, 1,
+                                          [](fake::Call const& call) { return call.text == "log"; });
+                          fake::die("log");
+                      },
+                      []
+                      {
+                          // Its failed start is tried again at the next event or 100 ms later.
+                          EXPECT_EQ(fake::spawned("log").size(), 2u);
+                          EXPECT_EQ(fake::calls_of("kos_task_create").size(), 4u) << "a later task started";
+                          fake::set_console_receives(true);
+                      },
+                      step::nothing()});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+        EXPECT_EQ(fake::spawned("console").size(), 1u);
+        EXPECT_EQ(fake::spawned("app").size(), 1u) << "the walk went on past the handover";
+        EXPECT_FALSE(fake::calls_of("kos_send").empty()) << "the init never said that log died";
+    }
+
+    // No line can be sent before the console receives, and the init goes on without one.
+    TEST_F(Driver, reports_past_the_queue_are_dropped_and_counted_while_the_console_is_not_ready)
+    {
+        constexpr uint32_t DEATHS = 11;
+        harness::Patched patched{systems::find("console_uses_log")};
+        patched.task("log").restart_max = KOS_RESTART_ALWAYS;
+        use(patched);
+        fake::set_console_receives(false);
+        uint64_t const before = fake::now();
+        std::vector<step::Step> steps(DEATHS, step::die("log"));
+        steps.push_back([before]
+                        {
+                            EXPECT_EQ(fake::spawned("log").size(), DEATHS + 1u);
+                            EXPECT_TRUE(fake::calls_of("kos_send").empty());
+                            EXPECT_EQ(fake::now(), before) << "the init waited on the console";
+                            fake::set_console_receives(true);
+                        });
+        steps.push_back(step::nothing());
+        fake::script(steps);
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+        std::string const all = fake::console();
+        size_t lines = 0;
+        for (size_t at = all.find("`log` is dead"); at != std::string::npos; at = all.find("`log` is dead", at + 1u))
+        {
+            lines++;
+        }
+        EXPECT_EQ(lines, 8u) << all;
+        EXPECT_NE(all.find("init: 3 more lines lost while the console started\n"), std::string::npos) << all;
+    }
+
+    // The task `ends` names, above the console, returns before the console is ready.
+    TEST_F(Driver, the_end_of_the_system_waits_for_no_console_that_is_not_ready)
+    {
+        harness::Patched patched{systems::find("console_uses_log")};
+        patched.header().flags = KOS_TABLE_ENDS_TASK;
+        patched.header().ends_task = harness::index_of(patched.system(), "log");
+        use(patched);
+        fake::set_console_receives(false);
+        uint64_t const before = fake::now();
+        fake::script({step::end("log", KOS_EXIT_FAULT), step::die("log"), step::end("log", 0)});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::SHUTDOWN) << outcome.message;
+        EXPECT_EQ(outcome.status, 0);
+        EXPECT_TRUE(fake::calls_of("kos_send").empty());
+        EXPECT_TRUE(fake::calls_of("kos_call").empty());
+        EXPECT_EQ(fake::now(), before);
+    }
+
+    // A console that ends before it is ready at every start holds the later tasks back once, and its own
+    // restarts are paced.
+    TEST_P(Console, a_console_failing_every_start_always_holds_back_no_other)
+    {
+        constexpr uint32_t FAILURES = 5;
+        harness::Patched patched{systems::find(GetParam())};
+        patched.task("console").restart_max = KOS_RESTART_ALWAYS;
+        use(patched);
+        fake::set_console_receives(false);
+        std::vector<size_t> others;
+        std::vector<step::Step> steps;
+        for (uint32_t k = 0; k < FAILURES; k++)
+        {
+            steps.push_back([&others]
+                            {
+                                others.push_back(fake::spawned("sensor").size());
+                                if (fake::instance("console") != nullptr)
+                                {
+                                    fake::die("console");
+                                }
+                            });
+            steps.push_back(step::nothing());
+        }
+        fake::script(steps);
+        uint64_t const before = fake::now();
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+        ASSERT_EQ(others.size(), FAILURES);
+        EXPECT_EQ(others[0], 0u);
+        EXPECT_EQ(others[1], 1u) << "held back past the first failed start";
+        EXPECT_GE(status("console").deaths, 2u);
+        EXPECT_GE(fake::now() - before, 90000000u * (status("console").deaths - 1u)) << "restarted with no pause";
+        std::string const line = "init: `console` failed to start: ";
+        size_t const first = fake::console().find(line);
+        ASSERT_NE(first, std::string::npos) << fake::console();
+        EXPECT_EQ(fake::console().find(line, first + 1u), std::string::npos) << fake::console();
+    }
+
     TEST_P(Console, a_task_that_ends_before_it_is_ready_is_a_failed_start_reported_after_its_death)
     {
         harness::Patched patched{systems::find(GetParam())};
         patched.task("console").restart_max = 0u;
         use(patched);
         fake::set_console_receives(false);
-        uint16_t const console = harness::index_of(*system_, "console");
         fake::on_spawn = [](fake::Thread const&)
         {
             if (fake::instance("console") != nullptr)
@@ -558,9 +677,7 @@ namespace
             EXPECT_NE(calls[k].fn, "kos_task_kill") << "slain before its death";
             EXPECT_FALSE(calls[k].fn == "kos_send" and calls[k].args[1] != 0u) << "reported before its death";
         }
-        std::vector<fake::Call> const waits = handover_waits(console);
-        ASSERT_EQ(waits.size(), 2u) << "to the end, then to the death";
-        EXPECT_EQ(static_cast<int64_t>(waits[1].args[1]), KOS_NEVER.ns);
+        EXPECT_TRUE(every_wait_has_no_deadline());
         EXPECT_TRUE(probes().empty());
         EXPECT_EQ(status("console").deaths, 1u);
         EXPECT_EQ(status("console").state, 0u);

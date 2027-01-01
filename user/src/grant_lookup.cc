@@ -532,7 +532,6 @@ int kos_task_status(uint32_t i, struct kos_task_status* out)
     out->alive = (fields.state & kickos::init::STATUS_ALIVE) != 0u;
     out->deaths = fields.deaths;
     out->restarts_left = fields.restarts_left;
-    out->dependency_down = (fields.state & kickos::init::STATUS_DEPENDENCY_DOWN) != 0u;
     return 0;
 }
 

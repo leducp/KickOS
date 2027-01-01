@@ -72,7 +72,7 @@ driver_capture() {
             printf 'exits: refused\ntraps: refused\n'
         else
             printf 'watch: exits deaths 2 left 0 gone\nwatch: traps deaths 2 left 0 gone\n'
-            printf 'watch: fails deaths 2 left 0 gone\nwatch: fails_client deaths 0 left 0 down\n'
+            printf 'watch: fails deaths 2 left 0 gone\nfails: refused\n'
         fi
         _dc_i=$((_dc_i + 1))
     done

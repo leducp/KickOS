@@ -340,7 +340,7 @@ namespace
         seam::StatusBlock block(PAGE);
         as_health(block);
         write(block, "sensor", 1, 2, kickos::init::STATUS_ALIVE);
-        write(block, "app", 4, 0, kickos::init::STATUS_DEPENDENCY_DOWN);
+        write(block, "app", 4, 0, 0);
 
         struct kos_task_status st;
         ASSERT_EQ(seam::task_status(seam::task("health"), 0, &st), 0);
@@ -348,14 +348,12 @@ namespace
         EXPECT_FALSE(st.alive);
         EXPECT_EQ(st.deaths, 4u);
         EXPECT_EQ(st.restarts_left, 0u);
-        EXPECT_TRUE(st.dependency_down);
 
         ASSERT_EQ(seam::task_status(seam::task("health"), 1, &st), 0);
         EXPECT_STREQ(st.name, "sensor");
         EXPECT_TRUE(st.alive);
         EXPECT_EQ(st.deaths, 1u);
         EXPECT_EQ(st.restarts_left, 2u);
-        EXPECT_FALSE(st.dependency_down);
 
         EXPECT_TRUE(seam::sleeps.empty());
         EXPECT_EQ(seam::asked, (std::vector<uint32_t>{0u, 0u}));
