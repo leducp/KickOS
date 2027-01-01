@@ -562,7 +562,7 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 // INSTANCE watch is armed. Returns 0, or the first refusal in this order:
 //   -KOS_EINVAL     INSTANCE: `out_watch` null or misaligned.
 //   -KOS_EINVAL     an unknown kind, an event the kind does not define, an undefined flag bit in the
-//                   raw call, `events` 0 for INSTANCE, a TASK disarm naming a notification.
+//                   raw call, `events` 0 for INSTANCE.
 //   -KOS_EBADF      a stale task, or a capability naming nothing of the kind.
 //   -KOS_EPERM      TASK: a task the caller's does not own. INSTANCE: no KOS_AUTH_TASKS.
 //   -KOS_ENOENT     INSTANCE: no declaration of that number. NODE: no such node in the partition,
@@ -585,10 +585,10 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     DEAD once every member's teardown is done, and READY the first time a member waits to
 //     receive on the ready endpoint its declaration names. An event reported before the arming is
 //     raised at once. One watch per watched task, which the threads of the owner share: the last one
-//     armed replaces the one before, whichever thread armed it, and events 0 with KOS_CAP_NONE disarms
-//     it, and the task's slot being freed ends it, after the DEAD it asks for where a member was
-//     still tearing down. An owner's hold keeps the task's slot: release it with kos_task_kill
-//     before creating the next instance.
+//     armed replaces the one before, whichever thread armed it, events 0 takes the watch back and
+//     ignores `notify_cap`, and the task's slot being freed ends it, after the DEAD it asks for
+//     where a member was still tearing down. An owner's hold keeps the task's slot: release it
+//     with kos_task_kill before creating the next instance.
 //     `out_watch` may be NULL.
 //   KOS_WATCH_IRQ: `source` is a line capability with KOS_CAP_WAIT, the event
 //     KOS_IRQ_FIRED. The ISR raises the bit, one signaller among others on the object, so badge

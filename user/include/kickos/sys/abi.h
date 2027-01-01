@@ -228,7 +228,7 @@ typedef uint32_t kos_task_t;
 // Each line below gives a call's number and what its registers carry, in and out. What a call does,
 // its refusals and their order stand on its function in <kickos/sys.h>; a call with none says it
 // here. A struct or a flag further down says what its own fields refuse. An unknown number answers
-// -KOS_EINVAL, and so does an unknown enum kos_limit_kind.
+// -KOS_ENOSYS, and an unknown enum kos_limit_kind -KOS_EINVAL.
 // A VALUE is a status and one 32-bit answer in the 64-bit result: the status in the low half, and
 // where it is 0 the answer in the high half.
 enum kos_syscall_nr
@@ -306,12 +306,12 @@ enum kos_syscall_nr
     KOS_SYS_WITNESS_UACCESS = 80, // RESERVED for the uaccess witness (<kickos/sys/witness.h>):
                                  //   (op, uaddr, ns) -> the byte read, 0 after a write, or
                                  //   -KOS_EPERM (a caller without the whole authority word),
-                                 //   -KOS_EINVAL (an unknown op, or a kernel not built for it),
-                                 //   -KOS_ENOSYS (no address space to leave)
+                                 //   -KOS_EINVAL (an unknown op), -KOS_ENOSYS (no address space to
+                                 //   leave, or a kernel not built for it)
     KOS_SYS_WITNESS_REWINDS = 81, // RESERVED for the rewind witness (<kickos/sys/witness.h>): ()
                                  //   -> how many times the switcher has moved a stacked PC inside
                                  //   the user compare-and-swap's window back to its load since
-                                 //   boot, or -KOS_EINVAL from a kernel not built for it
+                                 //   boot, or -KOS_ENOSYS from a kernel not built for it
     KOS_SYS_WORD_WAIT = 82,      // (uint32_t* word, expected, limit lo, limit hi,
                                  //   enum kos_limit_kind) -> 1, 0 or status
     KOS_SYS_WORD_WAKE = 83,      // (uint32_t* word, n, units) -> waiters woken or status
@@ -328,8 +328,8 @@ enum kos_syscall_nr
     KOS_SYS_DMA_GET = 91,        // (window place, size, struct kos_dma_block* out) -> status
     KOS_SYS_WITNESS_AMP_GATE = 92, // RESERVED for the partition gate witness
                                  //   (<kickos/sys/witness.h>): (op, physical address, value) ->
-                                 //   VALUE by the op, or -KOS_EINVAL (an unknown op, or a kernel
-                                 //   not built for it)
+                                 //   VALUE by the op, -KOS_EINVAL (an unknown op), or
+                                 //   -KOS_ENOSYS (a kernel not built for it)
     KOS_SYS_WINDOW_TAKE = 93,    // (struct kos_window const*) -> VALUE window place
     KOS_SYS_WINDOW_RELEASE = 94  // (window place) -> status
 };

@@ -6356,6 +6356,7 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.cap(&g_ep));
         TAP_CHECK(kos_endpoint_create(&g_ep) == 0);
+        TAP_CHECK(static_cast<int>(arch_syscall(0xFFFFu, 0, 0, 0, 0, 0)) == -KOS_ENOSYS);
         char buf[8];
         // A missing struct is the reply alone, which receives nothing: here to no call.
         TAP_CHECK(kos_recv(buf, sizeof(buf), nullptr) == -KOS_ESRCH);

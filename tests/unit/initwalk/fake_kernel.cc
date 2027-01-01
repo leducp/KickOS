@@ -1895,10 +1895,6 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
     }
     if (kind == KOS_WATCH_TASK)
     {
-        if (events == 0u and notify_cap != KOS_CAP_NONE)
-        {
-            return finish(call, -KOS_EINVAL);
-        }
         return finish(call, watch_task(events, source, notify_cap));
     }
     if (kind == KOS_WATCH_NODE)

@@ -311,7 +311,7 @@ answer, it is an out-of-bounds access *made by the kernel*, and the kernel's own
 set permits it by construction. So enforcement does not make these checks redundant:
 the unit contains a bad user **pointer**, and only these checks contain a bad user
 **index** (invariant `user-args-validated-at-boundary`). The same rule covers the
-number itself -- an unknown syscall number returns `-KOS_EINVAL` and never reaches an
+number itself -- an unknown syscall number returns `-KOS_ENOSYS` and never reaches an
 unreachable-assert, because a user-supplied value must never be able to halt the
 kernel.
 

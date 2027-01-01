@@ -1427,7 +1427,7 @@ uint64_t syscall_body(uintptr_t nr,
         default:
         {
             // An unknown syscall is a caller error: refuse it, never panic the kernel.
-            return static_cast<uint64_t>(-KOS_EINVAL);
+            return static_cast<uint64_t>(-KOS_ENOSYS);
         }
     }
 }

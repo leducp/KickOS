@@ -81,7 +81,7 @@ namespace kickos
             {
                 uint8_t volatile word = SEEN;
                 testfix::seat_authority(caller_, CAP_AUTH_ALL);
-                EXPECT_EQ(write_word(&word), -KOS_EINVAL);
+                EXPECT_EQ(write_word(&word), -KOS_ENOSYS);
                 EXPECT_EQ(word, SEEN);
             }
 #endif

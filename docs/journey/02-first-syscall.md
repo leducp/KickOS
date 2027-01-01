@@ -355,7 +355,7 @@ user frames are on another stack. While you are stopped privileged,
 cancelled, its next syscall is where it dies (`sched::exit_current`). Then it calls
 `syscall_body`, which is a single flat `switch` on the number. Each case checks its own arguments
 at the top and then calls the kernel function that does the work. An unknown number falls to the
-`default`, which answers `-KOS_EINVAL`; a value from user code must never be able to stop the
+`default`, which answers `-KOS_ENOSYS`; a value from user code must never be able to stop the
 kernel.
 
 ```
