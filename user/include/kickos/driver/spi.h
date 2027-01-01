@@ -75,7 +75,7 @@ extern "C"
         void const* board; // IMPLEMENTATION-PRIVATE: the board device row of an own bus, or null
         struct kos_event event; // what a transfer waits for, all zero where the engine polls or the bus is served
         // IMPLEMENTATION-PRIVATE: the open transaction. Its device, null for none, its deadline, and the
-        // error that ended it before its kos_spi_end, 0 while it runs.
+        // error that ended it before its kos_spi_end, 0 while it runs and 1 inside one of its transfers.
         struct kos_spi_device* held;
         kos_monotonic_t held_until;
         int32_t held_rc;
@@ -238,6 +238,15 @@ extern "C"
     // with the request, so the service gives up on the bytes when the caller does. Inside a transaction the
     // service alone applies `until`, and the call may answer later, at the deadline of the transaction at most.
     //
+    // A THREAD CANCELLED OR SLAIN ON AN OWN BUS may leave the chip select asserted and the controller running: one
+    // cancelled between two waits ends inside this call. THE NEXT TRANSFER OR BEGIN PUTS THAT RIGHT, whatever its
+    // device: it releases every chip select of the bus, and no byte of the old transfer reaches the new one.
+    // kos_spi_bus_close releases them too. Until one of these the device stays selected. INSIDE A TRANSACTION none of
+    // them does: only kos_spi_end on the same device handle releases it (kos_spi_begin). A device with no chip select
+    // may be left in the middle of a word, and on a PL022 it receives the old words still queued ahead of the next
+    // transfer. On a served bus the service goes on with the transfer and
+    // releases the chip select itself.
+    //
     // Errors:
     //   -KOS_EINVAL       a null `d`, two null buffers, a `len` of 0, or on a served bus a deadline too far
     //                     out, KOS_NEVER included.
@@ -246,6 +255,9 @@ extern "C"
     //   -KOS_ETIMEDOUT    the deadline passed. The device may have seen some of the bytes, and on a served bus
     //                     all of them. The controller is stopped and the chip select released.
     //   -KOS_EIO          the controller no longer moves bytes. It is stopped and the chip select released.
+    //   -KOS_ECANCELED    the thread was cancelled in a wait, and its next system call ends it. The chip select is
+    //                     released, on the XMC USIC at the end of the word in hand. Or another thread ended inside a
+    //                     transfer of this transaction, and nothing was clocked now.
     //   -KOS_EBUSY        this handle's bus is in a transaction with another device.
     //   -KOS_EPIPE        a service that died with the request in hand, which says nothing of what reached
     //                     the device. A served bus also adds what kos_spi_device_open says of it.
@@ -285,6 +297,12 @@ extern "C"
     // -KOS_EPIPE when it died with the request in hand or another client holds the bus by then, and else
     // -KOS_ETIMEDOUT at the deadline of the transaction.
     //
+    // A THREAD THAT ENDS INSIDE ITS TRANSACTION LEAVES IT OPEN on the bus handle, and no other can begin. Any thread
+    // of the task then ends it with kos_spi_end(d), so `d` must not be on the stack of the thread that ended. Where
+    // that thread was inside a transfer, each later transfer and the kos_spi_end answer -KOS_ECANCELED. One cancelled
+    // inside kos_spi_begin may end there with nothing open on the handle, or return from it with the transaction open,
+    // and so leave it. One cancelled inside kos_spi_end leaves nothing open.
+    //
     // Only kos_spi_transfer to `d` and kos_spi_end go through meanwhile. Another device of this handle's bus,
     // kos_spi_cs_find, kos_spi_device_open and kos_spi_bus_close are -KOS_EBUSY to the kos_spi_end. A second
     // handle connected to the same path is another client: a call on it waits for this transaction, to its
@@ -301,8 +319,8 @@ extern "C"
 
     // End the transaction of `d` and release its chip select. Returns 0 when the chip select was held to
     // here, or what ended the transaction before: -KOS_ETIMEDOUT for its deadline, -KOS_EPIPE for a service
-    // that died and lost it. The transaction is over on every return. -KOS_EPERM with none open on `d`,
-    // -KOS_EBADF for a closed handle.
+    // that died and lost it, -KOS_ECANCELED for a thread that ended inside one of its transfers. The transaction
+    // is over on every return. -KOS_EPERM with none open on `d`, -KOS_EBADF for a closed handle.
     int32_t kos_spi_end(struct kos_spi_device* d);
 
     // Quiesce the bus: the controller stopped, every interrupt source the engine armed

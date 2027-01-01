@@ -134,6 +134,14 @@ namespace
     }
 #endif
 
+    void chip_selects_release(struct kos_spi_bus const* b)
+    {
+        for (uint32_t i = 0u; row_of(b) != nullptr and i < row_of(b)->chip_select_count; i++)
+        {
+            chip_select_release(b, i);
+        }
+    }
+
     int32_t pins_route(board::device const* row)
     {
         for (uint32_t i = 0u; i < row->pin_count; i++)
@@ -288,15 +296,23 @@ namespace
             {
                 wake = stall;
             }
-            int const waited = kos_event_wait(b->event, wake, nullptr);
-            // The interrupt may have raced the expiry.
-            if (waited != 0 and kos_event_wait(b->event, KOS_POLL, nullptr) != 0)
+            int waited = kos_event_wait(b->event, wake, nullptr);
+            if (waited == -KOS_ETIMEDOUT)
             {
-                if (waited == -KOS_ETIMEDOUT and stall.ns < until.ns)
+                // The interrupt may have raced the expiry.
+                waited = kos_event_wait(b->event, KOS_POLL, nullptr);
+                if (waited == -KOS_EAGAIN)
                 {
-                    return -KOS_EIO;
+                    waited = -KOS_ETIMEDOUT;
+                    if (stall.ns < until.ns)
+                    {
+                        waited = -KOS_EIO;
+                    }
                 }
-                return waited;
+            }
+            if (waited != 0)
+            {
+                return waited; // with no second look: a cancelled thread ends at its next system call
             }
             uint32_t const before = got;
             while (len - got > pl022::RX_LEVEL and (r32(regs + pl022::SR) & pl022::SR_RNE) != 0u)
@@ -478,6 +494,7 @@ int32_t select(struct kos_spi_device* d)
 {
     struct kos_spi_bus const* const b = d->bus;
     uintptr_t const regs = b->regs;
+    chip_selects_release(b); // a thread that ended in a transfer left its own asserted
     if (not settle(b))
     {
         return -KOS_EIO;
@@ -529,10 +546,7 @@ void release(struct kos_spi_device* d)
 int32_t bus_close(struct kos_spi_bus* b)
 {
     stop(b->regs);
-    for (uint32_t i = 0u; row_of(b) != nullptr and i < row_of(b)->chip_select_count; i++)
-    {
-        chip_select_release(b, i);
-    }
+    chip_selects_release(b);
     return kos_periph_disable(b->window);
 }
 

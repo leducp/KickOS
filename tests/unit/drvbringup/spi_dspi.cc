@@ -9,6 +9,7 @@
 
 #include <spi_contract.h>
 
+#include <board_devices.h>
 #include <kickos/chip_mmap.h>
 
 #include <dspi_class.h>
@@ -23,6 +24,8 @@ namespace
     constexpr uintptr_t PORT_AT = mmap::GPIOA_BASE + 2u * mmap::GPIO_STRIDE;
     constexpr kos_pin_t CS_PIN = 68u; // PTC4
     constexpr uint32_t CS_BIT = 1u << 4;
+    constexpr kos_pin_t SECOND_PIN = 69u; // PTC5, which the board does not name
+    constexpr uint32_t SECOND_BIT = 1u << 5;
     constexpr uint32_t CLEARS = (1u << 11) | (1u << 10); // MCR's CLR_TXF and CLR_RXF, which read 0
     // The engine polls, so it is a read that takes the time.
     constexpr int64_t READ_NS = 200;
@@ -136,8 +139,13 @@ namespace
         uint32_t level = 0u;
         uint32_t direction = 0u;
         bool routed = false; // the pad is the port's
+        bool second = false; // PTC5 is an output too
 
-        void settle() { spi::select(routed and (direction & CS_BIT) != 0u and (level & CS_BIT) == 0u); }
+        void settle()
+        {
+            spi::select(routed and (direction & CS_BIT) != 0u and (level & CS_BIT) == 0u);
+            spi::select(second and (level & SECOND_BIT) == 0u, true);
+        }
 
         uint32_t port_read(uintptr_t at) override
         {
@@ -193,6 +201,8 @@ namespace
         static constexpr bool LSB_FIRST = true;
         static constexpr kos_pin_t PINS[] = {CS_PIN, 97u, 98u, 99u};
         static constexpr char SELECT[] = "PTC4";
+        static constexpr uint32_t LEFTOVER_HZ = 1000000u;
+        static constexpr bool CLOCK_IS_A_CALL = true;
 
         Dspi part[2];
         Frdm frdm;
@@ -220,6 +230,13 @@ namespace
         }
 
         void drop_port() { kickos::test::g_added.pop_back(); }
+
+        void wire_second(struct kos_spi_bus& bus)
+        {
+            frdm.level |= SECOND_BIT;
+            frdm.second = true;
+            spi::add_chip_select<kickos::mk64f::board::device>(bus, SECOND_PIN);
+        }
     };
 }
 
@@ -232,6 +249,7 @@ namespace kickos::test::spi
 {
     GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(SpiPaced);
     INSTANTIATE_TYPED_TEST_SUITE_P(Dspi, SpiContract, FrdmBench);
+    INSTANTIATE_TYPED_TEST_SUITE_P(Dspi, SpiLeftover, FrdmBench);
 
     class DspiPolled : public SpiContract<FrdmBench>
     {
@@ -254,6 +272,30 @@ namespace kickos::test::spi
         std::vector<uint8_t> buf = pattern(9u, 1u);
         EXPECT_EQ(send(&this->device, buf), -KOS_EIO);
         EXPECT_LT(g_now - start, 1000000000);
+    }
+
+    TEST_F(DspiPolled, the_device_of_a_thread_that_ended_gets_its_last_byte_whole)
+    {
+        std::vector<uint8_t> lost = pattern(60u, 0x80u);
+        g_dies_at = g_now + 200000;
+        EXPECT_THROW((void)send(&this->device, lost), Death);
+        ASSERT_TRUE(g_selected and this->part().shifting);
+        g_edges.clear();
+        this->exchange_alone(4u, 2u);
+        ASSERT_EQ(g_edges.size(), 3u);
+        EXPECT_FALSE(g_edges[0].asserted);
+        EXPECT_FALSE(g_edges[0].busy);
+    }
+
+    TEST_F(DspiPolled, a_block_that_does_not_stop_is_eio_with_the_old_chip_select_released)
+    {
+        std::vector<uint8_t> buf = pattern(60u, 0x80u);
+        g_dies_at = g_now + 200000;
+        EXPECT_THROW((void)send(&this->device, buf), Death);
+        ASSERT_TRUE(g_selected);
+        this->part().clock_dead = true;
+        EXPECT_EQ(send(&this->device, buf), -KOS_EIO);
+        EXPECT_FALSE(g_selected);
     }
 
     // Left by a driver that died with a frame in the shifter and no clock to end it.

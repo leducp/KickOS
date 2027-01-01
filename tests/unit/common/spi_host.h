@@ -36,11 +36,13 @@ namespace kickos::test::spi
         bool cpha;
         uint32_t bits;
         uint32_t divider;
-        bool whole; // its last clock edge went out
+        bool whole;  // its last clock edge went out
+        bool second; // the second chip select was asserted
     };
 
     inline int64_t g_now = 0;
-    inline bool g_selected = false;
+    inline bool g_selected = false; // the board's own chip select
+    inline bool g_second = false;   // and the second, where a case wires one
 
     // One controller, of which a model adds the registers.
     struct Part
@@ -65,7 +67,14 @@ namespace kickos::test::spi
         }
         virtual uint32_t read(uintptr_t offset) = 0;
         virtual void write(uintptr_t offset, uint32_t value) = 0;
+        virtual void write_privileged(uintptr_t offset, uint32_t) // kos_periph_reg_write
+        {
+            ADD_FAILURE() << "no register of this part needs the kernel, 0x" << std::hex << offset;
+        }
         virtual void power(bool on) = 0;
+        virtual void frame_starts() {} // ahead of its first edge
+        virtual void frame_received() {}
+        virtual void frame_ends() {}
 
         uintptr_t base = 0u;
         uint32_t extent = 0u;
@@ -123,11 +132,12 @@ namespace kickos::test::spi
             }
             shifter = tx.front();
             tx.pop_front();
+            frame_starts();
             shifting = true;
             received = false;
             received_at = g_now + bit_ns() * (bits() + 1);
             idle_at = received_at + bit_ns() * 2;
-            wire.push_back({shifter, g_selected, cpol(), cpha(), bits(), divider(), false});
+            wire.push_back({shifter, g_selected, cpol(), cpha(), bits(), divider(), false, g_second});
         }
 
         void push(uint32_t value)
@@ -186,6 +196,7 @@ namespace kickos::test::spi
                 {
                     rx.push_back(~shifter & frame_mask());
                 }
+                frame_received();
             }
             if (received and g_now >= idle_at)
             {
@@ -194,6 +205,7 @@ namespace kickos::test::spi
                 {
                     wire.back().whole = true;
                 }
+                frame_ends();
                 start();
             }
         }
@@ -208,7 +220,7 @@ namespace kickos::test::spi
         virtual void pad_write(kos_pin_t pin, uint32_t word) = 0;
     };
 
-    // A move of the chip select, and the first controller at that moment.
+    // A move of a chip select, and the first controller at that moment.
     struct Edge
     {
         bool asserted;
@@ -216,11 +228,25 @@ namespace kickos::test::spi
         bool cpol;
         bool cpha;
         bool enabled;
+        bool second;
     };
 
     struct Death
     {
     };
+
+    // How a case ends the thread. A cancelled one is told by the wait it is in, which ends early or in its own time,
+    // and ends at its next system call, as one cancelled outside a wait does. SLAIN, it ends ahead of any store too.
+    enum class End
+    {
+        NEVER,
+        SLAIN,
+        CANCELLED,
+        CANCELLED_LATE
+    };
+
+    // How far into its wait a thread is cancelled: in the middle of a byte at 1 MHz.
+    constexpr int64_t CANCEL_NS = 2000;
 
     constexpr kos_pin_t NO_PIN = 0xFFFFu;
 
@@ -242,11 +268,19 @@ namespace kickos::test::spi
     inline int64_t g_dies_at = 0; // when the thread is killed, 0 for never
     inline uint32_t g_spurious = 0u;
     inline std::function<void()> g_during_wait;
+    inline End g_end = End::NEVER;
+    inline uint32_t g_calls_left = 0u; // what it goes through ahead of that
+    inline bool g_cancelled = false;
+    inline bool g_told = false; // a wait answered -KOS_ECANCELED
+    inline bool g_clock_is_a_call = true; // KICKOS_CLOCK_USER is not set
+    inline bool g_cancel_a_poll = false; // the next one is where the thread is told
+    inline bool g_both_selected = false;
 
     inline void reset_host()
     {
         g_now = 1000000;
         g_selected = false;
+        g_second = false;
         g_parts.clear();
         g_board = nullptr;
         g_edges.clear();
@@ -263,18 +297,80 @@ namespace kickos::test::spi
         g_dies_at = 0;
         g_spurious = 0u;
         g_during_wait = nullptr;
+        g_end = End::NEVER;
+        g_calls_left = 0u;
+        g_cancelled = false;
+        g_told = false;
+        g_cancel_a_poll = false;
+        g_clock_is_a_call = true;
+        g_both_selected = false;
     }
 
-    // The level the chip select's pin now drives.
-    inline void select(bool asserted)
+    // The level a chip select's pin now drives.
+    inline void select(bool asserted, bool second = false)
     {
-        if (asserted == g_selected)
+        bool* line = &g_selected;
+        if (second)
+        {
+            line = &g_second;
+        }
+        if (asserted == *line)
         {
             return;
         }
         Part const& p = *g_parts[0];
-        g_selected = asserted;
-        g_edges.push_back({asserted, p.busy(), p.cpol(), p.cpha(), p.enabled()});
+        *line = asserted;
+        g_both_selected = g_both_selected or (g_selected and g_second);
+        g_edges.push_back({asserted, p.busy(), p.cpol(), p.cpha(), p.enabled(), second});
+    }
+
+    enum class Call
+    {
+        PARKS,
+        RETURNS,
+        READS_THE_CLOCK,
+        STORES // no call: where a slain thread may end too
+    };
+
+    // Each system call, each read of the clock and each store to a register. True where the thread is cancelled in
+    // this one.
+    inline bool enter(Call call)
+    {
+        if (call == Call::STORES and g_end != End::SLAIN)
+        {
+            return false;
+        }
+        bool const is_a_call = call != Call::STORES and (call != Call::READS_THE_CLOCK or g_clock_is_a_call);
+        if (is_a_call and g_cancelled)
+        {
+            EXPECT_FALSE(g_told) << "a system call after a wait that answered -KOS_ECANCELED";
+            throw Death{};
+        }
+        if (g_end == End::NEVER)
+        {
+            return false;
+        }
+        if (g_calls_left != 0u)
+        {
+            g_calls_left--;
+            return false;
+        }
+        bool const slain = g_end == End::SLAIN;
+        g_cancelled = not slain;
+        if (slain or (is_a_call and call != Call::PARKS))
+        {
+            g_end = End::NEVER;
+            throw Death{};
+        }
+        return true;
+    }
+
+    // The calls to come are another thread's.
+    inline void next_thread()
+    {
+        g_end = End::NEVER;
+        g_cancelled = false;
+        g_told = false;
     }
 
     inline void advance(int64_t to)
@@ -342,69 +438,9 @@ namespace kickos::test::spi
         ADD_FAILURE() << "no controller has its window at place " << window;
         return nullptr;
     }
-}
 
-uint32_t mmio_read(uintptr_t addr, uint32_t width)
-{
-    EXPECT_EQ(width, 4u);
-    kickos::test::spi::Part* const p = kickos::test::spi::part_at(addr);
-    if (p == nullptr)
+    inline int wait_line(uint32_t mask, kos_monotonic_t until)
     {
-        ADD_FAILURE() << "a read of 0x" << std::hex << addr;
-        return 0u;
-    }
-    return p->read(addr - p->base);
-}
-
-void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
-{
-    EXPECT_EQ(width, 4u);
-    kickos::test::spi::Part* const p = kickos::test::spi::part_at(addr);
-    if (p == nullptr)
-    {
-        ADD_FAILURE() << "a write of 0x" << std::hex << addr;
-        return;
-    }
-    p->write(addr - p->base, value);
-}
-
-extern "C"
-{
-    void gpio_test_write(uintptr_t at, uint32_t value, uint32_t width)
-    {
-        EXPECT_EQ(width, 4u);
-        kickos::test::spi::g_board->port_write(at, value);
-    }
-
-    uint32_t gpio_test_read(uintptr_t at, uint32_t width)
-    {
-        EXPECT_EQ(width, 4u);
-        return kickos::test::spi::g_board->port_read(at);
-    }
-
-    int64_t kickos_monotonic_now(void)
-    {
-        kickos::test::spi::advance(kickos::test::spi::g_now + kickos::test::spi::g_clock_cost);
-        return kickos::test::spi::g_now;
-    }
-
-    void kos_sleep_for(kos_duration_t d)
-    {
-        kickos::test::spi::advance(kickos::test::spi::g_now + d.ns);
-    }
-
-    void kos_sleep_until(kos_monotonic_t until)
-    {
-        kickos::test::spi::advance(until.ns);
-    }
-
-    int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
-    {
-        using namespace kickos::test::spi;
-        if (notify != NOTE)
-        {
-            return -KOS_EBADF;
-        }
         if (until.ns <= g_now)
         {
             // A line that is up already ends a wait whose deadline passed.
@@ -467,6 +503,105 @@ extern "C"
         }
         return 0;
     }
+}
+
+uint32_t mmio_read(uintptr_t addr, uint32_t width)
+{
+    EXPECT_EQ(width, 4u);
+    kickos::test::spi::Part* const p = kickos::test::spi::part_at(addr);
+    if (p == nullptr)
+    {
+        ADD_FAILURE() << "a read of 0x" << std::hex << addr;
+        return 0u;
+    }
+    return p->read(addr - p->base);
+}
+
+void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
+{
+    (void)kickos::test::spi::enter(kickos::test::spi::Call::STORES);
+    EXPECT_EQ(width, 4u);
+    kickos::test::spi::Part* const p = kickos::test::spi::part_at(addr);
+    if (p == nullptr)
+    {
+        ADD_FAILURE() << "a write of 0x" << std::hex << addr;
+        return;
+    }
+    p->write(addr - p->base, value);
+}
+
+extern "C"
+{
+    void gpio_test_write(uintptr_t at, uint32_t value, uint32_t width)
+    {
+        (void)kickos::test::spi::enter(kickos::test::spi::Call::STORES);
+        EXPECT_EQ(width, 4u);
+        kickos::test::spi::g_board->port_write(at, value);
+    }
+
+    uint32_t gpio_test_read(uintptr_t at, uint32_t width)
+    {
+        EXPECT_EQ(width, 4u);
+        return kickos::test::spi::g_board->port_read(at);
+    }
+
+    int64_t kickos_monotonic_now(void)
+    {
+        (void)kickos::test::spi::enter(kickos::test::spi::Call::READS_THE_CLOCK);
+        kickos::test::spi::advance(kickos::test::spi::g_now + kickos::test::spi::g_clock_cost);
+        return kickos::test::spi::g_now;
+    }
+
+    void kos_sleep_for(kos_duration_t d)
+    {
+        kos_sleep_until({kickos::test::spi::g_now + d.ns});
+    }
+
+    void kos_sleep_until(kos_monotonic_t until)
+    {
+        using namespace kickos::test::spi;
+        if (enter(Call::PARKS) and g_end == End::CANCELLED)
+        {
+            until.ns = std::min(until.ns, g_now + CANCEL_NS);
+        }
+        advance(until.ns);
+    }
+
+    int kos_notify_wait(kos_cap_t notify, uint32_t mask, kos_monotonic_t until, uint32_t*)
+    {
+        using namespace kickos::test::spi;
+        if (notify != NOTE)
+        {
+            return -KOS_EBADF;
+        }
+        Call call = Call::PARKS;
+        if (until.ns <= g_now)
+        {
+            call = Call::RETURNS;
+        }
+        bool const ends = enter(call);
+        if (g_cancel_a_poll and until.ns == KOS_POLL.ns)
+        {
+            g_cancel_a_poll = false;
+            g_cancelled = true;
+            g_told = true;
+            return -KOS_ECANCELED;
+        }
+        if (not ends)
+        {
+            return wait_line(mask, until);
+        }
+        if (g_end == End::CANCELLED)
+        {
+            advance(std::min(until.ns, g_now + CANCEL_NS));
+        }
+        else if (wait_line(mask, until) == 0)
+        {
+            g_banked |= mask; // a cancelled wait takes nothing
+        }
+        g_told = true;
+        return -KOS_ECANCELED;
+    }
 
     int kos_irq_ack(kos_cap_t)
     {
@@ -475,12 +610,14 @@ extern "C"
 
     uint32_t kos_periph_clock_hz(uint32_t window)
     {
+        (void)kickos::test::spi::enter(kickos::test::spi::Call::RETURNS);
         (void)kickos::test::spi::part_of(window);
         return kickos::test::spi::g_clock_hz;
     }
 
     int kos_periph_enable(uint32_t window)
     {
+        (void)kickos::test::spi::enter(kickos::test::spi::Call::RETURNS);
         kickos::test::spi::Part* const p = kickos::test::spi::part_of(window);
         if (p != nullptr and kickos::test::spi::g_enable_rc == 0)
         {
@@ -491,6 +628,7 @@ extern "C"
 
     int kos_periph_disable(uint32_t window)
     {
+        (void)kickos::test::spi::enter(kickos::test::spi::Call::RETURNS);
         kickos::test::spi::Part* const p = kickos::test::spi::part_of(window);
         if (p != nullptr)
         {
@@ -500,8 +638,20 @@ extern "C"
         return 0;
     }
 
+    int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value)
+    {
+        (void)kickos::test::spi::enter(kickos::test::spi::Call::RETURNS);
+        kickos::test::spi::Part* const p = kickos::test::spi::part_of(window);
+        if (p != nullptr)
+        {
+            p->write_privileged(offset, value);
+        }
+        return 0;
+    }
+
     int kos_pinmux_set(kos_pin_t pin, uint32_t word)
     {
+        (void)kickos::test::spi::enter(kickos::test::spi::Call::RETURNS);
         kickos::test::spi::g_muxed.push_back(pin);
         if (pin == kickos::test::spi::g_refused_pin)
         {

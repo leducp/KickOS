@@ -79,6 +79,20 @@ target_include_directories(drv_usic_stall BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE
 target_compile_options(drv_usic_stall PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
 target_compile_definitions(drv_usic_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
+# The same engine over a model of two channels that clocks words in time, for what a thread that ended leaves to the
+# next one. seam/ is searched first: its MMIO accessors call the model. HOST-ONLY: spi_host.h, which spi_usic.cc
+# includes, defines public kos_* names.
+kickos_add_unit_test(NAME drv_spi_usic
+  SOURCES spi_usic.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/spi_usic.cc"
+  INCLUDES "${BOARD_ROWS}" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800" "${PROJECT_SOURCE_DIR}/tests/unit/common"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_spi_usic BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_compile_options(drv_spi_usic PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
+target_compile_definitions(drv_spi_usic PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
+
 # The RX72M RIICa engine behind the I2C class front, over a model of one channel driving the
 # shared wire of tests/unit/common. seam/ is searched first: its MMIO accessors call the model.
 # HOST-ONLY: riic_engine.cc defines public kos_* names.

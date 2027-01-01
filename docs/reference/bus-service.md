@@ -380,6 +380,8 @@ the holder, so a task between the two in priority can use up the holder's time. 
 | a transfer after one that failed | the code of the one that failed, nothing clocked |
 | a request on the hold endpoint by a client that does not hold the bus | `-KOS_EPERM`, and the holder goes on |
 | a holder that dies | the others get the bus at its deadline |
+| a thread that ends inside its transaction, and another of its task | `-KOS_EDEADLK` from a begin, until a `kos_spi_end` on the same device handle |
+| the same, where it ended inside a transfer | `-KOS_ECANCELED` from the next transfer, nothing clocked, and from the end |
 | a service that dies with a transfer in hand | `-KOS_EPIPE` |
 | a service that dies between two transfers, and another client holds the bus on the new one | `-KOS_EPIPE`, at once |
 | a service that dies between two transfers, and nobody does | `-KOS_ETIMEDOUT`, at the deadline of the transaction |
@@ -395,6 +397,25 @@ service runs its own bus through it.
 
 **On an own bus nothing runs between two calls.** A chip select held past the deadline is released by the next
 transfer or by the end.
+
+**A thread that is cancelled or slain on an own bus** may end in the middle of a transfer: a cancelled thread ends
+at its next system call, and on many chips a read of the clock is one. The chip select is then still asserted, and the
+controller may still run. The rule is that the next use puts it right. A transfer or a begin, to any device of the bus,
+first clears the controller and releases every chip select, so the next device sees its own bytes alone and two chip
+selects are never asserted together. A close releases them too. Nothing does before that. Where the thread was inside a
+transaction, no transfer, begin or close releases anything: only `kos_spi_end` on the device handle of that transaction
+does.
+
+| Engine | What it finds left | What it does |
+|---|---|---|
+| K64F DSPI | the chip selects | stops the module at the end of the byte in hand and clears both FIFOs, as for every transfer, then releases them |
+| PL022 | the chip selects, and `SR.BSY` | releases them, then waits for the frames left to go out |
+| DW_apb_ssi | `SER` set, which is clear at rest | releases them and disables the block |
+| XMC USIC | `TCSR.TDEN` set or `PSR.MSLS` set, both clear at rest | stops the channel and starts it again |
+
+A thread whose wait answered `-KOS_ECANCELED` releases the chip select itself, with stores alone. The USIC then ends the
+word in its shifter first. The program `spi` is not concerned: no client can cancel its thread, and a client that ends
+loses its own transaction alone.
 
 **What each engine does.** It offers three steps, `select`, `clock` and `release` (`spi_engine.h`), and a
 transfer alone is the three in turn. The K64F, PL022 and DW_apb_ssi engines assert the GPIO in `select`. The XMC USIC keeps

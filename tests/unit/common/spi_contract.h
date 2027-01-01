@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// What an engine of the SPI class <kickos/driver/spi.h> that selects by GPIO owes its caller, as typed suites
-// run against each such engine over a register model of its controller (spi_host.h): SpiContract for every one,
-// SpiPaced for one paced by its interrupt. An engine's test instantiates them with a bench:
+// What an engine of the SPI class <kickos/driver/spi.h> owes its caller, as typed suites run against each engine
+// over a register model of its controller (spi_host.h): SpiContract for one that selects by GPIO, SpiPaced for such
+// a one paced by its interrupt, SpiLeftover for every one. An engine's test instantiates them with a bench:
 //
 //   struct Bench
 //   {
@@ -20,6 +20,11 @@
 //       static constexpr char SELECT[];       // the board file's name of the chip select
 //       void power_on();                      // two controllers in g_parts out of reset, the grants held
 //       void drop_port();                     // the grant of the chip select's port alone goes
+//
+//       // For SpiLeftover, which needs of the others power_on() alone.
+//       static constexpr uint32_t LEFTOVER_HZ;  // about 1 MHz, or 0 where the engine fixes the rate
+//       static constexpr bool CLOCK_IS_A_CALL;  // KICKOS_CLOCK_USER is not set for the chip
+//       void wire_second(struct kos_spi_bus&);  // gives an open bus the chip select 1 where its row has one alone
 //   };
 
 #ifndef KICKOS_TESTS_UNIT_COMMON_SPI_CONTRACT_H
@@ -30,6 +35,8 @@
 #include "../drvbringup/window_fake.h"
 
 #include <iterator>
+#include <string>
+#include <type_traits>
 
 namespace kickos::test::spi
 {
@@ -632,6 +639,18 @@ namespace kickos::test::spi
         EXPECT_EQ(g_banked, 0u) << "no late bit is left";
     }
 
+    TYPED_TEST_P(SpiPaced, a_cancel_told_by_the_look_after_an_expiry_is_not_eio)
+    {
+        this->part().line_dead = true;
+        g_cancel_a_poll = true;
+        std::vector<uint8_t> buf = pattern(9u, 1u);
+        EXPECT_EQ(send(&this->device, buf), -KOS_ECANCELED);
+        EXPECT_FALSE(g_selected);
+        next_thread();
+        this->part().line_dead = false;
+        this->exchange_alone(4u, 2u);
+    }
+
     TYPED_TEST_P(SpiPaced, a_wake_with_nothing_received_is_waited_out)
     {
         g_spurious = 5u;
@@ -683,6 +702,318 @@ namespace kickos::test::spi
         EXPECT_EQ(this->bus.regs, 0u);
     }
 
+    // A bus whose chip selects are those of `Row`, its first and `pin`.
+    template <typename Row>
+    void add_chip_select(struct kos_spi_bus& bus, kos_pin_t pin)
+    {
+        static Row row;
+        static std::remove_cv_t<std::remove_pointer_t<decltype(row.chip_selects)>> selects[2];
+        row = *static_cast<Row const*>(bus.board);
+        selects[0] = row.chip_selects[0];
+        selects[1] = selects[0];
+        selects[1].pin = pin;
+        row.chip_selects = selects;
+        row.chip_select_count = 2u;
+        bus.board = &row;
+    }
+
+    // A thread is ended at each of its waits, system calls, clock reads and stores in turn, and another one goes on
+    // with the bus.
+    template <typename Bench>
+    class SpiLeftover : public ::testing::Test
+    {
+    protected:
+        enum Way
+        {
+            SHORT,
+            LONG,
+            TRANSACTION,
+            TRANSACTION_TOO_LATE, // for its second transfer
+            TRANSFER_TOO_LATE,    // the second of a transaction that has time left
+            WAYS
+        };
+        static constexpr uint32_t CALLS_MAX = 2000u;
+        static constexpr uint8_t FRESH = 0xEEu; // a byte no other transfer sends
+        static constexpr int64_t GAP_NS = 10000000; // what the controller still holds is out by then
+
+        Bench bench;
+        struct kos_spi_bus bus = {};
+        struct kos_spi_device device[2] = {};
+        size_t edges = 0u; // those of the thread that ended
+        bool inside = false; // it ended inside a transfer of its transaction
+
+        Part& part()
+        {
+            return *g_parts[0];
+        }
+
+        void bring_up()
+        {
+            reset_host();
+            g_clock_is_a_call = Bench::CLOCK_IS_A_CALL;
+            kickos::test::g_on_window_call = []() { (void)enter(Call::RETURNS); };
+            bench = Bench();
+            bench.power_on();
+            struct kos_spi_bus_config const cfg = bus_config(0u);
+            ASSERT_EQ(kos_spi_bus_open(&bus, "/dev/spi0", &cfg), 0);
+            bench.wire_second(bus);
+            for (uint8_t cs = 0u; cs < 2u; cs++)
+            {
+                struct kos_spi_device_config const dcfg = config_of(Bench::LEFTOVER_HZ, 0u, cs);
+                ASSERT_EQ(kos_spi_device_open(&device[cs], &bus, &dcfg), 0);
+            }
+        }
+
+        // Under a deadline, without which a polled engine reads no clock.
+        static kos_monotonic_t later()
+        {
+            return {g_now + 500000000};
+        }
+
+        int32_t use(Way way)
+        {
+            std::vector<uint8_t> few = pattern(3u, 0x10u);
+            std::vector<uint8_t> many = pattern(40u, 0x20u);
+            if (way == SHORT)
+            {
+                return send(&device[0], few, later());
+            }
+            if (way == LONG)
+            {
+                return send(&device[0], many, later());
+            }
+            kos_monotonic_t until = later();
+            if (way == TRANSACTION_TOO_LATE)
+            {
+                until.ns = g_now + 1000000;
+            }
+            int32_t rc = kos_spi_begin(&device[0], until);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            inside = true;
+            rc = send(&device[0], few);
+            inside = false;
+            kos_monotonic_t second = KOS_NEVER;
+            if (way == TRANSACTION_TOO_LATE)
+            {
+                advance(until.ns);
+            }
+            if (way == TRANSFER_TOO_LATE)
+            {
+                second.ns = g_now;
+            }
+            if (rc == 0)
+            {
+                inside = true;
+                rc = send(&device[0], many, second);
+                inside = false;
+            }
+            int32_t const ended = kos_spi_end(&device[0]);
+            if (rc == 0)
+            {
+                return ended;
+            }
+            return rc;
+        }
+
+        // Runs the thread that ends `how` after so many of them, then `gap_ns` with no thread on the bus. False where
+        // it was through before.
+        bool end_a_thread(Way way, End how, uint32_t calls, int64_t gap_ns)
+        {
+            bring_up();
+            g_end = how;
+            g_calls_left = calls;
+            inside = false;
+            bool dead = false;
+            int32_t rc = 0;
+            try
+            {
+                rc = use(way);
+            }
+            catch (Death const&)
+            {
+                dead = true;
+            }
+            bool const ended = dead or g_cancelled;
+            bool const told = g_told and not dead;
+            next_thread();
+            advance(g_now + gap_ns);
+            if (told)
+            {
+                EXPECT_EQ(rc, -KOS_ECANCELED);
+                EXPECT_EQ(bus.held, nullptr);
+                // The USIC ends the word in its shifter first.
+                EXPECT_TRUE(gap_ns == 0 or not(g_selected or g_second)) << "left selected by a thread that was told";
+            }
+            part().wire.clear();
+            edges = g_edges.size();
+            g_both_selected = false;
+            return ended;
+        }
+
+        // A transfer to chip select `cs` of which each device sees what it owes to see.
+        void exchange(uint8_t cs)
+        {
+            std::vector<uint8_t> buf = pattern(9u, static_cast<uint8_t>(0xC0u + cs));
+            std::vector<uint8_t> const sent = buf;
+            EXPECT_EQ(send(&device[cs], buf), 0);
+            EXPECT_EQ(buf, complement(sent)) << "the transfer reads its own bytes";
+            if (part().shifting and part().enabled())
+            {
+                advance(part().idle_at);
+            }
+            std::vector<uint8_t> seen[2];
+            for (Frame const& f : part().wire)
+            {
+                if (f.selected)
+                {
+                    seen[0].push_back(static_cast<uint8_t>(f.data));
+                }
+                if (f.second)
+                {
+                    seen[1].push_back(static_cast<uint8_t>(f.data));
+                }
+                EXPECT_TRUE(f.whole or not(f.selected or f.second)) << "a byte cut short";
+            }
+            EXPECT_EQ(seen[cs], sent) << "the device sees its own bytes";
+            EXPECT_TRUE(seen[1u - cs].empty()) << "and the other one none";
+            EXPECT_FALSE(g_both_selected);
+            uint32_t falls = 0u;
+            for (size_t i = edges; i < g_edges.size(); i++)
+            {
+                if (g_edges[i].asserted)
+                {
+                    falls++;
+                    EXPECT_EQ(g_edges[i].second, cs == 1u);
+                    EXPECT_FALSE(g_edges[i].busy) << "selected in the middle of an old byte";
+                }
+            }
+            EXPECT_EQ(falls, 1u) << "a frame of its own";
+            EXPECT_FALSE(g_selected or g_second);
+            part().wire.clear();
+            edges = g_edges.size();
+        }
+
+        // Calls `next` for each way a thread can end on the bus, with the bus as it left it.
+        template <typename Next>
+        void after_each_end(Next next)
+        {
+            for (int way = 0; way < WAYS; way++)
+            {
+                for (End how : {End::SLAIN, End::CANCELLED, End::CANCELLED_LATE})
+                {
+                    for (int64_t gap_ns : {int64_t{0}, GAP_NS})
+                    {
+                        for (uint32_t calls = 0u;; calls++)
+                        {
+                            SCOPED_TRACE("way " + std::to_string(way) + ", end " + std::to_string(static_cast<int>(how))
+                                         + " after " + std::to_string(calls) + " calls, gap "
+                                         + std::to_string(gap_ns));
+                            ASSERT_LT(calls, CALLS_MAX);
+                            if (not end_a_thread(static_cast<Way>(way), how, calls, gap_ns))
+                            {
+                                break;
+                            }
+                            next();
+                            if (this->HasFailure())
+                            {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Ends the transaction a thread that is gone left open.
+        void end_what_is_held()
+        {
+            if (bus.held == nullptr)
+            {
+                return;
+            }
+            EXPECT_EQ(kos_spi_begin(&device[1], KOS_NEVER), -KOS_EDEADLK);
+            EXPECT_EQ(kos_spi_bus_close(&bus), -KOS_EBUSY);
+            (void)kos_spi_end(&device[0]);
+            EXPECT_EQ(bus.held, nullptr);
+            // The USIC ends the word in its shifter first.
+            EXPECT_TRUE(part().shifting or not(g_selected or g_second));
+        }
+    };
+
+    TYPED_TEST_SUITE_P(SpiLeftover);
+
+    TYPED_TEST_P(SpiLeftover, the_next_transfer_to_the_other_device_is_alone_on_the_wire)
+    {
+        this->after_each_end([this]() {
+            this->end_what_is_held();
+            this->exchange(1u);
+            this->exchange(0u);
+        });
+    }
+
+    TYPED_TEST_P(SpiLeftover, the_next_transfer_to_the_same_device_is_a_frame_of_its_own)
+    {
+        this->after_each_end([this]() {
+            this->end_what_is_held();
+            this->exchange(0u);
+            this->exchange(1u);
+        });
+    }
+
+    TYPED_TEST_P(SpiLeftover, a_close_leaves_every_chip_select_released)
+    {
+        this->after_each_end([this]() {
+            this->end_what_is_held();
+            EXPECT_EQ(kos_spi_bus_close(&this->bus), 0);
+            EXPECT_FALSE(g_selected or g_second);
+            EXPECT_TRUE(this->part().stopped());
+            EXPECT_FALSE(this->part().interrupts());
+        });
+    }
+
+    // The device saw a part of the command: the rest must not reach it as a new one.
+    TYPED_TEST_P(SpiLeftover, a_transaction_goes_on_only_where_no_transfer_was_cut_short)
+    {
+        this->after_each_end([this]() {
+            if (this->bus.held == nullptr)
+            {
+                return;
+            }
+            std::vector<uint8_t> buf(5u, this->FRESH);
+            int32_t const rc = send(&this->device[0], buf);
+            if (this->inside)
+            {
+                EXPECT_EQ(rc, -KOS_ECANCELED);
+            }
+            size_t seen = 0u;
+            for (Frame const& f : this->part().wire)
+            {
+                if (f.data == this->FRESH)
+                {
+                    seen++;
+                    EXPECT_TRUE(f.selected);
+                }
+            }
+            if (rc == 0)
+            {
+                EXPECT_EQ(seen, buf.size());
+                EXPECT_EQ(buf, complement(std::vector<uint8_t>(5u, this->FRESH)));
+            }
+            else
+            {
+                EXPECT_TRUE(this->inside or rc == -KOS_ETIMEDOUT) << rc;
+                EXPECT_EQ(seen, 0u);
+            }
+            EXPECT_EQ(kos_spi_end(&this->device[0]), rc);
+            this->part().wire.clear();
+            this->edges = g_edges.size();
+            this->exchange(1u);
+        });
+    }
+
     REGISTER_TYPED_TEST_SUITE_P(
         SpiContract, a_transfer_runs_at_the_rate_its_open_reported, each_mode_and_frame_size_reaches_the_wire,
         what_the_part_or_the_board_lacks_is_refused, every_length_arrives_whole_in_order_in_one_chip_select_bracket,
@@ -701,9 +1032,14 @@ namespace kickos::test::spi
 
     REGISTER_TYPED_TEST_SUITE_P(
         SpiPaced, a_silent_line_ends_the_transfer_with_eio_and_the_next_one_works,
-        an_interrupt_that_races_the_expiry_is_progress, a_wake_with_nothing_received_is_waited_out,
+        an_interrupt_that_races_the_expiry_is_progress, a_cancel_told_by_the_look_after_an_expiry_is_not_eio, a_wake_with_nothing_received_is_waited_out,
         wakes_with_nothing_received_do_not_put_the_bound_off, two_buses_run_at_once_each_on_its_own_profile,
         a_bus_with_no_event_to_wait_for_is_refused);
+
+    REGISTER_TYPED_TEST_SUITE_P(SpiLeftover, the_next_transfer_to_the_other_device_is_alone_on_the_wire,
+                                the_next_transfer_to_the_same_device_is_a_frame_of_its_own,
+                                a_close_leaves_every_chip_select_released,
+                                a_transaction_goes_on_only_where_no_transfer_was_cut_short);
 }
 
 #endif

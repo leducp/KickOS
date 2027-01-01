@@ -18,11 +18,13 @@ namespace kickos::spi::engine
     int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                             struct kos_spi_bus_config const* cfg);
     int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg);
-    // Applies the setting of `d` and asserts its chip select, or leaves it to the first word.
+    // Applies the setting of `d` and asserts its chip select, or leaves it to the first word. First it releases any
+    // chip select, and drops or clocks out any byte, that a thread which ended on the bus left.
     int32_t select(struct kos_spi_device* d);
     // Clocks `len` bytes under the chip select, however many calls apart: 0, or a refusal, -KOS_ETIMEDOUT for
     // `until` and -KOS_EIO for a controller that stopped before it. `last` says that the chip select is released
-    // next. After a refusal it always is.
+    // next. After a refusal it always is. After a wait that answered -KOS_ECANCELED neither this nor the release
+    // makes a system call: the thread would end there.
     int32_t clock(struct kos_spi_device* d, unsigned char const* tx, unsigned char* rx, uint32_t len,
                   kos_monotonic_t until, bool last);
     // Releases the chip select. The last clock edge is out by then, or after a refused clock the controller is
