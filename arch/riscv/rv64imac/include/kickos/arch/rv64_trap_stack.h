@@ -79,20 +79,22 @@
 #define KICKOS_RV64_TRAP_DEPTH_SYSWIN 1024
 
 /* The per-hart trap stack: an S-mode exception's reporter, and the U-mode entry that found no
- * block. 864 on qemu-riscv64-smp and -smp2, kickos_rv64_fault_report[64] -> kprintf[352] into
+ * block. 944 on qemu-riscv64-smp2, kickos_rv64_fault_report[64] -> kprintf[352] into
  * the console's line write waiting on the kernel lock; 672 on qemu-riscv64 and sv48. */
 #define KICKOS_RV64_TRAP_NESTED_DEPTH 960
 
-/* The fault and slay stubs on the block with an interrupt nested below. 1072 on
- * qemu-riscv64-smp2, the last exit of a slain task, whose space release unmaps its runs:
+/* The fault and slay stubs on the block with an interrupt nested below. 1088 on
+ * qemu-riscv64-smp2, a creator slain inside its create, which frees the space it had built:
  *   kickos_thread_slay_exit[16] -> kickos_thread_fault_exit[16] -> exit_current[112]
- *   -> task_report_death[32] -> task_drop_hold[32] -> free_task[32]
- *   -> domain_release[32] -> drop_space[48] -> aspace_release[96] -> aspace_release_runs[64]
- *   -> arch_aspace_unmap[80] -> remove_run[80] -> detach_empty[144]x3
+ *   -> presync_unbuild_step[80] -> task_drop_hold[32] -> domain_release[32] -> drop_space[48]
+ *   -> aspace_release[96] -> arch_aspace_destroy[32] -> free_subtree[80]x4
+ *   -> kickos_frame_free[32] -> klock_enter[32] -> arch_kernel_lock[32]
+ *   -> kickos_doorbell_poll[32] -> kickos_doorbell_service[32] -> kickos_irq_route_service[64]
+ *   -> arch_irq_unmask[32] -> arch_rv_hw_unmask[32] -> plic_context[16]
  * Reserved at 2048, as SYSK is; NEST + 2048 = 3328 is the block's deepest need. */
 #define KICKOS_RV64_TRAP_DEPTH_EXITK 2048
 
-/* The same stubs through the switch: 1072, down the same chain, and reserved
+/* The same stubs through the switch: 1088, down the same chain, and reserved
  * at 2048. */
 #define KICKOS_RV64_TRAP_DEPTH_EXITKSW 2048
 

@@ -349,10 +349,6 @@ namespace kickos
         return nullptr;
     }
 
-    void task_irq_retired(Task*)
-    {
-    }
-
     bool task_object_admit_binding_notify(int, int)
     {
         return true;

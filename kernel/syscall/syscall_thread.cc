@@ -2054,7 +2054,7 @@ namespace kickos
     }
 
     // Every member is slain, a member running no system call included. The owner's hold goes
-    // with the death's report, at once for a task with no member left, and the slot with it.
+    // with the death's report, at once for a task dead already, and the slot with it.
     int task_kill(kos_task_t task)
     {
         IrqLock lock;

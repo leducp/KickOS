@@ -105,18 +105,14 @@ namespace kickos
     // held. Caller holds IrqLock. Null-safe.
     void domain_retire_handles(Domain* d);
 
-    // At its task's death: the space maps no frame run any more, though the space itself may
-    // live on. Caller holds IrqLock. Null-safe.
-    void domain_retire_space(Domain* d);
-
     // At its task's death: the space gives back the handoff it borrowed, and the edge to its
     // donor, which no borrower of its own reservations reaches, is returned for the caller to
     // release. Caller holds IrqLock. Null-safe.
     Domain* domain_retire_handoff(Domain* d);
 
-    // At its task's death: the space ends, its data, stacks, tables and every reservation no
-    // other space maps going back to the pool; its lent reservations stay, charged to its
-    // payer, each until the last mapping of it goes. Caller holds IrqLock. Null-safe.
+    // At its task's death: the space ends, its frame runs unmapped, its data, stacks, tables and
+    // every reservation no other space maps going back to the pool; its lent reservations stay,
+    // charged to its payer, each until the last mapping of it goes. Caller holds IrqLock. Null-safe.
     void domain_shed(Domain* d);
 
     // A handoff or memory window of another space over `d`'s reservation at `base` ended; the

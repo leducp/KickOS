@@ -120,7 +120,6 @@ namespace kickos
                 EXPECT_EQ(unmap(run), -KOS_EBADF);
 
                 exit_as(member_);
-                ASSERT_NE(d_->space, nullptr) << "fixture: the creator hold kept no space";
                 EXPECT_EQ(map(run), -KOS_EBADF) << "the space was named past its task's death";
                 EXPECT_EQ(unmap(run), -KOS_EBADF);
                 EXPECT_EQ(d_->ranges.at_base(RUN_VA), nullptr);
@@ -135,11 +134,9 @@ namespace kickos
                 EXPECT_EQ(run_refs(run.obj), 2u);
 
                 exit_as(member_);
-                ASSERT_NE(d_->space, nullptr) << "fixture: the creator hold kept no space";
+                EXPECT_EQ(d_->space, nullptr) << "the owner's hold kept the space";
                 EXPECT_EQ(run_refs(run.obj), 1u) << "the dead space still holds the run";
                 EXPECT_EQ(d_->ranges.at_base(RUN_VA), nullptr);
-                EXPECT_EQ(arch_aspace_frame_at(d_->space, RUN_VA), 0u)
-                    << "the dead space still maps the run";
                 ASSERT_EQ(close(main_, run.fcap), 0);
                 EXPECT_FALSE(frame_taken(run.base))
                     << "the run's frames stayed with a space whose task is dead";

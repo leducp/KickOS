@@ -132,7 +132,8 @@ namespace kickos
                 {
                     IrqLock lock;
                     task_->refcount = 0;
-                    task_report_death(task_, task_gen(task_), lock);
+                    task_->sweeping = 1;
+                    task_sweep_done(task_, lock);
                 }
 
                 void check_bit(uint32_t bit)
@@ -232,6 +233,20 @@ namespace kickos
                 EXPECT_EQ(task_note_receive(task_, ready_), nullptr) << "nothing is bound to wake";
             }
             EXPECT_EQ(pending(), 1u) << "the first receive did not raise READY";
+        }
+
+        TEST_F(SysWatch, a_dead_task_is_ready_no_more)
+        {
+            seat_ready();
+            {
+                IrqLock lock;
+                (void)task_note_receive(task_, ready_);
+            }
+            int32_t status = 0;
+            ASSERT_NE(task_state_call(handle(), &status) & KOS_TASK_READY, 0);
+            end_task();
+            report_death();
+            EXPECT_EQ(task_state_call(handle(), &status), KOS_TASK_ENDED | KOS_TASK_DEAD);
         }
 
         TEST_F(SysWatch, a_watch_not_asking_ready_stays_quiet_at_the_first_receive)

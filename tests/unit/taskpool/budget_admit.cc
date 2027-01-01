@@ -103,7 +103,7 @@ namespace kickos
             EXPECT_FALSE(admits(tk, BudgetKind::THREADS, THREADS - 1u));
             {
                 IrqLock lock;
-                (void)task_sweep_done(tk);
+                task_sweep_done(tk, lock);
             }
             EXPECT_EQ(usage(tk, BudgetKind::THREADS), 1u);
             EXPECT_TRUE(admits(tk, BudgetKind::THREADS, THREADS - 1u));

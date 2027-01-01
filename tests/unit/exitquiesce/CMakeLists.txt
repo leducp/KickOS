@@ -13,3 +13,9 @@ kickos_add_kseam(kickos_kseam_smp
 # held_assert.cc: the scheduler's lock-held assertions, which one core does not track.
 kickos_add_unit_test(NAME exit_quiesce SOURCES exit_span.cc held_assert.cc
   LIBRARIES kickos_kseam_smp)
+
+# A kill in every gap of an exit above one kernel core, where the exit also waits for the cores in a
+# handler.
+kickos_add_unit_test(NAME task_death_smp SOURCES ../taskdeath/death_order.cc
+  LIBRARIES kickos_kseam_smp
+  TEST_PREFIX smp.)

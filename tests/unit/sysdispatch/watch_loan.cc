@@ -97,6 +97,72 @@ namespace kickos
             EXPECT_EQ(waiter_->state, ThreadState::BLOCKED);
         }
 
+        // The watched task's own thread is gone: a child of it and that one's child are what the
+        // waiter waits for.
+        class SysWatchLoanDown : public SysWatchLoan
+        {
+          protected:
+            void SetUp() override
+            {
+                SysWatchLoan::SetUp();
+                int err = 0;
+                member_->task_role = TASK_ROLE_ENTRY;
+                Thread* above = member_;
+                for (int i = 0; i < 2; i++)
+                {
+                    Task* below = nullptr;
+                    {
+                        IrqLock lock;
+                        below = task_held(above, &err, lock);
+                    }
+                    ASSERT_NE(below, nullptr);
+                    below_[i] = seat_pool(4 + i, PRIO_WATCHED);
+                    join_task(below_[i], below);
+                    below_[i]->task_role = TASK_ROLE_ENTRY;
+                    above = below_[i];
+                }
+            }
+
+            static void exits(Thread* t)
+            {
+                kernel().current(kickos_kernel_core()) = t;
+                run_exit(0);
+            }
+
+            Thread* below_[2] = {};
+        };
+
+        TEST_F(SysWatchLoanDown, a_waiter_lends_to_each_task_below_as_it_ends)
+        {
+            arm();
+            exits(member_);
+            EXPECT_EQ(below_[0]->prio, PRIO_WAITER) << "the child the death waits for runs at its own priority";
+            EXPECT_EQ(below_[1]->prio, PRIO_WATCHED) << "a live task is lent nothing";
+
+            exits(below_[0]);
+            EXPECT_EQ(below_[1]->prio, PRIO_WAITER) << "the last grandchild is lent nothing";
+            EXPECT_EQ(waiter_->state, ThreadState::BLOCKED);
+
+            exits(below_[1]);
+            EXPECT_NE(waiter_->state, ThreadState::BLOCKED) << "the death was not reported";
+        }
+
+        TEST_F(SysWatchLoanDown, a_watch_armed_or_taken_back_late_reaches_the_last_grandchild)
+        {
+            exits(member_);
+            exits(below_[0]);
+            ASSERT_EQ(below_[1]->prio, PRIO_WATCHED) << "fixture: lent to before the watch";
+
+            arm();
+            EXPECT_EQ(below_[1]->prio, PRIO_WAITER);
+
+            {
+                IrqLock lock;
+                task_watch_disarm(watched_, lock);
+            }
+            EXPECT_EQ(below_[1]->prio, PRIO_WATCHED) << "lent to by nobody";
+        }
+
         // A wake does not take the core from a dying thread at or above the woken one. A loan that
         // ends in the same span does.
         TEST_F(SysWatchLoan, a_dying_thread_leaves_the_core_to_a_lifted_one_beside_a_lower_wake)

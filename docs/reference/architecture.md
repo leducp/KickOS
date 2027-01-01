@@ -163,7 +163,7 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   same, outside every capability table: the kernel keeps one byte per pin naming the task that
   holds it, `kos_pinmux_set` answers `-KOS_EACCES` for any other pin, and `AUTH_PINS` is the
   init's alone, to give a task its pins when it creates it. Any other creator lends pins its own
-  task holds, until either task ends.
+  task holds, until the new task ends.
 
 What these share is that a run is statically reserved for every task -- the task record holds
 only a pointer to its slot's chunk *directory* row, and the entries live in one slab carved at
@@ -662,8 +662,7 @@ reads ENDED and takes no new member. Either way the group ends as a process does
 other member is killed at once, a thread that never re-enters the kernel included: a member
 that is not running runs no further instruction of its own, and one running on another core
 runs until that core's next scheduling pass takes it off. No member gets a cleanup window, so a device is left as its
-driver last touched it, and the next start of that driver programs it again. It is DEAD once every
-member's capability sweep is done.
+driver last touched it, and the next start of that driver programs it again.
 The gate there is OWNERSHIP rather than possession, and the address space stays on `Domain`.
 0 from a cancel, a thread kill or `KOS_SYS_TASK_KILL` means the stop is COMMITTED and never that the group
 is gone; none takes a time argument. Waiting for the end is a join of a member, or the task's
@@ -678,10 +677,30 @@ ends, by any cause, its last thread ends every task it still owns, as `kos_task_
 (`leavings_step`). That thread ends them one at a time with interrupts open between two, so the masked time
 is that of one kill, O(the task pool and the members of one task), however many tasks it owns. The kill of
 the console's task also refuses every thread parked in a print, at most the thread pool. A task it owns
-may own others: those end in the exit of its own last thread, so a deep chain of owners adds passes and never a
-longer one. A task is dead before the tasks it owned are gone, and its next incarnation waits for them
-(`TaskLinks::children`): a create answers `-KOS_EAGAIN` meanwhile and a `KOS_WATCH_INSTANCE` watch reports
-when it can start. On an MMU board a create maps a large block or window in several passes, with interrupts
+may own others: those end in the exit of its own last thread, so a deep chain of owners adds passes. The one that
+grows with the chain is the last report (step 6 below), by a small fixed amount for each owner.
+
+**`KOS_TASK_DEAD` means that the task is gone.** Nothing of it is in the way of the next one, and only its
+record stays, with its exit status, until its owner lets go of it. Between ENDED and DEAD a create of the same
+instance answers `-KOS_EAGAIN`. The exit gives everything back in this order:
+
+1. Each thread, in its own exit, gives back its stack, its mutexes and its callers.
+2. The last thread closes the windows, then frees the memory domain and, on an MMU board, the address space
+   (`task_release`). A block lent to a task it owns stays until that task is gone.
+3. It ends the tasks the dead one owns (`leavings_step`), then closes the capabilities, the interrupt lines
+   first (`cap_teardown`).
+4. Above one core it waits until no other core is in a handler of those lines (`irq_task_settled`), with
+   interrupts let in between two looks. The handler may be about to take the kernel lock or to write the device.
+5. It gives the pins back, in a hold of the lock of their own (`task_pins_return`). A pin lent to a task it owns
+   stays with that task, which gives it back in its own exit.
+6. `task_sweep_done` reports the death. A task that owned others waits there for the last
+   of them, whose last thread then reports the child, its owner, and so on up, in one hold of the kernel lock.
+
+All of it runs in a dying thread, never in an interrupt. Whoever waits for the death lends its priority to every
+thread that must still end for it: those of the task, and those of each ended task below it, down to the last
+(`task_lend`).
+
+On an MMU board a create maps a large block or window in several passes, with interrupts
 open between two. Its task has no thread until the last pass, and its handle names nothing until then
 (`-KOS_EBADF`). When the create is refused, the calling thread takes the task back before the call returns,
 in passes too, so the same create can be made again at once. When that thread is killed on the way, it takes

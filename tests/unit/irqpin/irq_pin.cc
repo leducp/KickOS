@@ -465,6 +465,156 @@ TEST_F(IrqPin, a_pin_whose_holder_died_or_lent_it_on_raises_nothing_whoever_has_
     }
 }
 
+// Three tasks, each owned by the one before.
+namespace
+{
+    constexpr int CHAIN = 3;
+    constexpr uint32_t CHAIN_PIN[CHAIN] = {3u, 4u, 5u};
+
+    struct PinChain
+    {
+        Thread* t[CHAIN] = {};
+        Task* task[CHAIN] = {};
+    };
+    PinChain g_chain;
+    uint32_t g_free_at_gap = 0;
+    bool g_gap_seen = false;
+
+    uint32_t free_pins()
+    {
+        IrqLock lock;
+        uint32_t out = 0;
+        for (uint32_t const pin : CHAIN_PIN)
+        {
+            if (task_pin_free(pin))
+            {
+                out = out | (1u << pin);
+            }
+        }
+        return out;
+    }
+
+    void read_the_pins()
+    {
+        g_free_at_gap = free_pins();
+        g_gap_seen = true;
+    }
+
+    void seat_chain(Thread* init)
+    {
+        Thread* above = init;
+        for (int i = 0; i < CHAIN; i++)
+        {
+            IrqLock lock;
+            int err = 0;
+            g_chain.task[i] = task_held(above, &err, lock);
+            ASSERT_NE(g_chain.task[i], nullptr);
+            g_chain.t[i] = seat_pool(1 + i, PRIO_DRIVER);
+            join_task(g_chain.t[i], g_chain.task[i]);
+            g_chain.t[i]->task_role = TASK_ROLE_ENTRY;
+            above = g_chain.t[i];
+        }
+    }
+
+    void exits(Thread* t)
+    {
+        kernel().current(kickos_kernel_core()) = t;
+        run_exit(0);
+    }
+}
+
+// The pins are one pass over the chip for each task: no hold of the lock makes two.
+TEST_F(IrqPin, a_chain_of_owners_that_ends_gives_back_one_task_s_pins_in_a_hold)
+{
+    constexpr uint32_t ALL = (1u << 3) | (1u << 4) | (1u << 5);
+    for (int last = 0; last < CHAIN; last++)
+    {
+        uint32_t before = 0;
+        uint32_t at = 0;
+        do
+        {
+            at++;
+            KSeam::SetUp();
+            pinmodel::reset();
+            seat_chain(seat_pool(0, PRIO_DRIVER));
+            ASSERT_FALSE(HasFatalFailure());
+            for (int i = 0; i < CHAIN; i++)
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(g_chain.task[i], CHAIN_PIN[i], nullptr), 0);
+            }
+            for (int i = 0; i < last; i++)
+            {
+                exits(g_chain.t[i]);
+            }
+            if (at == 1)
+            {
+                before = free_pins();
+            }
+            g_gap_seen = false;
+            run_in_chunk_gap(read_the_pins, at);
+            exits(g_chain.t[last]);
+            run_in_chunk_gap(nullptr, 0);
+            if (not g_gap_seen)
+            {
+                g_free_at_gap = free_pins();
+            }
+            EXPECT_EQ(before & ~g_free_at_gap, 0u) << "a pin went back twice";
+            EXPECT_LE(__builtin_popcount(g_free_at_gap ^ before), 1)
+                << "the hold before gap " << at << " of exit " << last << " made more than one pass";
+            before = g_free_at_gap;
+        } while (g_gap_seen);
+        EXPECT_GT(at, 3u) << "fixture: the exit opened no gap";
+        if (last == CHAIN - 1)
+        {
+            EXPECT_EQ(before, ALL);
+        }
+    }
+}
+
+TEST_F(IrqPin, a_pin_lent_down_a_chain_leaves_each_task_only_once_it_has_no_thread)
+{
+    Thread* const init = seat_pool(0, PRIO_DRIVER);
+    seat_chain(init);
+    ASSERT_FALSE(HasFatalFailure());
+    Task* const* const task = g_chain.task;
+    {
+        IrqLock lock;
+        ASSERT_EQ(task_pin_claim(init->task, PIN, nullptr), 0);
+        ASSERT_EQ(task_pin_claim(task[0], PIN, init->task), 0);
+        ASSERT_EQ(task_pin_claim(task[1], PIN, task[0]), 0);
+        ASSERT_EQ(task_pin_claim(task[2], PIN, task[1]), 0);
+    }
+    for (int i = 0; i < CHAIN; i++)
+    {
+        {
+            IrqLock lock;
+            EXPECT_EQ(task_pin_check(task[2], PIN), 0) << "taken from a living thread, after " << i;
+            EXPECT_EQ(task_pin_check(init->task, PIN), -KOS_EACCES);
+        }
+        exits(g_chain.t[i]);
+    }
+    IrqLock lock;
+    EXPECT_NE(task[0]->marks & KOS_TASK_DEAD, 0);
+    EXPECT_EQ(task_pin_check(init->task, PIN), 0) << "dead, and the pin is not back";
+    EXPECT_EQ(task[0]->pin_lender, 0u) << "its owner's release of the record would make the pass again";
+}
+
+TEST_F(IrqPin, a_thread_that_leaves_a_task_with_others_gives_no_pin_back)
+{
+    seat_chain(seat_pool(0, PRIO_DRIVER));
+    ASSERT_FALSE(HasFatalFailure());
+    Thread* const sibling = seat_pool(1 + CHAIN, PRIO_DRIVER);
+    join_task(sibling, g_chain.task[0]);
+    {
+        IrqLock lock;
+        ASSERT_EQ(task_pin_claim(g_chain.task[0], PIN, nullptr), 0);
+    }
+    exits(sibling);
+    IrqLock lock;
+    EXPECT_EQ(task_pin_check(g_chain.task[0], PIN), 0);
+}
+
 TEST_F(IrqPin, a_channel_opened_past_the_kernel_is_closed_and_wakes_nobody)
 {
     Watch const w = watch(0, PIN, KOS_PIN_TRIGGER_RISE);

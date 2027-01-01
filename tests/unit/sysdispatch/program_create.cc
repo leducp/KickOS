@@ -107,13 +107,9 @@ namespace
         {
             IrqLock lock;
             Task* const t = g_dying.record;
-            uint16_t const gen = task_gen(t);
             (void)task_release(t, lock);
             task_member_leave(t, g_dying.member, kernel().threads.index_of(g_dying.member));
-            if (task_sweep_done(t))
-            {
-                task_report_death(t, gen, lock);
-            }
+            task_sweep_done(t, lock);
         }
         kernel().current(kickos_kernel_core()) = g_dying.creator;
     }
@@ -868,7 +864,7 @@ namespace kickos
                 ASSERT_EQ(task_pin_claim(c, 1u, b), 0);
             }
             end(hb);
-            EXPECT_EQ(holders(1u, {own, c}), (std::vector<int>{HELD, NOT}));
+            EXPECT_EQ(holders(1u, {own, c}), (std::vector<int>{NOT, HELD})) << "taken from a living task";
             EXPECT_EQ(holders(5u, {own}), (std::vector<int>{HELD})) << "a pin its holder never lent moved";
             // The middle task's slot seats a task again, with a pin of its own.
             ASSERT_EQ(create("peer0", &hb), 0);
@@ -885,42 +881,18 @@ namespace kickos
         TEST_F(ProgramCreate, a_lender_that_ended_first_is_created_again_with_the_pins_it_had_lent)
         {
             creator(AUTH_TASKS | AUTH_PINS | AUTH_IRQ);
-            kos_task_t hb = KOS_TASK_NONE;
-            kos_task_t hc = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer1", &hc), 0);
+            Thread* const c = sched::current();
             give(1u);
-            ASSERT_EQ(create("peer0", &hb), 0);
-            {
-                IrqLock lock;
-                ASSERT_EQ(task_pin_claim(task_resolve(hc), 1u, task_resolve(hb)), 0);
-            }
-            end(hb);
-            EXPECT_EQ(create("peer0", &hb), 0) << "a pin the dead lender had lent is not free";
-            EXPECT_EQ(holders(1u, {task_resolve(hc), task_resolve(hb)}), (std::vector<int>{NOT, HELD}));
-            end(hc);
-            EXPECT_EQ(holders(1u, {task_resolve(hb)}), (std::vector<int>{HELD}))
-                << "the old borrower's end took the pin";
-        }
-
-        TEST_F(ProgramCreate, a_borrower_is_refused_the_pin_once_its_lender_ended)
-        {
-            creator(AUTH_TASKS);
-            kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h), 0);
-            {
-                IrqLock lock;
-                ASSERT_EQ(task_pin_claim(task_resolve(h), 1u, nullptr), 0);
-                ASSERT_EQ(task_pin_claim(sched::current()->task, 1u, task_resolve(h)), 0);
-            }
-            auto mux = [] {
-                g_pinmux_sets = 0u;
-                return static_cast<int>(syscall_dispatch(KOS_SYS_PINMUX_SET, 1u, 0u, 0u, 0u, 0u));
-            };
-            EXPECT_EQ(mux(), 0);
-            EXPECT_EQ(g_pinmux_sets, 1u);
-            end(h);
-            EXPECT_EQ(mux(), -KOS_EACCES);
-            EXPECT_EQ(g_pinmux_sets, 0u) << "the pad was written";
+            Thread* const borrower = lent_and_ended(c);
+            ASSERT_NE(borrower, nullptr);
+            EXPECT_EQ(holders(1u, {borrower->task}), (std::vector<int>{HELD}));
+            kos_task_t next = KOS_TASK_NONE;
+            EXPECT_EQ(create("peer0", &next), -KOS_EAGAIN);
+            kernel().current(kickos_kernel_core()) = borrower;
+            run_exit(0);
+            kernel().current(kickos_kernel_core()) = c;
+            EXPECT_EQ(create("peer0", &next), 0) << "dead, and the pin it had lent is not free";
+            EXPECT_EQ(holders(1u, {task_resolve(next)}), (std::vector<int>{HELD}));
         }
 
         TEST_F(ProgramCreate, free_pins_are_given_under_their_authority_and_only_where_the_chip_has_them)
@@ -1067,19 +1039,18 @@ namespace kickos
             EXPECT_EQ(kernel().task_holds, holds + 1u) << "only the last incarnation is held";
         }
 
-        TEST_F(ProgramCreate, a_kept_handle_s_next_start_takes_the_dead_one_s_domain_on_a_full_pool)
+        // Another instance each time, the handle of the last one kept.
+        TEST_F(ProgramCreate, a_dead_task_s_domain_serves_the_next_create_on_a_full_pool)
         {
-            creator(AUTH_TASKS);
+            creator(AUTH_TASKS, 0, 0);
             Thread* const c = sched::current();
             for (int i = 0; i < 3; i++)
             {
                 kos_task_t h = KOS_TASK_NONE;
-                ASSERT_EQ(create("peer0", &h), 0) << "start " << i << " on a full domain pool";
+                char const* const name[] = {"peer0", "back", "peer0"};
+                ASSERT_EQ(create(name[i], &h), 0) << "start " << i << " on a full domain pool";
                 Thread* const e = entry_of(h);
                 ASSERT_NE(e, nullptr);
-                kernel().current(kickos_kernel_core()) = e;
-                run_exit(0);
-                kernel().current(kickos_kernel_core()) = c;
                 for (int d = 0; d < FIXTURE_DOMAIN_SLOTS; d++)
                 {
                     if (g_domain_refs[d] == 0)
@@ -1087,6 +1058,9 @@ namespace kickos
                         g_domain_live[d] = true;
                     }
                 }
+                kernel().current(kickos_kernel_core()) = e;
+                run_exit(0);
+                kernel().current(kickos_kernel_core()) = c;
             }
         }
 
@@ -1167,18 +1141,15 @@ namespace kickos
             int64_t const w = watch("peer0", note);
             ASSERT_GE(w, 0);
             EXPECT_EQ(pending(c, base), 0u) << "raised at the end";
-            uint16_t gen = 0;
             {
                 IrqLock lock;
-                gen = task_gen(record);
                 (void)task_release(record, lock);
                 task_member_leave(record, e, kernel().threads.index_of(e));
             }
             EXPECT_EQ(pending(c, base), 0u) << "raised while the last member still sweeps";
             {
                 IrqLock lock;
-                ASSERT_TRUE(task_sweep_done(record));
-                task_report_death(record, gen, lock);
+                task_sweep_done(record, lock);
             }
             EXPECT_EQ(pending(c, base), 1u << 3) << "not raised at the death";
             EXPECT_TRUE(none_armed()) << "a raised watch stays armed";

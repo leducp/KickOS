@@ -617,7 +617,7 @@ a fault, but the teardown is the same code, and there the held list has a record
 
 ### Stop 8: exit, part three: wake who waits, report the death, switch away
 **Where:** `kernel/sched/sched.cc`, `sched::exit_current`; `kernel/thread/park.cc`, `thread_abort_park`;
-`kernel/task/task.cc`, `task_sweep_done`, `task_report_death`; `kernel/include/kickos/thread.h`,
+`kernel/task/task.cc`, `task_sweep_done`, `task_gone`; `kernel/include/kickos/thread.h`,
 `ThreadPool::retire`, `ThreadPool::alloc`
 
 The last block of `exit_current`, under the lock again:
@@ -627,12 +627,12 @@ The last block of `exit_current`, under the lock again:
   `ThreadPool::alloc`, which only then pushes a kernel-owned stack back on the free list
   ([Spawn and capabilities, Stop 7](08-spawn-and-caps.md)), because only then is the thread
   provably off the CPU.
-- `task_sweep_done`: this member's sweep is finished. If it was the last member and the last
-  sweep, the task is **dead**.
 - Every thread parked in `kos_thread_join` on this thread is woken (`thread_abort_park`) with
   result 0 and this thread's exit status, which `kos_thread_join` stores for the joiner.
-- `task_report_death` sets the task's `DEAD` and `ENDED` marks and raises its watch. A task its
-  creator already killed loses the creator's hold here (Stop 10).
+- `task_sweep_done`: this member's sweep is finished. If it was the last member and the last
+  sweep, and no task it owned is left, the task is **dead**: `task_gone` sets its `DEAD` and
+  `ENDED` marks and raises its watch. A task its creator already killed loses the creator's hold
+  here (Stop 10).
 - If no thread is left at all, `kickos_terminate` ends the system with this exit code.
   Otherwise `reschedule` switches to someone else, and this thread never runs again.
 
@@ -642,7 +642,7 @@ state, and its next read finds `DEAD`.
 **Try it:**
 
 ```
-(gdb) break kickos::task_report_death
+(gdb) break kickos::task_sweep_done
 (gdb) continue
 (gdb) set $t = t
 (gdb) p $t->marks
@@ -751,9 +751,9 @@ low bits, and `bit=1` is the mask `1u << 0`. The init (running as root) reads st
 Back on `faultsurvive`. `main`'s `wait_dead` finds the task `DEAD` and returns 0. `main` then
 calls `kos_task_kill(victim)`. The task is already dead, so there is nobody to stop. What
 remains is the **creator's hold**: a task that its creator still names keeps its slot even
-with no member, so the creator can read its state. `task_drop_hold` finds no member and no
-sweep left and gives that up. With no member left, the slot goes
-back: its domain is released and its generation bumped, so the old handle `3` stops resolving.
+with no member, so the creator can read its state. `task_drop_hold` finds the task dead and
+gives that up. The slot goes back and its generation is bumped, so the old handle `3` stops
+resolving.
 Then `main` prints its line and returns 0, which ends the system.
 
 The task is not a capability, so this is not a `handle_close`. It is the creator's authority,

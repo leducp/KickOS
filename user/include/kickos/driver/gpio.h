@@ -163,9 +163,9 @@ extern "C"
     //   -KOS_EBADF    a closed handle.
     //   -KOS_ENOTSUP  a setting one of the pads does not have, in that direction, or an output on a
     //                 pin that has none. Nothing was changed.
-    //   -KOS_EACCES   the task no longer holds a pin, lent by a task since dead. The pins below it in
-    //                 the mask are what `mode` says; it and those above it are as they were.
-    //                 Where the lender dies during the call itself, its pin may be left open drain.
+    //   -KOS_EACCES   the task no longer holds a pin, having lent it to a task it created. The pins
+    //                 below it in the mask are what `mode` says; it and those above it are as they were.
+    //                 One lent during the call itself may be left open drain.
     int32_t kos_gpio_config(struct kos_gpio* g, uint32_t mask, struct kos_gpio_mode const* mode);
 
     // What every pin of the handle can do. 0, -KOS_EINVAL for a null pointer, or -KOS_EBADF for a closed

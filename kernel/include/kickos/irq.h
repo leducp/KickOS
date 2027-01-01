@@ -330,12 +330,18 @@ namespace kickos
     // Whether no dispatch can still hold what `line` was last released from, reclaiming what is
     // over first: a claim of it is then no retry. Takes IrqLock itself.
     bool irq_line_settled(int line);
+    // The same of every line a thread of `t` was the last to let go of.
+    bool irq_task_settled(Task const* t);
     // From a scheduling pass: drains an open batch, and answers whether a reclamation ran since
     // the last pass asked, its INSTANCE watches then owed a look (start_watch_poke). Caller holds
     // IrqLock.
     bool irq_retire_serve(Held held);
 #else
     inline bool irq_line_settled(int)
+    {
+        return true;
+    }
+    inline bool irq_task_settled(Task const*)
     {
         return true;
     }

@@ -40,7 +40,7 @@ namespace kickos
         constexpr uint8_t TASK_MARK_DEAD = KOS_TASK_DEAD;
         constexpr uint8_t TASK_MARK_ENDED = KOS_TASK_ENDED;
         constexpr uint8_t TASK_MARK_CONSOLE = 1u << 4; // serves the published console
-        // Slain with members left: the owner's hold goes at the death's report.
+        // Let go of before its death: the owner's hold goes at the death's report.
         constexpr uint8_t TASK_MARK_SLAIN = 1u << 5;
         // Its threads are owed a recompute of what the watches on its death lend them
         // (pi_drain_deaths).
@@ -67,25 +67,13 @@ namespace kickos
             return static_cast<int>(t - tasks.base);
         }
 
-        // Whether a released IRQ binding is still charged to `t`'s record, until its reclamation.
-        bool retiring(Task const& t)
-        {
-#if KICKOS_KERNEL_CORES > 1
-            int const i = slot_of(&t);
-            return i >= 0 and task_links()[i].irq_retiring.head != nullptr;
-#else
-            (void)t;
-            return false;
-#endif
-        }
-
         // A slot is free iff it holds no live thread, nobody reserved it, and no released
-        // member still sweeps under its name, nor a released IRQ binding retires at its charge:
-        // either counts in the budget of whichever task holds the slot. There are no immortal
-        // tasks: even idle and root each get one, so nothing here needs domain.cc's immortal arm.
+        // member still sweeps under its name, which counts in the budget of whichever task holds
+        // the slot. There are no immortal tasks: even idle and root each get one, so nothing here
+        // needs domain.cc's immortal arm.
         bool slot_free(Task const& t)
         {
-            return t.refcount == 0 and t.owner == 0 and t.sweeping == 0 and not retiring(t);
+            return t.refcount == 0 and t.owner == 0 and t.sweeping == 0;
         }
 
         // The slots past the declarations' own, which every other task takes.
@@ -238,12 +226,17 @@ namespace kickos
             return a;
         }
 
-        // Whether `t`'s watch raises at its death, it having ended and not died yet: a waiter on
-        // that bit lends to its threads.
+        // Whether `t` has ended and its death is still to be reported.
+        bool still_ending(Task const* t)
+        {
+            return task_ended(t) and (t->marks & TASK_MARK_DEAD) == 0;
+        }
+
+        // Whether `t`'s watch raises at its death, still to come: a waiter on that bit lends to its
+        // threads and to those of each ending task below it.
         bool watch_lends(Task const* t)
         {
-            return task_ended(t) and (t->marks & TASK_MARK_DEAD) == 0
-                   and watch_asks(t, TASK_MARK_DEAD) and t->watch_notify != 0;
+            return still_ending(t) and watch_asks(t, TASK_MARK_DEAD) and t->watch_notify != 0;
         }
 
         // `t` ended: each watch on its death marks its notification, so a wait parking or woken
@@ -263,15 +256,10 @@ namespace kickos
             int const decl = task_decl_of(t);
             if (decl >= 0 and start_watch_mark_decl(static_cast<size_t>(decl)))
             {
-                (void)task_decl_dying_owe(static_cast<size_t>(decl));
                 lends = true;
             }
-            int const owner = task_owner_decl_of(t);
-            if (owner >= 0 and start_watch_mark_decl(static_cast<size_t>(owner)))
-            {
-                lends = true;
-            }
-            if (lends)
+            // What waits for an ended owner marked its notification as that one ended.
+            if (lends or task_ended(task_owner(t)))
             {
                 watch_lend_task(t, held);
             }
@@ -343,52 +331,50 @@ namespace kickos
         }
 #endif
 
-        // Every pin `t` holds or lent, however far it was lent on, goes back to the task that lent it
-        // to `t`, or is free. The pads keep their state. A pin's holder and each lender above it live:
-        // the end of any of them moves the pin here. O(the chip's pins * the task pool), and O(1) for
-        // a task given none or released already.
-        void pins_release(Task* t)
+        // The pins `t` holds, which no thread of it reaches any more, go back to the task that lent
+        // them, or are free. One it lent on stays with its borrower, which gives it back there in
+        // turn. The pads keep their state. O(the chip's pins + the task pool), and O(1) for a task
+        // given none or which gave them back already.
+        void pins_return(Task* t)
         {
-            if (PINS == 0 or pin_lender(t) == 0)
+            uint8_t const lender = pin_lender(t);
+            if (PINS == 0 or lender == 0)
             {
                 return;
             }
-            uint8_t const ending = static_cast<uint8_t>(slot_of(t) + 1);
+            uint8_t const own = static_cast<uint8_t>(slot_of(t) + 1);
             for (uint32_t pin = 0; pin < PINS; pin++)
             {
-                uint8_t owner = pin_owner(pin);
-                while (owner != 0 and owner != ending)
+                if (pin_owner(pin) != own)
                 {
-                    owner = static_cast<uint8_t>(pin_lender(&kernel().tasks()[owner - 1]) - 1);
+                    continue;
                 }
-                if (owner == ending)
+                // A task that never started leaves a lent pin as its lender had it.
+                if ((t->marks & TASK_MARK_OWN_TRIGGERS) != 0)
                 {
-                    // A task that never started leaves a lent pin as its lender had it.
-                    if ((t->marks & TASK_MARK_OWN_TRIGGERS) != 0)
-                    {
-                        irq_pin_quiet(pin);
-                    }
-                    pin_owner(pin) = static_cast<uint8_t>(pin_lender(t) - 1);
+                    irq_pin_quiet(pin);
+                }
+                pin_owner(pin) = static_cast<uint8_t>(lender - 1);
+            }
+            for (Task& each : kernel().tasks())
+            {
+                if (pin_lender(&each) == own + 1)
+                {
+                    pin_lender(&each) = lender;
                 }
             }
             pin_lender(t) = 0;
         }
 
-        // The slot and its domain go back, and the generation bump is what stops a handle
-        // still naming this task from resolving onto its successor.
-        void free_task(Task* t, Held held)
+        // `t`'s domain and its space go back, no thread of it being left to run there; nothing where
+        // they have. Inlined: a frame here deepens the exit stubs' teardown chain.
+        inline __attribute__((always_inline)) void domain_drop(Task* t)
         {
-            // The entry thread's end took the console from it.
-            KICKOS_DEBUG_ASSERT((t->marks & TASK_MARK_CONSOLE) == 0);
-            pins_release(t);
-            task_watch_disarm(t, held);
-            watch_clear(t);
 #if KICKOS_HAVE_ASPACE
             if ((t->marks & TASK_MARK_ENDED) == 0)
             {
                 domain_retire_handles(t->domain);
             }
-            domain_retire_space(t->domain);
             // What a borrower keeps of the space stays charged to this record until it goes.
             Domain* const donor = domain_retire_handoff(t->domain);
             domain_shed(t->domain);
@@ -401,6 +387,16 @@ namespace kickos
             // Nulling makes the debris FAIL-CLOSED: task_domain answers null, which every
             // reader already handles, rather than a Domain* the pool may have re-handed.
             t->domain = nullptr;
+        }
+
+        // The slot goes back, and the generation bump is what stops a handle still naming this task
+        // from resolving onto its successor.
+        void free_task(Task* t, Held held)
+        {
+            // The entry thread's end took the console from it.
+            KICKOS_DEBUG_ASSERT((t->marks & TASK_MARK_CONSOLE) == 0);
+            task_watch_disarm(t, held);
+            watch_clear(t);
             task_regions_drop(t);
             if (t->owner != 0)
             {
@@ -412,6 +408,32 @@ namespace kickos
             }
             t->gen++;
             free_put(t);
+        }
+
+        // THE place where a task is dead: `t`, if nothing of it is left but its record, then, where
+        // its owner let go of it and waited for it alone, that owner, and so on up. A kernel task's
+        // slot was freed when it emptied, with nobody to tell.
+        void task_gone(Task* t, Held held)
+        {
+            Thread* top = nullptr;
+            while (t->owner != 0 and t->refcount == 0 and t->sweeping == 0
+                   and task_links()[slot_of(t)].children == 0)
+            {
+                Task* const owner = task_owner(t);
+                uint8_t const fresh =
+                    static_cast<uint8_t>(TASK_MARK_DEAD | (~t->marks & TASK_MARK_ENDED));
+                t->marks = static_cast<uint8_t>((t->marks & ~TASK_MARK_READY) | TASK_MARK_DEAD
+                                                | TASK_MARK_ENDED);
+                top = higher(top, watch_raise(t, fresh), held);
+                if ((t->marks & TASK_MARK_SLAIN) == 0)
+                {
+                    break;
+                }
+                free_task(t, held);
+                t = owner;
+            }
+            sched::resched_after_lend(top, held);
+            start_watch_poke();
         }
     }
 
@@ -471,6 +493,16 @@ namespace kickos
     bool task_pin_free(uint32_t pin)
     {
         return pin_owner(pin) == 0;
+    }
+
+    void task_pins_return(Task* t)
+    {
+        if (PINS == 0 or t == nullptr)
+        {
+            return;
+        }
+        IrqLock lock;
+        pins_return(t);
     }
 
     void task_init(void)
@@ -577,6 +609,15 @@ namespace kickos
             return KOS_TASK_NONE;
         }
         return handle_pack(t->gen, static_cast<uint32_t>(index) + 1u);
+    }
+
+    Task* task_owner(Task const* t)
+    {
+        if (t == nullptr or t->owner == 0)
+        {
+            return nullptr;
+        }
+        return &kernel().tasks()[t->owner - 1u];
     }
 
     bool task_owned_by(Task const* t, Task const* by)
@@ -825,17 +866,20 @@ namespace kickos
         return &kernel().tasks()[static_cast<int>(index)];
     }
 
-    bool task_sweep_done(Task* t)
+    void task_sweep_done(Task* t, Held held)
     {
         if (t == nullptr or t->sweeping == 0)
         {
-            return false;
+            return;
         }
         // The count is this member's even where the slot was freed during the sweep: free_slot
         // does not seat a slot again until it is back to zero.
         t->sweeping--;
         free_put(t);
-        return t->sweeping == 0 and t->refcount == 0;
+        if (t->sweeping == 0 and t->refcount == 0)
+        {
+            task_gone(t, held);
+        }
     }
 
     uint16_t task_gen(Task const* t)
@@ -845,33 +889,6 @@ namespace kickos
             return 0;
         }
         return t->gen;
-    }
-
-    void task_report_death(Task* t, uint16_t gen, Held held)
-    {
-        // A kernel task's slot was freed when it emptied, with nobody to tell.
-        if (t != nullptr and t->refcount == 0 and t->gen == gen)
-        {
-#if KICKOS_HAVE_ASPACE
-            if ((t->marks & TASK_MARK_ENDED) == 0)
-            {
-                domain_retire_handles(t->domain);
-            }
-            domain_retire_space(t->domain);
-#endif
-            // Before the watch, whose holder may start the task again with the same pins.
-            pins_release(t);
-            uint8_t const fresh =
-                static_cast<uint8_t>(TASK_MARK_DEAD | (~t->marks & TASK_MARK_ENDED));
-            t->marks = static_cast<uint8_t>((t->marks & ~TASK_MARK_READY) | TASK_MARK_DEAD
-                                            | TASK_MARK_ENDED);
-            sched::resched_after_lend(watch_raise(t, fresh), held);
-            if ((t->marks & TASK_MARK_SLAIN) != 0)
-            {
-                task_drop_hold(t, held);
-            }
-        }
-        start_watch_poke();
     }
 
     size_t task_image(Task const* t)
@@ -886,23 +903,13 @@ namespace kickos
     int task_decl_in_the_way(size_t decl, Thread const* asker)
     {
         Task const& t = decl_slot(decl);
-        bool const occupied = t.refcount != 0 or t.sweeping != 0;
-        if (occupied and task_ended(&t))
+        if (still_ending(&t))
         {
             return -KOS_EAGAIN;
         }
-        if (occupied)
+        if (t.owner != 0 and not task_ended(&t))
         {
             return -KOS_EBUSY;
-        }
-        // An instance whose entry thread has not been seated yet holds the record at refcount 0.
-        if (t.owner != 0 and (t.marks & TASK_MARK_DEAD) == 0)
-        {
-            return -KOS_EBUSY;
-        }
-        if (retiring(t) or task_links()[slot_of(&t)].children != 0)
-        {
-            return -KOS_EAGAIN;
         }
 #if KICKOS_HAVE_ASPACE
         // Another create is copying the data of its next space outside the lock.
@@ -953,12 +960,6 @@ namespace kickos
 
     int task_decl_state(size_t decl)
     {
-#if KICKOS_KERNEL_CORES > 1
-        if (retiring(decl_slot(decl)))
-        {
-            irq_retire_drain();
-        }
-#endif
         int const rc = task_decl_in_the_way(decl, sched::current());
         if (rc != 0)
         {
@@ -983,8 +984,7 @@ namespace kickos
             return nullptr;
         }
         Task* const t = &decl_slot(decl);
-        // The dead incarnation's hold ends here, and its handle with it, before its
-        // successor's domain is claimed: a full domain pool holds the dead one's.
+        // The dead incarnation's hold ends here, and its handle with it.
         task_drop_hold(t, held);
 #if not KICKOS_HAVE_ASPACE
         // No thread that could reach the range is left: nothing of the last incarnation is in the
@@ -1068,8 +1068,12 @@ namespace kickos
         {
             return;
         }
-        if (t->refcount == 0 and t->sweeping == 0)
+        // Dead, or its create is taken back: no thread is left to report a death.
+        if ((t->marks & TASK_MARK_DEAD) != 0
+            or (t->refcount == 0 and t->sweeping == 0 and not task_ended(t)))
         {
+            domain_drop(t);
+            pins_return(t);
             free_task(t, held);
             return;
         }
@@ -1302,44 +1306,28 @@ namespace kickos
     bool task_decl_dying_owe(size_t decl)
     {
         Task& t = decl_slot(decl);
-        if (not task_ended(&t))
+        if (not still_ending(&t))
         {
             return false;
         }
-        bool any = false;
-        if (t.refcount != 0 or t.sweeping != 0)
+        task_watch_lend_owe(&t);
+        return true;
+    }
+
+    void task_watch_lend_owe_below(Task const* t)
+    {
+        int const own = slot_of(t);
+        if (own < 0 or task_links()[own].children == 0)
         {
-            task_watch_lend_owe(&t);
-            any = true;
-        }
-        int const own = slot_of(&t);
-        if (task_links()[own].children == 0)
-        {
-            return any;
+            return;
         }
         for (Task& each : kernel().tasks())
         {
-            if (each.owner == own + 1 and task_ended(&each) and (each.marks & TASK_MARK_DEAD) == 0)
+            if (each.owner == own + 1 and still_ending(&each))
             {
                 task_watch_lend_owe(&each);
-                any = true;
             }
         }
-        return any;
-    }
-
-    int task_owner_decl_of(Task const* t)
-    {
-        if (t == nullptr or t->owner == 0)
-        {
-            return -1;
-        }
-        Task const* const owner = &kernel().tasks()[t->owner - 1u];
-        if (not task_ended(owner))
-        {
-            return -1;
-        }
-        return task_decl_of(owner);
     }
 
 #if KICKOS_KERNEL_CORES > 1
@@ -1351,11 +1339,6 @@ namespace kickos
             return nullptr;
         }
         return &task_links()[i].irq_retiring;
-    }
-
-    void task_irq_retired(Task* t)
-    {
-        free_put(t);
     }
 #endif
 
@@ -1534,14 +1517,16 @@ namespace kickos
             }
         }
         task_regions_drop(t);
-        if (t->owner != 0)
+        bool const owned = t->owner != 0;
+        if (owned)
         {
-            // Emptied, not freed: the owner's hold keeps the record and its domain reference, so
-            // the members' is the one released here.
-            domain_release(t->domain);
-            return true;
+            domain_release(t->domain); // the members' reference, the owner's being left
         }
-        free_task(t, held);
+        domain_drop(t);
+        if (not owned)
+        {
+            free_task(t, held); // an owned record waits for task_gone
+        }
         return true;
     }
 }

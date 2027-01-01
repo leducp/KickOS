@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A driver at two kernel cores over the real dispatch, its line released while core
-// one's dispatch holds the grace period open: the create answers the retry with no park, the
-// INSTANCE watch on the driver is raised only by the reclamation, strictly after the grace, which
-// completes with or without a watcher, and the create then starts the driver at once. A user
-// task's line, which its creator claims, holds its watch the same way. A hand-over of the console,
+// A driver at two kernel cores over the real dispatch. Its death is reported once core one has
+// left the dispatch it was in as the driver let go of its line, and a create then starts the driver
+// at once. A line another holder released while core one's dispatch holds the grace period open holds
+// back an INSTANCE watch until the reclamation, and a user task's line, which its creator claims, does
+// the same. A hand-over of the console,
 // which retires the kernel console's own line, waits that grace out before it returns, and so does
 // a claim of the line, or of another line whose budget the release still holds.
 // Single-threaded: core one's dispatch runs the arm as core zero from inside its handler, or
@@ -88,10 +88,8 @@ namespace kickos
             struct Seen
             {
                 bool ran = false;
-                int state = 0;
                 uint32_t pending = 0;
                 int32_t create = 1;
-                bool record_retiring = false;
                 int64_t armed = 1;
                 int claim = 1;
             };
@@ -214,28 +212,6 @@ namespace kickos
                     return note;
                 }
 
-                // Inside core one's dispatch, as core zero: drv's entry dies holding its line, and
-                // what the death leaves is read.
-                static void drv_dies(void*)
-                {
-                    g_core = 0;
-                    SysGraceDrive* const c = g_case;
-                    running() = c->entry_;
-                    run_exit(0);
-                    running() = c->main_;
-                    int32_t status = 0;
-                    g_seen.state = task_state_call(c->drv_, &status);
-                    g_seen.pending = c->pending();
-                    {
-                        IrqLock lock;
-                        g_seen.record_retiring = task_irq_retiring(task_decl_record(0))->head != nullptr;
-                    }
-                    kos_task_t t = KOS_TASK_NONE;
-                    g_seen.create = c->create_drv(&t);
-                    g_seen.ran = true;
-                    g_core = 1;
-                }
-
                 // Inside core one's dispatch, as core zero: main lets go of the line drv declares,
                 // never having started drv, and arms its watch on drv.
                 static void line_released(void*)
@@ -288,58 +264,6 @@ namespace kickos
                 uint32_t watch_note_ = KCAP_INVALID;
                 uint32_t watch_copy_ = KCAP_INVALID;
             };
-        }
-
-        // The red arm: the death alone does not make drv startable while its line's binding
-        // retires, and the watch is raised by the reclamation's own pass.
-        TEST_F(SysGraceDrive, an_instance_watch_is_raised_by_the_reclamation_after_the_grace_and_not_at_the_death)
-        {
-            drv_running();
-            int64_t const w = watch_drv();
-            ASSERT_GE(w, 0) << "a live drv is in the way";
-            ASSERT_TRUE(irq_attach(LINE_CARRIER, drv_dies, nullptr));
-            g_core = 1;
-            kickos_isr_irq(LINE_CARRIER);
-            g_core = 0;
-            ASSERT_TRUE(g_seen.ran) << "fixture: the handler never ran in core one's dispatch";
-            EXPECT_NE(g_seen.state & KOS_TASK_DEAD, 0) << "fixture: drv is not dead";
-            EXPECT_TRUE(g_seen.record_retiring) << "fixture: drv's binding is not retiring";
-            EXPECT_EQ(g_seen.pending, 0u) << "raised at the death, the grace still open";
-            EXPECT_EQ(g_seen.create, IRQ_CLAIM_RETIRING) << "a create inside the grace";
-            EXPECT_EQ(main_->wait_kind, WAIT_NONE) << "the create parked";
-            EXPECT_EQ(pending(), 0u) << "raised by core one leaving its dispatch, before any pass";
-            dispatch_as(1);
-            EXPECT_EQ(pending(), 1u << WATCH_BIT) << "the reclaiming pass did not raise the watch";
-            {
-                IrqLock lock;
-                EXPECT_EQ(task_irq_retiring(task_decl_record(0))->head, nullptr);
-            }
-            kos_task_t t = KOS_TASK_NONE;
-            EXPECT_EQ(create_drv(&t), 0) << "the first create after the event";
-            EXPECT_NE(t, KOS_TASK_NONE);
-            IrqLock lock;
-            EXPECT_EQ(handle_close(main_, static_cast<uint32_t>(w), lock), 0);
-        }
-
-        // Nothing watches and nothing waits: the batch still completes.
-        TEST_F(SysGraceDrive, the_grace_completes_with_no_watcher)
-        {
-            drv_running();
-            ASSERT_TRUE(irq_attach(LINE_CARRIER, drv_dies, nullptr));
-            g_core = 1;
-            kickos_isr_irq(LINE_CARRIER);
-            g_core = 0;
-            ASSERT_TRUE(g_seen.ran);
-            ASSERT_TRUE(g_seen.record_retiring) << "fixture: drv's binding is not retiring";
-            EXPECT_EQ(g_seen.create, IRQ_CLAIM_RETIRING);
-            dispatch_as(1);
-            {
-                IrqLock lock;
-                EXPECT_EQ(task_irq_retiring(task_decl_record(0))->head, nullptr)
-                    << "the batch waited on a watcher";
-            }
-            kos_task_t t = KOS_TASK_NONE;
-            EXPECT_EQ(create_drv(&t), 0);
         }
 
         // A line drv declares, released by another holder while drv's record is free: the watch
@@ -536,6 +460,164 @@ namespace kickos
             uint32_t line = KCAP_INVALID;
             EXPECT_EQ(irq_claim(other, CONSOLE_LINE, 0, &line), 0) << "the line is nobody's";
             running() = main_;
+        }
+
+        namespace
+        {
+            // How many times core zero looks before core one leaves its handler.
+            constexpr uint32_t LOOKS = 3u;
+            uint32_t g_looks = 0;
+            int g_state_at_a_look = 0;
+            uint32_t g_raised_at_a_look = 0;
+
+            // drv's entry, holding the line, ends while core one stands in a handler.
+            class SysDeathGrace : public SysGraceDrive
+            {
+              protected:
+                void SetUp() override
+                {
+                    SysGraceDrive::SetUp();
+                    g_looks = 0;
+                    g_state_at_a_look = 0;
+                    g_raised_at_a_look = 0;
+                    drv_running();
+                    ASSERT_TRUE(irq_attach(LINE_CARRIER, stand_in_the_handler, nullptr));
+                }
+
+                void TearDown() override
+                {
+                    on_window(nullptr);
+                    peer_leaves();
+                    SysGraceDrive::TearDown();
+                }
+
+                int state() const
+                {
+                    Thread* const was = running();
+                    running() = main_;
+                    int32_t status = 0;
+                    int const now = task_state_call(drv_, &status);
+                    running() = was;
+                    return now;
+                }
+
+                static void look(uint32_t)
+                {
+                    SysDeathGrace const* const c = static_cast<SysDeathGrace*>(g_case);
+                    if (g_core != 0 or not irq_line_retiring(LINE))
+                    {
+                        return;
+                    }
+                    g_looks++;
+                    EXPECT_FALSE(klock_held()) << "a handler that raises a bit would wait for ever";
+                    g_state_at_a_look = g_state_at_a_look | c->state();
+                    g_raised_at_a_look = g_raised_at_a_look | c->pending();
+                    if (g_looks == LOOKS)
+                    {
+                        peer_leaves();
+                    }
+                }
+
+                void drv_ends_under_the_peer()
+                {
+                    peer_enters();
+                    ASSERT_TRUE(g_peer_inside);
+                    on_window(look);
+                    running() = entry_;
+                    run_exit(0);
+                    on_window(nullptr);
+                    running() = main_;
+                }
+            };
+        }
+
+        TEST_F(SysDeathGrace, a_death_is_reported_once_no_core_is_in_a_handler_of_its_lines)
+        {
+            ASSERT_EQ(err(call_as(main_, KOS_SYS_WATCH, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), drv_,
+                                  watch_copy_)),
+                      0);
+            drv_ends_under_the_peer();
+            EXPECT_NE(state() & KOS_TASK_DEAD, 0);
+            EXPECT_FALSE(g_peer_inside) << "dead while core one may still be in the handler of its line";
+            EXPECT_EQ(g_looks, LOOKS) << "core zero took no interrupt while it waited";
+            EXPECT_EQ(g_state_at_a_look & KOS_TASK_DEAD, 0);
+            EXPECT_EQ(g_raised_at_a_look, 0u);
+            EXPECT_EQ(pending(), 1u << WATCH_BIT);
+            {
+                IrqLock lock;
+                EXPECT_EQ(task_usage(task_decl_record(0), BudgetKind::IRQ_BINDINGS), 0u);
+            }
+            kos_task_t t = KOS_TASK_NONE;
+            EXPECT_EQ(create_drv(&t), 0) << "the first create after the event";
+            EXPECT_NE(t, KOS_TASK_NONE);
+        }
+
+        // Its own line is out of the way at the death, so the watch comes with it.
+        TEST_F(SysDeathGrace, an_instance_watch_is_raised_with_the_death)
+        {
+            int64_t const w = watch_drv();
+            ASSERT_GE(w, 0) << "a live drv is in the way";
+            drv_ends_under_the_peer();
+            EXPECT_EQ(g_raised_at_a_look, 0u);
+            EXPECT_EQ(pending(), 1u << WATCH_BIT);
+            kos_task_t t = KOS_TASK_NONE;
+            EXPECT_EQ(create_drv(&t), 0) << "the first create after the event";
+        }
+
+        // Released by a live thread, and still in core one's hands when the task ends.
+        TEST_F(SysDeathGrace, a_death_waits_for_a_line_its_task_closed_before_it_ended)
+        {
+            peer_enters();
+            ASSERT_TRUE(g_peer_inside);
+            running() = entry_;
+            CapTable const& caps = entry_->task->caps;
+            uint32_t closed = 0;
+            for (uint32_t i = 0; i < caps.width; i++)
+            {
+                CapEntry const* const e = cap_slot(caps.chunks, i);
+                if (e->type == static_cast<uint8_t>(CapType::CAP_IRQ))
+                {
+                    IrqLock lock;
+                    ASSERT_EQ(handle_close(entry_, (static_cast<uint32_t>(e->gen) << KCAP_INDEX_BITS) | i, lock), 0);
+                    closed++;
+                }
+            }
+            ASSERT_EQ(closed, 1u) << "fixture: drv held no line";
+            on_window(look);
+            run_exit(0);
+            on_window(nullptr);
+            running() = main_;
+            EXPECT_FALSE(g_peer_inside);
+            EXPECT_GE(g_looks, LOOKS);
+            EXPECT_EQ(g_state_at_a_look & KOS_TASK_DEAD, 0);
+            EXPECT_NE(state() & KOS_TASK_DEAD, 0);
+            kos_task_t t = KOS_TASK_NONE;
+            EXPECT_EQ(create_drv(&t), 0);
+        }
+
+        // Main holds a copy of the line: the release is main's, and no death waits for it.
+        TEST_F(SysDeathGrace, a_line_another_task_still_holds_keeps_no_death_back)
+        {
+            {
+                IrqLock lock;
+                int const obj = kernel().irq_bindings.handle_for(0);
+                ASSERT_TRUE(obj_ref_inc(CapType::CAP_IRQ, obj, CAP_WAIT));
+                ASSERT_EQ(cap_install(main_, obj, CapType::CAP_IRQ, CAP_WAIT, &line_), 0);
+            }
+            drv_ends_under_the_peer();
+            EXPECT_TRUE(g_peer_inside);
+            EXPECT_EQ(g_looks, 0u);
+            EXPECT_NE(state() & KOS_TASK_DEAD, 0);
+            {
+                IrqLock lock;
+                ASSERT_EQ(handle_close(main_, line_, lock), 0);
+            }
+            ASSERT_TRUE(irq_line_retiring(LINE)) << "fixture: core one holds no grace";
+            g_waited_open = false;
+            g_waited_line = LINE;
+            on_window(peer_leaves_at_window);
+            EXPECT_EQ(err(call_as(main_, KOS_SYS_IRQ_CLAIM, LINE, KOS_IRQ_EDGE)), 0);
+            EXPECT_TRUE(g_waited_open);
         }
 
         namespace

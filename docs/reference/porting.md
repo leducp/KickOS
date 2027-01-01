@@ -950,12 +950,13 @@ device the task holds, and the pins its `pins:` names, the diagnostic
 LED's among them. Two tasks holding one pin are refused, and so is a console pin while the
 kernel drives the console, or a pin under the board file's `system_pins`. The init gives a task
 its pins when it creates it, under `KOS_AUTH_PINS`, which no composition grants; any other creator
-lends pins it holds itself, until either task ends: a pin then goes back to where the ending
-task had it from, its own lender or none. Either way a pin keeps the state it was left in: the next
-holder programs it.
-Giving the pins back is one pass over the chip's pins with interrupts masked, at the end of a task
-that was given any, with one step more for each lender above a held pin: 17 us on `f411disco` (128
-numbers) and 21 us on `xmc4800-relax` (256). Each pin given adds 2 to 4 us to a create there, which is
+lends pins it holds itself, until the new task ends: a pin then goes back to where that task had it
+from, its lender, or the lender's own where that one has ended, or none. Either way a pin keeps the
+state it was left in: the next holder programs it.
+Giving the pins back is one pass over the chip's pins with interrupts masked, in the exit of the last
+thread of a task that was given any, and a walk of the task pool: 16 us on `f411disco` (128 numbers) and
+18 us on `xmc4800-relax` (256), with no pin left to give back. Each task makes its own pass, so no chain of owners that ends together
+adds them up. Each pin given adds 2 to 4 us to a create there, which is
 masked too. On an
 AMP chip each node's kernel knows the pins of its own tasks alone, and the partition build
 refuses a pin held on two nodes.

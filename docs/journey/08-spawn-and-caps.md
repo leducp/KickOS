@@ -476,22 +476,20 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
 
 ```
         Task const& t = decl_slot(decl);
-        bool const occupied = t.refcount != 0 or t.sweeping != 0;
-        if (occupied and task_ended(&t))
+        if (still_ending(&t))
         {
             return -KOS_EAGAIN;
         }
-        if (occupied)
+        if (t.owner != 0 and not task_ended(&t))
         {
             return -KOS_EBUSY;
         }
 ```
 
    The create never waits. A live instance answers `-KOS_EBUSY`. An instance whose last
-   incarnation has ended but is not yet dead, its members still running to their deaths or
-   sweeping their capabilities, answers `-KOS_EAGAIN`, and so does one whose declared line or
-   IRQ binding is still retiring. A `KOS_WATCH_INSTANCE` watch reports when nothing is in the
-   way any more.
+   incarnation has ended but is not yet dead answers `-KOS_EAGAIN`: one of its threads, a line it
+   held or a task it owned is not gone yet. A `KOS_WATCH_INSTANCE` watch reports when nothing is
+   in the way any more.
 
 4. **Stage the grants** (`grants_in`), and find the declaration's ready endpoint among
    them (`ready_endpoint`). A driver's windows and lines are its creator's to pass, as any

@@ -136,6 +136,58 @@ namespace kickos
                 EXPECT_EQ(pages_of(resolve(second)), need);
             }
 
+            // Read before the supervisor lets go of the handle, whose record keeps the status alone.
+            TEST_F(PageBudget, a_dead_task_s_frames_build_another_at_once)
+            {
+                size_t const before = host_pool_used();
+                kos_task_t const h = new_task(main_, 0, 0, 0);
+                ASSERT_NE(h, KOS_TASK_NONE);
+                Task* const peer = resolve(h);
+                Thread* const entry = entry_of(h);
+                ASSERT_NE(entry, nullptr);
+                ASSERT_GT(host_pool_used(), before);
+                while (host_pool_take(1) != 0)
+                {
+                }
+                size_t const spare = host_pool_used() - pages_of(peer);
+
+                running() = entry;
+                run_exit(7);
+                running() = main_;
+
+                int32_t status = 0;
+                EXPECT_EQ(task_state_call(h, &status), KOS_TASK_DEAD | KOS_TASK_ENDED);
+                EXPECT_EQ(status, 7);
+                EXPECT_EQ(pages_of(peer), 0u) << "dead, and still charged pages";
+                EXPECT_LE(host_pool_used(), spare) << "dead, and its frames are not back";
+                task_params(MAIN_PARAMS, 0, 0, 0);
+                EXPECT_EQ(err(create_call(main_, 1, uva(MAIN_PARAMS, TASK_PARAMS_AT), uva(MAIN_OUT))), 0);
+                EXPECT_EQ(task_state_call(h, &status), KOS_TASK_DEAD | KOS_TASK_ENDED);
+            }
+
+            TEST_F(PageBudget, a_restart_at_each_death_never_costs_more)
+            {
+                size_t const before = host_pool_used();
+                uint32_t need = 0;
+                for (int life = 0; life < 300; life++)
+                {
+                    task_params(MAIN_PARAMS, 0, 0, 0);
+                    ASSERT_EQ(err(create_call(main_, 0, uva(MAIN_PARAMS, TASK_PARAMS_AT), uva(MAIN_OUT))), 0)
+                        << "life " << life;
+                    Task* const t = task_decl_record(0);
+                    if (life == 0)
+                    {
+                        need = pages_of(t);
+                        set_pages(0, need);
+                    }
+                    ASSERT_EQ(pages_of(t), need) << "life " << life;
+                    running() = entry_of(task_handle(t));
+                    run_exit(0);
+                    running() = main_;
+                    ASSERT_EQ(host_pool_used(), before) << "life " << life;
+                }
+            }
+
             struct WideDriver
             {
                 kos_task_decl decl[1];
