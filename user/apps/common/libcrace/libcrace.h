@@ -154,7 +154,7 @@ namespace libcrace
     }
 
 #if KICKOS_FAULT_ISOLATION and KICKOS_HAVE_ASPACE
-    // Never unlocks: a kill must find it at the re-wait, holding the malloc lock.
+    // Never unlocks: a cancel must find it at the re-wait, holding the malloc lock.
     inline void dead_malloc_holder(void*)
     {
         __malloc_lock(_REENT);
@@ -169,7 +169,7 @@ namespace libcrace
 
     inline uint32_t g_release_go = 0;
 
-    // Takes the malloc lock with no entry, then spins with none, so a kill finds it running.
+    // Takes the malloc lock with no entry, then spins with none, so a cancel finds it running.
     inline void running_holder(void*)
     {
         __malloc_lock(_REENT);
@@ -192,7 +192,7 @@ namespace libcrace
 
 
     // Pins the caller to the core it runs on. A one-core kernel has nothing to pin; any other refusal
-    // refuses the arm, which would otherwise kill a victim that had not parked yet.
+    // refuses the arm, which would otherwise cancel a victim that had not parked yet.
     inline bool pin_main(uint32_t* core_mask)
     {
         int const core = kos_core_current();
@@ -227,7 +227,7 @@ namespace libcrace
         auto victim = spawn_in(entry, nullptr, name, VICTIM_PRIO, core_mask);
         if (victim.valid() and kos_sem_wait(&g_gates->entering, KOS_NEVER) != 0)
         {
-            victim.cancel(KOS_CANCEL_KILL);
+            victim.cancel();
             victim.join();
             return kos::thread::Handle();
         }

@@ -632,7 +632,7 @@ namespace
         while (kickos::apps::wait_dead(victim, &status, std::chrono::seconds{1}) == -KOS_ETIMEDOUT)
         {
         }
-        (void)kos_task_slay(victim);
+        (void)kos_task_kill(victim);
 #if KICKOS_PSPGUARD_MODE != 5
         if (status != KOS_EXIT_FAULT)
         {

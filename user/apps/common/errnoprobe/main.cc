@@ -599,7 +599,7 @@ namespace
         g_reclaim_ran = g_reclaim_ran.load() + 1u;
         if (arg != nullptr)
         {
-            kos::exit(0);
+            kos::thread::exit(0);
         }
     }
 

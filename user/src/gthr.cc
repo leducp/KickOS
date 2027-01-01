@@ -342,7 +342,7 @@ namespace
             (void)kos_mutex_unlock(&s_runs_lock);
             free(r);
         }
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 }
 

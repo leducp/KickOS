@@ -817,7 +817,7 @@ namespace
 
         std::vector<std::string> const relevant = {
             "kos_task_create", "kos_watch", "kos_thread_affinity", "kos_irq_claim", "kos_handle_close",
-            "kos_task_slay"};
+            "kos_task_kill"};
         std::vector<std::string> const seen = fake::sequence(relevant);
         // The sensor is the first task the walk starts.
         ASSERT_GE(seen.size(), step.unwind.size());
@@ -1161,7 +1161,7 @@ namespace
             Refusal{"kos_handle_close", -KOS_EBADF, 0, "init: kos_handle_close of the badged copy for `sensor` answered -9"},
             Refusal{"kos_notify_wait", -KOS_EINVAL, 0, "init: kos_notify_wait answered -22"},
             Refusal{"kos_task_state", -KOS_EBADF, 0, "init: kos_task_state for `sensor` answered -9"},
-            Refusal{"kos_task_slay", -KOS_EPERM, 0, "init: kos_task_slay for `sensor` answered -1"},
+            Refusal{"kos_task_kill", -KOS_EPERM, 0, "init: kos_task_kill for `sensor` answered -1"},
             Refusal{"kos_notify", -KOS_EBADF, 0, "init: kos_notify for `health` answered -9"}),
         [](::testing::TestParamInfo<Refusal> const& p)
         {
@@ -1585,10 +1585,10 @@ namespace
         }
         fake::script(steps);
         expect_idle(run());
-        std::vector<std::string> const seen = fake::sequence({"kos_task_slay", "kos_task_create"});
+        std::vector<std::string> const seen = fake::sequence({"kos_task_kill", "kos_task_create"});
         std::vector<std::string> const expected = {
-            "kos_task_create", "kos_task_create", "kos_task_create", "kos_task_slay", "kos_task_create",
-            "kos_task_slay", "kos_task_create", "kos_task_slay", "kos_task_create"};
+            "kos_task_create", "kos_task_create", "kos_task_create", "kos_task_kill", "kos_task_create",
+            "kos_task_kill", "kos_task_create", "kos_task_kill", "kos_task_create"};
         EXPECT_EQ(seen, expected);
         std::vector<fake::Call> const kills = fake::releases();
         ASSERT_EQ(kills.size(), 3u);

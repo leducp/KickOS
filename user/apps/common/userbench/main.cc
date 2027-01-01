@@ -395,7 +395,7 @@ namespace
         }
         if (w.valid())
         {
-            (void)w.cancel(KOS_CANCEL_KILL);
+            (void)w.cancel();
             (void)w.join();
         }
         if (note != KOS_CAP_NONE)
@@ -758,7 +758,7 @@ namespace
                 char s[96];
                 ksnprintf(s, sizeof(s), "  %s: FAIL (a hand-over was refused)\n", rowname);
                 kos::print(s);
-                (void)p.cancel(KOS_CANCEL_KILL);
+                (void)p.cancel();
             }
             else if (FINE_CLOCK)
             {
@@ -841,8 +841,8 @@ namespace
     {
         if (p.a.valid() != p.b.valid())
         {
-            (void)p.a.cancel(KOS_CANCEL_KILL);
-            (void)p.b.cancel(KOS_CANCEL_KILL);
+            (void)p.a.cancel();
+            (void)p.b.cancel();
         }
         if (p.a.valid())
         {
@@ -988,7 +988,7 @@ namespace
     {
         kos_sem_wait(&g_p_start, KOS_NEVER);
         // A skipped probe releases START with the stop already set, and p_await's spin makes no
-        // entry where a pending kill could land.
+        // entry where a pending cancel could land.
         uint32_t r = 1;
         for (; r <= W_PUSH_ROUNDS and g_w_stop == 0; r++)
         {
@@ -1109,7 +1109,7 @@ namespace
             // cancelled instead.
             for (uint32_t i = 0; i < k; i++)
             {
-                (void)hs[i].cancel(KOS_CANCEL_KILL);
+                (void)hs[i].cancel();
             }
         }
         for (uint32_t i = 0; i < k; i++)
@@ -1224,8 +1224,8 @@ int main(int, char**)
     }
 
     switch_vec(reporter_loop());
-    (void)ra.cancel(KOS_CANCEL_KILL);
-    (void)rb.cancel(KOS_CANCEL_KILL);
+    (void)ra.cancel();
+    (void)rb.cancel();
     (void)ra.join();
     (void)rb.join();
 

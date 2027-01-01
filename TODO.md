@@ -878,9 +878,9 @@ Owed to a real part:
 - A space's data copied while a sibling updates the heap: no arm can time it.
 - Code under `KICKOS_TELEMETRY` that is not record emission: no gate compares the two builds.
 - `cancel_target`'s refusal of idle: no handle names idle.
-- A cooperative cancel (`KOS_CANCEL_KILL`) of a sleeping thread: the on-target arms slay a sleeping task and
-  kill only threads parked on something else.
-- A slain thread's death writes nothing on its user stack: the stub checks that it runs on its kernel block, and
+- A `kos_thread_cancel` of a sleeping thread: the on-target arms kill a sleeping task and
+  cancel only threads parked on something else.
+- A killed thread's death writes nothing on its user stack: the stub checks that it runs on its kernel block, and
   no arm poisons the user stack to show it.
 - A task kill interrupting another core: it is owed only while that core is still on the dying space, which
   scheduling decides, so no arm may require it.

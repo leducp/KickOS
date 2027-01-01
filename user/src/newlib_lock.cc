@@ -57,7 +57,7 @@ namespace
     }
 
     // False only for a try that found the mutex held; any other refusal traps, a dead owner's
-    // included. A wait cancelled by a kill asks again at the kernel's entry, which ends the
+    // included. A cancelled wait asks again at the kernel's entry, which ends the
     // thread there, where a trap would end its task.
     bool libc_lock_take(_LOCK_T lock, kos_monotonic_t until)
     {

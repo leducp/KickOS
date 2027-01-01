@@ -454,7 +454,7 @@ namespace selftest
     }
 
     // An exited but unreclaimed slot still gen-matches, so the handle resolves to nothing left
-    // to place or read; kill and slay give the same answer.
+    // to place or read; cancel and kill give the same answer.
     void t_affinity_dead_handle_refused()
     {
         TAP_ASK(.workers = 1);

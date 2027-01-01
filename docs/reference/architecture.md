@@ -249,7 +249,7 @@ becoming a silent no-op.
    thread is chosen. `pick_and_seat()`, reached through `sched::reschedule()` and
    `sched::resched_after_wake()`, books almost every switch; the IPC fastpath books one straight
    to the server it hands to (`sched::switch_prepare`), wild-stack containment books one after it
-   slays the offender, and boot enters through `sched::start()`. The tick is one optional caller
+   kills the offender, and boot enters through `sched::start()`. The tick is one optional caller
    among many.
 3. **Tickless by default.** No mandatory periodic interrupt; a single "next-event" timer is
    armed for the earliest deadline. Pure-FIFO idle arms nothing.
@@ -576,10 +576,10 @@ it stands, a peer core being asked through its ring. A new policy ends the slice
 (`sched::set_policy`): the core that runs the thread, asked the same way when it is another one,
 starts a whole new slice or none.
 
-**Cancelling.** `kos_thread_cancel(thread, KOS_CANCEL_KILL)` is `pthread_cancel` with the deferred
+**Cancelling.** `kos_thread_cancel(thread)` is `pthread_cancel` with the deferred
 type, the thread's next system call being its cancellation point. The caller may name itself, as
-`pthread_cancel(pthread_self())` does. A slay (`KOS_CANCEL_SLAY`) has no POSIX form and is refused
-`EINVAL` for the caller, which ends itself at once with `kos_exit`.
+`pthread_cancel(pthread_self())` does. `kos_thread_kill` forces the end, has no POSIX form, and is refused
+`-KOS_EINVAL` for the caller, which ends itself at once with `kos_thread_exit`.
 
 **`pick_and_seat()`** is the scheduling pass: ask the policy for `policy_pick_next()`;
 if != current, call `arch_switch(from, to)` (which may defer). `sched::reschedule(woken)` and
@@ -630,12 +630,12 @@ progress, and a preemption that leaves less of it than the timer's minimum delta
 slice, fresh or kept, never expires against a thread that has not run, since it starts and is armed
 where its switch lands.
 
-**Thread lifecycle past the exit: cancel, join, wait-until-last.** `KOS_SYS_THREAD_CANCEL` takes
-a kind. `KOS_CANCEL_KILL` is a COOPERATIVE cancel: it marks the target and wakes it out of WHATEVER park it is in; the abort is
+**Thread lifecycle past the exit: cancel, join, wait-until-last.** Two calls end a
+thread. `KOS_SYS_THREAD_CANCEL` is COOPERATIVE: it marks the target and wakes it out of WHATEVER park it is in; the abort is
 TOTAL over `WaitKind` (`kernel/thread/park.cc`, `thread_abort_park`) and reports `-KOS_ECANCELED`
 where the primitive has a channel to report one; the target then runs its own `sched::exit_current`.
-`KOS_CANCEL_SLAY` also claims the target's next resume, so it runs no further instruction of its
-own. The cancel takes no time argument: it answers once the cancel is raised and never waits, so
+`KOS_SYS_THREAD_KILL` also claims the target's next resume, so it runs no further instruction of its
+own. Neither takes a time argument: each answers once the end is raised and never waits, so
 0 does not confirm the death. `KOS_SYS_THREAD_JOIN` OBSERVES the death, bounded by a deadline
 (`KOS_NEVER` = none, `KOS_POLL` = answer at once, `-KOS_EBUSY` while the target runs). The joiner parks **queue-less** tagged `WAIT_JOIN` with `wait_obj`
 naming the target TCB, and `sched::exit_current` sweeps the thread pool for that tag at every
@@ -646,25 +646,25 @@ the slot may be another thread's by the time the joiner runs. The status comes b
 answer and never as it, any int being a legal exit code. The gate of both is the task: they
 admit the threads of the target's own task alone, whichever of them made it, and refuse any other
 `-KOS_EPERM`, the task's owner included. The join asks it after the exit too, so an exit code
-reaches only them. Another task ends the target with its whole task (`KOS_SYS_TASK_SLAY`), and learns
+reaches only them. Another task ends the target with its whole task (`KOS_SYS_TASK_KILL`), and learns
 how a TASK ended, by a `KOS_WATCH_TASK` watch and `kos_task_state`. Cancel and join decide ONE state
 oppositely, and that difference is the point -- see `invariants.md` `join-accepts-the-unreclaimed-exit`.
 
 **Group death is the TASK layer's, not the thread's.** `KOS_SYS_TASK_CREATE` starts a declared
 instance of a program with its entry thread, the one member a non-member seats; every thread a
-member creates joins the creator's own task. `KOS_SYS_TASK_SLAY` ends the whole group from a
+member creates joins the creator's own task. `KOS_SYS_TASK_KILL` ends the whole group from a
 supervisor. From inside, the group ends when its entry thread ends by any cause (a cancelled
 entry leaves the status `KOS_EXIT_CANCELLED`), when a `KOS_THREAD_ESSENTIAL` thread ends (status
 `KOS_EXIT_FAULT`), when any member faults, or when a member exits with `KOS_EXIT_TASK`: the task
 reads ENDED and takes no new member. Either way the group ends as a process does: every
-other member is slain at once, a thread that never re-enters the kernel included: a member
+other member is killed at once, a thread that never re-enters the kernel included: a member
 that is not running runs no further instruction of its own, and one running on another core
 runs until that core's next scheduling pass takes it off. No member gets a cleanup window, so a device is left as its
 driver last touched it, and the next start of that driver programs it again. It is DEAD once every
 member's capability sweep is done.
 The gate there is OWNERSHIP rather than possession, and the address space stays on `Domain`.
-0 from a cancel or from `KOS_SYS_TASK_SLAY` means the stop is COMMITTED and never that the group
-is gone; neither takes a time argument. Waiting for the end is a join of a member, or the task's
+0 from a cancel, a thread kill or `KOS_SYS_TASK_KILL` means the stop is COMMITTED and never that the group
+is gone; none takes a time argument. Waiting for the end is a join of a member, or the task's
 `KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`). The end of another AMP
 node's kernel is the `KOS_NODE_STOPPED` event of a `KOS_WATCH_NODE` watch (`ipc-call-reply.md`, *Watching a
 node*).
@@ -672,16 +672,16 @@ node*).
 **A task ends with the task that owns it.** A create gives the new task its owner (`Task::owner`): the task
 of the thread that makes the call. Any thread of the owner may read the task, watch it, ask its cores and end it; a thread of
 another task is refused `-KOS_EPERM`. The end of the thread that created it ends nothing. When the owner
-ends, by any cause, its last thread ends every task it still owns, as a slay does, on every board
+ends, by any cause, its last thread ends every task it still owns, as `kos_task_kill` does, on every board
 (`leavings_step`). That thread ends them one at a time with interrupts open between two, so the masked time
-is that of one slay, O(the task pool and the members of one task), however many tasks it owns. The slay of
+is that of one kill, O(the task pool and the members of one task), however many tasks it owns. The kill of
 the console's task also refuses every thread parked in a print, at most the thread pool. A task it owns
 may own others: those end in the exit of its own last thread, so a deep chain of owners adds passes and never a
 longer one. A task is dead before the tasks it owned are gone, and its next incarnation waits for them
 (`TaskLinks::children`): a create answers `-KOS_EAGAIN` meanwhile and a `KOS_WATCH_INSTANCE` watch reports
 when it can start. A task a create has not finished building ends with the thread that makes the create, for
 nothing else would finish it. Its handle has been given to nobody, but it can be guessed: a thread of the
-owner may already read, watch or slay the task, and the create of a task slain there answers
+owner may already read, watch or kill the task, and the create of a task killed there answers
 `-KOS_ECANCELED`.
 The init creates every other task, so its end, a fault included, ends them all, and the system then ends
 with the init's own status.
@@ -851,7 +851,7 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
     ends the wait for the reply. The server may still act on it, and its late `kos_reply` answers `ESRCH`.
     So a client that sends the request again may have it done twice. A send to another node may have been
     received in the same way; one within a node was not.
-  - **`ECANCELED` is this thread being killed.** The wait it was in, or was about to enter, is abandoned,
+  - **`ECANCELED` is this thread being cancelled.** The wait it was in, or was about to enter, is abandoned,
     and the thread dies at its next system call entry.
 
   Every time argument is a 64-bit limit: a monotonic
@@ -1481,13 +1481,13 @@ feeds the slave app.
   holds. A holder that dies holding one leaves its dead id in the word and what the lock
   guards torn: a heap, a `FILE`, the environment, the exit-handler table or stdio's set-up. So the
   next take answers `-KOS_EOWNERDEAD` and traps its taker, ending its task; on a chip that holds
-  one task, whose init shares the image's libc, it ends the whole image. A wait a kill
-  cancelled asks again through the contended entry alone (`kickos_mutex_lock_entry`), never the
-  compare-and-swap, so the thread dies at that entry. A kill that lands before an uncontended take
+  one task, whose init shares the image's libc, it ends the whole image. A cancelled
+  wait asks again through the contended entry alone (`kickos_mutex_lock_entry`), never the
+  compare-and-swap, so the thread dies at that entry. A thread cancelled before an uncontended take
   dies at the first system call inside the section, holding the lock: inside stdio that is
   `_write`, and that lock's next taker traps. malloc's section makes no system call (`_sbrk`
-  is a user bump), so a kill never ends a thread inside it. The space's startup is the same case:
-  a starter that is not its task's entry thread, killed before it takes a libc lock, dies at the
+  is a user bump), so a cancel never ends a thread inside it. The space's startup is the same case:
+  a starter that is not its task's entry thread, cancelled before it takes a libc lock, dies at the
   first system call a constructor makes, and the lock's next taker traps, ending the task. A
   try-acquire tries the mutex with a zero deadline. There is one set of static locks per address
   space, which is one per heap, plus one lock per `FILE`: a translating board starts each space's

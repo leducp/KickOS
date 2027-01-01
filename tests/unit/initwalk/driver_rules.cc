@@ -555,7 +555,7 @@ namespace
         std::vector<fake::Call> const& calls = fake::calls();
         for (size_t k = 0; k < died and k < calls.size(); k++)
         {
-            EXPECT_NE(calls[k].fn, "kos_task_slay") << "slain before its death";
+            EXPECT_NE(calls[k].fn, "kos_task_kill") << "slain before its death";
             EXPECT_FALSE(calls[k].fn == "kos_send" and calls[k].args[1] != 0u) << "reported before its death";
         }
         std::vector<fake::Call> const waits = handover_waits(console);

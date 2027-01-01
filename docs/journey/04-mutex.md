@@ -182,8 +182,8 @@ kernel path takes the caller from its own record of the running thread. A thread
 its copy misleads only its own locks.
 
 A loop that only reads its own id, or only takes and releases free words, makes no kernel entry.
-So it is not a point where a kill (`kos_thread_cancel` with `KOS_CANCEL_KILL`) can end the thread
-(POSIX treats a mutex lock the same way), while a slay still reaches it.
+So it is not a point where a cancel (`kos_thread_cancel`) can end the thread
+(POSIX treats a mutex lock the same way), while a `kos_thread_kill` still reaches it.
 
 **Try it:** on `libcrace`:
 
@@ -394,9 +394,9 @@ mutex is not recursive. So the recursion is done here, and the word itself says 
 holds it, so a thread that finds its own id there really is the holder, and only the holder
 touches `__depth`. A nested take is a load, a compare and an add.
 
-`libc_lock_take` adds the rules a C library needs. A wait that a kill cancelled
+`libc_lock_take` adds the rules a C library needs. A cancelled wait
 (`-KOS_ECANCELED`) asks again through `kickos_mutex_lock_entry`, straight to the kernel and never
-through the compare-and-swap. So the killed thread ends at that kernel entry, and never takes, with
+through the compare-and-swap. So the cancelled thread ends at that kernel entry, and never takes, with
 no entry at all, a lock that was freed meanwhile. `-KOS_EBUSY`, a try (`libc_lock_try_acquire`)
 that found the lock held, returns false. Any other refusal traps the thread, and so does
 `-KOS_EOWNERDEAD`: a heap, a stream or an environment that a dead thread left half edited would
@@ -482,10 +482,10 @@ One more line, in the dispatcher, is about the unlock:
     }
 ```
 
-A thread that a kill has marked ends at its next syscall entry
+A cancelled thread ends at its next syscall entry
 ([Fault and kill](09-fault-and-kill.md)). The unlock is one of two exceptions, the word wake of
-Stop 15 being the other: a holder killed while it runs gives the lock back, and dies at its next
-entry. Without it, a killed holder whose release had
+Stop 15 being the other: a holder cancelled while it runs gives the lock back, and dies at its next
+entry. Without it, a cancelled holder whose release had
 a waiter would die holding the lock, and the waiter would be told `-KOS_EOWNERDEAD` about state its
 holder had finished changing.
 
@@ -592,7 +592,7 @@ turns the queue's link back into its thread.
 `kernel/include/kickos/word.h`, `WordAccess`
 
 `mutex_lock` calls `lock_attempt` in a loop, each attempt inside its own `IrqLock`. An attempt
-whose compare-and-swap fails drops the lock and starts again from the top, so a killed thread
+whose compare-and-swap fails drops the lock and starts again from the top, so a cancelled thread
 reaches its death point, and a word that keeps changing makes only the threads writing it spin.
 One attempt, in order:
 
@@ -1598,7 +1598,7 @@ Compare it with Stop 10. The differences are why the mutex is a primitive of its
   not move, so a running thread's compare-and-swap cannot take the unit first.
 - The kernel keeps the two kinds apart: a mutex lock on a word with a `PLAIN` record, or a word
   wait or wake on a word with a `PI` record, answers `-KOS_EINVAL`.
-- Like the mutex unlock, `KOS_SYS_WORD_WAKE` is never the death point of a kill. A poster killed
+- Like the mutex unlock, `KOS_SYS_WORD_WAKE` is never the death point of a cancel. A poster cancelled
   while it runs completes its hand-over and dies at its next kernel entry.
 - No interrupt handler posts a semaphore. An interrupt readies a thread through a notification
   ([7. Interrupt to a driver](07-interrupt-to-a-driver.md)).

@@ -120,7 +120,7 @@ namespace bench
         }
         if (w.valid())
         {
-            (void)w.cancel(KOS_CANCEL_KILL);
+            (void)w.cancel();
             (void)w.join();
         }
         if (made == 0)

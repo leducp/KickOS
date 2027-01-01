@@ -51,5 +51,5 @@ int main(int, char**)
         return 0;
     }
     kos::print("main: exiting with a child alive\n");
-    kos::exit(EXIT_CODE);
+    kos::thread::exit(EXIT_CODE);
 }

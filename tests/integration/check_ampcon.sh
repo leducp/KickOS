@@ -12,7 +12,7 @@
 # serial 1, the UART its kernel hands over. On
 # each console, ampcon's four writers each see every line whole and in their order, every
 # non-blocking write goes whole or is answered EAGAIN, a write of two chunks arrives whole, and a
-# writer killed in its write leaves the console usable.
+# writer cancelled in its write leaves the console usable.
 #
 # A change to this gate or its image owes ten green partition runs, as check_amp_partition.sh's.
 
@@ -71,8 +71,8 @@ judge() {
     [ "$_taken" = "$_nb" ] || fail "$_jw: $_taken non-blocking write(s) went whole and $_nb reached the wire"
     printf '%s\n' "$_jc" | grep -qE '^ampcon long q{187}$' \
         || fail "$_jw: the write of two chunks did not arrive whole"
-    printf '%s\n' "$_jc" | grep -qE '^ampcon: a writer killed in its write ended$' \
-        || fail "$_jw: a writer killed in its write did not end"
+    printf '%s\n' "$_jc" | grep -qE '^ampcon: a writer cancelled in its write ended$' \
+        || fail "$_jw: a writer cancelled in its write did not end"
     printf '%s\n' "$_jc" | grep -qE '^ampcon: end$' \
         || fail "$_jw: the console took nothing after the killed writer"
     echo "== $_jw: every line whole and in order, $_taken non-blocking write(s) whole and $_again EAGAIN"

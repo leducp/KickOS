@@ -8,9 +8,9 @@
 // tasks' lines meet only on the console. A line leaves in one write where stdout is line-buffered;
 // where it is unbuffered (microbit) the two tasks' lines mix there. Main's task's workers start on
 // a heap main has exhausted to the end of its window, and a round the heap cannot serve waits for
-// it. Before they start: a thread killed while it waits for the malloc lock ends alone, and so
-// does one that holds stdout's lock and hands it over; a killed waiter asks again at the kernel
-// and ends there; a holder killed while it runs releases the malloc lock; getenv with a kill
+// it. Before they start: a thread cancelled while it waits for the malloc lock ends alone, and so
+// does one that holds stdout's lock and hands it over; a cancelled waiter asks again at the kernel
+// and ends there; a holder cancelled while it runs releases the malloc lock; getenv with a cancel
 // pending takes the free libc lock with no kernel entry; a malloc lock taken from a holder that
 // died holding it ends the taker's task; a printf completes while another thread of main's task
 // holds the malloc lock; a stream closed and its slot reused while fflush(NULL) waits for its
@@ -68,7 +68,7 @@ namespace
     uint32_t g_core_mask = 0;
     uint32_t g_reask_took = 0;
     bool g_reask_ran = false;
-    uint32_t g_env_after_kill = 0;
+    uint32_t g_env_after_cancel = 0;
     char const* volatile g_env = nullptr;
 
     void reask_victim(void*)
@@ -79,25 +79,25 @@ namespace
         free(block);
     }
 
-    // At the victim's priority, so neither the victim's post nor its kill hands it the core: the
-    // victim, killed while it waits, runs again only once this holder has freed the lock.
+    // At the victim's priority, so neither the victim's post nor its cancel hands it the core: the
+    // victim, cancelled while it waits, runs again only once this holder has freed the lock.
     void reask_holder(void*)
     {
         __malloc_lock(_REENT);
         auto victim = spawn_in(reask_victim, nullptr, "mreask", VICTIM_PRIO, g_core_mask);
         bool parked = victim.valid() and kos_sem_wait(&g_gates->entering, KOS_NEVER) == 0;
-        bool const killed =
-            victim.valid() and victim.cancel(KOS_CANCEL_KILL) == 0;
+        bool const cancelled =
+            victim.valid() and victim.cancel() == 0;
         __malloc_unlock(_REENT);
-        g_reask_ran = parked and killed and victim.join() == 0;
+        g_reask_ran = parked and cancelled and victim.join() == 0;
     }
 
-    void getenv_after_kill(void*)
+    void getenv_after_cancel(void*)
     {
         kos_sem_post(&gates()->entering);
         (void)kos_sem_wait(&gates()->release, KOS_NEVER);
         g_env = getenv("KICKOS_LIBCRACE_UNSET");
-        __atomic_store_n(&g_env_after_kill, 1u, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_env_after_cancel, 1u, __ATOMIC_RELAXED);
         kos_yield();
     }
 
@@ -123,8 +123,8 @@ namespace
         holder.join();
     }
 
-    // `entry` parks inside malloc, behind a holder of the malloc lock, and is killed there.
-    bool kill_inside_malloc(void (*entry)(void*), char const* name)
+    // `entry` parks inside malloc, behind a holder of the malloc lock, and is cancelled there.
+    bool cancel_inside_malloc(void (*entry)(void*), char const* name)
     {
         kos::thread::Handle holder;
         uint32_t core_mask = 0;
@@ -137,7 +137,7 @@ namespace
         {
             auto victim = spawn_parked(entry, name, core_mask);
             ended = victim.valid()
-                    and victim.cancel(KOS_CANCEL_KILL) == 0
+                    and victim.cancel() == 0
                     and victim.join() == 0;
             end_hold(holder);
         }
@@ -145,7 +145,7 @@ namespace
         return ended;
     }
 
-    // The killed holder's death reaches the next take of stdout's lock, which holds it.
+    // The cancelled holder's death reaches the next take of stdout's lock, which holds it.
     bool file_lock_handed_over()
     {
         kos_mutex_t* const lock = kos_libc_file_lock(stdout);
@@ -156,9 +156,9 @@ namespace
         return kos_mutex_unlock(lock) == 0;
     }
 
-    // A waiter of the malloc lock is killed and its holder frees the lock before the waiter runs
+    // A waiter of the malloc lock is cancelled and its holder frees the lock before the waiter runs
     // again: *asked when the waiter ended at its next entry without taking it.
-    bool killed_waiter_asks_the_kernel(bool* asked)
+    bool cancelled_waiter_asks_the_kernel(bool* asked)
     {
         *asked = false;
         uint32_t core_mask = 0;
@@ -177,9 +177,9 @@ namespace
         return ran;
     }
 
-    // A thread killed out of its park reads the environment, whose lock is free: *read when it
+    // A thread cancelled out of its park reads the environment, whose lock is free: *read when it
     // came back from getenv before it died.
-    bool getenv_with_a_kill_pending(bool* read)
+    bool getenv_with_a_cancel_pending(bool* read)
     {
         *read = false;
         uint32_t core_mask = 0;
@@ -189,14 +189,14 @@ namespace
         }
         (void)kos_sem_init(&g_gates->entering, 0);
         (void)kos_sem_init(&g_gates->release, 0);
-        g_env_after_kill = 0;
+        g_env_after_cancel = 0;
         // The child outranks main on main's core, so main, woken by its post, runs again only
         // once it has parked on the release gate.
-        auto child = spawn_in(getenv_after_kill, nullptr, "menv", VICTIM_PRIO, core_mask);
+        auto child = spawn_in(getenv_after_cancel, nullptr, "menv", VICTIM_PRIO, core_mask);
         bool const ran = child.valid() and kos_sem_wait(&g_gates->entering, KOS_NEVER) == 0
-                         and child.cancel(KOS_CANCEL_KILL) == 0
+                         and child.cancel() == 0
                          and child.join() == 0;
-        *read = __atomic_load_n(&g_env_after_kill, __ATOMIC_RELAXED) != 0;
+        *read = __atomic_load_n(&g_env_after_cancel, __ATOMIC_RELAXED) != 0;
         unpin_main(core_mask);
         return ran;
     }
@@ -425,7 +425,7 @@ namespace
                        == -KOS_ETIMEDOUT)
                 {
                 }
-                (void)kos_task_slay(task_);
+                (void)kos_task_kill(task_);
                 running_ = false;
             }
             return status;
@@ -549,57 +549,57 @@ int main(int, char**)
         kos::print("libcrace: main's stdout is buffered\n");
     }
     gates_seat();
-    if (not kill_inside_malloc(malloc_victim, "mvictim"))
+    if (not cancel_inside_malloc(malloc_victim, "mvictim"))
     {
-        return refused("malloc kill");
+        return refused("malloc cancel");
     }
-    kos::print("libcrace: a thread killed waiting for malloc ended alone\n");
-    if (not kill_inside_malloc(file_holder_victim, "mfile") or not file_lock_handed_over())
+    kos::print("libcrace: a thread cancelled waiting for malloc ended alone\n");
+    if (not cancel_inside_malloc(file_holder_victim, "mfile") or not file_lock_handed_over())
     {
-        kos::print("libcrace: a thread killed holding stdout's lock kept it\n");
+        kos::print("libcrace: a thread cancelled holding stdout's lock kept it\n");
         return 1;
     }
-    kos::print("libcrace: a thread killed holding stdout's lock handed it over\n");
+    kos::print("libcrace: a thread cancelled holding stdout's lock handed it over\n");
     bool asked = false;
-    if (not killed_waiter_asks_the_kernel(&asked))
+    if (not cancelled_waiter_asks_the_kernel(&asked))
     {
-        return refused("killed waiter's re-ask");
+        return refused("cancelled waiter's re-ask");
     }
     if (asked)
     {
-        kos::print("libcrace: a killed malloc waiter asked again at the kernel and ended there\n");
+        kos::print("libcrace: a cancelled malloc waiter asked again at the kernel and ended there\n");
     }
     else
     {
-        kos::print("libcrace: a killed malloc waiter took the lock freed under it\n");
+        kos::print("libcrace: a cancelled malloc waiter took the lock freed under it\n");
     }
     int const released = run_peer("release");
     if (released != 0 and released != KOS_EXIT_FAULT)
     {
-        return refused("running killed holder");
+        return refused("running cancelled holder");
     }
     if (released == 0)
     {
-        kos::print("libcrace: a holder killed while running released malloc, and its taker's "
+        kos::print("libcrace: a holder cancelled while running released malloc, and its taker's "
                    "task lived\n");
     }
     else
     {
-        kos::print("libcrace: a holder killed while running died holding malloc, and its taker's "
+        kos::print("libcrace: a holder cancelled while running died holding malloc, and its taker's "
                    "task ended\n");
     }
     bool read = false;
-    if (not getenv_with_a_kill_pending(&read))
+    if (not getenv_with_a_cancel_pending(&read))
     {
-        return refused("getenv kill");
+        return refused("getenv cancel");
     }
     if (read)
     {
-        kos::print("libcrace: getenv with a kill pending took the free libc lock with no entry\n");
+        kos::print("libcrace: getenv with a cancel pending took the free libc lock with no entry\n");
     }
     else
     {
-        kos::print("libcrace: getenv with a kill pending died at the libc lock\n");
+        kos::print("libcrace: getenv with a cancel pending died at the libc lock\n");
     }
 #if KICKOS_FAULT_ISOLATION and KICKOS_HAVE_ASPACE
     int dead = run_peer("dead_waiting");

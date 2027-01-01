@@ -152,7 +152,7 @@ namespace kickos
                         h = kernel().threads.handle_for(kernel().threads.index_of(t));
                     }
                     return static_cast<int32_t>(
-                        syscall_dispatch(KOS_SYS_THREAD_CANCEL, h, KOS_CANCEL_KILL, 0, 0, 0));
+                        syscall_dispatch(KOS_SYS_THREAD_CANCEL, h, 0, 0, 0, 0));
                 }
 
                 static int32_t close(uint32_t cap)

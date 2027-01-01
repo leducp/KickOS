@@ -71,7 +71,7 @@ int main(int, char**)
         {
         }
         // The group is dead, so this drops main's creator hold and releases the space.
-        (void)kos_task_slay(group);
+        (void)kos_task_kill(group);
         if (during_rc != 0)
         {
             kos::print("[taskleave] ERROR: the live space count is unreadable\n");

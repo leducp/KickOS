@@ -12,11 +12,11 @@
 # 'a' + (7w + i) mod 26. A line reaches the wire whole and exactly once, and every worker ends
 # reporting no block of its own torn and a run that overlapped every other worker of its task;
 # every worker says it began before any worker, of either task, is done.
-# Before the workers start: a thread killed while it waits
+# Before the workers start: a thread cancelled while it waits
 # for the malloc lock ends alone, its task going on, and so does one holding stdout's lock, which
-# it hands over; a killed waiter whose lock was freed under it asks again at the kernel and ends
-# there; a holder killed while it runs releases the malloc lock, and its taker's task lives; getenv
-# with a kill pending takes the free libc lock with no kernel entry; a malloc lock taken from a
+# it hands over; a cancelled waiter whose lock was freed under it asks again at the kernel and ends
+# there; a holder cancelled while it runs releases the malloc lock, and its taker's task lives; getenv
+# with a cancel pending takes the free libc lock with no kernel entry; a malloc lock taken from a
 # holder that died holding it ends the taker's task, whether the taker waited at the death or
 # came after it; a printf completes while another thread holds the malloc lock; a stream closed
 # and its slot reused while fflush(NULL) waits for its lock leaves that lock whole to the waiter;
@@ -62,21 +62,21 @@ if has_f "libcrace: main's stdout is unbuffered"; then
 elif ! has_f "libcrace: main's stdout is buffered"; then
     cfail stdout "main never said whether its stdout is buffered"
 fi
-if ! has_f "libcrace: a thread killed waiting for malloc ended alone"; then
-    cfail malloc-kill "a thread killed waiting for the malloc lock took its task down with it"
+if ! has_f "libcrace: a thread cancelled waiting for malloc ended alone"; then
+    cfail malloc-kill "a thread cancelled waiting for the malloc lock took its task down with it"
 fi
-if ! has_f "libcrace: a thread killed holding stdout's lock handed it over"; then
-    cfail libc-kill "a thread killed holding stdout's lock did not hand it over"
+if ! has_f "libcrace: a thread cancelled holding stdout's lock handed it over"; then
+    cfail libc-kill "a thread cancelled holding stdout's lock did not hand it over"
 fi
-if ! has_f "libcrace: a killed malloc waiter asked again at the kernel and ended there"; then
-    cfail malloc-reask "a killed malloc waiter took a lock freed under it without a kernel entry"
+if ! has_f "libcrace: a cancelled malloc waiter asked again at the kernel and ended there"; then
+    cfail malloc-reask "a cancelled malloc waiter took a lock freed under it without a kernel entry"
 fi
-if ! has_f "libcrace: a holder killed while running released malloc, and its taker's task lived"
+if ! has_f "libcrace: a holder cancelled while running released malloc, and its taker's task lived"
 then
-    cfail malloc-release "a holder killed while running died holding malloc and ended its taker's task"
+    cfail malloc-release "a holder cancelled while running died holding malloc and ended its taker's task"
 fi
-if ! has_f "libcrace: getenv with a kill pending took the free libc lock with no entry"; then
-    cfail getenv-kill "getenv with a kill pending entered the kernel for a free libc lock"
+if ! has_f "libcrace: getenv with a cancel pending took the free libc lock with no entry"; then
+    cfail getenv-kill "getenv with a cancel pending entered the kernel for a free libc lock"
 fi
 if [ "$dead" = 1 ]; then
     if ! has_f "libcrace: a malloc lock taken from a dead holder ended its task"; then
@@ -215,5 +215,5 @@ dead_holder="a dead malloc holder's lock ended its taker's task"
 if [ "$dead" != 1 ]; then
     dead_holder="the dead malloc holder arms are not built here"
 fi
-echo "PASS: fclose against fflush(NULL) and an exit handler against a registration ran to their ends, killed malloc waiters ended alone, a killed waiter re-asked at the kernel, a running killed holder released malloc, getenv took a free lock with a kill pending, $dead_holder, a printf completed beside a held malloc lock, main's heap ran out at its end, $lines, no worker found a block torn, and every worker began before any was done"
+echo "PASS: fclose against fflush(NULL) and an exit handler against a registration ran to their ends, cancelled malloc waiters ended alone, a cancelled waiter re-asked at the kernel, a running killed holder released malloc, getenv took a free lock with a kill pending, $dead_holder, a printf completed beside a held malloc lock, main's heap ran out at its end, $lines, no worker found a block torn, and every worker began before any was done"
 exit 0

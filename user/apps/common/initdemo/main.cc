@@ -58,7 +58,7 @@ namespace
         fwrite(WORKER_PAYLOAD, 1, PAYLOAD_LEN, stdout);
         fflush(stdout);
         g_worker_done = 1;
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 }
 

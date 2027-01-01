@@ -436,7 +436,7 @@ namespace selftest
         TAP_CHECK(n == static_cast<int32_t>(sizeof(v)));
         TAP_CHECK(peer_dead_status(task) == 0);
         TAP_CHECK(vec_clean_ok(v, "another task"));
-        TAP_CHECK(kos_task_slay(task) == 0);
+        TAP_CHECK(kos_task_kill(task) == 0);
         task = KOS_TASK_NONE;
         TAP_CHECK(kos_handle_close(ep) == 0);
         ep = KOS_CAP_NONE;
@@ -465,14 +465,14 @@ namespace selftest
         uint32_t const word = selftest_vec_fault_xm();
         // Reached only where the divide raised nothing.
         (void)kos_reply(call, &word, sizeof(word));
-        kos_exit(1);
+        kos_thread_exit(1);
     }
     void vf_mf_victim(void*) // caps: E(WAIT)@0
     {
         kos_reply_t const call = vf_take_call();
         uint32_t const word = selftest_vec_fault_mf();
         (void)kos_reply(call, &word, sizeof(word));
-        kos_exit(1);
+        kos_thread_exit(1);
     }
     // A thread of the peer's task as main's spawn starts one, reporting on the endpoint the
     // peer passes on.
@@ -492,7 +492,7 @@ namespace selftest
     void vf_sibling(void*)
     {
         kos_sem_wait(&g_vf_never, KOS_NEVER);
-        kos_exit(1);
+        kos_thread_exit(1);
     }
     // The victim, named for the fault it takes, beside the entry parked as its sibling.
     int vf_task(void (*victim)(void*), char const* name) // caps: E(WAIT | TRANSFER)@0

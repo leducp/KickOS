@@ -1860,7 +1860,7 @@ namespace
         kos_mutex_lock(mtx_arg(arg), KOS_NEVER);
         kos_sem_post(&g_od_holds);
         g_od_at_death = __atomic_load_n(&mtx_arg(arg)->word, __ATOMIC_RELAXED);
-        kos_exit(0);     // exits still owning: the death hands the word over
+        kos_thread_exit(0);     // exits still owning: the death hands the word over
     }
     void od_waiter(void* arg)
     {
@@ -2153,7 +2153,7 @@ namespace
     void od_solo_owner(void* arg)
     {
         kos_mutex_lock(mtx_arg(arg), KOS_NEVER);
-        kos_exit(0); // exits owning, no waiter: its id stays in the word for the next take
+        kos_thread_exit(0); // exits owning, no waiter: its id stays in the word for the next take
     }
     void t_mutex_owner_died_nowaiter()
     {
@@ -2478,7 +2478,7 @@ namespace
         TAP_CHECK(bits == 0u and nw_logged(""));
         TAP_CHECK(kos_notify(g_nw_b) == 0);
         TAP_CHECK(nw_logged("y2"));
-        TAP_CHECK(h[2].cancel(KOS_CANCEL_KILL) == 0 and thread_end(&h[2]) == 0);
+        TAP_CHECK(h[2].cancel() == 0 and thread_end(&h[2]) == 0);
         TAP_CHECK(nw_logged("!T") and top.rc == -KOS_ECANCELED);
         // Parked last, and the highest: it goes first.
         top.mask = NW_A | NW_B;
@@ -2500,7 +2500,7 @@ namespace
         // there for a poll meanwhile.
         (void)kos_notify(g_nw_b);
         g_nw_polled = kos_notify_wait(g_nw_note, NW_B, KOS_POLL, nullptr);
-        (void)g_nw_victim.cancel(KOS_CANCEL_SLAY);
+        (void)g_nw_victim.kill();
     }
     void t_notify_waiters_leave()
     {
@@ -2523,7 +2523,7 @@ namespace
         TAP_CHECK(h[0].valid() and h[1].valid() and h[2].valid());
         TAP_CHECK(thread_end(&h[1]) == 0);
         TAP_CHECK(nw_logged("!l") and late.rc == -KOS_ETIMEDOUT);
-        TAP_CHECK(h[2].cancel(KOS_CANCEL_KILL) == 0 and thread_end(&h[2]) == 0);
+        TAP_CHECK(h[2].cancel() == 0 and thread_end(&h[2]) == 0);
         TAP_CHECK(nw_logged("!g") and gone.rc == -KOS_ECANCELED);
         TAP_CHECK(kos_notify(g_nw_b) == 0);
         TAP_CHECK(nw_logged("s2"));
@@ -2586,7 +2586,7 @@ namespace
         TAP_CHECK(nw_logged("r0"));
         TAP_CHECK(kos_notify(g_nw_note) == 0);
         TAP_CHECK(nw_logged("r1"));
-        TAP_CHECK(h[1].cancel(KOS_CANCEL_KILL) == 0 and thread_end(&h[1]) == 0);
+        TAP_CHECK(h[1].cancel() == 0 and thread_end(&h[1]) == 0);
         TAP_CHECK(nw_logged("!r") and g_nw_recv == -KOS_ECANCELED);
         TAP_CHECK(kos_notify(g_nw_b) == 0);
         TAP_CHECK(nw_logged("p2"));
@@ -3112,7 +3112,7 @@ namespace
             verdict = PF_PRIV_THREAD;
         }
         (void)kos_send(child_cap(0), &verdict, sizeof(verdict), KOS_NEVER);
-        kos_exit(0);
+        kos_thread_exit(0);
     }
     // Entered through a rewritten resume. In handler mode it marks r4 and returns to thread mode
     // on the PSP the switch left; in thread mode it reports. Its address has bit 4 set, so a
@@ -3442,11 +3442,11 @@ namespace
             }
             if (end == CSTK_KILLED)
             {
-                (void)t.cancel(KOS_CANCEL_KILL);
+                (void)t.cancel();
             }
             if (end == CSTK_SLAIN)
             {
-                (void)t.cancel(KOS_CANCEL_SLAY);
+                (void)t.kill();
             }
             job.rc = t.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
             if (job.rc != 0)
@@ -8508,7 +8508,7 @@ namespace
     void join_target(void*)
     {
         g_join_ran = 1;
-        kos_exit(JOIN_EXIT_CODE);
+        kos_thread_exit(JOIN_EXIT_CODE);
     }
 
     // caps: none. Exists only to occupy a slot and free it again.
@@ -8690,7 +8690,7 @@ namespace
 
     void join_occupant(void*)
     {
-        kos_exit(JOIN_TAKEN_CODE);
+        kos_thread_exit(JOIN_TAKEN_CODE);
     }
 
     void join_taker(void*)
@@ -8788,21 +8788,21 @@ namespace
         TAP_CHECK(PeerRun("hold").start(&task) == 0);
         TAP_CHECK(task != KOS_TASK_NONE); // the bias is what makes this assertion possible
         // The two words nothing can mint: the sentinel, and a generation the slot never held.
-        TAP_CHECK(kos_task_slay(KOS_TASK_NONE) == -KOS_EBADF);
-        TAP_CHECK(kos_task_slay(task ^ 0xFFFF0000u) == -KOS_EBADF);
+        TAP_CHECK(kos_task_kill(KOS_TASK_NONE) == -KOS_EBADF);
+        TAP_CHECK(kos_task_kill(task ^ 0xFFFF0000u) == -KOS_EBADF);
         // An out-of-range index, whatever generation rides it.
-        TAP_CHECK(kos_task_slay(0x0000FFFFu) == -KOS_EBADF);
+        TAP_CHECK(kos_task_kill(0x0000FFFFu) == -KOS_EBADF);
         // The idle and root tasks are unnameable: idle's task is created first and root's second, so
         // slots 0 and 1 hold them and the biased codec names those two handles 1 and 2 at
         // generation 0. Neither slot is ever freed. Idle's carries the KERNEL domain, the
         // whole arena at R|W, so a handle that resolved would hand an unprivileged thread
         // the arena.
-        TAP_CHECK(kos_task_slay(1u) == -KOS_EBADF);
-        TAP_CHECK(kos_task_slay(2u) == -KOS_EBADF);
+        TAP_CHECK(kos_task_kill(1u) == -KOS_EBADF);
+        TAP_CHECK(kos_task_kill(2u) == -KOS_EBADF);
         TAP_CHECK(kos_notify_create(&n) == 0);
         TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, task, n, nullptr) == 0);
         kos_task_t const killed = task;
-        TAP_CHECK(kos_task_slay(task) == 0);
+        TAP_CHECK(kos_task_kill(task) == 0);
         task = KOS_TASK_NONE;
         // Ended and not dead while its member tears down, or already dead on another core.
         int const right_after = kos_task_state(killed, nullptr);
@@ -8814,7 +8814,7 @@ namespace
         // Dead, the handle names nothing, to a read as to a second slay, which is not idempotent
         // and must not be.
         TAP_CHECK(kos_task_state(killed, nullptr) == -KOS_EBADF);
-        TAP_CHECK(kos_task_slay(killed) == -KOS_EBADF);
+        TAP_CHECK(kos_task_kill(killed) == -KOS_EBADF);
     }
 
     // The gate is the owner task: a handle is no secret, the codec being guessable, and a thread of
@@ -8832,7 +8832,7 @@ namespace
     {
         kos_task_t const t = static_cast<kos_task_t>(peer_word(handle));
         int refused = 0;
-        if (kos_task_slay(t) == -KOS_EPERM)
+        if (kos_task_kill(t) == -KOS_EPERM)
         {
             refused |= OG_SLAY;
         }
@@ -8889,7 +8889,7 @@ namespace
 #if KICKOS_KERNEL_CORES > 1
         r->cores = kos_task_cores(r->task);
 #endif
-        r->slain = kos_task_slay(r->task);
+        r->slain = kos_task_kill(r->task);
     }
     void t_task_outlives_its_maker()
     {
@@ -9047,7 +9047,7 @@ namespace
             r->dead = kos_notify_wait(n, mask, until, &bits);
         }
         r->dead_state = kos_task_state(t, nullptr);
-        r->killed = kos_task_slay(t);
+        r->killed = kos_task_kill(t);
         r->stale = kos_task_state(t, nullptr);
     }
     void tw_creator(void*)
@@ -9092,7 +9092,7 @@ namespace
 
     // --- A task ends with its entry, or with a member's fault -----------------------------
     // main creates each task, whose entry spawns the siblings sharing it. The entry's own exit,
-    // by returning or through kos_exit, ends the task: its status is set and readable, the
+    // by returning or through kos_thread_exit, ends the task: its status is set and readable, the
     // watch is raised, and every other member is stopped at once, one running no system call
     // included. A sibling's own exit ends only the sibling; a sibling's fault ends the task with
     // the fault's status. The task is dead
@@ -9145,7 +9145,7 @@ namespace
     }
     void tx_quits(void*)
     {
-        kos_exit(TX_SIBLING_EXIT);
+        kos_thread_exit(TX_SIBLING_EXIT);
     }
 #endif
     void tx_sibling(void* arg)
@@ -9184,7 +9184,7 @@ namespace
         }
         (void)kos_send(child_cap(0), "r", 1, after_us(TX_WAIT_US));
         peer_park(child_cap(1));
-        kos_exit(TX_ENTRY_EXIT);
+        kos_thread_exit(TX_ENTRY_EXIT);
     }
 #endif
     // A timed receive of one byte on `ep`: what kos_reply_recv answered.
@@ -9270,7 +9270,7 @@ namespace
         TAP_CHECK(kos_notify(go) == 0);
         bool const dead = tx_await(t, KOS_TASK_DEAD);
         int const final_state = kos_task_state(t, &status);
-        int const killed = kos_task_slay(t);
+        int const killed = kos_task_kill(t);
         if (killed == 0)
         {
             t = KOS_TASK_NONE;
@@ -9456,7 +9456,7 @@ namespace
                 g_td.final_state = kos_task_state(t, nullptr);
             }
         }
-        (void)kos_task_slay(t);
+        (void)kos_task_kill(t);
         (void)kos_handle_close(ep);
     }
     void t_task_dead_after_sweep()
@@ -9508,7 +9508,7 @@ namespace
         bool const dead = tx_await(t, KOS_TASK_DEAD);
         int status = -99;
         int const got = kos_task_state(t, &status);
-        int const killed = kos_task_slay(t);
+        int const killed = kos_task_kill(t);
         if (killed == 0)
         {
             t = KOS_TASK_NONE;
@@ -9559,7 +9559,7 @@ namespace
     {
         tx_spun_send();
         *static_cast<volatile uint32_t*>(g_txs.absent) = 1u;
-        kos_exit(TX_SIBLING_EXIT); // unreachable: the store faults
+        kos_thread_exit(TX_SIBLING_EXIT); // unreachable: the store faults
     }
     int tx_entry_waits(void (*faults)(void*)) // caps: E(SIGNAL | TRANSFER)@0
     {
@@ -9604,9 +9604,9 @@ namespace
     void tx_parked_kills(void*) // caps: E(SIGNAL)@0
     {
         tx_spun_send();
-        (void)kos_thread_cancel(g_tx_entry, KOS_CANCEL_KILL);
+        (void)kos_thread_cancel(g_tx_entry);
     }
-    // The entry, killed by a sibling while parked, faults on its way out.
+    // The entry, cancelled by a sibling while parked, faults on its way out.
     int tx_killed_faults(char const* absent) // caps: E(SIGNAL | TRANSFER)@0
     {
         peer_seat(10, TX_ONE_CORE);
@@ -9616,7 +9616,7 @@ namespace
                                   {.core_mask = TX_ONE_CORE});
         (void)kos::thread::create(tx_parked_kills, nullptr, "txp", 9,
                                   {.core_mask = TX_ONE_CORE});
-        kos_sem_wait(&g_tx_never, KOS_NEVER); // nothing posts it: the kill ends this wait
+        kos_sem_wait(&g_tx_never, KOS_NEVER); // nothing posts it: the cancel ends this wait
         *static_cast<volatile uint32_t*>(g_txs.absent) = 1u;
         return TX_ENTRY_EXIT; // unreachable: the store faults
     }
@@ -9638,7 +9638,7 @@ namespace
         bool const dead = tx_await(t, KOS_TASK_DEAD);
         int status = -99;
         int const got = kos_task_state(t, &status);
-        int const killed = kos_task_slay(t);
+        int const killed = kos_task_kill(t);
         if (killed == 0)
         {
             t = KOS_TASK_NONE;
@@ -9666,7 +9666,7 @@ namespace
     }
 #endif
 
-    // The entry, killed by a sibling while parked, faults on its way out: the task ends, but the
+    // The entry, cancelled by a sibling while parked, faults on its way out: the task ends, but the
     // fault is the canceller's doing and gives it no status. The fault stops the spinning
     // sibling at once, whose first turn tells main the entry has parked.
     void t_task_exit_cancelled_fault()
@@ -9697,26 +9697,33 @@ namespace
         TAP_CHECK(slain == 0);
     }
 
-    // The entry, refused to main, then killed by a sibling, and in a second run slain by it:
+    // The entry, refused to main, then cancelled by a sibling, and in a second run killed by it:
     // either death ends the task, so the sibling, then parked on a word nothing posts, is slain,
     // and the task answers KOS_EXIT_CANCELLED.
 #if KICKOS_SELFTEST_PEER
     struct TxCancel
     {
         kos_thread_t entry;
-        enum kos_cancel kind;
+        bool kill;
     };
-    TxCancel g_tx_cancel = {KOS_THREAD_NONE, KOS_CANCEL_KILL};
+    TxCancel g_tx_cancel = {KOS_THREAD_NONE, false};
     void tx_cancels(void*)
     {
-        (void)kos_thread_cancel(g_tx_cancel.entry, g_tx_cancel.kind);
+        if (g_tx_cancel.kill)
+        {
+            (void)kos_thread_kill(g_tx_cancel.entry);
+        }
+        else
+        {
+            (void)kos_thread_cancel(g_tx_cancel.entry);
+        }
         kos_sem_wait(&g_tx_never, KOS_NEVER);
-        kos_exit(TX_SIBLING_EXIT);
+        kos_thread_exit(TX_SIBLING_EXIT);
     }
     // Hands main its own thread, and once main has answered makes the sibling that cancels it.
-    int tx_entry_cancelled(enum kos_cancel kind) // caps: E(SIGNAL)@0
+    int tx_entry_cancelled(bool kill) // caps: E(SIGNAL)@0
     {
-        g_tx_cancel = {kos_thread_self(), kind};
+        g_tx_cancel = {kos_thread_self(), kill};
         kos_thread_t self = g_tx_cancel.entry;
         (void)kos_call(child_cap(0), &self, sizeof(self), sizeof(self), after_us(TX_WAIT_US));
         (void)kos::thread::create(tx_cancels, nullptr, "txw", 9);
@@ -9752,7 +9759,7 @@ namespace
                 struct kos_recv o = recv_on(ready, after_us(TX_WAIT_US));
                 r.said = recv_bytes(&entry, sizeof(entry), &o);
                 // The task's creator, but of another task: its end is the task's to tell.
-                r.cancel_refusal = kos_thread_cancel(entry, KOS_CANCEL_SLAY);
+                r.cancel_refusal = kos_thread_kill(entry);
                 r.join_refusal = kos_thread_join(entry, nullptr, after_us(TX_WAIT_US));
                 (void)kos_reply(o.reply_to, &entry, sizeof(entry));
                 // The entry is gone once its task has ended.
@@ -9768,7 +9775,7 @@ namespace
         }
         if (t != KOS_TASK_NONE)
         {
-            r.released = kos_task_slay(t);
+            r.released = kos_task_kill(t);
         }
         if (ready != KOS_CAP_NONE)
         {
@@ -9779,15 +9786,15 @@ namespace
     void t_task_exit_entry_killed()
     {
         TAP_ASK(.tasks = 1, .endpoints = 1, .peer_workers = 1);
-        TxCancelled const killed = tx_cancel_entry("txkill");
+        TxCancelled const cancelled = tx_cancel_entry("txkill");
         TxCancelled const slain = tx_cancel_entry("txslay");
-        TAP_CHECK(killed.spawned and slain.spawned);
-        TAP_CHECK(killed.said == static_cast<int32_t>(sizeof(kos_thread_t))
-                  and killed.cancel_refusal == -KOS_EPERM and killed.join_refusal == -KOS_EPERM
-                  and killed.ended == 0);
-        TAP_CHECK((killed.state & KOS_TASK_ENDED) != 0);
-        TAP_CHECK(killed.dead and state_ended(killed.got) and killed.status == KOS_EXIT_CANCELLED);
-        TAP_CHECK(killed.released == 0);
+        TAP_CHECK(cancelled.spawned and slain.spawned);
+        TAP_CHECK(cancelled.said == static_cast<int32_t>(sizeof(kos_thread_t))
+                  and cancelled.cancel_refusal == -KOS_EPERM and cancelled.join_refusal == -KOS_EPERM
+                  and cancelled.ended == 0);
+        TAP_CHECK((cancelled.state & KOS_TASK_ENDED) != 0);
+        TAP_CHECK(cancelled.dead and state_ended(cancelled.got) and cancelled.status == KOS_EXIT_CANCELLED);
+        TAP_CHECK(cancelled.released == 0);
         TAP_CHECK(slain.said == static_cast<int32_t>(sizeof(kos_thread_t))
                   and slain.cancel_refusal == -KOS_EPERM and slain.join_refusal == -KOS_EPERM
                   and slain.ended == 0);
@@ -10389,7 +10396,7 @@ namespace
         {
             wrong |= 1 << 5;
         }
-        kos_exit(wrong);
+        kos_thread_exit(wrong);
     }
 #endif
 
@@ -10496,10 +10503,10 @@ namespace
         TAP_CHECK(kos_thread_set_policy(g_main, KOS_POLICY_RR, kos_ns(-1)) == -KOS_EINVAL);
     }
 
-    // --- Slay: the cleanup window a kill leaves and a slay denies ---------------
+    // --- Slay: the cleanup window a cancel leaves and a slay denies ---------------
     // A slain thread's resume is CLAIMED: it runs no further unprivileged instruction and
-    // never reaches the window a kill leaves. The window is a plain memory write and it has
-    // to be: the death point is the next syscall entry, so a syscall here would make a kill
+    // never reaches the window a cancel leaves. The window is a plain memory write and it has
+    // to be: the death point is the next syscall entry, so a syscall here would make a cancel
     // look slain.
     Atomic<int, Order::RELAXED> g_slay_window{0};
 
@@ -10518,7 +10525,7 @@ namespace
         kos_sem_post(done);
         kos_sem_wait(&g_slay_park, KOS_NEVER);
         g_slay_window = g_slay_window + 1;
-        kos_exit(0); // never returns: the kernel ends the thread at this syscall's entry
+        kos_thread_exit(0); // never returns: the kernel ends the thread at this syscall's entry
     }
 
     // Without the park both arms below pass vacuously, the worker having died at the entry to a
@@ -10534,31 +10541,31 @@ namespace
     }
 
     // How many times leg 1 may restage. The worker posts before it parks, and above one
-    // kernel core a kill can land in that gap, ending it at its next syscall entry with no
+    // kernel core a cancel can land in that gap, ending it at its next syscall entry with no
     // window at all. That is a staging that did not take, not a failure of the property.
     constexpr int SLAY_STAGE_TRIES = 8;
 
     void t_thread_slay_window()
     {
         TAP_ASK(.workers = 1);
-        kos::thread::Handle killed;
+        kos::thread::Handle cancelled;
         kos::thread::Handle slain;
         kos::thread::Handle waited;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&killed) and hold.thread(&slain) and hold.thread(&waited));
+        TAP_HOLD(hold.thread(&cancelled) and hold.thread(&slain) and hold.thread(&waited));
         TAP_CHECK(kos_sem_init(&g_slay_park, 0) == 0);
-        // LEG 1, the control. A kill breaks the park and the target returns to userspace for
+        // LEG 1, the control. A cancel breaks the park and the target returns to userspace for
         // exactly as long as it takes to reach its next syscall.
         int slay_window = 0;
         for (int attempt = 0; attempt < SLAY_STAGE_TRIES and slay_window != 1; attempt++)
         {
-            TAP_CHECK(stage_a_parked_slay_worker(&killed));
+            TAP_CHECK(stage_a_parked_slay_worker(&cancelled));
             g_slay_window = 0;
-            TAP_CHECK(killed.cancel(KOS_CANCEL_KILL) == 0);
-            TAP_CHECK(thread_end(&killed) == 0);
+            TAP_CHECK(cancelled.cancel() == 0);
+            TAP_CHECK(thread_end(&cancelled) == 0);
             slay_window = g_slay_window;
         }
-        // The window is the machine's to grant: every restage lost the race to main's kill.
+        // The window is the machine's to grant: every restage lost the race to main's cancel.
         if (slay_window != 1)
         {
             TAP_SKIP_VACUOUS("the kill window never opened in %d stagings", SLAY_STAGE_TRIES);
@@ -10572,17 +10579,17 @@ namespace
         // resume; one reaching a victim still short of that park is found at the victim's own
         // syscall entry. Neither lets it run a further user instruction, and above one kernel
         // core both are reachable.
-        TAP_CHECK(slain.cancel(KOS_CANCEL_SLAY) == 0);
+        TAP_CHECK(slain.kill() == 0);
         TAP_CHECK(slain.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) == 0);
         int const slay_window_after = g_slay_window;
         TAP_CHECK(slay_window_after == 1); // unchanged: it executed no further user instruction
         slain = kos::thread::Handle();
 
-        // LEG 3, a kill and then its join. The cancel answers once raised; the worker, which
+        // LEG 3, a cancel and then its join. The cancel answers once raised; the worker, which
         // outranks main, may take its window and exit before the join parks, which then answers
         // its end at once.
         TAP_CHECK(stage_a_parked_slay_worker(&waited));
-        TAP_CHECK(waited.cancel(KOS_CANCEL_KILL) == 0);
+        TAP_CHECK(waited.cancel() == 0);
         TAP_CHECK(waited.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) == 0);
         waited = kos::thread::Handle();
     }
@@ -10602,11 +10609,9 @@ namespace
         g_slay_window = 0;
         victim = irq_spawn(slay_raise_worker, nullptr, "slrz", TAP_PRIO_AFTER);
         TAP_CHECK(victim.valid());
-        TAP_CHECK(kos_thread_cancel(victim.id(), static_cast<enum kos_cancel>(2))
-                  == -KOS_EINVAL);
-        TAP_CHECK(kos_thread_cancel(victim.id(), KOS_CANCEL_SLAY) == 0);
+        TAP_CHECK(kos_thread_kill(victim.id()) == 0);
         // Below main, the victim has not run: a second cancel finds it not yet gone.
-        TAP_CHECK(kos_thread_cancel(victim.id(), KOS_CANCEL_KILL) == 0);
+        TAP_CHECK(kos_thread_cancel(victim.id()) == 0);
         TAP_CHECK(victim.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) == 0);
         TAP_CHECK(g_slay_window == 0);
         victim = kos::thread::Handle();
@@ -10618,7 +10623,7 @@ namespace
     Atomic<int, Order::RELAXED> g_cs_after{0};
     void cancel_self_worker(void*)
     {
-        g_cs_rc = kos_thread_cancel(kos_thread_self(), KOS_CANCEL_KILL);
+        g_cs_rc = kos_thread_cancel(kos_thread_self());
         g_cs_after = 1;
         (void)kos_yield();
         g_cs_after = 2;
@@ -10645,7 +10650,7 @@ namespace
 #if KICKOS_SELFTEST_PEER
     int cancel_self_entry()
     {
-        if (kos_thread_cancel(kos_thread_self(), KOS_CANCEL_KILL) != 0)
+        if (kos_thread_cancel(kos_thread_self()) != 0)
         {
             return 1;
         }
@@ -10664,7 +10669,7 @@ namespace
     }
 
     // --- An own-id read is no death point ----------------------------------------------------
-    // kos_thread_self makes no kernel entry, so a thread a kill broke out of its park reads its
+    // kos_thread_self makes no kernel entry, so a thread a cancel broke out of its park reads its
     // own handle and runs on to its next syscall, where it dies. The handle is the one its
     // spawner got, on a reclaimed slot whose generation is past zero.
     constexpr int SELF_NOT_WOKEN = 1;
@@ -10681,21 +10686,21 @@ namespace
         g_self_wait = kos_sem_wait(&g_slay_park, KOS_NEVER);
         g_self_seen = kos_thread_self();
         g_self_read = 1;
-        kos_exit(0); // the death point
+        kos_thread_exit(0); // the death point
     }
 
     void t_thread_self_after_kill()
     {
         TAP_ASK(.workers = 1);
         kos::thread::Handle spent;
-        kos::thread::Handle killed;
+        kos::thread::Handle cancelled;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&spent) and hold.thread(&killed));
+        TAP_HOLD(hold.thread(&spent) and hold.thread(&cancelled));
         TAP_CHECK(kos_sem_init(&g_slay_park, 0) == 0);
         spent = kos::thread::create(self_spent, nullptr, "spent", 10);
         TAP_CHECK(spent.valid());
         TAP_CHECK(thread_end(&spent) == 0);
-        // Above one kernel core the kill can land before the park, ending the worker at the
+        // Above one kernel core the cancel can land before the park, ending the worker at the
         // wait's entry: a staging that did not take.
         kos_thread_t got = KOS_THREAD_NONE;
         g_self_wait = SELF_NOT_WOKEN;
@@ -10704,12 +10709,12 @@ namespace
         for (int attempt = 0; attempt < SLAY_STAGE_TRIES and g_self_wait != -KOS_ECANCELED;
              attempt++)
         {
-            killed = kos::thread::create(self_after_kill_worker, nullptr, "selfk", 10);
-            TAP_CHECK(killed.valid());
-            got = killed.id();
+            cancelled = kos::thread::create(self_after_kill_worker, nullptr, "selfk", 10);
+            TAP_CHECK(cancelled.valid());
+            got = cancelled.id();
             TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
-            TAP_CHECK(killed.cancel(KOS_CANCEL_KILL) == 0);
-            TAP_CHECK(thread_end(&killed) == 0);
+            TAP_CHECK(cancelled.cancel() == 0);
+            TAP_CHECK(thread_end(&cancelled) == 0);
         }
         if (g_self_wait != -KOS_ECANCELED)
         {
@@ -10774,7 +10779,7 @@ namespace
     }
 
     // --- A clock read is a death point exactly where it is a kernel call -----------------------
-    // A thread a kill broke out of its park reads the clock. Where KICKOS_CLOCK_USER reads it in
+    // A thread a cancel broke out of its park reads the clock. Where KICKOS_CLOCK_USER reads it in
     // user mode the thread runs on to its next syscall and dies there; elsewhere it dies at the
     // read.
     constexpr int CLOCK_NOT_WOKEN = 1;
@@ -10788,28 +10793,28 @@ namespace
         g_clock_wait = kos_sem_wait(&g_slay_park, KOS_NEVER);
         (void)kos_monotonic_now().ns;
         g_clock_read = 1;
-        kos_exit(0); // the death point
+        kos_thread_exit(0); // the death point
     }
 
     void t_clock_after_kill()
     {
         TAP_ASK(.workers = 1);
-        kos::thread::Handle killed;
+        kos::thread::Handle cancelled;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&killed));
+        TAP_HOLD(hold.thread(&cancelled));
         TAP_CHECK(kos_sem_init(&g_slay_park, 0) == 0);
-        // Above one kernel core the kill can land before the park, ending the worker at the
+        // Above one kernel core the cancel can land before the park, ending the worker at the
         // wait's entry: a staging that did not take.
         g_clock_wait = CLOCK_NOT_WOKEN;
         g_clock_read = 0;
         for (int attempt = 0; attempt < SLAY_STAGE_TRIES and g_clock_wait != -KOS_ECANCELED;
              attempt++)
         {
-            killed = kos::thread::create(clock_after_kill_worker, nullptr, "clkk", 10);
-            TAP_CHECK(killed.valid());
+            cancelled = kos::thread::create(clock_after_kill_worker, nullptr, "clkk", 10);
+            TAP_CHECK(cancelled.valid());
             TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
-            TAP_CHECK(killed.cancel(KOS_CANCEL_KILL) == 0);
-            TAP_CHECK(thread_end(&killed) == 0);
+            TAP_CHECK(cancelled.cancel() == 0);
+            TAP_CHECK(thread_end(&cancelled) == 0);
         }
         if (g_clock_wait != -KOS_ECANCELED)
         {
@@ -10819,7 +10824,7 @@ namespace
         TAP_CHECK(g_clock_read == KICKOS_CLOCK_USER);
     }
 
-    // The gate, which is the kill gate unchanged: slay reaches exactly the set kill reaches, the
+    // The gate, which is the cancel gate unchanged: a slay reaches exactly the set a cancel reaches, the
     // caller's own task, whichever thread of it made the target.
     kos_sem_t g_gate_never = KOS_SEM_INIT(0);
     kos_thread_t g_gate_victim = KOS_THREAD_NONE;
@@ -10830,7 +10835,7 @@ namespace
     void slay_gate_probe(void*)
     {
         char c = 'x';
-        if (kos_thread_cancel(g_gate_victim, KOS_CANCEL_SLAY) == 0)
+        if (kos_thread_kill(g_gate_victim) == 0)
         {
             c = 'S';
         }
@@ -10846,20 +10851,20 @@ namespace
         kos::thread::Handle s;
         ArmHold hold;
         TAP_HOLD(hold.thread(&probe) and hold.thread(&victim) and hold.thread(&s));
-        TAP_CHECK(kos_thread_cancel(KOS_THREAD_NONE, KOS_CANCEL_SLAY) == -KOS_EBADF);
-        TAP_CHECK(kos_thread_cancel(0x7fffffffu, KOS_CANCEL_SLAY) == -KOS_EBADF);
+        TAP_CHECK(kos_thread_kill(KOS_THREAD_NONE) == -KOS_EBADF);
+        TAP_CHECK(kos_thread_kill(0x7fffffffu) == -KOS_EBADF);
         // Not -KOS_EDEADLK as join answers: this call returns to its caller, which a slay lets
         // run no further.
-        TAP_CHECK(kos_thread_cancel(g_main, KOS_CANCEL_SLAY) == -KOS_EINVAL);
+        TAP_CHECK(kos_thread_kill(g_main) == -KOS_EINVAL);
         // An EXITED-but-unreclaimed slot, which join deliberately ACCEPTS and every cancel
         // deliberately refuses: there is nothing left in it to condemn.
         probe = kos::thread::create(join_probe, nullptr, "slgn", 10);
         TAP_CHECK(probe.valid());
         kos_thread_t const exited = probe.id();
         TAP_CHECK(thread_end(&probe) == 0);
-        TAP_CHECK(kos_thread_cancel(exited, KOS_CANCEL_SLAY) == -KOS_EBADF);
+        TAP_CHECK(kos_thread_kill(exited) == -KOS_EBADF);
         // The init's first thread, slot 0 at generation 0: alive, and of another task.
-        TAP_CHECK(kos_thread_cancel(0, KOS_CANCEL_SLAY) == -KOS_EPERM);
+        TAP_CHECK(kos_thread_kill(0) == -KOS_EPERM);
         victim = kos::thread::create(slay_gate_victim, nullptr, "slvt", 10);
         TAP_CHECK(victim.valid());
         g_gate_victim = victim.id();
@@ -10899,7 +10904,7 @@ namespace
         TAP_CHECK(task_end(&task, STALL_TOLERANT_US, announced) == 0);
         // The hold went with the death, so the handle names nothing: a second call cannot
         // resolve it.
-        TAP_CHECK(kos_task_slay(slain) == -KOS_EBADF);
+        TAP_CHECK(kos_task_kill(slain) == -KOS_EBADF);
     }
 
     // --- Slay: condemned is not yet gone ----------------------------------------
@@ -10984,7 +10989,7 @@ namespace
         {
             // Condemned, not gone: the redirect is armed and irrevocable, and the sweep has not
             // run because the victim has not been given the CPU to run it on.
-            slain = victim.cancel(KOS_CANCEL_SLAY);
+            slain = victim.kill();
             uint64_t const asked = static_cast<uint64_t>(kos_monotonic_now().ns);
             joined = victim.join_for(std::chrono::microseconds{SLAY_TIMEOUT_US});
             uint64_t const back = static_cast<uint64_t>(kos_monotonic_now().ns);
@@ -11751,11 +11756,11 @@ namespace
         }
         if (argc == 2 and peer_is(role, "txkill"))
         {
-            return tx_entry_cancelled(KOS_CANCEL_KILL);
+            return tx_entry_cancelled(false);
         }
         if (argc == 2 and peer_is(role, "txslay"))
         {
-            return tx_entry_cancelled(KOS_CANCEL_SLAY);
+            return tx_entry_cancelled(true);
         }
 #endif
         (void)at;
@@ -11945,7 +11950,7 @@ namespace
 
         TAP_CHECK(kos_notify(release) == 0);
         TAP_CHECK(peer_dead_status(t) == 0);
-        TAP_CHECK(kos_task_slay(t) == 0);
+        TAP_CHECK(kos_task_kill(t) == 0);
         TAP_CHECK(kos_handle_close(release) == 0);
         TAP_CHECK(kos_handle_close(n) == 0);
     }
@@ -12010,7 +12015,7 @@ namespace
         kos_task_t last = KOS_TASK_NONE;
         TAP_CHECK(pa_start("nop", nullptr, &last) == 0);
         TAP_CHECK(peer_dead_status(last) == PEER_OK);
-        TAP_CHECK(kos_task_slay(last) == 0);
+        TAP_CHECK(kos_task_kill(last) == 0);
     }
 
     // peer0's entry outranks main, so it has run to its end before the create returns.
@@ -12124,7 +12129,7 @@ namespace
         TAP_CHECK(kos_notify(release) == 0);
         TAP_CHECK(peer_dead_status(t) == PEER_OK);
         TAP_CHECK(not pa_nonblocking());
-        TAP_CHECK(kos_task_slay(t) == 0);
+        TAP_CHECK(kos_task_kill(t) == 0);
         TAP_CHECK(kos_handle_close(release) == 0);
         TAP_CHECK(kos_handle_close(n) == 0);
     }
@@ -12161,7 +12166,7 @@ namespace
         TAP_CHECK(refused == 0);
         TAP_CHECK(held == 0);
         TAP_CHECK(failed == 0);
-        TAP_CHECK(prev == KOS_TASK_NONE or kos_task_slay(prev) == 0);
+        TAP_CHECK(prev == KOS_TASK_NONE or kos_task_kill(prev) == 0);
     }
 
     // Memory a task reserved comes back at its end, and holds nothing of it at the next start:
@@ -12177,7 +12182,7 @@ namespace
             kos_task_t t = KOS_TASK_NONE;
             TAP_CHECK(pa_start("ramlife", nullptr, &t) == 0);
             int const status = peer_dead_status(t);
-            TAP_CHECK(kos_task_slay(t) == 0);
+            TAP_CHECK(kos_task_kill(t) == 0);
             if (status == RL_REFUSED)
             {
                 refused++;

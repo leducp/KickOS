@@ -101,7 +101,7 @@ namespace kickos
             {
                 Thread* const t = dying_thread(SLOT_CANCELLED);
                 IrqLock lock;
-                thread_cancel_kind(t, CANCEL_KILL, lock);
+                thread_cancel_kind(t, CANCEL_ASK, lock);
                 return t;
             }
 

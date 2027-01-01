@@ -217,28 +217,28 @@ namespace kickos
                 << "at the TOP of its own stack, not at the depth it had reached";
         }
 
-        // A kill keeps its cleanup window: it reaches its own death point on its own schedule,
+        // An ask keeps its cleanup window: it reaches its own death point on its own schedule,
         // so nothing here may displace it. The two verbs must stay distinct at the point they
         // diverge, which is the claim slayhook makes for the redirect half.
-        TEST_F(SlayPeer, a_kill_of_a_peers_running_thread_asks_nobody_and_displaces_nothing)
+        TEST_F(SlayPeer, an_ask_of_a_peers_running_thread_asks_nobody_and_displaces_nothing)
         {
             Placed p = place();
 
             {
                 IrqLock lock;
-                thread_cancel_kind(p.victim, CANCEL_KILL, lock);
+                thread_cancel_kind(p.victim, CANCEL_ASK, lock);
             }
 
-            ASSERT_EQ(p.victim->cancel_kind, CANCEL_KILL) << "fixture: the escalation stood";
-            EXPECT_EQ(g_ipi_sends, 0u) << "a kill poked a peer that has nothing to do about it";
-            EXPECT_EQ(owed_at(CORE_PEER), 0) << "a kill published a reschedule against a peer";
+            ASSERT_EQ(p.victim->cancel_kind, CANCEL_ASK) << "fixture: the escalation stood";
+            EXPECT_EQ(g_ipi_sends, 0u) << "an ask poked a peer that has nothing to do about it";
+            EXPECT_EQ(owed_at(CORE_PEER), 0) << "an ask published a reschedule against a peer";
 
             pass_as(CORE_PEER);
 
             EXPECT_EQ(kernel().current(CORE_PEER), p.victim)
                 << "a cooperative cancel took the core off its target, which is what a slay is "
                    "for";
-            EXPECT_EQ(g_redirects, 0u) << "a kill's target had its context rebuilt";
+            EXPECT_EQ(g_redirects, 0u) << "an ask's target had its context rebuilt";
         }
 
         // cap_teardown releases IrqLock between chunks, so a victim can be preempted with the

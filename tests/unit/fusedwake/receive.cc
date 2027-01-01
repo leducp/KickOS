@@ -376,7 +376,7 @@ TEST_F(Receive, a_cancelled_wait_tells_that_nothing_came_and_takes_no_bit)
     wake_next_park([](Thread* parked) {
         {
             IrqLock lock;
-            thread_cancel_kind(parked, CANCEL_KILL, lock);
+            thread_cancel_kind(parked, CANCEL_ASK, lock);
         }
         raise_the_bit();
     });
@@ -651,7 +651,7 @@ namespace
         }
         {
             IrqLock lock;
-            thread_cancel_kind(g_server, CANCEL_KILL, lock);
+            thread_cancel_kind(g_server, CANCEL_ASK, lock);
         }
         EXPECT_EQ(g_second->wait_result, RECV_AGAIN);
         kernel().current(core_at(0)) = g_second;

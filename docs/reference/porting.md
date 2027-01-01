@@ -260,7 +260,7 @@ PC on the barrier at its vector. Such a fault is recorded against the running th
 (`taken at exception N's entry` in its record) and its kill is deferred
 (`kickos_fault_defer_kill`): the handler resumes and finishes, PendSV is pended, and once
 `PendSV_Handler` has saved the thread's context it fires the claim
-(`kickos_thread_claim_deferred`), whose slay exit is the fault exit. An SVCall preempted this
+(`kickos_thread_claim_deferred`), whose exit (`kickos_thread_slay_exit`) is the fault exit. An SVCall preempted this
 way never dispatches: its fastpath refuses on `PENDSVSET` and its slow path's trampoline takes
 the pended PendSV before `syscall_dispatch`. The limit: no barrier sits before an exception
 return, so a kernel handler's own imprecise store fault that lands at a tail-chained handler's
@@ -512,12 +512,12 @@ the carve that pointer names, with the same one-core limit. A prime copies only 
 `reent_width` bytes, and the link refuses a width that runs into the cell
 (`<kickos/sys/image_rules.def>`, `REENT_WIDTH`).
 
-**A thread that ends through `kos_exit` frees the scratch libc built on the heap into its state**
+**A thread that ends through `kos_thread_exit` frees the scratch libc built on the heap into its state**
 (`kickos_reent_release`, `user/src/newlib_reent.cc`), and a thread that returns from its entry
 function ends that way. The release is armed by the heap seat before the image's first allocation
 (`kickos_reent_heap_used`, `user/src/newlib_sbrk.cc`), so an image that never allocates links no
 `_malloc_r` or `_free_r` for it. The kernel reaches neither the heap nor the allocator, so a
-thread that ends without `kos_exit`, slain or killed by a fault, leaves its scratch (the dtoa
+thread that ends without `kos_thread_exit`, killed or ended by a fault, leaves its scratch (the dtoa
 lists, the conversion buffer, the signal table) allocated in its task's heap.
 
 ### Adding a board/chip (the eight edit points)
@@ -1399,7 +1399,7 @@ load at its entry and the store, and the bound includes the store: a stacked PC 
 the store has not run. No instruction in the window may overwrite its own input, since a rewound
 thread runs it again on the registers the switch restored. Only the deferred switcher may switch a
 thread out at a PC in the window: the system-call paths switch one out at its trap instruction,
-which the window does not hold, and a fault, wild-stack or slay redirect kills it. Each image
+which the window does not hold, and a fault, wild-stack or kill redirect ends it. Each image
 links its own copy of the routine, and its header names the window (`cas_start` and `cas_store`,
 `user/src/image_header.c`). The switcher first tests the PC against the span of every image's
 window (`g_kickos_ucas_span`, `kernel/task/image.cc`), then walks the image table for the window
@@ -1528,13 +1528,13 @@ What a port that sets the knob owes:
   only clock is a peripheral behind the MPU keeps the call.
 
 What a caller sees: the same values at the same resolution. The read is no death point of a
-cooperative kill (`kos_thread_cancel` with `KOS_CANCEL_KILL`); a slay still ends a thread that only reads the clock. The
+`kos_thread_cancel`; a `kos_thread_kill` still ends a thread that only reads the clock. The
 counter becomes readable by every thread on those cores, and the kernel trusts nothing a user
 read answers: every timeout it takes is relative.
 
 The selftest witnesses both halves: `user_clock_agrees` brackets a raw `KOS_SYS_MONOTONIC_NOW` between
 two `kos_monotonic_now` reads on every kernel core, pinned there, and `clock_after_kill` shows a
-thread with a kill pending running past the read where the knob is set and dying at it where it
+thread with a cancel pending running past the read where the knob is set and dying at it where it
 is not.
 
 ### The core a thread reads itself (`kos_core_current`)
@@ -1551,7 +1551,7 @@ Every other arch keeps `KOS_SYS_CORE_CURRENT`, and at one kernel core the stub a
 offers user mode no per-hart register that would not have to be stored on every switch. On x86_64
 the floor requires RDTSCP (`floor_x86_64.cc`), so the emulated model carries `+rdtscp` and
 `x86_64_x1_floor_rdtscp` boots it without, to be refused. As with the clock, every core seats its
-register before it runs a thread, the read is no death point of a kill, and the answer is stale on
+register before it runs a thread, the read is no death point of a cancel, and the answer is stale on
 return by contract. The selftest's `pin_places` pins a worker on every core and compares the user
 read with the kernel's.
 
@@ -1824,7 +1824,7 @@ after these bullets.** The worst case each backend runs with interrupts masked:
   mapping has. The locked pass maintains nothing: it maps only frames this call synced and no
   other call has mapped since, and otherwise sends the call back to sync again. The calls that
   sync are a self-grant, a frame capability's map, and a task create's memory windows and data. The window opens for every caller, a privileged one included. A
-  caller told to stop is stopped between two rounds (a cancel) or at a window (a slay),
+  caller told to stop is stopped between two rounds (a cancel) or at a window (a kill),
   privileged or not.
 - A copy into or out of a non-cacheable block makes up to three sweeps of what it copies
   (`chunk_copy`: the source before the copy, the destination before and after it), and a message

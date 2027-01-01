@@ -87,7 +87,7 @@ namespace kickos
                 {
                     kernel().current(kickos_kernel_core()) = caller;
                     return static_cast<int32_t>(
-                        syscall_dispatch(KOS_SYS_THREAD_CANCEL, handle_, KOS_CANCEL_KILL, 0, 0, 0));
+                        syscall_dispatch(KOS_SYS_THREAD_CANCEL, handle_, 0, 0, 0, 0));
                 }
 
                 Task* group_ = nullptr;
@@ -122,7 +122,7 @@ namespace kickos
         // As its task's status: a cancelled thread was ended, whatever it did on its way.
         TEST_F(SysThreadJoin, a_cancelled_thread_answers_cancelled_whatever_code_it_gave)
         {
-            target_->cancel_kind = CANCEL_KILL;
+            target_->cancel_kind = CANCEL_ASK;
             exit_target(5);
             expect_status(joiner_, KOS_EXIT_CANCELLED);
         }
@@ -159,7 +159,7 @@ namespace kickos
 
             EXPECT_EQ(cancel_as(joiner_), 0);
 
-            EXPECT_EQ(root->cancel_kind, CANCEL_KILL);
+            EXPECT_EQ(root->cancel_kind, CANCEL_ASK);
             kernel().current(kickos_kernel_core()) = root;
             run_exit(0);
             ASSERT_EQ(root->state, ThreadState::EXITED) << "fixture: root lives";
@@ -174,7 +174,7 @@ namespace kickos
         {
             EXPECT_EQ(cancel_as(target_), 0);
 
-            EXPECT_EQ(target_->cancel_kind, CANCEL_KILL);
+            EXPECT_EQ(target_->cancel_kind, CANCEL_ASK);
             EXPECT_EQ(running(), target_) << "the call did not return to its caller";
             EXPECT_FALSE(target_->dying);
             run_noreturn([] { (void)syscall_dispatch(KOS_SYS_YIELD, 0, 0, 0, 0, 0); });
@@ -200,8 +200,7 @@ namespace kickos
         {
             running() = target_;
 
-            EXPECT_EQ(static_cast<int32_t>(syscall_dispatch(KOS_SYS_THREAD_CANCEL, handle_,
-                                                            KOS_CANCEL_SLAY, 0, 0, 0)),
+            EXPECT_EQ(static_cast<int32_t>(syscall_dispatch(KOS_SYS_THREAD_KILL, handle_, 0, 0, 0, 0)),
                       -KOS_EINVAL);
             EXPECT_EQ(target_->cancel_kind, CANCEL_NONE);
         }
@@ -211,7 +210,7 @@ namespace kickos
         {
             EXPECT_EQ(cancel_as(joiner_), 0);
 
-            EXPECT_EQ(target_->cancel_kind, CANCEL_KILL);
+            EXPECT_EQ(target_->cancel_kind, CANCEL_ASK);
             EXPECT_EQ(joiner_->wait_kind, WAIT_NONE) << "the cancel parked its caller";
             EXPECT_NE(target_->state, ThreadState::EXITED) << "the cancel waited for the end";
             EXPECT_EQ(join_as(joiner_, 0u), -KOS_EBUSY) << "a polled join before the end";

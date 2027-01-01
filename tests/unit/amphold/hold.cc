@@ -1484,7 +1484,7 @@ namespace kickos
 
             void kill_after_the_hold()
             {
-                thread_cancel_kind(g_caller, CANCEL_KILL, kickos::IrqLock());
+                thread_cancel_kind(g_caller, CANCEL_ASK, kickos::IrqLock());
             }
 
             // The deadline fires while the caller waits, and the reply lands after it.
@@ -1780,7 +1780,7 @@ namespace kickos
             EXPECT_EQ(rc, static_cast<int32_t>(REPLY_LEN));
             EXPECT_TRUE(cbuf_holds(g_cbuf, REPLY_FILL, REPLY_LEN));
             EXPECT_EQ(reply_ring().tail.v[0].load(), g_reply_tail_before + 1u);
-            EXPECT_EQ(g_caller->cancel_kind, CANCEL_KILL);
+            EXPECT_EQ(g_caller->cancel_kind, CANCEL_ASK);
         }
 
         namespace
@@ -2021,7 +2021,7 @@ namespace kickos
 
             void killed_while_waiting(Thread* parked)
             {
-                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
+                thread_cancel_kind(parked, CANCEL_ASK, kickos::IrqLock());
             }
 
             bool published_at(uint32_t index, amp::ReplyTag const& tag)
@@ -2831,7 +2831,7 @@ namespace kickos
             ASSERT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 2u);
 
             thread_abort_park(timed, -KOS_ETIMEDOUT, kickos::IrqLock());
-            thread_cancel_kind(killed, CANCEL_KILL, kickos::IrqLock());
+            thread_cancel_kind(killed, CANCEL_ASK, kickos::IrqLock());
             EXPECT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 0u);
             EXPECT_EQ(timed->wait_kind, WAIT_NONE);
             EXPECT_EQ(timed->wait_result, -KOS_ETIMEDOUT);
@@ -3457,14 +3457,14 @@ namespace kickos
 
             void peer_dies_under_a_killed_caller(Thread* parked)
             {
-                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
+                thread_cancel_kind(parked, CANCEL_ASK, kickos::IrqLock());
                 peer_dies(parked);
             }
 
             void peer_dies_then_its_caller_is_killed(Thread* parked)
             {
                 peer_dies(parked);
-                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
+                thread_cancel_kind(parked, CANCEL_ASK, kickos::IrqLock());
             }
 
             void both_peers_die(Thread*)
@@ -3528,7 +3528,7 @@ namespace kickos
             wake_next_park(peer_dies_then_its_caller_is_killed);
             EXPECT_EQ(call(far), -KOS_EPIPE);
             EXPECT_EQ(c->wait_kind, WAIT_NONE);
-            EXPECT_EQ(c->cancel_kind, CANCEL_KILL);
+            EXPECT_EQ(c->cancel_kind, CANCEL_ASK);
         }
 
         TEST_F(AmpHold, two_peers_that_die_at_once_each_end_their_own_waiters)

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Test monotonic cancellation (NONE < KILL < SLAY) and rejection of re-blocking
-// for every nonzero kind. KILL must not restore a cleanup window after SLAY.
+// Test monotonic cancellation (NONE < ASK < SLAY) and rejection of re-blocking
+// for every nonzero kind. ASK must not restore a cleanup window after SLAY.
 // Exercise notify_wait with the real notification code. Syscall death-point behavior is
 // covered by sim_driver_death and thread_slay_window.
 
@@ -37,7 +37,7 @@ namespace kickos
             {
             };
 
-            constexpr int SLOT_KILLER = 0;
+            constexpr int SLOT_CANCELLER = 0;
             constexpr int SLOT_VICTIM = 1;
             constexpr int SLOT_PEER = 2;
 
@@ -122,21 +122,21 @@ namespace kickos
             }
         }
 
-        // --- what a kill writes -------------------------------------------------------
+        // --- what an ask writes ------------------------------------------------------
 
         // One-way and idempotent: a second request must not escalate the kind, because the
         // difference between the kinds is whether the target keeps its cleanup window.
-        TEST_F(CancelWiring, a_second_kill_does_not_escalate_the_kind)
+        TEST_F(CancelWiring, a_second_ask_does_not_escalate_the_kind)
         {
             Thread* const victim = seat_pool(SLOT_VICTIM, PRIO_LOW);
 
             {
                 IrqLock lock;
-                thread_cancel_kind(victim, CANCEL_KILL, lock);
-                thread_cancel_kind(victim, CANCEL_KILL, lock);
+                thread_cancel_kind(victim, CANCEL_ASK, lock);
+                thread_cancel_kind(victim, CANCEL_ASK, lock);
             }
 
-            EXPECT_EQ(victim->cancel_kind, CANCEL_KILL) << "still the kind the first call wrote";
+            EXPECT_EQ(victim->cancel_kind, CANCEL_ASK) << "still the kind the first call wrote";
         }
 
         TEST_F(CancelWiring, a_group_cancel_slays_every_member)
@@ -158,31 +158,31 @@ namespace kickos
 
         // --- the escalation order ------------------------------------------------------
 
-        TEST_F(CancelWiring, a_slay_escalates_a_kill)
+        TEST_F(CancelWiring, a_slay_escalates_an_ask)
         {
             Thread* const victim = seat_pool(SLOT_VICTIM, PRIO_LOW);
 
             {
                 IrqLock lock;
-                thread_cancel_kind(victim, CANCEL_KILL, lock);
+                thread_cancel_kind(victim, CANCEL_ASK, lock);
                 thread_cancel_kind(victim, CANCEL_SLAY, lock);
             }
 
             EXPECT_EQ(victim->cancel_kind, CANCEL_SLAY)
-                << "a supervisor that escalates from kill to slay must be able to: the whole "
-                   "content of slay is denying a window the kill left open";
+                << "a supervisor that escalates from ask to slay must be able to: the whole "
+                   "content of slay is denying a window the ask left open";
         }
 
-        // The direction that matters for safety. Reverting to KILL would hand back a window
+        // The direction that matters for safety. Reverting to ASK would hand back a window
         // the caller of slay deliberately took away, and nothing downstream could tell.
-        TEST_F(CancelWiring, a_kill_does_not_demote_a_slay)
+        TEST_F(CancelWiring, an_ask_does_not_demote_a_slay)
         {
             Thread* const victim = seat_pool(SLOT_VICTIM, PRIO_LOW);
 
             {
                 IrqLock lock;
                 thread_cancel_kind(victim, CANCEL_SLAY, lock);
-                thread_cancel_kind(victim, CANCEL_KILL, lock);
+                thread_cancel_kind(victim, CANCEL_ASK, lock);
             }
 
             EXPECT_EQ(victim->cancel_kind, CANCEL_SLAY) << "still the stronger kind";
@@ -191,12 +191,12 @@ namespace kickos
         // Driven through the paths that DO write the byte rather than asserted over a pool
         // nothing touched. The FAULT exit is what makes the group cancel run: an ordinary
         // return of a member that is not the entry is scoped to one thread
-        // (kernel/sched/sched.cc). The group is slain; the stranger killed directly keeps the
-        // kill it was given.
-        TEST_F(CancelWiring, a_fault_slays_its_group_and_a_kill_stays_a_kill)
+        // (kernel/sched/sched.cc). The group is slain; the stranger asked directly keeps the
+        // ask it was given.
+        TEST_F(CancelWiring, a_fault_slays_its_group_and_an_ask_stays_an_ask)
         {
             Task* const group = task(0);
-            Thread* const c = seat_pool(SLOT_KILLER, PRIO_HIGH);
+            Thread* const c = seat_pool(SLOT_CANCELLER, PRIO_HIGH);
             Thread* const victim = seat_pool(SLOT_VICTIM, PRIO_LOW);
             Thread* const peer = seat_pool(SLOT_PEER, PRIO_LOW);
             join_task(c, group);
@@ -205,24 +205,24 @@ namespace kickos
 
             {
                 IrqLock lock;
-                thread_cancel_kind(peer, CANCEL_KILL, lock);
+                thread_cancel_kind(peer, CANCEL_ASK, lock);
             }
             run_exit_faulted(0);
 
             EXPECT_EQ(victim->cancel_kind, CANCEL_SLAY) << "a fault slays its group";
             EXPECT_EQ(slots_holding(CANCEL_SLAY), 1) << "and nobody outside it";
-            EXPECT_EQ(slots_holding(CANCEL_KILL), 1) << "the direct kill landed as a kill";
+            EXPECT_EQ(slots_holding(CANCEL_ASK), 1) << "the direct ask landed as an ask";
         }
 
         // --- what a reader does with the kind ------------------------------------------
 
-        TEST_F(CancelWiring, the_reblock_refusal_reads_kill)
+        TEST_F(CancelWiring, the_reblock_refusal_reads_ask)
         {
             Thread* const waiter = seat_waiter_over_a_peer();
             claim_the_line(waiter);
             {
                 IrqLock lock;
-                thread_cancel_kind(waiter, CANCEL_KILL, lock);
+                thread_cancel_kind(waiter, CANCEL_ASK, lock);
             }
             // Armed even on an arm that must NOT park: an unarmed park is a fixture exit(1)
             // that takes the rest of the suite with it, and a waker nothing consumed is
@@ -230,14 +230,14 @@ namespace kickos
             wake_next_park(hand_the_waiter_its_event);
 
             EXPECT_EQ(notify_wait(waiter, g_note, LINE_BIT, KOS_LIMIT_NONE), -KOS_ECANCELED)
-                << "a killed thread is refused the re-block";
+                << "a cancelled thread is refused the re-block";
             EXPECT_EQ(g_switches, 0u) << "and refused BEFORE parking, not woken out of one";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "it never took a wait edge";
         }
 
         // Seated by hand rather than through thread_cancel_kind, so the refusal is tested in
         // isolation from the escalation the arms above drive: a reader spelled
-        // `== CANCEL_KILL` passes every other arm here while parking a thread whose resume is
+        // `== CANCEL_ASK` passes every other arm here while parking a thread whose resume is
         // already claimed.
         TEST_F(CancelWiring, the_reblock_refusal_is_total_over_the_kinds)
         {
@@ -295,7 +295,7 @@ namespace kickos
             attach_caps(waiter, CAP_WIDTH);
             {
                 IrqLock lock;
-                thread_cancel_kind(waiter, CANCEL_KILL, lock);
+                thread_cancel_kind(waiter, CANCEL_ASK, lock);
             }
             EXPECT_EQ(notify_wait(waiter, KCAP_INVALID, LINE_BIT, KOS_LIMIT_NONE), -KOS_ECANCELED);
             EXPECT_EQ(g_switches, 0u);

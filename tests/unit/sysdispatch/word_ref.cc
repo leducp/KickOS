@@ -728,9 +728,9 @@ namespace kickos
                 *lock = main_->lock_id;
                 {
                     IrqLock held;
-                    thread_cancel_kind(main_, CANCEL_KILL, held);
+                    thread_cancel_kind(main_, CANCEL_ASK, held);
                 }
-                ASSERT_EQ(main_->cancel_kind, CANCEL_KILL) << "fixture: no cancel is pending";
+                ASSERT_EQ(main_->cancel_kind, CANCEL_ASK) << "fixture: no cancel is pending";
 
                 EXPECT_EQ(call_released(main_, KOS_SYS_WORD_WAKE, blk + AT, 1u, 1u), 1)
                     << "the wake did not complete";
@@ -740,7 +740,7 @@ namespace kickos
                 EXPECT_EQ(call_released(main_, KOS_SYS_MUTEX_UNLOCK, blk + 2u * AT), 0);
                 EXPECT_EQ(*lock, 0u);
                 EXPECT_NE(main_->state, ThreadState::EXITED);
-                EXPECT_EQ(main_->cancel_kind, CANCEL_KILL) << "the cancel did not stay pending";
+                EXPECT_EQ(main_->cancel_kind, CANCEL_ASK) << "the cancel did not stay pending";
                 main_->cancel_kind = CANCEL_NONE;
             }
 

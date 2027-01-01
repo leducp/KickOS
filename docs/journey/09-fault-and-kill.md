@@ -87,7 +87,7 @@ thread in a task of its own. Here the faulter is a declared program, and `main` 
         {
             rc = kickos::apps::wait_dead(victim, &status, std::chrono::seconds{1});
         } while (rc == -KOS_ETIMEDOUT);
-        (void)kos_task_slay(victim);
+        (void)kos_task_kill(victim);
 ```
 
 `create_peer` is `kos_task_create`, retried through a `KOS_WATCH_INSTANCE` watch while the
@@ -479,7 +479,7 @@ has been popped.
 `task_cancel_mark`, `task_cancel_parks`
 
 `exit_current` is the one exit path. A thread that returns from its function, one that calls
-`kos_exit`, one that is slain, and one that faulted all end here. The fault reaches it with
+`kos_thread_exit`, one that is killed, and one that faulted all end here. The fault reaches it with
 `cause = EXIT_FAULTED`. The first block runs under `IrqLock`:
 
 - `c->dying = true`. From here a second fault panics (Stop 3).
@@ -500,7 +500,7 @@ has been popped.
   `ends_with` is true for a fault, for an exit of the whole task, and for the task's entry thread.
   The other arm is an essential thread that ended by itself. `task_end` calls `mark_ended`, which sets the task's `ENDED` mark, stores the exit status
   (139), and raises the task's watch if anyone set one (Stop 9). If the task has other
-  members, `task_cancel_mark` marks every one of them slain and `task_cancel_parks` ends their
+  members, `task_cancel_mark` marks every one of them for its end and `task_cancel_parks` ends their
   parks. A faulting thread takes the rest of its task with it. `faulter` is alone in its task,
   so nobody else is cancelled here.
 
@@ -632,7 +632,7 @@ The last block of `exit_current`, under the lock again:
 - Every thread parked in `kos_thread_join` on this thread is woken (`thread_abort_park`) with
   result 0 and this thread's exit status, which `kos_thread_join` stores for the joiner.
 - `task_report_death` sets the task's `DEAD` and `ENDED` marks and raises its watch. A task its
-  creator already slew loses the creator's hold here (Stop 10).
+  creator already killed loses the creator's hold here (Stop 10).
 - If no thread is left at all, `kickos_terminate` ends the system with this exit code.
   Otherwise `reschedule` switches to someone else, and this thread never runs again.
 
@@ -689,7 +689,7 @@ asks the kernel what happened:
             }
             if ((state & KOS_TASK_DEAD) != 0)
             {
-                check(kos_task_slay(r.handle), "kos_task_slay", i);
+                check(kos_task_kill(r.handle), "kos_task_kill", i);
                 report(Report::Kind::RELEASED, i, nullptr, 0);
                 death(i);
                 continue;
@@ -700,7 +700,7 @@ The bit says only where to look; the task's state says what happened. `main` is 
 composition's `ends:` names, so its end is the end of the system: the init reads its exit
 status (`kos_task_state` writes it, 139) and calls `Walk::end`, which shuts down with that
 status. A task that is not `ends:` and is found `DEAD` is instead released with
-`kos_task_slay`, and `Walk::death` decides from its restart budget whether to start it again.
+`kos_task_kill`, and `Walk::death` decides from its restart budget whether to start it again.
 A supervisor written by hand does the same with its own notification.
 
 **Try it:** on `fault`:
@@ -745,14 +745,14 @@ low bits, and `bit=1` is the mask `1u << 0`. The init (running as root) reads st
 [Reference: invariants, `fault-exit-status-reaches-the-creator`](../reference/invariants.md)
 
 ### Stop 10: the survivor runs on
-**Where:** `user/apps/common/faultsurvive/main.cc`, `main`; `kernel/syscall/syscall_thread.cc`, `task_slay`;
-`kernel/task/task.cc`, `task_stop_for_slay`, `task_drop_hold`
+**Where:** `user/apps/common/faultsurvive/main.cc`, `main`; `kernel/syscall/syscall_thread.cc`, `task_kill`;
+`kernel/task/task.cc`, `task_drop_hold`
 
 Back on `faultsurvive`. `main`'s `wait_dead` finds the task `DEAD` and returns 0. `main` then
-calls `kos_task_slay(victim)`. The task is already dead, so there is nobody to stop. What
+calls `kos_task_kill(victim)`. The task is already dead, so there is nobody to stop. What
 remains is the **creator's hold**: a task that its creator still names keeps its slot even
-with no member, so the creator can read its state. `task_stop_for_slay` finds no member and no
-sweep left and calls `task_drop_hold`, which gives that up. With no member left, the slot goes
+with no member, so the creator can read its state. `task_drop_hold` finds no member and no
+sweep left and gives that up. With no member left, the slot goes
 back: its domain is released and its generation bumped, so the old handle `3` stops resolving.
 Then `main` prints its line and returns 0, which ends the system.
 
@@ -767,7 +767,7 @@ checked by `task_created_by`.
 (gdb) set $k = &kickos::detail::g_instance.per_instance[0]
 (gdb) set $P = &kickos::kickos_kernel_pools
 (gdb) delete
-(gdb) break kickos::task_slay
+(gdb) break kickos::task_kill
 (gdb) continue
 (gdb) p $k->currents.cells[0]->name
 $1 = "main", '\000' <repeats 11 times>
@@ -785,7 +785,7 @@ $6 = {v_ = kickos::ThreadState::EXITED}
 [Inferior 1 (process 1) exited normally]
 ```
 
-Before the slay the task is dead (`0x8c`: started, `DEAD`, `ENDED`) with exit status 139
+Before the call the task is dead (`0x8c`: started, `DEAD`, `ENDED`) with exit status 139
 (`0x8b`). After it, the slot has no domain and no creator, and its generation is 1.
 `faulter`'s pool slot (2) is EXITED, waiting for the next spawn to reclaim it. The program
 exits with status 0.

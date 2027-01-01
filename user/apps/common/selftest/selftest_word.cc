@@ -11,7 +11,7 @@ namespace selftest
     namespace
     {
         constexpr int32_t WORD_UNSET = -99;
-        // How many times a kill staging restages: above one kernel core the kill can land before
+        // How many times a cancel staging restages: above one kernel core the cancel can land before
         // the park, ending the worker at the wait's entry, which is a staging that did not take.
         constexpr int WORD_STAGE_TRIES = 8;
 
@@ -91,7 +91,7 @@ namespace selftest
     kos_sem_t g_word_park = KOS_SEM_INIT(0);
 
     // --- An uncontended lock, unlock, post and wait is no death point -------------------------
-    // A thread a kill broke out of its park takes and gives back a free mutex word, and posts a
+    // A thread a cancel broke out of its park takes and gives back a free mutex word, and posts a
     // unit to a semaphore word and takes it back, with no kernel entry; it dies at the syscall
     // after.
     kos_mutex_t g_wkp_m = KOS_MUTEX_INIT;
@@ -109,14 +109,14 @@ namespace selftest
         g_wkp_unlocked = kos_mutex_unlock(&g_wkp_m);
         g_wkp_posted = kos_sem_post(&g_wkp_sem);
         g_wkp_taken = kos_sem_wait(&g_wkp_sem, KOS_NEVER);
-        kos_exit(0); // the death point
+        kos_thread_exit(0); // the death point
     }
     void t_mutex_kill_pending()
     {
         TAP_ASK(.workers = 1);
-        kos::thread::Handle killed;
+        kos::thread::Handle cancelled;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&killed));
+        TAP_HOLD(hold.thread(&cancelled));
         TAP_CHECK(kos_sem_init(&g_word_park, 0) == 0);
         g_wkp_m.word = 0;
         g_wkp_wait = WORD_UNSET;
@@ -128,11 +128,11 @@ namespace selftest
             g_wkp_posted = WORD_UNSET;
             g_wkp_taken = WORD_UNSET;
             TAP_CHECK(kos_sem_init(&g_wkp_sem, 0) == 0);
-            killed = kos::thread::create(wkp_worker, nullptr, "wkpk", 10);
-            TAP_CHECK(killed.valid());
+            cancelled = kos::thread::create(wkp_worker, nullptr, "wkpk", 10);
+            TAP_CHECK(cancelled.valid());
             TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
-            TAP_CHECK(killed.cancel(KOS_CANCEL_KILL) == 0);
-            TAP_CHECK(thread_end(&killed) == 0);
+            TAP_CHECK(cancelled.cancel() == 0);
+            TAP_CHECK(thread_end(&cancelled) == 0);
         }
         if (g_wkp_wait != -KOS_ECANCELED)
         {
@@ -147,9 +147,9 @@ namespace selftest
         TAP_CHECK(g_wkp_sem.word == 0);
     }
 
-    // --- A killed thread's post hands its unit over -------------------------------------------
+    // --- A cancelled thread's post hands its unit over -------------------------------------------
     // The poster takes the only unit, then parks; a peer parks on the empty word. Woken by a
-    // kill, the poster posts: the post enters the kernel to hand the unit to the peer, and that
+    // cancel, the poster posts: the post enters the kernel to hand the unit to the peer, and that
     // entry is no death point. The poster dies at its next entry.
     kos_sem_t g_wkh_sem = KOS_SEM_INIT(1);
     Atomic<int32_t, Order::RELAXED> g_wkh_took{WORD_UNSET};
@@ -162,7 +162,7 @@ namespace selftest
         kos_sem_post(&g_done);
         g_wkh_wait = kos_sem_wait(&g_word_park, KOS_NEVER);
         g_wkh_posted = kos_sem_post(&g_wkh_sem);
-        kos_exit(0); // the death point
+        kos_thread_exit(0); // the death point
     }
     void wkh_peer(void*)
     {
@@ -189,9 +189,9 @@ namespace selftest
         peer = word_spawn(wkh_peer, nullptr, "wkhQ", TAP_PRIO_PARKS);
         TAP_CHECK(peer.valid() and word_parked());
         uint32_t const contended = g_wkh_sem.word;
-        TAP_CHECK(poster.cancel(KOS_CANCEL_KILL) == 0);
+        TAP_CHECK(poster.cancel() == 0);
         TAP_CHECK(hold.joined());
-        tap::diag("killed poster: word 0x%x before, park %ld, post %ld, peer %ld",
+        tap::diag("cancelled poster: word 0x%x before, park %ld, post %ld, peer %ld",
                   static_cast<unsigned>(contended), static_cast<long>(g_wkh_wait.load()),
                   static_cast<long>(g_wkh_posted.load()), static_cast<long>(g_wkh_peer.load()));
         TAP_CHECK(contended == KOS_WORD_WAITERS);
@@ -229,7 +229,7 @@ namespace selftest
         TAP_CHECK(holder.valid());
         TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
         kos_thread_t const dead = holder.id();
-        TAP_CHECK(holder.cancel(KOS_CANCEL_SLAY) == 0);
+        TAP_CHECK(holder.kill() == 0);
         TAP_CHECK(holder.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) == 0);
         holder = kos::thread::Handle();
         // The lowest exited slot is the one the slay just emptied.
@@ -296,7 +296,7 @@ namespace selftest
         }
         kos::sleep_for(std::chrono::microseconds{WDT_PARK_US});
         uint32_t const contended = __atomic_load_n(&g_wdt_m.word, __ATOMIC_RELAXED);
-        TAP_CHECK(holder.cancel(KOS_CANCEL_SLAY) == 0);
+        TAP_CHECK(holder.kill() == 0);
         TAP_CHECK(hold.joined());
         int const later = kickos_mutex_lock(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
         int const tried = kickos_mutex_lock(&g_wdt_m, KOS_POLL.ns, KOS_LIMIT_MONOTONIC);
@@ -448,13 +448,13 @@ namespace selftest
         TAP_CHECK(g_cv.word == 1u);
     }
 
-    // The killed waiter dies at its re-take's entry, never holding the mutex, and a later
+    // The cancelled waiter dies at its re-take's entry, never holding the mutex, and a later
     // waiter on the same condition is signalled as usual.
-    void cv_killed(void*)
+    void cv_cancelled(void*)
     {
         (void)kos_mutex_lock(&g_cv_m, KOS_NEVER);
         g_cv_rc[0] = kos_cond_wait(&g_cv, &g_cv_m, KOS_NEVER);
-        kos_exit(0);
+        kos_thread_exit(0);
     }
     void t_cond_killed_waiter()
     {
@@ -464,17 +464,17 @@ namespace selftest
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&k) and hold.thread(&w));
-        k = word_spawn(cv_killed, nullptr, "cvK", TAP_PRIO_PARKS);
+        k = word_spawn(cv_cancelled, nullptr, "cvK", TAP_PRIO_PARKS);
         TAP_CHECK(k.valid() and word_parked());
         uint32_t const parked = g_cv.word;
-        TAP_CHECK(k.cancel(KOS_CANCEL_KILL) == 0);
+        TAP_CHECK(k.cancel() == 0);
         TAP_CHECK(k.join_for(std::chrono::microseconds{STALL_TOLERANT_US}) == 0);
         uint32_t const left = g_cv_m.word;
         w = word_spawn(cv_waiter, cv_arg(1), "cvW", TAP_PRIO_PARKS);
         TAP_CHECK(w.valid() and word_parked());
         cv_release(false);
         TAP_CHECK(hold.joined());
-        tap::diag("killed waiter: word 0x%x parked, mutex 0x%x after, killed %ld, next %ld",
+        tap::diag("cancelled waiter: word 0x%x parked, mutex 0x%x after, cancelled %ld, next %ld",
                   static_cast<unsigned>(parked), static_cast<unsigned>(left),
                   static_cast<long>(g_cv_rc[0].load()), static_cast<long>(g_cv_rc[1].load()));
         TAP_CHECK(parked == KOS_WORD_WAITERS);

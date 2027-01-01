@@ -25,7 +25,7 @@ extern "C" int mortal_reply_recv(kos_reply_t client, void* buf, size_t reply_len
     {
         // Not every build resets a program's globals at a restart.
         g_stopped = false;
-        kos_exit(1);
+        kos_thread_exit(1);
     }
     return rc;
 }

@@ -63,15 +63,15 @@ namespace
         if (not v.valid())
         {
             kos::print("[slaypeer] ERROR: victim spawn refused\n");
-            kos_exit(1);
+            kos_thread_exit(1);
         }
         kos_sleep_for(kos_ns(SETTLE_NS));
-        g_slay_rc = v.cancel(KOS_CANCEL_SLAY);
+        g_slay_rc = v.kill();
         if (g_slay_rc == 0)
         {
             g_slay_rc = v.join_for(SLAY_BOUND);
         }
-        kos_exit(0);
+        kos_thread_exit(0);
     }
 }
 

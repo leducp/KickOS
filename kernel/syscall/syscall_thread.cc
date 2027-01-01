@@ -1306,7 +1306,7 @@ namespace kickos
         }
     }
 
-    // A kill is cooperative: the target dies at its next syscall entry, in its own exit_current,
+    // CANCEL_ASK is cooperative: the target dies at its next syscall entry, in its own exit_current,
     // and a thread that never enters the kernel again survives. A slay claims the target's
     // resume (switch_to rebuilds its context into kickos_thread_slay_exit before arch_switch), so
     // it never returns to userspace and never gets the window in which a driver would have
@@ -1314,25 +1314,16 @@ namespace kickos
     //
     // No timer is needed to reach a spinning victim: on one core a target distinct from the
     // caller is READY, BLOCKED or refused, and both live states are claimed at the resume.
-    int thread_cancel_call(kos_thread_t thread, uint32_t kind)
+    int thread_cancel_call(kos_thread_t thread, uint8_t kind)
     {
-        uint8_t cancel = CANCEL_KILL;
-        if (kind == KOS_CANCEL_SLAY)
-        {
-            cancel = CANCEL_SLAY;
-        }
-        else if (kind != KOS_CANCEL_KILL)
-        {
-            return -KOS_EINVAL;
-        }
         IrqLock lock;
         Thread* t = nullptr;
-        int const rc = cancel_target(sched::current(), thread, cancel, &t);
+        int const rc = cancel_target(sched::current(), thread, kind, &t);
         if (rc != 0)
         {
             return rc;
         }
-        thread_cancel_kind(t, cancel, lock);
+        thread_cancel_kind(t, kind, lock);
         return 0;
     }
 
@@ -2084,7 +2075,7 @@ namespace kickos
 
     // Every member is slain, a member running no system call included. The owner's hold goes
     // with the death's report, at once for a task with no member left, and the slot with it.
-    int task_slay(kos_task_t task)
+    int task_kill(kos_task_t task)
     {
         IrqLock lock;
         int err = 0;

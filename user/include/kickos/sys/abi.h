@@ -215,12 +215,12 @@ typedef uint32_t kos_task_t;
 
 // KOS_EXIT_FAULT, from <kickos/sys/exit_status.h>, is the exit code of a thread that a CPU fault or a
 // stack pointer outside its stack ended: its task's status (kos_task_state), and the process status
-// when it was the last thread live. A clean kos_exit(139) aliases it. KOS_EXIT_CANCELLED is the code a CANCELLED thread reports: the kernel ends it, so it
+// when it was the last thread live. A clean kos_thread_exit(139) aliases it. KOS_EXIT_CANCELLED is the code a CANCELLED thread reports: the kernel ends it, so it
 // never picks a code of its own. Also the status of a task whose members were all cancelled.
 // KOS_EXIT_PANIC is the status of a task one of whose threads called kos_panic without
 // KOS_AUTH_SYSTEM, and of one whose thread called abort().
 
-// KOS_SYS_EXIT's scope: the calling thread (kos_exit), or its whole task (_exit, so exit(),
+// KOS_SYS_EXIT's scope: the calling thread (kos_thread_exit), or its whole task (_exit, so exit(),
 // abort() and a fatal signal).
 #define KOS_EXIT_THREAD 0u
 #define KOS_EXIT_TASK 1u
@@ -273,8 +273,9 @@ enum kos_syscall_nr
                                  //   -> reply bytes or status
     KOS_SYS_THREAD_JOIN = 48,    // (kos_thread_t, deadline lo, deadline hi) -> VALUE the exit status
     KOS_SYS_SEND = 50,           // (cap, buf, len, deadline lo, deadline hi) -> bytes or status
-    KOS_SYS_THREAD_CANCEL = 53,  // (kos_thread_t, enum kos_cancel) -> status
-    KOS_SYS_TASK_SLAY = 54,      // (kos_task_t) -> status
+    KOS_SYS_THREAD_CANCEL = 53,  // (kos_thread_t) -> status
+    KOS_SYS_TASK_KILL = 54,      // (kos_task_t) -> status
+    KOS_SYS_THREAD_KILL = 55,    // (kos_thread_t) -> status
     KOS_SYS_CALL_REG = 56,       // (ep_cap, the lengths as for KOS_SYS_CALL, payload in the
                                  //   remaining argument registers) -> as KOS_SYS_CALL, the reply in
                                  //   registers too. INTERNAL: kos_call picks it on size alone. The
@@ -346,16 +347,6 @@ enum kos_shutdown_outcome
 // KOS_SYS_KCONSOLE_WRITE's flags: the write never waits for room, and is answered -KOS_EAGAIN
 // where it would.
 #define KOS_KCONSOLE_NOWAIT 1u
-
-// How KOS_SYS_THREAD_CANCEL ends a thread. A KILL is cooperative: a parked target is woken with
-// -KOS_ECANCELED and the target ends at its next system call, so one that makes none is not
-// reached. A SLAY is forced: the target runs no further instruction of its own and gets no
-// cleanup window.
-enum kos_cancel
-{
-    KOS_CANCEL_KILL = 0,
-    KOS_CANCEL_SLAY = 1
-};
 
 // The mask KOS_SYS_THREAD_AFFINITY takes to read a thread's mask and set nothing. Bit 31 never
 // names a core.
@@ -656,7 +647,7 @@ struct kos_dma_block
 // Thread-creation parameters (kernel allocates TCB + stack from a static pool).
 enum kos_thread_flags
 {
-    // The thread's end by any cause, its entry's return, kos_exit or a cancel, ends its task as a
+    // The thread's end by any cause, its entry's return, kos_thread_exit or a cancel, ends its task as a
     // fault does, the task's status KOS_EXIT_FAULT, unless the task has already ended.
     KOS_THREAD_ESSENTIAL = 1u << 0,
     // The thread starts at its creator's base priority, and `prio` is not read.

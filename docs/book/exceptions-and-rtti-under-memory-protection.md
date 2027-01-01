@@ -134,7 +134,7 @@ callback from an interrupt handler, so every app call chain starts at one of tho
 entries. If an exception escapes the app's outermost frame, the unwinder's search phase
 reaches a frame with no FDE or `.ARM.exidx` entry (under SjLj, the end of the context
 chain) and fails there, before the cleanup phase has unwound anything, kernel state
-included. It then calls `std::terminate -> abort -> kos_exit`.
+included. It then calls `std::terminate -> abort -> kos_thread_exit`.
 
 App code must catch the exceptions it intends to recover from. An uncaught throw from a
 worker thread terminates the whole image, and no exit, not even a normal return, runs

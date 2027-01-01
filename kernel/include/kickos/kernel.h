@@ -161,10 +161,10 @@ namespace kickos
     // reachable assert is a panic taken inside the fault record being written.
     bool thread_cancel_escalate(Thread* t, uint8_t kind);
 
-    // Raise `t`'s cancellation to `kind` and break its park. CANCEL_KILL leaves the thread its
+    // Raise `t`'s cancellation to `kind` and break its park. CANCEL_ASK leaves the thread its
     // cleanup window and ends it at its next syscall entry; CANCEL_SLAY claims its next resume
     // in switch_to. MONOTONIC in the enum's VALUES: a kind at or below the recorded one is
-    // discarded, so a later kill can never demote a slay. A no-op on a dead or dying thread.
+    // discarded, so a later ask can never demote a slay. A no-op on a dead or dying thread.
     void thread_cancel_kind(Thread* t, uint8_t kind, Held held);
 }
 

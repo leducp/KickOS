@@ -106,7 +106,7 @@ namespace
         }
         if (killed)
         {
-            g_publisher->cancel_kind = CANCEL_KILL;
+            g_publisher->cancel_kind = CANCEL_ASK;
         }
         {
             IrqLock lock;

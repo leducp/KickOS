@@ -177,7 +177,7 @@ namespace
         lent(parked);
         {
             kickos::IrqLock lock;
-            kickos::thread_cancel_kind(parked, kickos::CANCEL_KILL, lock);
+            kickos::thread_cancel_kind(parked, kickos::CANCEL_ASK, lock);
             g_lent.member_cut = g_dying.member->prio;
         }
         kickos::kernel().current(kickos_kernel_core()) = g_dying.creator;
@@ -1126,7 +1126,7 @@ namespace kickos
             ASSERT_EQ(create("peer0", &h), 0);
             Thread* const e = entry_of(h);
             ASSERT_NE(e, nullptr);
-            ASSERT_EQ(task_slay(h), 0);
+            ASSERT_EQ(task_kill(h), 0);
             kos_task_t again = KOS_TASK_NONE;
             EXPECT_EQ(create("peer0", &again), -KOS_EAGAIN);
             kernel().current(kickos_kernel_core()) = e;
@@ -1141,7 +1141,7 @@ namespace kickos
             Thread* const c = sched::current();
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
-            ASSERT_EQ(task_slay(h), 0);
+            ASSERT_EQ(task_kill(h), 0);
             kos_task_t again = KOS_TASK_NONE;
             EXPECT_EQ(create("peer0", &again), -KOS_EAGAIN);
             EXPECT_EQ(again, KOS_TASK_NONE);
@@ -1163,7 +1163,7 @@ namespace kickos
                 IrqLock lock;
                 record = task_resolve(h);
             }
-            ASSERT_EQ(task_slay(h), 0);
+            ASSERT_EQ(task_kill(h), 0);
             int64_t const w = watch("peer0", note);
             ASSERT_GE(w, 0);
             EXPECT_EQ(pending(c, base), 0u) << "raised at the end";
@@ -1775,7 +1775,7 @@ namespace kickos
         {
             dying_with_spinner(false);
             watch_death();
-            ASSERT_EQ(task_slay(h_), 0);
+            ASSERT_EQ(task_kill(h_), 0);
             ASSERT_EQ(c_->wait_kind, WAIT_NONE) << "the slay parked";
             ASSERT_EQ(e_->cancel_kind, CANCEL_SLAY) << "the slay returned before the stop";
             {
@@ -1981,7 +1981,7 @@ namespace kickos
                 IrqLock lock;
                 park_mutex_waiter(e_, own_mutex(c_, &g_block.lock_word));
             }
-            EXPECT_EQ(task_slay(h_), 0);
+            EXPECT_EQ(task_kill(h_), 0);
             EXPECT_NE(e_->wait_kind, WAIT_MUTEX) << "the member still waits on the slayer's mutex";
             EXPECT_EQ(pending(c_, base), 0u) << "the death reported before the member's exit";
             kernel().current(kickos_kernel_core()) = e_;

@@ -238,7 +238,7 @@ extern "C"
     // with the request, so the service gives up on the bytes when the caller does. Inside a transaction the
     // service alone applies `until`, and the call may answer later, at the deadline of the transaction at most.
     //
-    // A THREAD CANCELLED OR SLAIN ON AN OWN BUS may leave the chip select asserted and the controller running: one
+    // A THREAD CANCELLED OR KILLED ON AN OWN BUS may leave the chip select asserted and the controller running: one
     // cancelled between two waits ends inside this call. THE NEXT TRANSFER OR BEGIN PUTS THAT RIGHT, whatever its
     // device: it releases every chip select of the bus, and no byte of the old transfer reaches the new one.
     // kos_spi_bus_close releases them too. Until one of these the device stays selected. INSIDE A TRANSACTION none of

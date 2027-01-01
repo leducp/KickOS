@@ -21,20 +21,20 @@ int main(int, char**)
 {
     if (g_peer_seeded != 0x5EED9EE2u)
     {
-        kos_exit(TLSPROBE_PEER_TEMPLATE);
+        kos_thread_exit(TLSPROBE_PEER_TEMPLATE);
     }
     for (unsigned i = 0; i < 5u; i++)
     {
         if (g_peer_pad[i] != 0x11u * (i + 1u))
         {
-            kos_exit(TLSPROBE_PEER_TEMPLATE);
+            kos_thread_exit(TLSPROBE_PEER_TEMPLATE);
         }
     }
     for (unsigned i = 0; i < 3u; i++)
     {
         if (g_peer_zero[i] != 0u)
         {
-            kos_exit(TLSPROBE_PEER_ZERO);
+            kos_thread_exit(TLSPROBE_PEER_ZERO);
         }
     }
     for (unsigned i = 0; i < 5u; i++)
@@ -49,12 +49,12 @@ int main(int, char**)
     {
         if (g_peer_pad[i] != 0x9EE20000u + i)
         {
-            kos_exit(TLSPROBE_PEER_READ_BACK);
+            kos_thread_exit(TLSPROBE_PEER_READ_BACK);
         }
     }
     if (g_peer_seeded != 0u or g_peer_zero[2] != 1u)
     {
-        kos_exit(TLSPROBE_PEER_READ_BACK);
+        kos_thread_exit(TLSPROBE_PEER_READ_BACK);
     }
-    kos_exit(TLSPROBE_PEER_OK);
+    kos_thread_exit(TLSPROBE_PEER_OK);
 }

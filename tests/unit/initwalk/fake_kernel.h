@@ -45,7 +45,7 @@ namespace fake
     struct Idle
     {
     };
-    // kos_exit, which only the trampoline calls.
+    // kos_thread_exit, which only the trampoline calls.
     struct Exit
     {
         int code;
@@ -230,7 +230,7 @@ namespace fake
     // The same for the newest task under `handle`, which may have no member.
     void die_task(kos_task_t handle);
     // The current instance's members end without finishing their sweeps until sweep() runs: a
-    // cancel, a slay or a kill leaves them sweeping.
+    // cancel or a kill leaves them sweeping.
     void stall(char const* name);
     // `name`'s entry ends with `status` and the kernel cancels its group: every member stops, and
     // the DEAD bit follows once each is swept.

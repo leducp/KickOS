@@ -302,7 +302,7 @@ TEST_F(ConsoleRoom, a_cancelled_thread_gives_its_record_line_up)
         stage(kTxLine);
         uint32_t const need = kprintf_fault(kRecord, 0x100u);
         ASSERT_NE(need, 0u);
-        ASSERT_TRUE(thread_cancel_escalate(sched::current(), CANCEL_KILL));
+        ASSERT_TRUE(thread_cancel_escalate(sched::current(), CANCEL_ASK));
         wake_next_park([](Thread*) { g_writer_parked = true; });
         EXPECT_FALSE(kconsole_record_wait(need));
         EXPECT_FALSE(g_writer_parked) << "a cancelled thread waited for the console";

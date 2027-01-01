@@ -75,7 +75,7 @@ SYSCALL_NAME = {
     46: "call",
     48: "thread_join", 50: "send",
     53: "thread_cancel",
-    54: "task_slay", 56: "call_reg", 57: "mem_count",
+    54: "task_kill", 55: "thread_kill", 56: "call_reg", 57: "mem_count",
     58: "aspace_self", 59: "frame_create", 60: "frame_map",
     61: "frame_unmap",
     63: "thread_affinity", 65: "core_current",

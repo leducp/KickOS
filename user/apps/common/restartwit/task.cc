@@ -23,11 +23,11 @@ int main(int, char**)
     if (g_seeded != 0x5EED1A71u or g_zero != 0u or g_built != 0x5EED1A72u)
     {
         kos::print("[restartwit] FAIL a start read data its image does not hold\n");
-        kos_exit(2);
+        kos_thread_exit(2);
     }
     kos::print("[restartwit] pristine start\n");
     g_seeded = 0u;
     g_zero = 1u;
     g_built = 0u;
-    kos_exit(1);
+    kos_thread_exit(1);
 }

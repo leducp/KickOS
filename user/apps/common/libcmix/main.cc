@@ -264,7 +264,7 @@ namespace
                    == -KOS_ETIMEDOUT)
             {
             }
-            (void)kos_task_slay(task);
+            (void)kos_task_kill(task);
         }
         printf("libcmix main: peer status %d\n", status);
         verdict(status == PEER_CODE, "peer_exit");

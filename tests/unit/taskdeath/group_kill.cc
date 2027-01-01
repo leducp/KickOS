@@ -8,7 +8,7 @@
 //     space the faulting thread was writing and no caller is watching a fault, and so do a
 //     task-scope exit and the entry's death by any cause; each slays every other member. A
 //     non-entry member's cancel ends that member alone; the caller that wants the group has
-//     kos_task_slay, which cancels every member itself. Both directions are asserted: a
+//     kos_task_kill, which cancels every member itself. Both directions are asserted: a
 //     boundary tested one way passes with the group cancel deleted, and tested the other way
 //     passes with it unconditional.
 //   * the REACH of a cancel. Every park has to end, whatever the primitive under it, or a
@@ -111,10 +111,10 @@ namespace kickos
             EXPECT_EQ(task_member_count(group), 1u) << "the group outlives the member that left";
         }
 
-        // A COOPERATIVE KILL of a member other than the entry ends that member alone:
-        // kos_task_slay is the verb for the group and marks every member itself, so propagating
-        // here would make a single-thread kill unexpressible.
-        TEST_F(TaskDeath, a_cooperative_kill_spares_its_peers)
+        // A COOPERATIVE CANCEL of a member other than the entry ends that member alone:
+        // kos_task_kill is the verb for the group and marks every member itself, so propagating
+        // here would make a single-thread cancel unexpressible.
+        TEST_F(TaskDeath, a_cooperative_cancel_spares_its_peers)
         {
             Task* const group = task(0);
             Thread* const c = seat_pool(SLOT_DYING, PRIO_MID);
@@ -122,7 +122,7 @@ namespace kickos
             join_task(c, group);
             join_task(peer, group);
             (void)park_on_word(peer);
-            c->cancel_kind = CANCEL_KILL;
+            c->cancel_kind = CANCEL_ASK;
             kernel().current(kickos_kernel_core()) = c;
 
             run_exit(0);
@@ -186,7 +186,7 @@ namespace kickos
             join_task(peer, group);
             (void)park_on_word(peer);
             kernel().current(kickos_kernel_core()) = c;
-            c->cancel_kind = CANCEL_KILL;
+            c->cancel_kind = CANCEL_ASK;
             int32_t const before = group->exit_status;
 
             run_exit_faulted(KOS_EXIT_FAULT);
@@ -407,7 +407,7 @@ namespace kickos
 
         TEST_F(TaskDeath, a_killed_essential_thread_fails_its_task)
         {
-            expect_an_essential_end_fails_the_task(CANCEL_KILL);
+            expect_an_essential_end_fails_the_task(CANCEL_ASK);
         }
 
         TEST_F(TaskDeath, a_slain_essential_thread_fails_its_task)
@@ -439,7 +439,7 @@ namespace kickos
 
         TEST_F(TaskDeath, a_killed_entry_ends_the_task)
         {
-            expect_a_cancelled_entry_ends_the_task(CANCEL_KILL);
+            expect_a_cancelled_entry_ends_the_task(CANCEL_ASK);
         }
 
         TEST_F(TaskDeath, a_slain_entry_ends_the_task)
@@ -693,7 +693,7 @@ namespace kickos
         }
 
         // task_cancel_group over a task nothing joined, and over a null task: both are the
-        // shapes an EMPTY explicit task presents, which is what kos_task_slay sees when its
+        // shapes an EMPTY explicit task presents, which is what kos_task_kill sees when its
         // group never got a member.
         TEST_F(TaskDeath, an_empty_group_cancels_nobody)
         {

@@ -3,7 +3,7 @@
 //
 // The user's console contract, the same on every posture: writers racing on one console each
 // see every line go out whole and in their order, a non-blocking write goes whole or is answered
-// EAGAIN, a write longer than a chunk goes out whole, and a writer killed in a write leaves the
+// EAGAIN, a write longer than a chunk goes out whole, and a writer cancelled in a write leaves the
 // console usable. Run as an image's own app,
 // and as an AMP node's whose stdout is another node's relay.
 
@@ -28,7 +28,7 @@ namespace
     // Past KICKOS_KCONSOLE_CHUNK.
     constexpr int LONG = 200;
     constexpr uint8_t WRITER_PRIO = 10;
-    // Below main, which preempts it to kill it whether or not its write waits.
+    // Below main, which preempts it to cancel it whether or not its write waits.
     constexpr uint8_t DOOMED_PRIO = 4;
 
     kos_sem_t g_go = KOS_SEM_INIT(0);
@@ -177,14 +177,14 @@ int main(void)
 
     kos::thread::Handle const victim = kos::thread::create(doomed, nullptr, "doomed", DOOMED_PRIO);
     kos::sleep_for(std::chrono::milliseconds(20));
-    bool const killed = victim.valid() and victim.cancel(KOS_CANCEL_KILL) == 0 and victim.join() == 0;
-    if (killed)
+    bool const cancelled = victim.valid() and victim.cancel() == 0 and victim.join() == 0;
+    if (cancelled)
     {
-        say("ampcon: a writer killed in its write ended\n");
+        say("ampcon: a writer cancelled in its write ended\n");
     }
     else
     {
-        say("ampcon: a writer killed in its write did not end\n");
+        say("ampcon: a writer cancelled in its write did not end\n");
     }
     say_service();
     say("ampcon: end\n");

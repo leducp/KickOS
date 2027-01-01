@@ -4,8 +4,8 @@
 // The redirect hook in switch_to. Four claims:
 //
 //   * a CANCEL_SLAY thread's context is rebuilt into kickos_thread_slay_exit at the top of
-//     its own stack, and a CANCEL_KILL one's is not, the two verbs staying distinct at the
-//     point they diverge or a kill silently loses its cleanup window.
+//     its own stack, and a CANCEL_ASK one's is not, the two verbs staying distinct at the
+//     point they diverge or an ask silently loses its cleanup window.
 //   * the rebuild names the INCOMING thread and happens BEFORE arch_switch. Every backend
 //     that pends saves the outgoing thread's live registers over prev->ctx and restores
 //     next->ctx, so a rebuild of prev there is overwritten with no symptom.
@@ -98,11 +98,11 @@ namespace kickos
 
         // --- which kinds it claims -----------------------------------------------------
 
-        TEST_F(SlayHook, a_killed_thread_is_not_rebuilt)
+        TEST_F(SlayHook, an_asked_thread_is_not_rebuilt)
         {
             running_thread();
             Thread* const v = victim_at(PRIO_HIGH);
-            v->cancel_kind = CANCEL_KILL;
+            v->cancel_kind = CANCEL_ASK;
 
             {
                 IrqLock lock;
@@ -111,8 +111,8 @@ namespace kickos
 
             EXPECT_EQ(kernel().current(kickos_kernel_core()), v) << "fixture: it was switched in";
             EXPECT_EQ(g_redirects, 0u)
-                << "a kill keeps its cleanup window and dies at its next syscall ENTRY; "
-                   "claiming its resume here would silently make kill mean slay";
+                << "an ask keeps its cleanup window and dies at its next syscall ENTRY; "
+                   "claiming its resume here would silently make ask mean slay";
         }
 
         TEST_F(SlayHook, an_uncancelled_thread_is_not_rebuilt)

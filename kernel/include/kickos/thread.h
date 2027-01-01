@@ -93,7 +93,7 @@ namespace kickos
     enum CancelKind : uint8_t
     {
         CANCEL_NONE = 0,
-        CANCEL_KILL = 1, // cooperative: dies at its next syscall entry, keeps its window
+        CANCEL_ASK = 1, // cooperative: dies at its next syscall entry, keeps its window
         // Its resume is claimed: from its next switch-in it executes no further unprivileged
         // instruction, switch_to rebuilding the incoming context before arch_switch. A victim
         // running on a core is taken off it by that core's next pass.
@@ -270,7 +270,7 @@ namespace kickos
         // list when this slot is reclaimed. A caller-owned stack is never harvested.
         bool kstack_owned = false;
         // Cancellation request (KOS_SYS_THREAD_CANCEL), a CancelKind. One-way: set by the
-        // killer, never cleared, honoured at the target's own death point, its next syscall
+        // canceller, never cleared, honoured at the target's own death point, its next syscall
         // entry. CANCEL_SLAY is the exception: its claim is a switch into the target, so it
         // reaches a thread that never re-enters the kernel (thread_slay_claim_pending).
         uint8_t cancel_kind = CANCEL_NONE;

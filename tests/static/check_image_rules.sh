@@ -35,7 +35,7 @@
 #                a map stating either output section of the two windows nowhere is refused
 #   cpu_id       at one core no image defines arch_cpu_id
 #   no_alloc     an image whose programs never allocate defines no _malloc_r or _free_r in its
-#                ELF or any embedded program's, read where kos_exit is defined: newlib's
+#                ELF or any embedded program's, read where kos_thread_exit is defined: newlib's
 #                allocator is in every link's archive members, and --gc-sections alone drops it
 #   arm64_window  in both boot roots' level-2 tables (kickos_arm64_ram_table and
 #                kickos_arm64_kernel_ram_table) every valid block holding part of the window all AMP
@@ -418,9 +418,9 @@ ctl_cpu_id() {
 }
 
 rule_no_alloc() {
-    awk '$NF ~ /^_?kos_exit$/ { e = 1 }
+    awk '$NF ~ /^_?kos_thread_exit$/ { e = 1 }
         $NF ~ /^_?_(malloc|free)_r$/ { print "an image that never allocates defines " $NF }
-        END { if (!e) print "no kos_exit defined, so no program of the image was read" }' "$N"
+        END { if (!e) print "no kos_thread_exit defined, so no program of the image was read" }' "$N"
 }
 ctl_no_alloc() {
     { cat "$N"; echo "00000000 00000004 t _free_r"; } > "$TMP/n.p"

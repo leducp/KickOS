@@ -54,7 +54,7 @@ void kos_sleep_for(kos_duration_t d);
 void kos_sleep_until(kos_monotonic_t until);
 
 // The monotonic clock, nanoseconds since boot, which nothing sets. Where KICKOS_CLOCK_USER is
-// set, a counter read in user mode with no kernel entry, and so no death point of a kill.
+// set, a counter read in user mode with no kernel entry, and so no death point of a cancel.
 int64_t kickos_monotonic_now(void);
 static inline __attribute__((always_inline)) kos_monotonic_t kos_monotonic_now(void)
 {
@@ -127,8 +127,8 @@ int kos_word_wake(uint32_t* word, uint32_t n, uint32_t units);
 // address spaces share is one mutex across them. A lower-priority holder contended by a
 // higher-priority waiter is boosted to the waiter's priority until it unlocks. Not recursive:
 // locking a mutex you already hold returns -KOS_EDEADLK. A lock is a death point of
-// a kill only when it enters the kernel, on a word held or left by a dead holder; an
-// unlock never is, for a kill or a slay alike: a holder that reaches it releases first.
+// a cancel only when it enters the kernel, on a word held or left by a dead holder; an
+// unlock never is, for a cancel or a kill alike: a holder that reaches it releases first.
 //
 // Acquire, waiting until `until` for a holder to release it (a passed deadline: a try, which
 // lends the holder no priority). ALL error-shaped codes are negative (see
@@ -174,7 +174,7 @@ int kos_mutex_unlock(kos_mutex_t* m);
 //   -KOS_EPERM      the caller does not hold m: nothing waited, m untouched
 //   -KOS_EINVAL / -KOS_EFAULT  a word the kernel refuses: the condition's with m held, m's
 //                   re-take without it
-// A wait is a death point of a kill: a waiter cancelled while parked ends at the re-take's
+// A wait is a death point of a cancel: a waiter cancelled while parked ends at the re-take's
 // kernel entry, so it never takes m on its way out and leaves the condition usable.
 int kos_cond_wait(kos_cond_t* c, kos_mutex_t* m, kos_monotonic_t until);
 // kos_word_wait, kos_mutex_lock and kos_cond_wait toward a deadline on the realtime clock: the
@@ -375,22 +375,24 @@ int kos_thread_create(struct kos_thread_params const* params, kos_thread_t* out_
 // exit() destroys the caller's thread_local objects, then runs the task's atexit handlers and
 // flushes its streams in the caller, and abort(), a failed assert() and std::terminate give the
 // task status 134.
-void kos_exit(int code) __attribute__((noreturn));
+void kos_thread_exit(int code) __attribute__((noreturn));
 
-// Cancel a thread of the caller's task, whichever thread created it, by `kind`:
-//   KOS_CANCEL_KILL  cooperative. A parked target is woken with -KOS_ECANCELED where supported,
-//                    then exits at its next syscall; one that makes no further syscall is not
-//                    reached. A thread may cancel itself (kos_thread_self()), as
-//                    pthread_cancel(pthread_self()) does: this returns, and the thread ends at its
-//                    next syscall.
-//   KOS_CANCEL_SLAY  forced. The target gets no device-cleanup window and must be scheduled for
-//                    teardown.
-// Answers 0 once the cancel is raised, never waiting, which does not confirm death: the target's
+// End a thread of the caller's task, whichever thread created it.
+//   kos_thread_cancel  asks, as pthread_cancel does: a parked target is woken with -KOS_ECANCELED
+//                      where supported, then ends at its next system call, which does nothing: there
+//                      are no cleanup handlers. A mutex unlock and a word wake (a semaphore post, a
+//                      condition's signal) still do their work, and the thread ends at the call
+//                      after. One that makes no call is not reached. A thread may cancel itself
+//                      (kos_thread_self()): this returns, and the thread ends at its next call.
+//   kos_thread_kill    forces: the target runs no further instruction of its own and gets no
+//                      window to clean up a device. It must be scheduled for its teardown.
+// Each answers 0 once the end is raised, never waiting, which does not confirm death: the target's
 // end is kos_thread_join's. Errors: -KOS_EBADF for an invalid or exited handle, -KOS_EPERM for a
-// thread of another task, which kos_task_slay ends whole, -KOS_EINVAL for a slay of the caller (use
-// kos_exit) or an unknown kind. A task's entry thread dying this way ends its task (kos_task_slay), and the
-// init's first thread the init, so the system, with the status KOS_EXIT_CANCELLED.
-int kos_thread_cancel(kos_thread_t thread, enum kos_cancel kind);
+// thread of another task, which kos_task_kill ends whole, and -KOS_EINVAL for a kill of the caller
+// (use kos_thread_exit). A task's entry thread dying this way ends its task (kos_task_kill), and
+// the init's first thread the init, so the system, with the status KOS_EXIT_CANCELLED.
+int kos_thread_cancel(kos_thread_t thread);
+int kos_thread_kill(kos_thread_t thread);
 
 // Set the cores a thread of the caller's task may run on, and answer the mask it now runs on;
 // another task's thread is refused. A nonzero mask intersects the machine and the task grant and
@@ -408,7 +410,7 @@ int kos_core_current(void);
 // The cores an explicit mask may name and a zero mask never gives: KICKOS_ISOLATED_CORES.
 #define KOS_ISOLATED_CORES ((uint32_t)KICKOS_ISOLATED_CORES)
 // The caller's own handle, read from memory the kernel seats it in: no kernel entry, and so no
-// death point of a kill.
+// death point of a cancel.
 kos_thread_t kos_thread_self(void);
 // The caller's own lock id, the word kos_thread_self derives its handle from.
 uint32_t kickos_self_lock_id(void);
@@ -420,7 +422,7 @@ uint32_t kickos_self_lock_id(void);
 int kickos_mutex_lock_entry(kos_mutex_t* m, uint64_t limit, uint32_t kind);
 // The lock behind std::mutex and kos::Mutex, toward `ns` on the clock `kind` names: kos_mutex_lock
 // but for two codes. -KOS_EOWNERDEAD is a mutex NOT held, given back for the next taker to be told
-// as well, and a thread killed while it waits ends at the kernel's entry instead of returning.
+// as well, and a thread cancelled while it waits ends at the kernel's entry instead of returning.
 int kickos_mutex_lock(kos_mutex_t* m, int64_t ns, uint32_t kind);
 // Give back unrepaired a mutex taken with -KOS_EOWNERDEAD: the next taker, a waiter first, is told
 // as the caller was. Answers as kos_mutex_unlock.
@@ -511,9 +513,9 @@ int kos_instance_find(char const* program, char const* instance);
 // params->pins are pins the creator's task holds and lends the new one, which has them until it,
 // or a task that lent them, is dead: -KOS_EACCES for one the creator's task does not hold.
 // The caller's task owns the new one: any thread of it may read it, watch it, ask its cores and end
-// it (kos_task_state, kos_watch, kos_task_cores, kos_task_slay), whichever of them created it. The
+// it (kos_task_state, kos_watch, kos_task_cores, kos_task_kill), whichever of them created it. The
 // end of the thread that created it ends nothing. The end of the owner, by any cause, ends every
-// task it owns, as kos_task_slay does, and so on down. The init's end is so the end of the system.
+// task it owns, as kos_task_kill does, and so on down. The init's end is so the end of the system.
 // Never waits: an instance whose last incarnation has ended and is not yet dead, its members
 // still running to their deaths or sweeping, a task the last incarnation owned not gone yet, or
 // an IRQ binding it released still retiring, answers -KOS_EAGAIN, and a KOS_WATCH_INSTANCE watch reports when it can start again. A
@@ -585,7 +587,7 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     raised at once. One watch per watched task, which the threads of the owner share: the last one
 //     armed replaces the one before, whichever thread armed it, and events 0 with KOS_CAP_NONE disarms
 //     it, and the task's slot being freed ends it, after the DEAD it asks for where a member was
-//     still tearing down. An owner's hold keeps the task's slot: release it with kos_task_slay
+//     still tearing down. An owner's hold keeps the task's slot: release it with kos_task_kill
 //     before creating the next instance.
 //     `out_watch` may be NULL.
 //   KOS_WATCH_IRQ: `source` is a line capability with KOS_CAP_WAIT, the event
@@ -623,7 +625,7 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
               kos_cap_t* out_watch);
 
 // The enum kos_task_state bits for the task `task` names, KOS_TASK_NONE for your own, or
-// -KOS_EBADF once your task's hold is gone, which for a task it slew is its death (kos_task_slay),
+// -KOS_EBADF once your task's hold is gone, which for a task it killed is its death (kos_task_kill),
 // -KOS_EPERM for a task yours does not own, -KOS_EINVAL for a misaligned `status`.
 // ENDED comes first, at the end's cause, with its members stopped and possibly still tearing
 // down; DEAD, not the absence of LIVE, is the death: it is set once every member's teardown is
@@ -766,20 +768,20 @@ int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value);
 // End a task YOURS owns, as a process is killed: every live member is stopped and runs no
 // further instruction of its own, a member that makes no system call included, without a cleanup
 // window. A task also ENDS when its entry thread dies by any cause, a return, an exit, a fault,
-// or a kos_thread_cancel of it, the entry being the first member a non-member seated,
+// or a kos_thread_cancel or kos_thread_kill of it, the entry being the first member a non-member seated,
 // or when any member faults: every other member is stopped as here, and it takes no new member.
 // Every other member's own death ends that member alone.
 // It answers 0 at once: the stop is committed, not every member gone. Your task's hold on it goes
 // at its death, the DEAD a KOS_WATCH_TASK watch reports, and at once where no member is left:
-// until then kos_task_state answers ENDED, and a second slay 0; from then on the handle names
+// until then kos_task_state answers ENDED, and a second kill 0; from then on the handle names
 // nothing. Errors: EBADF for an invalid task, KOS_TASK_NONE included, EPERM for a caller whose
 // task does not own it, a member of the task included. Error codes are negative.
-int kos_task_slay(kos_task_t task);
+int kos_task_kill(kos_task_t task);
 
 // Wait for a thread of the caller's task, until `until`, for it to be gone by any path: its slot
 // and its task's thread budget are free again on return. Returns 0 if exited, including before this
 // call, and where `status` is not NULL stores the thread's exit status there: the code it gave
-// kos_exit (0 when it returned), or KOS_EXIT_CANCELLED when it was cancelled. A thread that faults,
+// kos_thread_exit (0 when it returned), or KOS_EXIT_CANCELLED when it was cancelled. A thread that faults,
 // panics or calls _exit takes the whole task with it, the joiner included: that status is the
 // task's (kos_task_state). Any int is a status, so no answer of this call carries it. Returns
 // -KOS_E*, `status` untouched: EBUSY if still running under KOS_POLL, ETIMEDOUT if still running at

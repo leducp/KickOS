@@ -1119,10 +1119,10 @@ Nano's per-thread `_reent` holds pointers where the full profile holds storage. 
 first `strtok`, `localtime`, `asctime`, `rand`, `strsignal` or floating-point conversion
 allocates that thread's scratch from the app heap, and an allocation the heap cannot supply
 fails a newlib assertion instead of returning an error. A thread returns its scratch to the
-heap when it ends through `kos_exit`: calling it, calling C `exit()`, or returning from an
+heap when it ends through `kos_thread_exit`: calling it, calling C `exit()`, or returning from an
 unprivileged thread's entry function. A thread that ends without running its own code again
 keeps its scratch allocated until reset: a cancelled thread that dies at a syscall entry, a
-slain or faulted thread, and a privileged thread returning from its entry. Task death
+killed or faulted thread, and a privileged thread returning from its entry. Task death
 reclaims nothing from the heap. The ESP32 newlib allocates the same scratch and takes the same
 exit path, but every thread's entry return goes through the kernel there, so only an explicit
 exit returns it.

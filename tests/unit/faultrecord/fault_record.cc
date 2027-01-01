@@ -233,7 +233,7 @@ namespace kickos
                 Task* const t = task(0);
                 join_task(victim, t);
                 victim->task_role = TASK_ROLE_ENTRY;
-                victim->cancel_kind = CANCEL_KILL;
+                victim->cancel_kind = CANCEL_ASK;
                 ASSERT_NO_FATAL_FAILURE(wild_stack_exit(victim));
                 EXPECT_TRUE(task_ended(t));
                 EXPECT_EQ(t->exit_status, KOS_EXIT_CANCELLED);
@@ -247,7 +247,7 @@ namespace kickos
                 join_task(victim, t);
                 join_task(g_peer, t);
                 g_peer->task_role = TASK_ROLE_ENTRY;
-                victim->cancel_kind = CANCEL_KILL;
+                victim->cancel_kind = CANCEL_ASK;
                 ASSERT_NO_FATAL_FAILURE(wild_stack_exit(victim));
                 EXPECT_TRUE(task_ended(t));
                 EXPECT_EQ(t->exit_status, KOS_EXIT_CANCELLED);

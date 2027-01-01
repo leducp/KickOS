@@ -58,7 +58,7 @@ namespace
                       "[deadstack] DEADSTACK FAIL: the kernel took the dead page as a buffer: %d\n",
                       static_cast<int>(rc));
             kos_print(msg);
-            kos_exit(1);
+            kos_thread_exit(1);
         }
         kos_print("[deadstack] the kernel refused the dead page as a buffer\n");
     }
@@ -67,7 +67,7 @@ namespace
     {
         g_sink = *p;
         kos_print("[deadstack] DEADSTACK FAIL: the reader read the withdrawn page\n");
-        kos_exit(1);
+        kos_thread_exit(1);
     }
 
 #if KICKOS_KERNEL_CORES > 1

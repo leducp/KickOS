@@ -229,7 +229,7 @@ extern "C" kos_thread_t kos_thread_self(void)
     return g_self;
 }
 
-extern "C" void kos_exit(int)
+extern "C" void kos_thread_exit(int)
 {
     std::abort();
 }

@@ -36,7 +36,7 @@ int main(int, char**)
         return 1;
     }
     g_held.wait();
-    if (t.cancel(KOS_CANCEL_SLAY) != 0 or t.join() != 0)
+    if (t.kill() != 0 or t.join() != 0)
     {
         kos::print("cxxterm: the holder did not end\n");
         return 1;

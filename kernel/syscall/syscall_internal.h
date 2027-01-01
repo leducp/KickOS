@@ -362,11 +362,11 @@ namespace kickos
     // -KOS_ETIMEDOUT, -KOS_EBUSY, -KOS_ECANCELED, -KOS_EBADF, -KOS_EPERM or -KOS_EDEADLK.
     int thread_join(kos_thread_t thread, uint64_t deadline, int32_t* status);
 
-    // Cancels a thread of the caller's task with `kind`, a kos_cancel, and answers once the
-    // cancel is raised: a kill breaks whatever park it is in with -KOS_ECANCELED so it reaches its own
-    // death point, a slay also claims its next resume, so it executes no further unprivileged
+    // Cancels a thread of the caller's task with `kind`, a CancelKind, and answers once the
+    // cancel is raised: CANCEL_ASK breaks whatever park it is in with -KOS_ECANCELED so it reaches its
+    // own death point, a slay also claims its next resume, so it executes no further unprivileged
     // instruction.
-    int thread_cancel_call(kos_thread_t thread, uint32_t kind);
+    int thread_cancel_call(kos_thread_t thread, uint8_t kind);
 #if KICKOS_KERNEL_CORES > 1
     // Placement, and the task's core read: each answers a mask, which cannot reach bit 31, or
     // -KOS_E*. The thread call sets the mask it answers, or reads it for KOS_AFFINITY_QUERY,
@@ -382,7 +382,7 @@ namespace kickos
     int thread_set_policy(kos_thread_t thread, uint32_t policy, int64_t quantum_ns);
     // Cancels a task's whole group and drops the owner's hold, gated on the owner being the
     // caller's task. Never waits.
-    int task_slay(kos_task_t task);
+    int task_kill(kos_task_t task);
 }
 
 #endif
