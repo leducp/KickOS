@@ -65,6 +65,11 @@ add_subdirectory(selftest)
 add_subdirectory(stress)
 add_subdirectory(mutexbench)
 add_subdirectory(userbench)
+# The Thread-Metric suite, whose test files are not in this tree.
+set(THREAD_METRIC_DIR "" CACHE PATH "The Thread-Metric suite's own files, to build its images")
+if(THREAD_METRIC_DIR)
+  add_subdirectory(threadmetric)
+endif()
 
 add_subdirectory(fault)
 add_subdirectory(panicgate)

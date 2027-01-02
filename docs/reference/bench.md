@@ -407,6 +407,21 @@ and scheduler counters, the phase table, the IRQ and masked-span rows) were take
 instrument inside the kernel, whose own brackets cost a measured share of every figure. They
 are in-kernel era figures and do not compare with `userbench` rows.
 
+## Thread-Metric, the benchmark other kernels run too
+
+`user/apps/common/threadmetric` is KickOS's port of the Thread-Metric suite. The suite's own files come
+from the Conan package `conan/thread-metric`, and its images are built where `THREAD_METRIC_DIR` names it:
+
+    conan create conan/thread-metric
+    conan install --requires=thread-metric/2026.05.13 --deployer=direct_deploy --output-folder=<dir>
+    TAG=<tag> APP=tm_pair_notify JUDGE=none CAP_SECS=40 \
+        EXTRA_CMAKE="-DTHREAD_METRIC_DIR=<dir>/direct_deploy/thread-metric" tools/bench/bench.sh <board>
+
+An image counts operations for `THREAD_METRIC_SECONDS` (30), and prints the count. The suite's tests are `tm_<test>`. The
+`tm_pair_*` images are KickOS's own: a thread wakes a higher one by a semaphore, a notification, a
+queue under a lock, a ring for one sender and one receiver, or an interrupt. `tm_raise` is the system call that
+raises the interrupt alone, to take off `tm_pair_interrupt`.
+
 ## What a capture may claim
 
 - the banner carries the build label, and `-dirty` if the tree had uncommitted edits. A witness
