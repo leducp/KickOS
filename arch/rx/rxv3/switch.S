@@ -375,7 +375,6 @@ _kickos_rx_pendsw:
     .global _kickos_rx_restore
 _kickos_rx_restore:
     clrpsw  u
-    bsr.a   _kickos_arch_mpu_commit
     mov.l   #_g_arch_current, r1
     mov.l   [r1], r1
     bsr.a   _kickos_switch_landed

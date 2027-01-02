@@ -489,22 +489,21 @@ static_assert(KICKOS_KERNEL_CORES == 1,
 namespace kickos
 {
     // The landing hook of a KICKOS_ARCH_SWITCH_LANDS_LATER arch, called masked. A newer booking
-    // taken before this one landed owns the flag, and that booking's own landing settles it.
+    // taken before this one landed has moved current: what runs here is `landed`, whose regions
+    // these are, and that booking's own landing seats the word and settles the flag.
     extern "C" [[gnu::hot]] void kickos_switch_landed(struct arch_context const* landed)
     {
-        Thread const* const t = sched::current();
-#if not KICKOS_REENT_PER_THREAD
-        // Under the running thread's regions: the outgoing thread's may hold the word read-only.
-        if (t != nullptr and &t->ctx == landed)
-        {
-            reent_seat(t);
-        }
-#endif
-        if (kernel().switch_landing_owed[kickos_kernel_core()] == 0)
+        Thread const* const t = KICKOS_CONTAINER_OF(const_cast<struct arch_context*>(landed), Thread, ctx);
+        thread_regions_load(t);
+        if (sched::current() != t)
         {
             return;
         }
-        if (t == nullptr or &t->ctx != landed)
+#if not KICKOS_REENT_PER_THREAD
+        // Under the running thread's regions: the outgoing thread's may hold the word read-only.
+        reent_seat(t);
+#endif
+        if (kernel().switch_landing_owed[kickos_kernel_core()] == 0)
         {
             return;
         }

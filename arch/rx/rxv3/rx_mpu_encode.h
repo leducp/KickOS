@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The RX MPU page registers for a region set, apart from the register writes so a host test can
-// run the encoder the commit programs from.
+// run the encoder the load programs from.
 
 #ifndef KICKOS_ARCH_RX_RXV3_RX_MPU_ENCODE_H
 #define KICKOS_ARCH_RX_RXV3_RX_MPU_ENCODE_H

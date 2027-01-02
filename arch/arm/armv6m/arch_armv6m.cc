@@ -11,6 +11,7 @@
 
 #include "../common/aeabi_div0.h"
 #include "../common/fault_resume.h"
+#include "../common/mpu.h"
 #include "regs.h"
 #include <kickos/trace/record.h>
 
@@ -189,6 +190,9 @@ __attribute__((naked)) void HardFault_Handler(void)
 // SHPR is word-access only on v6-M.
 void kickos_armv6m_init(void)
 {
+#if KICKOS_HAVE_MPU && KICKOS_ARM_MPU == KICKOS_ARM_MPU_PMSAV7
+    kickos_arm_mpu_init();
+#endif
     reg32(SCB_SHPR2) = (reg32(SCB_SHPR2) & 0x00FFFFFFu) | (PRIO_SVCALL << 24);
     uint32_t shpr3 = reg32(SCB_SHPR3) & 0x0000FFFFu;
     shpr3 |= (PRIO_PENDSV << 16) | (PRIO_SYSTICK << 24);

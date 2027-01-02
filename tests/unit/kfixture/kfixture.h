@@ -61,8 +61,12 @@ namespace kickos
         // last arch_timer_arm left it, UINT64_MAX after an arch_timer_disarm, 0 before either.
         // Reset clears it.
         extern uint64_t g_comparator[KICKOS_KERNEL_CORES];
-        // What installing a thread's MPU set at a switch moves the clock by.
+        // What installing a thread's MPU set, or its address space, moves the clock by.
         extern uint64_t g_seat_cost_ns;
+        // The loads of a region set since reset(), and the last one's stack and device regions.
+        extern uint32_t g_loads;
+        extern void const* g_loaded_stack;
+        extern uint32_t g_loaded_devices;
         // Comparator writes, arms and disarms alike, and interrupt saves, since reset().
         extern uint32_t g_timer_writes;
         extern uint32_t g_irq_saves;

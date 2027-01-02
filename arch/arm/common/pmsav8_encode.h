@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The PMSAv8 descriptor words for a region set, apart from the register writes so a host test
-// can run the encoder the commit programs from.
+// can run the encoder the load programs from.
 
 #ifndef KICKOS_ARCH_ARM_COMMON_PMSAV8_ENCODE_H
 #define KICKOS_ARCH_ARM_COMMON_PMSAV8_ENCODE_H

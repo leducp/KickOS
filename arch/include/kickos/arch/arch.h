@@ -444,8 +444,8 @@ enum arch_mpu_nocache
     ARCH_MPU_NOCACHE_ALREADY = 2
 };
 
-// Query at grant admission, not commit: unsupported regions are dropped at
-// commit. Describe the built enforcement mode and the arena's memory band.
+// Query at grant admission, not at the load: unsupported regions are dropped
+// there. Describe the built enforcement mode and the arena's memory band.
 // Recheck this answer if the linker moves the arena to a different cache type.
 int arch_mpu_nocache_support(void);
 
@@ -467,28 +467,15 @@ uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
 // same rule. Size 0 is no stack. Defined only with KICKOS_HAVE_MPU.
 void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* out);
 
-// Replace the active MPU set on switch-in: the regions of the thread's task and its own stack.
-// They overlap only where ARCH_MPU_OVERLAP decides the shared bytes as the kernel does
-// (kernel/include/kickos/mpuset.h).
-// Attributes describe user access. image holds encoded descriptors; regions
-// provides addresses for backends such as sim mprotect, which denies all
-// unlisted arena memory. image and stack are null only without KICKOS_HAVE_MPU.
-void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack);
-
-// Program the set arch_mpu_apply recorded, after a deferred physical switch. No-op when apply
-// programs the hardware at once or no MPU exists; every backend must define it. A grant that
-// must be live before its syscall returns uses arch_mpu_apply_now, never apply then commit.
-void kickos_arch_mpu_commit(void);
-
-// Program this set into the hardware now, for a grant that must be live before its syscall
-// returns (kos_mem_self_grant). It must not become the image a pended switch commits: a
-// deferred backend keeps one stash cell, and the switch epilogue would program the caller's
-// descriptors onto the incoming thread. Arguments as arch_mpu_apply. Every backend must define
-// it; where apply already programs the hardware this is apply. It reaches the calling core's unit
-// alone: no kernel runs two cores with an MPU (asserted in arch/common/arch_mpu_stash.cc).
-void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack);
+// Replace what the running thread may touch: its task's encoded regions and its own stack. They
+// overlap only where ARCH_MPU_OVERLAP decides the shared bytes as the kernel does
+// (kernel/include/kickos/mpuset.h). Every descriptor is written at every call, whatever the
+// unit holds, and the set is in force before the thread's next instruction.
+// Called with interrupts masked, at two places: where a switch lands (kickos_switch_landed), never
+// where it is booked, as the outgoing thread still runs after that; and when a call of the running
+// thread changed its task's set. It reaches the calling core's unit alone: kickos_switch_landed
+// refuses a kernel of several cores. Defined only with KICKOS_HAVE_MPU.
+void kickos_arch_mpu_load(struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack);
 
 #if ARCH_USER_STORE_CHECKED
 // Whether a privileged store into [base, base + n) passes the regions this core has loaded now.
@@ -1035,10 +1022,10 @@ void arch_idle_wait(void);
 void kickos_isr_timer(void);
 // Device interrupt line `irq` fired.
 void kickos_isr_irq(int irq);
-// A KICKOS_ARCH_SWITCH_LANDS_LATER arch installed `landed`, after committing its regions and
-// before the return into it, at every point that installs a booked context. Interrupts masked.
-// This call runs on a kernel or interrupt stack, never on `landed`'s own, which may be user
-// memory; the commit and the trace hooks beside it carry no such promise.
+// A KICKOS_ARCH_SWITCH_LANDS_LATER arch installed `landed`, a thread's context, and has not yet
+// returned into it, at every point that installs a booked context: loads its regions. Interrupts
+// masked. This call runs on a kernel or interrupt stack, never on `landed`'s own, which may be user
+// memory; the trace hook beside it carries no such promise.
 void kickos_switch_landed(struct arch_context const* landed);
 // A thread's entry function returned; the arch trampoline routes here.
 void kickos_thread_return(void) __attribute__((noreturn));

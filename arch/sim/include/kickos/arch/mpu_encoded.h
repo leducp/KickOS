@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// mprotect takes the addresses themselves: the image carries only which regions the arena can
-// enforce.
+// mprotect takes the addresses themselves: the image is the regions, and which of them the arena
+// can enforce.
 
 #ifndef KICKOS_ARCH_MPU_ENCODED_H
 #define KICKOS_ARCH_MPU_ENCODED_H
@@ -31,7 +31,10 @@ struct arch_mpu_slot
 
 struct arch_mpu_encoded
 {
-    uint32_t seated; // bit i: regions[i] is one mprotect call
+    uint32_t seated; // bit i: region i is one mprotect call
+    uintptr_t base[ARCH_MPU_TASK_SLOTS];
+    size_t size[ARCH_MPU_TASK_SLOTS];
+    uint32_t attr[ARCH_MPU_TASK_SLOTS];
 };
 
 static inline bool arch_mpu_slot_seated(struct arch_mpu_slot const* s)

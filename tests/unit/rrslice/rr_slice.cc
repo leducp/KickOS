@@ -302,6 +302,7 @@ TEST_F(RrSlice, a_rotation_starts_the_incoming_slice_after_seating_it)
     resched();
     ASSERT_EQ(running(), a);
     Thread* const b = rr(1);
+    join_task(b, task(0));
     uint64_t const expiry = slice_end();
     g_now_ns = expiry;
     g_seat_cost_ns = 2u * QUANTUM_NS;

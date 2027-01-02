@@ -73,16 +73,29 @@ extern "C"
         return 0;
     }
 
-    void arch_mpu_apply(struct arch_mpu_region const*, size_t, struct arch_mpu_encoded const*,
-                        struct arch_mpu_slot const*)
+#if KICKOS_HAVE_MPU
+    void kickos_arch_mpu_load(struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
     {
         kickos::testfix::g_now_ns += kickos::testfix::g_seat_cost_ns;
+        kickos::testfix::g_loads++;
+        kickos::testfix::g_loaded_stack = stack;
+        kickos::testfix::g_loaded_devices = 0;
+        for (unsigned i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
+        {
+            if (arch_mpu_encoded_seated(image, i) and (image->attr[i] & ARCH_MPU_DEV) != 0)
+            {
+                kickos::testfix::g_loaded_devices++;
+            }
+        }
     }
 
-#if KICKOS_HAVE_MPU
     // This fixture describes MPU regions but does not enforce them.
-    uint32_t arch_mpu_encode(struct arch_mpu_region const*, size_t n, struct arch_mpu_encoded* out)
+    uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n, struct arch_mpu_encoded* out)
     {
+        for (size_t i = 0; i < n; i++)
+        {
+            out->attr[i] = regions[i].attr;
+        }
         out->seated = (static_cast<uint32_t>(1) << n) - 1u;
         return out->seated;
     }

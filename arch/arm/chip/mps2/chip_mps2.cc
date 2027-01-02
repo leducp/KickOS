@@ -93,9 +93,7 @@ extern "C"
 void arch_init(void)
 {
 #if KICKOS_HAVE_MPU && KICKOS_ARM_MPU == KICKOS_ARM_MPU_PMSAV8
-    // MUST precede kickos_armv7m_init and MUST NOT be dropped: this reference pulls
-    // the PMSAv8 backend into the link. Without it the build still succeeds, but the
-    // PMSAv7 commit fallback stands and writes RASR values into what is RLAR on v8-M.
+    // MUST NOT be dropped: without it the build still succeeds, with MAIR at its reset value.
     kickos_arm_pmsav8_init();
 #endif
     dualtimer_clock_init();

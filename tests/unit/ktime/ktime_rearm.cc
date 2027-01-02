@@ -94,6 +94,7 @@ extern "C"
     // carry telemetry; without these stubs the gate fails at LINK on sim-telem.
     uint32_t arch_trace_now(void) { return 0; }
     void kickos_rtt_write_record_ch1(void const*, unsigned long) {}
+    void kickos_arch_mpu_load(struct arch_mpu_encoded const*, struct arch_mpu_slot const*) {}
 }
 
 namespace kickos
@@ -102,6 +103,8 @@ namespace kickos
     {
         InstanceLocal<Kernel> g_instance;
     }
+
+    MpuSet const task_no_regions{};
 
     // time.cc calls kpanic when ktime_on_timer finds a deadline under a park that cannot
     // time out. kpanic is noreturn: a stub that returns is undefined behaviour, and would

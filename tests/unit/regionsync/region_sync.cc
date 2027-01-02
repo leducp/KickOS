@@ -97,10 +97,7 @@ extern "C"
         out->size = size;
     }
 
-    void arch_mpu_apply(struct arch_mpu_region const*, size_t, struct arch_mpu_encoded const*,
-                        struct arch_mpu_slot const*)
-    {
-    }
+    void kickos_arch_mpu_load(struct arch_mpu_encoded const*, struct arch_mpu_slot const*) {}
 
     arch_irq_state_t arch_irq_save(void)
     {
@@ -108,11 +105,6 @@ extern "C"
     }
 
     void arch_irq_restore(arch_irq_state_t)
-    {
-    }
-
-    void arch_mpu_apply_now(struct arch_mpu_region const*, size_t,
-                            struct arch_mpu_encoded const*, struct arch_mpu_slot const*)
     {
     }
 

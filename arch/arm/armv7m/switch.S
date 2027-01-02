@@ -49,7 +49,7 @@
     str     \t, [\f, #24]
     .endm
 
-/* After the commit: the outgoing thread's regions may hold the incoming stack read-only.
+/* After the landing: the outgoing thread's regions may hold the incoming stack read-only.
    Clobbers r0-r2, r12. */
     .macro SWITCH_IN_FRAME
 #if KICKOS_ARMV7M_RESULT_DEFERRED
@@ -251,11 +251,8 @@ PendSV_Handler:
 6:
     pop     {r2, r3}
 1:
-    /* g_arch_next and the MPU stash are ONE pair and PendSV must consume them as one: a device
-       IRQ (above PRIO_PENDSV) preempting between the two reschedules and replaces BOTH, so
-       one thread's PSP could be restored under the other's regions. Entry implies
-       PRIMASK==0, so the cpsie below restores it exactly; the kernel lock's BASEPRI is
-       untouched. */
+    /* Masked through the landing, which takes no lock. Entry implies PRIMASK==0, so the cpsie
+       below restores it exactly; the kernel lock's BASEPRI is untouched. */
     cpsid   i
     ldr     r1, =g_arch_next
     ldr     r1, [r1]                /* incoming ctx* */
@@ -293,18 +290,17 @@ PendSV_Handler:
     bl      kickos_trace_switch_done /* (r0=from_tid, r1=to_tid) */
     pop     {r0, lr}                /* restore EXC_RETURN */
 #endif
-    /* Deferred MPU commit, after the physical swap: committing in arch_switch would run the
-       OUTGOING thread under the incoming regions and fault it on its own stack. lr holds
-       EXC_RETURN and survives the bl through the push; r0 pads MSP to 8 bytes. */
+    /* The landing loads the incoming thread's regions: in arch_switch they would fault the
+       OUTGOING thread on its own stack. lr holds EXC_RETURN and survives the bl through the
+       push; r0 pads MSP to 8 bytes. */
     push    {r0, lr}
-    bl      kickos_arch_mpu_commit
     ldr     r0, =g_arch_current
     ldr     r0, [r0]
     bl      kickos_switch_landed
     pop     {r0, lr}
     SWITCH_IN_FRAME
     clrex                           /* the incoming thread's cut STREX fails (DDI0403E A3.4.4) */
-    cpsie   i                       /* pair consumed; never resume a thread masked */
+    cpsie   i                       /* never resume a thread masked */
     bx      lr                      /* EXC_RETURN -> resume incoming on PSP */
 
 /* A syscall with no current thread has no bounds to check, and the slow path below still
@@ -407,7 +403,6 @@ PendSV_Handler:
     msr     control, r3
     isb
     push    {r0, lr}
-    bl      kickos_arch_mpu_commit
     ldr     r0, =g_arch_current
     ldr     r0, [r0]
     bl      kickos_switch_landed
@@ -459,8 +454,8 @@ SVC_Handler:
     /* Two refusals the leaf cannot see, both about the trap rather than the IPC. A mask
        already raised would have to be reinstated on a thread that carries none, and a pended
        PendSV means kernel().current has already moved off the thread whose registers are live
-       here, with an uncommitted region stash behind it. SVCall (0xE0) tail-chains ahead of
-       PendSV (0xF0), so entry in that state is reachable. */
+       here. SVCall (0xE0) tail-chains ahead of PendSV (0xF0), so entry in that state is
+       reachable. */
     mrs     r1, primask
     mrs     r2, basepri
     orrs    r1, r1, r2
@@ -496,10 +491,9 @@ kickos_armv7m_svc_pend_read:        /* check_callrace.sh pends a device line her
     beq     .Lsvc_fp_refused
     /* Taken. r0 = the incoming thread's arch_context*, r1 = the outgoing frame base. The
        stacked PC already points past the SVC, so the caller's resume is a plain exception
-       return and the switch that resumes it seats the result (sched.cc switch_book). The
-       physical swap and the region commit are ONE pair: an interrupt between them would
-       resume a thread under another thread's regions. PRIMASK was 0 at entry, so the cpsie
-       below restores it. */
+       return and the switch that resumes it seats the result (sched.cc switch_book). Masked
+       through the landing, which takes no lock. PRIMASK was 0 at entry, so the cpsie below
+       restores it. */
     cpsid   i
     ldr     r2, =g_arch_current
     ldr     r3, [r2]                /* outgoing ctx* (the caller) */
@@ -545,17 +539,14 @@ kickos_armv7m_svc_pend_read:        /* check_callrace.sh pends a device line her
     bl      kickos_trace_switch_done
     pop     {r0, lr}
 #endif
-    /* Deferred MPU commit for the incoming thread: the physical swap is done and the mask
-       is still up. */
     push    {r0, lr}
-    bl      kickos_arch_mpu_commit
     ldr     r0, =g_arch_current
     ldr     r0, [r0]
     bl      kickos_switch_landed
     pop     {r0, lr}
     SWITCH_IN_FRAME
     clrex
-    cpsie   i                       /* the pair is consumed */
+    cpsie   i
     mov     r1, #0
     msr     basepri, r1             /* never resume a thread under the kernel lock */
     bx      lr

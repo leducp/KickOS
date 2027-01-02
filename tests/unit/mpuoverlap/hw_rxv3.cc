@@ -5,8 +5,7 @@
 // background (MPBAC = 0) allows nothing.
 
 #define arch_mpu_encode hw_rxv3_encode_unused
-#define arch_mpu_apply hw_rxv3_apply_unused
-#define arch_mpu_apply_now hw_rxv3_apply_now_unused
+#define kickos_arch_mpu_load hw_rxv3_load_unused
 #define arch_mpu_encoded hw_rx_encoded
 #define arch_mpu_slot hw_rx_slot
 #define arch_mpu_slot_seated hw_rx_slot_seated

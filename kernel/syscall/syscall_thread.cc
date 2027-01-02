@@ -1841,9 +1841,7 @@ namespace kickos
                 return 0;
             }
 #endif
-#if KICKOS_REGION_UNIT
-            c->task->set.apply_now(&c->stack_slot);
-#endif
+            thread_regions_load(c);
 #if KICKOS_HAVE_ASPACE
             uintptr_t const at = window_pending_at(c->task, *place);
             if (at != 0)
@@ -1935,9 +1933,7 @@ namespace kickos
             (void)presync_map_unwind_pass(lock);
 #else
             task_device_drop(c->task, r->base);
-#if KICKOS_REGION_UNIT
-            c->task->set.apply_now(&c->stack_slot);
-#endif
+            thread_regions_load(c);
 #endif
             return 0;
         }

@@ -397,11 +397,8 @@ namespace kickos
         {
             thread_stack_seat(KICKOS_CONTAINER_OF(n, Thread, member));
         }
-        // Must be effective BEFORE the return: the caller's next instruction may
-        // dereference the region, and on a deferred-switch arch apply() only STASHES.
-        // apply_now and NOT apply plus commit: a switch to another thread may already be
-        // pended, and the pair would leave its epilogue the caller's image to program.
-        set.apply_now(&c->stack_slot);
+        // Before the return: the caller's next instruction may dereference the region.
+        thread_regions_load(c);
 #endif
         // Last: it can switch.
         if ((attr & ARCH_MPU_NOCACHE) != 0)

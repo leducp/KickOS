@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// PMSAv8 MPU backend for Cortex-M33. Overrides the shared ARM commit and
-// region-encoding functions. PMSAv8 uses RBAR/RLAR with 32-byte-aligned
-// base/limit ranges; PMSAv7 RASR encoding is incompatible.
-// arch_mpu_apply stores the incoming set. PendSV commits it after switching.
+// PMSAv8 MPU backend for Cortex-M33. Overrides the shared ARM region-encoding functions. PMSAv8
+// uses RBAR/RLAR with 32-byte-aligned base/limit ranges; PMSAv7 RASR encoding is incompatible.
 // Selected through KICKOS_ARM_PMSAV8_SOURCE, from the chip file's pmsav8 unit.
 
 #include <kickos/arch/arch.h>
@@ -12,7 +10,6 @@
 #include <kickos/klink.h>
 
 #include "mpu.h"
-#include "mpu_stash.h"
 #include "pmsav8_encode.h"
 #include "regs_v8m.h"
 
@@ -36,31 +33,13 @@ extern unsigned char __kickos_code_start[] KICKOS_LINK_BOUND;
 extern unsigned char __kickos_code_end[] KICKOS_LINK_BOUND;
 #endif
 
-// The descriptor words this core's MPU holds, and whether that record may be believed.
-// A commit programs only the slots whose words differ from it, so anything that writes a
-// descriptor outside the loop below must invalidate it first: a partial commit leaves a
-// disagreement standing where a total one erased it. The MPU is per-core banked, hence one
-// record per core rather than one per image.
-//
-// Not the pending image POINTER: MpuSet re-encodes in place and the records come from
-// static pools, so a pointer that was programmed once can address different words later.
-static struct arch_mpu_slot g_mpu_held[KICKOS_NUM_CORES][ARCH_MPU_ENCODED_SLOTS];
-static bool g_mpu_held_valid[KICKOS_NUM_CORES];
-#if ARCH_USER_STORE_CHECKED
-static_assert(ARCH_MPU_ENCODED_SLOTS <= 32, "one bit per slot in g_mpu_held_ro");
-// The slots of g_mpu_held that are enabled, read-only and execute-never. Only the code region is
-// execute-allowed (arch_mpu_encode), and user_range_ok refuses every store destination in it.
-static uint32_t g_mpu_held_ro[KICKOS_NUM_CORES];
-#endif
-
 // One-time PMSAv8 setup: the MAIR attribute indirection and MemManage enable. Runs once PER
 // CORE (the MPU is banked), before the scheduler starts.
 void kickos_arm_pmsav8_init(void)
 {
-    // kickos_arch_mpu_commit zeroes MPU_CTRL and reprograms per-thread rows ONLY, so a chip
-    // fixed row would be dropped on every switch and never rewritten. Refuse such a chip at
-    // boot rather than dropping it silently, spinning as kickos_arm_mpu_fixed_init does:
-    // the arch path has no kernel assert to raise.
+    // kickos_arch_mpu_load zeroes MPU_CTRL and writes per-thread rows ONLY, so a chip fixed row
+    // would be off at every switch. Refuse such a chip at boot, spinning as kickos_arm_mpu_init
+    // does: the arch path has no kernel assert to raise.
     struct kickos_arm_mpu_fixed_region const* fixed = nullptr;
     if (kickos_arm_mpu_fixed(&fixed) != 0)
     {
@@ -70,11 +49,8 @@ void kickos_arm_pmsav8_init(void)
         }
     }
 
-    // The per-thread rows the commit programs must EXIST in this part, or the slots above
-    // DREGION would be dropped and the grants in them silently lost. Same refusal and the
-    // same reason as PMSAv7's (arch_arm_mpu_pmsav7.cc): a part too narrow to hold a full
-    // per-thread set is refused, never truncated. No fixed count to add, the refusal above
-    // having just excluded one.
+    // Same refusal and the same reason as PMSAv7's (arch_arm_mpu_pmsav7.cc): a part too narrow to
+    // hold a full per-thread set would silently lose a grant.
     size_t const hw_regions = (reg32(MPU_TYPE) >> 8) & 0xFFu;
     if (ARCH_MPU_ENCODED_SLOTS > hw_regions)
     {
@@ -84,12 +60,15 @@ void kickos_arm_pmsav8_init(void)
         }
     }
 
-    // This core's descriptors stand at their reset values here, and the MAIR indirection
-    // below changes what an already-programmed AttrIndx would have meant.
-    g_mpu_held_valid[arch_cpu_id()] = false;
-#if ARCH_USER_STORE_CHECKED
-    g_mpu_held_ro[arch_cpu_id()] = 0;
-#endif
+    // Off, with every row disabled: arch_mpu_loaded_writable reads them before the first load, a
+    // load writes only the rows of a set, and a boot ROM may have left any of them enabled.
+    reg32(MPU_CTRL) = 0;
+    __asm volatile("dsb" ::: "memory");
+    for (size_t i = 0; i < hw_regions; i++)
+    {
+        reg32(MPU_RNR) = static_cast<uint32_t>(i);
+        reg32(MPU_RLAR) = 0;
+    }
 
     // slot0 Normal cacheable, slot1 Device, slot2 Normal non-cacheable
     reg32(MPU_MAIR0) =
@@ -97,7 +76,7 @@ void kickos_arm_pmsav8_init(void)
     reg32(MPU_MAIR1) = 0;
     reg32(SCB_SHCSR) |= SHCSR_MEMFAULTENA; // MPU violation -> MemManage, not escalated HardFault
     // Non-secure state, which a thread's BXNS reaches, gets an MPU with no region: it reaches
-    // no memory. The commit programs only the Secure MPU.
+    // no memory. The load programs only the Secure MPU.
     if (security_extension_implemented())
     {
         uint32_t const ns_regions = (reg32(MPU_TYPE_NS) >> 8) & 0xFFu;
@@ -120,8 +99,8 @@ void kickos_arm_pmsav8_init(void)
     }
     __asm volatile("dsb" ::: "memory");
     __asm volatile("isb" ::: "memory");
-    // MPU left DISABLED here; the first context switch's commit enables it with
-    // PRIVDEFENA. Until then the privileged boot runs on the default memory map.
+    // MPU left DISABLED here; the first load enables it with PRIVDEFENA. Until then the
+    // privileged boot runs on the default memory map.
 }
 
 uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
@@ -147,83 +126,28 @@ void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* ou
     pmsav8_encode_slot(base, size, ARCH_MPU_R | ARCH_MPU_W, out);
 }
 
-// Programs the running thread's regions from the stash into RBAR/RLAR and disables the rest up
-// to MPU_TYPE.DREGION. Runs AFTER the physical swap. cpsid brackets the disable/reprogram/
-// re-enable: PendSV is lowest priority, so a device IRQ could otherwise preempt a
-// half-programmed MPU, the caller's BASEPRI IrqLock having lapsed by then. Every descriptor
-// here is a per-thread grant, which is what makes the MPU_CTRL zeroing below sound.
+// MPU_CTRL is zeroed meanwhile, as an address that two enabled rows match faults at any privilege:
+// with the unit on, a row just moved could meet one not yet written. Every row here is a thread's,
+// which kickos_arm_pmsav8_init enforces.
 [[gnu::hot]]
-void kickos_arch_mpu_commit(void)
+void kickos_arch_mpu_load(struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
-    struct arch_mpu_encoded const* const img = g_mpu_stash.image;
-    if (img == nullptr)
-    {
-        return;
-    }
-    uint32_t const core = arch_cpu_id();
-    struct arch_mpu_slot* const held = g_mpu_held[core];
-    struct arch_mpu_slot const* const stack = g_mpu_stash.stack;
-    bool const total = not g_mpu_held_valid[core];
-    uint32_t primask;
-    __asm volatile("mrs %0, primask" : "=r"(primask));
-    __asm volatile("cpsid i" ::: "memory");
-
-    // Zeroing MPU_CTRL also suspends any chip fixed row for the whole reprogram window, and
-    // the loop below rewrites per-thread rows only. Sound because every row on this backend
-    // is per-thread, which kickos_arm_pmsav8_init enforces. PMSAv7 must NOT do this
-    // (imxrt1062's anti-speculation wrap).
-    //
-    // The disable/re-enable pair is per COMMIT and cannot be skipped the way a descriptor can:
-    // this revision has no way to move one row with the MPU live. Only the loop shortens.
-    reg32(MPU_CTRL) = 0; // disable while reprogramming (a switch must take effect atomically)
+    reg32(MPU_CTRL) = 0;
     __asm volatile("dsb" ::: "memory");
-
-    // DREGION is silicon config (the M33 on RP2350 implements 8); read it, never hard-code.
-    size_t const hw_regions = (reg32(MPU_TYPE) >> 8) & 0xFFu;
-    for (size_t i = 0; i < hw_regions; i++)
+    static_assert(ARCH_MPU_STACK_SLOT == ARCH_MPU_TASK_SLOTS, "the stack's row is the last");
+    for (uint32_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
     {
-        if (i >= ARCH_MPU_ENCODED_SLOTS)
-        {
-            // Past the image: disabled by the total commit and never written again, no
-            // image reaching this far.
-            if (not total)
-            {
-                continue;
-            }
-            reg32(MPU_RNR) = static_cast<uint32_t>(i);
-            reg32(MPU_RLAR) = 0; // EN=0: disable the descriptor
-            continue;
-        }
-        struct arch_mpu_slot const* want = stack;
-        if (i != ARCH_MPU_STACK_SLOT)
-        {
-            want = &img->slot[i];
-        }
-        if (not total and held[i].rbar == want->rbar and held[i].rlar == want->rlar)
-        {
-            continue;
-        }
-        reg32(MPU_RNR) = static_cast<uint32_t>(i);
-        reg32(MPU_RBAR) = want->rbar;
-        reg32(MPU_RLAR) = want->rlar;
-        held[i] = *want;
-#if ARCH_USER_STORE_CHECKED
-        uint32_t const bit = 1u << i;
-        g_mpu_held_ro[core] = g_mpu_held_ro[core] & ~bit;
-        if ((want->rlar & RLAR_EN) != 0
-            and (want->rbar & (RBAR_AP_RO | RBAR_XN)) == (RBAR_AP_RO | RBAR_XN))
-        {
-            g_mpu_held_ro[core] = g_mpu_held_ro[core] | bit;
-        }
-#endif
+        reg32(MPU_RNR) = i;
+        reg32(MPU_RBAR) = image->slot[i].rbar;
+        reg32(MPU_RLAR) = image->slot[i].rlar;
     }
-    g_mpu_held_valid[core] = true;
-
+    reg32(MPU_RNR) = ARCH_MPU_STACK_SLOT;
+    reg32(MPU_RBAR) = stack->rbar;
+    reg32(MPU_RLAR) = stack->rlar;
     __asm volatile("dsb" ::: "memory");
     reg32(MPU_CTRL) = MPU_CTRL_ENABLE | MPU_CTRL_PRIVDEFENA; // priv uses default map
     __asm volatile("dsb" ::: "memory");
     __asm volatile("isb" ::: "memory");
-    __asm volatile("msr primask, %0" ::"r"(primask) : "memory");
 }
 
 #if ARCH_USER_STORE_CHECKED
@@ -239,17 +163,16 @@ bool arch_mpu_loaded_writable(uintptr_t base, size_t n)
         return false;
     }
     bool writable = true;
+    // Masked: a load moves MPU_RNR.
     arch_irq_state_t const irq = arch_irq_save();
-    uint32_t const core = arch_cpu_id();
-    struct arch_mpu_slot const* const held = g_mpu_held[core];
-    uint32_t ro = g_mpu_held_ro[core];
-    while (ro != 0)
+    for (uint32_t i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
     {
-        uint32_t const i = static_cast<uint32_t>(__builtin_ctz(ro));
-        ro = ro & (ro - 1u);
-        uintptr_t const lo = held[i].rbar & RBAR_BASE_MASK;
-        uintptr_t const hi = (held[i].rlar & RLAR_LIMIT_MASK) | ~RLAR_LIMIT_MASK;
-        if (base <= hi and lo <= last)
+        reg32(MPU_RNR) = i;
+        uint32_t const rbar = reg32(MPU_RBAR);
+        uint32_t const rlar = reg32(MPU_RLAR);
+        uintptr_t const lo = rbar & RBAR_BASE_MASK;
+        uintptr_t const hi = (rlar & RLAR_LIMIT_MASK) | ~RLAR_LIMIT_MASK;
+        if ((rlar & RLAR_EN) != 0 and (rbar & RBAR_AP_RO) != 0 and base <= hi and lo <= last)
         {
             writable = false;
         }

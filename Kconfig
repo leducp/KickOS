@@ -10,8 +10,8 @@ mainmenu "KickOS configuration"
 config HAS_MPU
 	bool
 	help
-	  The chip carves the KICKOS_HAVE_MPU .appdata window AND its arch ships a
-	  real arch_mpu_apply, so enforcement faults instead of granting no regions.
+	  The chip carves the KICKOS_HAVE_MPU .appdata window AND its arch ships
+	  kickos_arch_mpu_load, so enforcement faults instead of granting no regions.
 
 config HAS_TRACE_CLOCK
 	bool
@@ -399,8 +399,8 @@ config MEMORY_MODEL_MPU
 	depends on HAS_MPU
 	help
 	  Offered where a wild cross-domain access actually FAULTS, which needs the
-	  chip's linker script to carve the .appdata window AND its arch to ship a
-	  real arch_mpu_apply. A chip declares the capability by
+	  chip's linker script to carve the .appdata window AND its arch to ship
+	  kickos_arch_mpu_load. A chip declares the capability by
 	  selecting HAS_MPU in arch/Kconfig, which is also where to look for the
 	  chips that can; bringing a new one up means the window, the backend, and
 	  then that select once enforcement is validated on hardware.
