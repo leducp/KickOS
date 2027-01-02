@@ -33,7 +33,7 @@ int main(int, char**)
 
     kos_task_t t = KOS_TASK_NONE;
     kos_task_params params = {};
-    int const rc = kickos::apps::create_peer("k64dspi_probe", params, &t);
+    int const rc = kos_task_create("k64dspi_probe", &params, &t);
     if (rc != 0)
     {
         give_up("create of the probe", rc);

@@ -7,7 +7,6 @@
 
 #include <signal.h>
 
-#include <kickos/apps/peer_run.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 #include <kickos/sys.h>
@@ -18,7 +17,7 @@ int main(int, char**)
     constexpr uint64_t POLL_NS = 100000000ull;
     kos_task_params params = {};
     kos_task_t peer = KOS_TASK_NONE;
-    if (kickos::apps::create_peer("cxxterm_worker_peer", params, &peer) != 0)
+    if (kos_task_create("cxxterm_worker_peer", &params, &peer) != 0)
     {
         kos::print("cxxterm: no task slot for the peer\n");
         return 1;

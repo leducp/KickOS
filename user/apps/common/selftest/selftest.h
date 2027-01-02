@@ -225,17 +225,15 @@ namespace selftest
     constexpr uint32_t PEER_CREATOR = KOS_AUTH_MEMORY | KOS_AUTH_TASKS | KOS_AUTH_IRQ;
     static_assert(KICKOS_SELFTEST_PEERS >= 0 and KICKOS_SELFTEST_PEERS <= SELFTEST_PEERS);
     constexpr char const* PEER_PROGRAM = "stpeer";
-    // The bit a peer start's instance watch, or a slay's death watch (slay_dead), raises on the
-    // notification its caller passes: an arm raises nothing else on that bit of it.
-    constexpr uint32_t PEER_START_BIT = 31;
-    // Starts the lowest-numbered of peer0 to peer3 not live with `p`, of `program`, waiting out
-    // one whose last incarnation is still dying instead of passing it, or p.instance, or for a
-    // program declaring no peer0 its lowest-numbered instance not live; the create's answer,
-    // -KOS_EBUSY where every peer is live, with *t. A wait goes through `note`, unbadged, or for
-    // KOS_CAP_NONE through a notification of its own.
+    // The bit a slay's death watch (slay_dead) raises on the notification its caller passes: an
+    // arm raises nothing else on that bit of it.
+    constexpr uint32_t PEER_DEATH_BIT = 31;
+    // Starts the lowest-numbered of peer0 to peer3 not live with `p`, of `program`, or p.instance,
+    // or for a program declaring no peer0 its lowest-numbered instance not live; the create's
+    // answer, -KOS_EBUSY where every peer is live, with *t. An arm waits for the death of each peer
+    // it started.
     KICKOS_SELFTEST_LOCAL int peer_start(kos_task_params const& p, kos_task_t* t,
-                                         char const* program = PEER_PROGRAM,
-                                         kos_cap_t note = KOS_CAP_NONE);
+                                         char const* program = PEER_PROGRAM);
     // The task's end status once it is dead, or PEER_UNDEAD past `bound_us`.
     constexpr int PEER_UNDEAD = -1000;
     KICKOS_SELFTEST_LOCAL int peer_dead_status(kos_task_t t, uint32_t bound_us = STALL_TOLERANT_US);
@@ -281,16 +279,10 @@ namespace selftest
             p.stack_size = size;
             return *this;
         }
-        // The notification a start waits on (peer_start).
-        PeerRun& notify(kos_cap_t n)
-        {
-            note = n;
-            return *this;
-        }
         int start(kos_task_t* t, char const* program = PEER_PROGRAM)
         {
             p.argv = argv;
-            return peer_start(p, t, program, note);
+            return peer_start(p, t, program);
         }
         // The create of `instance` alone.
         int try_start(char const* instance, kos_task_t* t, char const* program = PEER_PROGRAM)
@@ -302,7 +294,6 @@ namespace selftest
         }
         char const* argv[6];
         kos_task_params p{};
-        kos_cap_t note = KOS_CAP_NONE;
     };
 #if KICKOS_SELFTEST_PEER
     // The entry of a peer as the arm's spawn of its worker ran it: at `prio`, on `core_mask`
@@ -559,7 +550,7 @@ namespace selftest
     KICKOS_SELFTEST_LOCAL int thread_end(kos::thread::Handle* h,
                                          uint32_t bound_us = STALL_TOLERANT_US);
     // kos_task_kill of `t`, then its death waited until `until` through a KOS_WATCH_TASK watch:
-    // on PEER_START_BIT of `note`, or for KOS_CAP_NONE of a notification of its own
+    // on PEER_DEATH_BIT of `note`, or for KOS_CAP_NONE of a notification of its own
     // (kickos::apps::slay_until_dead).
     KICKOS_SELFTEST_LOCAL int slay_dead(kos_task_t t, kos_monotonic_t until,
                                         kos_cap_t note = KOS_CAP_NONE);

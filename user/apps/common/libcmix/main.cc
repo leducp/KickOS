@@ -258,7 +258,7 @@ namespace
         kos_task_params params = {};
         params.argv = argv;
         int status = -1000;
-        if (kickos::apps::create_peer("libcmix_peer", params, &task) == 0)
+        if (kos_task_create("libcmix_peer", &params, &task) == 0)
         {
             while (kickos::apps::wait_dead(task, &status, std::chrono::seconds{1})
                    == -KOS_ETIMEDOUT)

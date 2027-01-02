@@ -869,7 +869,7 @@ namespace selftest
         kos_cap_grant caps[] = {{ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER},
                                 {gate, KOS_CAP_WAIT | KOS_CAP_TRANSFER},
                                 {run, KOS_CAP_TRANSFER}};
-        TAP_CHECK(PeerRun("sdc").caps(caps, 3).notify(note).start(&t) == 0);
+        TAP_CHECK(PeerRun("sdc").caps(caps, 3).start(&t) == 0);
         TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_ENDED | KOS_TASK_DEAD, t, note, nullptr)
                   == 0);
         int32_t alive = 1;
@@ -1974,12 +1974,12 @@ namespace selftest
         kos_cap_grant const ccaps[1] = {{ep, KOS_CAP_SIGNAL}};
         PeerHex const at_a = peer_hex(reinterpret_cast<uintptr_t>(ba));
         PeerHex const at_b = peer_hex(reinterpret_cast<uintptr_t>(bb));
-        TAP_CHECK(PeerRun(server, at_a.s).caps(scaps, 2).block(ba, PI_BLK).notify(seated).start(&ta)
+        TAP_CHECK(PeerRun(server, at_a.s).caps(scaps, 2).block(ba, PI_BLK).start(&ta)
                   == 0);
         uint32_t bits = 0;
         TAP_CHECK(kos_notify_wait(seated, ~0u, after_us(STALL_TOLERANT_US), &bits) == 0);
         TAP_CHECK(await_pinned_park());
-        TAP_CHECK(PeerRun(client, at_b.s).caps(ccaps, 1).block(bb, PI_BLK).notify(seated).start(&tb)
+        TAP_CHECK(PeerRun(client, at_b.s).caps(ccaps, 1).block(bb, PI_BLK).start(&tb)
                   == 0);
         TAP_CHECK(peer_dead_status(ta) == 0 and peer_dead_status(tb) == 0);
         TAP_CHECK(task_end(&ta, STALL_TOLERANT_US, seated) == 0

@@ -157,7 +157,7 @@ int main(int, char**)
     kos_task_params params = {};
     params.argv = argv;
     kos_task_t poker = KOS_TASK_NONE;
-    int const created = kickos::apps::create_peer("rxdrv_poke", params, &poker);
+    int const created = kos_task_create("rxdrv_poke", &params, &poker);
     if (created != 0)
     {
         ksnprintf(m, sizeof(m), "[rxdrv] ERROR: poker create rc %d\n", created);

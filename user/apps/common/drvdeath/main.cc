@@ -186,7 +186,7 @@ namespace
             fp.argv = argv;
         }
         kos_task_t task = KOS_TASK_NONE;
-        int rc = kickos::apps::create_peer("drvdeath_fault", fp, &task);
+        int rc = kos_task_create("drvdeath_fault", &fp, &task);
         if (rc == 0)
         {
             int status = 0;

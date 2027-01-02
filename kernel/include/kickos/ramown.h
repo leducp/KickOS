@@ -75,7 +75,7 @@ namespace kickos
     bool ram_ranges_carve();
 
     // Every block of `owner`'s range goes back at once. O(its blocks). Caller holds IrqLock and
-    // has found nothing of the last incarnation in the way (task_decl_in_the_way).
+    // has found nothing of the last incarnation in the way (task_decl_state).
     void ram_range_reset(Task const* owner);
 
     // The allocation and its ownership record, which cannot be taken apart: a block handed out

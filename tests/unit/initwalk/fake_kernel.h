@@ -56,7 +56,7 @@ namespace fake
         NOTIFY,
         ENDPOINT,
         LINE,
-        WATCH // an INSTANCE watch
+        WATCH // a TASK watch
     };
 
     struct Object
@@ -66,11 +66,11 @@ namespace fake
         uint32_t pending; // a notification's raised bits
         int line;
         int64_t binding;  // a line's or a watch's: the notification it raises, holding a reference on it
-        // An INSTANCE watch's: the declaration it watches, the bit it raises on `binding`, and
-        // whether it has yet to raise it.
-        int decl = -1;
-        int bit = -1;
-        bool armed = false;
+        // A TASK watch's: the task's place in tasks(), the bit it raises on `binding`, and the
+        // KOS_TASK_* events it asks for.
+        size_t watched = 0;
+        int bit = 0;
+        uint32_t events = 0;
         // A notification's: the bits a NODE watch on the partition's other node raises there.
         uint32_t node_bits = 0;
     };
@@ -120,9 +120,6 @@ namespace fake
         uint8_t ceiling;
         uint32_t core_mask;
         bool granted;
-        int64_t watch_object; // -1 for no watch
-        int watch_badge;
-        uint32_t watch_events; // the KOS_TASK_* events the watch asks for
         int64_t ready_object; // -1 for none
         uint16_t decl;        // its declaration plus one, 0 for an undeclared task
         uint32_t state;
@@ -154,6 +151,7 @@ namespace fake
     struct Peaks
     {
         uint32_t cap_slots;     // the init's table, the reserved indices included
+        uint32_t unwatched;     // the same but its TASK watches
         uint32_t endpoints;     // live endpoint objects
         uint32_t notifications; // live notification objects
         uint32_t threads;       // live threads
@@ -222,7 +220,7 @@ namespace fake
     uint64_t now();
 
     // What the kernel reports of the current instance of the task the walk spawned as `name`,
-    // raising its watch: a member waiting on its endpoint, its end with `status` with its DEAD bit
+    // raising its watches: a member waiting on its endpoint, its end with `status` with its DEAD bit
     // still to come, its death with every member swept.
     void ready(char const* name);
     void end(char const* name, int status);
@@ -235,7 +233,7 @@ namespace fake
     // `name`'s entry ends with `status` and the kernel cancels its group: every member stops, and
     // the DEAD bit follows once each is swept.
     void cancel(char const* name, int status);
-    // The stalled sweeps of `name`'s current instance finish: its DEAD bit is set and its watch
+    // The stalled sweeps of `name`'s current instance finish: its DEAD bit is set and its watches
     // raised, and a task its creator has dropped is released.
     void sweep(char const* name);
     // Every unreleased task with a ready endpoint that is not ready yet becomes ready.
@@ -249,11 +247,6 @@ namespace fake
     uint32_t take_bits(size_t object);
     // The interrupt line the kernel holds while the console is its own.
     void console_line(int line);
-    // A past incarnation of declaration `name` in the way of a create: the create answers
-    // -KOS_EAGAIN, and so does a claim of a line its table entry lists, until retired(name).
-    void retire(char const* name);
-    // What was in the way of `name` goes: each INSTANCE watch armed on it raises its bit, once.
-    void retired(char const* name);
 
     // Run on every call once recorded, before its result is decided.
     extern std::function<void(Call const&)> on_call;

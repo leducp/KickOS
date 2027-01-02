@@ -20,7 +20,6 @@
 // unconditionally (the chip backend DROPS it while a driver owns the UART, RTT does not), and
 // whose record is held whole for the published endpoint's driver, which writes it.
 
-#include <kickos/apps/peer_run.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/libc/fmt.h>
@@ -65,7 +64,7 @@ int main(int, char**)
     params.caps = &report;
     params.cap_count = 1;
     kos_task_t child = KOS_TASK_NONE;
-    if (kickos::apps::create_peer("rootfault_peer", params, &child) != 0)
+    if (kos_task_create("rootfault_peer", &params, &child) != 0)
     {
         kos::print("[rootfault] ERROR: child create refused\n");
         return 1;

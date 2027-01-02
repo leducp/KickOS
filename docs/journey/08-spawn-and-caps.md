@@ -69,7 +69,7 @@ otherwise.
 
 Two decoding tables help with the output. `CapEntry::type` prints as a number:
 0 empty, 1 endpoint, 2 IRQ, 3 frame, 4 address space, 5 notification,
-6 instance watch (`CapType` in `kernel/include/kickos/cap.h`). `CapEntry::rights` is a bit set:
+6 task watch (`CapType` in `kernel/include/kickos/cap.h`). `CapEntry::rights` is a bit set:
 1 `WAIT` (receive, or wait), 2 `SIGNAL` (send, or signal), 4 `TRANSFER` (may be granted onward),
 8 `HANDOUT` (an endpoint only, see Stop 8).
 
@@ -90,15 +90,14 @@ table. The slot says which object, what kind of object, and what this task may d
         int32_t obj;
         // The whole generation of the object `obj` names, at the install; a pool handle
         // carries its low 16 bits. Read through cap_resolve_e, cap_obj_live or cap_obj. A
-        // CAP_WATCH, whose reference pins its object, holds its two list links here instead,
-        // armed or raised.
+        // CAP_WATCH, whose reference pins its object, holds its two list links here instead.
         uint32_t obj_gen;
         uint8_t type : KCAP_TYPE_BITS;
         uint8_t rights : KCAP_RIGHTS_BITS;
-        uint8_t watch_decl; // a CAP_WATCH's declaration index, stale on any other kind
-        uint16_t gen;       // per-slot cap generation
-        // CAP_ENDPOINT's badge, or CAP_NOTIFY's and CAP_WATCH's as bit + 1; KCAP_BADGE_NONE
-        // unbadged. Seated by cap_install_at and never inherited.
+        uint8_t watched; // a CAP_WATCH's task, by pool slot, stale on any other kind
+        uint16_t gen;    // per-slot cap generation
+        // CAP_ENDPOINT's badge, or CAP_NOTIFY's as bit + 1, KCAP_BADGE_NONE unbadged, or a
+        // CAP_WATCH's bit and events. Seated by cap_install_at and never inherited.
         uint32_t badge;
     };
 ```
@@ -115,7 +114,7 @@ Read the fields one by one:
 - `gen` is the slot's own generation. It goes up by one each time the slot is emptied.
 - `badge` says who holds this copy: an endpoint's badge reaches the server with every message,
   and a notification copy's badge is the bit its holder raises.
-- `watch_decl` says which declaration a watch is armed on.
+- `watched` says which task a watch is armed on.
 
 The handle user code holds is `(gen << 16) | index` (`KCAP_INDEX_BITS` is 16). A fresh slot
 has generation 0, so on a fresh table the handle equals the index. Slot 0 alone has generation 1:
@@ -147,7 +146,7 @@ type = struct kickos::CapEntry {
     uint32_t obj_gen;
     uint8_t type : 4;
     uint8_t rights : 4;
-    uint8_t watch_decl;
+    uint8_t watched;
     uint16_t gen;
     uint32_t badge;
 }
@@ -205,7 +204,7 @@ $3 = 8 '\b'
 (gdb) p $r->task->caps.free_head
 $4 = 2
 (gdb) p $r->task->caps.chunks[0][1]
-$5 = {obj = 524291, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
+$5 = {obj = 524291, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watched = 0 '\000', gen = 0, badge = 0}
 ```
 
 One chunk, and no second one. The free head is 2, which is index 1 biased by one: slot 1 is the
@@ -257,8 +256,8 @@ $7 = 0x3ff
 (gdb) p $r->privileged
 $8 = false
 (gdb) p *$r->task->caps.chunks[0]@2
-$9 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 0},
-      {obj = 524291, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
+$9 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watched = 0 '\000', gen = 1, badge = 0},
+      {obj = 524291, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watched = 0 '\000', gen = 0, badge = 0}}
 ```
 
 The authority word has all ten bits. Slot 0 is empty (type 0), and so is slot 1, whose `obj`
@@ -303,9 +302,12 @@ Then `Walk::start` starts each task the table starts at boot. For `initdemo` the
 and `Walk::start` goes on where it answered 0:
 
 ```
-            // The task runs already: a watch armed after its end or its readiness reports it, and
-            // a refused one would leave its death unreported.
-            check(watch(i, handle, copy), "kos_watch", i);
+        // The task runs already: a watch armed after its end or its readiness reports it, and a
+        // refused one would leave its death unreported.
+        kos_cap_t copy = KOS_CAP_NONE;
+        check(kos_notify_badge(notify_, i % 32u, &copy), "kos_notify_badge", i);
+        check(watch(i, handle, copy), "kos_watch", i);
+        close(copy, "kos_handle_close of the badged copy", i);
 ```
 
 In words: take the task's interrupt lines and mint the badged copies it is granted; ask the
@@ -332,11 +334,11 @@ the image beside the table: the priority, the priority ceiling (12, from `ceilin
 YAML), the cores and the authority. The init does not pass them. The kernel takes them from the
 declaration, and it refuses a declaration whose authority bits, ceiling or cores the creator
 does not hold. The kernel then starts the task's entry thread itself. For a program the entry is
-`kickos_program_entry`, which calls the program's `main`. A create never waits: an instance
-whose last incarnation is still dying answers `-KOS_EAGAIN`, and `Walk::park` then arms a
-`KOS_WATCH_INSTANCE` watch that says when it can start again (Stop 6).
-Finally `Walk::start` closes the badged copy: the kernel's watch keeps its own record, so the
-init does not need the capability any more.
+`kickos_program_entry`, which calls the program's `main`. A create never waits for the last
+incarnation: one that is still dying answers `-KOS_EAGAIN` (Stop 6). The init does not meet it: it creates
+a task again only once it has read `KOS_TASK_DEAD`.
+Finally `Walk::start` closes the badged copy: the watch is an entry of its own in the init's table, with its
+own hold on the notification, so the init does not need the copy any more.
 
 **Try it:** `break kickos::task_create_call`, `continue`. The first hit is the init creating
 `main` (the backtrace goes through `syscall_dispatch` from `svc_trampoline`), and
@@ -345,26 +347,30 @@ init does not need the capability any more.
 
 ```
 (gdb) p c->task->caps.chunks[0][1]
-$2 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watch_decl = 0 '\000', gen = 0, badge = 0}
+$2 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watched = 0 '\000', gen = 0, badge = 0}
 (gdb) p c->task->caps.chunks[0][2]
-$3 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watch_decl = 0 '\000', gen = 0, badge = 1}
+$3 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watched = 0 '\000', gen = 0, badge = 1}
 (gdb) p/x $P->tasks[3]
-$4 = {domain = 0x20002fb4, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x2000286c}, refcount = 0x1, creator_tag = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x81, watch_bit = 0xc0, sweeping = 0x0, image = 0x1, parent = 0x2, watch_notify = 0x1, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20010424, caps = {chunks = 0x200036d8, free_head = 0x2, width = 0x18, irq_live = 0x0}, authority = {...}}
+$4 = {domain = 0x200029f0, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x200025ac}, refcount = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x81, sweeping = 0x0, image = 0x1, owner = 0x2, watches = 0x203, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20010424, caps = {chunks = 0x200032a8, free_head = 0x2, width = 0x18, irq_live = 0x0}, ...}
 (gdb) p $P->threads[1].name
 $5 = "main", '\000' <repeats 11 times>
 (gdb) p/x $P->tasks[3].authority.v_._M_i
-$6 = 0x71
+$6 = 0x70
+(gdb) p/x c->task->caps.chunks[0][3]
+$7 = {obj = 0x0, obj_gen = 0x0, type = 0x6, rights = 0x0, watched = 0x3, gen = 0x0, badge = 0xc00}
 ```
 
-Slot 1 is the init's notification (type 6). Slot 2
+Slot 1 is the init's notification (type 5). Slot 2
 is the badged copy of the notification: its badge is stored as bit + 1, so `badge = 1` means
 bit 0. A declared task's record is fixed by its declaration, counted from the end of the task
 array (`decl_slot` in `kernel/task/task.cc`), so `main`, the first declaration, is in
-`tasks[3]`. That task has one member (`main`), was created by the thread whose kill tag is 1
-(root, slot 0), has its ceiling, is marked started (`0x80`), has its table of 24 slots, and carries the watch:
-`watch_bit` holds bit 0 with the events it asks for above it. `exit_status` starts at 130
+`tasks[3]`. That task has one member (`main`), is owned by the init's task (`owner` is its pool slot plus
+one), has its ceiling, is marked started (`0x81`), has its table of 24 slots, and heads the list of its
+watches: `0x203` is slot 3 of the table of `tasks[1]`, the init's, whose number plus one is in the high byte.
+Slot 3 is that watch (type 6): it watches `tasks[3]`, and its badge holds bit 0 with the events it asks for
+above it, `ENDED` and `DEAD`. `exit_status` starts at 130
 (`KOS_EXIT_CANCELLED`): a task whose members are all cancelled ends with that status. Root
-holds `0x3ff`; `main` holds `0x71`, the four bits its composition lists: memory (1), system
+holds `0x3ff`; `main` holds `0x70`, the three bits its composition lists: system
 (16), console (32) and tasks (64).
 
 **Why, and the contract:** [Reference: invariants, "App entry & init seam"](../reference/invariants.md#app-entry--init-seam),
@@ -438,7 +444,7 @@ Value returned is $4 = 0
 (gdb) p/x *out_cap
 $5 = 0x1
 (gdb) p $k->currents.cells[0]->task->caps.chunks[0][1]
-$6 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 15 '\017', watch_decl = 0 '\000', gen = 0, badge = 0}
+$6 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 15 '\017', watched = 0 '\000', gen = 0, badge = 0}
 (gdb) p $k->currents.cells[0]->task->caps.free_head
 $7 = 3
 (gdb) p/d $P->endpoints.arrays.refs[0]
@@ -456,7 +462,7 @@ head is the slot number plus one, so it named slot 1 before the call and names s
 ### Stop 6: a task is a declared instance with a creator
 **Where:** `kernel/syscall/syscall_thread.cc`, `task_create_call`, `task_create_locked`,
 `create_admit`, `decl_admit`, `task_build`; `kernel/task/task.cc`, `task_decl_state`,
-`task_decl_in_the_way`, `task_create_declared`, `task_handle`
+`task_create_declared`, `task_handle`
 
 A **task** is a group of threads that share one memory domain and live and die together: a
 fault in one ends the whole task ([Fault and kill](09-fault-and-kill.md)). A task is always an
@@ -472,11 +478,11 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
    request unless the caller is root, and every authority bit the declaration needs that the
    caller lacks: its own bits, and `AUTH_CONSOLE` for a task that takes the console, like `sink`. It also
    refuses a ceiling above the caller's.
-3. **Is the instance free?** `task_decl_state` asks `task_decl_in_the_way`:
+3. **Is the instance free?** `task_decl_state` tells:
 
 ```
         Task const& t = decl_slot(decl);
-        if (still_ending(&t))
+        if (task_ending(&t))
         {
             return -KOS_EAGAIN;
         }
@@ -486,17 +492,17 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
         }
 ```
 
-   The create never waits. A live instance answers `-KOS_EBUSY`. An instance whose last
+   The create does not wait. A live instance answers `-KOS_EBUSY`. An instance whose last
    incarnation has ended but is not yet dead answers `-KOS_EAGAIN`: one of its threads, a line it
-   held or a task it owned is not gone yet. A `KOS_WATCH_INSTANCE` watch reports when nothing is
-   in the way any more.
+   held or a task it owned is not gone yet. `KOS_TASK_DEAD` says that nothing of it is in the way
+   any more.
 
 4. **Stage the grants** (`grants_in`), and find the declaration's ready endpoint among
    them (`ready_endpoint`). A driver's windows and lines are its creator's to pass, as any
    program's.
 5. **Build the task** (`task_build`). `task_create_admit` checks `AUTH_TASKS` again and any
    memory grant. `task_create_declared` takes the declaration's own task record, ends the dead
-   incarnation's creator hold, picks the memory domain (`domain_for`), and records the creator.
+   incarnation's hold, picks the memory domain (`domain_for`), and records the owner.
    `main` passes no memory, so on this region-MPU board the task shares the default user domain
    (`domain_default_user`); on a board with page tables it would get an address space of its
    own ([The MMU](10-the-mmu.md)). Back in `task_build`, `task_sched_inherit` copies the
@@ -511,12 +517,12 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
 7. **Write the task's handle** (`task_handle`) to the caller, and for a declaration that serves the
    console end the hand-over its creator began (Stop 12), then start the entry thread.
 
-`creator_tag` records who created the task: only that thread may watch it or end it
-(`task_created_by`). A thread's tag is its pool index plus one. `task_handle` packs the slot
+`Task::owner` records the task that owns this one, the creator's: only its threads may watch it or end
+it (`task_resolve_owned`). It holds that task's pool index plus one. `task_handle` packs the slot
 index (plus one) and the generation into the `kos_task_t` handle.
 
 A task is not a capability. It is named by its own generational handle, and the authority to
-use that name is "I created it", checked by tag.
+use that name is "my task owns it".
 
 **Try it:** the second `task_create_call` is `main`'s.
 
@@ -533,13 +539,13 @@ Value returned is $3 = 0
 (gdb) p/x *$o
 $4 = 0x3
 (gdb) p/x $P->tasks[2]
-$5 = {domain = 0x20003244, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002c50}, refcount = 0x1, creator_tag = 0x2, gen = 0x0, prio_ceiling = 0xc, marks = 0x90, watch_bit = 0x0, sweeping = 0x0, image = 0x2, watch_notify = 0x0, watch_ep = 0x1, exit_status = 0x82, reent_seat = 0x20018000}
+$5 = {domain = 0x200029f0, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002674}, refcount = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x91, sweeping = 0x0, image = 0x2, owner = 0x4, watches = 0x0, watch_ep = 0x1, exit_status = 0x82, reent_seat = 0x20018000, ...}
 ```
 
 `finish` lands in `syscall_body`. The handle is 3, which is slot 2: `sink`, the second
-declaration. The task has one member, its creator tag is 2 (`main` is pool slot 1), its domain
+declaration. The task has one member, its owner is `main`'s task (slot 3, plus one), its domain
 is the same one `main`'s task uses, and it is marked started and serving the console
-(`0x90`). `watch_ep` names its ready endpoint, the one `main` granted.
+(`0x91`). `watch_ep` names its ready endpoint, the one `main` granted.
 
 **Why, and the contract:** [Reference: architecture, "Memory domains (the isolation unit)"](../reference/architecture.md#memory-domains-the-isolation-unit),
 [Reference: porting, "Fault-isolation contract"](../reference/porting.md#fault-isolation-contract-a-faulting-thread-takes-its-task-and-nothing-beyond)
@@ -850,11 +856,11 @@ $1 = kickos::CapType::CAP_ENDPOINT
 (gdb) p need
 $2 = 1 '\001'
 (gdb) p c->task->caps.chunks[0][1]
-$3 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 1 '\001', watch_decl = 0 '\000', gen = 0, badge = 0}
+$3 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 1 '\001', watched = 0 '\000', gen = 0, badge = 0}
 (gdb) p/x c->task->authority.v_._M_i
 $4 = 0x0
 (gdb) p c->task->caps.chunks[0][0]
-$5 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 0}
+$5 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watched = 0 '\000', gen = 1, badge = 0}
 (gdb) bt 4
 #0  kickos::cap_resolve_e (c=c@entry=0x20002b00 <...>, cap_handle=cap_handle@entry=1, want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=1 '\001', ...)
 #1  0x00008034 in kickos::endpoint_recv_locked (ask=<synthetic pointer>..., c=0x20002b00 <...>, cap=1, ...)
@@ -919,9 +925,9 @@ Value returned is $3 = 0
 (gdb) p/d $P->endpoints.arrays.refs[0]
 $4 = 3
 (gdb) p 'kickos::(anonymous namespace)::g_cap_all'.per_instance[0].stdout_entry
-$5 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 2 '\002', watch_decl = 0 '\000', gen = 0, badge = 16777216}
+$5 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 2 '\002', watched = 0 '\000', gen = 0, badge = 16777216}
 (gdb) p $k->currents.cells[0]->task->caps.chunks[0][0]
-$6 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 0}
+$6 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watched = 0 '\000', gen = 1, badge = 0}
 ```
 
 The entry is a send-only (`SIGNAL`, 2) copy of endpoint 0, which has one more reference, and
@@ -997,13 +1003,13 @@ slot 2 is reused, its new handle is `0x00010002`, not 2.
 (gdb) p cap_handle
 $1 = 2
 (gdb) p c->task->caps.chunks[0][2]
-$2 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watch_decl = 0 '\000', gen = 0, badge = 1}
+$2 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watched = 0 '\000', gen = 0, badge = 1}
 (gdb) p c->task->caps.free_head
 $3 = 4
 (gdb) finish
 Value returned is $4 = 0
 (gdb) p $k->currents.cells[0]->task->caps.chunks[0][2]
-$5 = {obj = 524292, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 1}
+$5 = {obj = 524292, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watched = 0 '\000', gen = 1, badge = 1}
 (gdb) p $k->currents.cells[0]->task->caps.free_head
 $6 = 4
 ```
@@ -1050,7 +1056,7 @@ carries one.
 (gdb) p/x mask
 $1 = 0xe
 (gdb) p c->task->caps.chunks[0][1]
-$2 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 15 '\017', watch_decl = 0 '\000', gen = 0, badge = 0}
+$2 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 15 '\017', watched = 0 '\000', gen = 0, badge = 0}
 (gdb) p $P->endpoints.slots[0].recv_holders
 $3 = 2 '\002'
 (gdb) p $P->endpoints.slots[0].handout_holders
@@ -1058,7 +1064,7 @@ $4 = 1 '\001'
 (gdb) finish
 Value returned is $5 = 0
 (gdb) p $k->currents.cells[0]->task->caps.chunks[0][1]
-$6 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 14 '\016', watch_decl = 0 '\000', gen = 0, badge = 0}
+$6 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 14 '\016', watched = 0 '\000', gen = 0, badge = 0}
 (gdb) p $P->endpoints.slots[0].recv_holders
 $7 = 1 '\001'
 (gdb) p $P->endpoints.slots[0].handout_holders
@@ -1110,4 +1116,4 @@ then the reference.
    Predict the answer, then stop in `cap_lookup` and print `cap_handle >> 16` and the slot's
    `gen` to see which comparison refuses it.
 4. **A second create.** Call `kos_task_create` for `sink` a second time while the first is
-   running. Predict the answer from `task_decl_in_the_way` (`-KOS_EBUSY` is -16).
+   running. Predict the answer from `task_decl_state` (`-KOS_EBUSY` is -16).

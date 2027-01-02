@@ -201,9 +201,8 @@ namespace
     {
         int obj = 0;
         Notification* const n = notification_for(w->task, &obj);
-        IrqLock lock;
         park_on_notification(w, n, 1u);
-        task_watch_arm(t, obj, 0u, KOS_TASK_ENDED, lock);
+        (void)watch_for(w, t, obj, 0u, KOS_TASK_ENDED);
     }
 
     struct Reuse
@@ -238,7 +237,7 @@ namespace
         join_task(g_reuse.successor, g_reuse.seated);
         int obj = 0;
         g_reuse.seated_watch = notification_for(g_reuse.successor->task, &obj);
-        task_watch_arm(g_reuse.seated, obj, 0u, KOS_TASK_ENDED, lock);
+        (void)watch_for(g_reuse.successor, g_reuse.seated, obj, 0u, KOS_TASK_ENDED);
     }
 
     // The creator running, holding a task whose one member is the victim.

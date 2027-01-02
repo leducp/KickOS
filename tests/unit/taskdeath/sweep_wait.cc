@@ -209,7 +209,7 @@ namespace kickos
             EXPECT_EQ(g_mid.pending, 0u) << "the dropped hold raised the death mid-sweep";
             EXPECT_EQ(waiter->wait_kind, WAIT_NONE) << "the last sweep did not wake the waiter";
             EXPECT_EQ(handed_to(waiter), 1u) << "the death was lost";
-            EXPECT_EQ(group->watch_notify, 0) << "the watch outlived the last sweep";
+            EXPECT_EQ(group->watches, 0) << "the watch outlived the last sweep";
         }
 
         TEST_F(SweepWait, a_hold_dropped_mid_sweep_keeps_the_lend_of_the_death_s_watch)
@@ -284,7 +284,7 @@ namespace kickos
             EXPECT_EQ(handed_to(waiter), 1u) << "the death went unreported";
             EXPECT_EQ(state_for_creator(group), -KOS_EBADF) << "the hold outlived the death's report";
             EXPECT_NE(task_gen(group), gen) << "and the slot did not go with it";
-            EXPECT_EQ(group->watch_notify, 0) << "nor the watch";
+            EXPECT_EQ(group->watches, 0) << "nor the watch";
         }
 
         // A slot is seated again only once no member sweeps under it. Seated earlier, the

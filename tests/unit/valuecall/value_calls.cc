@@ -32,6 +32,7 @@ namespace
         char const* name;
         bool mints;
         std::function<int(uint32_t*)> make;
+        bool optional = false; // a null word asks for no value
     };
 
     Call const CALLS[] = {
@@ -40,9 +41,8 @@ namespace
         {"notify_create", true, [](uint32_t* w) { return kos_notify_create(w); }},
         {"notify_badge", true, [](uint32_t* w) { return kos_notify_badge(1, 2, w); }},
         {"irq_claim", true, [](uint32_t* w) { return kos_irq_claim(3, 0, w); }},
-        {"watch_instance", true,
-         [](uint32_t* w)
-         { return kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE, 1, 2, w); }},
+        {"watch_task", true, [](uint32_t* w) { return kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, 1, 2, w); },
+         true},
         {"frame_create", true, [](uint32_t* w) { return kos_frame_create(4096, w); }},
         {"aspace_self", true, [](uint32_t* w) { return kos_aspace_self(w); }},
         {"mem_count", false, [](uint32_t* w) { return kos_mem_count(KOS_MEM_FRAMES_FREE, w); }},
@@ -94,10 +94,17 @@ namespace
         EXPECT_EQ(word_[0], left);
     }
 
-    TEST_P(ValueCall, a_null_or_misaligned_word_is_refused_without_a_trap)
+    TEST_P(ValueCall, a_misaligned_word_is_refused_without_a_trap_and_a_null_one_where_the_value_is_asked_for)
     {
         g_result = kos_u64_join(0, ANSWER);
-        EXPECT_EQ(GetParam().make(nullptr), -KOS_EINVAL);
+        int null_word = -KOS_EINVAL;
+        if (GetParam().optional)
+        {
+            null_word = 0;
+        }
+        EXPECT_EQ(GetParam().make(nullptr), null_word);
+        EXPECT_EQ(g_traps, static_cast<int>(GetParam().optional));
+        g_traps = 0;
         uintptr_t const off = reinterpret_cast<uintptr_t>(word_) + 2u;
         EXPECT_EQ(GetParam().make(reinterpret_cast<uint32_t*>(off)), -KOS_EINVAL);
         EXPECT_EQ(g_traps, 0);

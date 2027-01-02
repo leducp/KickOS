@@ -47,7 +47,6 @@ namespace fake
         std::vector<Block> g_reservations;
         std::vector<Block> g_self_grants;
         uint32_t g_affinity = 0;
-        std::vector<uint16_t> g_retiring; // the declarations a past incarnation is in the way of
         std::string g_console;
         std::vector<kos_task_t> g_free_handles;
         int64_t g_stdout = -1;
@@ -134,7 +133,17 @@ namespace fake
                     lines++;
                 }
             }
-            peak(g_peaks.cap_slots, g_config.cap_reserved + static_cast<uint32_t>(g_table.size()));
+            uint32_t watches = 0;
+            for (Cap const& c : g_table)
+            {
+                if (g_objects[c.object].kind == Kind::WATCH)
+                {
+                    watches++;
+                }
+            }
+            uint32_t const slots = g_config.cap_reserved + static_cast<uint32_t>(g_table.size());
+            peak(g_peaks.cap_slots, slots);
+            peak(g_peaks.unwatched, slots - watches);
             peak(g_peaks.endpoints, endpoints);
             peak(g_peaks.notifications, notifications);
             peak(g_peaks.threads, threads);
@@ -346,44 +355,6 @@ namespace fake
                 }
             }
             return -1;
-        }
-
-        // A past incarnation in the way of a create: scripted retiring, or ended and not dead.
-        bool retiring(int decl)
-        {
-            for (uint16_t d : g_retiring)
-            {
-                if (d == decl)
-                {
-                    return true;
-                }
-            }
-            for (Task const& t : g_tasks)
-            {
-                if (t.decl == decl + 1 and not t.released and (t.state & KOS_TASK_ENDED) != 0u
-                    and (t.state & KOS_TASK_DEAD) == 0u)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        // Each armed INSTANCE watch on `decl` is raised once nothing is in the way of it any more.
-        void startable(int decl)
-        {
-            if (decl < 0 or retiring(decl))
-            {
-                return;
-            }
-            for (Object& o : g_objects)
-            {
-                if (o.kind == Kind::WATCH and o.decl == decl and o.refs != 0u and o.armed)
-                {
-                    o.armed = false;
-                    g_objects[static_cast<size_t>(o.binding)].pending |= 1u << o.bit;
-                }
-            }
         }
 
         Cap* find_cap(kos_cap_t cap)
@@ -614,18 +585,35 @@ namespace fake
                 return;
             }
             task.released = true;
+            // The record's end closes its watches.
+            size_t const at = static_cast<size_t>(&task - g_tasks.data());
+            for (size_t i = 0; i < g_table.size();)
+            {
+                size_t const object = g_table[i].object;
+                if (g_objects[object].kind != Kind::WATCH or g_objects[object].watched != at)
+                {
+                    i++;
+                    continue;
+                }
+                g_table.erase(g_table.begin() + static_cast<ptrdiff_t>(i));
+                drop_ref(object);
+            }
             if (g_config.reuse_handles)
             {
                 g_free_handles.push_back(task.handle);
             }
         }
 
-        // The watch, where it asks for any of `events`, the ones just reported.
+        // Each watch that asks for any of `events`, the ones just reported.
         void raise(Task const& task, uint32_t events)
         {
-            if (task.watch_object >= 0 and task.watch_badge >= 0 and (task.watch_events & events) != 0u)
+            size_t const at = static_cast<size_t>(&task - g_tasks.data());
+            for (Object const& o : g_objects)
             {
-                g_objects[static_cast<size_t>(task.watch_object)].pending |= 1u << task.watch_badge;
+                if (o.kind == Kind::WATCH and o.refs != 0u and o.watched == at and (o.events & events) != 0u)
+                {
+                    g_objects[static_cast<size_t>(o.binding)].pending |= 1u << o.bit;
+                }
             }
         }
 
@@ -696,7 +684,6 @@ namespace fake
         g_reservations.clear();
         g_self_grants.clear();
         g_affinity = 0u;
-        g_retiring.clear();
         g_console.clear();
         g_free_handles.clear();
         g_stdout = -1;
@@ -805,7 +792,6 @@ namespace fake
         task.state = task.state | KOS_TASK_ENDED | KOS_TASK_DEAD;
         raise(task, KOS_TASK_ENDED | KOS_TASK_DEAD);
         release_if_done(task);
-        startable(task.decl - 1);
     }
 
     void cancel(char const* name, int status)
@@ -823,7 +809,6 @@ namespace fake
         }
         raise(task, task.state & (KOS_TASK_ENDED | KOS_TASK_DEAD));
         release_if_done(task);
-        startable(task.decl - 1);
     }
 
     void stall(char const* name)
@@ -848,7 +833,6 @@ namespace fake
             raise(task, KOS_TASK_DEAD);
         }
         release_if_done(task);
-        startable(task.decl - 1);
     }
 
     void ready_all()
@@ -889,33 +873,6 @@ namespace fake
     void console_line(int line)
     {
         g_console_line = line;
-    }
-
-    void retire(char const* name)
-    {
-        int const decl = declaration(name);
-        if (decl < 0)
-        {
-            throw Panic{std::string{"fake: no declaration "} + name};
-        }
-        if (not retiring(decl))
-        {
-            g_retiring.push_back(static_cast<uint16_t>(decl));
-        }
-    }
-
-    void retired(char const* name)
-    {
-        int const decl = declaration(name);
-        for (size_t i = 0; i < g_retiring.size(); i++)
-        {
-            if (g_retiring[i] == decl)
-            {
-                g_retiring.erase(g_retiring.begin() + static_cast<ptrdiff_t>(i));
-                break;
-            }
-        }
-        startable(decl);
     }
 
     std::vector<Call> const& calls()
@@ -1058,9 +1015,6 @@ namespace fake
         Task task{};
         task.handle = static_cast<kos_task_t>((g_tasks.size() + 1u) << 8);
         task.creator = INIT_THREAD + 1u;
-        task.watch_object = -1;
-        task.watch_badge = -1;
-        task.watch_events = 0u;
         task.ready_object = -1;
         task.ceiling = KICKOS_PRIO_MAX;
         task.core_mask = 0xFFFFFFFFu;
@@ -1509,7 +1463,7 @@ static int create_declared(char const* program, struct kos_task_params const* pa
     {
         return finish(call, -KOS_EPERM);
     }
-    // kernel/task/task.cc, task_decl_in_the_way: a dying incarnation is retried, a live one busy.
+    // kernel/task/task.cc, task_decl_state: a dying incarnation is retried, a live one busy.
     for (Task const& live : g_tasks)
     {
         if (live.decl == decl + 1 and not live.released and (live.state & KOS_TASK_DEAD) == 0u)
@@ -1520,10 +1474,6 @@ static int create_declared(char const* program, struct kos_task_params const* pa
             }
             return finish(call, -KOS_EBUSY);
         }
-    }
-    if (retiring(decl))
-    {
-        return finish(call, -KOS_EAGAIN);
     }
     // A delegated capability's position in the create's list is its slot
     // (tools/compose/kickos_compose/emit.py, render_decls).
@@ -1673,9 +1623,6 @@ static int create_task(void* mem_base, uint32_t mem_size, uint32_t mem_flags, ui
         }
         task.granted = true;
     }
-    task.watch_object = -1;
-    task.watch_badge = -1;
-    task.watch_events = 0u;
     task.ready_object = -1;
     task.held = true;
     g_tasks.push_back(task);
@@ -1689,20 +1636,13 @@ static int create_task(void* mem_base, uint32_t mem_size, uint32_t mem_flags, ui
 
 // kernel/notify/watch.cc, watch_call: the spec, the kind's source, its authority and state, then
 // the notification and the kind's arm.
-static int watch_task(uint32_t events, uintptr_t source, kos_cap_t notify_cap)
+static int watch_task(uint32_t events, uintptr_t source, kos_cap_t notify_cap, kos_cap_t* out_watch)
 {
     Task* t = nullptr;
     int const err = resolve(static_cast<kos_task_t>(source), &t);
     if (err != 0)
     {
         return err;
-    }
-    if (events == 0u)
-    {
-        t->watch_object = -1;
-        t->watch_badge = -1;
-        t->watch_events = 0u;
-        return 0;
     }
     if ((events & KOS_TASK_READY) != 0u and t->ready_object < 0)
     {
@@ -1717,15 +1657,28 @@ static int watch_task(uint32_t events, uintptr_t source, kos_cap_t notify_cap)
     {
         return -KOS_EACCES;
     }
-    t->watch_object = static_cast<int64_t>(n->object);
-    t->watch_badge = n->badge;
-    if (t->watch_badge < 0)
+    if (table_full())
     {
-        t->watch_badge = 0;
+        return -KOS_EMFILE;
     }
-    t->watch_events = events;
-    // kernel/task/task.cc, task_watch_arm: what happened before the arming is raised as it arms.
-    raise(*t, t->state & (KOS_TASK_READY | KOS_TASK_DEAD | KOS_TASK_ENDED));
+    int bit = 0;
+    if (n->badge >= 0)
+    {
+        bit = static_cast<int>(n->badge);
+    }
+    size_t const notification = n->object;
+    size_t const object = make(Kind::WATCH);
+    g_objects[object].watched = static_cast<size_t>(t - g_tasks.data());
+    g_objects[object].bit = bit;
+    g_objects[object].events = events;
+    g_objects[object].binding = static_cast<int64_t>(notification);
+    g_objects[notification].refs++;
+    *out_watch = install(object, 0u, -1);
+    // kernel/task/task_watch.cc, task_watch_arm: what happened before the arming is raised as it arms.
+    if ((t->state & events) != 0u)
+    {
+        g_objects[notification].pending |= 1u << bit;
+    }
     return 0;
 }
 
@@ -1802,69 +1755,21 @@ static int watch_node(uint32_t events, uintptr_t source, kos_cap_t notify_cap)
     return 0;
 }
 
-// kernel/notify/watch.cc, the INSTANCE kind: armed only where a past incarnation is in the way.
-static int watch_instance(uint32_t events, uintptr_t source, kos_cap_t notify_cap,
-                          kos_cap_t* out_watch)
-{
-    if (events == 0u)
-    {
-        return -KOS_EINVAL;
-    }
-    int const decl = static_cast<int>(source);
-    if (source >= g_config.table->task_count)
-    {
-        return -KOS_ENOENT;
-    }
-    if (not retiring(decl))
-    {
-        return -KOS_EALREADY;
-    }
-    Cap const* const note = find_cap(notify_cap);
-    if (note == nullptr or g_objects[note->object].kind != Kind::NOTIFY)
-    {
-        return -KOS_EBADF;
-    }
-    if ((note->rights & KOS_CAP_SIGNAL) == 0u)
-    {
-        return -KOS_EACCES;
-    }
-    if (table_full())
-    {
-        return -KOS_EMFILE;
-    }
-    size_t const notification = note->object;
-    int bit = 0;
-    if (note->badge >= 0)
-    {
-        bit = static_cast<int>(note->badge);
-    }
-    size_t const object = make(Kind::WATCH);
-    g_objects[object].decl = decl;
-    g_objects[object].bit = bit;
-    g_objects[object].armed = true;
-    g_objects[object].binding = static_cast<int64_t>(notification);
-    g_objects[notification].refs++;
-    *out_watch = install(object, 0u, -1);
-    return 0;
-}
-
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
               kos_cap_t* out_watch)
 {
     // args[5] is the handle written at out_watch, KOS_CAP_NONE where none is.
     size_t const call = record("kos_watch", {kind, events, source, notify_cap, 0u, KOS_CAP_NONE});
-    if (out_watch != nullptr)
+    kos_cap_t unwanted = KOS_CAP_NONE;
+    if (out_watch == nullptr)
     {
-        *out_watch = KOS_CAP_NONE;
+        out_watch = &unwanted;
     }
+    *out_watch = KOS_CAP_NONE;
     int const rc = scripted(call);
     if (rc != 1)
     {
         return finish(call, rc);
-    }
-    if (kind == KOS_WATCH_INSTANCE and out_watch == nullptr)
-    {
-        return finish(call, -KOS_EINVAL);
     }
     uint32_t defined = 0u;
     if (kind == KOS_WATCH_TASK)
@@ -1875,27 +1780,19 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
     {
         defined = KOS_IRQ_FIRED;
     }
-    else if (kind == KOS_WATCH_INSTANCE)
-    {
-        defined = KOS_INSTANCE_STARTABLE;
-    }
     else if (kind == KOS_WATCH_NODE)
     {
         defined = KOS_NODE_STOPPED;
     }
-    if (defined == 0u or (events & ~defined) != 0u)
+    if (defined == 0u or (events & ~defined) != 0u or (kind == KOS_WATCH_TASK and events == 0u))
     {
         return finish(call, -KOS_EINVAL);
     }
-    if (kind == KOS_WATCH_INSTANCE)
-    {
-        int const armed = watch_instance(events, source, notify_cap, out_watch);
-        g_calls[call].args[5] = *out_watch;
-        return finish(call, armed);
-    }
     if (kind == KOS_WATCH_TASK)
     {
-        return finish(call, watch_task(events, source, notify_cap));
+        int const armed = watch_task(events, source, notify_cap, out_watch);
+        g_calls[call].args[5] = *out_watch;
+        return finish(call, armed);
     }
     if (kind == KOS_WATCH_NODE)
     {
@@ -2300,7 +2197,7 @@ int kos_task_kill(kos_task_t task)
         return finish(call, err);
     }
     // Every member stops, and the creator's hold goes at the death: until every member is swept
-    // the handle still names the task, and the watch reports the end and the death.
+    // the handle still names the task, and its watches report the end and the death.
     uint32_t const before = t->state;
     if ((before & KOS_TASK_DEAD) != 0u)
     {
@@ -2315,7 +2212,6 @@ int kos_task_kill(kos_task_t task)
     }
     raise(*t, t->state & ~before & (KOS_TASK_ENDED | KOS_TASK_DEAD));
     release_if_done(*t);
-    startable(t->decl - 1);
     return finish(call, 0);
 }
 

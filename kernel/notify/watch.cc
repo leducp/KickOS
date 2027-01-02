@@ -9,8 +9,8 @@
 #include <kickos/irq.h>
 #include <kickos/irqlock.h>
 #include <kickos/notify.h>
-#include <kickos/start_watch.h>
 #include <kickos/task.h>
+#include <kickos/task_watch.h>
 
 #include <kickos/sys/abi.h>
 #include <kickos/sys/errno.h>
@@ -24,12 +24,11 @@ namespace kickos
             0u,
             KOS_TASK_READY | KOS_TASK_DEAD | KOS_TASK_ENDED,
             KOS_IRQ_FIRED,
-            KOS_INSTANCE_STARTABLE,
             KOS_NODE_STOPPED,
         };
         constexpr uint32_t WATCH_KIND_COUNT = sizeof(WATCH_EVENTS) / sizeof(WATCH_EVENTS[0]);
-        static_assert(KOS_WATCH_TASK == 1 and KOS_WATCH_IRQ == 2 and KOS_WATCH_INSTANCE == 3
-                          and KOS_WATCH_NODE == 4 and WATCH_KIND_COUNT == 5,
+        static_assert(KOS_WATCH_TASK == 1 and KOS_WATCH_IRQ == 2 and KOS_WATCH_NODE == 3
+                          and WATCH_KIND_COUNT == 4,
                       "WATCH_EVENTS is indexed by enum kos_watch_kind");
         constexpr uint32_t WATCH_FLAGS_MASK = 0xFFu;
 
@@ -58,7 +57,8 @@ namespace kickos
             return 0;
         }
 
-        int watch_task(Thread* c, uint32_t events, uint32_t source, uint32_t notify_cap, Held held)
+        int watch_task(Thread* c, uint32_t events, uint32_t source, uint32_t notify_cap,
+                       uint32_t* out_cap, Held held)
         {
             int err = 0;
             Task* const t = task_resolve_owned(c, static_cast<kos_task_t>(source), &err);
@@ -66,24 +66,17 @@ namespace kickos
             {
                 return -err;
             }
-            if (events == 0)
-            {
-                task_watch_disarm(t, held);
-                return 0;
-            }
             if ((events & KOS_TASK_READY) != 0 and not task_watch_ready_named(t))
             {
                 return -KOS_EINVAL;
             }
-            // Resolved before the old watch goes, so a refused re-arm keeps it.
             Target to{};
             int const rc = target_of(c, notify_cap, CAP_SIGNAL, &to);
             if (rc != 0)
             {
                 return rc;
             }
-            task_watch_arm(t, to.obj, to.bit, events, held);
-            return 0;
+            return task_watch_arm(c, t, to.obj, to.bit, events, out_cap, held);
         }
 
         int watch_irq(Thread* c, uint32_t events, uint32_t source, uint32_t notify_cap)
@@ -111,31 +104,6 @@ namespace kickos
                 return rc;
             }
             return irq_watch_arm(b, to.n, to.obj, to.bit);
-        }
-
-        int watch_instance(Thread* c, uint32_t decl, uint32_t notify_cap, uint32_t* out_cap,
-                           Held held)
-        {
-            int const rc = instance_watch_admit(c, decl);
-            if (rc != 0)
-            {
-                return rc;
-            }
-#if KICKOS_KERNEL_CORES > 1
-            // As the create's admission: a grace period that has elapsed is reclaimed first.
-            irq_retire_drain();
-#endif
-            if (task_decl_clear(decl, c))
-            {
-                return -KOS_EALREADY;
-            }
-            Target to{};
-            int const trc = target_of(c, notify_cap, CAP_SIGNAL, &to);
-            if (trc != 0)
-            {
-                return trc;
-            }
-            return start_watch_arm(c, decl, to.obj, to.bit, out_cap, held);
         }
 
         int watch_node(Thread* c, uint32_t events, uint32_t node, uint32_t notify_cap)
@@ -199,7 +167,7 @@ namespace kickos
         {
             return -KOS_EINVAL;
         }
-        if (events == 0 and kind == KOS_WATCH_INSTANCE)
+        if (events == 0 and kind == KOS_WATCH_TASK)
         {
             return -KOS_EINVAL;
         }
@@ -213,15 +181,11 @@ namespace kickos
         {
             case KOS_WATCH_TASK:
             {
-                return watch_task(c, events, handle, notify_cap, lock);
+                return watch_task(c, events, handle, notify_cap, out_cap, lock);
             }
             case KOS_WATCH_IRQ:
             {
                 return watch_irq(c, events, handle, notify_cap);
-            }
-            case KOS_WATCH_INSTANCE:
-            {
-                return watch_instance(c, handle, notify_cap, out_cap, lock);
             }
             case KOS_WATCH_NODE:
             {

@@ -954,7 +954,7 @@ uint64_t syscall_body(uintptr_t nr,
         case KOS_SYS_WATCH:
         {
             // UNGATED by authority: each kind gates on its source (watch.cc).
-            uint32_t h = 0; // which no kind but INSTANCE writes: the answer is then a status alone
+            uint32_t h = 0; // which no kind but TASK writes: the answer is then a status alone
             int const rc = watch_call(sched::current(), static_cast<uint32_t>(a0), a1,
                                       static_cast<uint32_t>(a2), &h);
             return answer(rc, h);

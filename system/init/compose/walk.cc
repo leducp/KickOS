@@ -210,7 +210,6 @@ namespace kickos::init
             r.endpoint = KOS_CAP_NONE;
             r.hold = KOS_CAP_NONE;
             r.notify = KOS_CAP_NONE;
-            r.startwait = KOS_CAP_NONE;
             r.block = nullptr;
             r.status = nullptr;
             r.deaths = 0u;
@@ -318,32 +317,6 @@ namespace kickos::init
         return kos_watch(KOS_WATCH_TASK, events, handle, copy, nullptr);
     }
 
-    int Walk::park(uint16_t i, kos_cap_t copy)
-    {
-        // Written KOS_CAP_NONE on every refusal.
-        int const rc = kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE, i, copy,
-                                 &record(i).startwait);
-        if (rc == -KOS_EALREADY)
-        {
-            return 0;
-        }
-        if (rc != 0)
-        {
-            return rc;
-        }
-        return PARKED;
-    }
-
-    void Walk::unpark(uint16_t i)
-    {
-        TaskRecord& r = record(i);
-        if (r.startwait != KOS_CAP_NONE)
-        {
-            close(r.startwait, "kos_handle_close of the instance watch", i);
-            r.startwait = KOS_CAP_NONE;
-        }
-    }
-
     void Walk::scan()
     {
         // A start that failed in this wake waits out its pause first.
@@ -366,40 +339,20 @@ namespace kickos::init
     void Walk::start(uint16_t i)
     {
         TaskRecord& r = record(i);
-        kos_cap_t copy = KOS_CAP_NONE;
-        check(kos_notify_badge(notify_, i % 32u, &copy), "kos_notify_badge", i);
-
         kos_task_t handle = KOS_TASK_NONE;
         char const* step = nullptr;
-        int rc = attempt(i, &step, &handle);
-        if (rc == -KOS_EAGAIN or rc == -KOS_EBUSY)
-        {
-            // Its last incarnation may be in the way: members or bindings. Where nothing
-            // is, one more try is final.
-            step = "kos_watch";
-            rc = park(i, copy);
-            if (rc == 0)
-            {
-                rc = attempt(i, &step, &handle);
-            }
-        }
-        if (rc == 0)
-        {
-            // The task runs already: a watch armed after its end or its readiness reports it, and
-            // a refused one would leave its death unreported.
-            check(watch(i, handle, copy), "kos_watch", i);
-        }
-        close(copy, "kos_handle_close of the badged copy", i);
-        if (rc == PARKED)
-        {
-            r.phase = Phase::STARTWAIT;
-            return;
-        }
+        int const rc = attempt(i, &step, &handle);
         if (rc != 0)
         {
             failed(i, handle, step, rc);
             return;
         }
+        // The task runs already: a watch armed after its end or its readiness reports it, and a
+        // refused one would leave its death unreported.
+        kos_cap_t copy = KOS_CAP_NONE;
+        check(kos_notify_badge(notify_, i % 32u, &copy), "kos_notify_badge", i);
+        check(watch(i, handle, copy), "kos_watch", i);
+        close(copy, "kos_handle_close of the badged copy", i);
         r.handle = handle;
         r.phase = Phase::RUNNING;
         narrow_crossing(i, r.restarts_left != 0u);
@@ -752,8 +705,7 @@ namespace kickos::init
 
     void Walk::failed(uint16_t i, kos_task_t handle, char const* step, int rc)
     {
-        // Killed before it is reported: a console driver's failed start may still hold stdout. A
-        // restart waits on the instance's watch while its members are still sweeping.
+        // Killed before it is reported: a console driver's failed start may still hold stdout.
         if (handle != KOS_TASK_NONE)
         {
             check(kos_task_kill(handle), "kos_task_kill", i);
@@ -797,13 +749,6 @@ namespace kickos::init
             TaskRecord& r = record(i);
             if (((bits >> (i % 32u)) & 1u) == 0u)
             {
-                continue;
-            }
-            // The bit may be another source's, and the next start then arms again.
-            if (r.phase == Phase::STARTWAIT)
-            {
-                unpark(i);
-                r.phase = Phase::WAITING;
                 continue;
             }
             if (r.handle == KOS_TASK_NONE)

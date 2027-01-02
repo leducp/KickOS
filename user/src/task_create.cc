@@ -134,16 +134,6 @@ namespace
             reinterpret_cast<uintptr_t>(out), reinterpret_cast<uintptr_t>(a->argv), a->lens));
     }
 
-    // Whether instance `decl` is what refused: live, dying, started for good or not this caller's.
-    // The same codes also answer the parameters, a budget and a pool. The watch for an instance to
-    // come free tells them apart ahead of missing its notification.
-    bool taken(int decl)
-    {
-        kos_cap_t watch = KOS_CAP_NONE;
-        return kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE, static_cast<uintptr_t>(decl),
-                         KOS_CAP_NONE, &watch) != -KOS_EALREADY;
-    }
-
     int create_named(char const* program, kos_task_params const* params, kos_task_t* out)
     {
         if (program == nullptr or not usable(params, alignof(kos_task_params)))
@@ -171,7 +161,7 @@ namespace
                 rc = create(i, own, params, out);
             }
             if (rc == 0 or params->instance != nullptr
-                or (rc != -KOS_EAGAIN and rc != -KOS_EBUSY and rc != -KOS_EPERM) or not taken(i))
+                or (rc != -KOS_EAGAIN and rc != -KOS_EBUSY and rc != -KOS_EPERM))
             {
                 return rc;
             }
@@ -184,11 +174,6 @@ namespace
         }
         return refused;
     }
-}
-
-int kos_instance_find(char const* program, char const* instance)
-{
-    return find_from(0, program, instance);
 }
 
 int kos_task_create(char const* program, struct kos_task_params const* params, kos_task_t* out_task)

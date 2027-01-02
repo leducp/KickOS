@@ -63,7 +63,7 @@ More images appear later: `faultsurvive_ovf` and `pspguard_below` (Stop 3), `sel
 
 ### Stop 1: the victim gets a task of its own
 **Where:** `user/apps/common/faultsurvive/main.cc`, `main`;
-`user/apps/common/include/kickos/apps/peer_run.h`, `create_peer`, `wait_dead`;
+`user/apps/common/include/kickos/apps/peer_run.h`, `wait_dead`;
 `kernel/syscall/syscall_thread.cc`, `task_create_call`
 
 The unit a fault kills is the **task**, not the thread. The threads of one task share one
@@ -80,7 +80,7 @@ thread in a task of its own. Here the faulter is a declared program, and `main` 
         // ...
         kos::print("[fs] spawning the faulter\n");
         kos_task_t victim = KOS_TASK_NONE;
-        rc = kickos::apps::create_peer(KICKOS_FS_PEER, params, &victim);
+        rc = kos_task_create(KICKOS_FS_PEER, &params, &victim);
         // ...
         int status = 0;
         do
@@ -90,8 +90,6 @@ thread in a task of its own. Here the faulter is a declared program, and `main` 
         (void)kos_task_kill(victim);
 ```
 
-`create_peer` is `kos_task_create`, retried through a `KOS_WATCH_INSTANCE` watch while the
-create answers `-KOS_EAGAIN` for an instance whose last incarnation is still dying.
 `wait_dead` reads `kos_task_state` and sleeps a millisecond between reads until the task is
 `DEAD`. [Spawn and capabilities](08-spawn-and-caps.md) walked the create. Here, notice only
 that `main` is the task's creator, which is what lets it read the task's state and release it
@@ -115,11 +113,11 @@ Value returned is $2 = 0
 (gdb) p/x *$o
 $3 = 0x3
 (gdb) p/x $P->tasks[2]
-$4 = {domain = 0x20003294, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002ca0}, refcount = 0x1, creator_tag = 0x2, gen = 0x0, prio_ceiling = 0xa, marks = 0x80, watch_bit = 0x0, sweeping = 0x0, image = 0x2, watch_notify = 0x0, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20018000}
+$4 = {domain = 0x200029f0, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002674}, refcount = 0x1, gen = 0x0, prio_ceiling = 0xa, marks = 0x81, sweeping = 0x0, image = 0x2, owner = 0x4, watches = 0x0, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20018000, ...}
 ```
 
-Task handle 3 is `tasks[2]`: one member, its ceiling the declaration's 10, created by `main`
-(kill tag 2), started (`0x80`), and no watch.
+Task handle 3 is `tasks[2]`: one member, its ceiling the declaration's 10, owned by `main`'s task
+(slot 3, plus one), started (`0x81`), and no watch.
 
 **Why, and the contract:** [Reference: porting, "Fault-isolation contract"](../reference/porting.md#fault-isolation-contract-a-faulting-thread-takes-its-task-and-nothing-beyond)
 ("The rule"), [Reference: invariants, `fault-kills-the-unprivileged-thread-task`](../reference/invariants.md)
@@ -594,7 +592,7 @@ its id in the word, and the next thread to take it finds that id dead and is tol
 (gdb) p emptied->caps.width
 $1 = 24
 (gdb) p *emptied->caps.chunks[0]@2
-$2 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 0}, {obj = 1572867, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
+$2 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watched = 0 '\000', gen = 1, badge = 0}, {obj = 1572867, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watched = 0 '\000', gen = 0, badge = 0}}
 (gdb) p c->held_list
 $3 = (kickos::WordRecord *) 0x0 <g_isr_vector>
 (gdb) p $k->word_active
@@ -662,13 +660,14 @@ The task has no member left, and its marks go from started and `ENDED` (136) to 
 
 ### Stop 9: whoever watches is told
 **Where:** `kernel/notify/watch.cc`, `watch_call`, `watch_task`; `kernel/task/task.cc`,
-`mark_ended`, `watch_raise`, `task_state_call`; `system/init/compose/walk.cc`, `Walk::wake`,
+`mark_ended`, `task_state_call`; `kernel/task/task_watch.cc`, `task_watch_raise`; `system/init/compose/walk.cc`, `Walk::wake`,
 `Walk::death`, `Walk::end`
 
 `faulter`'s task has no watch: `main` reads its state. The init, though, watches every task
-it starts ([Spawn and capabilities, Stop 4](08-spawn-and-caps.md)): `kos_watch` stores a
-notification and a bit in the task, and `watch_raise` sets that bit whenever the task ends,
-dies, or becomes ready, as the watch asked. The init sleeps in `kos_notify_wait`, and the bit
+it starts ([Spawn and capabilities, Stop 4](08-spawn-and-caps.md)): `kos_watch` puts an entry in the
+init's table, which names a notification, a bit and the events it asks for, and hangs it on the task's list.
+`task_watch_raise` walks that list whenever the task ends, dies or becomes ready, and sets the bit of each
+watch that asked. The init sleeps in `kos_notify_wait`, and the bit
 wakes it.
 
 `faulter`'s death does not touch the init. To see the watch fire, use `fault`
@@ -709,20 +708,21 @@ A supervisor written by hand does the same with its own notification.
 (gdb) break kickos::sched::start
 (gdb) continue
 (gdb) set $k = &kickos::detail::g_instance.per_instance[0]
+(gdb) set $P = &kickos::kickos_kernel_pools
 (gdb) delete
 (gdb) break kickos::task_end
 (gdb) continue
-(gdb) p t->watch_notify
-$1 = 1
-(gdb) p/x t->watch_bit
-$2 = 0xc0
-(gdb) break kickos::notify_raise
+(gdb) p/x t->watches
+$1 = 0x203
+(gdb) p/x $P->tasks[1].caps.chunks[0][3]
+$2 = {obj = 0x0, obj_gen = 0x0, type = 0x6, rights = 0x0, watched = 0x2, gen = 0x0, badge = 0xc00}
+(gdb) break kickos::notify_raise_deferred
 (gdb) continue
 (gdb) bt 4
-#0  kickos::notify_raise (n=0x20002dec <...>, bit=1) at .../kernel/notify/notify.cc:187
-#1  0x000032c6 in kickos::task_end (t=0x20002d44 <...>, code=139, latch=true, held=...) at .../kernel/task/task.cc:570
-#2  0x0000c83c in kickos::sched::exit_current (code=code@entry=139, cause=cause@entry=kickos::sched::EXIT_FAULTED, held=held@entry=0x0 <g_isr_vector>) at .../kernel/sched/sched.cc:945
-#3  0x000050d6 in kickos_thread_fault_exit () at .../kernel/init/fault.cc:403
+#0  kickos::notify_raise_deferred (n=0x20002698 <...>, bit=1) at .../kernel/notify/notify.cc:231
+#1  0x0000cae0 in kickos::task_watch_raise (t=t@entry=0x20002558 <...>, events=events@entry=8, held=...) at .../kernel/task/task_watch.cc:184
+#2  0x00005186 in kickos::(anonymous namespace)::mark_ended (t=t@entry=0x20002558 <...>, code=code@entry=139, latch=latch@entry=true, held=...) at .../kernel/task/task.cc:209
+#3  0x00005264 in kickos::task_end (t=0x20002558 <...>, code=139, latch=true, held=...) at .../kernel/task/task.cc:605
 (gdb) delete
 (gdb) break kickos::task_state_call
 (gdb) continue
@@ -737,8 +737,8 @@ $5 = 139
 [Inferior 1 (process 1) exited with code 0213]
 ```
 
-`mark_ended` and `watch_raise` are inlined into `task_end`. `watch_bit` holds the bit, 0, in its
-low bits, and `bit=1` is the mask `1u << 0`. The init (running as root) reads state 12,
+`t->watches` names the watch, entry 3 of the init's table (`tasks[1]`). Its badge holds the bit, 0, in its
+low byte and the events above it, `bit=1` is the mask `1u << 0`, and `events=8` is `ENDED`. The init (running as root) reads state 12,
 `DEAD | ENDED`, and status 139. gdb prints the exit code in octal: `0213` is 139.
 
 **Why, and the contract:** [Reference: invariants, "App entry & init seam"](../reference/invariants.md#app-entry--init-seam),
@@ -757,7 +757,7 @@ resolving.
 Then `main` prints its line and returns 0, which ends the system.
 
 The task is not a capability, so this is not a `handle_close`. It is the creator's authority,
-checked by `task_created_by`.
+checked by `task_resolve_owned`.
 
 **Try it:**
 
@@ -774,19 +774,20 @@ $1 = "main", '\000' <repeats 11 times>
 (gdb) p/x task
 $2 = 0x3
 (gdb) p/x $P->tasks[2]
-$3 = {domain = 0x20003294, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x0}, refcount = 0x0, creator_tag = 0x2, gen = 0x0, prio_ceiling = 0xa, marks = 0x8c, watch_bit = 0x0, sweeping = 0x0, image = 0x2, watch_notify = 0x0, watch_ep = 0x0, exit_status = 0x8b, reent_seat = 0x20018000}
+$3 = {domain = 0x0, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x0}, refcount = 0x0, gen = 0x0, prio_ceiling = 0xa, marks = 0x8d, sweeping = 0x0, image = 0x2, owner = 0x4, watches = 0x0, watch_ep = 0x0, exit_status = 0x8b, reent_seat = 0x20018000, ...}
 (gdb) finish
 Value returned is $4 = 0
 (gdb) p/x $P->tasks[2]
-$5 = {domain = 0x0, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x0}, refcount = 0x0, creator_tag = 0x0, gen = 0x1, prio_ceiling = 0xa, marks = 0x8c, watch_bit = 0x0, sweeping = 0x0, image = 0x2, watch_notify = 0x0, watch_ep = 0x0, exit_status = 0x8b, reent_seat = 0x20018000}
+$5 = {domain = 0x0, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x0}, refcount = 0x0, gen = 0x1, prio_ceiling = 0xa, marks = 0x8d, sweeping = 0x0, image = 0x2, owner = 0x0, watches = 0x0, watch_ep = 0x0, exit_status = 0x8b, reent_seat = 0x20018000, ...}
 (gdb) p $P->threads[2].state
 $6 = {v_ = kickos::ThreadState::EXITED}
 (gdb) continue
 [Inferior 1 (process 1) exited normally]
 ```
 
-Before the call the task is dead (`0x8c`: started, `DEAD`, `ENDED`) with exit status 139
-(`0x8b`). After it, the slot has no domain and no creator, and its generation is 1.
+Before the call the task is dead (`0x8d`: started, `DEAD`, `ENDED`) with exit status 139
+(`0x8b`), and its last thread has given its domain back. After it, the slot has no owner, and its
+generation is 1.
 `faulter`'s pool slot (2) is EXITED, waiting for the next spawn to reclaim it. The program
 exits with status 0.
 

@@ -69,9 +69,7 @@ namespace harness
     // it reads from its own status block.
     kickos::init::StatusFields status(uint16_t task);
 
-    // The INSTANCE watches the walk armed, oldest first.
-    std::vector<fake::Call> instance_watches();
-    // The INSTANCE watches the init's table still holds.
+    // The TASK watches the init's table holds.
     size_t watches_held();
 
     // A test over one system, the scripted kernel reset for it by use().

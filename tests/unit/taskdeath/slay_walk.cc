@@ -230,10 +230,7 @@ namespace kickos
             g_watcher = seat_pool(2, PRIO_BELOW);
             int obj = 0;
             Notification* const n = notification_for(g_watcher->task, &obj);
-            {
-                IrqLock lock;
-                task_watch_arm(e.group, obj, 0u, KOS_TASK_ENDED, lock);
-            }
+            (void)watch_for(g_watcher, e.group, obj, 0u, KOS_TASK_ENDED);
             park_on_notification(g_watcher, n, 1u);
             Thread* const slayer = seat_pool(4, PRIO_WALKER);
             kernel().current(kickos_kernel_core()) = slayer;

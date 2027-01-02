@@ -80,7 +80,6 @@ namespace kickos
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, tasks);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, task_links);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, task_count);
-        KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, start_watches);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, decl_count);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, domains);
         KICKOS_POOL_LAYOUT_FIELD(h, KernelPools, domain_count);
@@ -272,7 +271,6 @@ namespace kickos
         uint16_t thread_gen[Threads] = {};
         uint16_t thread_gen_hi[Threads] = {};
         TaskLinks task_links[Tasks] = {};
-        uint16_t start_watches[pool_rows(Decls)] = {};
 
         // Whether a table of `width` slots holds a dynamic one, is whole chunks and fits a row and
         // the slab.
@@ -324,7 +322,6 @@ namespace kickos
             d.tasks = first->tasks;
             d.task_links = first->task_links;
             d.task_count = Tasks;
-            d.start_watches = first->start_watches;
             d.decl_count = Decls;
             d.domains = first->domains;
             d.domain_count = Domains;

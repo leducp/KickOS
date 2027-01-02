@@ -1202,7 +1202,7 @@ namespace kickos
         if (c->task != nullptr and c->task->watch_ep != 0
             and (c->task->marks & KOS_TASK_READY) == 0)
         {
-            Thread* const watcher = task_note_receive(c->task, cap_lookup(c, cap)->obj);
+            Thread* const watcher = task_note_receive(c->task, cap_lookup(c, cap)->obj, dw->held());
             if (watcher != nullptr)
             {
                 dw->offer(watcher);

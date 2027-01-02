@@ -6,10 +6,9 @@
 // again when its record drops, what another thread's call completed in an interrupt window
 // does to it, what a slain or a refused call leaves behind, and the syncs each mapping call
 // owes. The window is the seam's: a case acts there as the thread an interrupt would wake. A copy
-// staged for a declaration holds an INSTANCE watch on it until it leaves its stager.
+// staged for a declaration refuses another thread's create of it until it leaves its stager.
 
 #include <kickos/notify.h>
-#include <kickos/start_watch.h>
 #include <kickos/sync.h>
 #include <kickos/sys/init.h>
 #include <kickos/ustack.h>
@@ -3638,167 +3637,55 @@ namespace kickos
                 EXIT     // the stager's exit
             };
 
-            constexpr uint32_t WATCH_BIT = 5;
-
-            class SysPresyncWatch : public SysPresync
+            std::string unstage_name(::testing::TestParamInfo<Unstage> const& p)
             {
-              protected:
-                // The editor's create holds a copy of peer1's data staged, and main arms an
-                // INSTANCE watch on peer1 raising WATCH_BIT of a notification of its own.
-                void watch_while_staged()
-                {
-                    running() = g_editor;
-                    {
-                        IrqLock lock;
-                        presync_stage_image(1);
-                    }
-                    running() = g_main;
-                    ASSERT_NE(*task_image_stager(task_decl_record(1)), 0u) << "fixture: nothing staged";
-                    arm_watch();
-                }
+                constexpr char const* NAMES[] = {"begin", "release", "exit"};
+                return NAMES[static_cast<int>(p.param)];
+            }
 
-                // Main's INSTANCE watch on peer1, in whose way something is.
-                void arm_watch()
-                {
-                    ASSERT_EQ(notify_create(g_main, &note_), 0);
-                    uint32_t copy = KCAP_INVALID;
-                    ASSERT_EQ(notify_badge(g_main, note_, WATCH_BIT, &copy), 0);
-                    ASSERT_EQ(err(call_as(g_main, KOS_SYS_WATCH,
-                                          watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                          decl_named("peer1"), copy)),
-                              0)
-                        << "nothing was in the way of a create of peer1";
-                    ASSERT_EQ(pending(), 0u);
-                }
+            class SysPresyncStaged : public SysPresync, public ::testing::WithParamInterface<Unstage>
+            {
+            };
 
-                uint32_t pending() const
+            // Another thread's create of peer1 is refused for as long as the copy is staged, and no
+            // longer.
+            TEST_P(SysPresyncStaged, a_staged_copy_holds_back_another_create_until_it_leaves)
+            {
+                running() = g_editor;
                 {
                     IrqLock lock;
-                    int e = 0;
-                    Notification const* const n = static_cast<Notification*>(
-                        cap_resolve_e(g_main, note_, CapType::CAP_NOTIFY, 0, &e));
-                    if (n == nullptr)
-                    {
-                        return 0xDEADu;
-                    }
-                    return n->pending;
-                }
-
-                // At the first window past the build of peer1's task by the victim's create, main's watch,
-                // then the victim's end, or the refusal of its next pass.
-                static void cut_hook(uint32_t)
-                {
-                    if (running() != g_victim or record_of(g_victim).building == nullptr)
-                    {
-                        return;
-                    }
-                    on_window(nullptr);
+                    presync_stage_image(1);
+                    ASSERT_NE(*task_image_stager(task_decl_record(1)), 0u) << "fixture: nothing staged";
+                    EXPECT_EQ(task_decl_state(1), 0) << "the stager's own create";
                     running() = g_main;
-                    g_watch->arm_watch();
-                    running() = g_victim;
-                    if (g_watch->refused_)
-                    {
-                        refuse_map(true);
-                        return;
-                    }
-                    longjmp(g_slain, 1);
-                }
-
-                // The create of peer1 by a member of main's task, the victim, cut by cut_hook.
-                void cut_create(bool refused)
-                {
-                    uintptr_t const blk = reserve_only(LONG_PAGES * G);
-                    ASSERT_NE(blk, 0u);
-                    g_victim = spawn_member();
-                    ASSERT_NE(g_victim, nullptr);
-                    (void)task_params(EDIT_PARAMS, blk, LONG_PAGES * G, 0);
-                    sys_seam_reset();
-                    refused_ = refused;
-                    g_watch = this;
-                    on_window(cut_hook);
-                    if (setjmp(g_slain) == 0)
-                    {
-                        EXPECT_EQ(err(create_call(g_victim, 1, uva(EDIT_PARAMS, TASK_PARAMS_AT), uva(EDIT_OUT))),
-                                  -KOS_ENOMEM);
-                    }
-                    refuse_map(false);
-                }
-
-                static SysPresyncWatch* g_watch;
-                bool refused_ = false;
-
-                // A look taken inside the stager's call, as a doorbell pass interrupting it takes
-                // one, then the copy leaving it by `how`.
-                void unstage(Unstage how)
-                {
+                    EXPECT_EQ(task_decl_state(1), -KOS_EBUSY);
                     running() = g_editor;
-                    start_watch_poke();
-                    poked_inside_ = pending();
-                    if (how == Unstage::BEGIN)
+                }
+                if (GetParam() == Unstage::RELEASE)
+                {
+                    presync_release(false);
+                }
+                else
+                {
+                    IrqLock lock;
+                    if (GetParam() == Unstage::BEGIN)
                     {
-                        IrqLock lock;
                         (void)presync_begin();
-                    }
-                    else if (how == Unstage::RELEASE)
-                    {
-                        presync_release(false);
                     }
                     else
                     {
-                        IrqLock lock;
                         presync_exit();
                     }
-                    running() = g_main;
                 }
-
-                uint32_t note_ = KCAP_INVALID;
-                uint32_t poked_inside_ = 0xDEADu;
-            };
-
-            SysPresyncWatch* SysPresyncWatch::g_watch = nullptr;
-
-            TEST_F(SysPresyncWatch, a_create_refused_mid_passes_raises_the_watch_its_task_held)
-            {
-                cut_create(true);
                 running() = g_main;
-                EXPECT_EQ(pending(), 1u << WATCH_BIT);
-            }
-
-            TEST_F(SysPresyncWatch, a_creator_s_exit_taking_its_task_back_raises_the_watch_it_held)
-            {
-                cut_create(false);
-                running() = g_victim;
-                run_exit(KOS_EXIT_CANCELLED);
-                running() = g_main;
-                EXPECT_EQ(pending(), 1u << WATCH_BIT);
-            }
-
-            TEST_F(SysPresyncWatch, a_call_entering_with_the_copy_staged_raises_the_watch_it_held)
-            {
-                watch_while_staged();
-                unstage(Unstage::BEGIN);
-                EXPECT_EQ(poked_inside_, 0u) << "a look inside the stager's call took its copy as no one's";
+                IrqLock lock;
                 EXPECT_EQ(*task_image_stager(task_decl_record(1)), 0u);
-                EXPECT_EQ(pending(), 1u << WATCH_BIT) << "the copy left and the watch was not raised";
+                EXPECT_EQ(task_decl_state(1), 0);
             }
 
-            TEST_F(SysPresyncWatch, a_refused_call_releasing_the_copy_raises_the_watch_it_held)
-            {
-                watch_while_staged();
-                unstage(Unstage::RELEASE);
-                EXPECT_EQ(poked_inside_, 0u) << "a look inside the stager's call took its copy as no one's";
-                EXPECT_EQ(*task_image_stager(task_decl_record(1)), 0u);
-                EXPECT_EQ(pending(), 1u << WATCH_BIT) << "the copy left and the watch was not raised";
-            }
-
-            TEST_F(SysPresyncWatch, the_stager_s_exit_dropping_the_copy_raises_the_watch_it_held)
-            {
-                watch_while_staged();
-                unstage(Unstage::EXIT);
-                EXPECT_EQ(poked_inside_, 0u) << "a look inside the stager's call took its copy as no one's";
-                EXPECT_EQ(*task_image_stager(task_decl_record(1)), 0u);
-                EXPECT_EQ(pending(), 1u << WATCH_BIT) << "the copy left and the watch was not raised";
-            }
+            INSTANTIATE_TEST_SUITE_P(EachWay, SysPresyncStaged,
+                                     ::testing::Values(Unstage::BEGIN, Unstage::RELEASE, Unstage::EXIT),
+                                     unstage_name);
         }
     }
 }

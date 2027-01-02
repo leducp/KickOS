@@ -77,7 +77,7 @@ int main(int, char**)
     kos_task_params const params = {};
     kos_task_t plain = KOS_TASK_NONE;
     int status = 0;
-    if (kickos::apps::create_peer("conrestart_plain", params, &plain) != 0
+    if (kos_task_create("conrestart_plain", &params, &plain) != 0
         or kickos::apps::wait_dead(plain, &status, std::chrono::seconds{5}) != 0 or status != 0)
     {
         exit(7);

@@ -771,15 +771,18 @@ namespace
     INSTANTIATE_TEST_SUITE_P(
         Step, FailedStart,
         ::testing::Values(
-            FailedStep{"kos_thread_affinity", -KOS_EPERM, {"kos_thread_affinity", "kos_handle_close"}},
+            FailedStep{"kos_thread_affinity", -KOS_EPERM, {"kos_thread_affinity"}},
             FailedStep{"kos_irq_claim", -KOS_EPERM,
-                       {"kos_thread_affinity", "kos_irq_claim", "kos_thread_affinity", "kos_handle_close"}},
+                       {"kos_thread_affinity", "kos_irq_claim", "kos_thread_affinity"}},
             FailedStep{"kos_task_create", -KOS_ENOMEM,
                        {"kos_thread_affinity", "kos_irq_claim", "kos_task_create", "kos_handle_close",
-                        "kos_thread_affinity", "kos_handle_close"}}),
+                        "kos_thread_affinity"}},
+            FailedStep{"kos_task_create", -KOS_EAGAIN,
+                       {"kos_thread_affinity", "kos_irq_claim", "kos_task_create", "kos_handle_close",
+                        "kos_thread_affinity"}}),
         [](::testing::TestParamInfo<FailedStep> const& p)
         {
-            return std::string{p.param.fn};
+            return std::string{p.param.fn} + "_" + std::to_string(-p.param.result);
         });
 
     TEST_F(Walk, a_task_failing_every_start_is_restarted_while_its_count_lasts_then_dead_for_good)
@@ -802,240 +805,24 @@ namespace
         EXPECT_EQ(starts("health"), 1u);
     }
 
-    // --- a past incarnation in the way of a start --------------------------------------------
+    // --- the watch of each task --------------------------------------------------------------
 
-    TEST_F(Walk, a_create_answered_eagain_waits_on_its_instance_watch_then_starts_at_its_bit)
+    // One watch a life, which ends with the record of that life.
+    TEST_F(Walk, each_running_task_is_watched_once_whatever_its_restarts)
     {
         use("golden_arm64");
-        uint16_t const sensor = index("sensor");
-        fake::retire("sensor");
-        fake::script({[this, sensor]
+        size_t running = 0;
+        fake::script({step::ready_all(),
+                      [&running]
                       {
-                          kickos::init::TaskRecord const& r = harness::record(sensor);
-                          EXPECT_EQ(r.phase, kickos::init::Phase::STARTWAIT);
-                          EXPECT_NE(r.startwait, static_cast<kos_cap_t>(KOS_CAP_NONE));
-                          EXPECT_EQ(harness::watches_held(), 1u);
-                          for (fake::Object const& o : fake::objects())
-                          {
-                              if (o.kind == fake::Kind::WATCH)
-                              {
-                                  EXPECT_EQ(o.bit, static_cast<int>(sensor % 32u)) << "the task's own bit";
-                                  EXPECT_EQ(o.binding, static_cast<int64_t>(fake::init_notification()));
-                              }
-                          }
-                          EXPECT_EQ(starts("sensor"), 0u);
-                          StatusFields const s = status("sensor");
-                          EXPECT_EQ(s.state, kickos::init::STATUS_ALIVE) << "not dead for good";
-                          EXPECT_EQ(s.deaths, 0u);
-                          EXPECT_EQ(starts("app"), 1u) << "its user waited with it";
-                          fake::retired("sensor");
+                          running = harness::watches_held();
+                          fake::die("sensor");
                       },
-                      step::ready_all()});
+                      step::ready_all(), step::die("sensor"), step::ready_all()});
         expect_idle(run());
-
-        std::vector<fake::Call> const watches = harness::instance_watches();
-        ASSERT_EQ(watches.size(), 1u);
-        EXPECT_EQ(watches[0].args[0], KOS_WATCH_INSTANCE);
-        EXPECT_EQ(watches[0].args[1], KOS_INSTANCE_STARTABLE);
-        EXPECT_EQ(watches[0].args[2], index("sensor")) << "its number in the table";
-        EXPECT_EQ(watches[0].result, 0);
-        EXPECT_NE(watches[0].args[5], KOS_CAP_NONE);
-        EXPECT_EQ(starts("sensor"), 1u);
-        EXPECT_EQ(starts("app"), 1u);
-        StatusFields const s = status("sensor");
-        EXPECT_EQ(s.deaths, 0u);
-        EXPECT_EQ(s.restarts_left, 3u) << "no restart spent on the wait";
-        EXPECT_EQ(harness::watches_held(), 0u) << "the watch closed once its bit came";
-        EXPECT_EQ(fake::console(), "");
-        EXPECT_TRUE(fake::calls_of("kos_sleep_for").empty());
-    }
-
-    TEST_F(Walk, a_create_answered_eagain_with_nothing_in_the_way_is_tried_once_more)
-    {
-        use("golden_arm64");
-        fake::refuse_if("kos_task_create", -KOS_EAGAIN, 1,
-                        [](fake::Call const& c)
-                        {
-                            return c.text == "sensor";
-                        });
-        fake::script({step::ready_all()});
-        expect_idle(run());
-        std::vector<fake::Call> const watches = harness::instance_watches();
-        ASSERT_EQ(watches.size(), 1u);
-        EXPECT_EQ(watches[0].result, -KOS_EALREADY);
-        EXPECT_EQ(starts("sensor"), 1u);
-        EXPECT_EQ(status("sensor").deaths, 0u);
-        EXPECT_EQ(harness::watches_held(), 0u);
-        EXPECT_TRUE(fake::calls_of("kos_sleep_for").empty());
-    }
-
-    TEST_F(Walk, a_second_eagain_after_nothing_in_the_way_is_a_failed_start)
-    {
-        use("golden_arm64");
-        fake::refuse_if("kos_task_create", -KOS_EAGAIN, 2,
-                        [](fake::Call const& c)
-                        {
-                            return c.text == "sensor";
-                        });
-        fake::script({step::ready_all()});
-        expect_idle(run());
-        EXPECT_EQ(harness::instance_watches().size(), 1u) << "no watch for the retry's answer";
-        EXPECT_EQ(creates_of("sensor").size(), 3u) << "the create, its one retry, then the restart's";
-        StatusFields const s = status("sensor");
-        EXPECT_EQ(s.deaths, 1u);
-        EXPECT_EQ(s.restarts_left, 2u);
-        EXPECT_EQ(starts("sensor"), 1u);
-        EXPECT_NE(fake::console().find("init: `sensor` failed to start: kos_task_create answered -11\n"),
-                  std::string::npos)
-            << fake::console();
-        EXPECT_TRUE(fake::calls_of("kos_sleep_for").empty());
-    }
-
-    TEST_F(Walk, a_start_waiting_on_its_instance_watch_keeps_no_line)
-    {
-        use("alarm");
-        fake::retire("sensor");
-        fake::script({[this]
-                      {
-                          EXPECT_EQ(harness::record(index("sensor")).phase, kickos::init::Phase::STARTWAIT);
-                          EXPECT_EQ(creates_of("sensor").size(), 1u) << "its line claimed, its create refused";
-                          EXPECT_EQ(harness::watches_held(), 1u);
-                          for (fake::Cap const& c : fake::table())
-                          {
-                              EXPECT_NE(fake::objects()[c.object].kind, fake::Kind::LINE) << "nothing kept";
-                          }
-                          std::vector<fake::Call> const pins = fake::calls_of("kos_thread_affinity");
-                          ASSERT_FALSE(pins.empty());
-                          EXPECT_EQ(pins.back().args[1], 0u) << "unpinned";
-                          fake::retired("sensor");
-                      }});
-        expect_idle(run());
-        EXPECT_EQ(fake::calls_of("kos_irq_claim").size(), 2u);
-        std::vector<fake::Call> const watches = harness::instance_watches();
-        ASSERT_EQ(watches.size(), 1u);
-        EXPECT_EQ(watches[0].args[2], index("sensor"));
-        EXPECT_EQ(starts("sensor"), 1u);
-        EXPECT_EQ(status("sensor").deaths, 0u);
-        EXPECT_TRUE(fake::slays().empty());
-        EXPECT_EQ(harness::watches_held(), 0u);
-        EXPECT_TRUE(fake::calls_of("kos_sleep_for").empty());
-    }
-
-    TEST_F(Walk, a_claim_answered_eagain_twice_with_nothing_in_the_way_is_a_failed_start)
-    {
-        use("alarm");
-        fake::refuse("kos_irq_claim", -KOS_EAGAIN, 2);
-        expect_idle(run());
-        EXPECT_EQ(harness::instance_watches().size(), 1u);
-        EXPECT_EQ(harness::instance_watches()[0].result, -KOS_EALREADY);
-        EXPECT_EQ(fake::calls_of("kos_irq_claim").size(), 3u) << "the claim, its one retry, then the restart's";
-        EXPECT_TRUE(fake::slays().empty()) << "the claim comes before the task";
-        EXPECT_EQ(status("sensor").deaths, 1u);
-        EXPECT_EQ(starts("sensor"), 1u);
-        EXPECT_NE(fake::console().find("init: `sensor` failed to start: kos_irq_claim answered -11\n"),
-                  std::string::npos)
-            << fake::console();
-        EXPECT_TRUE(fake::calls_of("kos_sleep_for").empty());
-    }
-
-    TEST_F(Walk, a_start_failing_after_its_bit_leaves_no_watch_behind)
-    {
-        use("golden_arm64");
-        fake::retire("sensor");
-        fake::script({[]
-                      {
-                          fake::refuse_if("kos_task_create", -KOS_ENOMEM, 1,
-                                          [](fake::Call const& c)
-                                          {
-                                              return c.text == "sensor";
-                                          });
-                          fake::retired("sensor");
-                      },
-                      step::ready_all()});
-        expect_idle(run());
-        std::vector<fake::Call> const watches = harness::instance_watches();
-        ASSERT_EQ(watches.size(), 1u);
-        size_t closed = 0;
-        for (fake::Call const& c : fake::calls_of("kos_handle_close"))
-        {
-            if (c.args[0] == watches[0].args[5])
-            {
-                closed++;
-            }
-        }
-        EXPECT_EQ(closed, 1u);
-        EXPECT_EQ(harness::watches_held(), 0u);
-        StatusFields const s = status("sensor");
-        EXPECT_EQ(s.deaths, 1u) << "the failed start alone";
-        EXPECT_EQ(s.restarts_left, 2u);
-        EXPECT_EQ(starts("sensor"), 1u);
-    }
-
-    TEST_F(Walk, a_refused_instance_watch_is_a_failed_start)
-    {
-        use("golden_arm64");
-        fake::retire("sensor");
-        fake::refuse_if("kos_watch", -KOS_EMFILE, 1,
-                        [](fake::Call const& c)
-                        {
-                            return c.args[0] == KOS_WATCH_INSTANCE;
-                        });
-        fake::script({[]
-                      {
-                          fake::retired("sensor");
-                      },
-                      step::ready_all()});
-        expect_idle(run());
-        EXPECT_NE(fake::console().find("init: `sensor` failed to start: kos_watch answered -24\n"),
-                  std::string::npos)
-            << fake::console();
-        EXPECT_EQ(status("sensor").deaths, 1u);
-        EXPECT_EQ(starts("sensor"), 1u);
-        EXPECT_EQ(harness::watches_held(), 0u);
-    }
-
-    TEST_F(Walk, a_bit_another_source_raises_costs_one_more_attempt_which_arms_again)
-    {
-        use("golden_arm64");
-        uint16_t const sensor = index("sensor");
-        fake::retire("sensor");
-        fake::script({[sensor]
-                      {
-                          fake::raise_bit(sensor % 32u);
-                      },
-                      [this]
-                      {
-                          EXPECT_EQ(harness::record(index("sensor")).phase, kickos::init::Phase::STARTWAIT);
-                          EXPECT_EQ(harness::watches_held(), 1u) << "the first closed, the second held";
-                          fake::retired("sensor");
-                      },
-                      step::ready_all()});
-        expect_idle(run());
-        std::vector<fake::Call> const watches = harness::instance_watches();
-        ASSERT_EQ(watches.size(), 2u);
-        EXPECT_EQ(watches[0].result, 0);
-        EXPECT_EQ(watches[1].result, 0);
-        EXPECT_EQ(starts("sensor"), 1u);
-        EXPECT_EQ(status("sensor").deaths, 0u);
-        EXPECT_EQ(harness::watches_held(), 0u);
-    }
-
-    TEST_F(Walk, a_task_that_ends_the_system_waits_out_its_last_incarnation)
-    {
-        use("chain_ends");
-        fake::retire("top");
-        // late's death runs the end check while top, the task that ends the system, waits.
-        fake::script({step::ready_all(), step::ready_all(), step::ready_all(), step::die("late")});
-        Outcome const outcome = run();
-        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        EXPECT_EQ(harness::record(index("top")).phase, kickos::init::Phase::STARTWAIT);
-        EXPECT_EQ(status("top").state, kickos::init::STATUS_ALIVE);
-        EXPECT_EQ(status("late").state, 0u);
-        std::vector<fake::Call> const watches = harness::instance_watches();
-        ASSERT_EQ(watches.size(), 1u);
-        ASSERT_EQ(creates_of("top").size(), 1u);
-        EXPECT_EQ(watches[0].args[2], index("top"));
-        EXPECT_EQ(harness::watches_held(), 1u);
+        EXPECT_EQ(running, (*system_->table)->task_count);
+        EXPECT_EQ(starts("sensor"), 3u);
+        EXPECT_EQ(harness::watches_held(), running) << "a dead task's watch stayed";
     }
 
     struct Refusal

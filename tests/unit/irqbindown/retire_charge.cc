@@ -3,7 +3,8 @@
 //
 // Above one kernel core a released IRQ binding keeps its slot until no core can still be inside
 // a dispatch that read it, and the task that last held it pays for that slot until then. Its
-// notification it lets go of at once.
+// notification it lets go of at once. Only a drain past that dispatch reclaims: a pass inside it
+// does not, and a release that came later waits for a batch of its own.
 // Single-threaded: core one's dispatch entry runs the arm as core zero from inside its handler.
 
 #include "../common/seam_pools.h"
@@ -118,4 +119,66 @@ TEST_F(IrqRetireCharge, a_retiring_binding_holds_no_notification)
     peer_dispatch();
     ASSERT_TRUE(g_ran) << "the carrier handler never ran inside core one's dispatch entry";
     EXPECT_EQ(g_create_inside, 0) << "the whole budget is one, and the first is gone";
+}
+
+namespace
+{
+    constexpr int LINE_SECOND = LINE_CARRIER + 1;
+    constexpr int LINE_RELEASES = LINE_CARRIER + 2;
+
+    void nothing(void*)
+    {
+    }
+
+    bool retiring(int line)
+    {
+        IrqLock lock;
+        return irq_line_retiring(line);
+    }
+
+    bool g_first_inside = false;
+
+    // Inside core one's dispatch entry: a release by core zero, a pass of core one nested in the same
+    // dispatch, then a second release, behind the batch core one holds open.
+    void releases(void*)
+    {
+        g_core = 0;
+        {
+            IrqLock lock;
+            (void)handle_close(g_holder, g_line, lock);
+        }
+        dispatch_as(1);
+        {
+            IrqLock lock;
+            irq_retire_drain();
+        }
+        g_first_inside = retiring(LINE_A);
+        irq_detach(LINE_SECOND);
+        g_ran = true;
+        g_core = 1;
+    }
+}
+
+TEST_F(IrqRetireCharge, a_drain_inside_the_dispatch_that_holds_a_release_reclaims_nothing)
+{
+    seat_holder();
+    Thread* const peer = seat_pool(2, PRIO);
+    peer->affinity = 1u << 1;
+    (void)seat_idle_on(0, core_at(1));
+    testfix::seat_running_on(peer, core_at(1));
+    ASSERT_TRUE(irq_attach(LINE_SECOND, nothing, nullptr));
+    ASSERT_TRUE(irq_attach(LINE_RELEASES, releases, nullptr));
+    g_core = 1;
+    kickos_isr_irq(LINE_RELEASES);
+    g_core = 0;
+    ASSERT_TRUE(g_ran) << "the handler never ran inside core one's dispatch entry";
+    EXPECT_TRUE(g_first_inside) << "reclaimed under the dispatch that may still read it";
+    EXPECT_TRUE(retiring(LINE_A)) << "fixture: reclaimed with no drain";
+    EXPECT_TRUE(retiring(LINE_SECOND));
+    {
+        IrqLock lock;
+        irq_retire_drain();
+    }
+    EXPECT_FALSE(retiring(LINE_A)) << "a drain past the dispatch left the first release";
+    EXPECT_FALSE(retiring(LINE_SECOND)) << "the release behind the first batch was left";
 }

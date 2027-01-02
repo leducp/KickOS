@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // KOS_SYS_WATCH over the REAL kernel/syscall/syscall.cc and kernel/notify/watch.cc at the region
-// posture: the spec's decode, each kind's refusal order as the table entry lists it, both kinds'
-// disarm, and the TASK watch raising only the events it asks for.
+// posture: the spec's decode, each kind's refusal order as the table entry lists it, and the TASK
+// watch raising only the events it asks for.
 
 #include <kickos/cap.h>
 #include <kickos/endpoint.h>
@@ -98,12 +98,14 @@ namespace kickos
                     return cap;
                 }
 
-                // The whole 64-bit answer: a TASK or an IRQ watch answers a status and no value.
-                int64_t watch(uintptr_t s, uintptr_t source, uint32_t notify)
+                // The status, and in value_ what the call answered beside it: a TASK watch's handle,
+                // nothing for a refusal or another kind.
+                int32_t watch(uintptr_t s, uintptr_t source, uint32_t notify)
                 {
                     kernel().current(kickos_kernel_core()) = creator_;
-                    return static_cast<int64_t>(
-                        syscall_dispatch(KOS_SYS_WATCH, s, source, notify, 0, 0));
+                    uint64_t const r = syscall_dispatch(KOS_SYS_WATCH, s, source, notify, 0, 0);
+                    value_ = kos_u64_hi(r);
+                    return static_cast<int32_t>(kos_u64_lo(r));
                 }
 
                 uintptr_t handle() const
@@ -162,16 +164,18 @@ namespace kickos
                 uint32_t wait_only_ = KCAP_INVALID;
                 int obj_ = -1;
                 int ready_ = -1;
+                uint32_t value_ = 0;
             };
         }
 
         TEST_F(SysWatch, a_spec_naming_no_kind_or_more_than_its_kind_defines_is_invalid)
         {
             EXPECT_EQ(watch(spec(0, KOS_TASK_ENDED), handle(), note_), -KOS_EINVAL) << "kind 0";
-            EXPECT_EQ(watch(spec(5, 1u), handle(), note_), -KOS_EINVAL) << "an unknown kind";
+            EXPECT_EQ(watch(spec(4, 1u), handle(), note_), -KOS_EINVAL) << "an unknown kind";
             EXPECT_EQ(watch(spec(0xFFu, 1u), handle(), note_), -KOS_EINVAL) << "the top kind";
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, KOS_TASK_LIVE), handle(), note_), -KOS_EINVAL)
                 << "LIVE is a state, not an event";
+            EXPECT_EQ(watch(spec(KOS_WATCH_TASK, 0), handle(), note_), -KOS_EINVAL) << "no event";
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, 1u << 4), handle(), note_), -KOS_EINVAL);
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, 1u << 15), handle(), note_), -KOS_EINVAL);
             EXPECT_EQ(watch(spec(KOS_WATCH_IRQ, 2u), 0, note_), -KOS_EINVAL);
@@ -208,8 +212,6 @@ namespace kickos
             }
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, ALL), task_handle(foreign_), BAD_CAP), -KOS_EPERM)
                 << "another creator's task, READY of no ready endpoint and a bad notification";
-            EXPECT_EQ(watch(spec(KOS_WATCH_TASK, 0), task_handle(foreign_), KOS_CAP_NONE), -KOS_EPERM)
-                << "the disarm of another creator's task";
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, ALL), handle(), BAD_CAP), -KOS_EINVAL)
                 << "READY of a task naming no ready endpoint, before the notification";
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, ENDS), handle(), KOS_CAP_NONE), -KOS_EBADF)
@@ -217,9 +219,8 @@ namespace kickos
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, ENDS), handle(), BAD_CAP), -KOS_EBADF);
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, ENDS), handle(), wait_only_), -KOS_EACCES)
                 << "a notification capability without SIGNAL";
-            int32_t const armed = watch(spec(KOS_WATCH_TASK, ENDS), handle(), note_);
-            EXPECT_GE(armed, 0);
-            EXPECT_EQ(armed, 0);
+            EXPECT_EQ(watch(spec(KOS_WATCH_TASK, ENDS), handle(), note_), 0);
+            EXPECT_NE(value_, KOS_CAP_NONE) << "the watch has no handle";
         }
 
         TEST_F(SysWatch, ready_is_watched_only_of_a_task_whose_declaration_names_a_ready_endpoint)
@@ -230,7 +231,7 @@ namespace kickos
             clear();
             {
                 IrqLock lock;
-                EXPECT_EQ(task_note_receive(task_, ready_), nullptr) << "nothing is bound to wake";
+                EXPECT_EQ(task_note_receive(task_, ready_, lock), nullptr) << "nothing is bound to wake";
             }
             EXPECT_EQ(pending(), 1u) << "the first receive did not raise READY";
         }
@@ -240,7 +241,7 @@ namespace kickos
             seat_ready();
             {
                 IrqLock lock;
-                (void)task_note_receive(task_, ready_);
+                (void)task_note_receive(task_, ready_, lock);
             }
             int32_t status = 0;
             ASSERT_NE(task_state_call(handle(), &status) & KOS_TASK_READY, 0);
@@ -256,7 +257,7 @@ namespace kickos
             clear();
             {
                 IrqLock lock;
-                EXPECT_EQ(task_note_receive(task_, ready_), nullptr);
+                EXPECT_EQ(task_note_receive(task_, ready_, lock), nullptr);
             }
             EXPECT_EQ(pending(), 0u) << "the first receive raised an unasked READY";
         }
@@ -311,7 +312,7 @@ namespace kickos
             EXPECT_EQ(pending(), 1u);
         }
 
-        TEST_F(SysWatch, a_task_watch_armed_after_its_event_raises_at_once_and_a_re_arm_replaces_it)
+        TEST_F(SysWatch, a_task_watch_armed_after_its_event_raises_at_once_and_raises_no_other)
         {
             kill_task();
             clear();
@@ -322,20 +323,7 @@ namespace kickos
             ASSERT_EQ(notify_badge(creator_, note_, 3u, &badged), 0);
             clear();
             ASSERT_EQ(watch(spec(KOS_WATCH_TASK, KOS_TASK_ENDED), handle(), badged), 0);
-            EXPECT_EQ(pending(), 1u << 3) << "the re-arm raised the replaced bit";
-        }
-
-        TEST_F(SysWatch, a_task_disarm_ends_the_watch_whatever_notification_it_names)
-        {
-            constexpr uint32_t STALE = 0xDEAD0001u;
-            for (uint32_t const named : {static_cast<uint32_t>(KOS_CAP_NONE), note_, STALE})
-            {
-                ASSERT_EQ(watch(spec(KOS_WATCH_TASK, ENDS), handle(), note_), 0);
-                EXPECT_EQ(watch(spec(KOS_WATCH_TASK, 0), handle(), named), 0) << named;
-            }
-            clear();
-            kill_task();
-            EXPECT_EQ(pending(), 0u) << "a disarmed watch raised";
+            EXPECT_EQ(pending(), 1u << 3) << "the arming raised the watch before it again";
         }
 
         TEST_F(SysWatch, an_irq_watch_refuses_spec_then_line_then_disarm_then_second_then_notification)
@@ -364,9 +352,8 @@ namespace kickos
                             alias(obj_, CapType::CAP_NOTIFY, CAP_SIGNAL)),
                       -KOS_EACCES)
                 << "a holder of a signal copy put its line on another's notification";
-            int32_t const armed = watch(spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, note_);
-            EXPECT_GE(armed, 0);
-            EXPECT_EQ(armed, 0);
+            EXPECT_EQ(watch(spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, note_), 0);
+            EXPECT_EQ(value_, KOS_CAP_NONE) << "the watch of a line has no handle";
             EXPECT_EQ(watch(spec(KOS_WATCH_IRQ, 0), line, KOS_CAP_NONE), -KOS_ENOTSUP)
                 << "the watch is one-way";
             EXPECT_EQ(watch(spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, BAD_CAP), -KOS_EBUSY)

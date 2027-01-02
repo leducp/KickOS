@@ -48,7 +48,7 @@ namespace
             p.windows = &windows[1];
             p.window_count = 1;
         }
-        int const rc = kickos::apps::create_when_startable(program, p, kos::after(BOUND), h);
+        int const rc = kos_task_create(program, &p, h);
         if (rc != 0)
         {
             return rc;

@@ -503,7 +503,7 @@ Breakpoint 1, kickos::cap_resolve_e (c=c@entry=0x20001fc0 <...>, cap_handle=cap_
 (gdb) p c->name
 $1 = "main", '\000' <repeats 11 times>
 (gdb) p 'kickos::(anonymous namespace)::g_cap_all'.per_instance[0].stdout_entry
-$2 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
+$2 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watched = 0 '\000', gen = 0, badge = 0}
 (gdb) finish
 Value returned is $3 = (void *) 0x0
 ```

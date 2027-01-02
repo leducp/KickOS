@@ -319,8 +319,7 @@ namespace kickos
 
 #if KICKOS_KERNEL_CORES > 1
     // Reclaim every released binding whose grace period has elapsed, its slot and its payer's
-    // charge with it. A batch left open asks each core still inside the dispatch it waits out
-    // for a pass, so it completes whether or not anything waits on it. Caller holds IrqLock.
+    // charge with it. Caller holds IrqLock.
     void irq_retire_drain();
     // Whether `line` was released and a dispatch on another core may still hold it. Caller
     // holds IrqLock.
@@ -330,10 +329,6 @@ namespace kickos
     bool irq_line_settled(int line);
     // The same of every line a thread of `t` was the last to let go of.
     bool irq_task_settled(Task const* t);
-    // From a scheduling pass: drains an open batch, and answers whether a reclamation ran since
-    // the last pass asked, its INSTANCE watches then owed a look (start_watch_poke). Caller holds
-    // IrqLock.
-    bool irq_retire_serve(Held held);
 #else
     inline bool irq_line_settled(int)
     {

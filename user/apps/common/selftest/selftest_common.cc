@@ -80,13 +80,13 @@ namespace selftest
             return kickos::apps::slay_until_dead(t, until);
         }
         kos_cap_t badged = KOS_CAP_NONE;
-        int const rc = kos_notify_badge(note, PEER_START_BIT, &badged);
+        int const rc = kos_notify_badge(note, PEER_DEATH_BIT, &badged);
         if (rc != 0)
         {
             (void)kos_task_kill(t);
             return rc;
         }
-        int const dead = kickos::apps::slay_until_dead(t, until, badged, PEER_START_BIT);
+        int const dead = kickos::apps::slay_until_dead(t, until, badged, PEER_DEATH_BIT);
         (void)kos_handle_close(badged);
         return dead;
     }
@@ -779,41 +779,14 @@ namespace selftest
 
     kos_cap_t g_pl_ep = KOS_CAP_NONE;
 
-    namespace
-    {
-        int create_waiting(char const* program, kos_task_params const& p, kos_task_t* t,
-                           kos_cap_t note)
-        {
-            kos_monotonic_t const until = after_us(STALL_TOLERANT_US);
-            if (note == KOS_CAP_NONE)
-            {
-                return kickos::apps::create_when_startable(program, p, until, t);
-            }
-            int const rc = kos_task_create(program, &p, t);
-            if (rc != -KOS_EAGAIN)
-            {
-                return rc;
-            }
-            kos_cap_t badged = KOS_CAP_NONE;
-            if (kos_notify_badge(note, PEER_START_BIT, &badged) != 0)
-            {
-                return rc;
-            }
-            int const started
-                = kickos::apps::create_when_startable(program, p, until, badged, PEER_START_BIT, t);
-            (void)kos_handle_close(badged);
-            return started;
-        }
-    }
-
-    int peer_start(kos_task_params const& p, kos_task_t* t, char const* program, kos_cap_t note)
+    int peer_start(kos_task_params const& p, kos_task_t* t, char const* program)
     {
         if (p.instance != nullptr)
         {
-            return create_waiting(program, p, t, note);
+            return kos_task_create(program, &p, t);
         }
-        // Named, so a peer whose last incarnation is still dying is waited out and never passed:
-        // the arm's i-th task at once is on peer<i>, the budget its ask sized.
+        // Named, so a peer whose last incarnation is still dying is never passed: the arm's i-th
+        // task at once is on peer<i>, the budget its ask sized.
         // -KOS_EBUSY is also a busy block or window, refused on every peer alike.
         kos_task_params named = p;
         char name[] = "peer0";
@@ -821,10 +794,10 @@ namespace selftest
         for (int at = 0; at < SELFTEST_PEERS; at++)
         {
             name[4] = static_cast<char>('0' + at);
-            int const rc = create_waiting(program, named, t, note);
+            int const rc = kos_task_create(program, &named, t);
             if (rc == -KOS_ENOENT and at == 0)
             {
-                return create_waiting(program, p, t, note);
+                return kos_task_create(program, &p, t);
             }
             if (rc == -KOS_ENOENT)
             {

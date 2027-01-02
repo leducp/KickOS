@@ -286,6 +286,10 @@ namespace kickos
         WordRecord* plain_word(uint32_t* word);
         // Parked as KOS_SYS_WORD_WAIT parks, through the word's own address.
         void park_word_waiter(Thread* w, WordRecord* m);
+        // Arms a watch of `t` raising bit `bit` of notification `obj` at each of `events`, held by
+        // `holder`'s task, seated in the pool (seat_task) and given a capability table where it has
+        // none: the watch's handle.
+        uint32_t watch_for(Thread* holder, Task* t, int obj, uint32_t bit, uint32_t events);
         // Parked in a notification wait on bit 0 of a notification of its own, which a DEAD watch
         // of `t` raises, `t` marked ended with its members' waits left standing, a state no
         // syscall reaches: lending nothing yet, the next recompute of `t`'s threads lends.

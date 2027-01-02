@@ -205,7 +205,7 @@ int main(int, char**)
         params.stack_size = stack_size;
         kos::print("[fs] spawning the faulter\n");
         kos_task_t victim = KOS_TASK_NONE;
-        rc = kickos::apps::create_peer(KICKOS_FS_PEER, params, &victim);
+        rc = kos_task_create(KICKOS_FS_PEER, &params, &victim);
         if (rc != 0)
         {
             kos::print("[fs] ERROR: no task slot for the faulter\n");

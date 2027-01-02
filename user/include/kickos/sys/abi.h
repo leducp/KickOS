@@ -325,7 +325,7 @@ enum kos_syscall_nr
                                  //   in them, then the strings with their NULs
     KOS_SYS_REALTIME_NOW = 87,   // () -> ns (u64)
     KOS_SYS_REALTIME_SET = 88,   // (ns lo, ns hi) -> status
-    KOS_SYS_WATCH = 89,          // (spec, source, notify_cap) -> status, or for an INSTANCE
+    KOS_SYS_WATCH = 89,          // (spec, source, notify_cap) -> status, or for a TASK
                                  //   VALUE kos_cap_t
     KOS_SYS_PIN_TRIGGER_SET = 90, // (kos_pin_t, enum kos_pin_trigger) -> status
     KOS_SYS_DMA_GET = 91,        // (window place, size, struct kos_dma_block* out) -> status
@@ -370,12 +370,9 @@ enum kos_watch_kind
 {
     KOS_WATCH_TASK = 1,    // source: a kos_task_t your task owns; events: KOS_TASK_READY, DEAD, ENDED
     KOS_WATCH_IRQ = 2,     // source: a line capability with KOS_CAP_WAIT; events: KOS_IRQ_FIRED
-    KOS_WATCH_INSTANCE = 3, // source: a declaration's number (kos_instance_find); events:
-                            // KOS_INSTANCE_STARTABLE
-    KOS_WATCH_NODE = 4      // source: another AMP node's index; events: KOS_NODE_STOPPED
+    KOS_WATCH_NODE = 3      // source: another AMP node's index; events: KOS_NODE_STOPPED
 };
 #define KOS_IRQ_FIRED 1u
-#define KOS_INSTANCE_STARTABLE 1u
 #define KOS_NODE_STOPPED 1u
 
 // What a pin raises its interrupt line on. The two edges are bits, and both of them is a trigger.

@@ -7,6 +7,7 @@
 
 #include "selftest.h"
 
+#include <kickos/apps/peer_run.h>
 #include <kickos/arch/arch.h> // arch_syscall
 #include <kickos/arch/mpu_overlap.h>
 #if defined(__aarch64__)
@@ -16,6 +17,7 @@
 #include <kickos/config/priorities.h> // KICKOS_PRIO_MIN
 #include <kickos/sys/call_lens.h>
 #include <kickos/sys/image.h>
+#include <kickos/sys/table.h>
 #include <kickos/sys/task_enter.h>
 #include <kickos/sys/trap.h>
 #include <kickos/sys/emit.h> // kickos::kconsole_write_all, kickos::stdout_write
@@ -2029,7 +2031,7 @@ namespace
             TAP_CHECK(kos_endpoint_create(&ep) == 0 and kos_sem_init(&g_ah_gate, 0) == 0);
             TAP_CHECK(kos_mutex_lock(m, KOS_NEVER) == 0);
             TAP_CHECK(kos_notify_create(&note) == 0);
-            TAP_CHECK(PeerRun("hold").notify(note).start(&task) == 0);
+            TAP_CHECK(PeerRun("hold").start(&task) == 0);
             held_task = task;
             {
                 ArmHold quick(AH_PARK_US);
@@ -2353,7 +2355,7 @@ namespace
         // child_cap(1).
         uint16_t const at3[] = {CAPDEST_AT};
         PeerRun placed("cdest");
-        placed.notify(note).caps(caps, 1).p.cap_dest = at3;
+        placed.caps(caps, 1).p.cap_dest = at3;
         TAP_CHECK(placed.start(&t) == 0);
         uint32_t bits = 0;
         TAP_CHECK(kos_notify_wait(note, 1u, after_us(STALL_TOLERANT_US), &bits) == 0
@@ -8831,7 +8833,7 @@ namespace
     // armed before it waits for, and that the handle names nothing once that death arrives.
     void t_task_handles()
     {
-        TAP_ASK(.tasks = 1, .notifies = 1);
+        TAP_ASK(.tasks = 1, .notifies = 1, .caps = 1);
         kos_task_t task = KOS_TASK_NONE;
         kos_cap_t n = KOS_CAP_NONE;
         ArmHold hold;
@@ -8901,7 +8903,7 @@ namespace
         {
             refused |= OG_STATE;
         }
-        if (kos_watch(KOS_WATCH_TASK, 0, t, KOS_CAP_NONE, nullptr) == -KOS_EPERM)
+        if (kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, t, KOS_CAP_NONE, nullptr) == -KOS_EPERM)
         {
             refused |= OG_WATCH;
         }
@@ -8954,7 +8956,7 @@ namespace
     }
     void t_task_outlives_its_maker()
     {
-        TAP_ASK(.workers = 1, .tasks = 1, .notifies = 1);
+        TAP_ASK(.workers = 1, .tasks = 1, .notifies = 1, .caps = 1);
         static OmRun r;
         r = {KOS_TASK_NONE, KOS_CAP_NONE, -99, -99, -99, 1, -99};
         kos::thread::Handle w;
@@ -8974,6 +8976,117 @@ namespace
         TAP_CHECK(kos_notify_wait(r.note, 1u, after_us(ARM_SLAY_US), &bits) == 0 and bits == 1u);
         TAP_CHECK(kos_task_state(r.task, nullptr) == -KOS_EBADF);
         r.task = KOS_TASK_NONE;
+    }
+
+    // Two threads watch one task, each on its own notification: its death wakes both. Of main's two
+    // watches beside theirs, the closed one tells nothing, and the other ends with the task's record.
+    constexpr uint32_t WA_CLOSED = 5;
+    constexpr uint32_t WA_KEPT = 6;
+    kos_sem_t g_wa_armed;
+    struct WaRun
+    {
+        kos_task_t task;
+        kos_cap_t note;
+        int armed, waited;
+    };
+    void wa_watcher(void* arg)
+    {
+        WaRun* const r = static_cast<WaRun*>(arg);
+        uint32_t bits = 0;
+        r->armed = kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, r->task, r->note, nullptr);
+        (void)kos_sem_post(&g_wa_armed);
+        r->waited = kos_notify_wait(r->note, 1u, after_us(ARM_SLAY_US), &bits);
+    }
+    // A watch of `t`'s death raising bit `bit` of `note`, its handle at *out.
+    int wa_watch(kos_task_t t, kos_cap_t note, uint32_t bit, kos_cap_t* out)
+    {
+        kos_cap_t badged = KOS_CAP_NONE;
+        int rc = kos_notify_badge(note, bit, &badged);
+        if (rc == 0)
+        {
+            rc = kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, t, badged, out);
+        }
+        (void)kos_handle_close(badged);
+        return rc;
+    }
+    void t_task_watchers_all_told()
+    {
+        TAP_ASK(.workers = 2, .tasks = 1, .notifies = 2, .caps = 5);
+        static WaRun r[2];
+        kos_cap_t closed = KOS_CAP_NONE;
+        kos_cap_t kept = KOS_CAP_NONE;
+        kos_task_t task = KOS_TASK_NONE;
+        kos::thread::Handle w[2];
+        ArmHold hold;
+        TAP_HOLD(hold.task(&task));
+        TAP_CHECK(kos_sem_init(&g_wa_armed, 0) == 0);
+        for (int i = 0; i < 2; i++)
+        {
+            r[i] = {KOS_TASK_NONE, KOS_CAP_NONE, -99, -99};
+            TAP_HOLD(hold.notify(&r[i].note) and hold.thread(&w[i]));
+        }
+        TAP_CHECK(PeerRun("hold").start(&task) == 0);
+        for (int i = 0; i < 2; i++)
+        {
+            TAP_CHECK(kos_notify_create(&r[i].note) == 0);
+            r[i].task = task;
+            w[i] = kos::thread::create(wa_watcher, &r[i], "watc", 10);
+            TAP_CHECK(w[i].valid());
+            TAP_CHECK(kos_sem_wait(&g_wa_armed, after_us(STALL_TOLERANT_US)) == 0);
+        }
+        kos_cap_t const note = r[0].note;
+        TAP_CHECK(kos_watch(KOS_WATCH_TASK, 0, task, note, nullptr) == -KOS_EINVAL);
+        TAP_CHECK(wa_watch(task, note, WA_CLOSED, &closed) == 0);
+        TAP_CHECK(wa_watch(task, note, WA_KEPT, &kept) == 0);
+        TAP_CHECK(kos_handle_close(closed) == 0);
+        TAP_CHECK(kos_task_kill(task) == 0);
+        task = KOS_TASK_NONE;
+        TAP_CHECK(thread_end(&w[0]) == 0 and thread_end(&w[1]) == 0);
+        TAP_CHECK(r[0].armed == 0 and r[1].armed == 0);
+        TAP_CHECK(r[0].waited == 0);
+        TAP_CHECK(r[1].waited == 0);
+        uint32_t bits = 0;
+        TAP_CHECK(kos_notify_wait(note, (1u << WA_CLOSED) | (1u << WA_KEPT), KOS_POLL, &bits) == 0
+                  and bits == (1u << WA_KEPT));
+        TAP_CHECK(kos_handle_close(kept) == -KOS_EBADF);
+    }
+
+    // A full table has no slot for the watch of a slay's death: the slay goes on without it.
+    constexpr int FULL_TABLE_MAX = 64; // above main's `caps` in every composition
+    void t_task_slain_with_a_full_table()
+    {
+        TAP_ASK(.tasks = 1, .notifies = 1);
+        kos_task_t task = KOS_TASK_NONE;
+        kos_cap_t note = KOS_CAP_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.task(&task) and hold.notify(&note));
+        TAP_CHECK(kos_notify_create(&note) == 0);
+        TAP_CHECK(PeerRun("hold").start(&task) == 0);
+        static kos_cap_t fill[FULL_TABLE_MAX];
+        int filled = 0;
+        int full = 0;
+        while (full == 0 and filled < FULL_TABLE_MAX)
+        {
+            full = kos_notify_badge(note, 1u, &fill[filled]);
+            if (full == 0)
+            {
+                filled++;
+            }
+        }
+        int const slain = kickos::apps::slay_until_dead(task, after_us(ARM_SLAY_US), note, 0u);
+        for (int i = 0; i < filled; i++)
+        {
+            (void)kos_handle_close(fill[i]);
+        }
+        TAP_CHECK(full == -KOS_EMFILE);
+        TAP_CHECK(slain == -KOS_EMFILE);
+        kos_monotonic_t const give_up = after_us(ARM_SLAY_US);
+        while (kos_task_state(task, nullptr) >= 0 and kos_monotonic_now().ns < give_up.ns)
+        {
+            kos::sleep_for(std::chrono::milliseconds{1});
+        }
+        TAP_CHECK(kos_task_state(task, nullptr) == -KOS_EBADF);
+        task = KOS_TASK_NONE;
     }
 
 #if KICKOS_HAVE_MPU || defined(KICKOS_SELFTEST_SPARE_DEV)
@@ -9019,7 +9132,7 @@ namespace
     }
     void t_task_ends_with_its_owner()
     {
-        TAP_ASK(.workers = 1, .tasks = 2, .endpoints = 1, .notifies = 2, .peer_workers = 1);
+        TAP_ASK(.workers = 1, .tasks = 2, .endpoints = 1, .notifies = 2, .caps = 1, .peer_workers = 1);
         static EoRun r;
         r = {KOS_TASK_NONE, KOS_TASK_NONE, KOS_CAP_NONE, KOS_CAP_NONE, -99, -99};
         kos::thread::Handle w;
@@ -9096,7 +9209,7 @@ namespace
         uint32_t bits = 0;
         kos_cap_grant const caps[] = {{ep, KOS_CAP_WAIT}, {other, KOS_CAP_WAIT}};
         kos_task_t t = KOS_TASK_NONE;
-        r->setup = PeerRun("tw").caps(caps, 2).notify(n).start(&t, "stserve");
+        r->setup = PeerRun("tw").caps(caps, 2).start(&t, "stserve");
         if (r->setup != 0)
         {
             return;
@@ -9148,7 +9261,7 @@ namespace
     void t_task_watch_reports()
     {
         // The creator's notification and two endpoints come out of main's task budgets.
-        TAP_ASK(.workers = 2, .tasks = 1, .endpoints = 2, .notifies = 1);
+        TAP_ASK(.workers = 2, .tasks = 1, .endpoints = 2, .notifies = 1, .caps = 2);
         g_tw = {-99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, 0u,
                 0u};
         kos::thread::Handle w;
@@ -9363,11 +9476,10 @@ namespace
         TAP_CHECK(killed == 0);
     }
 
-    // --- A start waits out a peer still dying ---------------------------------------------
+    // --- A peer still dying starts again once it is dead -----------------------------------
     // peer0's entry returns while its worker, below main on main's core, has not run its
-    // teardown: the task has ended and is not dead. A start of peer0 is refused; an instance
-    // watch armed then raises its bit once the worker is dead, and the start after it lands on
-    // peer0, whose budget seats the worker it spawns.
+    // teardown: the task has ended and is not dead. A start of peer0 is refused; the start after
+    // its death is reported lands on peer0, whose budget seats the worker it spawns.
 #if KICKOS_SELFTEST_PEER
     constexpr uint8_t PD_WORKER_PRIO = 9;
     void pd_parks(void*)
@@ -9395,14 +9507,7 @@ namespace
         return 0;
     }
 #endif
-    // A KOS_WATCH_INSTANCE watch of peer0 raising `badged`'s bit, its handle at *out.
-    int pd_watch_peer0(kos_cap_t badged, kos_cap_t* out)
-    {
-        return kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE,
-                         static_cast<uintptr_t>(kos_instance_find(PEER_PROGRAM, "peer0")), badged,
-                         out);
-    }
-    void t_peer_start_waits_out_dying()
+    void t_peer_starts_once_dead()
     {
         TAP_ASK(.tasks = 1, .notifies = 1, .caps = 2, .peer_workers = 1);
         kos_cap_t n = KOS_CAP_NONE;
@@ -9413,7 +9518,6 @@ namespace
         TAP_CHECK(kos_notify_create(&n) == 0);
         TAP_CHECK(PeerRun("pdslow").start(&t) == 0);
         constexpr uint32_t mask = 1u << TW_BIT;
-        constexpr uint32_t startable = 1u << PEER_START_BIT;
         kos_cap_t badged = KOS_CAP_NONE;
         int armed = kos_notify_badge(n, TW_BIT, &badged);
         if (armed == 0)
@@ -9426,30 +9530,12 @@ namespace
         int const state = kos_task_state(t, nullptr);
         PeerRun spawn("pdspawn");
         int const refused = spawn.try_start("peer0", &next);
-        int watch = -KOS_EINVAL;
-        kos_cap_t watch_cap = KOS_CAP_NONE;
-        int waited = -KOS_EINVAL;
-        uint32_t woke = 0;
         int started = refused;
+        int waited = -KOS_EINVAL;
         if (refused == -KOS_EAGAIN)
         {
-            badged = KOS_CAP_NONE;
-            int const minted = kos_notify_badge(n, PEER_START_BIT, &badged);
-            if (minted == 0)
-            {
-                watch = pd_watch_peer0(badged, &watch_cap);
-            }
-            else
-            {
-                watch = minted;
-            }
-            (void)kos_handle_close(badged);
-            if (watch == 0)
-            {
-                waited = kos_notify_wait(n, startable, after_us(TX_WAIT_US), &woke);
-                (void)kos_handle_close(watch_cap);
-                started = spawn.try_start("peer0", &next);
-            }
+            waited = kos_notify_wait(n, mask, after_us(TX_WAIT_US), nullptr);
+            started = spawn.try_start("peer0", &next);
         }
         // A create of peer0 ends its dead incarnation's hold.
         int const stale = kos_task_state(t, nullptr);
@@ -9470,8 +9556,7 @@ namespace
         }
         TAP_CHECK((state & KOS_TASK_ENDED) != 0);
         TAP_CHECK(refused == -KOS_EAGAIN);
-        TAP_CHECK(watch == 0);
-        TAP_CHECK(waited == 0 and woke == startable);
+        TAP_CHECK(waited == 0);
         TAP_CHECK(started == 0 and stale == -KOS_EBADF);
         TAP_CHECK(status == 0);
     }
@@ -10157,12 +10242,12 @@ namespace
         kos_window const list[] = {
             dev, {blk, static_cast<uint32_t>(arena_granule()), 0u, KOS_WINDOW_MEMORY, 0}};
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL}, {release, KOS_CAP_WAIT}};
-        TAP_CHECK(PeerRun("wt").notify(note).caps(caps, 2).windows(list, 2).start(&t) == 0);
+        TAP_CHECK(PeerRun("wt").caps(caps, 2).windows(list, 2).start(&t) == 0);
         uint32_t seen = 0;
         TAP_CHECK(report_await(ep, &seen, sizeof(seen)));
         tap::diag("a worker's places: 0x%x", static_cast<unsigned>(seen));
         TAP_CHECK(seen == (WT_GOT_OK | WT_BYTE_OK | WT_KEPT_OK | WT_REG_OK));
-        TAP_CHECK(PeerRun("nop").notify(note).windows(&dev, 1).start(&next) == -KOS_EBUSY);
+        TAP_CHECK(PeerRun("nop").windows(&dev, 1).start(&next) == -KOS_EBUSY);
         TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, t, note, nullptr) == 0);
         TAP_CHECK(kos_notify(release) == 0);
         uint32_t bits = 0;
@@ -10977,7 +11062,7 @@ namespace
         TAP_HOLD(hold.task(&task) and hold.notify(&announced));
         TAP_CHECK(kos_notify_create(&announced) == 0);
         kos_cap_grant const caps[] = {{announced, KOS_CAP_SIGNAL}};
-        TAP_CHECK(PeerRun("tsly").caps(caps, 1).notify(announced).start(&task) == 0);
+        TAP_CHECK(PeerRun("tsly").caps(caps, 1).start(&task) == 0);
         uint32_t bits = 0;
         TAP_CHECK(kos_notify_wait(announced, ~0u, after_us(STALL_TOLERANT_US), &bits) == 0);
         kos_task_t const slain = task;
@@ -11952,6 +12037,19 @@ namespace
 
 namespace
 {
+    // The number of the declared task `name`, its place in the composition's table.
+    uint32_t decl_of(char const* name)
+    {
+        kos_table_task const* const tasks = reinterpret_cast<kos_table_task const*>(kickos_table + 1);
+        uint32_t i = 0;
+        while (i < kickos_table->task_count
+               and not peer_is(kos_table_strings(kickos_table) + tasks[i].name, name))
+        {
+            i++;
+        }
+        return i;
+    }
+
     // The kernel's create, past the library's checks.
     int raw_create(uint32_t decl, uintptr_t const* args, uint32_t argc, uint32_t size)
     {
@@ -11976,7 +12074,6 @@ namespace
         TAP_CHECK(kos_task_create("no-such-program", &p, &t) == -KOS_ENOENT);
         p.instance = "nosuch";
         TAP_CHECK(kos_task_create(PEER_PROGRAM, &p, &t) == -KOS_ENOENT);
-        TAP_CHECK(kos_instance_find(PEER_PROGRAM, "nosuch") == -KOS_ENOENT);
         TAP_CHECK(raw_create(0xFFFFu, nullptr, 0, 0) == -KOS_ENOENT);
         TAP_CHECK(raw_create(0x10000u, nullptr, 0, 0) == -KOS_ENOENT);
         // main is the init's to start, and an instance of main's own program, not stpeer's.
@@ -11986,7 +12083,7 @@ namespace
 
         // Argument bytes the library would not make: refused, and no task left behind.
         {
-            uint32_t const peer0 = static_cast<uint32_t>(kos_instance_find(PEER_PROGRAM, "peer0"));
+            uint32_t const peer0 = decl_of("peer0");
             uintptr_t words[3] = {2u * sizeof(uintptr_t), 0u, 0u};
             constexpr uint32_t WORD = sizeof(uintptr_t);
             TAP_CHECK(raw_create(peer0, words, 1, WORD) == -KOS_EINVAL); // no room for the words
@@ -12040,8 +12137,7 @@ namespace
         TAP_CHECK(kos_handle_close(n) == 0);
     }
 
-    // peer0 started with argv { "peer0", what, arg }, retried while its last incarnation's
-    // members are still dying, into *t; the create's answer.
+    // peer0 started with argv { "peer0", what, arg } into *t; the create's answer.
     int pa_start(char const* what, char const* arg, kos_task_t* t)
     {
         char const* argv[] = {"peer0", what, arg, nullptr};
@@ -12172,7 +12268,7 @@ namespace
             p.argv = argv;
             p.caps = caps;
             p.cap_count = 2;
-            TAP_CHECK(peer_start(p, &t[i], PEER_PROGRAM, n) == 0);
+            TAP_CHECK(peer_start(p, &t[i]) == 0);
             uint32_t bits = 0;
             TAP_CHECK(kos_notify_wait(n, 1u << i, after_us(STALL_TOLERANT_US), &bits) == 0);
         }
@@ -12206,7 +12302,7 @@ namespace
         pa_nonblock_set(true);
         TAP_CHECK(pa_nonblocking());
         kos_task_t t = KOS_TASK_NONE;
-        TAP_CHECK(peer_start(p, &t, PEER_PROGRAM, n) == 0);
+        TAP_CHECK(peer_start(p, &t) == 0);
         uint32_t bits = 0;
         TAP_CHECK(kos_notify_wait(n, 0xFFFFFFFFu, after_us(STALL_TOLERANT_US), &bits) == 0);
         pa_nonblock_set(false);
@@ -12473,11 +12569,13 @@ int main(int, char**)
     TAP_ADD("authority_cap", t_authority_cap);
     TAP_ADD_PINNED("task_exit_entry_return", t_task_exit_entry_return);
     TAP_ADD("task_exit_member_exit", t_task_exit_member_exit);
-    TAP_ADD_PINNED("peer_start_waits_out_dying", t_peer_start_waits_out_dying);
+    TAP_ADD_PINNED("peer_starts_once_dead", t_peer_starts_once_dead);
     TAP_ADD("prio_ceiling_refused", t_prio_ceiling_refused);
     TAP_ADD("task_dead_after_sweep", t_task_dead_after_sweep);
     TAP_ADD("task_handles", t_task_handles);
     TAP_ADD("task_outlives_its_maker", t_task_outlives_its_maker);
+    TAP_ADD("task_watchers_all_told", t_task_watchers_all_told);
+    TAP_ADD("task_slain_with_a_full_table", t_task_slain_with_a_full_table);
     TAP_ADD_PINNED("task_group_kill", t_task_group_kill);
     TAP_ADD("prio_self_ceiling", t_prio_self_ceiling);
     TAP_ADD("prio_sibling_lowered", t_prio_sibling_lowered);

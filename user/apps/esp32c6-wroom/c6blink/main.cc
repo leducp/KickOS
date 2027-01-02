@@ -172,7 +172,7 @@ int main(int, char**)
     kos_task_params params = {};
     params.argv = argv;
     kos_task_t poker = KOS_TASK_NONE;
-    int const created = kickos::apps::create_peer("c6blink_poke", params, &poker);
+    int const created = kos_task_create("c6blink_poke", &params, &poker);
     if (created != 0)
     {
         char m[48];

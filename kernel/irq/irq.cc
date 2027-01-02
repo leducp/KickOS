@@ -7,7 +7,6 @@
 #include <kickos/config.h>
 #include <kickos/sync.h>
 #include <kickos/irqlock.h>
-#include <kickos/klock.h>
 #include <kickos/cap.h>
 #include <kickos/task.h>
 #include <kickos/chip_limits.h> // KICKOS_MAX_IRQ
@@ -81,10 +80,6 @@ namespace kickos
             // Dispatch nesting depth, touched by the owning core alone. The epoch turns over
             // on this field's zero crossings ONLY.
             uint32_t depth = 0;
-            // An open retirement batch waits out this core's dispatch: its exit raises the pass
-            // that reclaims the batch. The owning core's alone, written by a pass nested in its
-            // dispatch.
-            Atomic<bool, Order::RELAXED> exit_raise{false};
         };
 
         EpochRow g_epoch_row[KICKOS_KERNEL_CORES];
@@ -92,11 +87,6 @@ namespace kickos
         // Each core's epoch as sampled when the draining batch was closed.
         uint32_t g_drain_epoch[KICKOS_KERNEL_CORES] = {};
         bool g_drain_open = false;
-        // The cores the draining batch has asked for a pass: each once.
-        uint32_t g_drain_asked = 0;
-        // A reclamation ran since the last pass took it: its INSTANCE watches are owed a look
-        // (irq_retire_serve).
-        bool g_reclaimed = false;
 
         // Store-load ordering, which acquire and release do not give: a core unpublishing a
         // record then sampling an epoch, against a core raising its epoch then reading a
@@ -238,7 +228,6 @@ namespace kickos
                 g_drain_epoch[core] = g_epoch_row[core].epoch.load();
             }
             g_drain_open = true;
-            g_drain_asked = 0;
         }
 
         // Whether every core inside the dispatch entry when the batch closed has left it. An
@@ -258,47 +247,6 @@ namespace kickos
                 }
             }
             return true;
-        }
-
-        // Whether core `core`'s dispatch, entered before the draining batch closed, is still the
-        // one it is in.
-        bool holds_grace(uint32_t core)
-        {
-            return g_drain_open and (g_drain_epoch[core] & 1u) != 0u
-                   and g_epoch_row[core].epoch.load() == g_drain_epoch[core];
-        }
-
-        // The open batch completes on its own: each core still inside the dispatch it waits out
-        // is asked for a pass, once per batch, and this core's own owes its dispatch exit one. An
-        // asked core's pass either finds it out or owes its own exit a pass, so the last holder to
-        // leave reclaims. Where none holds it any more, the holder having left since the batch was
-        // sampled, this core's next pass reclaims it.
-        void pub_batch_ask()
-        {
-            uint32_t const me = kickos_kernel_core();
-            uint32_t cores = 0;
-            for (uint32_t core = 0; core < KICKOS_KERNEL_CORES; core++)
-            {
-                if (holds_grace(core))
-                {
-                    cores = cores | (1u << core);
-                }
-            }
-            if ((cores & (1u << me)) != 0u)
-            {
-                g_epoch_row[me].exit_raise = true;
-                cores = cores & ~(1u << me);
-            }
-            else if (cores == 0u)
-            {
-                klock_resched_self();
-            }
-            cores = cores & ~g_drain_asked;
-            if (cores != 0u)
-            {
-                g_drain_asked = g_drain_asked | cores;
-                klock_resched_ask(cores);
-            }
         }
 
         // Binding slot `idx`, released, is paid for by `payer`'s record until its reclamation.
@@ -352,10 +300,8 @@ namespace kickos
         }
 
         // Reclaims whatever a past retirement is owed and opens a batch for the rest; a record
-        // whose grace period has not elapsed is left to a later call, which the cores holding it
-        // are asked for. Two passes: the first clears the batch a past call left open, the second
-        // covers what this call retired. Raises nothing itself: a reclamation leaves its watches
-        // to this core's next pass, which may switch where this caller may not.
+        // whose grace period has not elapsed is left to a later call. Two passes: the first clears
+        // the batch a past call left open, the second covers what this call retired.
         void pub_drain()
         {
             for (int pass = 0; pass < 2; pass++)
@@ -364,13 +310,8 @@ namespace kickos
                 {
                     pub_batch_close();
                 }
-                if (not g_drain_open)
+                if (not g_drain_open or not pub_batch_elapsed())
                 {
-                    return;
-                }
-                if (not pub_batch_elapsed())
-                {
-                    pub_batch_ask();
                     return;
                 }
                 int i = g_draining_head;
@@ -384,11 +325,6 @@ namespace kickos
                     i = next;
                 }
                 g_drain_open = false;
-                if (not g_reclaimed)
-                {
-                    g_reclaimed = true;
-                    klock_resched_self();
-                }
             }
         }
 
@@ -479,8 +415,6 @@ namespace kickos
             g_pending_head = -1;
             g_draining_head = -1;
             g_drain_open = false;
-            g_drain_asked = 0;
-            g_reclaimed = false;
         }
 #endif
 
@@ -1063,17 +997,6 @@ namespace kickos
         HeadList const* const retiring = task_irq_retiring(t);
         return retiring == nullptr or retiring->head == nullptr;
     }
-
-    bool irq_retire_serve(Held)
-    {
-        if (g_drain_open or g_pending_head >= 0)
-        {
-            pub_drain();
-        }
-        bool const reclaimed = g_reclaimed;
-        g_reclaimed = false;
-        return reclaimed;
-    }
 #endif
 
     void irq_ref_drop(int obj_handle, [[maybe_unused]] Held held)
@@ -1142,15 +1065,6 @@ extern "C" [[gnu::hot]] void kickos_isr_irq(int irq)
     if (row.depth == 0)
     {
         row.epoch = row.epoch.load() + 1u;
-        // A release store lets the compiler hoist the read above it, where a pass nested
-        // between them sets the flag after it was read and finds the epoch still odd.
-        std::atomic_signal_fence(std::memory_order_seq_cst);
-        if (row.exit_raise.load())
-        {
-            row.exit_raise = false;
-            ::kickos::IrqLock lock;
-            ::kickos::klock_resched_self();
-        }
     }
 #else
     ::kickos::Kernel& k = ::kickos::kernel();

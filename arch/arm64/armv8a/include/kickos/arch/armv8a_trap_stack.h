@@ -57,8 +57,8 @@
  *   -> console_tx_isr[80] -> console_tx_room_freed[32] -> endpoint_far_stopped_say[144]
  *   -> kconsole_isr_record[48] -> cap_console_deliver[64] -> DeferredWake::wake[32]
  *   -> sched::wake_no_resched[32] -> notify_waiter_left[16] -> pi_drain_deaths[80]
- *   -> pi_settle_from[32] -> notify_lend_owe[48] -> start_watch_owe_into[64]
- *   -> task_decl_dying_owe[64] -> slot_of[32] -> Kernel::tasks[64]
+ *   -> pi_settle_from[32] -> lend_owe_marked[32] -> task_watch_owe_into[80] -> next_of_death[32]
+ *   -> entry_of[32] -> holder_of[32] -> Kernel::tasks[64]
  * Reserved at that reading. */
 #define KICKOS_ARMV8A_TRAP_DEPTH_IRQ 928
 

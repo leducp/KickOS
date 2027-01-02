@@ -623,7 +623,7 @@ namespace
         params.stack = st;
         params.stack_size = STACK_BYTES;
         kos_task_t victim = KOS_TASK_NONE;
-        if (kickos::apps::create_peer(KICKOS_PSPGUARD_PEER_NAME, params, &victim) != 0)
+        if (kos_task_create(KICKOS_PSPGUARD_PEER_NAME, &params, &victim) != 0)
         {
             kos::print("[pspguard] ERROR: wild spawn refused\n");
             return false;

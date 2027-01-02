@@ -518,8 +518,8 @@ namespace
         pa.argv = lead_argv;
         pa.windows = &win;
         pa.window_count = 1;
-        int const rb = kickos::apps::create_peer("userbench_peer", pb, &peers.b);
-        int const ra = kickos::apps::create_peer("userbench_peer", pa, &peers.a);
+        int const rb = kos_task_create("userbench_peer", &pb, &peers.b);
+        int const ra = kos_task_create("userbench_peer", &pa, &peers.a);
         if (ra == 0 and rb == 0)
         {
             xt_wait(peers.a);
@@ -560,8 +560,8 @@ namespace
         pc.argv = caller_argv;
         pc.caps = ccaps;
         pc.cap_count = 1;
-        int const rs = kickos::apps::create_peer("userbench_peer", ps, &peers.a);
-        int const rc = kickos::apps::create_peer("userbench_peer", pc, &peers.b);
+        int const rs = kos_task_create("userbench_peer", &ps, &peers.a);
+        int const rc = kos_task_create("userbench_peer", &pc, &peers.b);
         if (rs == 0 and rc == 0)
         {
             xt_wait(peers.b); // caller finished + printed
@@ -627,7 +627,7 @@ namespace
         for (; n < SPAWN_REPS; n++)
         {
             kos_task_t t = KOS_TASK_NONE;
-            if (kickos::apps::create_peer("userbench_peer", params, &t) != 0)
+            if (kos_task_create("userbench_peer", &params, &t) != 0)
             {
                 break;
             }

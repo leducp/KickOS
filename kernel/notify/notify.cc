@@ -11,9 +11,9 @@
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 #include <kickos/sched.h>
-#include <kickos/start_watch.h>
 #include <kickos/sync.h>
 #include <kickos/task.h>
+#include <kickos/task_watch.h>
 #include <kickos/time.h>
 
 #include <kickos/sys/abi.h>
@@ -44,11 +44,7 @@ namespace kickos
         {
             Kernel& k = kernel();
             int const obj = k.notifies.handle_for(k.notifies.index_of(n));
-            bool owed = task_watch_owe_into(obj);
-            if (start_watch_owe_into(obj))
-            {
-                owed = true;
-            }
+            bool const owed = task_watch_owe_into(obj);
             if (not owed)
             {
                 n->lend_mark = 0;
@@ -391,16 +387,12 @@ namespace kickos
                 t.notify_on = nullptr;
             }
         }
-        task_watch_notify_gone(obj_handle);
         k.notifies.free(obj_handle);
     }
 
     void notify_lend_mark(Notification* n)
     {
-        if (n != nullptr)
-        {
-            n->lend_mark = 1;
-        }
+        n->lend_mark = 1;
     }
 
     uint8_t notify_lender_prio(Notification const* n, uint32_t mask)

@@ -7,7 +7,6 @@
 // refusal at each step leaves what the step before it left.
 
 #include "../common/seam_pools.h"
-#include "../common/watch_lists.h"
 
 #include <kickos/cap.h>
 #include <kickos/instance.h>

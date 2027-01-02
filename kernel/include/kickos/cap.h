@@ -82,10 +82,10 @@ namespace kickos
                       // and holds no reference on it (no refcount)
         CAP_NOTIFY,   // a notification object; `obj` names a slot in the notification pool.
                       // CapEntry::badge carries this cap's BADGE (cap_badge_seat below)
-        CAP_WATCH,    // an INSTANCE watch (kernel/task/start_watch.cc): `obj` names the
-                      // notification it raises, by a counted reference; the badge carries its
-                      // bit, `watch_decl` its declaration, and `obj_gen` holds its links on
-                      // that declaration's list, armed or raised
+        CAP_WATCH,    // a TASK watch (kernel/task/task_watch.cc): `obj` names the notification it
+                      // raises, by a counted reference; the badge carries its bit and its
+                      // events, `watched` its task, and `obj_gen` holds its links on that
+                      // task's list
         CAP_KIND_MAX  // never stored: STAYS LAST, and the assert below reads it
     };
     // Keyed on the sentinel and never on the last kind by name: an assert naming CAP_IRQ
@@ -141,15 +141,14 @@ namespace kickos
         int32_t obj;
         // The whole generation of the object `obj` names, at the install; a pool handle
         // carries its low 16 bits. Read through cap_resolve_e, cap_obj_live or cap_obj. A
-        // CAP_WATCH, whose reference pins its object, holds its two list links here instead,
-        // armed or raised.
+        // CAP_WATCH, whose reference pins its object, holds its two list links here instead.
         uint32_t obj_gen;
         uint8_t type : KCAP_TYPE_BITS;
         uint8_t rights : KCAP_RIGHTS_BITS;
-        uint8_t watch_decl; // a CAP_WATCH's declaration index, stale on any other kind
-        uint16_t gen;       // per-slot cap generation
-        // CAP_ENDPOINT's badge, or CAP_NOTIFY's and CAP_WATCH's as bit + 1; KCAP_BADGE_NONE
-        // unbadged. Seated by cap_install_at and never inherited.
+        uint8_t watched; // a CAP_WATCH's task, by pool slot, stale on any other kind
+        uint16_t gen;    // per-slot cap generation
+        // CAP_ENDPOINT's badge, or CAP_NOTIFY's as bit + 1, KCAP_BADGE_NONE unbadged, or a
+        // CAP_WATCH's bit and events. Seated by cap_install_at and never inherited.
         uint32_t badge;
     };
     static_assert(sizeof(CapEntry) == KCAP_ENTRY_BYTES,
@@ -532,6 +531,8 @@ namespace kickos
     // -KOS_EBADF if the handle does not resolve, or -KOS_EPERM for a reserved index, the
     // kernel's seat. Succeeds while other holders remain open. May switch, as its last act.
     int handle_close(Thread* c, uint32_t cap_handle, Held held);
+    // The same of the CAP_WATCH at `index` of `t`'s table, and no switch: a watch readies nobody.
+    void cap_watch_drop(Task* t, uint32_t index, Held held);
 
     // Slots released per IrqLock hold in cap_teardown: the cap on the interrupt-masked window.
     // At or above one chunk every sweep takes exactly one hold and the release-and-resume path

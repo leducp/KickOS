@@ -118,9 +118,8 @@ namespace kickos
                 g_f.handle = task_handle(g_f.watched);
                 g_f.below_handle[0] = task_handle(g_f.below[0]);
                 g_f.below_handle[1] = task_handle(g_f.below[1]);
-                IrqLock lock;
                 (void)notification_for(g_f.thread[SUPERVISOR]->task, &g_f.note);
-                task_watch_arm(g_f.watched, g_f.note, 0u, KOS_TASK_DEAD, lock);
+                (void)watch_for(g_f.thread[SUPERVISOR], g_f.watched, g_f.note, 0u, KOS_TASK_DEAD);
             }
 
             void inner_dies()

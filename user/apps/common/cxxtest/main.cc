@@ -256,7 +256,7 @@ namespace
     int run_peer(kos_task_params const& p)
     {
         kos_task_t t = KOS_TASK_NONE;
-        int const rc = kickos::apps::create_peer("cxxtest_peer", p, &t);
+        int const rc = kos_task_create("cxxtest_peer", &p, &t);
         if (rc != 0)
         {
             return rc;

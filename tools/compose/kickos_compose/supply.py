@@ -36,7 +36,7 @@ class Held:
         self.lines = 0
         # Capabilities past one per object: a notification's or an endpoint's badged copies.
         self.copies = 0
-        # INSTANCE watches, each a capability of the arming table.
+        # TASK watches, each a capability of the arming table.
         self.watches = 0
 
     def add(self, other):
@@ -75,8 +75,7 @@ def passed_caps(task):
 
 def kept_by_init(tasks, manifest):
     """What the init holds for life: its notification, each AMP port, every endpoint it creates for a path a
-    task it starts serves, each watcher's notification, and the INSTANCE watch each task it starts may wait
-    on its last incarnation's death through, all of them at once."""
+    task it starts serves, each watcher's notification, and the watch of each task it starts."""
     kept = Held()
     kept.notifications = 1 + len(watchers(tasks))
     kept.endpoints = manifest.amp_ports
@@ -91,21 +90,21 @@ def kept_by_init(tasks, manifest):
 
 def start_of(task):
     """What the init holds past what it keeps while it starts or restarts `task`: the badged copy of
-    the init's notification and of each notification of a task that watches it, its
+    each notification of a task that watches it, its
     lines, the copy each AMP node and each line it watches is bound through, one at a time, the
-    badged copy of each endpoint a use of it is badged on, two for a bus, and that of its own standard output."""
+    badged copy of each endpoint a use of it is badged on, two for a bus, and that of its own standard output;
+    then, all of these closed, the copy of the init's notification it arms the task's watch through."""
     held = Held()
     held.lines = len(task.lines)
-    held.copies = (1 + len(task.watchers) + len([badge for badge in task.use_badges.values() if badge])
+    held.copies = (len(task.watchers) + len([badge for badge in task.use_badges.values() if badge])
                    + len(task.hold_uses) + int(task.stdout is not None))
-    # The nodes come ahead of everything but the copy of the init's own.
-    if task.watched_nodes:
-        held.copies = max(held.copies, 2 - held.lines)
+    # The copy a watched node is bound through comes ahead of everything, that of the init's own after.
+    held.copies = max(held.copies, 1 - held.lines)
     # Its lines come first, and the copy a watched one is bound through is closed before the next.
     watched = {id(line) for lines in task.watched_lines.values() for line in lines}
     bound = [k + 1 for k, line in enumerate(task.lines) if id(line) in watched]
     if bound:
-        held.copies = max(held.copies, 1 + max(bound) + 1 - len(task.lines))
+        held.copies = max(held.copies, max(bound) + 1 - len(task.lines))
     return held
 
 

@@ -106,12 +106,12 @@ namespace
     // the WAIT the hand-over seated dropped, the task watched, and waited for.
     std::vector<std::string> const CONSOLE_START = {
         "kos_console_publish", "kos_irq_claim", "kos_notify_badge", "kos_watch", "kos_handle_close",
-        "kos_task_create", "kos_handle_close", "kos_cap_narrow", "kos_watch", "kos_handle_close", "kos_notify_wait",
-        "kos_task_state"};
+        "kos_task_create", "kos_handle_close", "kos_cap_narrow", "kos_notify_badge", "kos_watch",
+        "kos_handle_close", "kos_notify_wait", "kos_task_state"};
     // The same above one core, where the init pinned itself to the line's core first.
     std::vector<std::string> const PINNED_START = {
         "kos_console_publish", "kos_irq_claim", "kos_notify_badge", "kos_watch", "kos_handle_close",
-        "kos_task_create", "kos_handle_close", "kos_cap_narrow", "kos_thread_affinity", "kos_watch",
+        "kos_task_create", "kos_handle_close", "kos_cap_narrow", "kos_thread_affinity", "kos_notify_badge", "kos_watch",
         "kos_handle_close", "kos_notify_wait", "kos_task_state"};
 
     // The init's capability on the endpoint the console's receiver holds.
@@ -213,59 +213,6 @@ namespace
             << "every copy and line a refused start made goes back";
     }
 
-    TEST_F(Driver, a_create_answered_eagain_waits_on_the_instance_watch_then_starts_at_its_bit)
-    {
-        use("golden_xmc");
-        uint16_t const spi = harness::index_of(*system_, "spi0");
-        fake::retire("spi0");
-        fake::script({step::nothing(),
-                      [this, spi]
-                      {
-                          EXPECT_EQ(harness::record(spi).phase, kickos::init::Phase::STARTWAIT);
-                          EXPECT_EQ(harness::watches_held(), 1u);
-                          EXPECT_TRUE(fake::spawned("spi0").empty());
-                          EXPECT_EQ(status("spi0").state, kickos::init::STATUS_ALIVE);
-                          EXPECT_EQ(fake::spawned("sensor").size(), 1u) << "its client waited with it";
-                          fake::retired("spi0");
-                      },
-                      step::ready_all(), step::ready_all()});
-        Outcome const outcome = run();
-        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        std::vector<fake::Call> const creates = creates_of("spi0");
-        ASSERT_EQ(creates.size(), 2u) << "refused, then started at the bit";
-        std::vector<fake::Call> const watches = harness::instance_watches();
-        ASSERT_EQ(watches.size(), 1u);
-        EXPECT_EQ(watches[0].args[2], spi) << "its number in the table";
-        EXPECT_EQ(fake::spawned("spi0").size(), 1u);
-        EXPECT_EQ(status("spi0").deaths, 0u);
-        EXPECT_EQ(harness::watches_held(), 0u);
-        EXPECT_TRUE(fake::calls_of("kos_sleep_for").empty());
-        EXPECT_TRUE(fake::slays().empty());
-    }
-
-    TEST_F(Driver, a_second_eagain_after_nothing_in_the_way_is_a_failed_start)
-    {
-        use("golden_xmc");
-        fake::refuse_if("kos_task_create", -KOS_EAGAIN, 2,
-                        [](fake::Call const& c)
-                        {
-                            return c.text == "spi0";
-                        });
-        fake::script({step::ready_all(), step::ready_all()});
-        Outcome const outcome = run();
-        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        std::vector<fake::Call> const watches = harness::instance_watches();
-        ASSERT_EQ(watches.size(), 1u);
-        EXPECT_EQ(watches[0].result, -KOS_EALREADY);
-        EXPECT_EQ(creates_of("spi0").size(), 3u) << "the create, its one retry, then the restart's";
-        EXPECT_EQ(status("spi0").deaths, 1u);
-        EXPECT_EQ(fake::spawned("spi0").size(), 1u);
-        EXPECT_NE(fake::console().find("init: `spi0` failed to start: kos_task_create answered -11\n"),
-                  std::string::npos)
-            << fake::console();
-        EXPECT_TRUE(fake::calls_of("kos_sleep_for").empty());
-    }
-
     TEST_F(Driver, a_driver_that_ends_is_restarted)
     {
         use("driver_restart");
@@ -329,22 +276,27 @@ namespace
         EXPECT_EQ(status("drv").deaths, 1u);
     }
 
-    // A start that only waits on its instance's watch gives the console back and keeps no WAIT either.
-    TEST_F(Driver, a_console_start_waiting_on_its_instance_watch_leaves_the_init_no_receiver)
+    TEST_F(Driver, a_refused_console_start_leaves_the_init_no_receiver)
     {
-        use("golden_xmc");
+        harness::Patched patched{systems::find("golden_xmc")};
+        patched.task("console").restart_max = 1u;
+        use(patched);
         uint16_t const console = harness::index_of(*system_, "console");
-        fake::retire("console");
-        fake::script({[console]
-                      {
-                          EXPECT_EQ(harness::record(console).phase, kickos::init::Phase::STARTWAIT);
-                          EXPECT_EQ(rights_of(harness::record(console).endpoint), KEPT);
-                          fake::retired("console");
-                      },
-                      step::ready_all(), step::ready_all()});
+        bool waited = false;
+        fake::refuse_if("kos_task_create", -KOS_ENOMEM, 1, [](fake::Call const& c) { return c.text == "console"; });
+        fake::on_call = [&waited, console](fake::Call const& c)
+        {
+            if (c.fn == "kos_notify_wait" and not waited)
+            {
+                waited = true;
+                EXPECT_EQ(rights_of(harness::record(console).endpoint), KEPT);
+            }
+        };
+        fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        ASSERT_EQ(creates_of("console").size(), 2u) << "refused, then started at the bit";
+        EXPECT_TRUE(waited);
+        ASSERT_EQ(creates_of("console").size(), 2u) << "refused, then started again";
         fake::Cap const* const ep = console_endpoint();
         ASSERT_NE(ep, nullptr);
         EXPECT_EQ(ep->rights, KEPT);
@@ -403,18 +355,17 @@ namespace
         EXPECT_EQ(fake::spawned("console").size(), 1u);
     }
 
-    // The console's registers still held by the last driver's dying thread: no failed start, but a
-    // wait for what is in the way, or one more try once nothing is.
-    TEST_P(Console, a_hand_over_the_last_task_is_in_the_way_of_is_no_failed_start)
+    TEST_P(Console, a_refused_hand_over_is_a_failed_start)
     {
-        use(GetParam());
+        harness::Patched patched{systems::find(GetParam())};
+        patched.task("console").restart_max = 1u;
+        use(patched);
         fake::refuse_if("kos_console_publish", -KOS_EBUSY, 1, [](fake::Call const&) { return true; });
         fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        ASSERT_EQ(harness::instance_watches().size(), 1u);
         EXPECT_EQ(fake::calls_of("kos_console_publish").size(), 2u);
-        EXPECT_EQ(status("console").deaths, 0u);
+        EXPECT_EQ(status("console").deaths, 1u);
         EXPECT_EQ(fake::spawned("console").size(), 1u);
     }
 

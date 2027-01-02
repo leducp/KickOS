@@ -693,9 +693,11 @@ namespace
 
     void watch_readiness()
     {
-        IrqLock lock;
-        task_ready_seat(g_told.task, g_told.ep_obj);
-        task_watch_arm(g_told.task, g_told.note_obj, READY_BIT_INDEX, KOS_TASK_READY, lock);
+        {
+            IrqLock lock;
+            task_ready_seat(g_told.task, g_told.ep_obj);
+        }
+        (void)testfix::watch_for(g_told.server, g_told.task, g_told.note_obj, READY_BIT_INDEX, KOS_TASK_READY);
     }
 
     void end_the_park(Thread* parked)
@@ -721,7 +723,7 @@ namespace
         g_slept_over = 0;
         g_told.server = seat_on_me(0, PRIO_SERVER);
         attach_caps(g_told.server, KICKOS_SEAM_CAP_WIDTH);
-        g_told.task = g_told.server->task;
+        g_told.task = testfix::seat_task(g_told.server);
         Endpoint* const ep = endpoint();
         g_told.ep_obj = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
         uint32_t ep_cap = KCAP_INVALID;

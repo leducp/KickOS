@@ -405,7 +405,7 @@ namespace
             params.argv = argv;
             params.caps = caps;
             params.cap_count = cap_count;
-            running_ = kickos::apps::create_peer(LIBCRACE_PEER, params, &task_) == 0;
+            running_ = kos_task_create(LIBCRACE_PEER, &params, &task_) == 0;
             return running_;
         }
 
