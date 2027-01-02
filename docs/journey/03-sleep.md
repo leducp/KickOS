@@ -452,14 +452,15 @@ over and over, or never fires at all, depending on the hardware. So the kernel n
   re-arms the timer.
 
 `arch_timer_arm` is the chip-family half. On every Cortex-M it uses *SysTick*, a 24-bit
-down-counter built into the core that raises an exception when it reaches zero. It converts the
-time left into core clock cycles (`SystemCoreClock`, 25 MHz on the MPS2 model), clamps it to what
-24 bits can hold, and loads it:
+down-counter built into the core that raises an exception when it reaches zero. It stops the
+counter, reads the clock, converts the time left into core clock cycles (`SystemCoreClock`, 25 MHz
+on the MPS2 model), clamped to what 24 bits can hold, and loads it:
 
 ```
     reg32(SYST_CSR) = 0;                        // disable while reprogramming
     reg32(SCB_ICSR) = ICSR_PENDSTCLR;           // drop any pend latched while masked
-    reg32(SYST_RVR) = static_cast<uint32_t>(cyc);
+    // ...
+    reg32(SYST_RVR) = cyc;
     reg32(SYST_CVR) = 0;                        // clear -> reload on next tick
     reg32(SYST_CSR) = SYST_CSR_CLKSOURCE | SYST_CSR_TICKINT | SYST_CSR_ENABLE;
 ```
@@ -649,6 +650,7 @@ enters `SysTick_Handler`, which calls `kickos_isr_timer`, which calls `ktime_on_
         // ...
         sched::tick_rr(now, lock);
 
+        Thread* top = nullptr;
         while (true)
         {
             Thread* const t = kernel().sleepq(kickos_kernel_core());
@@ -656,13 +658,24 @@ enters `SysTick_Handler`, which calls `kickos_isr_timer`, which calls `ktime_on_
             {
                 break;
             }
-            sleepq_remove(t);
-            // sleepq_remove leaves the wait edge: a timed wait is on the sleepq AND a wait
-            // queue at once, and the unwind reads the edge to find the second.
-            thread_abort_park(t, -KOS_ETIMEDOUT, lock);
+            sleepq_drop(&kernel().sleepq(kickos_kernel_core()));
+            // That leaves the wait edge: a timed wait is on the sleepq AND a wait queue at once,
+            // and the unwind reads the edge to find the second.
+            if (thread_abort_park_no_resched(t, -KOS_ETIMEDOUT, lock))
+            {
+                sched::keep_top(t, &top, lock);
+            }
         }
-
-        ktime_rearm(sched::current(), lock);
+        // One pass for all of them. A switch it books arms the timer, at once or where it lands.
+        Thread* const before = sched::current();
+        if (top != nullptr)
+        {
+            sched::resched_after_wake(top, lock);
+        }
+        if (sched::current() == before)
+        {
+            ktime_rearm(before, lock);
+        }
     }
 ```
 
@@ -670,10 +683,11 @@ First it forgets what was armed (`ktime_disarm` sets `timer_armed_ns` to `UINT64
 counter), because the record no longer matches the hardware. Then it reads the clock once,
 ends the running thread's time slice if its time is up (`tick_rr`, which matters only for
 round-robin threads),
-and takes every thread whose deadline has passed off the front of the sorted queue. If the timer
-fired early, because a long sleep was clamped in Stop 7, the loop finds nobody due and the final
-`ktime_rearm` arms the remainder. At the end it arms the timer for whatever is next, or leaves it
-off.
+and takes every thread whose deadline has passed off the front of the sorted queue, keeping the
+highest of them in `top`. `resched_after_wake` then picks the thread to run, once for all of them.
+If that is another thread, its switch arms the timer for whatever is next. If not, the final
+`ktime_rearm` does, or leaves the timer off. So where the timer fired early, because a long sleep
+was clamped in Stop 7, the loop finds nobody due and that `ktime_rearm` arms the remainder.
 
 **Try it:** `break SysTick_Handler`, `continue`, `bt 3`, `p/x $xpsr`:
 
@@ -692,10 +706,10 @@ interrupted, idle's loop. `xPSR` ends in 0xf, exception 15.
 [Reference: invariants](../reference/invariants.md) (`timer-disarm-clears-pend`, `rr-quantum-is-run-time`)
 
 ### Stop 11: the wake
-**Where:** `kernel/thread/park.cc`, `thread_abort_park`, `thread_abort_park_no_resched`;
+**Where:** `kernel/thread/park.cc`, `thread_abort_park_no_resched`;
 `kernel/sched/sched.cc`, `wake_no_resched`, `resched_after_wake`
 
-`thread_abort_park` is the general way to end a park from outside, used by timeouts, cancels and kills.
+`thread_abort_park_no_resched` is the general way to end a park from outside, used by timeouts, cancels and kills.
 It looks at the wait edge to undo the park: for a wait on a semaphore's word it unlinks the
 thread from the word's queue and frees the word's record if that queue is now empty, and for a
 mutex or an endpoint it also reverts priority donations. For `WAIT_SLEEP`
@@ -713,36 +727,32 @@ outcome. The waker writes it; the parked thread never does.
 
 `wake_no_resched` cancels any pending deadline (`ping`'s is already off the queue), refuses
 anything not `BLOCKED`, marks the thread `READY` and links it on its ready list. Then
-`thread_abort_park` calls `resched_after_wake`, which runs the same `pick_and_seat` as Stop 6. `ping` at priority 10
+`ktime_on_timer` calls `resched_after_wake`, which runs the same `pick_and_seat` as Stop 6. `ping` at priority 10
 beats idle, so `switch_to(ping)` runs: `switch_book` makes `ping` current, and `arch_switch` sets
 PendSV pending again. We are inside the SysTick handler, so PendSV cannot run yet; it runs right
 after `SysTick_Handler` returns, the hardware chaining one exception into the next without
 returning to idle in between.
 
-**Try it:** `break kickos::thread_abort_park`, `continue`, then `break arch_switch`, `continue`,
-`finish`, and read the interrupt control register `ICSR` at 0xE000ED04:
+**Try it:** `break kickos::thread_abort_park_no_resched`, `continue`, then `break arch_switch`,
+`continue`, `finish`, and read the interrupt control register `ICSR` at 0xE000ED04:
 
 ```
-Breakpoint 8, kickos::thread_abort_park (t=0x20002660 <kickos::(anonymous namespace)::system_pools+6944>, result=-116, held=...) at .../kernel/thread/park.cc:132
+Breakpoint 8, kickos::thread_abort_park_no_resched (t=0x200020a0 <kickos::(anonymous namespace)::system_pools+5952>, result=-116, held=...) at .../kernel/thread/park.cc:25
 (gdb) p t->name
 $13 = "ping", '\000' <repeats 11 times>
 (gdb) p t->wait_kind
 $14 = kickos::WAIT_SLEEP
 (gdb) continue
-Breakpoint 9, std::__atomic_base<arch_context*>::store (this=0x20000030 <g_arch_next>, __p=0x20002660 <...>, ...)
-(gdb) p/x $r0
-$15 = 0x20000640
+Breakpoint 9, arch_switch (from=0x20000600 <kickos::detail::g_instance+352>, to=0x200020a0 <...>) at .../arch/arm/common/arch_arm_common.cc:168
 (gdb) p ((kickos::Thread*)$r1)->name
-$16 = "ping", '\000' <repeats 11 times>
+$15 = "ping", '\000' <repeats 11 times>
 (gdb) finish
-arch_switch (from=0x20000640 <kickos::detail::g_instance+344>, to=0x20002660 <...>) at .../arch/arm/common/arch_arm_common.cc:98
-(gdb) finish
-kickos::ktime_on_timer () at .../kernel/time/time.cc:398
+kickos::ktime_on_timer () at .../kernel/time/time.cc:459
 (gdb) p/x *(unsigned*)0xE000ED04
-$17 = 0x1000e80f
+$16 = 0x1000e80f
 ```
 
-`result=-116` is `-KOS_ETIMEDOUT`. `from` is idle's context (0x20000640, idle's control block sits
+`result=-116` is `-KOS_ETIMEDOUT`. `from` is idle's context (0x20000600, idle's control block sits
 in the kernel instance itself), `to` is `ping`'s. In
 `ICSR`, bit 28 (0x10000000) is PendSV pending, and the low byte 0x0f says the active exception is
 still SysTick.

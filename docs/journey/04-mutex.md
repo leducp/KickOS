@@ -1356,7 +1356,7 @@ The releaser is lowering itself. `piHi` got the mutex and the CPU straight away.
 **Why, and the contract:** [Book: Priority inheritance, "Reverting: the unlock path"](../book/priority-inheritance-lending-urgency.md)
 
 ### Stop 14: when a waiter or a holder goes away
-**Where:** `kernel/thread/park.cc`, `thread_abort_park` (the `WAIT_MUTEX` case);
+**Where:** `kernel/thread/park.cc`, `thread_abort_park_no_resched` (the `WAIT_MUTEX` case);
 `kernel/sync/sync.cc`, `word_waiter_left`, `pi_settle`, `mutex_owner_exit`, `word_reach_lost`;
 `kernel/sched/sched.cc`, `exit_current`; `user/apps/common/selftest/main.cc`, `t_mutex_deadlock`,
 `t_mutex_owner_died`
@@ -1364,7 +1364,7 @@ The releaser is lowering itself. `piHi` got the mutex and the CPU straight away.
 Two exits from the normal story.
 
 A **waiter that leaves** without the lock, because its time ran out or its thread or task is being
-killed, is not handed the word. `thread_abort_park` undoes its park:
+killed, is not handed the word. `thread_abort_park_no_resched` undoes its park:
 
 ```cpp
                 WordRecord* const m = t->wait_mutex();
@@ -1434,19 +1434,19 @@ list at all, and keeps its id for the next taker to find dead (Stop 8).
 2 ms ahead, and the timer ends the wait. On `selftest`:
 
 ```
-(gdb) break kickos::thread_abort_park if t->wait_kind == kickos::WAIT_MUTEX
+(gdb) break kickos::thread_abort_park_no_resched if t->wait_kind == kickos::WAIT_MUTEX
 (gdb) continue
-Breakpoint 1, kickos::thread_abort_park (t=0x20004288 <kickos::(anonymous namespace)::system_pools+14152>, result=-116, held=...) at .../kernel/thread/park.cc:132
+Breakpoint 1, kickos::thread_abort_park_no_resched (t=0x20003fe8 <kickos::(anonymous namespace)::system_pools+13960>, result=-116, held=...) at .../kernel/thread/park.cc:25
 (gdb) p t->name
 $1 = "main", '\000' <repeats 11 times>
 (gdb) p result
 $2 = -116
 (gdb) p $m = (kickos::WordRecord*)t->wait_obj
-$3 = (kickos::WordRecord *) 0x20005188 <kickos::(anonymous namespace)::system_pools+17992>
+$3 = (kickos::WordRecord *) 0x200048d0 <kickos::(anonymous namespace)::system_pools+16240>
 (gdb) p/x *$m
-$4 = {key = 0x20010a38, owner = 0x20004400, waiters = {head = 0x200042a4, tail = 0x200042a4}, next_held = 0x0, prev_active = 0x0, next_active = 0x20005160, kind = 0x1}
+$4 = {key = 0x20010904, owner = 0x20004240, waiters = {head = 0x20004004, tail = 0x20004004}, next_held = 0x0, prev_active = 0x0, next_active = 0x200048a8, kind = 0x1}
 (gdb) p $o = $m->owner
-$5 = (kickos::Thread *) 0x20004400 <kickos::(anonymous namespace)::system_pools+14528>
+$5 = (kickos::Thread *) 0x20004240 <kickos::(anonymous namespace)::system_pools+14560>
 (gdb) p $o->name
 $6 = "cycA", '\000' <repeats 11 times>
 (gdb) p $o->prio
@@ -1454,27 +1454,28 @@ $7 = 10 '\n'
 (gdb) p $o->base_prio
 $8 = 10 '\n'
 (gdb) p $va = t->wait_va
-$9 = 536939064
+$9 = 536938756
 (gdb) p/x *(unsigned*)$va
-$10 = 0x80000503
+$10 = 0x80002505
 (gdb) finish
+Value returned is $11 = true
 (gdb) p $o->prio
-$11 = 10 '\n'
+$12 = 10 '\n'
 (gdb) p/x *$m
-$12 = {key = 0x0, owner = 0x0, waiters = {head = 0x0, tail = 0x0}, next_held = 0x0, prev_active = 0x0, next_active = 0x0, kind = 0x0}
+$13 = {key = 0x0, owner = 0x0, waiters = {head = 0x0, tail = 0x0}, next_held = 0x0, prev_active = 0x0, next_active = 0x0, kind = 0x0}
 (gdb) p/x *(unsigned*)$va
-$13 = 0x80000503
+$14 = 0x80002505
 (gdb) delete
 (gdb) break kickos::mutex_unlock if va == $va
 (gdb) continue
 (gdb) p $k->currents.cells[0]->name
-$14 = "cycA", '\000' <repeats 11 times>
+$15 = "cycA", '\000' <repeats 11 times>
 (gdb) p/x *(unsigned*)va
-$15 = 0x80000503
+$16 = 0x80002505
 (gdb) finish
-Value returned is $16 = 0
+Value returned is $17 = 0
 (gdb) p/x *(unsigned*)$va
-$17 = 0x0
+$18 = 0x0
 ```
 
 `-116` is `-KOS_ETIMEDOUT`. `main` was the record's only waiter, so the record is free afterwards.

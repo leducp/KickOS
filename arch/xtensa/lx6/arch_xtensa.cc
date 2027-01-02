@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 #include <kickos/arch/arch.h>
+#include <kickos/arch/clk_q32.h>
 #include <kickos/chip_limits.h>
 #include <kickos/arch/doorbell_protocol.h>
 #include <kickos/arch/idle_floor.h>
@@ -420,17 +421,6 @@ namespace
 }
 #endif
 
-namespace
-{
-    using namespace kickos::units;
-
-    inline uint64_t ns_to_cycles(uint64_t ns)
-    {
-        uint64_t f = SystemCoreClock;
-        return (ns * f) / 1_s;
-    }
-}
-
 // ===========================================================================
 extern "C"
 {
@@ -685,38 +675,33 @@ static constexpr uint32_t CCOMPARE_MIN_CYCLES = 64;
 
 void arch_timer_arm(uint64_t deadline_ns)
 {
-    uint64_t now = arch_clock_now();
-    uint64_t delta_ns = 0;
-    if (deadline_ns > now)
-    {
-        delta_ns = deadline_ns - now;
-    }
-    // Clamp to the 32-bit CCOMPARE range BEFORE converting, or a far-future deadline overflows
-    // the ns*freq product. A clamped deadline fires early and the kernel re-arms the rest.
-    uint64_t f = SystemCoreClock;
-    static uint64_t cached_f = 0;
-    static uint64_t cached_max_delta = ~0ull;
+    using namespace kickos::units;
+    static uint32_t cached_f = 0;
+    static uint64_t max_delta_ns = 0;
+    static uint64_t cyc_per_ns_q32 = 0;
+    uint32_t const f = SystemCoreClock;
     if (f != cached_f)
     {
-        if (f != 0)
+        max_delta_ns = (static_cast<uint64_t>(0xFFFFFFFFu) * 1_s) / f;
+        cyc_per_ns_q32 = kickos::arch_clk_rate_q32(f);
+        cached_f = f;
+    }
+    // What runs from this read to the last store is added to every sleep: no divide here.
+    uint64_t const now = arch_clock_now();
+    uint64_t cyc = 0;
+    if (deadline_ns > now)
+    {
+        // Clamp to the 32-bit CCOMPARE range BEFORE converting. A clamped deadline fires early and
+        // the kernel re-arms the rest.
+        uint64_t const delta_ns = deadline_ns - now;
+        if (delta_ns >= max_delta_ns)
         {
-            cached_max_delta = (static_cast<uint64_t>(0xFFFFFFFFu) * 1_s) / f;
+            cyc = 0xFFFFFFFFu;
         }
         else
         {
-            cached_max_delta = ~0ull;
+            cyc = kickos::arch_clk_mul_q32(delta_ns, cyc_per_ns_q32);
         }
-        cached_f = f;
-    }
-    uint64_t max_delta_ns = cached_max_delta;
-    uint64_t cyc;
-    if (delta_ns >= max_delta_ns)
-    {
-        cyc = 0xFFFFFFFFu;
-    }
-    else
-    {
-        cyc = ns_to_cycles(delta_ns);
     }
     // CCOMPARE0 is an EQUALITY match against a free-running CCOUNT: a compare value already
     // BEHIND CCOUNT when it lands is missed, not late, and the next match is a full 2^32-cycle

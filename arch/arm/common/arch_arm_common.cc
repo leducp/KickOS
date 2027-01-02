@@ -6,6 +6,7 @@
 // <arm_isa.h>, one copy per ISA directory.
 
 #include <kickos/arch/arch.h>
+#include <kickos/arch/clk_q32.h>
 #include <kickos/chip_limits.h> // KICKOS_MAX_IRQ: the NVIC line count
 
 #include <kickos/sys/atomic.h>
@@ -217,47 +218,40 @@ uint64_t arch_cpu_clock_hz(void)
 // when the programmed deadline is already the one held.
 void arch_timer_arm(uint64_t deadline_ns)
 {
-    uint64_t now = arch_clock_now();
-    uint64_t delta_ns = 0;
-    if (deadline_ns > now)
-    {
-        delta_ns = deadline_ns - now;
-    }
-    // Clamp BEFORE converting, so a far-future or UINT64_MAX deadline cannot overflow the
-    // ns*freq product; a clamped deadline fires early and the kernel re-arms the remainder.
-    // max_delta_ns depends only on the clock, so the 64-bit divide is cached.
-    uint64_t f = SystemCoreClock;
-    static uint64_t cached_f = 0;
-    static uint64_t cached_max_delta = ~0ull;
+    static uint32_t cached_f = 0;
+    static uint64_t max_delta_ns = 0;
+    static uint64_t cyc_per_ns_q32 = 0;
+    uint32_t const f = SystemCoreClock;
     if (f != cached_f)
     {
-        if (f != 0)
-        {
-            cached_max_delta = (static_cast<uint64_t>(SYST_RVR_MAX) * 1_s) / f;
-        }
-        else
-        {
-            cached_max_delta = ~0ull;
-        }
+        max_delta_ns = (static_cast<uint64_t>(SYST_RVR_MAX) * 1_s) / f;
+        cyc_per_ns_q32 = kickos::arch_clk_rate_q32(f);
         cached_f = f;
-    }
-    uint64_t max_delta_ns = cached_max_delta;
-    uint64_t cyc;
-    if (delta_ns >= max_delta_ns)
-    {
-        cyc = SYST_RVR_MAX;
-    }
-    else
-    {
-        cyc = (delta_ns * f) / 1_s;
-    }
-    if (cyc == 0)
-    {
-        cyc = 1; // never program 0 (fires immediately / not at all)
     }
     reg32(SYST_CSR) = 0;                        // disable while reprogramming
     reg32(SCB_ICSR) = ICSR_PENDSTCLR;           // drop any pend latched while masked
-    reg32(SYST_RVR) = static_cast<uint32_t>(cyc);
+    // What runs from this read to the last store is added to every sleep: no divide here.
+    uint64_t const now = arch_clock_now();
+    uint32_t cyc = 1; // never program 0 (fires immediately / not at all)
+    if (deadline_ns > now)
+    {
+        // Clamp BEFORE converting: a clamped deadline fires early and the kernel re-arms the
+        // remainder.
+        uint64_t const delta_ns = deadline_ns - now;
+        if (delta_ns >= max_delta_ns)
+        {
+            cyc = SYST_RVR_MAX;
+        }
+        else
+        {
+            cyc = static_cast<uint32_t>(kickos::arch_clk_mul_q32(delta_ns, cyc_per_ns_q32));
+            if (cyc == 0)
+            {
+                cyc = 1;
+            }
+        }
+    }
+    reg32(SYST_RVR) = cyc;
     reg32(SYST_CVR) = 0;                        // clear -> reload on next tick
     reg32(SYST_CSR) = SYST_CSR_CLKSOURCE | SYST_CSR_TICKINT | SYST_CSR_ENABLE;
 }
