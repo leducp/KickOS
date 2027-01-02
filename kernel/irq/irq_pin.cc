@@ -196,6 +196,11 @@ namespace kickos
         kernel().pin_binding[channel_of(pin_of(b->line))] = 0;
     }
 
+    void irq_pin_let_go(IrqBinding* b)
+    {
+        set(b, b->trigger);
+    }
+
     void irq_pin_rearm(IrqBinding* b)
     {
         if (b->trigger == KOS_PIN_TRIGGER_NONE)

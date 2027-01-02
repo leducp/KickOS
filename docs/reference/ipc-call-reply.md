@@ -329,8 +329,11 @@ no line attached is a complete notification.
   notify_cap, 0, NULL)` attaches the line, copying that capability's badge INTO the binding, because ISR context may resolve
   no capability, walk no pool and allocate nothing. The capability needs `CAP_WAIT` beside
   `CAP_SIGNAL`: a line wakes the waiters at its own rate and ties their waits to one core, which a
-  holder of a signal copy may not impose. It is ONE-WAY: nothing detaches a live
-  binding, which is what makes the binding's raw pointer to the object sound. A holder of a
+  holder of a signal copy may not impose. No call detaches it: the
+  attachment ends with the line, or once nobody can wait on the notification any more. The line is
+  then masked, and a task that still holds it, a creator that restarts its driver for one, attaches it
+  again or hands it on to the next. A pin keeps its trigger, and the edges since. The binding holds a reference on the
+  object for as long, which is what makes its raw pointer sound. A holder of a
   `CAP_SIGNAL` copy calling `kos_notify` is another signaller, and it touches no controller.
 - **Above one kernel core, a notification's lines share ONE claim core.** A line is routed to
   the core that claimed it, so the watch refuses `-KOS_EPERM` a line claimed on a core other than

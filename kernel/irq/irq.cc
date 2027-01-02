@@ -147,8 +147,7 @@ namespace kickos
             {
                 // A line that signals nothing must stay masked: unmasking it would open a
                 // source whose raise has nowhere to land, which is a lost interrupt rather
-                // than a deferred one. irq_ack refuses ahead of this; the ISR's own null test
-                // is what makes that refusal total.
+                // than a deferred one. irq_ack refuses ahead of this.
                 return;
             }
             b->needs_rearm = false;
@@ -187,7 +186,11 @@ namespace kickos
             }
 #endif
             irq_line_op_local(b->line, LineOp::MASK);
-            if (b->notify == nullptr)
+#if KICKOS_KERNEL_CORES > 1
+            // Another core may have let the line go since the entry, and attached it again.
+            IrqLock lock;
+#endif
+            if (not b->armed_once)
             {
                 return;
             }
@@ -334,13 +337,10 @@ namespace kickos
             g_pub_line[slot] = -1;
             if (g_pub_binding[slot] != PUB_BINDING_NONE)
             {
-                // No dispatch can still hold this slot's address, so the object pointer the
-                // ISR read out of it is now unreachable and the reference may go.
                 int const bidx = kernel().irq_bindings.live_index(g_pub_binding[slot]);
                 if (bidx >= 0)
                 {
                     retire_unpay(bidx);
-                    irq_detach_notify(bidx);
                 }
                 kernel().irq_bindings.free(g_pub_binding[slot]);
             }
@@ -838,6 +838,48 @@ namespace kickos
 
     namespace
     {
+        // `b` signals nothing any more, as its claim left it. The caller masks its line.
+        void let_go(IrqBinding* b)
+        {
+            Notification* const n = b->notify;
+            if (n == nullptr)
+            {
+                return;
+            }
+            uint8_t const self = notify_signaller_ref(kernel().irq_bindings.index_of(b));
+            uint8_t* link = &n->signallers;
+            while (*link != self)
+            {
+                link = &kernel().irq_bindings.slot(notify_signaller_index(*link))->next_signaller;
+            }
+            *link = b->next_signaller;
+            b->next_signaller = NOTIFY_SIGNALLER_NONE;
+            b->notify = nullptr;
+            b->needs_rearm = true;
+            b->armed_once = false;
+            b->fired = false;
+            notify_ref_drop(kernel().notifies.handle_for(kernel().notifies.index_of(n)));
+        }
+    }
+
+    void irq_signallers_release(Notification* n, Held held)
+    {
+        for (IrqBinding* b = signaller_first(n); b != nullptr; b = signaller_first(n))
+        {
+            let_go(b);
+            if (irq_line_of_pin(b->line))
+            {
+                irq_pin_let_go(b);
+            }
+            else
+            {
+                irq_line_op(b->line, LineOp::MASK, held);
+            }
+        }
+    }
+
+    namespace
+    {
         int bind_chain(IrqBinding* b, Notification* n, int obj, uint8_t bit)
         {
             int const idx = kernel().irq_bindings.index_of(b);
@@ -910,51 +952,6 @@ namespace kickos
                 b->fired = false;
                 b->needs_rearm = true;
             }
-        }
-    }
-
-    void irq_unchain_signaller(int index)
-    {
-        IrqBinding* const b = kernel().irq_bindings.at(index);
-        if (b == nullptr or b->notify == nullptr)
-        {
-            return;
-        }
-        uint8_t const self = notify_signaller_ref(index);
-        Notification* const n = b->notify;
-        // The head is its own case because it lives in the object and not in a binding, which
-        // is why this cannot be one pointer-to-link walk over the whole chain.
-        if (n->signallers == self)
-        {
-            n->signallers = b->next_signaller;
-        }
-        else
-        {
-            for (IrqBinding* p = signaller_first(n); p != nullptr; p = signaller_next(p))
-            {
-                if (p->next_signaller == self)
-                {
-                    p->next_signaller = b->next_signaller;
-                    break;
-                }
-            }
-        }
-        b->next_signaller = NOTIFY_SIGNALLER_NONE;
-    }
-
-    void irq_detach_notify(int index)
-    {
-        IrqBinding* const b = kernel().irq_bindings.at(index);
-        if (b == nullptr or b->notify == nullptr)
-        {
-            return;
-        }
-        Notification* const n = b->notify;
-        b->notify = nullptr;
-        int const idx = kernel().notifies.index_of(n);
-        if (idx >= 0)
-        {
-            notify_ref_drop(kernel().notifies.handle_for(idx));
         }
     }
 
@@ -1087,19 +1084,12 @@ namespace kickos
         {
             return;
         }
-        // A waiter is parked on the object, not on this line, and the object's own
-        // reference count keeps it alive, so dropping the last capability naming this line
-        // strands nobody even while a driver waits.
-        //
-        // Unchained here and released at the slot free below: a rearm must not reach a
-        // line that is going away, but a dispatch on another core may already hold this
-        // binding's object pointer and must find the object still there.
-        irq_unchain_signaller(idx);
+        // A waiter is parked on the object, not on this line, so dropping the last capability naming
+        // this line strands nobody even while a driver waits.
+        let_go(k.irq_bindings.slot(idx));
         if (irq_line_of_pin(k.irq_bindings.slot(idx)->line))
         {
-            // Its dispatch reads the binding under the lock this caller holds.
             irq_pin_release(k.irq_bindings.slot(idx));
-            irq_detach_notify(idx);
             k.irq_bindings.free(obj_handle);
             return;
         }
@@ -1117,7 +1107,6 @@ namespace kickos
         // to the pool. The detach also masks the line and restores the null-object,
         // which is what lets a later irq_claim of the same line pass its EBUSY test.
         irq_detach(line);
-        irq_detach_notify(idx);
         k.irq_bindings.free(obj_handle);
 #endif
         // After the mask: the mask must reach the core the route still names, and the seam

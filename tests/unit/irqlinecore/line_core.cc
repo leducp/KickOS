@@ -112,6 +112,13 @@ namespace
         return c;
     }
 
+    Chained armed_on_core_a()
+    {
+        Chained const c = chain_on_core_a();
+        EXPECT_EQ(irq_ack(c.t, c.line), 0);
+        return c;
+    }
+
     constexpr uint32_t ALL_BITS = 0xFFFFFFFFu;
 
     uint32_t pending_of(Thread* t, uint32_t note)
@@ -201,7 +208,7 @@ TEST_F(IrqLineCore, a_line_released_and_reclaimed_on_another_core_binds_afresh)
 // A raise already pending, so an admitted wait returns at once instead of parking.
 TEST_F(IrqLineCore, a_wait_refuses_a_waiter_whose_own_mask_excludes_the_claim_core)
 {
-    Chained const c = chain_on_core_a();
+    Chained const c = armed_on_core_a();
     raise_on(LINE_ONE, CORE_A);
     c.t->affinity = 1u << CORE_B;
 
@@ -212,7 +219,7 @@ TEST_F(IrqLineCore, a_wait_refuses_a_waiter_whose_own_mask_excludes_the_claim_co
 
 TEST_F(IrqLineCore, a_wait_admits_a_waiter_pinned_to_the_claim_core)
 {
-    Chained const c = chain_on_core_a();
+    Chained const c = armed_on_core_a();
     raise_on(LINE_ONE, CORE_A);
 
     c.t->affinity = 1u << CORE_A;
@@ -221,7 +228,7 @@ TEST_F(IrqLineCore, a_wait_admits_a_waiter_pinned_to_the_claim_core)
 
 TEST_F(IrqLineCore, a_wait_refuses_a_waiter_whose_mask_merely_contains_the_claim_core)
 {
-    Chained const c = chain_on_core_a();
+    Chained const c = armed_on_core_a();
     raise_on(LINE_ONE, CORE_A);
 
     c.t->affinity = BOTH;
@@ -233,7 +240,7 @@ TEST_F(IrqLineCore, a_wait_refuses_a_waiter_whose_mask_merely_contains_the_claim
 TEST_F(IrqLineCore, a_wait_is_done_before_a_task_mate_can_re_mask_its_waiter)
 {
     Chained const c = chain_on_core_a();
-    raise_on(LINE_ONE, CORE_A);
+    ASSERT_EQ(notify_signal(c.t, c.note), 0);
     c.t->affinity = 1u << CORE_A;
     remask_at_first_release_of(c.t);
 
@@ -356,6 +363,28 @@ TEST_F(IrqLineCore, a_raise_the_old_core_held_does_not_reach_a_reclaim_on_anothe
 
     raise_on(LINE_ONE, CORE_B);
     EXPECT_EQ(pending_of(c.t, c.note), 1u);
+}
+
+// A core that entered the line's dispatch before the line was let go of gets to the binding only after
+// the next holder attached it.
+TEST_F(IrqLineCore, a_raise_between_the_attach_and_the_first_arm_wakes_nobody)
+{
+    Chained const c = chain_on_core_a();
+    ASSERT_EQ(irq_ack(c.t, c.line), 0);
+    {
+        IrqLock lock;
+        ASSERT_EQ(handle_close(c.t, c.note, lock), 0);
+    }
+    raise_on(LINE_ONE, CORE_A);
+    uint32_t note = KCAP_INVALID;
+    ASSERT_EQ(notify_create(c.t, &note), 0);
+    ASSERT_EQ(watch_call(c.t, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), c.line, note, 0), 0);
+    raise_on(LINE_ONE, CORE_A);
+    EXPECT_EQ(pending_of(c.t, note), 0u) << "a raise from before the first arm woke the new holder";
+
+    ASSERT_EQ(irq_ack(c.t, c.line), 0);
+    raise_on(LINE_ONE, CORE_A);
+    EXPECT_EQ(pending_of(c.t, note), 1u);
 }
 
 // This seam's chip has no pin interrupts.

@@ -1919,8 +1919,9 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   A close can meet a sibling that waits. The one that leaves no capability to receive on an endpoint
   wakes each receiver there with `-KOS_EBADF`, and the one that leaves nothing to serve it refuses its
   senders `-KOS_ECONNREFUSED`, so no waiter is left on an endpoint that goes. The one that leaves no
-  capability to wait on a notification wakes each of its waiters with `-KOS_EBADF`. No other wait ends:
-  a wait for a reply does not need the endpoint. The entry is emptied before any of them is woken, and the switch is the close's last act.
+  capability to wait on a notification wakes each of its waiters with `-KOS_EBADF`, and lets the lines
+  attached to it go. No other wait ends: a wait for a reply does not need the endpoint. The entry is
+  emptied before any of them is woken, and the switch is the close's last act.
 - **Well-known reserved cap indices (`system/include/kickos/sys/cap_index.h`).** Indices
   `[0 .. KICKOS_CAP_FIRST_DYNAMIC)` (today `[0..1)`) are reserved well-known slots: index 0 =
   `KOS_CAP_STDOUT` (the standard output, send-only: the task's own where its create gave one, else the

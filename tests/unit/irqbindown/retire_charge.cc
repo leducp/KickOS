@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Above one kernel core a released IRQ binding keeps its slot until no core can still be inside
-// a dispatch that read it, and the task that last held it pays for that slot, and for the
-// notification it still raises into, until then.
+// a dispatch that read it, and the task that last held it pays for that slot until then. Its
+// notification it lets go of at once.
 // Single-threaded: core one's dispatch entry runs the arm as core zero from inside its handler.
 
 #include "../common/seam_pools.h"
@@ -112,15 +112,10 @@ TEST_F(IrqRetireCharge, a_retiring_binding_is_charged_to_its_last_holder_until_r
         << "once core one left its dispatch the slot returns, and the charge with it";
 }
 
-TEST_F(IrqRetireCharge, the_notification_a_retiring_binding_raises_into_stays_charged)
+TEST_F(IrqRetireCharge, a_retiring_binding_holds_no_notification)
 {
     seat_holder();
     peer_dispatch();
     ASSERT_TRUE(g_ran) << "the carrier handler never ran inside core one's dispatch entry";
-    EXPECT_EQ(g_create_inside, -KOS_EAGAIN)
-        << "the retiring binding still holds its notification, so another create takes one past "
-           "the task's budget";
-    uint32_t other = KCAP_INVALID;
-    EXPECT_EQ(notify_create(g_holder, &other), 0)
-        << "once core one left its dispatch the admission itself ends the retirement";
+    EXPECT_EQ(g_create_inside, 0) << "the whole budget is one, and the first is gone";
 }

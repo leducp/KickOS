@@ -476,8 +476,7 @@ namespace kickos
             {
                 // NOTHING. A waiter parks on the NOTIFICATION and not on the line, so closing
                 // a capability naming this line neither reaches that waiter nor needs to know
-                // whether a WAIT-bearing alias survives in the table. The binding leaves its
-                // object's signaller chain at irq_ref_drop, once its own last reference goes.
+                // whether a WAIT-bearing alias survives in the table.
                 return;
             }
             case CapType::CAP_NOTIFY:
@@ -940,8 +939,7 @@ namespace kickos
                 (void)stage_object(static_cast<CapType>(entry->type), cap_obj(*entry), epoch, out);
             }
 #if KICKOS_KERNEL_CORES > 1
-            // Each binding retiring at its record's charge, and the notification it still
-            // raises into until its reclamation.
+            // Each binding retiring at its record's charge.
             Kernel& k = kernel();
             HeadList const* const retiring = task_irq_retiring(t);
             ListNode* n = nullptr;
@@ -953,7 +951,6 @@ namespace kickos
             {
                 IrqBinding const* const b = KICKOS_CONTAINER_OF(n, IrqBinding, retiring);
                 (void)stage_hold(HELD_IRQ, k.irq_bindings.index_of(b), epoch, out);
-                (void)stage_hold(HELD_NOTIFY, k.notifies.index_of(b->notify), epoch, out);
             }
 #endif
         }

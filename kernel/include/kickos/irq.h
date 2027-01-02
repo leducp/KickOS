@@ -85,7 +85,7 @@ namespace kickos
         // The object this line raises into, and the badge bit it raises there. Both are
         // copied in at attach and read in ISR context, which may resolve no capability and
         // walk no pool. A raw pointer is sound because the binding holds a reference on the
-        // object, so the slot cannot be freed under it, and slot addresses are stable.
+        // object while it is attached, and slot addresses are stable. Written and read under IrqLock.
         Notification* notify = nullptr;
         int line = 0;
         // The next binding on notify->signallers, a biased pool index, or
@@ -100,10 +100,10 @@ namespace kickos
         bool needs_rearm = false;
         // IRQ_EDGE or IRQ_LEVEL, or the enum kos_pin_trigger of a pin's line.
         uint8_t trigger = IRQ_EDGE;
-        // False until the first arm. That arm discards a latch left from before the
-        // line had an owner, whatever the trigger type; a LEVEL binding then keeps
-        // discarding on every rearm. A pin's line keeps it false: the first arm is the way out of
-        // the path every other line takes at each rearm (rearm_locked).
+        // False until the first arm of an attachment. That arm discards a latch left from before the
+        // line had an owner, whatever the trigger type, and the ISR drops a raise from before it; a
+        // LEVEL binding then keeps discarding on every rearm. A pin's line keeps it false: the first
+        // arm is the way out of the path every other line takes at each rearm (rearm_locked).
         bool armed_once = false;
         // Set by the ISR that masked the line, cleared by the take that owes its rearm: a take
         // of a bit this line did not raise must not reopen it.
@@ -175,6 +175,8 @@ namespace kickos
     // pin is routed to `core` at the first claim that needs it, and stays there.
     void irq_pin_seat(IrqBinding* b, int slot, uint32_t core, Held held);
     void irq_pin_release(IrqBinding* b);
+    // `b`, attached to nothing any more: closed, what it latched dropped, its trigger as it was.
+    void irq_pin_let_go(IrqBinding* b);
     void irq_pin_rearm(IrqBinding* b);
     void irq_pin_discard(IrqBinding const* b);
     // Pin `pin` changes hands: its line, where one is bound, loses its trigger.
@@ -202,6 +204,9 @@ namespace kickos
     {
     }
     inline void irq_pin_release(IrqBinding*)
+    {
+    }
+    inline void irq_pin_let_go(IrqBinding*)
     {
     }
     inline void irq_pin_rearm(IrqBinding*)
@@ -260,8 +265,8 @@ namespace kickos
     // The IRQ watch's halves (kernel/notify/watch.cc). Caller holds IrqLock.
     // The binding `irq_cap` names, with CAP_WAIT; else null with *err KOS_EBADF or KOS_EACCES.
     IrqBinding* irq_watch_source(Thread* c, uint32_t irq_cap, int* err);
-    // Whether the line already signals something: the attachment lasts until the binding is
-    // released, keeping the ISR's pointer valid.
+    // Whether the line signals something: until it is released, or nobody can wait on the
+    // notification any more (irq_signallers_release).
     bool irq_watch_bound(IrqBinding const* b);
     // Attach `b` to `n`, object `notify_obj`, as one signaller among others raising `bit`: the
     // badge is copied, since ISR context may resolve no capability, and a reference is taken
@@ -276,16 +281,9 @@ namespace kickos
     void irq_signallers_rearm(Notification* n, uint32_t mask, Held held);
     void irq_signallers_owe_rearm(Notification* n, uint32_t taken);
 
-    // Take binding `index` off its notification's signaller chain, so no later rearm reaches
-    // a line that is going away. The binding keeps its object pointer and its reference: a
-    // dispatch on another core may already have loaded that pointer, and the reference is
-    // what keeps the object alive until it can no longer be reached. Caller holds IrqLock.
-    void irq_unchain_signaller(int index);
-
-    // Clear that pointer and drop that reference, at the point the slot returns to the pool
-    // and no dispatch can still hold its address. A no-op for a binding that was never
-    // attached. Caller holds IrqLock.
-    void irq_detach_notify(int index);
+    // Nobody can wait on `n` any more: each line attached to it is let go of, masked and attached to
+    // nothing, as its claim left it. The caller holds a reference on `n`.
+    void irq_signallers_release(Notification* n, Held held);
 
 #if KICKOS_KERNEL_CORES > 1
     // Refuse a wait on `n` by a caller whose own mask is not exactly the core its lines were

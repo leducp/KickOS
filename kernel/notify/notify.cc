@@ -368,6 +368,7 @@ namespace kickos
                 sched::keep_top(w, top, held);
             }
         }
+        irq_signallers_release(n, held);
     }
 
     void notify_ref_drop(int obj_handle)

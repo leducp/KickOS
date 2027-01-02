@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Covers the three holders of a notification's reference, one arm each: every capability
-// naming it, the bind, and each attached IRQ binding. The bind keeps its own reference
-// instead of leaning on a capability, since that capability's own close would otherwise hand
-// the object to a stranger.
+// Covers the holders of a notification's reference, its capabilities and each attached IRQ binding,
+// and what ends an attachment: the line's own end, or the last capability to wait.
 
 #include <kickos/cap.h>
 #include <kickos/instance.h>
@@ -58,6 +56,12 @@ namespace
         return cap;
     }
 
+    void close_cap(Thread* t, uint32_t cap)
+    {
+        IrqLock lock;
+        ASSERT_EQ(handle_close(t, cap, lock), 0);
+    }
+
     uint32_t pending_of(int obj)
     {
         Notification const* const n = kernel().notifies.resolve(obj);
@@ -75,6 +79,11 @@ namespace
         uint32_t claim; // the CAP_IRQ for LINE
         int obj;        // the notification's global handle
     };
+
+    IrqBinding const* binding_of(Served const& b)
+    {
+        return kernel().irq_bindings.resolve(obj_of(b.server, b.claim));
+    }
 
     // A server holding a notification, plus a claimed line attached to it on
     // bit 0. The line's own capability stays open: the arms below decide when it closes.
@@ -175,25 +184,82 @@ TEST_F(IrqBindOwn, a_freed_object_is_named_by_no_thread_it_woke)
     EXPECT_EQ(t->notify_on, nullptr) << "the woken thread names a freed slot";
 }
 
-// An attached IRQ binding is a holder too: with every capability closed, the line's own
-// reference is what is left, and it goes with the line.
-TEST_F(IrqBindOwn, the_attached_line_holds_the_last_reference_and_releases_it_at_its_own_death)
+// An attached IRQ binding is a holder too, for as long as somebody can wait for it. A capability to
+// signal alone keeps the object, not the line.
+TEST_F(IrqBindOwn, the_last_capability_to_wait_lets_the_line_go)
 {
     Served const b = seat_server();
+    uint32_t const doorbell = alias(b.server, b.obj, CapType::CAP_NOTIFY, CAP_SIGNAL);
+    uint32_t const second = alias(b.server, b.obj, CapType::CAP_NOTIFY, CAP_WAIT);
+    ASSERT_EQ(irq_ack(b.server, b.claim), 0);
+    ASSERT_TRUE(g_line_armed[LINE]);
+
+    close_cap(b.server, b.note);
+    EXPECT_TRUE(g_line_armed[LINE]) << "somebody can still wait for it";
+    close_cap(b.server, second);
+
+    EXPECT_FALSE(g_line_armed[LINE]);
+    EXPECT_EQ(binding_of(b)->notify, nullptr);
+    EXPECT_EQ(irq_ack(b.server, b.claim), -KOS_EINVAL) << "a line attached to nothing was armed";
+    Notification const* const n = kernel().notifies.resolve(b.obj);
+    ASSERT_NE(n, nullptr) << "the doorbell holds it";
+    EXPECT_EQ(n->signallers, NOTIFY_SIGNALLER_NONE);
+    close_cap(b.server, doorbell);
+    EXPECT_EQ(kernel().notifies.resolve(b.obj), nullptr);
+}
+
+// The right alone given up is the same end, and each line of the object goes.
+TEST_F(IrqBindOwn, the_right_to_wait_given_up_lets_every_line_go)
+{
+    Served const b = seat_server();
+    uint32_t other = KCAP_INVALID;
+    ASSERT_EQ(irq_claim(b.server, LINE + 1, 0, &other), 0);
+    ASSERT_EQ(watch_call(b.server, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), other, b.note, 0), 0);
+    ASSERT_EQ(irq_ack(b.server, b.claim), 0);
+    ASSERT_EQ(irq_ack(b.server, other), 0);
 
     {
         IrqLock lock;
-        ASSERT_EQ(handle_close(b.server, b.note, lock), 0);
+        ASSERT_EQ(cap_narrow(b.server, b.note, CAP_SIGNAL, lock), 0);
     }
-    ASSERT_NE(kernel().notifies.resolve(b.obj), nullptr)
-        << "the attached line's reference was never taken";
+    EXPECT_FALSE(g_line_armed[LINE]);
+    EXPECT_FALSE(g_line_armed[LINE + 1]);
+    EXPECT_EQ(irq_ack(b.server, b.claim), -KOS_EINVAL);
+    EXPECT_EQ(irq_ack(b.server, other), -KOS_EINVAL);
+}
 
-    {
-        IrqLock lock;
-        ASSERT_EQ(handle_close(b.server, b.claim, lock), 0);
-    }
-    EXPECT_EQ(kernel().irq_bindings.resolve(obj_of(b.server, b.claim)), nullptr);
-    EXPECT_EQ(kernel().notifies.resolve(b.obj), nullptr) << "the object outlived every holder";
+// The next attachment starts as a fresh claim's: closed, and what came before its first arm forgotten.
+TEST_F(IrqBindOwn, a_line_let_go_of_is_attached_again_as_a_fresh_claim)
+{
+    Served const b = seat_server();
+    ASSERT_EQ(irq_ack(b.server, b.claim), 0);
+    kickos_isr_irq(LINE); // raised, never taken
+    close_cap(b.server, b.note);
+
+    uint32_t note = KCAP_INVALID;
+    ASSERT_EQ(notify_create(b.server, &note), 0);
+    ASSERT_EQ(watch_call(b.server, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), b.claim, note, 0), 0);
+    int const obj = obj_of(b.server, note);
+    EXPECT_FALSE(g_line_armed[LINE]);
+    uint32_t const clears = g_line_clears[LINE];
+
+    ASSERT_EQ(irq_ack(b.server, b.claim), 0);
+    EXPECT_TRUE(g_line_armed[LINE]);
+    EXPECT_EQ(g_line_clears[LINE], clears + 1u) << "a raise of the last holder's reached this one";
+    kickos_isr_irq(LINE);
+    EXPECT_EQ(pending_of(obj), 1u);
+}
+
+// In the other order the line gives the reference back at its own close.
+TEST_F(IrqBindOwn, a_closed_line_holds_its_object_no_more)
+{
+    Served const b = seat_server();
+    close_cap(b.server, b.claim);
+    Notification const* const n = kernel().notifies.resolve(b.obj);
+    ASSERT_NE(n, nullptr);
+    EXPECT_EQ(n->signallers, NOTIFY_SIGNALLER_NONE);
+    close_cap(b.server, b.note);
+    EXPECT_EQ(kernel().notifies.resolve(b.obj), nullptr);
 }
 
 // Teardown releases both kinds through the sweep.
