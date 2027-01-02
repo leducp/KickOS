@@ -31,7 +31,7 @@
 
 - **`irqlock-nesting-safe`** -- `IrqLock` sections nest. Leaving a section restores exactly the interrupt state from before that section, so an inner section never unmasks what an outer one masked. While a core holds an `IrqLock`, no interrupt in the lock's band runs on that core. Every device interrupt is in that band (`device-irq-in-maskable-band`).
   - *applies:* critical section / IrqLock; all arches
-  - *source:* kernel/include/kickos/irqlock.h (IrqLock); arch/include/kickos/arch/arch.h (the seam); each arch's arch_irq_save / arch_irq_restore (armv7m's with its DSB+ISB); porting.md "The critical section" and "Letting an interrupt in" (was: basepri-write-needs-barrier)
+  - *source:* kernel/include/kickos/irqlock.h (IrqLock); arch/include/kickos/arch/arch.h (the seam); each arch's arch_irq_save / arch_irq_restore; porting.md "The critical section" and "Letting an interrupt in" (was: basepri-write-needs-barrier)
 
 - **`device-irq-in-maskable-band`** -- From the moment its line is enabled, every device interrupt is masked by `IrqLock`. No device interrupt can preempt an `IrqLock` section.
   - *applies:* ISR priority bands; armv7m, armv6m, rx, xtensa

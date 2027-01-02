@@ -168,7 +168,6 @@ void arch_switch(struct arch_context* from, struct arch_context* to)
     g_arch_next = to;
     reg32(SCB_ICSR) = ICSR_PENDSVSET;
     __asm volatile("dsb" ::: "memory");
-    __asm volatile("isb" ::: "memory");
 }
 
 // ctx->sp is the base of the PendSV-pushed block, whose first word reloads r4. r4, not the
