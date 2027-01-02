@@ -22,7 +22,7 @@
 #endif
 
     .macro KICKOS_ENTRY_STUB body
-    .pushsection .text.\body\()_dsb, "ax", %progbits
+    .pushsection .text.hot.\body\()_dsb, "ax", %progbits
     .global \body\()_dsb
     .type \body\()_dsb, %function
     .thumb_func

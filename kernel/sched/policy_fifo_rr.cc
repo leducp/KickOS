@@ -101,6 +101,7 @@ namespace kickos
             }
         }
 
+        [[gnu::hot]]
         void rq_rotate(Thread* t)
         {
             List& l = kernel().ready[queue_core_of(t)][rq_key(t)];
@@ -243,6 +244,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     void policy_on_yield(Thread* t)
     {
         rq_rotate(t);

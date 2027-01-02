@@ -33,6 +33,7 @@ namespace kickos
     namespace
     {
         // From `*pp` on, which no later deadline precedes; answers the link after `t`.
+        [[gnu::hot]]
         Thread** sleepq_insert_from(Thread** pp, Thread* t)
         {
             while (*pp != nullptr and (*pp)->deadline_ns <= t->deadline_ns)
@@ -268,6 +269,7 @@ namespace kickos
     // is re-armed for the SAME absolute deadline; skipping that re-arm starves the sleeper
     // for good. An LX6 goes further: its pending CCOMPARE0 match is cleared only by the next
     // write to that register, so a skipped re-arm leaves a raise standing.
+    [[gnu::hot]]
     void ktime_disarm(Held)
     {
         kernel().timer_armed_ns[kickos_kernel_core()] = UINT64_MAX;
@@ -278,6 +280,7 @@ namespace kickos
     {
         // Parks the current thread on the delta list alone until monotonic `deadline_ns`, marked
         // as a realtime deadline where `realtime`, whose `unix_ns` it then is.
+        [[gnu::hot]]
         void sleep_park(uint64_t deadline_ns, bool realtime)
         {
             IrqLock lock;
@@ -302,6 +305,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     int ktime_sleep(uint64_t limit, uint32_t kind)
     {
         if (kind == KOS_LIMIT_RELATIVE)
@@ -414,6 +418,7 @@ namespace kickos
         sleepq_remove(t);
     }
 
+    [[gnu::hot]]
     void ktime_on_timer()
     {
         IrqLock lock;
@@ -465,7 +470,7 @@ namespace kickos
 }
 
 // Arch timer-expiry callback (tickless deadline or, if enabled, periodic tick).
-extern "C" void kickos_isr_timer(void)
+extern "C" [[gnu::hot]] void kickos_isr_timer(void)
 {
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
     ::kickos::ktrace_irq_enter(static_cast<uint16_t>(::kickos::trace::TRACE_TIMER_LINE));

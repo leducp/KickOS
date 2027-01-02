@@ -780,6 +780,7 @@ namespace kickos
         }
 #endif
 
+        [[gnu::hot]]
         void yield()
         {
             IrqLock lock;
@@ -1299,6 +1300,7 @@ namespace kickos
             return policy_next_timed_event();
         }
 
+        [[gnu::hot]]
         void tick_rr(uint64_t now, Held held)
         {
             KICKOS_ASSERT_EXCLUSION_HELD();
