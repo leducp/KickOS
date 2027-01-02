@@ -665,6 +665,10 @@ endif()
 # The kernel half links no libstdc++, so it cannot take the std::__glibcxx_assert_fail that
 # GCC 15+ headers call at -O0.
 set(KICKOS_KERNEL_HALF_FLAGS -D_GLIBCXX_NO_ASSERTIONS)
+# No partial inlining: trap_redzone.py finds the kernel's functions by name, and a split one loses its own.
+if(KICKOS_KERNEL_FOR_SPEED)
+  list(APPEND KICKOS_KERNEL_HALF_FLAGS "$<$<CONFIG:MinSizeRel>:-O2;-fno-partial-inlining>")
+endif()
 # armv7m: an exception the kernel takes can execute an FP instruction only as the switcher's own
 # save, after the PSP guard bounds the frame. A kernel FP instruction anywhere else fires a
 # thread's pending lazy save, which no guard has bounded yet and which faults in handler mode.

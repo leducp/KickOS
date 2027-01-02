@@ -2504,9 +2504,24 @@ to 39,124 B, and so do `userbench`, `chaincheck_full`, `libcmix`, `libcrace` and
 by 98,528 B and 202,512 B. `userbench` there fails the user-RAM arena check instead: at `-O0` each
 of its task images pulls in newlib's allocator and locale data (about 1.4 KiB of `.data`), which
 `-Os` leaves out, so the static footprint grows and the arena no longer backs a default stack for
-every thread slot. `MinSizeRel` carries `-g`, so `-Os` costs no symbols. `-O1` and `-O2` were measured on a
-64 KiB part and refused: `-O2` gives back 2.7 to 4.3 KB of what `-Os` saves, and `-O1` costs about as much.
-No measurement says what `-Os` costs in speed.
+every thread slot. `MinSizeRel` carries `-g`, so `-Os` costs no symbols.
+
+**The kernel alone is compiled with `-O2`** in such a build, by `KICKOS_KERNEL_FOR_SPEED`, on by default.
+Every figure below is with that option off, which is the smallest system. On, it adds to the kernel's text 14 KB
+on `microbit`, 16 to 19 KB on the other Arm boards, 32 KB on `rx72m`, 12 KB on `esp32-wroom` and 19 KB on
+`esp32c6-wroom`, where the kernel's text is in SRAM. What it brings, in us for a round trip between two threads:
+
+| Board | notification, off | on | interrupt, off | on |
+| --- | --- | --- | --- | --- |
+| `f411disco` | 32.3 | 30.0 | 33.9 | 31.5 |
+| `frdmk64f` | 33.3 | 31.3 | 34.9 | 32.8 |
+| `xmc4800-relax` | 19.2 | 17.7 | 20.8 | 18.8 |
+| `rx72m` | 9.0 | 8.2 | 10.1 | 9.1 |
+| `esp32c6-wroom` | 16.2 | 14.5 | 18.6 | 16.9 |
+| `milkv-duo` | 2.5 | 2.3 | 3.0 | 2.7 |
+
+`-O3` and aligned functions were measured on `f411disco` and bring nothing more. The programs stay at
+`-Os`: their speed is their author's choice.
 
 ### What a system is made of
 

@@ -491,6 +491,14 @@ config KICKOS_TLS_REGISTER
 
 menu "Kernel provisioning"
 
+config KICKOS_KERNEL_FOR_SPEED
+	bool "Compile the kernel for speed in an image built for size"
+	default y
+	help
+	  In a MinSizeRel build the kernel is compiled with -O2, and the programs with
+	  -Os. The kernel's paths are then 5 to 10 % shorter, for 12 to 32 KB more of
+	  program memory. Say n on a chip that is short of it.
+
 config KICKOS_MULTI_INSTANCE
 	bool "Several independent kernels in one address space"
 	depends on KICKOS_MULTICORE_AMP
