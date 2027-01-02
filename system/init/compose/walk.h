@@ -27,15 +27,11 @@ namespace kickos::init
         bool multicore;   // more than one kernel core: a line's claimer pins itself to its core
     };
 
-    // A start's answer where it waits on its instance's watch rather than failing.
-    constexpr int PARKED = 1;
-
     enum class Phase : uint8_t
     {
-        WAITING,   // never started, or dead with a restart to come
-        RUNNING,   // `handle` names its instance
-        STARTWAIT, // a past incarnation in the way of its start, which `startwait` reports gone
-        GONE       // dead for good
+        WAITING, // never started, or dead with a restart to come
+        RUNNING, // `handle` names its instance
+        GONE     // dead for good
     };
 
     // One task's record in the private block.
@@ -45,7 +41,6 @@ namespace kickos::init
         kos_cap_t endpoint; // the endpoint it serves, kept for life, with HANDOUT until it is GONE
         kos_cap_t hold;     // a bus service's second one, kept likewise
         kos_cap_t notify;   // a watcher's notification
-        kos_cap_t startwait; // the INSTANCE watch a STARTWAIT record holds, or KOS_CAP_NONE
         void* block;        // its reserved stack, or null
         StatusRecord* status; // a watcher's status block, a record per task it watches, or null
         uint32_t deaths;
@@ -93,9 +88,6 @@ namespace kickos::init
         // Watches task `i`'s instance `handle` into `copy`: its end, its death and, for the task that
         // takes the console, its readiness. kos_watch's answer.
         int watch(uint16_t i, kos_task_t handle, kos_cap_t copy);
-        // After a refused start of task `i`: arms its INSTANCE watch into `copy`. PARKED with the watch
-        // in the record, 0 where nothing is in the way, or the watch's refusal.
-        int park(uint16_t i, kos_cap_t copy);
         // Reserves `size` bytes with kos_ram_alloc, refusing a null answer.
         void* reserve(uint32_t size, char const* step, uint16_t task) const;
 
@@ -154,7 +146,6 @@ namespace kickos::init
         void release(Start& s);
         void failed(uint16_t i, kos_task_t handle, char const* step, int rc);
         void wake();
-        void unpark(uint16_t i);
         void death(uint16_t i);
         void tell(uint16_t i);
         void write_status(uint16_t i);

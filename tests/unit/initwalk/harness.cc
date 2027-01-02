@@ -139,19 +139,6 @@ namespace harness
         return block[task].task;
     }
 
-    std::vector<fake::Call> instance_watches()
-    {
-        std::vector<fake::Call> out;
-        for (fake::Call const& c : fake::calls_of("kos_watch"))
-        {
-            if (c.args[0] == KOS_WATCH_INSTANCE)
-            {
-                out.push_back(c);
-            }
-        }
-        return out;
-    }
-
     size_t watches_held()
     {
         size_t held = 0;

@@ -53,13 +53,11 @@ namespace kickos
             uint8_t const prios[] = {9, 8, 7};
             Thread* w[3] = {};
             uint64_t const at = g_now_ns + WAIT_NS;
-            // A task takes one TASK watch, so the lower two wait on tasks with no thread: woken
-            // first, they find the member still lent above them.
-            Task* const watched[] = {t, task(3), task(4)};
+            // The lower two are woken first, the member still lent to above them.
             for (int i = 0; i < 3; i++)
             {
                 w[i] = seat_pool(3 + i, prios[i]);
-                park_watch_waiter(w[i], watched[i]);
+                park_watch_waiter(w[i], t);
             }
             {
                 IrqLock lock;

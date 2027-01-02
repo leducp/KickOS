@@ -6,7 +6,6 @@
 #include <kickos/aspace.h>
 #include <kickos/notify.h>
 #include <kickos/sched.h>
-#include <kickos/start_watch.h>
 #include <kickos/cap.h>
 #include <kickos/console_tx.h>
 #include <kickos/debug.h>
@@ -1333,10 +1332,6 @@ extern "C" void kickos_kernel_core_resched_if_owed(void)
     if (::kickos::kernel().current(me) == nullptr)
     {
         return;
-    }
-    if (::kickos::irq_retire_serve(lock))
-    {
-        ::kickos::start_watch_poke();
     }
     // The drain lives here and nowhere a pass can be mid-walk, and what it leaves is owed to
     // this core's next dispatch.

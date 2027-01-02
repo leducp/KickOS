@@ -158,9 +158,6 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 - [ ] **M11.9.1:**
       - The death of one thread still answers its open call and leaves the endpoints it serves.
       - A switch inside one task could load the stack region alone. It needs a change in each MPU backend.
-- [ ] **M11.9.2:**
-      - Every watcher of a task is told, and `KOS_WATCH_INSTANCE` leaves: a create that follows `KOS_TASK_DEAD` is
-        never refused for what the dead one left.
 - [ ] **M11.9.3:**
       - On a board with an MMU the compose tool sums pages and RAM bytes, which it does not today. On every
         board it adds a creator's children to its share.

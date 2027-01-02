@@ -16,9 +16,9 @@
 #include <kickos/kruntime.h>
 #include <kickos/notify.h>
 #include <kickos/sched.h>
-#include <kickos/start_watch.h>
 #include <kickos/sync.h>
 #include <kickos/task.h>
+#include <kickos/task_watch.h>
 
 #include <kickos/sys/errno.h>
 #include <kickos/sys/rights.h>
@@ -489,7 +489,7 @@ namespace kickos
             }
             case CapType::CAP_WATCH:
             {
-                start_watch_close(e, held);
+                task_watch_close(e, held);
                 return;
             }
             default:
@@ -1446,6 +1446,11 @@ namespace kickos
         }
         entry_release(c->task, cap_handle & KCAP_INDEX_MASK, e, held);
         return 0;
+    }
+
+    void cap_watch_drop(Task* t, uint32_t index, Held held)
+    {
+        (void)entry_drop(t, index, cap_slot(t->caps.chunks, index), held);
     }
 
     bool cap_teardown_active()

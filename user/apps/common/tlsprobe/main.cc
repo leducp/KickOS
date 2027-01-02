@@ -8,7 +8,6 @@
 // creates its peer twice, the program tlsprobe_peer in an image of its own whose thread-local
 // storage is another span of the link's one thread-local segment (peer.cc).
 
-#include <kickos/apps/peer_run.h>
 #include <kickos/board_config.h> // KICKOS_USER_STACK_SIZE
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
@@ -234,8 +233,7 @@ namespace
         kos_task_params p{};
         p.instance = "peer";
         kos_task_t t = KOS_TASK_NONE;
-        int const rc = kickos::apps::create_when_startable(
-            "tlsprobe_peer", p, kos::after(std::chrono::milliseconds{100}), &t);
+        int const rc = kos_task_create("tlsprobe_peer", &p, &t);
         if (rc != 0)
         {
             return -1000 + rc;

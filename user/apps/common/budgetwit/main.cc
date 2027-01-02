@@ -62,7 +62,7 @@ namespace
         {
             p.cap_count = 2;
         }
-        return kickos::apps::create_peer("budgetwit_peer", p, out);
+        return kos_task_create("budgetwit_peer", &p, out);
     }
 
     // Runs `role` in `instance` to its end and answers its report.
@@ -93,7 +93,7 @@ namespace
         {
             kos_task_t t = KOS_TASK_NONE;
             int status = -1;
-            if (kickos::apps::create_peer("budgetwit_peer", p, &t) != 0
+            if (kos_task_create("budgetwit_peer", &p, &t) != 0
                 or kickos::apps::wait_dead(t, &status, DEAD_BOUND) != 0)
             {
                 return -2;
@@ -191,7 +191,7 @@ int main(int, char**)
     past.cap_dest = at;
     past.cap_count = 1;
     kos_task_t refused_task = KOS_TASK_NONE;
-    harness.check(kickos::apps::create_peer("budgetwit_peer", past, &refused_task) == -KOS_EINVAL,
+    harness.check(kos_task_create("budgetwit_peer", &past, &refused_task) == -KOS_EINVAL,
                   "a create that places a capability past the task's table is refused");
 
     // --- RAM ---------------------------------------------------------------------------------

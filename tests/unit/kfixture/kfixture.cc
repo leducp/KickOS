@@ -28,6 +28,7 @@
 #include <kickos/notify.h>
 #include <kickos/sched.h>
 #include <kickos/sync.h>
+#include <kickos/task_watch.h>
 #include <kickos/time.h>
 #include <kickos/watch.h>
 
@@ -51,13 +52,6 @@ __asm__(".weak __kickos_image_frames_end\n"
 
 namespace kickos
 {
-    // The INSTANCE watch's source half lives beside the create in syscall_thread.cc, which only
-    // the dispatch gates compile: here no program instance is nameable.
-    __attribute__((weak)) int instance_watch_admit(Thread*, uint32_t)
-    {
-        return -KOS_ENOENT;
-    }
-
     // The pairing lives beside the receive in syscall_ipc.cc, which only the IPC fixtures compile:
     // here no receive parks.
     __attribute__((weak)) Thread* endpoint_pair_waiting(Endpoint*, Held)
@@ -853,7 +847,7 @@ namespace kickos
             bool record_free(int decl)
             {
                 return kernel().tasks()[KICKOS_SEAM_TASKS - decl].owner == 0
-                       and task_decl_in_the_way(static_cast<size_t>(decl), sched::current()) == 0;
+                       and task_decl_state(static_cast<size_t>(decl)) == 0;
             }
         }
 
@@ -1004,13 +998,28 @@ namespace kickos
             m->waiters.push_back(&w->link);
         }
 
+        uint32_t watch_for(Thread* holder, Task* t, int obj, uint32_t bit, uint32_t events)
+        {
+            (void)seat_task(holder); // a watch's links name its holder by pool slot
+            attach_caps(holder, KICKOS_SEAM_CAP_WIDTH);
+            uint32_t cap = KCAP_INVALID;
+            IrqLock lock;
+            int const rc = task_watch_arm(holder, t, obj, bit, events, &cap, lock);
+            if (rc != 0)
+            {
+                printf("FIXTURE FAIL: the watch was refused: %d\n", rc);
+                exit(1);
+            }
+            return cap;
+        }
+
         void park_watch_waiter(Thread* w, Task* t)
         {
             int obj = 0;
             Notification* const n = notification_for(w->task, &obj);
             t->marks = static_cast<uint8_t>(t->marks | KOS_TASK_ENDED);
             IrqLock lock;
-            task_watch_arm(t, obj, 0u, KOS_TASK_DEAD, lock);
+            (void)watch_for(w, t, obj, 0u, KOS_TASK_DEAD);
             park_on_notification(w, n, 1u);
         }
 

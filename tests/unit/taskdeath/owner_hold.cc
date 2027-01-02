@@ -154,11 +154,8 @@ namespace kickos
             Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
             Chain const c = chain_under(creator);
             int note = 0;
-            {
-                IrqLock lock;
-                (void)notification_for(creator->task, &note);
-                task_watch_arm(c.task[0], note, 0u, KOS_TASK_DEAD, lock);
-            }
+            (void)notification_for(creator->task, &note);
+            (void)watch_for(creator, c.task[0], note, 0u, KOS_TASK_DEAD);
             Notification const* const n = kernel().notifies.resolve(note);
 
             exits(c.thread[0]);

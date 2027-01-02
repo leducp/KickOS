@@ -423,7 +423,7 @@ namespace
         params.windows = win;
         params.window_count = 1;
         kos_task_t peer = KOS_TASK_NONE;
-        int const created = kickos::apps::create_peer("mutexbench_peer", params, &peer);
+        int const created = kos_task_create("mutexbench_peer", &params, &peer);
         auto h = kos::thread::create(holder, ho, "mx_h", HOLDER_PRIO, {.core_mask = HOLDER_CORES});
         if (created != 0 or not h.valid())
         {

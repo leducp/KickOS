@@ -210,9 +210,8 @@ namespace kickos
     // seat while it is staged. Past the record's PAGES budget, or while another create holds
     // a stage for it, nothing is staged and the locked pass refuses.
     void presync_stage_image(size_t decl);
-    // Whether a thread other than `asker`, any thread where it is null, holds an image stage for
-    // `t`'s record.
-    bool presync_image_staged_elsewhere(Task const* t, Thread const* asker);
+    // Whether a thread other than the calling one holds an image stage for `t`'s record.
+    bool presync_image_staged_elsewhere(Task const* t);
     // No lock held: sync every noted frame, then fill the staged run.
     void presync_run();
     // The call completed: every other live record meeting what its locked pass mapped is dropped.
@@ -220,8 +219,7 @@ namespace kickos
     // End a round: true when the locked pass was refused and the call goes round again.
     bool presync_end();
     // No lock held: free a staged run the round did not take, which a call that `succeeded`
-    // and was not sent round cannot have. Pokes the INSTANCE watches (start_watch_poke) where
-    // this drops a declaration's stager mark, or where the call took one and did not succeed.
+    // and was not sent round cannot have.
     void presync_release(bool succeeded);
     // The calling thread is leaving inside a call: drop its record and free its stage.
     void presync_exit();

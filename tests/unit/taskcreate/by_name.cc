@@ -2,12 +2,11 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The library's half of a create: the number the kernel is given for a program's name, the bytes
-// its argv becomes, and the next instance tried where a refusal is one instance's own.
+// its argv becomes, and the next instance tried where a refusal may be one instance's own.
 
 #include <gtest/gtest.h>
 
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -80,7 +79,6 @@ namespace
     };
     std::vector<Create> g_creates;
     std::map<uint32_t, int> g_answers; // by number, 0 where absent
-    std::set<uint32_t> g_free;         // refused with nothing of the instance in the way
     int g_undone = 0;                  // the hand-overs taken back
     char* g_grows = nullptr;           // a string another thread writes to once it was measured
 
@@ -112,20 +110,6 @@ extern "C"
         EXPECT_EQ(ep, KOS_CAP_NONE);
         g_undone++;
         return 0;
-    }
-
-    int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify,
-                  kos_cap_t* out)
-    {
-        EXPECT_EQ(kind, KOS_WATCH_INSTANCE);
-        EXPECT_EQ(events, static_cast<uint32_t>(KOS_INSTANCE_STARTABLE));
-        EXPECT_EQ(notify, KOS_CAP_NONE) << "a watch left armed";
-        EXPECT_NE(out, nullptr);
-        if (g_free.count(static_cast<uint32_t>(source)) != 0u)
-        {
-            return -KOS_EALREADY;
-        }
-        return -KOS_EBADF;
     }
 
     size_t __real_strlen(char const* s);
@@ -166,7 +150,6 @@ namespace
         {
             g_creates.clear();
             g_answers.clear();
-            g_free.clear();
             g_undone = 0;
             g_grows = nullptr;
             params_ = {};
@@ -216,9 +199,6 @@ namespace
         EXPECT_EQ(kos_task_create(nullptr, &params_, &task_), -KOS_EINVAL);
         EXPECT_EQ(kos_task_create("peer", nullptr, &task_), -KOS_EINVAL);
         EXPECT_TRUE(g_creates.empty());
-        EXPECT_EQ(kos_instance_find("peer", "right"), 2);
-        EXPECT_EQ(kos_instance_find("peer", nullptr), 1);
-        EXPECT_EQ(kos_instance_find("peer", "main"), -KOS_ENOENT);
     }
 
     TEST_F(ByName, argv_goes_as_bytes_up_to_each_bound)
@@ -293,7 +273,7 @@ namespace
         EXPECT_EQ(raw[1], 0xEE);
     }
 
-    TEST_F(ByName, with_no_instance_named_the_next_is_tried_past_one_that_is_in_use)
+    TEST_F(ByName, with_no_instance_named_busy_retry_and_not_permitted_each_pass_to_the_next)
     {
         for (int const refusal : {-KOS_EBUSY, -KOS_EAGAIN, -KOS_EPERM})
         {
@@ -303,20 +283,6 @@ namespace
             EXPECT_EQ(task_, 102u);
             EXPECT_EQ(tried(), (Numbers{1u, 2u}));
             EXPECT_EQ(g_creates[1].argv, std::vector<std::string>{"right"}) << "its own name, not the first's";
-        }
-    }
-
-    // A budget, a held window or an authority answers with the codes of an instance in use, which
-    // another instance is no answer to.
-    TEST_F(ByName, a_refusal_that_is_not_the_instances_own_starts_no_other)
-    {
-        for (int const refusal : {-KOS_EBUSY, -KOS_EAGAIN, -KOS_EPERM})
-        {
-            SetUp();
-            g_answers[1] = refusal;
-            g_free.insert(1u);
-            EXPECT_EQ(create("peer", nullptr), refusal);
-            EXPECT_EQ(tried(), Numbers{1u});
         }
     }
 

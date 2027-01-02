@@ -109,7 +109,7 @@ kickos_add_unit_test(NAME sys_console_create SOURCES console_create.cc
 kickos_sysdispatch_link(sys_console_create g_sys_image 0)
 
 # The translating posture at two kernel cores: a driver whose line's IRQ grace period only a peer
-# core's dispatch holds open, the grace completing on its own and raising the INSTANCE watch.
+# core's dispatch holds open.
 kickos_add_kseam(kickos_kseam_sysdispatch_smp
   EXTRA sys_seam.cc stub_seam.cc "${_common}/host_aspace.cc" "${_common}/host_frame_pool.cc"
         ${_sys_aspace}

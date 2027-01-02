@@ -7,7 +7,6 @@
 // resolve, on the copy, on the delegation and on the close.
 
 #include <kickos/cap.h>
-#include <kickos/start_watch.h>
 #include <kickos/domain.h>
 #include <kickos/image.h>
 #include <kickos/instance.h>
@@ -16,6 +15,7 @@
 #include <kickos/notify.h>
 #include <kickos/sched.h>
 #include <kickos/task.h>
+#include <kickos/task_watch.h>
 #include <kickos/thread.h>
 
 #include <kickos/sys/errno.h>
@@ -273,11 +273,13 @@ namespace kickos
             EXPECT_EQ(d->refcount, holds);
         }
 
-        // An INSTANCE watch holds a reference on its notification, so the object outlives every
+        // A TASK watch holds a reference on its notification, so the object outlives every
         // other name and the watch never names a later occupant; its close drops that reference.
         TEST_F(StaleKind, a_watch)
         {
             Kernel& k = kernel();
+            kos_task_t const watched = new_task(main_, 0, 0, 0);
+            ASSERT_NE(watched, KOS_TASK_NONE);
             uint32_t note = KCAP_INVALID;
             ASSERT_EQ(notify_create(main_, &note), 0);
             int handle = 0;
@@ -286,7 +288,7 @@ namespace kickos
             {
                 IrqLock lock;
                 handle = cap_lookup(main_, note)->obj;
-                armed = start_watch_arm(main_, 0u, handle, 2u, &cap, lock);
+                armed = task_watch_arm(main_, task_resolve(watched), handle, 2u, KOS_TASK_DEAD, &cap, lock);
             }
             ASSERT_EQ(armed, 0);
             int const slot = k.notifies.live_index(handle);
@@ -299,14 +301,14 @@ namespace kickos
                 ASSERT_NE(e, nullptr);
                 EXPECT_TRUE(cap_obj_live(*e));
                 EXPECT_EQ(cap_obj(*e), handle);
-                EXPECT_EQ(notify_cap_bit(*e), 2u);
             }
             kos_task_t t = KOS_TASK_NONE;
             EXPECT_EQ(create_granted(main_, {cap, KOS_CAP_TRANSFER}, &t), -KOS_EACCES)
                 << "a watch was delegated";
             EXPECT_EQ(close(main_, cap), 0);
             EXPECT_LT(k.notifies.live_index(handle), 0) << "the watch's close left its reference";
-            EXPECT_TRUE(testfix::no_watch_listed()) << "the closed watch is still listed";
+            IrqLock lock;
+            EXPECT_TRUE(testfix::watch_list(task_resolve(watched)).empty()) << "the closed watch is still listed";
         }
     }
 }

@@ -51,7 +51,7 @@ set(KICKOS_KERNEL_SOURCES
   irq/irq_pin.cc
   notify/notify.cc
   notify/watch.cc
-  task/start_watch.cc
+  task/task_watch.cc
   irq/irq_route.cc
   klib/slotpool.cc)
 

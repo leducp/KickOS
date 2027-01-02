@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The INSTANCE watches as their declarations' lists hold them (kernel/task/start_watch.cc): a
-// link is a thread slot plus one in its high byte and a capability index in its low one, 0 for
-// none; an entry's obj_gen holds its previous link in the high half and its next in the low
-// one; a raised entry keeps its place with no badge.
+// The watches of a task as its list holds them (kernel/task/task_watch.cc): a link is a task slot
+// plus one in its high byte and a capability index in its low one, 0 for none; an entry's obj_gen
+// holds its previous link in the high half and its next in the low one.
 
 #ifndef KICKOS_TESTS_UNIT_COMMON_WATCH_LISTS_H
 #define KICKOS_TESTS_UNIT_COMMON_WATCH_LISTS_H
@@ -14,135 +13,57 @@
 #include <kickos/cap.h>
 #include <kickos/instance.h>
 #include <kickos/kernel.h>
-#include <kickos/thread.h>
+#include <kickos/task.h>
 
-#include <stddef.h>
 #include <stdint.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace kickos::testfix
 {
-    inline CapEntry* watch_entry(uint16_t link)
-    {
-        return cap_slot(kernel().tasks()[(link >> 8) - 1].caps.chunks, link & 0xFFu);
-    }
-
-    inline uint16_t watch_next(CapEntry const& e)
-    {
-        return static_cast<uint16_t>(e.obj_gen & 0xFFFFu);
-    }
-
-    inline uint16_t watch_prev(CapEntry const& e)
-    {
-        return static_cast<uint16_t>(e.obj_gen >> 16);
-    }
-
-    inline bool watch_armed(CapEntry const& e)
-    {
-        return cap_badge(e) != KCAP_BADGE_NONE;
-    }
-
-    // The CAP_WATCH on `decl` that `link` names, or null where it names none.
-    inline CapEntry* watch_entry_on(uint16_t link, size_t decl)
+    // The CAP_WATCH of `t` that `link` names, or null where it names none.
+    inline CapEntry const* watch_entry_of(uint16_t link, Task const* t)
     {
         int const slot = (link >> 8) - 1;
         uint32_t const index = link & 0xFFu;
-        if (slot < 0 or slot >= kernel().tasks().size())
+        PoolSpan<Task> const tasks = kernel().tasks();
+        if (slot < 0 or slot >= tasks.size())
         {
             return nullptr;
         }
-        CapTable const& table = kernel().tasks()[slot].caps;
+        CapTable const& table = tasks[slot].caps;
         if (index < KICKOS_CAP_FIRST_DYNAMIC or index >= table.width)
         {
             return nullptr;
         }
-        CapEntry* const e = cap_slot(table.chunks, index);
-        if (e->type != static_cast<uint8_t>(CapType::CAP_WATCH) or e->watch_decl != decl)
+        CapEntry const* const e = cap_slot(table.chunks, index);
+        if (e->type != static_cast<uint8_t>(CapType::CAP_WATCH) or &tasks[e->watched] != t)
         {
             return nullptr;
         }
         return e;
     }
 
-    // `decl`'s list from its head, each entry's link. Empty, `broken` then set, where a link
-    // names no watch on `decl`, a back link disagrees with the walk, a task is listed twice
-    // (a cycle included), or a raised entry precedes an armed one.
-    inline std::vector<uint16_t> watch_list(size_t decl, bool* broken = nullptr)
+    // `t`'s list from its head, each entry's link. A link that names no watch of `t`, a back link
+    // that disagrees with the walk, or an entry listed twice fails the test and ends the walk.
+    inline std::vector<uint16_t> watch_list(Task const* t)
     {
         std::vector<uint16_t> out;
-        std::vector<bool> seen(static_cast<size_t>(kernel().threads.count()), false);
         uint16_t prev = 0;
-        bool raised = false;
-        bool bad = false;
-        for (uint16_t x = kernel().start_watches()[static_cast<int>(decl)]; x != 0;)
+        for (uint16_t x = t->watches; x != 0;)
         {
-            CapEntry const* const e = watch_entry_on(x, decl);
-            if (e == nullptr or watch_prev(*e) != prev or seen[static_cast<size_t>((x >> 8) - 1)])
+            CapEntry const* const e = watch_entry_of(x, t);
+            if (e == nullptr or (e->obj_gen >> 16) != prev or std::find(out.begin(), out.end(), x) != out.end())
             {
-                bad = true;
-                break;
-            }
-            seen[static_cast<size_t>((x >> 8) - 1)] = true;
-            if (not watch_armed(*e))
-            {
-                raised = true;
-            }
-            else if (raised)
-            {
-                bad = true;
+                ADD_FAILURE() << "the watch list is broken at link " << x;
                 break;
             }
             out.push_back(x);
             prev = x;
-            x = watch_next(*e);
-        }
-        if (bad)
-        {
-            if (broken != nullptr)
-            {
-                *broken = true;
-            }
-            return {};
+            x = static_cast<uint16_t>(e->obj_gen & 0xFFFFu);
         }
         return out;
-    }
-
-    // Whether any declaration's list holds an armed watch; a broken list fails the test and
-    // answers true.
-    inline bool any_watch_armed()
-    {
-        bool armed = false;
-        for (int d = 0; d < kernel().start_watches().size(); d++)
-        {
-            bool broken = false;
-            for (uint16_t x : watch_list(static_cast<size_t>(d), &broken))
-            {
-                if (watch_armed(*watch_entry(x)))
-                {
-                    armed = true;
-                }
-            }
-            if (broken)
-            {
-                ADD_FAILURE() << "declaration " << d << "'s watch list is broken";
-                armed = true;
-            }
-        }
-        return armed;
-    }
-
-    // Whether every declaration's list is empty.
-    inline bool no_watch_listed()
-    {
-        for (int d = 0; d < kernel().start_watches().size(); d++)
-        {
-            if (kernel().start_watches()[d] != 0)
-            {
-                return false;
-            }
-        }
-        return true;
     }
 }
 

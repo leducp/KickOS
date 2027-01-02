@@ -267,12 +267,6 @@ namespace kickos
             return pool_span(kickos_kernel_pools.word_records, kickos_kernel_pools.thread_slots);
         }
         WordRecord* word_active = nullptr;
-        // Per declaration, by its dense index, the head of its INSTANCE watches, linked through
-        // their capability entries (kernel/task/start_watch.cc).
-        PoolSpan<uint16_t> start_watches() const
-        {
-            return pool_span(kickos_kernel_pools.start_watches, kickos_kernel_pools.decl_count);
-        }
         // Endpoint (IPC rendezvous) pool and its object-side refcount, owned by the cap layer:
         // how many caps name slot i. alloc sets 1, delegate bumps, close decrements, and 0
         // frees the slot; obj_ref_inc refuses with -KOS_EOVERFLOW at the uint8_t ceiling rather

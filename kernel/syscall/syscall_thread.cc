@@ -2027,28 +2027,6 @@ namespace kickos
         return 0;
     }
 
-    int instance_watch_admit(Thread* c, uint32_t decl)
-    {
-        if (not cap_check_authority(c, AUTH_TASKS))
-        {
-            return -KOS_EPERM;
-        }
-        if (decl >= image_decl_count())
-        {
-            return -KOS_ENOENT;
-        }
-        int const rc = decl_admit(c, *image_decl(decl));
-        if (rc != 0)
-        {
-            return rc;
-        }
-        if (task_decl_spent(decl))
-        {
-            return -KOS_EPERM;
-        }
-        return 0;
-    }
-
     // Every member is slain, a member running no system call included. The owner's hold goes
     // with the death's report, at once for a task dead already, and the slot with it.
     int task_kill(kos_task_t task)

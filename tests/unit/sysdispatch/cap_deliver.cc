@@ -50,8 +50,8 @@ namespace kickos
                     testfix::seat_authority(maker_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ);
                     ASSERT_EQ(value(call_as(maker_, KOS_SYS_NOTIFY_CREATE), &source_), 0);
                     ASSERT_EQ(value(call_as(maker_, KOS_SYS_ENDPOINT_CREATE), &ep_), 0);
-                    // A live instance: a watch on a startable one is refused.
-                    ASSERT_NE(new_task(main_, 0, 0, 0), KOS_TASK_NONE);
+                    watched_ = new_task(main_, 0, 0, 0);
+                    ASSERT_NE(watched_, KOS_TASK_NONE);
                 }
 
                 uint64_t mint(Mint m)
@@ -89,9 +89,9 @@ namespace kickos
                         case Mint::WATCH:
                         {
                             return call_as(maker_, KOS_SYS_WATCH,
-                                           (static_cast<uint32_t>(KOS_WATCH_INSTANCE)
-                                            << KOS_WATCH_KIND_SHIFT) | KOS_INSTANCE_STARTABLE,
-                                           decl_named("peer0"), source_);
+                                           (static_cast<uint32_t>(KOS_WATCH_TASK)
+                                            << KOS_WATCH_KIND_SHIFT) | KOS_TASK_DEAD,
+                                           watched_, source_);
                         }
                     }
                     return 0;
@@ -106,6 +106,7 @@ namespace kickos
                 Thread* maker_ = nullptr;
                 uint32_t source_ = KCAP_INVALID;
                 uint32_t ep_ = KCAP_INVALID;
+                kos_task_t watched_ = KOS_TASK_NONE;
             };
 
             TEST_P(CapAnswer, a_mint_answers_its_handle_beside_a_status_of_0)

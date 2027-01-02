@@ -483,20 +483,13 @@ int kos_task_cores(kos_task_t task);
 // endpoint's counts).
 int kos_console_publish(kos_cap_t ep);
 
-// The number of the declared task `instance` of `program`, or of the program's first where
-// `instance` is NULL, or -KOS_ENOENT: what a KOS_WATCH_INSTANCE watch names. Read from the
-// composition's table, which every image holds: no system call. `program` NULL faults the caller, as any bad
-// pointer here.
-int kos_instance_find(char const* program, char const* instance);
-
 // Create an instance of `program` and start its entry thread at the declared priority, with the
 // declaration's ceiling, cores and authority; params->caps go to the task's table and
 // params->windows to the task, both for each of its threads. `program` is spelled as the
 // composition spells it: the program a task runs, "main" for the executable's own.
 // params->instance names the declared task to start; NULL tries each task of the program in table order and starts the first the kernel
-// takes, so two creators at once may each get a later one than the first free. Only an instance that
-// is itself in the way, live, dying, started for good or not this caller's, sends on to the next: any
-// other refusal is the answer, and so is one of an instance that came free meanwhile. The creator holds
+// takes, so two creators at once may each get a later one than the first free. -KOS_EAGAIN, -KOS_EBUSY
+// and -KOS_EPERM from one send on to the next: any other refusal is the answer. The creator holds
 // KOS_AUTH_TASKS and every authority bit, the ceiling and the cores the declaration names; only the
 // init starts a task declared `start: init`. An instance is live from its create until it is dead.
 // A declaration naming a ready endpoint takes it from params->caps, and a KOS_WATCH_TASK watch
@@ -518,11 +511,10 @@ int kos_instance_find(char const* program, char const* instance);
 // it (kos_task_state, kos_watch, kos_task_cores, kos_task_kill), whichever of them created it. The
 // end of the thread that created it ends nothing. The end of the owner, by any cause, ends every
 // task it owns, as kos_task_kill does, and so on down. The init's end is so the end of the system.
-// Never waits: an instance whose last incarnation has ended and is not yet dead answers -KOS_EAGAIN,
-// and a KOS_WATCH_INSTANCE watch reports when it can start again. Once KOS_TASK_DEAD is reported,
-// nothing of it is in the way, its frame runs aside: kos_frame_create says how long one is charged,
-// and a create its budget of pages has no room for answers -KOS_EAGAIN. A declared line another task
-// has just let go of holds the watch back too.
+// Never waits for the last incarnation: one that has ended and is not yet dead answers -KOS_EAGAIN.
+// Once KOS_TASK_DEAD is reported (kos_watch), nothing of it is in the way, its frame runs aside:
+// kos_frame_create says how long one is charged, and a create its budget of pages has no room for
+// answers -KOS_EAGAIN.
 // The params, the names, argv and its strings are read in the caller, and out_task is cleared there: a
 // bad pointer among them faults it.
 // Returns 0 and out_task, or KOS_TASK_NONE and one of these, or of kos_thread_create's codes, whose
@@ -554,48 +546,42 @@ int kos_instance_find(char const* program, char const* instance);
 //                as they are copied, the pins misaligned or one the chip has not, a ready endpoint
 //                missing from the caps, a console driver's that is not the one handed over, or more
 //                windows than KICKOS_MAX_THREAD_WINDOWS.
-// With no instance named and every one in the way: -KOS_EAGAIN where one answers it, else the first
+// With no instance named and none started: -KOS_EAGAIN where one answers it, else the first
 // refusal that is not -KOS_EBUSY, which says that every instance answered it.
 int kos_task_create(char const* program, struct kos_task_params const* params,
                     kos_task_t* out_task);
 
 // Tie an event source of `kind` to a notification: `notify_cap`'s badge bit is raised on each of
 // `events` the source reports. The watch names the notification object, not the capability:
-// closing notify_cap does not end it. A non-NULL, aligned `out_watch` is KOS_CAP_NONE unless an
-// INSTANCE watch is armed. Returns 0, or the first refusal in this order:
-//   -KOS_EINVAL     INSTANCE: `out_watch` null or misaligned.
+// closing notify_cap does not end it. `out_watch` may be NULL, and is KOS_CAP_NONE unless a TASK watch
+// is armed. Returns 0, or the first refusal in this order:
 //   -KOS_EINVAL     an unknown kind, an event the kind does not define, an undefined flag bit in the
-//                   raw call, `events` 0 for INSTANCE.
+//                   raw call, `events` 0 for TASK, `out_watch` misaligned.
 //   -KOS_EBADF      a stale task, or a capability naming nothing of the kind.
-//   -KOS_EPERM      TASK: a task the caller's does not own. INSTANCE: no KOS_AUTH_TASKS.
-//   -KOS_ENOENT     INSTANCE: no declaration of that number. NODE: no such node in the partition,
-//                   as on a build that is no AMP node.
+//   -KOS_EPERM      TASK: a task the caller's does not own.
+//   -KOS_ENOENT     NODE: no such node in the partition, as on a build that is no AMP node.
 //   -KOS_EINVAL     NODE: this node itself.
-//   -KOS_EPERM      INSTANCE: a create of it would be refused the caller, or a declaration that
-//                   starts once has started.
 //   -KOS_EINVAL     TASK: READY of a task whose declaration names no ready endpoint.
 //   -KOS_EACCES     IRQ: the line's capability lacks KOS_CAP_WAIT.
 //   -KOS_ENOTSUP    IRQ: a disarm.
 //   -KOS_EBUSY      IRQ: the line already signals something.
-//   -KOS_EALREADY   INSTANCE: nothing is in the way of a create, and nothing is armed.
 //   -KOS_EBADF, -KOS_EACCES  no such notification capability, or it lacks KOS_CAP_SIGNAL, or for
 //                   IRQ KOS_CAP_WAIT.
 //   -KOS_EPERM      IRQ: the notification carries a line claimed on another core.
 //   -KOS_EAGAIN     IRQ: a holding task's notification budget.
 //   -KOS_EOVERFLOW  the notification's reference count.
-//   -KOS_EMFILE     INSTANCE: the task's capability table.
+//   -KOS_EMFILE     TASK: the calling task's capability table is full.
 //   KOS_WATCH_TASK: `source` is a task YOURS owns. KOS_TASK_ENDED is raised at its end,
 //     DEAD once nothing of it is left but its status: its threads, capabilities, interrupt lines,
 //     windows, pins and memory are gone, and so is every task it owned. Only a frame run that
 //     another task has may still be charged to it (kos_frame_create). READY is raised the first time
 //     a member waits to receive on the ready endpoint its declaration names. An event reported
-//     before the arming is raised at once. One watch per watched task, which the threads of the
-//     owner share: the last one armed replaces the one before, whichever thread armed it, events 0
-//     takes the watch back and ignores `notify_cap`, and the task's slot being freed ends it, after
-//     the DEAD it asks for
-//     where a member was still tearing down. An owner's hold keeps the task's slot: release it
-//     with kos_task_kill before creating the next instance.
-//     `out_watch` may be NULL.
+//     before the arming is raised at once. Each call arms a watch of its own, and every watch of the
+//     task is told. The watch is a capability of the calling task, at *out_watch, and holds a
+//     reference on the notification: kos_handle_close ends it, and so does the end of the calling
+//     task. It ends too, its handle then answering -KOS_EBADF, once the watched task is dead and its
+//     owner has let it go (kos_task_kill, or a create of the same instance), after the DEAD it asks
+//     for.
 //   KOS_WATCH_IRQ: `source` is a line capability with KOS_CAP_WAIT, the event
 //     KOS_IRQ_FIRED. The ISR raises the bit, one signaller among others on the object, so badge
 //     the capability first if the object carries more than one source. `notify_cap` needs
@@ -605,32 +591,16 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     then masked and attached to nothing, and a holder of it may attach it again. What it raised
 //     before the first wait of the new attachment is dropped, save a pin's edge in between, its
 //     trigger staying set.
-//     `out_watch` may be NULL.
-//   KOS_WATCH_INSTANCE: `source` is the number of a declared task (kos_instance_find)
-//     which the caller may create, the event KOS_INSTANCE_STARTABLE. Raised
-//     ONCE, when nothing is in the way of a create any more: the last incarnation dead, no
-//     declared line still in a handler of its last holder's, no create of it under way. Armed on a
-//     live instance it waits out that incarnation. The watch, a capability of
-//     the calling task holding a reference on the notification, lands in
-//     *out_watch; kos_handle_close disarms it, and closes it once raised. The task's end
-//     sweeps it unraised. A task holds one
-//     watch per instance: arming again replaces it, raised or not, with the new notification and
-//     bit under a new handle, and the earlier handle then answers -KOS_EBADF; a refused re-arm
-//     leaves the earlier watch as it was but still writes KOS_CAP_NONE to *out_watch: re-arm into a
-//     temporary to keep the earlier handle. Each other task's watch is its own. After
-//     -KOS_EALREADY the next create reads the state, and a -KOS_EAGAIN it answers then is a
-//     budget's. A create that follows the event may still answer -KOS_EBUSY where another starter
-//     took the instance first.
 //   KOS_WATCH_NODE: `source` is the index of another AMP node of the partition, the event
 //     KOS_NODE_STOPPED. Raised ONCE, when that node's kernel has stopped for good, with the end of the
 //     calls parked on it (-KOS_EPIPE), or at once where it stopped before the arming or was never loaded. A
 //     node that hangs says nothing. -KOS_ENOTSUP where the nodes share one image: the others run no kernel, and none
 //     would tell. No authority is asked. The watch is part of the notification and ends with it. A
-//     capability arms and, with events 0, disarms its own bit alone. `out_watch` may be NULL.
+//     capability arms and, with events 0, disarms its own bit alone.
 //   A thread parked in kos_notify_wait, or in kos_reply_recv with the notification open, on a bit
-//   a TASK watch asking for KOS_TASK_DEAD or an INSTANCE watch raises lends its priority to the
-//   threads of that task, or of that instance's last incarnation, once it has ended, and to those of
-//   every task below it as each ends, until they are gone; never to a task that has not ended.
+//   a TASK watch asking for KOS_TASK_DEAD raises lends its priority to the threads of that task once
+//   it has ended, and to those of every task below it as each ends, until they are gone; never to a
+//   task that has not ended. The highest of the threads that wait so is the one that counts.
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
               kos_cap_t* out_watch);
 

@@ -249,6 +249,11 @@ int kos_thread_set_policy(kos_thread_t thread, enum kos_policy policy, kos_durat
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
               kos_cap_t* out_watch)
 {
+    kos_cap_t unwanted = KOS_CAP_NONE;
+    if (out_watch == nullptr)
+    {
+        out_watch = &unwanted;
+    }
     if (out_word_ok(out_watch))
     {
         *out_watch = KOS_CAP_NONE;
@@ -258,10 +263,6 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
         or (events & ~KOS_WATCH_EVENTS_MASK) != 0u)
     {
         return -KOS_EINVAL;
-    }
-    if (kind != KOS_WATCH_INSTANCE)
-    {
-        return static_cast<int>(arch_syscall(KOS_SYS_WATCH, spec, source, notify_cap, 0, 0));
     }
     return value_call(out_watch, KOS_SYS_WATCH, spec, source, notify_cap);
 }

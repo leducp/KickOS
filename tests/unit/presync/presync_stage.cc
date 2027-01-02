@@ -180,12 +180,6 @@ namespace kickos
     // Declaration 0, whose next space the image stage is for.
     Task g_decl_record;
     ThreadLink g_decl_stager = 0;
-    // The INSTANCE watches' looks a dropped stager mark asked for.
-    int g_pokes = 0;
-    void start_watch_poke()
-    {
-        g_pokes++;
-    }
     Task* task_decl_record(size_t decl)
     {
         if (decl != 0)
@@ -353,9 +347,7 @@ namespace
     {
         HostPoolMark const before = host_pool_mark();
         ASSERT_TRUE(spawn_round());
-        int const pokes = kickos::g_pokes;
         EXPECT_FALSE(end_round(true));
-        EXPECT_EQ(kickos::g_pokes, pokes) << "a stage the create consumed asked its watches for a look";
         EXPECT_EQ(host_pool_used(), g_base_frames + DATA_PAGES) << "the new space holds its copy";
         EXPECT_EQ(g_windows, static_cast<int>(DATA_PAGES));
         EXPECT_EQ(g_locked_copies, 0) << "a granule was copied under the lock";
@@ -366,24 +358,20 @@ namespace
         kickos::testfix::host_pool_free_since(before);
     }
 
-    // The locked pass takes the stage, clearing its stager mark, and its map is then refused:
-    // the create unwinds with nothing left staged, and only the release can owe the look.
-    TEST_F(PresyncStage, a_stage_taken_by_a_create_that_unwinds_asks_its_watches_for_a_look)
+    // The locked pass takes the stage, clearing its stager mark, and its map is then refused: the
+    // create unwinds with nothing left staged.
+    TEST_F(PresyncStage, a_stage_taken_by_a_create_that_unwinds_leaves_nothing_staged)
     {
         g_refused_va = g_home_data.va;
         EXPECT_FALSE(spawn_round()) << "the data's map was not refused";
         EXPECT_EQ(kickos::g_decl_stager, 0u) << "fixture: the locked pass did not take the stage";
         EXPECT_EQ(kickos::presync_record()->staged, 0u);
         EXPECT_EQ(host_pool_used(), g_base_frames) << "the refused map kept its run";
-        int const pokes = kickos::g_pokes;
         EXPECT_FALSE(end_round());
-        EXPECT_EQ(kickos::g_pokes, pokes + 1) << "the unwound create asked the watches for no look";
         g_refused_va = 0;
         HostPoolMark const before = host_pool_mark();
         ASSERT_TRUE(spawn_round()) << "a later round, the map no longer refused";
-        int const later = kickos::g_pokes;
         EXPECT_FALSE(end_round(true));
-        EXPECT_EQ(kickos::g_pokes, later) << "the unwound round's debt outlived it";
         kickos::testfix::host_pool_free_since(before);
     }
 
@@ -392,10 +380,8 @@ namespace
         EXPECT_FALSE(spawn_round(false));
         EXPECT_FALSE(kickos::presync_record()->staged_full);
         EXPECT_EQ(host_pool_used(), g_base_frames + DATA_PAGES) << "still staged until the end";
-        int const pokes = kickos::g_pokes;
         EXPECT_TRUE(end_round()) << "the call goes round again";
         EXPECT_EQ(kickos::g_decl_stager, 0u);
-        EXPECT_EQ(kickos::g_pokes, pokes + 1) << "the dropped stager mark asked the watches for no look";
         EXPECT_EQ(host_pool_used(), g_base_frames);
         EXPECT_EQ(g_windows, static_cast<int>(DATA_PAGES)) << "freed a granule a window";
     }

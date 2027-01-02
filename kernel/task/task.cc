@@ -18,14 +18,14 @@
 #include <kickos/notify.h>
 #include <kickos/ramown.h>
 #include <kickos/sched.h>
-#include <kickos/start_watch.h>
 #include <kickos/sync.h>
+#include <kickos/task_watch.h>
 #include <kickos/thread.h>
 
 #include <kickos/sys/abi.h>
 #include <kickos/sys/errno.h>
 
-#include <stdint.h> // UINT8_MAX
+#include <stdint.h>
 
 namespace kickos
 {
@@ -161,61 +161,6 @@ namespace kickos
             return t;
         }
 
-        // Task::watch_bit: the bit index below, the events asked above it, each KOS_TASK_* bit
-        // shifted.
-        constexpr uint8_t WATCH_INDEX_MASK = 0x1Fu;
-        constexpr unsigned WATCH_EVENT_SHIFT = 4;
-        static_assert(((KOS_TASK_READY | KOS_TASK_DEAD | KOS_TASK_ENDED) << WATCH_EVENT_SHIFT)
-                              <= UINT8_MAX
-                          and (KOS_TASK_READY << WATCH_EVENT_SHIFT) > WATCH_INDEX_MASK,
-                      "Task::watch_bit holds a bit index and the three TASK events");
-
-        // The slot goes back: no watch, no ready endpoint. Caller holds IrqLock.
-        void watch_clear(Task* t)
-        {
-            t->watch_notify = 0;
-            t->watch_ep = 0;
-            t->watch_bit = 0;
-            t->marks = static_cast<uint8_t>(t->marks & ~TASK_MARK_READY);
-        }
-
-        uint32_t watch_mask(Task const* t)
-        {
-            return 1u << (t->watch_bit & WATCH_INDEX_MASK);
-        }
-
-        bool watch_asks(Task const* t, uint8_t marks)
-        {
-            return ((static_cast<uint32_t>(t->watch_bit) >> WATCH_EVENT_SHIFT) & marks) != 0;
-        }
-
-        // The watch's notification, which task_watch_notify_gone keeps from naming a slot
-        // seated again.
-        Notification* watch_target(Task const* t)
-        {
-            if (t->watch_notify == 0)
-            {
-                return nullptr;
-            }
-            return kernel().notifies.resolve(notify_ref_handle(t->watch_notify));
-        }
-
-        // Raise the watch where it asks for any of `marks`, the events just reported. No switch:
-        // the thread readied, or null, for the caller to reschedule for.
-        [[nodiscard]] Thread* watch_raise(Task const* t, uint8_t marks)
-        {
-            if (not watch_asks(t, marks))
-            {
-                return nullptr;
-            }
-            Notification* const n = watch_target(t);
-            if (n == nullptr)
-            {
-                return nullptr;
-            }
-            return notify_raise_deferred(n, watch_mask(t));
-        }
-
         // Of two threads readied, the one to reschedule for, either one null for none.
         [[nodiscard]] Thread* higher(Thread* a, Thread* b, Held held)
         {
@@ -226,46 +171,18 @@ namespace kickos
             return a;
         }
 
-        // Whether `t` has ended and its death is still to be reported.
-        bool still_ending(Task const* t)
-        {
-            return task_ended(t) and (t->marks & TASK_MARK_DEAD) == 0;
-        }
-
-        // Whether `t`'s watch raises at its death, still to come: a waiter on that bit lends to its
-        // threads and to those of each ending task below it.
-        bool watch_lends(Task const* t)
-        {
-            return still_ending(t) and watch_asks(t, TASK_MARK_DEAD) and t->watch_notify != 0;
-        }
-
-        // `t` ended: each watch on its death marks its notification, so a wait parking or woken
+        // `t` ended: each watch of its death marks its notification, so a wait parking or woken
         // there recomputes `t`'s threads, and a waiter already parked lends now.
         void lend_on_end(Task* t, Held held)
         {
-            bool lends = false;
-            if (watch_lends(t))
-            {
-                Notification* const n = watch_target(t);
-                if (n != nullptr)
-                {
-                    notify_lend_mark(n);
-                    lends = true;
-                }
-            }
-            int const decl = task_decl_of(t);
-            if (decl >= 0 and start_watch_mark_decl(static_cast<size_t>(decl)))
-            {
-                lends = true;
-            }
             // What waits for an ended owner marked its notification as that one ended.
-            if (lends or task_ended(task_owner(t)))
+            if (task_watch_mark(t) or task_ended(task_owner(t)))
             {
                 watch_lend_task(t, held);
             }
         }
 
-        // `t` ends, once: its console with it, then its watch. No switch, since a caller slain
+        // `t` ends, once: its console with it, then its watches. No switch, since a caller slain
         // while switched out would leave the rest undone: the highest thread readied, or null, for
         // the caller to reschedule for.
         [[nodiscard]] Thread* mark_ended(Task* t, int code, bool latch, Held held)
@@ -289,7 +206,7 @@ namespace kickos
                 top = cap_console_task_ended(held);
             }
             lend_on_end(t, held);
-            return higher(top, watch_raise(t, TASK_MARK_ENDED), held);
+            return higher(top, task_watch_raise(t, TASK_MARK_ENDED, held), held);
         }
 
 #ifdef KICKOS_CHIP_PIN_COUNT
@@ -395,8 +312,7 @@ namespace kickos
         {
             // The entry thread's end took the console from it.
             KICKOS_DEBUG_ASSERT((t->marks & TASK_MARK_CONSOLE) == 0);
-            task_watch_disarm(t, held);
-            watch_clear(t);
+            task_watch_close_all(t, held);
             task_regions_drop(t);
             if (t->owner != 0)
             {
@@ -424,7 +340,7 @@ namespace kickos
                     static_cast<uint8_t>(TASK_MARK_DEAD | (~t->marks & TASK_MARK_ENDED));
                 t->marks = static_cast<uint8_t>((t->marks & ~TASK_MARK_READY) | TASK_MARK_DEAD
                                                 | TASK_MARK_ENDED);
-                top = higher(top, watch_raise(t, fresh), held);
+                top = higher(top, task_watch_raise(t, fresh, held), held);
                 if ((t->marks & TASK_MARK_SLAIN) == 0)
                 {
                     break;
@@ -433,7 +349,6 @@ namespace kickos
                 t = owner;
             }
             sched::resched_after_lend(top, held);
-            start_watch_poke();
         }
     }
 
@@ -646,72 +561,6 @@ namespace kickos
         return t->watch_ep != 0;
     }
 
-    void task_watch_disarm(Task* t, Held held)
-    {
-        bool const lent = watch_lends(t);
-        t->watch_notify = 0;
-        t->watch_bit = 0;
-        if (lent)
-        {
-            watch_lend_task(t, held);
-        }
-    }
-
-    void task_watch_arm(Task* t, int notify_obj, uint32_t bit, uint32_t events, Held held)
-    {
-        bool lent = watch_lends(t);
-        // No reference: whoever can receive the report holds a capability or a binding, and
-        // either keeps the object alive; a report nobody can receive has nowhere to go.
-        t->watch_notify = notify_ref_store(notify_obj);
-        t->watch_bit = static_cast<uint8_t>((bit & WATCH_INDEX_MASK) | (events << WATCH_EVENT_SHIFT));
-        Notification* const n = watch_target(t);
-        if (n != nullptr and watch_lends(t))
-        {
-            notify_lend_mark(n);
-            lent = true;
-        }
-        if (lent)
-        {
-            watch_lend_task(t, held);
-        }
-        uint8_t const marks = t->marks & (TASK_MARK_READY | TASK_MARK_DEAD | TASK_MARK_ENDED);
-        sched::resched_after_lend(watch_raise(t, marks), held);
-    }
-
-    uint8_t task_watch_lend(Task const* t, uint8_t p)
-    {
-        if (not watch_lends(t))
-        {
-            return p;
-        }
-        Notification const* const n = watch_target(t);
-        if (n == nullptr)
-        {
-            return p;
-        }
-        uint8_t const w = notify_lender_prio(n, watch_mask(t));
-        if (w > p)
-        {
-            return w;
-        }
-        return p;
-    }
-
-    bool task_watch_owe_into(int notify_obj)
-    {
-        int32_t const stored = notify_ref_store(notify_obj);
-        bool any = false;
-        for (Task& t : kernel().tasks())
-        {
-            if (t.watch_notify == stored and watch_lends(&t))
-            {
-                task_watch_lend_owe(&t);
-                any = true;
-            }
-        }
-        return any;
-    }
-
     int task_state_call(kos_task_t task, int32_t* status)
     {
         IrqLock lock;
@@ -770,18 +619,6 @@ namespace kickos
         task_cancel_mark(t, held);
         Thread* const top = task_cancel_wake(t, held);
         sched::resched_after_lend(higher(top, mark_ended(t, 0, /*latch=*/false, held), held), held);
-    }
-
-    void task_watch_notify_gone(int notify_handle)
-    {
-        int32_t const stored = notify_ref_store(notify_handle);
-        for (Task& t : kernel().tasks())
-        {
-            if (t.watch_notify == stored)
-            {
-                t.watch_notify = 0;
-            }
-        }
     }
 
     void task_console_serve(Task* t)
@@ -900,10 +737,10 @@ namespace kickos
         return 0;
     }
 
-    int task_decl_in_the_way(size_t decl, Thread const* asker)
+    int task_decl_state(size_t decl)
     {
         Task const& t = decl_slot(decl);
-        if (still_ending(&t))
+        if (task_ending(&t))
         {
             return -KOS_EAGAIN;
         }
@@ -913,59 +750,15 @@ namespace kickos
         }
 #if KICKOS_HAVE_ASPACE
         // Another create is copying the data of its next space outside the lock.
-        if (presync_image_staged_elsewhere(&t, asker))
+        if (presync_image_staged_elsewhere(&t))
         {
             return -KOS_EBUSY;
         }
-#else
-        (void)asker;
 #endif
-        return 0;
-    }
-
-    bool task_decl_lines_retiring(size_t decl)
-    {
-#if KICKOS_KERNEL_CORES > 1
-        kos_task_decl const* const d = image_decl(decl);
-        if (d == nullptr)
-        {
-            return false;
-        }
-        kos_decl_grant const* const g = image_decl_grants(d);
-        for (uint16_t k = 0; k < d->grant_count; k++)
-        {
-            if (g[k].kind == KOS_DECL_LINE and irq_line_retiring(g[k].line))
-            {
-                return true;
-            }
-        }
-#else
-        (void)decl;
-#endif
-        return false;
-    }
-
-    bool task_decl_clear(size_t decl, Thread const* asker)
-    {
-        return task_decl_in_the_way(decl, asker) == 0 and not task_decl_lines_retiring(decl);
-    }
-
-    bool task_decl_spent(size_t decl)
-    {
         // Where .data loads where it runs, its image keeps no copy of it.
         kos_task_decl const* const own = image_decl(decl);
-        return (decl_slot(decl).marks & TASK_MARK_STARTED) != 0 and own != nullptr
-               and (own->flags & (KOS_DECL_RESTARTS | KOS_DECL_ON_REQUEST)) == 0;
-    }
-
-    int task_decl_state(size_t decl)
-    {
-        int const rc = task_decl_in_the_way(decl, sched::current());
-        if (rc != 0)
-        {
-            return rc;
-        }
-        if (task_decl_spent(decl))
+        if ((t.marks & TASK_MARK_STARTED) != 0 and own != nullptr
+            and (own->flags & (KOS_DECL_RESTARTS | KOS_DECL_ON_REQUEST)) == 0)
         {
             return -KOS_EPERM;
         }
@@ -988,7 +781,7 @@ namespace kickos
         task_drop_hold(t, held);
 #if not KICKOS_HAVE_ASPACE
         // No thread that could reach the range is left: nothing of the last incarnation is in the
-        // way, the tasks it lent a window of it included (task_decl_in_the_way).
+        // way, the tasks it lent a window of it included (task_decl_state).
         ram_range_reset(t);
 #endif
         Domain* const d = domain_for(DOM_CALLER_UNPRIVILEGED | dom_caller_image(image)
@@ -1026,7 +819,7 @@ namespace kickos
         t->watch_ep = notify_ref_store(ep_obj);
     }
 
-    Thread* task_note_receive(Task* t, int ep_obj)
+    Thread* task_note_receive(Task* t, int ep_obj, Held held)
     {
         if (t == nullptr or t->watch_ep == 0 or (t->marks & TASK_MARK_READY) != 0)
         {
@@ -1037,12 +830,7 @@ namespace kickos
             return nullptr;
         }
         t->marks = static_cast<uint8_t>(t->marks | TASK_MARK_READY);
-        Notification* const n = watch_target(t);
-        if (n == nullptr or not watch_asks(t, TASK_MARK_READY))
-        {
-            return nullptr;
-        }
-        return notify_raise_deferred(n, watch_mask(t));
+        return task_watch_raise(t, TASK_MARK_READY, held);
     }
 
     Task* task_owned_next(Task const* owner)
@@ -1303,17 +1091,6 @@ namespace kickos
         return &decl_slot(decl);
     }
 
-    bool task_decl_dying_owe(size_t decl)
-    {
-        Task& t = decl_slot(decl);
-        if (not still_ending(&t))
-        {
-            return false;
-        }
-        task_watch_lend_owe(&t);
-        return true;
-    }
-
     void task_watch_lend_owe_below(Task const* t)
     {
         int const own = slot_of(t);
@@ -1323,7 +1100,7 @@ namespace kickos
         }
         for (Task& each : kernel().tasks())
         {
-            if (each.owner == own + 1 and still_ending(&each))
+            if (each.owner == own + 1 and task_ending(&each))
             {
                 task_watch_lend_owe(&each);
             }

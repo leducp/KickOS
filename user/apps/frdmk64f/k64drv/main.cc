@@ -100,7 +100,7 @@ int main(int, char**)
 
     kos_task_params params = {};
     kos_task_t reader = KOS_TASK_NONE;
-    rc = kickos::apps::create_peer("k64drv_slot", params, &reader);
+    rc = kos_task_create("k64drv_slot", &params, &reader);
     if (rc != 0)
     {
         give_up("create of the windowless reader", rc);

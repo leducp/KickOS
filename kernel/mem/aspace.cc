@@ -19,7 +19,6 @@
 #include <kickos/klink.h>
 #include <kickos/kruntime.h>
 #include <kickos/sched.h>
-#include <kickos/start_watch.h>
 #include <kickos/sync.h>
 #include <kickos/task.h>
 #include <kickos/thread.h>
@@ -118,17 +117,14 @@ namespace kickos
             return static_cast<ThreadLink>(&r - &kernel().presync()[0] + 1);
         }
 
-        // Whether this dropped a declaration's stager mark, which may have been the last thing in
-        // the way of a create of it.
-        bool presync_unstage(PresyncRecord& r)
+        void presync_unstage(PresyncRecord& r)
         {
             if (r.staged != 0)
             {
                 frame_pool_free_run(r.staged, r.staged_pages);
             }
             ThreadLink* const stager = task_image_stager(image_stage_for(r));
-            bool const marked = stager != nullptr and *stager == presync_slot_link(r);
-            if (marked)
+            if (stager != nullptr and *stager == presync_slot_link(r))
             {
                 *stager = 0;
             }
@@ -137,7 +133,6 @@ namespace kickos
             r.stage = PresyncStage::NONE;
             r.staged_decl = 0;
             r.staged_full = false;
-            return marked;
         }
 
 
@@ -383,10 +378,7 @@ namespace kickos
                 }
                 arch_phys_addr_t const staged = r->staged;
                 r->staged = 0;
-                if (presync_unstage(*r))
-                {
-                    r->stage_taken = true;
-                }
+                presync_unstage(*r);
                 return data_map(payer, space, ranges, data, staged);
             }
             if (not admit_pages(payer, data.pages))
@@ -649,10 +641,7 @@ namespace kickos
         }
         bool const entering = not r->active;
         presync_drop(*r);
-        if (presync_unstage(*r))
-        {
-            start_watch_poke();
-        }
+        presync_unstage(*r);
         r->noted.count = 0;
         r->edits.count = 0;
         r->refused = false;
@@ -719,10 +708,10 @@ namespace kickos
         *stager = presync_slot_link(*r);
     }
 
-    bool presync_image_staged_elsewhere(Task const* t, Thread const* asker)
+    bool presync_image_staged_elsewhere(Task const* t)
     {
         ThreadLink const* const stager = task_image_stager(t);
-        PresyncRecord const* const own = presync_of(asker);
+        PresyncRecord const* const own = presync_record();
         return stager != nullptr and *stager != 0
                and (own == nullptr or *stager != presync_slot_link(*own));
     }
@@ -862,15 +851,6 @@ namespace kickos
         {
             return;
         }
-        if (r->stage_taken)
-        {
-            IrqLock lock;
-            r->stage_taken = false;
-            if (not succeeded)
-            {
-                start_watch_poke();
-            }
-        }
         if (r->staged == 0)
         {
             return;
@@ -896,10 +876,7 @@ namespace kickos
         }
         IrqLock lock;
         r->staged = 0;
-        if (presync_unstage(*r))
-        {
-            start_watch_poke();
-        }
+        presync_unstage(*r);
     }
 
     uint32_t presync_task_staged(Task const* t, BudgetKind kind)
@@ -1190,7 +1167,6 @@ namespace kickos
         }
         r->building = nullptr;
         task_drop_hold(t, lock);
-        start_watch_poke();
         return false;
     }
 
@@ -1207,11 +1183,7 @@ namespace kickos
             frame_run_release(static_cast<int>(r->minting - 1u));
             r->minting = 0;
         }
-        if (presync_unstage(*r) or r->stage_taken)
-        {
-            start_watch_poke();
-        }
-        r->stage_taken = false;
+        presync_unstage(*r);
         r->noted.count = 0;
         r->edits.count = 0;
         r->refused = false;

@@ -61,7 +61,7 @@ struct CapEntry
     uint32_t obj_gen;               // the pool slot's whole generation, checked at resolve
     uint8_t type   : KCAP_TYPE_BITS;   // CapType -- checked at resolve
     uint8_t rights : KCAP_RIGHTS_BITS; // WAIT / SIGNAL at resolve; TRANSFER at the delegate site
-    uint8_t watch_decl;             // for a watch, which declaration it watches
+    uint8_t watched;                // for a watch, which task it watches
     uint16_t gen;                   // per-slot cap generation, bumped on close
     uint32_t badge;                 // what this copy's holder is known by, or 0 for none
 };

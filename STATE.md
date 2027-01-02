@@ -68,7 +68,6 @@ holds it.
 **The measurement does not exist.**
 
 - Nothing measures the time spent with interrupts masked. `userbench` measures from user space only.
-- The longest lock hold of an instance watch is an estimate fitted on QEMU runs, not a measurement.
 
 ## Traps
 

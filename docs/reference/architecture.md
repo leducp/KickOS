@@ -135,7 +135,7 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   root, which is the init, gets the reserved indices plus the most it holds at once, and a task
   that states none gets the reserved indices, one slot for each object its budgets allow and one
   for each capability it is passed. So a task within its budgets finds a slot for each object it
-  creates; the badged copies it mints itself are on top. Widening a table does not renumber anything.
+  creates; the badged copies it mints itself and the watches it keeps on tasks are on top. Widening a table does not renumber anything.
   Hierarchical CSpace exists to address a
   space too large to index directly; at that size the guard/radix machinery would cost more than
   the space it organises. What actually keeps tables small is not the field width but the
@@ -148,7 +148,7 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   staling already gives the property that matters (a revoked capability stops working, and a stale
   handle cannot be resurrected). A derivation tree buys *transitive* revoke, which needs
   per-capability parentage, and `CapEntry` is a fully-spent 16 bytes with nowhere to put a parent
-  link: the object handle, type, rights and cap-gen, a `CAP_WATCH`'s declaration byte, the 32-bit badge, and the pool slot's whole
+  link: the object handle, type, rights and cap-gen, a `CAP_WATCH`'s task byte, the 32-bit badge, and the pool slot's whole
   32-bit generation beside the handle. A DEAD entry's `obj` word carries the run's free-list
   links, so even an empty slot has nothing free. A problem a bigger table makes
   worse rather than better.
@@ -672,6 +672,12 @@ the console's task also refuses every thread parked in a print, at most the thre
 may own others: those end in the exit of its own last thread, so a deep chain of owners adds passes. The one that
 grows with the chain is the last report (step 6 below), by a small fixed amount for each owner.
 
+**Every watch of a task is told.** A watch (`kos_watch`, `KOS_WATCH_TASK`) is a `CAP_WATCH` entry in the table
+of the task that arms it, on the list of the watched task (`Task::watches`, `kernel/task/task_watch.cc`). It
+holds a reference on its notification, and the task's end or death raises each one. It ends at its close, at
+the end of the task that armed it, or with the record of the watched task. So a task that is never
+watched pays for a list head alone, and each watch costs one slot of its holder's own table.
+
 **`KOS_TASK_DEAD` means that the task is gone.** Nothing of it is in the way of the next one, and only its
 record stays, with its exit status, until its owner lets go of it. Between ENDED and DEAD a create of the same
 instance answers `-KOS_EAGAIN`. The exit gives everything back in this order:
@@ -690,7 +696,7 @@ instance answers `-KOS_EAGAIN`. The exit gives everything back in this order:
 
 All of it runs in a dying thread, never in an interrupt. Whoever waits for the death lends its priority to every
 thread that must still end for it: those of the task, and those of each ended task below it, down to the last
-(`task_lend`).
+(`task_lend`). Where several wait, through any of the task's watches, the highest counts.
 
 On an MMU board a create maps a large block or window in several passes, with interrupts
 open between two. Its task has no thread until the last pass, and its handle names nothing until then
@@ -1652,14 +1658,15 @@ feeds the slave app.
   NULL starts the first one the kernel takes. The name is the composition's: a program, or `main` for
   the executable's own. The kernel knows no name. The library
   (`user/src/task_create.cc`) reads the table, which every image holds, and gives the kernel the
-  declaration's number, which is the task's place in the table; `kos_instance_find` answers it for
-  a `KOS_WATCH_INSTANCE` watch. The kernel refuses a number past the last declaration
+  declaration's number, which is the task's place in the table. The kernel refuses a number past the
+  last declaration
   (`-KOS_ENOENT`), and checks every right against the declaration, so a caller that skips the
   library gains nothing. With no instance named the library asks for one after the other, so two
-  creators at once may each get a later one than the first free. An instance is live from its create
-  until its task is dead, and a second create of it answers `-KOS_EBUSY`. The create never waits: an
-  instance whose last incarnation has ended but is not yet dead answers `-KOS_EAGAIN`, and a
-  `KOS_WATCH_INSTANCE` watch reports when it can start again. A declaration with neither
+  creators at once may each get a later one than the first free. It goes on to the next after `-KOS_EAGAIN`,
+  `-KOS_EBUSY` or `-KOS_EPERM`, and any other refusal is the answer. An instance is live from its create
+  until its task is dead, and a second create of it answers `-KOS_EBUSY`. The create never waits
+  for the last incarnation: one that has ended but is not yet dead answers `-KOS_EAGAIN`, and its owner
+  creates again once `KOS_TASK_DEAD` is reported. A declaration with neither
   `restart` nor `start: on_request` starts once: a create of it after its first incarnation started
   answers `-KOS_EPERM`, on every board. The creator holds
   `AUTH_TASKS` and every authority bit the declaration names (`-KOS_EPERM`, never narrowed), and
@@ -1682,7 +1689,7 @@ feeds the slave app.
   the composition gives. The task that takes the console gets it by the init's own call ahead of the create
   (`console.md`, *Capability handover*). The init holds one task's lines while it starts it, which the
   composition tool counts in its budget. The kernel still reads the declaration's devices and lines, to
-  know which authority the creator needs and which retiring line holds an instance watch back.
+  know which authority the creator needs.
 - **The image link.**
   `kickos_emit_image()`, or `kickos_image_link()` for a link nobody emits, makes
   `tools/image-link.py` the target's linker launcher, so an image link starts from CMake's own
@@ -1884,7 +1891,7 @@ of those then writes to whatever task holds the frame next, so a driver gives it
   widths and the slab size it emits are the authority (`tools/compose/kickos_compose/supply.py`). A `CapEntry` is
   16 bytes and **fully spent**: the global object handle and the whole 32-bit generation of the
   pool slot it names, checked on every lookup (`cap_resolve_e`), `CapType`, the rights bits, the
-  cap-gen, a `CAP_WATCH`'s declaration (`CapEntry::watch_decl`), and
+  cap-gen, a `CAP_WATCH`'s task (`CapEntry::watched`), and
   the 32-bit badge of an endpoint or a notification capability (`cap_badge_seat`).
   Even an empty slot's spare word is spoken for: a DEAD entry's `obj` holds the run's free-list
   links. That is why there is nowhere to put a parent link. Handles are **opaque** to

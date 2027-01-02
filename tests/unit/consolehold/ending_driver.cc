@@ -142,8 +142,7 @@ namespace
     {
         int obj = 0;
         Notification* const n = testfix::notification_for(w->task, &obj);
-        IrqLock lock;
-        task_watch_arm(t, obj, 0u, KOS_TASK_ENDED, lock);
+        (void)testfix::watch_for(w, t, obj, 0u, KOS_TASK_ENDED);
         testfix::park_on_notification(w, n, 1u);
         w->prio = PRIO + 4;
         w->base_prio = PRIO + 4;

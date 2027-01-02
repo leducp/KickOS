@@ -5,6 +5,7 @@
 // task.cc, sync.cc and sched.cc: a thread it lifts above the one that runs takes the core, though
 // nothing was woken.
 
+#include <kickos/cap.h>
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
@@ -54,8 +55,7 @@ namespace kickos
 
                 void arm()
                 {
-                    IrqLock lock;
-                    task_watch_arm(watched_, note_, BIT, KOS_TASK_DEAD, lock);
+                    watch_ = watch_for(runs_, watched_, note_, BIT, KOS_TASK_DEAD);
                 }
 
                 void end()
@@ -70,6 +70,7 @@ namespace kickos
                 Thread* member_ = nullptr;
                 Thread* waiter_ = nullptr;
                 int note_ = 0;
+                uint32_t watch_ = KCAP_INVALID;
             };
         }
 
@@ -147,7 +148,7 @@ namespace kickos
             EXPECT_NE(waiter_->state, ThreadState::BLOCKED) << "the death was not reported";
         }
 
-        TEST_F(SysWatchLoanDown, a_watch_armed_or_taken_back_late_reaches_the_last_grandchild)
+        TEST_F(SysWatchLoanDown, a_watch_armed_or_closed_late_reaches_the_last_grandchild)
         {
             exits(member_);
             exits(below_[0]);
@@ -158,7 +159,7 @@ namespace kickos
 
             {
                 IrqLock lock;
-                task_watch_disarm(watched_, lock);
+                ASSERT_EQ(handle_close(runs_, watch_, lock), 0);
             }
             EXPECT_EQ(below_[1]->prio, PRIO_WATCHED) << "lent to by nobody";
         }

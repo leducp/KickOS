@@ -23,7 +23,7 @@
 #include <kickos/irq.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
-#include <kickos/start_watch.h>
+#include <kickos/task_watch.h>
 #include <kickos/sync.h>
 #include <kickos/task.h>
 #include <kickos/watch.h>
@@ -372,26 +372,7 @@ namespace kickos
         return false;
     }
 
-    void task_watch_disarm(Task*, Held)
-    {
-    }
-
-    void task_watch_arm(Task*, int, uint32_t, uint32_t, Held)
-    {
-    }
-
-    // The INSTANCE half: no program is nameable here.
-    int instance_watch_admit(Thread*, uint32_t)
-    {
-        return -KOS_EBADF;
-    }
-
-    bool task_decl_clear(size_t, Thread const*)
-    {
-        return true;
-    }
-
-    int start_watch_arm(Thread*, size_t, int, uint32_t, uint32_t*, Held)
+    int task_watch_arm(Thread*, Task*, int, uint32_t, uint32_t, uint32_t*, Held)
     {
         return -KOS_EMFILE;
     }

@@ -10,8 +10,8 @@
 #include <kickos/irqlock.h>
 #include <kickos/klock.h>
 #include <kickos/notify.h>
-#include <kickos/start_watch.h>
 #include <kickos/task.h>
+#include <kickos/task_watch.h>
 #include <kickos/time.h>
 #include <kickos/word.h>
 
@@ -223,32 +223,19 @@ namespace kickos
 
     namespace
     {
-        // `p`, or what the watches armed on declaration `decl` lend where that is higher; `p` for
-        // no declaration.
-        uint8_t decl_lend(int decl, uint8_t p)
-        {
-            if (decl < 0)
-            {
-                return p;
-            }
-            uint8_t const w = start_watch_lend(static_cast<size_t>(decl));
-            if (w > p)
-            {
-                return w;
-            }
-            return p;
-        }
-
         // What the watches on ended task `r`'s death, and on that of each ended task above it, which
-        // waits for `r`'s, lend its threads: the highest waiter parked on a bit a TASK watch or an
-        // INSTANCE watch of one of them raises; 0 for a task that has not ended, after one flag test.
+        // waits for `r`'s, lend its threads: the highest waiter parked on a bit one of them raises;
+        // 0 for a task that has not ended, after one flag test.
         __attribute__((always_inline)) inline uint8_t task_lend(Task const* r)
         {
             uint8_t p = 0;
             while (task_ended(r))
             {
-                p = task_watch_lend(r, p);
-                p = decl_lend(task_decl_of(r), p);
+                uint8_t const w = task_watch_lend(r);
+                if (w > p)
+                {
+                    p = w;
+                }
                 r = task_owner(r);
             }
             return p;

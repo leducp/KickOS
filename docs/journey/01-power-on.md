@@ -1061,8 +1061,8 @@ tasks:
 `Walk::create`, which asks the kernel to build the
 task and start it with `kos_task_create`. Then it sets a watch on the task with
 `kos_watch`. Both are ordinary syscalls; [08](08-spawn-and-caps.md) walks them in full. (A create
-answers `-KOS_EAGAIN` while an earlier incarnation of the task is still dying; the init then
-watches for the instance to become startable and starts it when the watch reports.)
+answers `-KOS_EAGAIN` while an earlier incarnation of the task is still dying; the init creates a task
+again only once its watch reports that the last one is dead.)
 
 ```c++
         kos_task_params p = {};

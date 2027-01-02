@@ -201,7 +201,7 @@ TEST_F(WatchLendIpc, a_fused_receive_open_on_a_watched_death_lends_and_a_message
         ASSERT_EQ(cap_install(g_server, handle, CapType::CAP_ENDPOINT, CAP_WAIT, &recv_cap), 0);
         ASSERT_EQ(cap_install(g_sender, handle, CapType::CAP_ENDPOINT, CAP_SIGNAL, &g_send_cap), 0);
         task_stop(dying, lock);
-        task_watch_arm(dying, cap_lookup(g_server, note)->obj, WATCH_BIT, KOS_TASK_DEAD, lock);
+        (void)testfix::watch_for(g_server, dying, cap_lookup(g_server, note)->obj, WATCH_BIT, KOS_TASK_DEAD);
     }
     ASSERT_TRUE(task_ended(dying)) << "fixture: the task has not ended";
     ASSERT_EQ(g_member->prio, PRIO_MEMBER) << "fixture: lent to before any wait";

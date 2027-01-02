@@ -91,9 +91,6 @@ namespace kickos
         // emptied; the task has ended and its status is set; it is dead, every member swept; it
         // serves the published console.
         uint8_t marks = 0;
-        // The owner's watch (kos_watch): the bit to raise, the arming capability's badge, as an
-        // index in the low bits, and the events it asks for above them (task.cc).
-        uint8_t watch_bit = 0;
         // Members released and still in their teardown, the last one's sweep of `caps` included.
         TaskThreads sweeping = 0;
         // The image whose code and data its threads run (<kickos/image.h>).
@@ -103,6 +100,8 @@ namespace kickos
         // slot is not free even at refcount 0. An owner's slot is not seated again while it owns
         // one (TaskLinks::children), so the number names no other task.
         uint8_t owner = 0;
+        // The head of its watches' list, 0 for none (kernel/task/task_watch.cc).
+        uint16_t watches = 0;
 #ifdef KICKOS_CHIP_PIN_COUNT
         // Where this task's pins go at its end: 0 while it was given none, 1 for no task, else the
         // task that lent them, by pool slot plus two, and once that one has ended the task it had
@@ -112,11 +111,8 @@ namespace kickos
 #if KICKOS_KERNEL_CORES > 1
         uint32_t core_set = 0;
 #endif
-        // The notification the watch raises, by generational object handle biased by one
-        // (notify_ref_store), 0 for none. Never held: freeing the notification zeroes it.
-        int32_t watch_notify = 0;
-        // The declaration's ready endpoint, whose first receive means ready, biased the same way,
-        // 0 where it names none; compared only.
+        // The declaration's ready endpoint, whose first receive means ready, by generational object
+        // handle biased by one (notify_ref_store), 0 where it names none; compared only.
         int32_t watch_ep = 0;
         // The status the task ended with, which kos_task_state answers once it has ended.
         int32_t exit_status = 0;
@@ -213,20 +209,8 @@ namespace kickos
     // nothing more: it may be slain there. Caller holds IrqLock.
     void task_drop_hold(Task* t, Held held);
 
-    // The TASK watch's halves (kernel/notify/watch.cc). Caller holds IrqLock.
-    // Whether `t`'s declaration names a ready endpoint.
+    // Whether `t`'s declaration names a ready endpoint. Caller holds IrqLock.
     bool task_watch_ready_named(Task const* t);
-    void task_watch_disarm(Task* t, Held held);
-    // Replace `t`'s watch with one raising bit `bit` of notification `notify_obj` at each of
-    // `events` (KOS_TASK_READY, DEAD, ENDED), at once for one already reported.
-    void task_watch_arm(Task* t, int notify_obj, uint32_t bit, uint32_t events, Held held);
-    // `p`, or the priority of the waiter parked on the bit `t`'s watch raises at its death, where
-    // that is still to come and is higher. Caller holds IrqLock.
-    uint8_t task_watch_lend(Task const* t, uint8_t p);
-    // Owes a recompute to every ended task whose watch raises into notification `notify_obj` at
-    // its death (task_watch_lend_owe): whether there was one. O(the task pool). Caller holds
-    // IrqLock.
-    bool task_watch_owe_into(int notify_obj);
     // Marks `t`'s threads owed a recompute of what the watches on its death lend them, which
     // pi_drain_deaths takes (Kernel::watch_lend_owed). Caller holds IrqLock.
     void task_watch_lend_owe(Task* t);
@@ -243,23 +227,12 @@ namespace kickos
     size_t task_image(Task const* t);
 
     // Declaration `decl`'s own task record, which every incarnation of its instance reuses:
-    // 0 when a create may seat it, after ending a dead incarnation's hold, whose handle
-    // then answers -KOS_EBADF; task_decl_in_the_way's refusal; -KOS_EPERM once one started of a
-    // declaration with neither KOS_DECL_RESTARTS nor KOS_DECL_ON_REQUEST. Caller holds IrqLock.
+    // 0 when the calling thread's create may seat it, which ends a dead incarnation's hold, whose
+    // handle then answers -KOS_EBADF; -KOS_EAGAIN while the last one has ended and is not dead;
+    // -KOS_EBUSY while one is live, its entry thread not seated yet, or another thread's create
+    // holds a copy of its data staged; -KOS_EPERM once one started of a declaration with neither
+    // KOS_DECL_RESTARTS nor KOS_DECL_ON_REQUEST. Reads only. Caller holds IrqLock.
     int task_decl_state(size_t decl);
-    // What of `decl`'s past incarnations is in the way of a create by `asker`: -KOS_EAGAIN while
-    // the last one has ended and is not dead; -KOS_EBUSY while one is live, its entry thread not
-    // seated yet, or a create other than `asker`'s holds a copy of its data staged, any create's
-    // where `asker` is null; else 0.
-    // Reads only. Caller holds IrqLock.
-    int task_decl_in_the_way(size_t decl, Thread const* asker);
-    // Whether a line declaration `decl` names still retires, whoever released it: false at one
-    // kernel core. Caller holds IrqLock.
-    bool task_decl_lines_retiring(size_t decl);
-    // Neither of the two: nothing is in the way of a create of `decl` by `asker`.
-    bool task_decl_clear(size_t decl, Thread const* asker);
-    // Whether `decl` starts once and has started.
-    bool task_decl_spent(size_t decl);
 
     // Seats declaration `decl`'s instance in its own record, owned by `owner`, running image
     // `image`: domain_for's refusals, a free record being task_decl_state's 0. Caller
@@ -274,15 +247,12 @@ namespace kickos
     // The endpoint a member's first receive on makes `t` ready, from its create on, whether or
     // not a watch is armed yet. Caller holds IrqLock.
     void task_ready_seat(Task* t, int ep_obj);
-    // The notification `notify_handle` names is freed: no watch raises it from here on, so a slot
-    // seated again is never raised into. Caller holds IrqLock.
-    void task_watch_notify_gone(int notify_handle);
     // KOS_TASK_LIVE | READY | DEAD | ENDED for the task `task` names, KOS_TASK_SELF for the
     // caller's own, with *status the status it ended with where ENDED is set, or -KOS_EBADF /
     // -KOS_EPERM.
     int task_state_call(kos_task_t task, int32_t* status);
     // The task ends, its entry thread having died by any cause, or a member faulted or exited
-    // with the task scope: it takes no member from here on, a watch asking for ENDED is raised, and
+    // with the task scope: it takes no member from here on, each watch asking for ENDED is raised, and
     // `code` is its status when `latch` holds, the ending thread being uncancelled; otherwise it
     // keeps KOS_EXIT_CANCELLED. A later end raises and latches nothing. Every other member is
     // slain (CANCEL_SLAY).
@@ -295,6 +265,11 @@ namespace kickos
     {
         return t != nullptr and (t->marks & KOS_TASK_ENDED) != 0;
     }
+    // Whether `t` has ended and its death is still to be reported. Null-safe: false.
+    inline bool task_ending(Task const* t)
+    {
+        return task_ended(t) and (t->marks & KOS_TASK_DEAD) == 0;
+    }
     // `t` serves the published console from here on, and no other task does: its end is
     // the console's death (cap_console_task_ended). Caller holds IrqLock.
     void task_console_serve(Task* t);
@@ -306,18 +281,17 @@ namespace kickos
     // Whether the declaration `t` runs takes the console. Null-safe: false.
     bool task_declares_console(Task const* t);
     // A member released from `t` ends its teardown, its last act on `t`. Where no member is left in
-    // its own and every task `t` owned is gone, `t` is dead: marked, its watch raised, and its slot
-    // freed if its owner let go of it, which may leave that owner dead in turn, and so on up. Then
-    // each INSTANCE watch nothing is in the way of any more is raised (start_watch_poke). Caller
+    // its own and every task `t` owned is gone, `t` is dead: marked, its watches raised, and its slot
+    // freed if its owner let go of it, which may leave that owner dead in turn, and so on up. Caller
     // holds IrqLock, and runs nothing of `t`'s again.
     void task_sweep_done(Task* t, Held held);
     uint16_t task_gen(Task const* t); // null-safe: 0
 
-    // A member of `t` is waiting to receive on the endpoint `ep_obj` names: raise the watch
-    // the first time that is the armed endpoint, without a reschedule, since the receive has
+    // A member of `t` is waiting to receive on the endpoint `ep_obj` names: raise the watches
+    // the first time that is the ready endpoint, without a reschedule, since the receive has
     // not parked yet. Answers the watcher woken to run first, for the receive's deferred wake,
     // or null. Caller holds IrqLock.
-    Thread* task_note_receive(Task* t, int ep_obj);
+    Thread* task_note_receive(Task* t, int ep_obj, Held held);
 
     // A task `owner` owns and has not let go of, or null. Null-safe. O(the task pool). Caller holds
     // IrqLock.
@@ -337,9 +311,6 @@ namespace kickos
 #endif
     // Declaration `decl`'s own record, or null past the declarations.
     Task* task_decl_record(size_t decl);
-    // Owes a recompute (task_watch_lend_owe) to declaration `decl`'s record while its incarnation
-    // has ended and is not dead: whether it is so. Caller holds IrqLock.
-    bool task_decl_dying_owe(size_t decl);
 #if KICKOS_KERNEL_CORES > 1
     // The IRQ bindings `t`'s record pays for between their last capability's release and their
     // reclamation; null for a task outside the pool.

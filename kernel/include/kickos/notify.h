@@ -174,14 +174,14 @@ namespace kickos
     uint32_t notify_window_bits(Thread const* c, uint32_t handed, uint32_t mask);
     void notify_window_leave(Thread* c, uint32_t handed, uint32_t bits, bool told, Held held);
 
-    // An ended task's watch on its death raises into `n`. Null-safe. Caller holds IrqLock.
+    // An ended task's watch on its death raises into `n`. Caller holds IrqLock.
     void notify_lend_mark(Notification* n);
     // The highest priority of the threads parked for a bit of `mask`, else 0. Caller holds IrqLock.
     uint8_t notify_lender_prio(Notification const* n, uint32_t mask);
     // `w`'s priority moved: where it is parked on a notification, every task a watch on whose
     // death raises there is owed a recompute (task_watch_lend_owe), and the mark goes where there
-    // is none. Whether one was owed. O(the task pool + the declarations + the INSTANCE watches
-    // armed on the dying ones) where the object is marked, else O(1). Caller holds IrqLock.
+    // is none. Whether one was owed. O(the task pool + the watches of the ending ones) where the
+    // object is marked, else O(1). Caller holds IrqLock.
     bool notify_lend_owe(Thread* w);
 
 #if KICKOS_AMP_NODE

@@ -57,7 +57,7 @@ int main(int, char**)
         // The peer parks its closer, so its space is live from here until its leaver runs.
         kos_task_params params = {};
         kos_task_t group = KOS_TASK_NONE;
-        if (kickos::apps::create_peer("taskleave_peer", params, &group) != 0)
+        if (kos_task_create("taskleave_peer", &params, &group) != 0)
         {
             kos::print("[taskleave] ERROR: no task slot\n");
             return 1;

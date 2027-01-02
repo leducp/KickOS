@@ -1998,9 +1998,9 @@ namespace selftest
 
     // --- An IRQ holder's restart while another core takes interrupts ----------------------
     // peer0 claims a line on one core and ends while the other core takes a stream of
-    // interrupts of a line a raiser claimed there, so the retirement of peer0's binding waits
-    // out that core's dispatch. An instance watch armed on the live holder raises its bit once
-    // nothing of it is in the way, and the create after that bit is never refused as retiring.
+    // interrupts of a line a raiser claimed there, so the line's release may find that core in a
+    // handler. The first create after the report of its death succeeds, and the new peer0 claims the
+    // same line.
     constexpr int IR_HELD_LINE = XIRQ_STALE_LINE;
     constexpr int IR_BUSY_LINE = XIRQ_LINE;
     constexpr int IR_ROUNDS = 8;
@@ -2045,12 +2045,11 @@ namespace selftest
     struct IrRound
     {
         int claimed; // the wait for the holder's report
-        int watch;   // the instance watch armed on the live holder
-        kos_cap_t watch_cap;
-        int fired; // the wait for its bit
+        int watch;   // the watch of its death armed on the live holder
+        int fired;   // the wait for its bit
         uint32_t bits;
-        int status;    // the holder's end status, read once it is dead
-        int again;     // the create after the bit
+        int status; // the holder's end status, read once it is dead
+        int again;  // the create after the bit
     };
     IrRound g_ir[IR_ROUNDS];
     int g_ir_pre = XIRQ_UNSET;
@@ -2103,7 +2102,7 @@ namespace selftest
         (void)kos_handle_close(note);
     }
 
-    // The holder in *t ends under an instance watch armed while it lives, and the create after
+    // The holder in *t ends under a watch of its death armed while it lives, and the create after
     // the watch's bit starts `next` on peer0 into *t. 0 to go on, else the refusal that ended
     // the round.
     int ir_round(kos_cap_t n, kos_cap_t release, PeerRun& next, kos_task_t* t, IrRound* out)
@@ -2115,13 +2114,10 @@ namespace selftest
             return out->claimed;
         }
         kos_cap_t badged = KOS_CAP_NONE;
-        int const minted = kos_notify_badge(n, PEER_START_BIT, &badged);
-        out->watch = minted;
-        if (minted == 0)
+        out->watch = kos_notify_badge(n, PEER_DEATH_BIT, &badged);
+        if (out->watch == 0)
         {
-            out->watch = kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE,
-                                   static_cast<uintptr_t>(kos_instance_find(PEER_PROGRAM, "peer0")),
-                                   badged, &out->watch_cap);
+            out->watch = kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, *t, badged, nullptr);
         }
         (void)kos_handle_close(badged);
         (void)kos_notify(release);
@@ -2129,9 +2125,8 @@ namespace selftest
         {
             return out->watch;
         }
-        out->fired = kos_notify_wait(n, 1u << PEER_START_BIT, after_us(STALL_TOLERANT_US),
+        out->fired = kos_notify_wait(n, 1u << PEER_DEATH_BIT, after_us(STALL_TOLERANT_US),
                                      &out->bits);
-        (void)kos_handle_close(out->watch_cap);
         if (out->fired != 0)
         {
             return out->fired;
@@ -2168,7 +2163,7 @@ namespace selftest
         }
         kos_cap_grant const caps[] = {{n, KOS_CAP_SIGNAL}, {release, KOS_CAP_WAIT}};
         PeerRun holder("irhold");
-        holder.caps(caps, 2).notify(n);
+        holder.caps(caps, 2);
         holder.p.instance = "peer0";
         if (pre == 0)
         {
@@ -2203,8 +2198,7 @@ namespace selftest
         TAP_ASK(.workers = 2, .tasks = 1, .notifies = 3, .caps = 2, .irqs = 1);
         for (int r = 0; r < IR_ROUNDS; r++)
         {
-            g_ir[r] = {XIRQ_UNSET, XIRQ_UNSET, KOS_CAP_NONE, XIRQ_UNSET, 0u, XIRQ_UNSET,
-                       XIRQ_UNSET};
+            g_ir[r] = {XIRQ_UNSET, XIRQ_UNSET, XIRQ_UNSET, 0u, XIRQ_UNSET, XIRQ_UNSET};
         }
         g_ir_pre = XIRQ_UNSET;
         g_ir_busy_rc = XIRQ_UNSET;
@@ -2229,7 +2223,7 @@ namespace selftest
             IrRound const& round = g_ir[r];
             TAP_CHECK(round.claimed == 0);
             TAP_CHECK(round.watch == 0);
-            TAP_CHECK(round.fired == 0 and round.bits == (1u << PEER_START_BIT));
+            TAP_CHECK(round.fired == 0 and round.bits == (1u << PEER_DEATH_BIT));
             TAP_CHECK(round.status == 0);
             TAP_CHECK(round.again != -KOS_EAGAIN);
             TAP_CHECK(round.again == 0);

@@ -252,6 +252,31 @@ namespace
         kernel().current(kickos_kernel_core()) = g_dying.creator;
     }
 
+    // The last thread of a watched task leaving inside its owner's capability sweep, and how many
+    // watches of it stood before and after.
+    struct Swept
+    {
+        kickos::Thread* watched;
+        kickos::Task* record;
+        size_t armed;
+        size_t left;
+        size_t after;
+    };
+    Swept g_swept;
+
+    // At the first gap past a swept watch.
+    void the_watched_one_leaves()
+    {
+        g_swept.left = kickos::testfix::watch_list(g_swept.record).size();
+        if (g_swept.left == g_swept.armed)
+        {
+            kickos::testfix::run_in_chunk_gap(the_watched_one_leaves, 1u);
+            return;
+        }
+        kickos::testfix::run_exit_in_gap(g_swept.watched, 0);
+        g_swept.after = kickos::testfix::watch_list(g_swept.record).size();
+    }
+
     // The member's priority read at the waiter's wake, before the waiter runs again.
     uint8_t g_woken_prio = 0;
     constexpr uint32_t OTHER_BIT = 10;
@@ -410,13 +435,13 @@ namespace kickos
                     return rc;
                 }
 
-                // `c`'s INSTANCE watch on `instance` raising notification capability `note`'s bit:
-                // its handle, or the refusal.
-                int64_t watch(Thread* c, char const* instance, uint32_t note)
+                // The current thread's watch of task `t`'s death raising notification capability
+                // `note`'s bit: its handle, or the refusal.
+                int64_t watch(kos_task_t t, uint32_t note)
                 {
                     uint32_t h = KCAP_INVALID;
-                    int const rc = watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                              decl_named(instance), note, &h);
+                    int const rc = watch_call(sched::current(), watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD),
+                                              t, note, &h);
                     if (rc != 0)
                     {
                         return rc;
@@ -424,9 +449,16 @@ namespace kickos
                     return h;
                 }
 
-                int64_t watch(char const* instance, uint32_t note)
+                static int close(uint32_t cap)
                 {
-                    return watch(sched::current(), instance, note);
+                    IrqLock lock;
+                    return handle_close(sched::current(), cap, lock);
+                }
+
+                // peer0's record, which each of its lives reuses.
+                static Task* peer0()
+                {
+                    return task_decl_record(decl_named("peer0"));
                 }
 
                 // A notification of `c`'s, a badged copy at `bit`, the capability itself in *base.
@@ -455,11 +487,6 @@ namespace kickos
                         return 0xDEADu;
                     }
                     return n->pending;
-                }
-
-                static bool none_armed()
-                {
-                    return not testfix::any_watch_armed();
                 }
 
                 // The entry thread of task `h`.
@@ -544,6 +571,20 @@ namespace kickos
                     return o;
                 }
 
+                static uint32_t empty_slots(Thread const* c)
+                {
+                    CapTable const& caps = c->task->caps;
+                    uint32_t n = 0;
+                    for (uint32_t i = KICKOS_CAP_FIRST_DYNAMIC; i < caps.width; i++)
+                    {
+                        if (cap_slot(caps.chunks, i)->type == static_cast<uint8_t>(CapType::CAP_EMPTY))
+                        {
+                            n++;
+                        }
+                    }
+                    return n;
+                }
+
                 // The notification references slot `cap` of `c` names.
                 static uint8_t& refs_of(Thread* c, uint32_t cap)
                 {
@@ -559,14 +600,6 @@ namespace kickos
                 return reinterpret_cast<char const*>(&a[3]) + a[3 + i];
             }
 
-            // peer0's and peer1's declarations.
-            constexpr size_t DECL_PEER0 = 1;
-            constexpr size_t DECL_PEER1 = 2;
-
-            // A link naming a task slot no fixture seats, which holds no table: a walk that follows
-            // it faults.
-            constexpr int POISON_SLOT = 9;
-            constexpr uint16_t POISON_LINK = static_cast<uint16_t>((POISON_SLOT + 1) << 8);
         }
 
         TEST_F(ProgramCreate, the_named_instance_starts_at_its_declared_priority_with_its_name_as_argv)
@@ -662,10 +695,6 @@ namespace kickos
             for (uint32_t const decl : {past, 0xFFFFu, 0x10001u, 0xFFFFFFFFu})
             {
                 EXPECT_EQ(create_packed(decl, lens, &h), -KOS_ENOENT) << decl;
-                EXPECT_EQ(watch_call(sched::current(), watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                     decl, 0u, nullptr),
-                          -KOS_ENOENT)
-                    << decl;
             }
         }
 
@@ -1122,7 +1151,7 @@ namespace kickos
             EXPECT_EQ(c->wait_kind, WAIT_NONE) << "the create parked";
         }
 
-        TEST_F(ProgramCreate, an_instance_watch_raises_at_the_death_not_at_the_end_nor_mid_sweep)
+        TEST_F(ProgramCreate, a_death_watch_raises_at_the_death_not_at_the_end_nor_mid_sweep)
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
@@ -1138,7 +1167,7 @@ namespace kickos
                 record = task_resolve(h);
             }
             ASSERT_EQ(task_kill(h), 0);
-            int64_t const w = watch("peer0", note);
+            int64_t const w = watch(h, note);
             ASSERT_GE(w, 0);
             EXPECT_EQ(pending(c, base), 0u) << "raised at the end";
             {
@@ -1152,11 +1181,9 @@ namespace kickos
                 task_sweep_done(record, lock);
             }
             EXPECT_EQ(pending(c, base), 1u << 3) << "not raised at the death";
-            EXPECT_TRUE(none_armed()) << "a raised watch stays armed";
+            EXPECT_EQ(close(static_cast<uint32_t>(w)), -KOS_EBADF) << "the watch outlived the record";
             kos_task_t next = KOS_TASK_NONE;
             EXPECT_EQ(create("peer0", &next), 0);
-            IrqLock lock;
-            EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w), lock), 0) << "the spent watch";
         }
 
         // A task the last life created may still hold a window on its memory: the next life waits
@@ -1173,7 +1200,7 @@ namespace kickos
 
             kos_task_t next = KOS_TASK_NONE;
             EXPECT_EQ(create("peer0", &next), -KOS_EAGAIN);
-            ASSERT_GE(watch("peer0", note), 0) << "nothing was in the way";
+            ASSERT_GE(watch(task_handle(peer0()), note), 0);
             EXPECT_EQ(pending(c, base), 0u);
             kernel().current(kickos_kernel_core()) = borrower;
             run_exit(0);
@@ -1198,7 +1225,9 @@ namespace kickos
             EXPECT_EQ(create("peer0", &next), 0) << "the refused create still counts as a task of the last life";
         }
 
-        TEST_F(ProgramCreate, an_instance_watch_on_a_live_instance_waits_it_out_and_raises_once)
+        // The record of the last life, and with it a watch whose owner never closed it, ends at the next
+        // create.
+        TEST_F(ProgramCreate, the_next_create_closes_the_watch_of_the_last_life)
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
@@ -1206,40 +1235,22 @@ namespace kickos
             uint32_t const note = note_for(c, 5u, &base);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
-            int64_t const w = watch("peer0", note);
-            ASSERT_GE(w, 0) << "a live instance is in the way";
-            EXPECT_EQ(pending(c, base), 0u);
+            uint8_t const refs = refs_of(c, base);
+            uint32_t const empty = empty_slots(c);
+            int64_t const w = watch(h, note);
+            ASSERT_GE(w, 0);
+            EXPECT_EQ(empty_slots(c), empty - 1u);
             end(h);
             EXPECT_EQ(pending(c, base), 1u << 5);
-            {
-                IrqLock lock;
-                int err = 0;
-                static_cast<Notification*>(cap_resolve_e(c, base, CapType::CAP_NOTIFY, 0, &err))
-                    ->pending = 0;
-            }
+            EXPECT_EQ(testfix::watch_list(peer0()).size(), 1u) << "the watch went ahead of the record";
             ASSERT_EQ(create("peer0", &h), 0);
-            end(h);
-            EXPECT_EQ(pending(c, base), 0u) << "the watch raised twice";
-            IrqLock lock;
-            EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w), lock), 0);
+            EXPECT_TRUE(testfix::watch_list(peer0()).empty());
+            EXPECT_EQ(close(static_cast<uint32_t>(w)), -KOS_EBADF);
+            EXPECT_EQ(refs_of(c, base), refs) << "the watch kept its reference";
+            EXPECT_EQ(empty_slots(c), empty) << "the watch kept its slot";
         }
 
-        TEST_F(ProgramCreate, an_arm_with_nothing_in_the_way_answers_already_and_stores_nothing)
-        {
-            creator(AUTH_TASKS);
-            Thread* const c = sched::current();
-            uint32_t const note = note_for(c, 1u);
-            uint16_t const head = c->task->caps.free_head;
-            EXPECT_EQ(watch("peer0", note), -KOS_EALREADY) << "never started";
-            kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h), 0);
-            end(h);
-            EXPECT_EQ(watch("peer0", note), -KOS_EALREADY) << "dead and swept";
-            EXPECT_EQ(c->task->caps.free_head, head) << "an arm answering already took a slot";
-            EXPECT_TRUE(none_armed());
-        }
-
-        TEST_F(ProgramCreate, closing_an_instance_watch_disarms_it_and_gives_its_reference_back)
+        TEST_F(ProgramCreate, closing_a_task_watch_ends_it_and_gives_its_reference_back)
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
@@ -1248,47 +1259,134 @@ namespace kickos
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             uint8_t const refs = refs_of(c, base);
-            int64_t const w = watch("peer0", note);
+            int64_t const w = watch(h, note);
             ASSERT_GE(w, 0);
             EXPECT_EQ(refs_of(c, base), refs + 1u) << "the watch holds no reference";
-            {
-                IrqLock lock;
-                ASSERT_EQ(handle_close(c, static_cast<uint32_t>(w), lock), 0);
-            }
+            ASSERT_EQ(close(static_cast<uint32_t>(w)), 0);
             EXPECT_EQ(refs_of(c, base), refs);
-            EXPECT_TRUE(none_armed());
+            EXPECT_TRUE(testfix::watch_list(peer0()).empty());
             end(h);
             EXPECT_EQ(pending(c, base), 0u) << "a closed watch raised";
         }
 
-        TEST_F(ProgramCreate, the_watcher_s_death_sweeps_its_instance_watch_with_its_reference)
+        // The watched task outlives its owner's sweep: nothing of the swept watch is left for its
+        // death to meet.
+        TEST_F(ProgramCreate, the_watcher_s_death_sweeps_its_watch_with_its_reference)
         {
-            creator(AUTH_TASKS);
+            creator(AUTH_TASKS | AUTH_IRQ);
             Thread* const c = sched::current();
+            Thread* const e = run_peer0();
+            ASSERT_NE(e, nullptr);
             kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h), 0);
-            Thread* const w = seat_pool(5, PRIO_CREATOR);
-            join_task(w, task(1));
-            attach_caps(w, KICKOS_SEAM_CAP_WIDTH);
-            testfix::seat_authority(w, AUTH_TASKS);
-            ASSERT_TRUE(w->task->set.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
-                                         ARCH_MPU_R | ARCH_MPU_W));
-            kernel().current(kickos_kernel_core()) = w;
+            ASSERT_EQ(create("peer1", &h), 0);
+            Thread* const watched = entry_of(h);
+            Task* const record = watched->task;
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(w, 0u, &base);
+            uint32_t const note = note_for(e, 0u, &base);
             int obj = 0;
             {
                 IrqLock lock;
-                obj = cap_lookup(w, base)->obj;
+                obj = cap_lookup(e, base)->obj;
             }
-            ASSERT_GE(watch(w, "peer0", note), 0);
+            ASSERT_GE(watch(h, note), 0);
+            run_exit(0);
+            EXPECT_EQ(watched->task, record) << "fixture: the watched task is gone already";
+            EXPECT_TRUE(testfix::watch_list(record).empty()) << "the swept watch stays listed";
+            EXPECT_LT(kernel().notifies.live_index(obj), 0) << "the swept watch kept its reference";
+            kernel().current(kickos_kernel_core()) = watched;
             run_exit(0);
             kernel().current(kickos_kernel_core()) = c;
-            EXPECT_TRUE(testfix::no_watch_listed()) << "the swept watch stays listed";
-            EXPECT_LT(kernel().notifies.live_index(obj), 0) << "the swept watch kept its reference";
         }
 
-        TEST_F(ProgramCreate, a_full_table_refuses_an_instance_watch_and_spends_nothing)
+        // The owner ends with its watches half swept as the last thread of the watched task leaves: the
+        // record takes the rest, and the sweep finds their slots empty.
+        TEST_F(ProgramCreate, a_record_that_goes_inside_its_owner_s_sweep_takes_the_watches_left)
+        {
+            creator(AUTH_TASKS | AUTH_IRQ);
+            Thread* const c = sched::current();
+            Thread* const e = run_peer0();
+            ASSERT_NE(e, nullptr);
+            kos_task_t h = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer1", &h), 0);
+            Thread* const watched = entry_of(h);
+            g_swept = Swept{watched, watched->task, 0u, 0u, 0u};
+            uint32_t base = KCAP_INVALID;
+            uint32_t const note = note_for(e, 0u, &base);
+            int obj = 0;
+            {
+                IrqLock lock;
+                obj = cap_lookup(e, base)->obj;
+            }
+            while (watch(h, note) >= 0)
+            {
+                g_swept.armed++;
+            }
+            ASSERT_GT(g_swept.armed, static_cast<size_t>(KCAP_TEARDOWN_CHUNK)) << "fixture: one chunk sweeps them all";
+            testfix::run_in_chunk_gap(the_watched_one_leaves, 1u);
+            run_exit(0);
+            testfix::run_in_chunk_gap(nullptr, 0);
+            EXPECT_GT(g_swept.left, 0u) << "fixture: the sweep was over";
+            EXPECT_LT(g_swept.left, g_swept.armed) << "fixture: the sweep never began";
+            EXPECT_EQ(g_swept.after, 0u) << "the record went and its watches stayed";
+            EXPECT_LT(kernel().notifies.live_index(obj), 0) << "a watch kept its reference";
+            kernel().current(kickos_kernel_core()) = c;
+            kos_task_t next = KOS_TASK_NONE;
+            EXPECT_EQ(create("peer0", &next), 0);
+        }
+
+        // The watch of the next life takes the slot of the last one's: the stale handle names neither.
+        TEST_F(ProgramCreate, a_stale_watch_handle_leaves_the_watch_in_its_slot_alone)
+        {
+            creator(AUTH_TASKS);
+            Thread* const c = sched::current();
+            uint32_t base = KCAP_INVALID;
+            uint32_t const note = note_for(c, 1u, &base);
+            kos_task_t h = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer0", &h), 0);
+            int64_t const stale = watch(h, note);
+            ASSERT_GE(stale, 0);
+            end(h);
+            ASSERT_EQ(create("peer0", &h), 0);
+            int64_t fresh = -1;
+            for (uint32_t i = empty_slots(c); i != 0u and (fresh & KCAP_INDEX_MASK) != (stale & KCAP_INDEX_MASK); i--)
+            {
+                fresh = watch(h, note);
+                ASSERT_GE(fresh, 0);
+            }
+            ASSERT_EQ(fresh & KCAP_INDEX_MASK, stale & KCAP_INDEX_MASK) << "fixture: the slot was not reused";
+            size_t const armed = testfix::watch_list(peer0()).size();
+            EXPECT_EQ(close(static_cast<uint32_t>(stale)), -KOS_EBADF);
+            EXPECT_EQ(testfix::watch_list(peer0()).size(), armed);
+            EXPECT_EQ(close(static_cast<uint32_t>(fresh)), 0);
+            EXPECT_EQ(testfix::watch_list(peer0()).size(), armed - 1u);
+        }
+
+        // What a watch alone keeps alive counts in the budget of the task that armed it.
+        TEST_F(ProgramCreate, the_notification_a_watch_keeps_is_charged_to_the_watching_task)
+        {
+            creator(AUTH_TASKS);
+            Thread* const c = sched::current();
+            auto const charged = [c]()
+            {
+                IrqLock lock;
+                return task_usage(c->task, BudgetKind::NOTIFICATIONS);
+            };
+            kos_task_t h = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer0", &h), 0);
+            uint32_t const before = charged();
+            uint32_t base = KCAP_INVALID;
+            uint32_t const note = note_for(c, 1u, &base);
+            int64_t const w = watch(h, note);
+            ASSERT_GE(w, 0);
+            EXPECT_EQ(charged(), before + 1u) << "one object, however many names it has";
+            ASSERT_EQ(close(note), 0);
+            ASSERT_EQ(close(base), 0);
+            EXPECT_EQ(charged(), before + 1u) << "the watch alone keeps it, at nobody's charge";
+            ASSERT_EQ(close(static_cast<uint32_t>(w)), 0);
+            EXPECT_EQ(charged(), before);
+        }
+
+        TEST_F(ProgramCreate, a_refused_watch_spends_nothing)
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
@@ -1296,6 +1394,13 @@ namespace kickos
             uint32_t const note = note_for(c, 0u, &base);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
+            uint16_t const head = c->task->caps.free_head;
+            uint8_t& full = refs_of(c, base);
+            uint8_t const kept = full;
+            full = UINT8_MAX;
+            EXPECT_EQ(watch(h, note), -KOS_EOVERFLOW);
+            full = kept;
+            EXPECT_EQ(c->task->caps.free_head, head) << "a refused arm took a slot";
             while (true)
             {
                 uint32_t copy = KCAP_INVALID;
@@ -1305,360 +1410,56 @@ namespace kickos
                 }
             }
             uint8_t const refs = refs_of(c, base);
-            EXPECT_EQ(watch("peer0", note), -KOS_EMFILE);
+            EXPECT_EQ(watch(h, note), -KOS_EMFILE);
             EXPECT_EQ(refs_of(c, base), refs) << "a refused arm kept a reference";
-            EXPECT_TRUE(none_armed());
+            EXPECT_TRUE(testfix::watch_list(peer0()).empty());
         }
 
-        TEST_F(ProgramCreate, two_watchers_are_both_raised_and_the_second_create_finds_it_live)
+        TEST_F(ProgramCreate, every_watch_of_a_task_is_told_but_a_closed_one)
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
-            Thread* const c2 = co_creator(5, AUTH_TASKS);
-            ASSERT_FALSE(HasFailure());
             uint32_t base = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
             uint32_t const note = note_for(c, 1u, &base);
-            uint32_t const note2 = note_for(c2, 2u, &base2);
+            uint32_t const note2 = note_for(c, 2u, &base2);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
-            ASSERT_GE(watch("peer0", note), 0);
-            ASSERT_GE(watch(c2, "peer0", note2), 0);
+            int64_t const first = watch(h, note);
+            int64_t const again = watch(h, note);
+            ASSERT_GE(first, 0);
+            ASSERT_GE(again, 0);
+            EXPECT_NE(first, again) << "the second arm took the first one's place";
+            ASSERT_GE(watch(h, note2), 0);
+            ASSERT_EQ(close(static_cast<uint32_t>(first)), 0);
+            EXPECT_EQ(testfix::watch_list(peer0()).size(), 2u);
             end(h);
             EXPECT_EQ(pending(c, base), 1u << 1);
-            EXPECT_EQ(pending(c2, base2), 1u << 2);
-            kos_task_t first = KOS_TASK_NONE;
-            EXPECT_EQ(create("peer0", &first), 0);
-            kernel().current(kickos_kernel_core()) = c2;
-            EXPECT_EQ(create("peer0", &first), -KOS_EBUSY);
-            kernel().current(kickos_kernel_core()) = c;
+            EXPECT_EQ(pending(c, base2), 1u << 2);
         }
 
-        TEST_F(ProgramCreate, a_re_arm_by_the_same_thread_replaces_its_watch_under_a_new_handle)
+        TEST_F(ProgramCreate, a_close_at_any_place_leaves_the_list_whole)
         {
             creator(AUTH_TASKS);
-            Thread* const c = sched::current();
-            uint32_t base1 = KCAP_INVALID;
-            uint32_t base2 = KCAP_INVALID;
-            uint32_t const note1 = note_for(c, 1u, &base1);
-            uint32_t const note2 = note_for(c, 2u, &base2);
-            uint8_t const refs1 = refs_of(c, base1);
-            uint8_t const refs2 = refs_of(c, base2);
-            kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h), 0);
-            int64_t const w1 = watch("peer0", note1);
-            ASSERT_GE(w1, 0);
-            uint16_t const head = c->task->caps.free_head;
-            int64_t const w2 = watch("peer0", note2);
-            ASSERT_GE(w2, 0);
-            EXPECT_NE(w2, w1) << "the replacement kept the replaced handle";
-            EXPECT_EQ(w2 & KCAP_INDEX_MASK, w1 & KCAP_INDEX_MASK) << "a second entry";
-            EXPECT_EQ(c->task->caps.free_head, head) << "the re-arm took a slot";
-            EXPECT_EQ(testfix::watch_list(DECL_PEER0).size(), 1u);
-            EXPECT_EQ(refs_of(c, base1), refs1) << "the replaced watch kept its reference";
-            EXPECT_EQ(refs_of(c, base2), refs2 + 1u);
-            {
-                IrqLock lock;
-                EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w1), lock), -KOS_EBADF)
-                    << "the replaced handle still names the entry";
-            }
-            ASSERT_EQ(testfix::watch_list(DECL_PEER0).size(), 1u) << "the old handle's close disarmed";
-            end(h);
-            EXPECT_EQ(pending(c, base1), 0u) << "the replaced watch raised";
-            EXPECT_EQ(pending(c, base2), 1u << 2) << "the replacement did not raise";
-            ASSERT_EQ(create("peer0", &h), 0);
-            int64_t const w3 = watch("peer0", note1);
-            ASSERT_GE(w3, 0);
-            EXPECT_EQ(w3 & KCAP_INDEX_MASK, w1 & KCAP_INDEX_MASK) << "a raised watch was not taken over";
-            EXPECT_EQ(testfix::watch_list(DECL_PEER0).size(), 1u);
-            {
-                IrqLock lock;
-                EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w2), lock), -KOS_EBADF);
-            }
-            end(h);
-            EXPECT_EQ(pending(c, base1), 1u << 1) << "the re-arm over a raised watch did not raise";
-            {
-                IrqLock lock;
-                EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w3), lock), 0);
-            }
-            EXPECT_TRUE(testfix::no_watch_listed());
-            EXPECT_EQ(refs_of(c, base1), refs1);
-            EXPECT_EQ(refs_of(c, base2), refs2);
-        }
-
-        TEST_F(ProgramCreate, another_task_keeps_its_own_watch_when_this_one_re_arms)
-        {
-            creator(AUTH_TASKS);
-            Thread* const c = sched::current();
-            Thread* const c2 = co_creator(5, AUTH_TASKS);
-            uint32_t base = KCAP_INVALID;
-            uint32_t base2 = KCAP_INVALID;
-            uint32_t const note = note_for(c, 1u, &base);
-            uint32_t const note2 = note_for(c2, 2u, &base2);
-            uint32_t other = KCAP_INVALID;
-            ASSERT_EQ(notify_badge(c, base, 3u, &other), 0);
-            kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h), 0);
-            ASSERT_GE(watch("peer0", note), 0);
-            int64_t const w2 = watch(c2, "peer0", note2);
-            ASSERT_GE(w2, 0);
-            ASSERT_GE(watch("peer0", other), 0);
-            EXPECT_EQ(testfix::watch_list(DECL_PEER0).size(), 2u) << "one watch per task";
-            end(h);
-            EXPECT_EQ(pending(c, base), 1u << 3) << "the re-arming task's watch";
-            EXPECT_EQ(pending(c2, base2), 1u << 2) << "the other task's watch went with the re-arm";
-            IrqLock lock;
-            EXPECT_EQ(handle_close(c2, static_cast<uint32_t>(w2), lock), 0);
-        }
-
-        TEST_F(ProgramCreate, a_sibling_s_watch_replaces_the_one_its_task_holds)
-        {
-            creator(AUTH_TASKS);
-            Thread* const c = sched::current();
-            Thread* const s = sibling(5);
-            uint32_t base = KCAP_INVALID;
-            uint32_t base2 = KCAP_INVALID;
-            uint32_t const note = note_for(c, 1u, &base);
-            uint32_t const note2 = note_for(c, 2u, &base2);
-            kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h), 0);
-            int64_t const w1 = watch("peer0", note);
-            ASSERT_GE(w1, 0);
-            int64_t const w2 = watch(s, "peer0", note2);
-            ASSERT_GE(w2, 0);
-            EXPECT_EQ(testfix::watch_list(DECL_PEER0).size(), 1u) << "one watch per task";
-            {
-                IrqLock lock;
-                EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w1), lock), -KOS_EBADF)
-                    << "the replaced handle still names the entry";
-            }
-            end(h);
-            EXPECT_EQ(pending(c, base), 0u) << "the replaced watch raised";
-            EXPECT_EQ(pending(c, base2), 1u << 2) << "the sibling's watch did not raise";
-            IrqLock lock;
-            EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w2), lock), 0);
-        }
-
-        TEST_F(ProgramCreate, a_refused_re_arm_keeps_the_earlier_watch)
-        {
-            creator(AUTH_TASKS);
-            Thread* const c = sched::current();
-            uint32_t base1 = KCAP_INVALID;
-            uint32_t base2 = KCAP_INVALID;
-            uint32_t const note1 = note_for(c, 1u, &base1);
-            uint32_t const note2 = note_for(c, 2u, &base2);
-            uint32_t waiter = KCAP_INVALID;
-            ASSERT_EQ(notify_badge(c, base2, 4u, &waiter), 0);
-            {
-                IrqLock lock;
-                ASSERT_EQ(cap_narrow(c, waiter, CAP_WAIT, lock), 0);
-            }
-            kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h), 0);
-            int64_t const w1 = watch("peer0", note1);
-            ASSERT_GE(w1, 0);
-            EXPECT_EQ(watch("peer0", waiter), -KOS_EACCES);
-            uint8_t& full = refs_of(c, base2);
-            uint8_t const refs2 = full;
-            full = UINT8_MAX;
-            EXPECT_EQ(watch("peer0", note2), -KOS_EOVERFLOW);
-            full = refs2;
-            {
-                IrqLock lock;
-                CapEntry const* const e = cap_lookup(c, static_cast<uint32_t>(w1));
-                ASSERT_NE(e, nullptr) << "a refused re-arm took the handle";
-                EXPECT_EQ(notify_cap_bit(*e), 1u);
-            }
-            ASSERT_EQ(testfix::watch_list(DECL_PEER0).size(), 1u);
-            EXPECT_TRUE(testfix::any_watch_armed()) << "a refused re-arm disarmed";
-            end(h);
-            EXPECT_EQ(pending(c, base1), 1u << 1) << "the earlier watch did not raise";
-            EXPECT_EQ(pending(c, base2), 0u);
-            IrqLock lock;
-            EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w1), lock), 0);
-        }
-
-        TEST_F(ProgramCreate, a_re_arm_onto_the_same_notification_is_taken_at_a_full_count)
-        {
-            creator(AUTH_TASKS);
-            Thread* const c = sched::current();
-            uint32_t base = KCAP_INVALID;
-            uint32_t const note1 = note_for(c, 1u, &base);
-            uint32_t note2 = KCAP_INVALID;
-            ASSERT_EQ(notify_badge(c, base, 2u, &note2), 0);
-            kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h), 0);
-            ASSERT_GE(watch("peer0", note1), 0);
-            uint8_t& full = refs_of(c, base);
-            uint8_t const refs = full;
-            full = UINT8_MAX;
-            int64_t const w = watch("peer0", note2);
-            uint8_t const after = full;
-            full = refs;
-            ASSERT_GE(w, 0) << "a re-arm onto the notification it holds was refused";
-            EXPECT_EQ(after, UINT8_MAX) << "the re-arm moved the count";
-            end(h);
-            EXPECT_EQ(pending(c, base), 1u << 2) << "the re-arm kept the old bit";
-            {
-                IrqLock lock;
-                EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w), lock), 0);
-            }
-            EXPECT_EQ(refs_of(c, base), refs - 1u);
-        }
-
-        // Each declaration has its own list: a raise of peer0 reads no link of peer1's list past
-        // its head, which is poisoned to fault where one is followed.
-        TEST_F(ProgramCreate, a_raise_of_one_declaration_walks_none_of_another_s_list)
-        {
-            creator(AUTH_TASKS | AUTH_IRQ);
-            Thread* const c = sched::current();
-            Thread* const c2 = co_creator(5, AUTH_TASKS | AUTH_IRQ);
-            ASSERT_EQ(kernel().tasks()[POISON_SLOT].caps.chunks, nullptr)
-                << "fixture: the poison names a table";
-            uint32_t base = KCAP_INVALID;
-            uint32_t base2 = KCAP_INVALID;
-            uint32_t const note = note_for(c, 1u, &base);
-            uint32_t const note2 = note_for(c2, 2u, &base2);
-            uint32_t other = KCAP_INVALID;
-            ASSERT_EQ(notify_badge(c, base, 3u, &other), 0);
-            kos_task_t h0 = KOS_TASK_NONE;
-            kos_task_t h1 = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h0), 0);
-            ASSERT_EQ(create("peer1", &h1), 0);
-            ASSERT_GE(watch("peer0", note), 0);
-            ASSERT_GE(watch("peer1", other), 0);
-            ASSERT_GE(watch(c2, "peer1", note2), 0);
-            std::vector<uint16_t> const a = testfix::watch_list(DECL_PEER0);
-            std::vector<uint16_t> const b = testfix::watch_list(DECL_PEER1);
-            ASSERT_EQ(a.size(), 1u);
-            ASSERT_EQ(b.size(), 2u);
-            int const slot = static_cast<int>(c->task - kernel().tasks().base);
-            int const slot2 = static_cast<int>(c2->task - kernel().tasks().base);
-            EXPECT_EQ((a[0] >> 8) - 1, slot);
-            EXPECT_EQ((b[0] >> 8) - 1, slot2) << "the last armed heads its list";
-            EXPECT_EQ((b[1] >> 8) - 1, slot);
-            CapEntry* const first = testfix::watch_entry(b[0]);
-            uint32_t const links = first->obj_gen;
-            first->obj_gen = (links & 0xFFFF0000u) | POISON_LINK;
-            end(h0);
-            first->obj_gen = links;
-            EXPECT_EQ(pending(c, base), 1u << 1);
-            EXPECT_EQ(testfix::watch_list(DECL_PEER1), b) << "peer0's raise moved peer1's list";
-            for (uint16_t x : b)
-            {
-                EXPECT_TRUE(testfix::watch_armed(*testfix::watch_entry(x)));
-            }
-            end(h1);
-            EXPECT_EQ(pending(c, base), (1u << 1) | (1u << 3));
-            EXPECT_EQ(pending(c2, base2), 1u << 2);
-        }
-
-        // A close unlinks through its own two links: a list's head, poisoned past it, is never
-        // read for a close below it, and every sentinel stands after each close.
-        TEST_F(ProgramCreate, a_close_unlinks_in_place_and_keeps_the_sentinels)
-        {
-            creator(AUTH_TASKS);
-            Thread* const c = sched::current();
-            ASSERT_EQ(kernel().tasks()[POISON_SLOT].caps.chunks, nullptr)
-                << "fixture: the poison names a table";
-            Thread* t[4] = {c, nullptr, nullptr, nullptr};
-            for (int i = 1; i < 4; i++)
-            {
-                t[i] = co_creator(4 + i, AUTH_TASKS);
-            }
+            uint32_t const note = note_for(sched::current(), 1u);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             uint32_t w[4] = {};
-            for (int i = 0; i < 4; i++)
+            for (uint32_t& each : w)
             {
-                int64_t const r = watch(t[i], "peer0", note_for(t[i], 1u));
+                int64_t const r = watch(h, note);
                 ASSERT_GE(r, 0);
-                w[i] = static_cast<uint32_t>(r);
+                each = static_cast<uint32_t>(r);
             }
-            bool broken = false;
-            std::vector<uint16_t> list = testfix::watch_list(DECL_PEER0, &broken);
-            ASSERT_FALSE(broken);
-            ASSERT_EQ(list.size(), 4u);
-            EXPECT_EQ(testfix::watch_prev(*testfix::watch_entry(list[0])), 0u) << "the head's back link";
-            EXPECT_EQ(testfix::watch_next(*testfix::watch_entry(list[3])), 0u) << "the tail's link";
-            // The list runs t[3], t[2], t[1], t[0]: close t[1], below the poisoned head.
-            CapEntry* const head = testfix::watch_entry(list[0]);
-            uint32_t const links = head->obj_gen;
-            head->obj_gen = (links & 0xFFFF0000u) | POISON_LINK;
+            // The last armed heads the list: below the head, the tail, the head, then the last.
+            size_t left = 4;
+            EXPECT_EQ(testfix::watch_list(peer0()).size(), left);
+            for (int const i : {1, 0, 3, 2})
             {
-                IrqLock lock;
-                ASSERT_EQ(handle_close(t[1], w[1], lock), 0);
+                ASSERT_EQ(close(w[i]), 0);
+                left--;
+                EXPECT_EQ(testfix::watch_list(peer0()).size(), left) << "after the close of " << i;
             }
-            EXPECT_EQ(head->obj_gen & 0xFFFFu, POISON_LINK) << "the close wrote the head";
-            head->obj_gen = links;
-            list = testfix::watch_list(DECL_PEER0, &broken);
-            ASSERT_FALSE(broken);
-            ASSERT_EQ(list.size(), 3u);
-            {
-                IrqLock lock;
-                ASSERT_EQ(handle_close(t[0], w[0], lock), 0) << "the tail";
-            }
-            list = testfix::watch_list(DECL_PEER0, &broken);
-            ASSERT_FALSE(broken);
-            ASSERT_EQ(list.size(), 2u);
-            EXPECT_EQ(testfix::watch_next(*testfix::watch_entry(list[1])), 0u) << "the new tail's link";
-            {
-                IrqLock lock;
-                ASSERT_EQ(handle_close(t[3], w[3], lock), 0) << "the head";
-            }
-            list = testfix::watch_list(DECL_PEER0, &broken);
-            ASSERT_FALSE(broken);
-            ASSERT_EQ(list.size(), 1u);
-            EXPECT_EQ(testfix::watch_prev(*testfix::watch_entry(list[0])), 0u) << "the new head's back link";
-            {
-                IrqLock lock;
-                ASSERT_EQ(handle_close(t[2], w[2], lock), 0) << "the last";
-            }
-            EXPECT_EQ(kernel().start_watches()[static_cast<int>(DECL_PEER0)], 0u) << "an empty head";
-        }
-
-        TEST_F(ProgramCreate, an_instance_watch_is_refused_as_a_create_of_it_would_be)
-        {
-            creator(AUTH_TASKS);
-            Thread* const c = sched::current();
-            uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(c, 4u, &base);
-            kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &h), 0);
-            uint32_t w = KCAP_INVALID;
-            EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, 0u), decl_named("peer0"), note, &w),
-                      -KOS_EINVAL)
-                << "no event: the close disarms";
-            EXPECT_EQ(watch("peer", note), -KOS_ENOENT);
-            EXPECT_EQ(watch("main", note), -KOS_EPERM) << "an instance the init alone starts";
-            EXPECT_EQ(watch("peer1", note), -KOS_EPERM) << "a declared authority the caller lacks";
-            EXPECT_EQ(watch("peer0", KCAP_INVALID), -KOS_EBADF) << "no notification";
-            uint32_t waiter = KCAP_INVALID;
-            ASSERT_EQ(notify_badge(c, base, 6u, &waiter), 0);
-            {
-                IrqLock lock;
-                ASSERT_EQ(cap_narrow(c, waiter, CAP_WAIT, lock), 0);
-            }
-            EXPECT_EQ(watch("peer0", waiter), -KOS_EACCES) << "a notification capability without SIGNAL";
-            EXPECT_TRUE(none_armed());
-        }
-
-        TEST_F(ProgramCreate, an_instance_watch_asks_the_task_authority_of_its_caller)
-        {
-            creator(AUTH_IRQ);
-            uint32_t const note = note_for(sched::current(), 0u);
-            EXPECT_EQ(watch("peer0", note), -KOS_EPERM);
-        }
-
-        TEST_F(ProgramCreate, an_instance_watch_on_a_declaration_that_started_once_is_refused)
-        {
-            creator(AUTH_TASKS, 0, 0);
-            uint32_t const note = note_for(sched::current(), 0u);
-            kos_task_t h = KOS_TASK_NONE;
-            ASSERT_EQ(create("main", &h), 0);
-            EXPECT_EQ(watch("main", note), -KOS_EPERM) << "while it runs";
-            end(h);
-            EXPECT_EQ(watch("main", note), -KOS_EPERM) << "once dead";
         }
 
         // A creator above a medium thread that keeps the CPU waits on a member below both: the
@@ -1697,26 +1498,22 @@ namespace kickos
                 ASSERT_LT(PRIO_SPIN, PRIO_CREATOR);
             }
 
-            // The creator waits on an INSTANCE watch of peer0, which stops nothing: the members'
-            // own waits stand while it lends.
-            int64_t watch_wait()
-            {
-                uint32_t const note = note_for(c_, 9u);
-                EXPECT_GE(watch("peer0", note), 0);
-                return notify_wait(c_, note, 1u << 9, deadline_in(1000000u));
-            }
-
             // The creator arms a DEAD watch of peer0 on bit 9 of a notification.
             void watch_death()
             {
                 death_note_ = note_for(c_, 9u);
-                ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, death_note_, 0),
-                          0);
+                ASSERT_GE(watch(h_, death_note_), 0);
             }
 
             int64_t death_wait()
             {
                 return notify_wait(c_, death_note_, 1u << 9, deadline_in(1000000u));
+            }
+
+            int64_t watch_wait()
+            {
+                watch_death();
+                return death_wait();
             }
 
             uint32_t death_note_ = KCAP_INVALID;
@@ -1945,8 +1742,7 @@ namespace kickos
             ASSERT_NE(e_, nullptr);
             uint32_t base = KCAP_INVALID;
             uint32_t const note = note_for(c_, 9u, &base);
-            ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0),
-                      0);
+            ASSERT_GE(watch(h_, note), 0);
             g_block.lock_word = 0;
             {
                 IrqLock lock;
@@ -2028,8 +1824,8 @@ namespace kickos
             EXPECT_EQ(m4->prio, m4_before);
         }
 
-        // The lend through an INSTANCE watch: the creator parked in its notification wait on the
-        // watch's bit, peer0 ended with its entry still to die below a spinner.
+        // The creator parked in its notification wait on the watch's bit, peer0 ended with its entry
+        // still to die below a spinner.
         class WatchLend : public DeathLend
         {
           protected:
@@ -2039,7 +1835,9 @@ namespace kickos
             {
                 dying_with_spinner();
                 note_ = note_for(c_, BIT, &base_);
-                ASSERT_GE(watch("peer0", note_), 0);
+                int64_t const w = watch(h_, note_);
+                ASSERT_GE(w, 0);
+                g_watch_cap = static_cast<uint32_t>(w);
             }
 
             int64_t wait(uint32_t mask)
@@ -2063,21 +1861,8 @@ namespace kickos
             uint32_t base_ = KCAP_INVALID;
         };
 
-        TEST_F(WatchLend, a_wait_on_an_instance_watch_lends_its_priority_so_the_member_outruns_a_spinner)
-        {
-            watching();
-            wake_next_park(the_member_dies_watched);
-            EXPECT_EQ(wait(1u << BIT), notify_wait_bits(1u << BIT)) << "the spinner starved the death";
-            EXPECT_EQ(g_lent.ran, e_) << "the switch away from the waiter chose another thread";
-            EXPECT_EQ(g_lent.member_prio, PRIO_CREATOR);
-            EXPECT_EQ(g_lent.member_recomputed, PRIO_CREATOR)
-                << "a recompute of the member's priority drops the lend";
-            kos_task_t next = KOS_TASK_NONE;
-            EXPECT_EQ(create("peer0", &next), 0);
-        }
-
         // The waiter is there before the watch: arming it lends, with nothing woken.
-        TEST_F(WatchLend, an_instance_watch_armed_under_a_waiter_runs_the_member_it_lifts)
+        TEST_F(WatchLend, a_watch_armed_under_a_waiter_runs_the_member_it_lifts)
         {
             dying_with_spinner();
             note_ = note_for(c_, BIT, &base_);
@@ -2087,7 +1872,7 @@ namespace kickos
             park_on(waiter, base_, 1u << BIT);
             c_->state.to<ThreadState::RUNNING>();
             ASSERT_EQ(kernel().current(kickos_kernel_core()), c_) << "fixture: the creator runs";
-            ASSERT_GE(watch("peer0", note_), 0);
+            ASSERT_GE(watch(h_, note_), 0);
             EXPECT_EQ(e_->prio, PRIO_CREATOR + 2u);
             EXPECT_EQ(kernel().current(kickos_kernel_core()), e_) << "the lifted member waits for an unrelated pass";
         }
@@ -2099,6 +1884,7 @@ namespace kickos
             creator(AUTH_TASKS | AUTH_IRQ);
             c_ = sched::current();
             e_ = lent_and_ended(c_);
+            h_ = task_handle(peer0());
             ASSERT_NE(e_, nullptr);
             record_ = e_->task;
             spin_ = seat_pool(SLOT_SPIN, PRIO_SPIN);
@@ -2106,7 +1892,7 @@ namespace kickos
             g_lent = Lent{nullptr, 0u, 0u, 0u, 0u};
             g_owner = nullptr;
             note_ = note_for(c_, BIT, &base_);
-            ASSERT_GE(watch("peer0", note_), 0);
+            ASSERT_GE(watch(h_, note_), 0);
             wake_next_park(the_member_dies_watched);
             EXPECT_EQ(wait(1u << BIT), notify_wait_bits(1u << BIT)) << "the spinner starved the restart";
             EXPECT_EQ(g_lent.member_prio, PRIO_CREATOR);
@@ -2144,7 +1930,7 @@ namespace kickos
             g_lent = Lent{nullptr, 0u, 0u, 0u, 0u};
             g_owner = m2;
             note_ = note_for(c_, BIT, &base_);
-            ASSERT_GE(watch("peer0", note_), 0);
+            ASSERT_GE(watch(h_, note_), 0);
             wake_next_park(the_deadline_passes_lent);
             EXPECT_EQ(wait(1u << BIT), -KOS_ETIMEDOUT);
             EXPECT_EQ(g_lent.member_prio, PRIO_CREATOR) << "the sibling holding nothing";
@@ -2168,19 +1954,6 @@ namespace kickos
         TEST_F(WatchLend, the_lend_ends_when_the_watch_is_closed)
         {
             watching();
-            uint32_t w = KCAP_INVALID;
-            {
-                IrqLock lock;
-                for (uint32_t i = KICKOS_CAP_FIRST_DYNAMIC; i < c_->task->caps.width; i++)
-                {
-                    if (cap_slot(c_->task->caps.chunks, i)->type == static_cast<uint8_t>(CapType::CAP_WATCH))
-                    {
-                        w = (static_cast<uint32_t>(cap_slot(c_->task->caps.chunks, i)->gen) << KCAP_INDEX_BITS) | i;
-                    }
-                }
-            }
-            ASSERT_NE(w, KCAP_INVALID);
-            g_watch_cap = w;
             wake_next_park(the_watch_closes_lent);
             EXPECT_EQ(wait(1u << BIT), -KOS_ETIMEDOUT);
             EXPECT_EQ(g_lent.member_prio, PRIO_CREATOR) << "fixture: nothing was lent";
@@ -2268,7 +2041,7 @@ namespace kickos
         {
             dying_with_spinner(false);
             uint32_t const note = note_for(c_, BIT, &base_);
-            ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0), 0);
+            ASSERT_GE(watch(h_, note), 0);
             wake_next_park(the_deadline_passes_lent);
             EXPECT_EQ(wait(1u << BIT), -KOS_ETIMEDOUT);
             EXPECT_EQ(g_lent.member_prio, PRIO_PEER) << "a live task was lent to";
@@ -2287,8 +2060,9 @@ namespace kickos
             uint32_t live_note = KCAP_INVALID;
             ASSERT_EQ(notify_badge(c_, base_, 2u, &live_note), 0);
             uint32_t const spec = watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD | KOS_TASK_ENDED);
-            ASSERT_EQ(watch_call(c_, spec, h_, ended, 0), 0);
-            ASSERT_EQ(watch_call(c_, spec, live, live_note, 0), 0);
+            uint32_t w = KCAP_INVALID;
+            ASSERT_EQ(watch_call(c_, spec, h_, ended, &w), 0);
+            ASSERT_EQ(watch_call(c_, spec, live, live_note, &w), 0);
             ASSERT_EQ(wait(0xFFFFFFFFu), notify_wait_bits(1u << 1)) << "fixture: the end reported";
             g_owner = other;
             wake_next_park(the_deadline_passes_lent);
@@ -2304,15 +2078,15 @@ namespace kickos
             creator(AUTH_TASKS);
             c_ = sched::current();
             Thread* const deaf = co_creator(4, AUTH_TASKS);
-            Thread* const high = co_creator(5, AUTH_TASKS);
+            Thread* const high = sibling(5);
             Thread* const low = co_creator(6, AUTH_TASKS);
             uint32_t base = KCAP_INVALID;
-            uint32_t const note = note_for(high, 1u, &base);
+            uint32_t const note = note_for(c_, 1u, &base);
             ASSERT_EQ(create("peer0", &h_), 0);
             e_ = entry_of(h_);
             ASSERT_NE(e_, nullptr);
-            ASSERT_GE(watch(high, "peer0", note), 0);
-            Notification* const n = kernel().notifies.resolve(cap_lookup(high, base)->obj);
+            ASSERT_GE(watch(h_, note), 0);
+            Notification* const n = kernel().notifies.resolve(cap_lookup(c_, base)->obj);
             testfix::park_on_notification(high, n, 1u << 1);
             testfix::park_on_notification(low, n, 1u << 1);
             testfix::park_on_notification(deaf, n, 1u << 2);
@@ -2336,31 +2110,22 @@ namespace kickos
             thread_abort_park(deaf, -KOS_ETIMEDOUT, lock);
         }
 
-        // peer0's list holds a fresh arm of a lower waiter, then an older one of the higher, then
-        // a watch raised by its previous instance: the lend is the older arm's waiter.
-        TEST_F(WatchLend, the_lend_is_the_highest_waiter_over_every_armed_watch_of_the_declaration)
+        // Two siblings wait, each on its own watch of peer0's death, the lower one's armed last.
+        TEST_F(WatchLend, the_lend_is_the_highest_waiter_over_every_watch_of_the_task)
         {
             creator(AUTH_TASKS);
             c_ = sched::current();
-            Thread* const high = co_creator(4, AUTH_TASKS);
-            Thread* const low = co_creator(5, AUTH_TASKS);
-            Thread* const raised = co_creator(6, AUTH_TASKS);
+            Thread* const high = sibling(4);
+            Thread* const low = sibling(5);
             uint32_t base_high = KCAP_INVALID;
             uint32_t base_low = KCAP_INVALID;
-            uint32_t base_raised = KCAP_INVALID;
-            uint32_t const note_high = note_for(high, 1u, &base_high);
-            uint32_t const note_low = note_for(low, 2u, &base_low);
-            uint32_t const note_raised = note_for(raised, 3u, &base_raised);
-            kos_task_t first = KOS_TASK_NONE;
-            ASSERT_EQ(create("peer0", &first), 0);
-            ASSERT_GE(watch(raised, "peer0", note_raised), 0);
-            end(first);
-            ASSERT_EQ(pending(raised, base_raised), 1u << 3) << "fixture: the first watch raised";
+            uint32_t const note_high = note_for(c_, 1u, &base_high);
+            uint32_t const note_low = note_for(c_, 2u, &base_low);
             ASSERT_EQ(create("peer0", &h_), 0);
             e_ = entry_of(h_);
             ASSERT_NE(e_, nullptr);
-            ASSERT_GE(watch(high, "peer0", note_high), 0);
-            ASSERT_GE(watch(low, "peer0", note_low), 0);
+            ASSERT_GE(watch(h_, note_high), 0);
+            ASSERT_GE(watch(h_, note_low), 0);
             park_on(high, base_high, 1u << 1);
             park_on(low, base_low, 1u << 2);
             low->base_prio = PRIO_SPIN;
@@ -2370,15 +2135,15 @@ namespace kickos
                 IrqLock lock;
                 record_ = task_resolve(h_);
                 task_stop(record_, lock);
-                EXPECT_EQ(thread_effective_prio(e_), PRIO_CREATOR)
-                    << "the lend missed the older armed watch's waiter";
+                EXPECT_EQ(e_->prio, PRIO_CREATOR) << "the lend missed the older watch's waiter";
                 thread_abort_park(high, -KOS_ETIMEDOUT, lock);
+                EXPECT_EQ(e_->prio, PRIO_SPIN) << "the lower waiter's lend did not stand";
                 thread_abort_park(low, -KOS_ETIMEDOUT, lock);
+                EXPECT_EQ(e_->prio, PRIO_PEER);
             }
             end(h_);
-            EXPECT_EQ(pending(high, base_high), 1u << 1) << "the older armed watch did not raise";
-            EXPECT_EQ(pending(low, base_low), 1u << 2) << "the fresh arm did not raise";
+            EXPECT_EQ(pending(c_, base_high), 1u << 1);
+            EXPECT_EQ(pending(c_, base_low), 1u << 2);
         }
-
     }
 }
