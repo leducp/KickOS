@@ -560,6 +560,15 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    and 7.7 us, and a thread switch between 3.5 and 5.7. They now stay at the lower figure. What still moves is the kernel
    against the program's own code. So a time taken on such a board needs the kernel's code at several places
    before two versions are compared.
+   A chip that has the RAM for it runs the whole kernel from there instead, which ends that question.
+   On Cortex-M, `KICKOS_CORTEXM_KERNEL_CODE(<region>, <address>)` (`cortexm.ld.h`) ahead of `.text` in the
+   chip's script does it where `KICKOS_KERNEL_IN_RAM` (`arch/Kconfig`) is set, and `kickos_ranges_init` copies
+   the code with the other ranges. Two kinds of code stay in flash: what runs before that copy ends, each
+   function marked `KICKOS_BEFORE_COPY` (`arch/common/before_copy.h`), and the last instructions of a
+   system call, which may run unprivileged. The `before_copy` rule of `tests/static/check_image_rules.sh`
+   refuses an image where a function called that early lies in RAM. The RAM pays only if the core fetches
+   from it without waiting for its own data: on the STM32F411, whose one SRAM shares a bus with the data, a
+   wake is 12 % longer than from flash.
    The chip's constants and peripheral base addresses go in its chip file
    `platform/<chip>/chip.yaml`, from which configure writes `kickos/chip_limits.h`,
    `kickos/chip_mmap.h`, `irq.h`, `chip_layout.h`, `chip_tables.h` and `chip.cmake`
@@ -2566,7 +2575,8 @@ The kernel, per board, at the board's base preset (`hello`'s link; the kernel is
 | `qemu-x86_64` | x86_64 | -- | 131,746 | 261,880 | 52,352 | -- |
 
 The ESP32-C6 kernel text runs from SRAM and the ESP32's from its 128 KiB IRAM, which the SRAM
-column does not count. `qemu-arm64`'s kernel static leaves out its 8 MiB frame pool, which is
+column does not count. Where `KICKOS_KERNEL_IN_RAM` is set, the kernel text takes RAM too, which neither
+table counts: about 60 KB of `pizero2350`'s SRAM, and of a RAM apart on `xmc4800-relax` and `teensy41`. `qemu-arm64`'s kernel static leaves out its 8 MiB frame pool, which is
 kernel `.bss` there; `qemu-x86_64`'s includes a 128 KiB boot stack. `due` and `esp32-wroom` set
 `KICKOS_KERNEL_STACKS` to 0, so their pools hold no kernel stack blocks.
 
