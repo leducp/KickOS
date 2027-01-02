@@ -345,7 +345,9 @@ int32_t kos_console_flush(kos_monotonic_t until);
 // Drop a capability of the caller's task, for every thread of it. Type-agnostic and refcounted:
 // the underlying object is destroyed only at the LAST close across all holders. The close of the
 // last capability to receive on an endpoint ends each wait to receive there with -KOS_EBADF, and
-// one that leaves nothing to serve it refuses its senders -KOS_ECONNREFUSED. Any other wait goes on,
+// one that leaves nothing to serve it refuses its senders -KOS_ECONNREFUSED. The close of the last
+// capability to wait on a notification ends each wait there with -KOS_EBADF and lets the lines
+// attached to it go (KOS_WATCH_IRQ). Any other wait goes on,
 // save one the kernel starts again from the handle, which then answers -KOS_EBADF: a send to
 // another node waiting for room, and a receive woken to take its message itself.
 // Returns 0, -KOS_EBADF (bad/stale cap), or -KOS_EPERM (a reserved index below
@@ -598,8 +600,12 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     KOS_IRQ_FIRED. The ISR raises the bit, one signaller among others on the object, so badge
 //     the capability first if the object carries more than one source. `notify_cap` needs
 //     KOS_CAP_WAIT beside KOS_CAP_SIGNAL: a line wakes the object's waiters at its own rate and
-//     ties them to the line's core, so a holder of a signal copy may not attach one. ONE-WAY and
-//     once per line; the binding holds a reference on the notification. `out_watch` may be NULL.
+//     ties them to the line's core, so a holder of a signal copy may not attach one. Once
+//     per line (-KOS_EBUSY), until the last capability to wait on the notification goes: the line is
+//     then masked and attached to nothing, and a holder of it may attach it again. What it raised
+//     before the first wait of the new attachment is dropped, save a pin's edge in between, its
+//     trigger staying set.
+//     `out_watch` may be NULL.
 //   KOS_WATCH_INSTANCE: `source` is the number of a declared task (kos_instance_find)
 //     which the caller may create, the event KOS_INSTANCE_STARTABLE. Raised
 //     ONCE, when nothing is in the way of a create any more: the last incarnation dead, no
@@ -976,7 +982,8 @@ int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value);
 // KOS_CAP_AUTHORITY pseudo-handle, the rights of the capability cap names otherwise, for every
 // thread of the task. Zero drops everything; absent bits cannot be added. Only the create of a
 // task sets its authority. Dropping KOS_CAP_WAIT from an endpoint cap stops the task being a
-// receiver, as its close would, which is how a creator keeps KOS_CAP_HANDOUT alone.
+// receiver, as its close would, which is how a creator keeps KOS_CAP_HANDOUT alone. Dropping it from
+// a notification's does what its close would too.
 // Returns 0, -KOS_EBADF if no authority remains or cap names nothing, or -KOS_EPERM for a
 // reserved index below KOS_CAP_FIRST_DYNAMIC, the kernel's seat.
 int kos_cap_narrow(kos_cap_t cap, uint32_t mask);

@@ -386,6 +386,45 @@ TEST_F(IrqPin, a_released_line_is_silent_and_free_at_once)
     EXPECT_EQ(g_channel[PIN].trigger, KOS_PIN_TRIGGER_NONE);
 }
 
+// The pin's holder said the trigger, so it outlives the one who waited, and detects on for the next
+// one. The edge the last one left does not.
+TEST_F(IrqPin, a_line_let_go_of_keeps_its_trigger_and_waits_for_the_next_holder)
+{
+    Watch const w = watch(0, PIN, KOS_PIN_TRIGGER_RISE);
+    drive(PIN, true);
+    {
+        IrqLock lock;
+        ASSERT_EQ(handle_close(w.t, w.note, lock), 0);
+    }
+    EXPECT_FALSE(g_channel[PIN].open);
+    EXPECT_EQ(g_channel[PIN].trigger, KOS_PIN_TRIGGER_RISE);
+    EXPECT_EQ(deliver(), 0);
+
+    Watch next = w;
+    ASSERT_EQ(notify_create(w.t, &next.note), 0);
+    ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, next.note, nullptr), 0);
+    EXPECT_EQ(irq_ack(w.t, w.line), 0);
+    EXPECT_EQ(deliver(), 0) << "an edge of the last holder's reached this one";
+    EXPECT_EQ(pending(next), 0u);
+    drive(PIN, false);
+    drive(PIN, true);
+    EXPECT_EQ(deliver(), 1);
+    EXPECT_EQ(pending(next), 1u);
+
+    {
+        IrqLock lock;
+        ASSERT_EQ(handle_close(w.t, next.note, lock), 0);
+    }
+    drive(PIN, false);
+    drive(PIN, true);
+    EXPECT_EQ(deliver(), 0) << "nobody waits for it yet";
+    ASSERT_EQ(notify_create(w.t, &next.note), 0);
+    ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, next.note, nullptr), 0);
+    EXPECT_EQ(irq_ack(w.t, w.line), 0);
+    EXPECT_EQ(deliver(), 1);
+    EXPECT_EQ(pending(next), 1u) << "an edge after the trigger was set is kept";
+}
+
 // The pin of a create that is refused is its lender's as it was.
 TEST_F(IrqPin, a_lent_pin_loses_its_trigger_as_the_borrower_starts_and_not_before)
 {

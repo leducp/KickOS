@@ -303,7 +303,7 @@ namespace
 
     // =======================================================================================
     // The threaded arms. Core one runs on its own thread and stays inside the dispatch entry
-    // of the very line being torn down, its notify_raise blocked on the kernel lock core zero
+    // of the very line being torn down, its ISR blocked on the kernel lock core zero
     // holds. Every observation core zero makes below is made while that is true.
 
     struct Cycle
@@ -328,7 +328,7 @@ namespace
             g_cyc.handoff_ok.store(false);
             return;
         }
-        kickos_isr_irq(line); // irq_event_isr -> notify_raise -> IrqLock -> blocked on core zero
+        kickos_isr_irq(line); // irq_event_isr -> IrqLock -> blocked on core zero
         g_cyc.peer_done.store(true);
     }
 
@@ -337,15 +337,12 @@ namespace
         int obj = -1;
         int idx = -1;
         uint32_t cap = 0;
-        // The peer dispatch holds this stable pool address. With no waiter on the
-        // object it signals, completed delivery leaves the bit pending there.
-        kickos::IrqBinding* target = nullptr;
 
-        // The bit the target raises: the IRQ watch copies the capability's badge, and an
-        // unbadged one is bit 0.
+        // The bit the line raises: the IRQ watch copies the capability's badge, and an
+        // unbadged one is bit 0. With no waiter on the object it stays pending there.
         bool target_posted() const
         {
-            return target->notify != nullptr and (target->notify->pending & 1u) != 0u;
+            return (kickos::irqfix::the_notification()->pending & 1u) != 0u;
         }
 
         bool aged = false;
@@ -366,7 +363,7 @@ namespace
             g_cyc.teardown_returned.store(false);
 
             // The production route: irq_claim is what binds irq_event_isr, and only that
-            // handler reaches notify_raise and so the lock. A hand-installed probe handler would
+            // handler takes the lock. A hand-installed probe handler would
             // never block, and the arm would prove nothing.
             //
             // Claimed on core one, the core the peer dispatches on: irq_event_isr drops a raise
@@ -381,16 +378,15 @@ namespace
             ASSERT_NE(obj, -1);
             idx = index_of(obj);
             ASSERT_GE(idx, 0);
-            target = kickos::kernel().irq_bindings.at(idx);
-            ASSERT_NE(target, nullptr);
             ASSERT_EQ(kickos::kernel().irq_bindings.refs()[idx], 1u);
-            // The line needs somewhere to raise: without it the ISR masks and returns, and
-            // every "the post completed" assertion below would read as a failure. The seam's
-            // one object, reached through the real attach path.
+            // The seam's one object, reached through the real attach path, and the line armed.
             kickos::irqfix::the_notification()->pending = 0;
             ASSERT_EQ(kickos::watch_call(&g_claim_thread,
                                          watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), cap, 0u, 0),
                       0);
+            pin_claimer(1);
+            ASSERT_EQ(kickos::irq_ack(&g_claim_thread, cap), 0);
+            pin_claimer(0);
         }
 
         // Run the teardown as core zero with core one wedged inside the dispatch entry.
@@ -438,7 +434,16 @@ namespace
         EXPECT_TRUE(g_cyc.peer_done.load())
             << "the peer never left the dispatch entry, so the teardown did not release the "
                "lock its post needs";
-        EXPECT_TRUE(target_posted()) << "the peer's post never completed";
+        EXPECT_FALSE(target_posted()) << "the released line still raised";
+    }
+
+    // The control of the two arms that expect no post.
+    TEST_F(IrqCycle, ARaiseOfTheArmedLineIsPosted)
+    {
+        g_cyc.lock_held.store(true);
+        peer_core_one(LINE_TARGET);
+        kickos::irqfix::g_core = 0;
+        EXPECT_TRUE(target_posted());
     }
 
     // Claim two: the binding is not freed while a dispatch that could observe it is in flight.
@@ -946,16 +951,13 @@ namespace
             << "the gate was never released, so the peer's mask landed on a budget rather than "
                "on this arm's ordering";
         ASSERT_TRUE(g_stale.peer_done.load());
-        // The stale dispatch ran its retired pair. The claim below is about ordering the rebind
-        // against it, not about stopping it.
-        ASSERT_TRUE(target_posted())
-            << "the retired handler never raised, so it never reached the controller either";
+        EXPECT_FALSE(target_posted()) << "the retired handler raised";
 
         EXPECT_TRUE(g_stale.rebind_rc.load() != 0
                     or kickos::irqfix::last_line_op(LINE_TARGET) == kickos::irqfix::OP_UNMASK)
             << "the rebind armed the line and a dispatch holding the RETIRED pair then masked "
                "it. The new owner is parked on a line nothing will raise and no ack of its own "
-               "can reopen, while the old notification took the raise";
+               "can reopen";
     }
 
     // And the line is not lost either way: with the peer out, a refused rebind lifts, and an

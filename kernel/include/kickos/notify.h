@@ -136,8 +136,8 @@ namespace kickos
     void notify_thread_ended(Thread* c, Held held);
 
     // A capability that carried CAP_WAIT went, or lost that right. The last one ends every wait on
-    // the object with -KOS_EBADF, the highest thread readied kept in *top (sched::keep_top). Caller
-    // holds IrqLock.
+    // the object with -KOS_EBADF, the highest thread readied kept in *top (sched::keep_top), and lets
+    // its lines go (irq_signallers_release). Caller holds IrqLock.
     void notify_wait_dropped(int obj_handle, Thread** top, Held held);
 
     // Drop one reference to notification `obj_handle`; free the slot at refs -> 0, O(the thread

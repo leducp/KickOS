@@ -2741,17 +2741,74 @@ namespace
         holder.caps(caps, 1).p.cap_dest = dest;
         TAP_CHECK(holder.start(&t) == 0);
         // main drops its copy, so the peer's end is what takes the refcount to zero, unless it is
-        // over already. The NOTIFICATION's own name goes too: the line's attachment holds a
-        // reference of its own, so a copy left open here would keep the object alive past the
-        // line.
+        // over already. The notification stays: without it the line signals nothing and the ack is
+        // refused.
         TAP_CHECK(hold.close(&first) == 0);
-        TAP_CHECK(hold.close(&g_reclaim_note) == 0);
         int const acked = peer_dead_status(t);
         TAP_CHECK(task_end(&t) == 0);
         TAP_CHECK(acked == 0);
         // A refusal means death did not release the line.
         TAP_CHECK(kos_irq_claim(RECLAIM_LINE, KOS_IRQ_EDGE, &second) == 0);
         TAP_CHECK(hold.close(&second) == 0);
+    }
+
+    // --- A line kept by its claimer serves one driver after another --------------
+    // Each peer attaches the line to a notification of its own, and nothing but its end lets it go.
+#if KICKOS_SELFTEST_PEER
+    int line_driver_peer() // line@RECLAIM_AT; the bits of one event it raises itself
+    {
+#if KICKOS_KERNEL_CORES > 1
+        (void)kos_thread_affinity(kos_thread_self(), TAP_PIN_CORE); // the line's claim core
+#endif
+        kos_cap_t note = KOS_CAP_NONE;
+        int rc = kos_notify_create(&note);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, RECLAIM_AT, note, nullptr);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        rc = kos_irq_ack(RECLAIM_AT);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        rc = kos_irq_raise(RECLAIM_AT);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        uint32_t bits = 0;
+        rc = kos_notify_wait(note, NOTE_ALL, after_us(STALL_TOLERANT_US), &bits);
+        if (rc != 0)
+        {
+            return rc;
+        }
+        return static_cast<int>(bits);
+    }
+#endif
+    void t_irq_next_driver()
+    {
+        kos_cap_t line = KOS_CAP_NONE;
+        kos_task_t t = KOS_TASK_NONE;
+        ArmHold hold;
+        TAP_HOLD(hold.cap(&line) and hold.task(&t));
+        TAP_ASK_LINE(&line, .tasks = 1, .notifies = 1, .irq_line = RECLAIM_LINE);
+        kos_cap_grant const caps[] = {{line, KOS_CAP_WAIT | KOS_CAP_SIGNAL}};
+        uint16_t const dest[] = {RECLAIM_AT};
+        PeerRun driver("linedrv");
+        driver.caps(caps, 1).p.cap_dest = dest;
+        for (int life = 0; life < 2; life++)
+        {
+            TAP_CHECK(driver.start(&t) == 0);
+            int const served = peer_dead_status(t);
+            TAP_CHECK(task_end(&t) == 0);
+            tap::diag("driver %d answered %d", life, served);
+            TAP_CHECK(served == 1);
+        }
     }
 
     // Notification handover across a death: the first server takes one event and ends, and the
@@ -11569,6 +11626,10 @@ namespace
         {
             return reclaim_peer();
         }
+        if (argc == 2 and peer_is(role, "linedrv"))
+        {
+            return line_driver_peer();
+        }
         if (argc == 2 and peer_is(role, "rbden"))
         {
             return outcome_peer();
@@ -12444,6 +12505,7 @@ int main(int, char**)
     TAP_ADD_IRQ("irq_stale_register", t_irq_stale_register);
     TAP_ADD_IRQ("irq_claim_gate", t_irq_claim_gate);
     TAP_ADD_IRQ("irq_reclaim", t_irq_reclaim);
+    TAP_ADD_IRQ("irq_next_driver", t_irq_next_driver);
     TAP_ADD_IRQ("irq_server_handover", t_irq_server_handover);
 #if KICKOS_KERNEL_CORES > 1
     TAP_ADD("irq_cross_core_wake", t_irq_cross_core_wake);

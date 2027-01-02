@@ -321,7 +321,8 @@ namespace kickos
                     << "and allocated nothing in the pool";
             }
 
-            // A held IRQ keeps its attached notification charged after the capability closes.
+            // A held line keeps the notification it raises into charged once the task's own
+            // capability closes, for as long as another task waits there.
             TEST_F(TaskBudget, an_irq_bindings_object_is_charged_to_the_task_holding_the_line)
             {
                 Thread* const c = creator_in_task(SLOT_FIRST, 0);
@@ -330,9 +331,16 @@ namespace kickos
                 uint32_t signalled = KCAP_INVALID;
                 ASSERT_EQ(notify_create(c, &signalled), 0);
                 ASSERT_EQ(watch_call(c, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, signalled, 0), 0);
-                ASSERT_EQ(handle_close(c, signalled, kickos::IrqLock()), 0);
-                ASSERT_EQ(live_notifies(), 1)
-                    << "fixture: the binding's own reference keeps the slot allocated";
+                Thread* const waiter = creator_in_task(SLOT_SECOND, 1);
+                {
+                    kickos::IrqLock lock;
+                    int const obj = cap_lookup(c, signalled)->obj;
+                    uint32_t theirs = KCAP_INVALID;
+                    ASSERT_TRUE(obj_ref_inc(CapType::CAP_NOTIFY, obj, CAP_WAIT));
+                    ASSERT_EQ(cap_install(waiter, obj, CapType::CAP_NOTIFY, CAP_WAIT, &theirs), 0);
+                    ASSERT_EQ(handle_close(c, signalled, lock), 0);
+                }
+                ASSERT_EQ(live_notifies(), 1);
 
                 for (int i = 1; i < KICKOS_SEAM_BUDGET_NOTIFICATIONS; i++)
                 {
