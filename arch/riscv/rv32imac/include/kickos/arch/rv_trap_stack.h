@@ -68,9 +68,8 @@
  * KICKOS_RV_TRAP_SWITCH_DEPTH is 0. */
 #define KICKOS_RV_TRAP_FRAME_SYS 256
 
-/* .Lswitch's own C below the frame it saved: 0 on every preset. .Lswitch and arch_start call
- * their hook with sp = incoming->sp, which is the incoming thread's kernel block, priced by the
- * SYS requirement, or idle's stack, priced by KICKOS_ARCH_IDLE_FLOOR. */
+/* .Lswitch's own C below the frame it saved: none, .Lland calling the trace hook and the landing
+ * on the trap stack. */
 #define KICKOS_RV_TRAP_SWITCH_DEPTH 0
 
 /* idle_entry's own frame, above the msip frame that lands on idle's stack: 16 on every

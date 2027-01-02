@@ -139,9 +139,8 @@
 # FAULT is the accepted U-mode fault: .Lfault runs the reporter with sp on the frame the entry
 # built, which is the kernel block, so the whole dump chain lands there.
 #
-# SWITCH must not be deleted: .Lswitch and arch_start call kickos_arch_mpu_commit with sp =
-# incoming->sp, the incoming thread's kernel block or idle's stack, and the SYS requirement and
-# idle's floor both add this figure.
+# SWITCH is the frame alone: the SYS requirement and idle's floor both add its depth, which a C call
+# ahead of .Lland would make non-zero.
 #
 # MAIN is the stack boot runs on, _kernel_stack_size below _estack, which no trap shares.
 arch    rv32imac header=arch/riscv/rv32imac/include/kickos/arch/rv_trap_stack.h
@@ -151,17 +150,11 @@ root    rv32imac TRAP kickos_isr_timer
 root    rv32imac TRAP kickos_rv_ext_dispatch
 root    rv32imac TRAP kickos_rv_ext_dispatch_dev
 root    rv32imac TRAP ?kickos_c6_amp_doorbell_service
-# Called from the prologue/epilogue itself, on the same stack, so charged to every class.
-root    rv32imac TRAP kickos_arch_mpu_commit
-root    rv32imac TRAP ?kickos_trace_switch_done
 
 # .Lecall_slow mrets into svc_trampoline, which calls syscall_dispatch; .Lecall calls
-# kickos_ipc_fastpath inline, and the taken fastpath runs the same hooks.
+# kickos_ipc_fastpath inline.
 root    rv32imac SYS  syscall_dispatch
 root    rv32imac SYS  kickos_ipc_fastpath
-root    rv32imac SYS  kickos_arch_mpu_commit
-root    rv32imac SYS  ?kickos_trace_switch_done
-
 
 # .Lfault, for a U-mode fault the entry ACCEPTED: the reporter and the stack-top query run on
 # the frame the entry built, which is the kernel block. This charges the deeper of the kill and
@@ -177,13 +170,10 @@ root    rv32imac EXITK kickos_thread_fault_exit
 root    rv32imac EXITK kickos_thread_slay_exit
 root    rv32imac IDLE  kmain.cc:idle_entry
 
-# What .Lswitch itself calls, below the frame it just saved.
-root    rv32imac SWITCH kickos_arch_mpu_commit
-root    rv32imac SWITCH ?kickos_trace_switch_done
+root    rv32imac SWITCH NONE reason: .Lswitch saves and jumps to .Lland, which moves sp to the trap top before any call
 
 # The four .Lintr arms again, an M-mode entry running them on the trap stack instead, plus
-# .Lfault's reporter. kickos_arch_mpu_commit is NOT here: .Lswitch and .Lecall are its only
-# callers and neither is a nested path.
+# .Lfault's reporter.
 root    rv32imac NESTED kickos_isr_timer
 root    rv32imac NESTED kickos_rv_ext_dispatch
 root    rv32imac NESTED kickos_rv_ext_dispatch_dev
@@ -192,12 +182,12 @@ root    rv32imac NESTED kickos_rv_fault_report
 root    rv32imac NESTED kickos_fault_stack_top
 # .Ltrap_wild's containment call. A U-MODE entry and not a nested M-mode trap, so it is here
 # for the STACK and not the cause: sp is the trap top at that label, which is the one this
-# class measures. kickos_arch_mpu_commit below it is charged to SWITCH instead, the containment
-# moving sp onto the incoming frame before that call exactly as .Lswitch does.
+# class measures.
 root    rv32imac NESTED kickos_rv_contain_wild_sp
-# .Lland, where all four switch sites land: sp moves to the trap top first, so here for the
+# .Lland, where all four switch sites land and the regions are loaded: sp moves to the trap top first, so here for the
 # stack as well.
 root    rv32imac NESTED kickos_switch_landed
+root    rv32imac NESTED ?kickos_trace_switch_done
 
 # The reporter, on its own array: kickos_panic_stack_enter is switch.S, so this root is the only
 # way into the console tail.
@@ -205,7 +195,7 @@ root    rv32imac PANIC kickos_panic_report
 level   rv32imac MAIN boot reason: Reset_Handler, the chip's startup.S calling it on _estack with mstatus.MIE clear, which nothing sets before arch_start's mret leaves this stack. No trap nests on it: an M-mode exception takes the trap stack, and the msip and ecall frames that stay on the interrupted sp need MIE or a privileged thread
 root    rv32imac MAIN Reset_Handler level=boot
 init    rv32imac __init_array_start __init_array_end reason: Reset_Handler@1/1 is bound NONE
-unsized rv32imac arch_start 0 reason: switch.S, moves sp onto the first thread's frame before it writes anything; the hooks it calls run there and on the trap stack, which SWITCH and NESTED price
+unsized rv32imac arch_start 0 reason: switch.S, moves sp to the trap top before any call, and NESTED prices what it calls there
 exclude rv32imac console_chip_writer_leave class=PANIC reason: a panic stores PANICKED before it prints, nothing leaves PANICKED, and a PANICKED writer is not counted, so no line of the panic leaves the bracket
 exclude rv32imac ?console.cc:line_wake class=PANIC reason: the line state is written only by a KERNEL_OWNED or RECLAIMED line, and a panic stores PANICKED before it prints, so no line of the panic wakes a writer parked on that state
 
@@ -230,7 +220,7 @@ unsized rv32imac __moddi3  0 reason: measured from the rv32imac libgcc.a disasse
 # Neither thread-stack class runs C: the restore epilogue makes every call on the ISP.
 arch    rxv3 header=arch/rx/rxv3/include/kickos/arch/rx_trap_stack.h
 
-root    rxv3 PENDSW NONE reason: the save is plain stores, and the restore epilogue clears PSW.U before its MPU commit, the landing and the trace call, so they run on the ISP and are priced there
+root    rxv3 PENDSW NONE reason: the save is plain stores, and the restore epilogue clears PSW.U before the landing and the trace call, so they run on the ISP and are priced there
 
 root    rxv3 SYSK   syscall_dispatch
 root    rxv3 SYSK   kickos_ipc_fastpath
@@ -266,7 +256,7 @@ unsized rxv3 __ctzsi2     4 reason: measured from the ELF, frameless leaf so the
 # on another, nor on boot: the IPL ladder (regs.h IPL_PENDSW 1, IPL_DEVICE 4) orders acceptance
 # and never nests. An exception is accepted whatever I holds, so it nests on any of them.
 level   rxv3 ISP boot reason: rx_reset_handler, which runs with PSW.I clear; its deepest frame bounds the one arch_start leaves
-level   rxv3 ISP interrupt reason: one first-level ISR, or the refusal of kickos_rx_pendsw or of the syscall trap, both on the ISP, or kickos_rx_no_kernel_stack, which the syscall trap enters on the ISP with I clear, or the MPU commit, landing and trace call _kickos_rx_restore and its entries make on the ISP with I clear
+level   rxv3 ISP interrupt reason: one first-level ISR, or the refusal of kickos_rx_pendsw or of the syscall trap, both on the ISP, or kickos_rx_no_kernel_stack, which the syscall trap enters on the ISP with I clear, or the landing and trace call _kickos_rx_restore and its entries make on the ISP with I clear
 level   rxv3 ISP fault reason: an exception, nested on any of the above; NMI is never enabled, and the fixed vectors send it to the same reporter
 root    rxv3 ISP rx_reset_handler level=boot
 root    rxv3 ISP kickos_rx_timer_isr level=interrupt
@@ -277,7 +267,6 @@ root    rxv3 ISP kickos_rx_line_isr level=interrupt
 root    rxv3 ISP kickos_rx_bad_usp level=interrupt
 root    rxv3 ISP kickos_rx_no_kernel_stack level=interrupt
 root    rxv3 ISP kickos_switch_landed level=interrupt
-root    rxv3 ISP kickos_arch_mpu_commit level=interrupt
 root    rxv3 ISP ?kickos_trace_switch_done level=interrupt
 root    rxv3 ISP kickos_rx_fault_report level=fault
 root    rxv3 ISP kickos_rx_soft_trap_report level=fault
@@ -372,7 +361,6 @@ level   armv7m MSP systick reason: SysTick (0xE0) preempts PendSV (0xF0). Charge
 level   armv7m MSP device reason: every device line at PRIO_DEVICE 0x30, one band, so one device handler at a time, above SysTick and PendSV
 level   armv7m MSP fault reason: MemManage, BusFault and UsageFault at their reset priority 0 and HardFault at -1, all vectored to HardFault_Handler, which calls the reporter without a push. A fault inside the reporter itself is a second fault of the reporter and is not priced
 root    armv7m MSP Reset_Handler level=boot
-root    armv7m MSP kickos_arch_mpu_commit level=pendsv
 root    armv7m MSP kickos_switch_landed level=pendsv
 root    armv7m MSP ?kickos_trace_switch_done level=pendsv
 root    armv7m MSP kickos_ipc_fastpath level=pendsv
@@ -458,7 +446,6 @@ level   armv6m MSP system reason: PendSV, SVCall and SysTick, all at 0xC0, so on
 level   armv6m MSP device reason: every device line at priority 0, one band, so one device handler at a time, above the 0xC0 handlers
 level   armv6m MSP fault reason: HardFault at -1, the profile's only fault, which calls the reporter without a push. A fault inside the reporter itself is a lockup, not a nest
 root    armv6m MSP Reset_Handler level=boot
-root    armv6m MSP kickos_arch_mpu_commit level=system
 root    armv6m MSP kickos_switch_landed level=system
 root    armv6m MSP ?kickos_trace_switch_done level=system
 root    armv6m MSP kickos_ipc_fastpath level=system

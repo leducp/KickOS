@@ -411,19 +411,10 @@ namespace kickos
         }
 
 #if KICKOS_REGION_UNIT
-        // For a thread of this task whose own descriptor is `stack`.
-        [[gnu::hot]]
-        void apply(arch_mpu_slot const* stack) const
+        // For the running thread of this task, whose own descriptor is `stack`. Masked.
+        __attribute__((always_inline)) void load(arch_mpu_slot const* stack) const
         {
-            arch_mpu_apply(regions_, count_, &image_, stack);
-        }
-
-        // Loads this set AT ONCE, for a grant live before its syscall returns. NOT the switch
-        // path: on a deferred backend this must not become the image a pended switch's epilogue
-        // programs.
-        void apply_now(arch_mpu_slot const* stack) const
-        {
-            arch_mpu_apply_now(regions_, count_, &image_, stack);
+            kickos_arch_mpu_load(&image_, stack);
         }
 #endif
 

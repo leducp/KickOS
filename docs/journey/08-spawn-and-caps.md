@@ -754,7 +754,7 @@ with only the Thumb bit. The usable stack starts at `0x20026180`, above the carv
 `0x20027fe0`, below the argument block. `sink` reaches three regions. Two are its task's: flash,
 read and execute (`0x0`, 4 MiB), and the static data of its image, read and write (`0x20018000`,
 32 KiB). The third is its own: the stack, read and write (`0x20026000`, 8 KiB).
-[Shared memory](06-shared-memory.md) follows how those are committed at the context switch.
+[Shared memory](06-shared-memory.md) follows how those are loaded at the context switch.
 
 **Why, and the contract:** [Book: Context switching and the silicon contract](../book/context-switching-and-the-silicon-contract.md),
 [Reference: invariants, "Context switch & FP save/restore"](../reference/invariants.md#context-switch--fp-saverestore)
@@ -1091,7 +1091,7 @@ then the reference.
 - [2. The first syscall](02-first-syscall.md), Stop 8: the resolve chokepoint in full.
 - [5. Call and reply](05-call-and-reply.md): how a server answers the call it took, with no
   capability at all.
-- [6. Shared memory](06-shared-memory.md): the regions of Stop 9, committed at the switch.
+- [6. Shared memory](06-shared-memory.md): the regions of Stop 9, loaded at the switch.
 - [10. The MMU](10-the-mmu.md): the same spawn on `qemu-arm64`, where a task gets its own
   address space and the stack comes from page frames (`ustack_alloc`).
 

@@ -30,7 +30,6 @@
 #include "regs/pit.h"
 #include "regs/port.h"
 #include "regs/sim.h"
-#include "mpu_stash.h"
 #include "regs/sysmpu.h"
 #include "sysmpu_error.h"
 #include "sysmpu_encode.h"
@@ -311,6 +310,35 @@ namespace
         g->slot = reg::aips::slot_of(base);
         return g->slot != reg::aips::SLOT_NONE;
     }
+
+#if KICKOS_HAVE_MPU
+    // Strips the core's USER access from RGD0, the whole-space background that supervisor and DMA
+    // stay covered by, so a U-mode access needs a per-thread RGD.
+    void sysmpu_init()
+    {
+        for (size_t i = 1; i < reg::sysmpu::RGD_ENET; i++)
+        {
+            r32(reg::sysmpu::RGD + i * reg::sysmpu::RGD_STRIDE + reg::sysmpu::RGD_WORD3) = 0;
+        }
+        // RGDAAC0 is the WORD2 alt view and does not clear VLD. M0SM resets to 0b11, "as user
+        // mode" (RM 19.3.6): clearing M0UM alone would drop the kernel's own access and lock the
+        // core up. 0b00 pins supervisor r/w/x.
+        r32(reg::sysmpu::RGDAAC0) &= ~(SYSMPU_WORD2_M0UM_R | SYSMPU_WORD2_M0UM_W | SYSMPU_WORD2_M0UM_X
+                                       | SYSMPU_WORD2_M0SM);
+        r32(reg::sysmpu::CESR) |= reg::sysmpu::CESR_VLD;
+    }
+
+    // Writing WORD2 clears VLD, so WORD3 goes last. A seated slot always carries a WORD2.
+    inline __attribute__((always_inline)) void rgd_write(size_t slot, struct arch_mpu_slot const* s)
+    {
+        uintptr_t const rgd = reg::sysmpu::RGD + (slot + 1u) * reg::sysmpu::RGD_STRIDE;
+        r32(rgd + reg::sysmpu::RGD_WORD0) = s->word0;
+        r32(rgd + reg::sysmpu::RGD_WORD1) = s->word1;
+        r32(rgd + reg::sysmpu::RGD_WORD2) = s->word2;
+        static_assert(reg::sysmpu::RGD_WORD3_VLD == 1u);
+        r32(rgd + reg::sysmpu::RGD_WORD3) = static_cast<uint32_t>(s->word2 != 0u);
+    }
+#endif
 }
 
 extern "C"
@@ -324,6 +352,9 @@ void arch_init(void)
     g_clk.init(SystemCoreClock / BUS_DIV);
     console_uart_init();
     kickos_armv7m_init();
+#if KICKOS_HAVE_MPU
+    sysmpu_init();
+#endif
 }
 
 // Must stay a pure read: deriving the rate here would reprice all elapsed history.
@@ -479,93 +510,19 @@ extern "C" void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_m
     sysmpu_encode_slot(base, size, ARCH_MPU_R | ARCH_MPU_W, out);
 }
 
-// The RGD words the SYSMPU holds, and whether that record may be believed. A commit programs
-// only the descriptors whose words differ from it, so anything that writes or invalidates an RGD
-// outside the loop below must clear the flag first.
-//
-// ONE record for the chip, not per core: the SYSMPU is a bus-side crossbar unit every master
-// shares.
-//
-// Not the pending image POINTER: MpuSet re-encodes in place and the records come from static
-// pools, so the same pointer can address different words later.
-static struct arch_mpu_slot g_mpu_held[ARCH_MPU_ENCODED_SLOTS];
-static bool g_mpu_held_valid = false;
-
-// Programs the running thread's USER grants (RGD1..) from the stash; supervisor and DMA stay
-// covered by RGD0. Runs AFTER the physical swap. cpsid brackets the reprogram: a device IRQ could
-// otherwise preempt a half-written (VLD-cleared) descriptor set.
-extern "C" void kickos_arch_mpu_commit(void)
+// RGD1.. from slot 0.
+extern "C" [[gnu::hot]] void kickos_arch_mpu_load(struct arch_mpu_encoded const* image,
+                                                  struct arch_mpu_slot const* stack)
 {
-    struct arch_mpu_encoded const* const img = g_mpu_stash.image;
-    if (img == nullptr)
-    {
-        return;
-    }
-    struct arch_mpu_slot const* const stack = g_mpu_stash.stack;
-    uint32_t primask;
-    __asm volatile("mrs %0, primask" : "=r"(primask));
-    __asm volatile("cpsid i" ::: "memory");
-    // One-time: strip the core's USER access from RGD0, the whole-space background, so a U-mode
-    // access needs a per-thread RGD. RGDAAC0 is the WORD2 alt view and does not clear VLD.
-    static bool rgd0_ready = false;
-    if (not rgd0_ready)
-    {
-        // M0SM resets to 0b11, "as user mode" (RM 19.3.6): clearing M0UM alone would drop the
-        // kernel's own access and lock the core up. 0b00 pins supervisor r/w/x.
-        constexpr uint32_t core_user_and_sm = SYSMPU_WORD2_M0UM_R | SYSMPU_WORD2_M0UM_W
-                                              | SYSMPU_WORD2_M0UM_X | SYSMPU_WORD2_M0SM;
-        r32(reg::sysmpu::RGDAAC0) &= ~core_user_and_sm;
-        r32(reg::sysmpu::CESR) |= reg::sysmpu::CESR_VLD;
-        g_mpu_held_valid = false;
-        rgd0_ready = true;
-    }
-    // Read AFTER the bring-up above, which invalidates the record.
-    bool const total = not g_mpu_held_valid;
     static_assert(ARCH_MPU_ENCODED_SLOTS < reg::sysmpu::RGD_ENET);
-    // Writing WORD2 clears VLD, so WORD0/1/2 go first and WORD3=VLD last.
-    for (size_t i = 0; i + 1 < reg::sysmpu::RGD_ENET; i++)
+    static_assert(ARCH_MPU_STACK_SLOT == ARCH_MPU_TASK_SLOTS, "the stack's descriptor is the last");
+    for (size_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
     {
-        uintptr_t const rgd = reg::sysmpu::RGD + (i + 1) * reg::sysmpu::RGD_STRIDE;
-        if (i >= ARCH_MPU_ENCODED_SLOTS)
-        {
-            // Invalidated by the total commit and never written again.
-            if (not total)
-            {
-                continue;
-            }
-            r32(rgd + reg::sysmpu::RGD_WORD3) = 0u;
-            continue;
-        }
-        // An all-zero triple spells an invalidated descriptor; a seated slot always carries a
-        // WORD2.
-        struct arch_mpu_slot const* want = stack;
-        if (i != ARCH_MPU_STACK_SLOT)
-        {
-            want = &img->slot[i];
-        }
-        struct arch_mpu_slot* const held = &g_mpu_held[i];
-        if (not total and held->word0 == want->word0 and held->word1 == want->word1
-            and held->word2 == want->word2)
-        {
-            continue;
-        }
-        if (want->word2 != 0u)
-        {
-            r32(rgd + reg::sysmpu::RGD_WORD0) = want->word0;
-            r32(rgd + reg::sysmpu::RGD_WORD1) = want->word1;
-            r32(rgd + reg::sysmpu::RGD_WORD2) = want->word2;
-            r32(rgd + reg::sysmpu::RGD_WORD3) = reg::sysmpu::RGD_WORD3_VLD;
-        }
-        else
-        {
-            r32(rgd + reg::sysmpu::RGD_WORD3) = 0u;
-        }
-        *held = *want;
+        rgd_write(i, &image->slot[i]);
     }
-    g_mpu_held_valid = true;
+    rgd_write(ARCH_MPU_STACK_SLOT, stack);
     __asm volatile("dsb" ::: "memory");
     __asm volatile("isb" ::: "memory");
-    __asm volatile("msr primask, %0" ::"r"(primask) : "memory");
 }
 #endif
 

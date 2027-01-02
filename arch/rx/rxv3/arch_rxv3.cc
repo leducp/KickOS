@@ -11,7 +11,6 @@
 #include "board_pins.h"
 #include "chip_layout.h"
 #include "regs.h"
-#include "mpu_stash.h"
 #include "rx_mpu_encode.h"
 #include <kickos/console_tx.h>
 #include <kickos/diag.h>
@@ -703,8 +702,7 @@ void arch_timer_disarm(void)
     r8(ICU_IR_BASE + CMWI0_VECTOR) = 0;
 }
 
-// The RX MPU (UM sec.17) checks user mode only. arch_mpu_apply only stashes the set; SWINT
-// commits it after the physical switch so the outgoing thread keeps its stack until then.
+// The RX MPU (UM sec.17) checks user mode only.
 #if KICKOS_HAVE_MPU
 uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
                          struct arch_mpu_encoded* out)
@@ -717,98 +715,30 @@ void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* ou
     kickos::rxv3::rx_mpu_encode_slot(base, size, ARCH_MPU_R | ARCH_MPU_W, out);
 }
 
-// The region words the MPU holds, and whether that record may be believed. A commit
-// programs only the slots whose words differ from it, so anything that writes a region or
-// clears the V bits outside the loop below must clear the flag first: a partial commit
-// leaves a disagreement standing where a total one erased it.
-//
-// A slot the record spells {0, 0} is an INACTIVE one: RSPAGEn keeps whatever it held when V
-// went away, so the record tracks the intent and not the stale start page.
-//
-// Not the pending image POINTER: MpuSet's mutators re-encode in place and the records come
-// from static pools, so the same pointer can address different words later.
-static struct arch_mpu_slot g_mpu_held[ARCH_MPU_ENCODED_SLOTS];
-static bool g_mpu_held_valid = false;
-static_assert(MPU_REGION_COUNT <= ARCH_MPU_ENCODED_SLOTS,
-              "the record is one cell per slot and the commit indexes it by region");
-// And the other direction: a slot above the last hardware region would be dropped
-// and its grant silently lost. The region count is a chip constant, so this refuses at build.
-static_assert(ARCH_MPU_ENCODED_SLOTS <= MPU_REGION_COUNT,
-              "this part cannot hold a stack and a full task set; refuse, never drop the top slots");
+static_assert(MPU_REGION_COUNT == ARCH_MPU_ENCODED_SLOTS, "the unit holds a stack and a full task set");
 
-// Programs the stashed set after the physical swap. The SWINT path already runs with
-// PSW.I=0; the bracket covers any other caller.
-[[gnu::hot]]
-void kickos_arch_mpu_commit(void)
+// RSPAGEn (start) BEFORE REPAGEn, which carries V: a slot is never valid with a stale start.
+static inline __attribute__((always_inline)) void region_write(size_t slot, struct arch_mpu_slot const* s)
 {
-    arch_irq_state_t const irq = arch_irq_save();
-    struct arch_mpu_encoded const* const img = g_mpu_stash.image;
-    if (img == nullptr)
-    {
-        arch_irq_restore(irq);
-        return;
-    }
-    struct arch_mpu_slot const* const stack = g_mpu_stash.stack;
-    // Overlaps OR their permission bits with the background (UM sec.17.1.4), so MPBAC must
-    // stay 0 or every user thread is silently granted. MPOPI.INV clears any stale region V
-    // bits. MPEN takes effect on the RTE into user mode (UM sec.17.2.3).
-    static bool mpu_ready = false;
-    if (not mpu_ready)
-    {
-        r16(MPU_MPOPI) = MPU_MPOPI_INV;
-        r32(MPU_MPBAC) = 0;
-        r32(MPU_MPEN) = MPU_MPEN_MPEN;
-        // MPOPI.INV clears every region's V bit, so nothing the record claimed still holds.
-        g_mpu_held_valid = false;
-        mpu_ready = true;
-    }
-    // Read AFTER the bring-up above, which invalidates the record.
-    bool const total = not g_mpu_held_valid;
-    bool wrote = false;
-    // Write RSPAGEn (start) BEFORE REPAGEn, and put V in the REPAGEn write so a slot is
-    // never momentarily valid with a stale end/attr.
-    for (size_t i = 0; i < MPU_REGION_COUNT; i++)
-    {
-        uintptr_t const rsp = MPU_RSPAGE_BASE + i * MPU_REGION_STRIDE;
-        uintptr_t const rep = MPU_REPAGE_BASE + i * MPU_REGION_STRIDE;
-        struct arch_mpu_slot const* want = stack;
-        if (i != ARCH_MPU_STACK_SLOT)
-        {
-            want = &img->slot[i];
-        }
-        struct arch_mpu_slot* const held = &g_mpu_held[i];
-        if (not total and held->rspage == want->rspage and held->repage == want->repage)
-        {
-            continue;
-        }
-        if (want->repage != 0)
-        {
-            r32(rsp) = want->rspage;
-            r32(rep) = want->repage;
-        }
-        else
-        {
-            r32(rep) = 0; // clears V -> slot inactive
-        }
-        *held = *want;
-        wrote = true;
-    }
-    g_mpu_held_valid = true;
-    // UM sec.17.4.3: read back an MPU register so the writes are in effect before the
-    // scheduler's RTE drops into user mode. The asm consumes the value so the load is really
-    // issued and is not reordered past here. A commit that moved no region has nothing to
-    // wait for.
-    if (wrote)
-    {
-        uint32_t const mpu_sync = r32(MPU_MPEN);
-        __asm volatile("" ::"r"(mpu_sync) : "memory");
-    }
-    arch_irq_restore(irq);
+    r32(MPU_RSPAGE_BASE + slot * MPU_REGION_STRIDE) = s->rspage;
+    r32(MPU_REPAGE_BASE + slot * MPU_REGION_STRIDE) = s->repage;
 }
 
-#else
 [[gnu::hot]]
-void kickos_arch_mpu_commit(void) {}
+void kickos_arch_mpu_load(struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
+{
+    static_assert(ARCH_MPU_STACK_SLOT == ARCH_MPU_TASK_SLOTS, "the stack's region is the last");
+    for (size_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
+    {
+        region_write(i, &image->slot[i]);
+    }
+    region_write(ARCH_MPU_STACK_SLOT, stack);
+    // UM sec.17.4.3: read back an MPU register so the writes are in effect before the RTE into
+    // user mode. The asm consumes the value so the load is really issued and is not reordered
+    // past here.
+    uint32_t const mpu_sync = r32(MPU_MPEN);
+    __asm volatile("" ::"r"(mpu_sync) : "memory");
+}
 #endif
 
 // 16-byte pages: RSPAGEn/REPAGEn hold addr[31:4], any page-granular bounds.
@@ -1034,6 +964,15 @@ __attribute__((interrupt)) void kickos_rx_line_isr(void)
 void kickos_rxv3_init(void)
 {
     g_in_isr = 0;
+
+#if KICKOS_HAVE_MPU
+    // Overlaps OR their permission bits with the background (UM sec.17.1.4), so MPBAC must
+    // stay 0 or every user thread is silently granted. MPOPI.INV clears any stale region V
+    // bits. MPEN takes effect on the RTE into user mode (UM sec.17.2.3).
+    r16(MPU_MPOPI) = MPU_MPOPI_INV;
+    r32(MPU_MPBAC) = 0;
+    r32(MPU_MPEN) = MPU_MPEN_MPEN;
+#endif
 
     uint64_t const f = kickos_rx_timer_hz;
     if (f != 0)

@@ -206,16 +206,10 @@ distinct point about the arch/chip seam:
   capabilities (best-effort where absent).
 
 **MPU hardware programming is target-specific (chip or arch), not one shared routine.** The
-switch-in `arch_mpu_apply()` only **stashes** the incoming region set (one shared stash on
-armv6m, armv7m and rv32imac; RXv3 keeps its own, and the sim records the set and opens the arena
-to the kernel until the incoming thread's return to user mode); `kickos_arch_mpu_commit()`
-**programs the hardware** from the context-switch
-epilogue, after the physical swap, and is the per-target definition -- K64F SYSMPU, ARM
-PMSAv7/v6-M (XMC4800, F411, i.MX RT1062, RP2040; the shared fallback TU
-`arch/arm/common/kickos_arch_mpu_commit_default.cc` over the descriptor writer in
-`arch/arm/common/arch_arm_mpu_pmsav7.cc`), RP2350 PMSAv8, C6/virt RISC-V PMP, RX72M MPU.
-Every backend but the PMP writes only the descriptors whose words changed, against a record
-of what the hardware holds (`porting.md`, "MPU commit").
+kernel calls `kickos_arch_mpu_load()` where a switch lands, after the physical swap, and it is the
+per-target definition -- K64F SYSMPU, ARM PMSAv7/v6-M (XMC4800, F411, i.MX RT1062, RP2040:
+`arch/arm/common/arch_arm_mpu_pmsav7.cc`), RP2350 PMSAv8, C6/virt RISC-V PMP, RX72M MPU, the sim's
+`mprotect`. Every backend writes every descriptor at every switch (`porting.md`, "MPU load").
 The set of enforcement-capable chips is not a list to
 maintain by hand: the chips select `HAS_MPU` in `arch/Kconfig`, which is what makes the
 enforcing posture selectable at all, and a chip states its region unit in its chip file. The two
@@ -479,13 +473,11 @@ per-arch in `arch/<arch>/include/kickos/arch/context.h`.
   one-shot next-event timer. ARM: free-running TIM/DWT + compare (or SysTick). Sim:
   `clock_gettime(MONOTONIC)` + `timer_create`/`SIGALRM`.
 - `arch_mpu_encode(regions, n, out)` encodes a set when it changes, and
-  `arch_mpu_apply(regions, n, image)` **stashes** the incoming set and its encoded image on
-  switch-in; `kickos_arch_mpu_commit()` **programs the hardware** from the switch epilogue, per
-  **chip/arch**: K64F **SYSMPU**, ARM **PMSA** (v6-M/v7-M/v8-M), RISC-V **PMP**, RX **MPU**.
-  `arch_mpu_apply_now` programs a set at once, for a self-grant that must be live before its
-  syscall returns. Sim: `arch_mpu_apply` records the set and opens the arena to the kernel, and
-  the incoming thread's own regions are applied on its own stack as it returns to user mode.
-  No-MPU builds take `arch/common/arch_mpu_none.cc`, whose bodies do nothing.
+  `kickos_arch_mpu_load(image, stack)` **programs the hardware** with an encoded set and a stack, where
+  a switch lands and for a self-grant that must be live before its syscall returns, per
+  **chip/arch**: K64F **SYSMPU**, ARM **PMSA** (v6-M/v7-M/v8-M), RISC-V **PMP**, RX **MPU**. Sim:
+  `arch_switch` opens the arena to the kernel, and the incoming thread's own regions are applied on its
+  own stack as it returns to user mode. A build with no region unit never calls it.
 - `arch_syscall(nr, a0..a4)` -- the user->kernel trap; runs `syscall_dispatch()` in privileged
   **thread** context so a blocking syscall is an ordinary synchronous switch (see the contract
   in `arch.h`). 64-bit args are split into `uintptr_t` halves (`sys/abi.h`), and
@@ -887,8 +879,7 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
   Hz and `KOS_SYS_PERIPH_CLOCK_HZ` a u32 Hz, 0 already meaning unknown / no-silicon-clock at
   either width; `KOS_SYS_MONOTONIC_NOW` and `KOS_SYS_REALTIME_NOW` answer a u64 that cannot fail.
 - **MPU per domain, first-class** (see *Memory domains* below): the running thread's domain
-  region set is reloaded on every switch-in (`arch_mpu_apply` stashes it; `kickos_arch_mpu_commit`
-  programs the hardware after the physical swap). A thread touching a domain
+  region set is reloaded on every switch-in (`kickos_arch_mpu_load`, after the physical swap). A thread touching a domain
   region not granted to it faults -> kernel reports. A thread's stack lives in the arena and is the
   one region a thread does not share with its task under a region backend, so a
   sibling faults on another's stack -- a BACKEND STRENGTHENING, not the portable promise, since a
@@ -993,7 +984,7 @@ tasks: a board too small holds one task. Two other shapes were declined:
   free and printf, put the union of every image's libc state in each task's block, and held the
   isolation of libc state by the patch's completeness instead of by separate links.
 
-**Region-set contract (portability keystone).** `arch_mpu_apply(regions, n, image, stack)` **replaces the
+**Region-set contract (portability keystone).** `kickos_arch_mpu_load(image, stack)` **replaces the
 whole active set** for the running thread, its task's regions and its own stack, and `arch_mpu_region.attr` is the **unprivileged**
 access (supervisor access comes from the background region / SYSMPU RGD0, not from these
 descriptors). Where two regions of one set overlap, the hardware splits four ways, which each

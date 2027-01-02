@@ -12,7 +12,6 @@
 #include <kickos/sys/atomic.h>
 #include <kickos/trace/record.h>
 
-#include "mpu_stash.h"
 #include "pmp_encode.h"
 #if KICKOS_RV32_LP
 #include "../chip/esp32c6/regs/pmu.h"
@@ -312,22 +311,13 @@ void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* ou
     kickos::rv32::pmp_encode_stack(base, size, out);
 }
 
-// Runs in the M-mode trap with MIE=0, so it must NOT toggle MIE.
-void kickos_arch_mpu_commit(void)
+[[gnu::hot]]
+void kickos_arch_mpu_load(struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
-    struct arch_mpu_encoded const* const img = g_mpu_stash.image;
-    if (img == nullptr)
-    {
-        return;
-    }
-    struct arch_mpu_slot const* const stack = g_mpu_stash.stack;
-    uint32_t const* const addr = img->addr;
+    uint32_t const* const addr = image->addr;
     // Addresses first, then the two cfg words, which activate the entries. Overwriting the
     // bootstrap TOR entry is safe: the kernel is in M-mode here and bypasses PMP. csrw takes
     // an IMMEDIATE CSR number, so the entries are spelled out rather than indexed.
-    //
-    // EVERY ENTRY, EVERY COMMIT: skipping an entry costs more than writing it
-    // (docs/reference/porting.md, "MPU commit").
     __asm volatile("csrw pmpaddr0, %0" ::"r"(addr[0]) : "memory");
     __asm volatile("csrw pmpaddr1, %0" ::"r"(addr[1]) : "memory");
     __asm volatile("csrw pmpaddr2, %0" ::"r"(addr[2]) : "memory");
@@ -336,18 +326,13 @@ void kickos_arch_mpu_commit(void)
     __asm volatile("csrw pmpaddr5, %0" ::"r"(addr[5]) : "memory");
     __asm volatile("csrw pmpaddr6, %0" ::"r"(addr[6]) : "memory");
     __asm volatile("csrw pmpaddr7, %0" ::"r"(stack->addr) : "memory");
-    __asm volatile("csrw pmpcfg0, %0" ::"r"(img->cfg[0]) : "memory");
-    __asm volatile("csrw pmpcfg1, %0" ::"r"(img->cfg[1] | stack->cfg1) : "memory");
+    __asm volatile("csrw pmpcfg0, %0" ::"r"(image->cfg[0]) : "memory");
+    __asm volatile("csrw pmpcfg1, %0" ::"r"(image->cfg[1] | stack->cfg1) : "memory");
     // Orders the PMP update before the mret to U-mode; the priv spec only promises the
     // writing hart sees it on its next access.
     __asm volatile("fence" ::: "memory");
 }
-#else
-// KICKOS_HAVE_MPU=0: the permissive bootstrap PMP stays in place for the life of the image.
-void kickos_arch_mpu_commit(void) {}
-#endif
 
-#if KICKOS_HAVE_MPU
 extern "C"
 {
     extern unsigned char __kickos_pmp_code_start[];
@@ -355,7 +340,7 @@ extern "C"
 }
 
 // Entries 8 and 9: every image's code, the kernel's text below it. Every entry the kernel does
-// not program is turned off, 4-7 until the first commit. Read back: a core with fewer entries
+// not program is turned off, 4-7 until the first load. Read back: a core with fewer entries
 // ignores the writes, and an entry a boot stage locked refuses them until reset.
 static void pmp_code_window_seat(void)
 {

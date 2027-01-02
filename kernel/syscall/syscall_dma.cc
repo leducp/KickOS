@@ -325,9 +325,7 @@ namespace kickos
         {
             return -KOS_ENOMEM;
         }
-#if KICKOS_REGION_UNIT
-        set.apply_now(&c->stack_slot);
-#endif
+        thread_regions_load(c);
         dma_block(row).last = dma_task_key(c->task);
         return dma_answer(row, at, at, out);
     }

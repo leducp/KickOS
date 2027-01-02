@@ -171,9 +171,8 @@ namespace
 
         // The running thread's resting region set, so the syscall raise lowers back
         // to exactly it: its task's regions and its own stack, valid only while
-        // that thread runs.
-        struct arch_mpu_region const* applied = nullptr;
-        size_t applied_n = 0;
+        // that thread runs. Null until the first switch lands.
+        struct arch_mpu_encoded const* applied = nullptr;
         struct arch_mpu_slot const* applied_stack = nullptr;
         // False only while the arena stands at `applied`.
         bool arena_open = true;
@@ -326,11 +325,10 @@ namespace
         // it must precede the arena transition below, whose arch_irq_restore is exact
         // and would otherwise re-block them for this thread's whole life.
         sigprocmask(SIG_UNBLOCK, &sim().irq_signals, nullptr);
-        // arch_mpu_apply at the starting switch left the arena raised: lower to this thread's
-        // resting posture here, masked so no ISR reprograms the arena mid-way.
+        // The switch here left the arena raised, and its landing lowers it: masked, so no ISR
+        // reprograms the arena mid-way.
         {
             arch_irq_state_t s = arch_irq_save();
-            arena_lower_to_applied();
             switch_landed();
             arch_irq_restore(s);
         }
@@ -416,16 +414,20 @@ namespace
         // In slot order: the stack, then the task's.
         struct arch_mpu_region held[ARCH_MPU_ENCODED_SLOTS] = {};
         size_t n = 0;
-        if (sim().applied_stack != nullptr)
+        if (sim().applied != nullptr)
         {
+            struct arch_mpu_encoded const& set = *sim().applied;
             held[0] = {sim().applied_stack->base, sim().applied_stack->size,
                        ARCH_MPU_R | ARCH_MPU_W};
             n = 1;
-        }
-        for (size_t i = 0; i < sim().applied_n and n < ARCH_MPU_ENCODED_SLOTS; i++)
-        {
-            held[n] = sim().applied[i];
-            n++;
+            for (unsigned i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
+            {
+                if (arch_mpu_encoded_seated(&set, i))
+                {
+                    held[n] = {set.base[i], set.size[i], set.attr[i]};
+                    n++;
+                }
+            }
         }
         SortedRegion sorted[ARCH_MPU_ENCODED_SLOTS];
         size_t m = 0;
@@ -482,16 +484,6 @@ namespace
         sim().arena_open = false;
     }
 
-    // A context mid-syscall keeps whole-arena access across a blocking switch back into it.
-    void guard_apply_current()
-    {
-        if (sim().arena != nullptr and sim().current != nullptr
-            and sim().current->raised > 0)
-        {
-            arena_raise_all();
-        }
-    }
-
     // isr_frame_leave performs, at depth 0, any context switch deferred during the ISR.
     void isr_frame_enter()
     {
@@ -516,13 +508,8 @@ namespace
             trace_emit_switch_in();
 #endif
         }
-        // A context preempted in user code resumes here, under whatever a switch-in during the
-        // ISR raised: lower, the IRQ signals still blocked by the handler.
-        if (sim().arena_open and sim().current != nullptr and sim().current->raised == 0)
-        {
-            arena_lower_to_applied();
-        }
-        // Also where nothing was swapped: an ISR that switched away and back booked a landing.
+        // Also where nothing was swapped: an ISR that switched away and back booked a landing, and
+        // raised the arena.
         if (sim().current != nullptr)
         {
             switch_landed();
@@ -854,7 +841,7 @@ void arch_init(void)
         sim().arena_size = 0;
     }
     sim().arena_state = kickos::RamArena{};
-    sim().applied_n = 0;
+    sim().applied = nullptr;
 
     // The fake register block lies outside the arena: it must not be reachable as a RAM grant.
     // Kept if already mapped: a second arch_init must not drop the block every live DEV grant refers to.
@@ -1075,8 +1062,8 @@ void arch_ctx_redirect(struct arch_context* ctx, void (*entry)(void* arg), void*
 #endif
     // Raise: switch-in programs the thread's resting grant, so the stub would SIGSEGV on its
     // first read of kernel state. The count holds the arena up across the teardown's blocking
-    // points and is never unwound, the stub never returning. Not the running context: its
-    // switch-in raises, so do not call arena_raise_all() here.
+    // points and is never unwound, the stub never returning. Not the running context: the switch
+    // to it raises, so do not call arena_raise_all() here.
     c->raised = c->raised + 1;
 }
 
@@ -1087,12 +1074,12 @@ void arch_switch(struct arch_context* from, struct arch_context* to)
     {
         // The swap waits for interrupt exit.
         sim().current = t;
-        guard_apply_current();
+        arena_raise_all();
         return;
     }
     SimContext* f = sc(from);
     sim().current = t;
-    guard_apply_current();
+    arena_raise_all();
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
     trace_switch_arm(f->tid);
 #endif
@@ -1204,29 +1191,19 @@ void arch_timer_disarm(void)
 }
 
 // --- MPU: mprotect over the user-RAM arena ---------------------------------
-// Runs at switch-in for the INCOMING thread while still executing on the OUTGOING thread's
-// stack, arch_switch not having swapped yet. THIS MUST NOT LOWER TO THE INCOMING RESTING
-// POSTURE: that would PROT_NONE an outgoing idle's arena-resident stack and fault the
-// swap itself. It RECORDS the incoming set and RAISES the arena, and the incoming
-// thread's resting posture is applied at its return-to-user boundary: the
-// syscall return, the ISR return, or the trampoline for a fresh thread. Both pointers are
-// into the kernel's records, stable while the thread runs.
-void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
+// arch_switch raises the whole arena, as the swap runs on both threads' stacks. A context inside
+// a system call keeps it raised, and the call's return lowers it to the set recorded here. Both
+// pointers are into the kernel's records, stable while the thread runs.
+void kickos_arch_mpu_load(struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
 {
-    (void)image;
-    if (sim().arena == nullptr)
-    {
-        return;
-    }
-    sim().applied = regions;
-    sim().applied_n = n;
+    sim().applied = image;
     sim().applied_stack = stack;
-    arena_raise_all();
+    if (sim().arena_open and sim().current->raised == 0)
+    {
+        arena_lower_to_applied();
+    }
 }
 
-// mprotect takes the addresses themselves, so there is nothing to pre-encode: the image
-// records only which regions the arena can enforce.
 uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
                          struct arch_mpu_encoded* out)
 {
@@ -1241,6 +1218,9 @@ uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
         {
             seated |= static_cast<uint32_t>(1) << i;
         }
+        out->base[i] = regions[i].base;
+        out->size[i] = regions[i].size;
+        out->attr[i] = regions[i].attr;
     }
     out->seated = seated;
     return seated;
@@ -1254,17 +1234,6 @@ void arch_mpu_encode_stack(uintptr_t base, size_t size, struct arch_mpu_slot* ou
     {
         out->size = size;
     }
-}
-
-// Empty: arch_mpu_apply above already programs mprotect as it records. The symbol must still
-// resolve, arch.h requiring a definition of it from every backend.
-void kickos_arch_mpu_commit(void) {}
-
-// Nothing is deferred on this backend, so the set is already live when apply returns.
-void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
-{
-    arch_mpu_apply(regions, n, image, stack);
 }
 
 // --- Fault isolation --------------------------------------------------------

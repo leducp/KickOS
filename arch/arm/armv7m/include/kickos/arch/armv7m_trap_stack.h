@@ -61,7 +61,7 @@
 #endif
 /* PMSAv8's read-only region binds privileged code too, so the fastpath's result word cannot be
  * stored into a parked caller's frame under a map holding that stack read-only: it waits in the
- * caller's context and its switch-in seats it in r4, after the caller's regions are committed.
+ * caller's context and its switch-in seats it in r4, after the caller's regions are loaded.
  * arch_armv7m.cc holds this to ARCH_USER_STORE_CHECKED. */
 #if defined(KICKOS_ARM_MPU) && defined(KICKOS_ARM_MPU_PMSAV8) && defined(KICKOS_MEMORY_ENFORCED) \
     && defined(KICKOS_HAVE_ASPACE)

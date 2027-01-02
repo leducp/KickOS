@@ -403,7 +403,7 @@ before and after the spill; after it, exactly one bit should be set.
 
 ### Stop 10: protection, or its absence
 **Where:** `platform/esp32/chip.yaml`, `protection`; `arch/xtensa/lx6/arch_xtensa.cc`,
-`arch_mpu_apply`, `kickos_arch_mpu_commit`, `kickos_lx6_fault_report`;
+`kickos_lx6_fault_report`;
 `arch/xtensa/chip/esp32/startup.S`, `_kickos_lx6_fault`
 
 The ESP32 chip file says it plainly (its "chapter 4" is a chapter of the ESP32 technical
@@ -418,8 +418,7 @@ protection: { unit: none, privilege: false }
 The LX6 core as configured in the ESP32 has no rings. The chip has a process-ID based memory
 protection scheme in its reference manual, but KickOS does not program it. So on this board the
 three axes of privilege from the Book come apart. There is no CPU mode (axis 1). There is no memory
-posture (axis 2): `arch_mpu_apply` and `kickos_arch_mpu_commit` are empty, and the build has
-`KICKOS_MEMORY_ENFORCED` at 0. Authority (axis 3) is intact, because it is kernel logic: a thread
+posture (axis 2): the kernel calls no region load, and the build has `KICKOS_MEMORY_ENFORCED` at 0. Authority (axis 3) is intact, because it is kernel logic: a thread
 still needs a capability to touch a kernel object, `syscall_dispatch` still resolves every handle
 and checks every right, and a thread without the authority to spawn or reboot is still refused.
 What the board cannot do is stop a buggy or hostile thread from bypassing all of that by writing

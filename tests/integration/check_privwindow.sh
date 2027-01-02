@@ -77,7 +77,7 @@ set {unsigned int}0xE000ED04 = 0x10000000
 GDB
     if [ "$mode" != 2 ]; then
         cat <<GDB
-break kickos_arch_mpu_commit
+break kickos_switch_landed
 continue
 delete
 set \$c = *(unsigned int*)&g_arch_current

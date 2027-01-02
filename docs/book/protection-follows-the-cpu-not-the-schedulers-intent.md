@@ -68,12 +68,12 @@ the scheduler decides -- inside `switch_to`, next to `kernel().current = next`:
 // switch_to(next), the EAGER (wrong) shape:
 kernel().current = next;
 next->state = ThreadState::RUNNING;
-arch_mpu_apply(next->task->set, next->stack_slot);  // MPU now describes B ...
+mpu_load(next->task->set, next->stack_slot);        // MPU now describes B ...
 ktime_rearm();
 arch_switch(&prev->ctx, &next->ctx);                // ... but this only PENDS the swap
 ```
 
-Read it against the two instants. `arch_mpu_apply` reprograms the hardware
+Read it against the two instants. `mpu_load` reprograms the hardware
 *immediately* -- the MPU now enforces thread B's bounds. But `arch_switch` only *pends*
 the physical swap; it returns, and thread A keeps executing. For the whole width of the
 window, thread A runs under thread B's region set.
@@ -110,7 +110,7 @@ whether any run ever lands in it. And whether a run lands in it is almost entire
 function of how *wide* the window is, which is a property of the silicon, not of the
 logic:
 
-- On a fast core, the gap between the eager `arch_mpu_apply` and the pended swap is a
+- On a fast core, the gap between the eager load and the pended swap is a
   handful of instructions. The odds that an access to the outgoing stack falls inside
   those few instructions are tiny. The board runs, the enforcement tests pass, and you
   get a green wall of confidence.
@@ -148,32 +148,33 @@ That is a general property worth stating plainly:
 > immediate, diagnosable trap. Turning the MPU on does not only make the system safer;
 > it makes its own bugs observable.
 
-## The fix: commit protection in the switch epilogue
+## The fix: load protection where the switch lands
 
 The principle falls straight out of the diagnosis. The MPU region set is the
 memory-bounds facet of the current context, so it must change *with* the context -- at
 the physical switch point, never at the logical decision. Concretely:
 
-1. **At the scheduling decision, stash the requested region set.** `arch_mpu_apply`
-   does not touch the hardware; it records where the incoming regions are: the encoded set of
-   the thread's task, and the descriptor of its stack. (Two pointers, not a copy: if the task's
-   set changes before the commit, the commit writes the set as it is then, never an older one.)
-   The scheduler's decision is recorded, not enacted.
-2. **In the switch epilogue, commit it to hardware.** After the pended trap has saved
+1. **At the scheduling decision, leave the MPU alone.** The thread that runs is still the
+   outgoing one. Nothing is recorded for later either.
+2. **Where the switch lands, load the regions.** After the pended trap has saved
    the outgoing registers and loaded the incoming ones -- *after* the physical swap, when
-   the CPU is genuinely now running the incoming thread -- the trap handler calls the
-   commit routine that programs the stashed set into the MPU. The two facets change
-   together, atomically as far as any running thread can observe. Between two threads of one
-   task the difference is one descriptor, the stack's, and a commit that skips what did not
-   change writes only that one.
+   the CPU is genuinely now running the incoming thread -- the trap handler tells the kernel
+   which context it installed (`kickos_switch_landed`), and the kernel loads that thread's
+   regions into the MPU (`kickos_arch_mpu_load`): the encoded set of its task, and the descriptor
+   of its stack. The two facets change together, atomically as far as any running thread can observe.
 
-The commit itself brackets the disable/reprogram/re-enable so that a device interrupt
-firing above the switch trap's priority cannot observe a half-programmed or disabled
-MPU -- the same lowest-band reasoning that makes the deferred switch safe in the first
-place (`deferred-switch-lowest-band`). An architecture whose switch is *not* deferred,
-or a board with no MPU, needs no stash: the eager apply is already at the physical
-switch point, or there is nothing to commit. The stash-then-commit shape is exactly the
-correction for the arches where the two instants diverge.
+The thread comes from the context that was installed, not from the scheduler's `current`: an
+interrupt may have booked one more switch meanwhile, and `current` already names that one's
+thread.
+
+Every descriptor is written at every switch, even between two threads of one task, which
+differ by one descriptor only, the stack's. Skipping the others would need a copy of what the MPU
+holds, kept true by everything that touches it, and the time of a switch would depend on who
+ran before.
+
+The landing runs with interrupts masked, so that a device interrupt firing above the switch
+trap's priority cannot observe a half-programmed or disabled MPU -- the same lowest-band
+reasoning that makes the deferred switch safe in the first place (`deferred-switch-lowest-band`).
 
 This is the same discipline [Chapter 3.5](context-switching-and-the-silicon-contract.md)'s telemetry rule already follows from the other
 direction: the switch record is emitted from the tids read out of the two contexts that
@@ -192,7 +193,7 @@ State it once, for every resource the hardware keys to "the current context":
 > Otherwise the running code is governed by the next thread's context while it is still
 > the previous thread executing.
 
-Committing the resource at the swap itself is the simplest way to guarantee that, and
+Switching the resource at the swap itself is the simplest way to guarantee that, and
 where the swap is deferred it is the only way: between the scheduler's decision and the
 deferred swap, the outgoing thread may run on for an unknown stretch. Where the swap is
 immediate, a switch made a few instructions earlier also holds, as long as nothing in
@@ -202,7 +203,7 @@ The tie to translation is direct, and it is the same rule rather than an analogy
 page-table root is exactly such a resource: swap it a few instructions too early and the
 outgoing thread runs against the incoming thread's address space, with faults or silent
 cross-space access of precisely the shape above. So a root write obeys the same rule a
-region commit does, and where a backend translates, the resource being committed is the
+region load does, and where a backend translates, the resource being switched is the
 root rather than a descriptor list. Protection follows the CPU, not the scheduler's
 intent. [`../reference/porting.md`](../reference/porting.md)
 names the seam each backend writes its root from.
@@ -215,6 +216,6 @@ names the seam each backend writes its root from.
 - What the region set *is*, and what belongs to the task and to the thread: [Chapter 7](memory-protection.md), *Memory
   protection*, and [Chapter 3.7](peripheral-isolation-and-the-hardware-ceiling.md), *Peripheral isolation and the hardware ceiling* (what a
   region can and cannot gate).
-- The exact, binding contract -- when `arch_mpu_apply` runs, that the switch may defer,
-  and the priority band the commit sits in: `../reference/invariants.md`
+- The exact, binding contract -- when a thread's regions are loaded, that the switch may defer,
+  and the priority band the switch sits in: `../reference/invariants.md`
   (`mpu-apply-on-every-switch-in`, `deferred-switch-lowest-band`).

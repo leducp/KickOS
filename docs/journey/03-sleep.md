@@ -354,7 +354,7 @@ the *idle* thread, which is never on a ready list and always available.
 
 `switch_to` then calls `switch_book`, which does the bookkeeping for the incoming thread: marks it
 `RUNNING` and current, bumps its `switch_count` (the counter `park_queueless` returned as an
-"epoch"), installs its memory view (`aspace_activate_for`, `thread_regions_apply`), and arms the timer
+"epoch"), installs its address space if the board has one (`aspace_activate_for`), and arms the timer
 for it (Stop 7). Then it calls `arch_switch`.
 
 **Try it:** `break arch_switch`, `continue`. The function is short and gdb stops inside its first
@@ -553,9 +553,9 @@ current stack, which for `ping` is its kernel stack (the dispatch runs there, se
 `r4`-`r11` below the frame, saves the stack pointer into `ping`'s `arch_context.sp` and
 `EXC_RETURN` into its `arch_context.exc_return`, and saves `CONTROL.nPRIV`, which is 0 because
 `ping` was privileged inside its syscall on its own kernel stack. Then it loads the next thread's
-saved registers and its privilege, programs the MPU for it (`kickos_arch_mpu_commit`), calls
-`kickos_switch_landed` for the work that must run where a switch lands, and returns from the
-exception into it.
+saved registers and its privilege, calls `kickos_switch_landed` for the work that must run where
+a switch lands, loading the thread's MPU regions first of all, and returns from the exception
+into it.
 
 **Try it:** `break PendSV_Handler`, `continue`:
 

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The PMP entries for a region set, apart from the CSR writes so a host test can run the
-// encoder the commit programs from.
+// encoder the load programs from.
 
 #ifndef KICKOS_ARCH_RISCV_RV32IMAC_PMP_ENCODE_H
 #define KICKOS_ARCH_RISCV_RV32IMAC_PMP_ENCODE_H

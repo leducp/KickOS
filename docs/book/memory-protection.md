@@ -121,10 +121,9 @@ set, never both.
 
 **From a region unit**, the kernel needs a way to say whether one row can describe a range
 exactly (`arch_mpu_region_encodable`), to encode a whole region set into the unit's own
-words (`arch_mpu_encode`), and to install it. Installing is two steps: `arch_mpu_apply`
-names what the incoming thread may touch when the scheduler decides, and `kickos_arch_mpu_commit`
-writes it into the unit at the physical switch, where the outgoing thread has really
-stopped running. [Chapter 7.5](protection-follows-the-cpu-not-the-schedulers-intent.md) explains why. The arch also rounds every RAM block to a size
+words (`arch_mpu_encode`), and to install it. `kickos_arch_mpu_load` writes what the incoming
+thread may touch into the unit at the physical switch, where the outgoing thread has really
+stopped running, and not when the scheduler decides. [Chapter 7.5](protection-follows-the-cpu-not-the-schedulers-intent.md) explains why. The arch also rounds every RAM block to a size
 one row can describe (`arch_ram_region_size`) and lists the blocks it owns for life, which
 no grant may touch (`arch_reserved_blocks`). The kernel spends almost no rows on itself:
 privileged code reaches what the rows do not describe, through the ARM **background
@@ -143,13 +142,13 @@ by every translating backend; each spells only its descriptor format.
 `kos_frame_map`, `kos_frame_unmap`, with `kos_aspace_self` naming the caller's space), and
 a per-task space in the domain. It compiles out the region set's enforcing path, since
 there is no row to seat. A region build is the reverse: the region set of a task (`MpuSet`), the
-stash and commit, the rounding of arena blocks, and the record of which task reserved each
+load at each switch, the rounding of arena blocks, and the record of which task reserved each
 block (`kernel/mem/ramown.cc`), which on a translating build is the space's own range list.
 
-Both meet in one place. When the scheduler picks the next thread, `switch_book`
-(`kernel/sched/sched.cc`) makes the same two calls on every board:
-`aspace_activate_for(next)` and `thread_regions_apply(next)`. On a region build the first compiles
-to nothing; on a translating build the second does.
+The two are installed at different moments. When the scheduler picks the next thread, `switch_book`
+(`kernel/sched/sched.cc`) calls `aspace_activate_for(next)`, which compiles to nothing on a region
+build. Where the switch lands, `kickos_switch_landed` (`kernel/time/time.cc`) calls
+`thread_regions_load`, which compiles to nothing on a translating build.
 
 ## Stacks and placement
 
@@ -157,7 +156,7 @@ to nothing; on a translating build the second does.
 its task. On a region part a thread's stack is a block of the user
 RAM arena, rounded and aligned so one row covers it. That row is the one thing in the unit that
 belongs to a thread: the other rows are its task's. A switch between two threads of one task
-changes the stack row and nothing else, and a sibling that writes into another's stack faults. A
+gives other words to the stack row alone, and a sibling that writes into another's stack faults. A
 sync object follows the same rule: a mutex
 word or a semaphore on a thread's stack faults any other thread that touches it, one of the
 same task included. An object two threads share belongs in the task's static data or its

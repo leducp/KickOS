@@ -219,21 +219,21 @@ saved frame cannot choose the value the exception return uses.
 `r4`-`r11`, then a hardware frame with `r0` = the argument, `lr` = the return stub, `pc` = the
 entry, `xPSR` = `0x01000000` (the Thumb bit).
 
-**Try it:** PendSV calls `kickos_arch_mpu_commit` right after it has restored the incoming
-thread, so stop there and look at that thread's saved frame. `break *kickos_arch_mpu_commit`,
+**Try it:** PendSV calls `kickos_switch_landed` right after it has restored the incoming
+thread, so stop there and look at that thread's saved frame. `break *kickos_switch_landed`,
 `continue` three times (the hits switch in `root`, then `main`, then `ping`):
 ```
 (gdb) p ((kickos::Thread*)g_arch_current.v_._M_b._M_p)->name
 $1 = "ping", '\000' <repeats 11 times>
 (gdb) p *g_arch_current.v_._M_b._M_p
-$2 = {sp = 536891328, npriv = 1, resting_npriv = 1, stack_lo = 536889488, stack_hi = 536891392, kernel_sp = 536875760}
+$2 = {sp = 536888256, npriv = 1, resting_npriv = 1, stack_lo = 536886416, stack_hi = 536888320, kernel_sp = 536875616}
 (gdb) x/16wx g_arch_current.v_._M_b._M_p->sp
-0x20004fc0:  0x00000000  0x00000000  0x00000000  0x00000000
-0x20004fd0:  0x00000000  0x00000000  0x00000000  0x00000000
-0x20004fe0:  0x00000000  0x00000000  0x00000000  0x00000000
-0x20004ff0:  0x00000000  0x00010443  0x000101cc  0x01000000
+0x200043c0:  0x00000000  0x00000000  0x00000000  0x00000000
+0x200043d0:  0x00000000  0x00000000  0x00000000  0x00000000
+0x200043e0:  0x00000000  0x00000000  0x00000000  0x00000000
+0x200043f0:  0x00000000  0x00010c9d  0x00010a58  0x01000000
 (gdb) info registers psp
-psp  0x20004fe0
+psp  0x200043e0
 ```
 A fresh thread: eight zeros for `r4`-`r11`, then `r0`-`r3` and `r12`, then `lr` =
 `kickos_user_thread_return`, `pc` = `ping`, `xPSR`. `psp` already points 32 bytes up, at the
@@ -417,33 +417,28 @@ deadline.
 [Reference: porting, clock retune](../reference/porting.md)
 
 ### Stop 10: the MPU, or its absence
-**Where:** `arch/arm/common/kickos_arch_mpu_commit_default.cc`, `kickos_arch_mpu_commit`;
-`arch/arm/common/arch_arm_mpu_pmsav7.cc`, `kickos_arm_mpu_program`;
+**Where:** `kernel/include/kickos/thread.h`, `thread_regions_load`;
+`arch/arm/common/arch_arm_mpu_pmsav7.cc`, `kickos_arch_mpu_load`;
 `arch/arm/armv6m/include/kickos/arch/mpu_encoded.h`; `cmake/chip_generate.cmake`,
 `kickos_chip_arm_backend`
 
 The MPU is optional in ARMv6-M, and the two boards sit on either side of that line.
 
 The Cortex-M0 has none. The nRF51 chip file says `unit: none`, the build sets
-`KICKOS_HAVE_MPU` to 0, and the commit PendSV calls after every switch compiles to an empty
-function. Threads are separated by nothing but their own good behaviour, which is what "no
+`KICKOS_HAVE_MPU` to 0, and the region load at the landing of every switch compiles to
+nothing. Threads are separated by nothing but their own good behaviour, which is what "no
 MPU, no privilege ring" means.
 
 The RP2040's Cortex-M0+ has an 8-region MPU. Its register map is the ARMv7-M one (region
 number, base, size-and-attributes), so the chip file names `unit: pmsav6` and
-`kickos_chip_arm_backend` maps that to the same `PMSAV7` backend the reference uses. The commit
-and the shared writer `kickos_arm_mpu_program` run unchanged: rewrite only the descriptors
-whose words changed, each one disabled before its base moves. The rules a grant must meet are
+`kickos_chip_arm_backend` maps that to the same `PMSAV7` backend the reference uses. `kickos_arch_mpu_load` runs unchanged: every descriptor at every
+switch, each one disabled before its base moves. The rules a grant must meet are
 the v7 ones too: a region is a power of two in size, aligned to its size, and where regions
 overlap the highest-numbered one decides (`ARCH_MPU_OVERLAP_HIGHER`).
 
-**Try it:** on the micro:bit, `break *kickos_arch_mpu_commit`, `continue`:
-```
-(gdb) x/i $pc
-=> 0xa32 <kickos_arch_mpu_commit()>:  bx  lr
-```
-The whole commit is one return.
-<!-- unverified: the RP2040 PMSAv6 commit; QEMU has no RP2040 model, so only the micro:bit's empty commit runs here -->
+**Try it:** on the micro:bit, `info functions kickos_arch_mpu_load` finds nothing: the image has no
+such function.
+<!-- unverified: the RP2040 PMSAv6 load; QEMU has no RP2040 model -->
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
 [Reference: invariants, `mpu-apply-on-every-switch-in`](../reference/invariants.md)
@@ -514,7 +509,7 @@ of the illegal instruction. Run it with no debugger and the dump ends with the h
 
 1. In Stop 5, the frame is eight words. Predict what `x/16wx` shows for a thread that is
    blocked in a syscall instead of a fresh one: which words are now non-zero, and where does
-   its stacked `pc` point? Check it by continuing to a later hit of `*kickos_arch_mpu_commit`.
+   its stacked `pc` point? Check it by continuing to a later hit of `*kickos_switch_landed`.
 2. Stop 3 says the lock masks every interrupt. Find, in `PendSV_Handler`, the `cpsid i` that
    does not come from `IrqLock`, read the comment above it, and explain why it is needed even
    though PendSV itself only runs when `PRIMASK` is 0.

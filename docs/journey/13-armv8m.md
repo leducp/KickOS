@@ -83,18 +83,16 @@ is never touched.
 KickOS has no weak symbols. An optional piece of the arch seam has a fallback in an archive
 member of its own, and a backend replaces it by being linked first. The chip file's
 `unit: pmsav8` makes `kickos_chip_arm_backend` add `arch_arm_pmsav8.cc` to the chip's archive,
-but an archive member is only linked if something references it. The reference to
-`kickos_arm_pmsav8_init` in `arch_init` is that anchor:
+but an archive member is only linked if something references it, as `arch_init` does here:
 
 ```c
 void arch_init(void)
 {
 #if KICKOS_HAVE_MPU && KICKOS_ARM_MPU == KICKOS_ARM_MPU_PMSAV8
-    // MUST precede kickos_armv7m_init and MUST NOT be dropped: this reference pulls
-    // the PMSAv8 backend into the link. Without it the build still succeeds, but the
-    // PMSAv7 commit fallback stands and writes RASR values into what is RLAR on v8-M.
+    // MUST NOT be dropped: without it the build still succeeds, with MAIR at its reset value.
     kickos_arm_pmsav8_init();
 #endif
+    dualtimer_clock_init();
     kickos_armv7m_init();
 }
 ```
@@ -105,7 +103,8 @@ memory-attribute table `MPU_MAIR0`: on v8-M a region does not carry its memory t
 a 3-bit index (`AttrIndx`) into eight attribute bytes, and KickOS fills three of them once:
 slot 0 Normal write-back (`0xFF`), slot 1 Device (`0x04`), slot 2 Normal non-cacheable
 (`0x44`). It turns on the MemManage exception, so a protection violation does not escalate to
-HardFault. It leaves the MPU itself disabled: the first context switch's commit enables it.
+HardFault. It disables every descriptor and leaves the MPU itself off: the load of the first context
+switch enables it.
 
 **Try it:** `break kickos_arm_pmsav8_init`, `continue`, `finish`:
 ```
@@ -156,45 +155,39 @@ For `EXC_RETURN`, use a fresh run: `break arch_start`, `continue`, `break PendSV
 **Why, and the contract:** [Book: Context switching and the silicon contract](../book/context-switching-and-the-silicon-contract.md),
 [Reference: porting, context switch and first-thread start](../reference/porting.md)
 
-### Stop 4: the commit, with the MPU off
-**Where:** `arch/arm/common/arch_arm_pmsav8.cc`, `kickos_arch_mpu_commit`
+### Stop 4: the load, with the MPU off
+**Where:** `arch/arm/common/arch_arm_pmsav8.cc`, `kickos_arch_mpu_load`
 
-PendSV calls `kickos_arch_mpu_commit` after the physical swap, exactly as on the reference.
-On the M33 the symbol resolves to the PMSAv8 version, which replaces the PMSAv7 fallback. Two
-things differ from the v7 writer you saw in [Shared memory](06-shared-memory.md).
+`kickos_switch_landed` calls `kickos_arch_mpu_load` after the physical swap, exactly as on the
+reference. On the M33 the symbol resolves to the PMSAv8 version. One thing differs from the v7
+writer you saw in [Shared memory](06-shared-memory.md).
 
-It brackets the whole reprogram with `MPU_CTRL = 0`: this revision gives no way to move one
-descriptor while the MPU is live, so the commit turns the unit off, rewrites, and turns it back
-on with `ENABLE | PRIVDEFENA` (the second bit gives privileged code the default memory map, so
-the kernel needs no region of its own). The v7 writer instead disables one descriptor at a
-time and never turns the unit off. The commit masks interrupts across the window with
-`cpsid i`, because PendSV runs at the lowest priority and the kernel's `BASEPRI` lock is no
-longer held by then.
+It brackets the whole reprogram with `MPU_CTRL = 0`. On v8-M an address that two enabled descriptors
+match faults, in privileged code too, and a descriptor just moved could meet one not yet rewritten. So
+the load turns the unit off, rewrites, and turns it back on with `ENABLE | PRIVDEFENA` (the second bit
+gives privileged code the default memory map, so the kernel needs no region of its own). The v7 writer
+instead disables one descriptor at a time and never turns the unit off. PendSV has masked interrupts
+with `cpsid i` by then, so none runs in the window.
 
-It still writes only what changed. A per-core record `g_mpu_held` remembers the words last
-written, and the loop skips a slot whose two words already stand. The regions of the task take
-slots 0 to 6, and the stack of the running thread takes slot 7 (`ARCH_MPU_STACK_SLOT`):
+The regions of the task take slots 0 to 6, and the stack of the running thread takes slot 7
+(`ARCH_MPU_STACK_SLOT`). All of them are written every time:
 
 ```c
-        struct arch_mpu_slot const* want = stack;
-        if (i != ARCH_MPU_STACK_SLOT)
-        {
-            want = &img->slot[i];
-        }
-        if (not total and held[i].rbar == want->rbar and held[i].rlar == want->rlar)
-        {
-            continue;
-        }
-        reg32(MPU_RNR) = static_cast<uint32_t>(i);
-        reg32(MPU_RBAR) = want->rbar;
-        reg32(MPU_RLAR) = want->rlar;
-        held[i] = *want;
+    for (uint32_t i = 0; i < ARCH_MPU_TASK_SLOTS; i++)
+    {
+        reg32(MPU_RNR) = i;
+        reg32(MPU_RBAR) = image->slot[i].rbar;
+        reg32(MPU_RLAR) = image->slot[i].rlar;
+    }
+    reg32(MPU_RNR) = ARCH_MPU_STACK_SLOT;
+    reg32(MPU_RBAR) = stack->rbar;
+    reg32(MPU_RLAR) = stack->rlar;
 ```
 
 `MPU_RNR` selects the descriptor; `MPU_RBAR` and `MPU_RLAR` are then that descriptor's two words.
 
-**Try it:** `break arch_start`, `continue`, `delete`, `break kickos_arch_mpu_commit`,
-`continue`, `finish`. You are back in `PendSV_Handler`, after the first commit:
+**Try it:** `break arch_start`, `continue`, `delete`, `break kickos_arch_mpu_load`,
+`continue`, `finish`. You are back in `kickos_switch_landed`, after the first load:
 ```
 (gdb) x/wx 0xE000ED94
 0xe000ed94:  0x00000005
@@ -211,10 +204,10 @@ slots 0 to 6, and the stack of the running thread takes slot 7 (`ARCH_MPU_STACK_
 (gdb) x/2wx 0xE000ED9C
 0xe000ed9c:  0x38014943  0x38016921
 (gdb) p/x *g_arch_current.v_._M_b._M_p
-$1 = {sp = 0x38016900, npriv = 0x1, resting_npriv = 0x1, stack_lo = 0x38014ac0, stack_hi = 0x38016940, kernel_sp = 0x38001330, exc_return = 0xfffffffd, splim = 0x38014b28, result = 0x0, result_owed = 0x0}
+$1 = {sp = 0x38016900, npriv = 0x1, resting_npriv = 0x1, stack_lo = 0x38014ac0, stack_hi = 0x38016940, kernel_sp = 0x380012f0, exc_return = 0xfffffffd, splim = 0x38014b28, result = 0x0, result_owed = 0x0}
 ```
 `MPU_CTRL` = 5 (`ENABLE` and `PRIVDEFENA`). Writing `MPU_RNR` from gdb is safe here: the
-commit sets it before every write. Stop 5 decodes the three descriptors in use.
+load sets it before every write. Stop 5 decodes the three descriptors in use.
 
 **Why, and the contract:** [Reference: invariants, `mpu-apply-on-every-switch-in` and `pmsa-reprogram-keeps-the-fixed-rows`](../reference/invariants.md),
 [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md)
@@ -301,7 +294,7 @@ its own entry frame, but not the `{r4-r11, EXC_RETURN}` block PendSV then pushes
 through a general register; the room is that block, rounded to the registers' 8-byte granule.
 So the software guard in `PendSV_Handler` keeps only its upper bound on this core.
 
-**Try it:** run to the end of the first commit as in Stop 4, then:
+**Try it:** run to the end of the first load as in Stop 4, then:
 ```
 (gdb) info registers psp psplim msplim control
 psp            0x38016920
@@ -361,8 +354,8 @@ address the thread touched, one that neither its task's regions nor its stack co
 1. Stop 5 says PMSAv8 needs no power-of-two rounding. Take descriptor 1 (`0x38010000`, 704 bytes)
    and work out whether PMSAv7 could describe it in one region. Then pick a 48 KiB buffer at
    `0x38010000` and answer the same question for both revisions.
-2. In Stop 4, `finish` once more from a later commit, between two threads of the same task.
-   Predict which descriptors the commit actually rewrites, then step through the loop to check.
+2. In Stop 4, `finish` once more from a later load, between two threads of the same task.
+   Predict which descriptors hold other words than before, then read them to check.
 3. Stop 6: `svc_trampoline` moves SP from the thread's stack onto its kernel block, which lies
    below it in memory here, and writes the block's limit beside the move with interrupts
    masked. Say what an interrupt taken between the two instructions would be checked against

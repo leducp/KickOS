@@ -448,10 +448,10 @@ extern "C"
 
 void arch_init(void)
 {
+    // ORDER IS LOAD-BEARING (ERR011573): the fixed MPU rows, which this writes, must be live
+    // before a cache is enabled, since the cache arms the speculation into unbacked space they deny.
+    kickos_armv7m_init();
 #if KICKOS_HAVE_MPU
-    // ORDER IS LOAD-BEARING (ERR011573): the fixed rows must be live before a cache is
-    // enabled, since the cache arms the speculation into unbacked space they deny.
-    kickos_arm_mpu_fixed_init();
     kickos_armv7m_icache_enable();
     // Never on in a build without the MPU, which counts all of its memory as uncached
     // (arch/common/nocache_rule.h).
@@ -472,7 +472,6 @@ void arch_init(void)
         kickos::imxrt1062::enet_gate::boot<r32>(KICKOS_BOARD_ETH0_PHY_RESET_BIT);
     }
 #endif
-    kickos_armv7m_init();
 }
 
 #if KICKOS_HAVE_MPU

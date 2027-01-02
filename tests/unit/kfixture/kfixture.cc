@@ -71,6 +71,9 @@ namespace kickos
         uint32_t g_in_isr_unmasked = 0;
         uint64_t g_now_ns = 0;
         uint64_t g_seat_cost_ns = 0;
+        uint32_t g_loads = 0;
+        void const* g_loaded_stack = nullptr;
+        uint32_t g_loaded_devices = 0;
         uint32_t g_timer_writes = 0;
         uint32_t g_irq_saves = 0;
 
@@ -516,6 +519,9 @@ namespace kickos
             }
 #endif
             g_seat_cost_ns = 0;
+            g_loads = 0;
+            g_loaded_stack = nullptr;
+            g_loaded_devices = 0;
             g_timer_writes = 0;
             g_irq_saves = 0;
             for (int i = 0; i < FIXTURE_DOMAIN_SLOTS; i++)

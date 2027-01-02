@@ -9,7 +9,7 @@
 
 #include <stdint.h>
 
-// Set only by a host gate (tests/unit/mpuskip) that supplies these from its own register model.
+// Set only by a host gate (tests/unit/mpuload) that supplies these from its own register model.
 #ifndef KICKOS_ARM_REGS_FROM_SEAM
 #define KICKOS_ARM_REGS_FROM_SEAM 0
 #endif
@@ -20,7 +20,6 @@ namespace kickos
     {
 #if KICKOS_ARM_REGS_FROM_SEAM
         volatile uint32_t& reg32(uintptr_t addr);
-        void barrier_dmb(void);
         void barrier_dsb(void);
         void barrier_isb(void);
         void wait_for_interrupt(void);
@@ -28,11 +27,6 @@ namespace kickos
         inline volatile uint32_t& reg32(uintptr_t addr)
         {
             return *reinterpret_cast<volatile uint32_t*>(addr);
-        }
-
-        inline void barrier_dmb(void)
-        {
-            __asm volatile("dmb" ::: "memory");
         }
 
         inline void barrier_dsb(void)

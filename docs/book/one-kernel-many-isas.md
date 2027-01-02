@@ -195,7 +195,7 @@ members an ISA must answer are few and map onto the seven questions:
 - privilege and traps: `arch_syscall` is the user-side trap stub
 - the critical section: `arch_irq_save` and `arch_irq_restore`
 - time: `arch_clock_now` reads the clock, and `arch_timer_arm` sets the next deadline
-- protection: `arch_mpu_apply` on a region MPU, the `arch_aspace_*` members on page
+- protection: `kickos_arch_mpu_load` on a region MPU, the `arch_aspace_*` members on page
   tables
 
 Many other members exist, for consoles, caches, multicore and chip services, but

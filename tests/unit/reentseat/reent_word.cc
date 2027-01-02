@@ -88,7 +88,7 @@ namespace
             sched::reschedule(nullptr, lock);
         }
 
-        // The arch, its regions committed, landing the switch.
+        // The arch landing the switch.
         static void land()
         {
             kickos_switch_landed(&sched::current()->ctx);

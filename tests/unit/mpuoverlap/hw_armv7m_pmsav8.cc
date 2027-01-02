@@ -7,8 +7,7 @@
 #undef KICKOS_ARM_MPU
 #define KICKOS_ARM_MPU KICKOS_ARM_MPU_PMSAV8
 #define arch_mpu_encode hw_pmsav8_encode_unused
-#define arch_mpu_apply hw_pmsav8_apply_unused
-#define arch_mpu_apply_now hw_pmsav8_apply_now_unused
+#define kickos_arch_mpu_load hw_pmsav8_load_unused
 #define arch_mpu_encoded hw_pmsav8_encoded
 #define arch_mpu_slot hw_pmsav8_slot
 #define arch_mpu_slot_seated hw_pmsav8_slot_seated

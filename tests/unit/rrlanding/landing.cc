@@ -73,13 +73,13 @@ namespace
     }
 
 #if KICKOS_ARCH_SWITCH_LANDS_LATER
-    // The handler's cost falls before its booking, in the seating. A booked switch lands in a
-    // switcher exception of its own that costs `switch_cost` and that the timer preempts
-    // whenever the comparator comes due first.
+    // A booked switch lands in a switcher exception of its own that costs `switch_cost`, and the
+    // load of the regions, and that the timer preempts whenever the comparator comes due first.
     void timer_interrupt()
     {
         g_in_isr = true;
         kickos_isr_timer();
+        g_now_ns += SLOW_NS;
         g_in_isr = false;
     }
 
@@ -139,7 +139,9 @@ TEST_F(RrLanding, every_rotated_in_thread_runs_the_min_delta_before_its_expiry)
         sched::reschedule(nullptr, lock);
     }
     land(0u);
+#if KICKOS_ARCH_SWITCH_LANDS_LATER
     g_seat_cost_ns = SLOW_NS;
+#endif
 
     for (int turn = 0; turn < TURNS; turn++)
     {

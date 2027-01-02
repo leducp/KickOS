@@ -5,6 +5,7 @@
 
 #include <kickos/arch/arch.h>
 #include "../common/fault_resume.h"
+#include "../common/mpu.h"
 #if defined(__ARM_ARCH_8M_MAIN__)
 #include "../common/regs_v8m.h"
 #endif
@@ -760,6 +761,9 @@ void kickos_armv7m_ccr_init(void)
 
 void kickos_armv7m_init(void)
 {
+#if KICKOS_HAVE_MPU && KICKOS_ARM_MPU == KICKOS_ARM_MPU_PMSAV7
+    kickos_arm_mpu_init();
+#endif
     reg32(SCB_SHCSR) |= SHCSR_USGFAULTENA | SHCSR_BUSFAULTENA;
 #if defined(__ARM_ARCH_8M_MAIN__)
     // BXNS and BLXNS need no privilege, so Non-secure state is left with no privilege and no

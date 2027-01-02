@@ -496,7 +496,7 @@ x86_64 and the sim) it reads the cell below the thread pointer, x86_64 at `%fs:-
 the image's thread_locals, which lie between the two. Elsewhere (the Cortex-M,
 RV32 and RX builds) it reads `_impure_ptr`, one word per image, which the image header names
 (`reent_seat`). The kernel writes the incoming thread's state into that word on every switch, where
-the switch lands, after the incoming thread's regions are committed (`reent_seat`, called from
+the switch lands, after the incoming thread's regions are loaded (`reent_seat`, called from
 `kickos_switch_landed`): the outgoing thread's map may hold the word read-only. So the word is
 correct only while one core runs the threads sharing it, and `kernel/thread/reent.cc` refuses the
 build on an arch that does not define `KICKOS_ARCH_SWITCH_LANDS_LATER` or that translates. **A new
@@ -1036,7 +1036,7 @@ A chip whose protection unit checks other bus masters than the core defines
 `void arch_dma_confine(uintptr_t device, uintptr_t base, size_t size)`. The boot of a board without an MMU calls it once for
 each device of the composition's `dma`, with the block it just set aside, before any task runs. The chip gives the bus
 master behind `device` read and write there and nothing elsewhere, for good, and does nothing for a device it cannot hold.
-What it programs is in no task's set: the commit of a switch leaves it alone. The fallback does nothing.
+What it programs is in no task's set: the load at a switch leaves it alone. The fallback does nothing.
 
 `mk64f` holds the ENET, the only bus master a task can turn on there: region descriptor 11 of the SYSMPU is its own, and
 the commit writes 1 to 10.
@@ -2398,7 +2398,7 @@ A software-doorbell dispatcher (sim, rv32imac, rv64imac, rxv3, xtensa) only demu
 physical source and calls `kickos_isr_irq(line)`; it adds no masking of its own, since the
 handler tier owns masking and a tier-2 binding has no re-arm path to undo it.
 
-### MPU commit
+### MPU load
 
 - What a switch loads is two records: the image of the incoming thread's task, seven descriptors
   (`ARCH_MPU_TASK_SLOTS`), and the one descriptor of its own stack. Both hold register words, encoded when
@@ -2406,24 +2406,26 @@ handler tier owns masking and a tier-2 binding has no re-arm path to undo it.
   number of the stack's slot, `ARCH_MPU_STACK_SLOT`: where the number decides an overlap it is the one that
   loses, so 0 on PMSAv7, above the chip's fixed rows, and 7 on the PMP. The task's take the other
   numbers in order.
-- `arch_mpu_apply` stashes the two at the switch decision and `kickos_arch_mpu_commit` programs
-  it in the switch epilogue: until the registers
-  are swapped the outgoing thread still runs, and under the incoming set it would fault on its own stack. The stash is one cell, so a
-  commit that is not a switch's (a self-grant) goes through `arch_mpu_apply_now`, which puts a
-  booked image back.
-- The commit is called only where a switch lands, never on the return a timer or a system call shares.
-- It runs with interrupts off, or an interrupt meets half a set. Arm's commit raises PRIMASK itself; on RX and
-  rv32imac the switch path is masked already. A port never enables interrupts inside the trap for it.
-- A commit writes only the descriptors whose words differ from a per-backend record of the
-  last write. The record holds words, not the image pointer, and every path that programs or
-  suspends a descriptor outside a commit clears it first (`kickos_arm_mpu_fixed_init`,
-  `kickos_arm_pmsav8_init`, the K64F and RXv3 one-shots); `tests/static/check_mpu_record.sh`
-  holds the class. The record is per core where the MPU is banked per core (ARM) and per chip
-  for the SYSMPU. The PMSAv7 diff is unrolled slot by slot. The rv32 PMP commit writes every
-  entry; rv64imac, armv8a, x86_64, the LX6 and the sim hold no record.
-- `arch_mpu_apply_now` reaches the calling core's unit alone, so `arch/common/arch_mpu_stash.cc` refuses the
-  build of a kernel of several cores over an MPU: a port of such a chip first has a grant load the unit of
-  each core that runs a thread of the task.
+- `kickos_arch_mpu_load(image, stack)` writes them, every descriptor at every call, whatever the unit holds,
+  so a switch takes the same time whoever ran before. It ends with what the core needs for the set to be in
+  force before the return to the thread.
+- An arch with a region unit installs the incoming context later than `arch_switch`, and defines
+  `KICKOS_ARCH_SWITCH_LANDS_LATER`, because the kernel loads the regions only where the switch lands.
+- The switch path never calls it. It calls `kickos_switch_landed` with the context it installed, and the
+  kernel loads the regions of that context's thread: until the registers are swapped the outgoing thread
+  still runs, and under the incoming set it would fault on its own stack. A newer booking may have moved
+  the scheduler's current thread by then, which is why the landed context decides.
+- A call that changes the running thread's own set (a self-grant) loads it at once. A switch booked behind it
+  keeps its own regions, as nothing was recorded for it.
+- Both run with interrupts off, or an interrupt meets half a set. The load has no mask of its own.
+- What the unit needs once is done at boot, before the first load. PMSAv7 is enabled there, with every slot
+  above the chip's fixed rows disabled (`kickos_arm_mpu_init`), and so are the SYSMPU and the RX MPU. PMSAv8
+  is off until the first load, and off during each one.
+- The load reaches the calling core's unit alone, and `kernel/time/time.cc` refuses the build of a kernel of
+  several cores on an arch that defines `KICKOS_ARCH_SWITCH_LANDS_LATER`: a port of such a chip first has a
+  grant load the unit of each core that runs a thread of the task.
+- The sim's load is `mprotect` calls. Its `arch_switch` opens the whole arena, as the swap runs on both
+  threads' stacks, and the load closes it, or the return of the system call the thread is in.
 - Each region backend refuses a part too narrow for a full task set and a stack: PMSAv7 and PMSAv8
   at boot, RXv3 at build.
 
@@ -2979,13 +2981,8 @@ abandoned (the system never returns to boot).
   one-deep and fires at the next `unmask`. `arch_irq_clear_pending` (ICPR) is the
   explicit discard, used at first-arm to drop pre-registration garbage.
 - **MPU** -- the shared ARMv7-M **PMSA** backend (`arch_arm_mpu_pmsav7.cc`) provides per-domain
-  enforcement at M2. `arch_mpu_apply` only **stashes** the incoming region set and is a PLAIN,
-  non-overridable definition shared by every ARM backend; `kickos_arch_mpu_commit` (fallback TU
-  `arch/arm/common/kickos_arch_mpu_commit_default.cc`) / `kickos_arm_mpu_program` **program the
-  hardware** from the PendSV switch epilogue, after the physical swap (the deferred-commit seam). A chip with a non-PMSAv7 MPU defines the commit, never
-  `arch_mpu_apply` (K64F SYSMPU, RP2350 PMSAv8). `arch_mpu_apply_now` is the entry for the one
-  commit that is NOT a switch's, `kos_mem_self_grant`: it programs the set at once and leaves
-  the stash to the switch that booked it (`invariants.md`, `mpu-apply-on-every-switch-in`).
+  enforcement at M2. `kickos_arch_mpu_load` programs the hardware where the switch lands, after the
+  physical swap (*MPU load*). A chip with a non-PMSAv7 MPU defines its own (K64F SYSMPU, RP2350 PMSAv8).
   `arch_mpu_region_encodable` bounds a grant to what the backend can describe.
 - **Rule 7 reserved blocks (M4)** -- an enforcing chip MUST state `arch_reserved_blocks`, through
   its chip file's `owner: kernel` devices (or `reserved: none`, which the host tool otherwise
@@ -3032,10 +3029,10 @@ symbol, and both are the fastest path to a correct backend for the next part in 
 the chip fixed rows included (`boards.md`, *Every PMSAv7 board*). PMSAv8 enables it without
 `HFNMIENA`, so the MPU is off inside those handlers there and the default memory map applies. The PMSAv7
 reprogram keeps the MPU on and leaves switched slot `j` unmapped only between its `MPU_RASR = 0`
-and its rewrite; the PMSAv8 commit writes `MPU_CTRL = 0` and reprograms with the MPU off. Both run
-privileged with interrupts masked (`cpsid i`), on the PRIVDEFENA background. `kickos_arm_pmsav8_init`
+and its rewrite; the PMSAv8 load writes `MPU_CTRL = 0` and reprograms with the MPU off. Both run
+privileged with interrupts masked, on the PRIVDEFENA background. `kickos_arm_pmsav8_init`
 refuses fixed rows (invariant `pmsa-reprogram-keeps-the-fixed-rows`), so a PMSAv8 part that needs one,
-an anti-speculation wrap or a locked-down aperture, first needs a commit that keeps the MPU on.
+an anti-speculation wrap or a locked-down aperture, first needs a load that keeps the MPU on.
 
 ### ARMv8-M PMSAv8 (Cortex-M33: `rp2350`, and the next nRF5340 / STM32U5 / STM32H5)
 
@@ -3129,10 +3126,9 @@ ARMv8-M part: Mainline is a superset of v7-M for everything the arch layer touch
 critical section, DWT, SysTick, NVIC, PendSV/SVCall -- so a new arch would duplicate a large,
 identical backend to swap one file. The chip reuses `armv7m` verbatim and opts into PMSAv8
 through its chip file's `pmsav8` unit (`KICKOS_ARM_PMSAV8_SOURCE`), which pulls the PMSAv8 TU into
-the chip library so the v7-M commit and encoder are never extracted. A v7-M chip's unit never adds
+the chip library so the v7-M encoder is never extracted. A v7-M chip's unit never adds
 it and its fallback stands. Selection is by presence-in-link, not by an `#ifdef` fork inside one
-function -- and the overridden symbol is `kickos_arch_mpu_commit` (the deferred-commit seam),
-never `arch_mpu_apply`, which stays the shared stash. The PMSAv8 TU enters the link only at
+function. The PMSAv8 TU enters the link only at
 `KICKOS_HAVE_MPU=1`. A flat build of the same chip programs no region, and still admits any window
 that is a multiple of 32 bytes on a 32-byte boundary, as the enforcing one does.
 
@@ -3383,9 +3379,8 @@ save-frame, deferred switch.
   implemented, a U-mode access with no matching entry FAULTS (unlike ARM, where
   unprivileged is unrestricted until the MPU clamps). So without this, an
   unprivileged thread can't fetch its first instruction. Per-task PMP enforcement
-  landed at **M2**: `arch_mpu_apply` stashes the incoming set on switch-in and
-  `kickos_arch_mpu_commit` programs the data and stack PMP entries (0..7, NAPOT) from the `.Lswitch` epilogue after the
-  physical swap (the deferred-commit seam) (+ `arch_mpu_region_encodable` for the grant check). The user code window is not in a task's set: `kickos_rv32_init` writes it once as a TOR pair (entry 8 OFF at the first image's code, entry 9 TOR, R and X, at the end of the last image's), turns off every entry the kernel does not program (1 to 7 until the first commit, and 10 to 15), reads them all back, and refuses the boot when the code window did not take or an entry did not clear: a core with fewer entries ignores the writes, and an entry a boot stage locked refuses them until reset. `arch_mpu_code_window_holds` lets the kernel's pointer checks accept a range inside it. **Enforced on qemu-riscv
+  landed at **M2**: `kickos_arch_mpu_load` programs the data and stack PMP entries (0..7, NAPOT) where the
+  switch lands, after the physical swap (+ `arch_mpu_region_encodable` for the grant check). The user code window is not in a task's set: `kickos_rv32_init` writes it once as a TOR pair (entry 8 OFF at the first image's code, entry 9 TOR, R and X, at the end of the last image's), turns off every entry the kernel does not program (1 to 7 until the first load, and 10 to 15), reads them all back, and refuses the boot when the code window did not take or an entry did not clear: a core with fewer entries ignores the writes, and an entry a boot stage locked refuses them until reset. `arch_mpu_code_window_holds` lets the kernel's pointer checks accept a range inside it. **Enforced on qemu-riscv
   and on the ESP32-C6**, whose peripherals also need its APM opened (`architecture.md`). No F/D extension -> soft-float, so the switch banks no FP.
 - **`gp` anchor for full-C++ under MPU** -- RISC-V small-data addresses globals as
   `gp + imm` from one `__global_pointer$`. For a full-C++ app under per-domain
@@ -3468,9 +3463,8 @@ STM32 chips reuse the `mps2`/`mk64f`/`rp2040` patterns.
 
 Hardware MPU enforcement is **done** (M2): the cross-domain trap is silicon-proven on SYSMPU,
 PMSAv6-M/v7/v8, RISC-V PMP and the RX MPU. For a new port that means enforcement is part of the
-seam you implement, not a later milestone -- `arch_mpu_apply` (stash at the switch decision),
-`kickos_arch_mpu_commit` (program from the switch epilogue, after the physical swap),
-`arch_mpu_apply_now` (program a set at once WITHOUT becoming the stash, for the self-grant),
+seam you implement, not a later milestone -- `arch_mpu_encode` and `arch_mpu_encode_stack`,
+`kickos_arch_mpu_load` (program a set now: where a switch lands, and for a self-grant),
 `arch_mpu_region_encodable`, and `arch_reserved_blocks`, which a chip file generates from its
 `owner: kernel` devices, the host tool refusing a protecting file that marks none and does not say
 `reserved: none`, and which a chip without one defines, with no fallback TU, so omitting it is a link

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // ARM PMSA fixed-region seam. A chip may declare THREAD-INVARIANT MPU regions, programmed ONCE at
-// init into the LOW descriptor slots; the per-thread grants (kickos_arm_mpu_program) sit ABOVE
+// init into the LOW descriptor slots; the per-thread grants (kickos_arch_mpu_load) sit ABOVE
 // them and override the fixed background (PMSAv7: highest-numbered region wins). The rows carry
 // raw PMSAv7 base+RASR so a chip can encode AP/type values (no-access, priv-RO, Device,
 // Strongly-ordered) the portable R/W/X/DEV vocabulary cannot.
@@ -24,10 +24,10 @@ extern "C"
     // Weak chip hook: the chip's always-present regions, in the LOW slots. Defaults to none.
     size_t kickos_arm_mpu_fixed(struct kickos_arm_mpu_fixed_region const** out);
 
-    // Programs the fixed regions into slots [0, k), enables the MPU and records k so
-    // kickos_arm_mpu_program offsets per-thread grants above it. From the chip's arch_init,
-    // BEFORE the cache enable and the scheduler start.
-    void kickos_arm_mpu_fixed_init(void);
+    // PMSAv7: writes the fixed regions, disables every other slot and enables the MPU for good. The
+    // first step of the core's bring-up, which a chip with fixed rows calls before it enables a
+    // cache.
+    void kickos_arm_mpu_init(void);
 }
 
 #endif

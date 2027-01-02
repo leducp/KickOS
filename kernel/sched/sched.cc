@@ -399,9 +399,8 @@ namespace kickos
             }
             seat_running(next, me);
             next->switch_count.store(next->switch_count.load() + 1u);
-            // What the incoming thread may touch is installed here and nowhere else.
+            // What the incoming thread may touch: its space here, its regions where the switch lands.
             (void)aspace_activate_for(next);
-            thread_regions_apply(next);
 #if KICKOS_KERNEL_CORES > 1
             if (displaced != nullptr)
             {
@@ -498,8 +497,7 @@ namespace kickos
             {
                 *slain_name = bad->name;
             }
-            // A switch booked before the trap has already moved `current` off the offender
-            // and stashed the incoming thread's regions.
+            // A switch booked before the trap has already moved `current` off the offender.
             if (k.current(cpu) == bad)
             {
                 return claim_current(cpu, lock);
@@ -749,7 +747,6 @@ namespace kickos
             {
                 aspace_install_boot();
             }
-            thread_regions_apply(first);
             ktime_seat(first, lock);
 #if KICKOS_KERNEL_CORES > 1
             // A core that starts declines what it holds below `first`, and its level falls from

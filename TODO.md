@@ -79,10 +79,6 @@ another test red, or the entry says what is lost.
       it is held; a console driver's own prints while its task owns the UART; an ordinary line the
       console ring cannot take; and a fault handler that reads the clock between the anchor stores of
       a retune reads a torn anchor.
-- [ ] **The PMSAv7 record is per core but its slot base is not.** `mpu_held_invalidate` clears one
-      core's record, while `g_fixed_count` and `g_mpu_stash` are one per chip
-      (`arch/arm/common/arch_arm_mpu_pmsav7.cc`, `arch/common/arch_mpu_stash.cc`). Trigger: a multicore
-      PMSAv7 chip with fixed regions. Make both per core, or refuse that build.
 - [ ] **A clock retune is a one-core operation, and nothing refuses it above one core** (`cpu_clock_set`,
       `kernel/time/clock_select.cc`). Refuse the build of a chip that defines `arch_cpu_clock_set` under a
       kernel of several cores, until a barrier across cores and a timer re-arm on each exist.

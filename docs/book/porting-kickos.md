@@ -159,7 +159,7 @@ depth on RISC-V, from the trap vector to the first silicon chip.
 **What KickOS chose** is the third, as small as it can be.
 `arch/include/kickos/arch/arch.h` lists every operation the kernel may ask of the
 hardware: `arch_switch`, `arch_irq_save` and `arch_irq_restore`, `arch_clock_now`
-and `arch_timer_arm`, `arch_mpu_apply`, and the rest. Each one names a *concept*,
+and `arch_timer_arm`, `kickos_arch_mpu_load`, and the rest. Each one names a *concept*,
 not a mechanism. `arch_switch` means "make this thread run next". It does not say
 "pend PendSV" or "write the CLINT". The kernel in `kernel/` names no ISA, no
 register and no descriptor format. Above the seam, everything is shared. Below it,

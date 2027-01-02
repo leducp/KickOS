@@ -5,8 +5,7 @@
 // U-mode access, and one no entry matches is refused.
 
 #define arch_mpu_encode hw_rv32imac_encode_unused
-#define arch_mpu_apply hw_rv32imac_apply_unused
-#define arch_mpu_apply_now hw_rv32imac_apply_now_unused
+#define kickos_arch_mpu_load hw_rv32imac_load_unused
 #define arch_mpu_encoded hw_pmp_encoded
 #define arch_mpu_slot hw_pmp_slot
 #define arch_mpu_slot_seated hw_pmp_slot_seated

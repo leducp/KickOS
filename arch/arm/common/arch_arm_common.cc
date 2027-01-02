@@ -262,9 +262,6 @@ void arch_timer_disarm(void)
     reg32(SCB_ICSR) = ICSR_PENDSTCLR;
 }
 
-// --- MPU ---------------------------------------------------------------------
-// The stash and the two apply entries are arch/common/arch_mpu_stash.cc.
-
 // --- Interrupt controller (NVIC) --------------------------------------------
 [[gnu::hot]]
 void arch_irq_mask(int line)

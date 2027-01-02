@@ -3,7 +3,7 @@
 
 // Lone-TU fallback (arch/CMakeLists.txt states the rule): exactly one symbol, so a backend
 // definition keeps this archive member unextracted. PMSAv7 region encoding; a chip with a
-// different MPU or a v8-M core defines its own arch_mpu_encode beside its own commit.
+// different MPU or a v8-M core defines its own arch_mpu_encode beside its own load.
 
 #include <kickos/arch/arch.h>
 

@@ -91,7 +91,7 @@ namespace kickos
     void reent_prime(void* home, size_t image);
 
 #if not KICKOS_REENT_PER_THREAD
-    // Runs on EVERY switch, after the incoming regions are committed: `t`'s state into the word
+    // Runs on EVERY switch, after the incoming regions are loaded: `t`'s state into the word
     // its task caches for its image (Task::reent_seat).
     void reent_seat(Thread const* t);
 #endif

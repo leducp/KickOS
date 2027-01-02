@@ -341,18 +341,9 @@ trap_entry:
     la      t2, g_arch_next
     lw      t3, 0(t2)               /* t3 = incoming ctx* */
     sw      t3, 0(t0)               /* g_arch_current = incoming */
-    lw      sp, 0(t3)               /* sp = incoming->sp */
 #if KICKOS_TELEMETRY
     lw      s1, 4(t3)               /* to_tid = incoming->trace_tid */
 #endif
-#if KICKOS_TELEMETRY
-    mv      a0, s0
-    mv      a1, s1
-    call    kickos_trace_switch_done
-#endif
-    /* Deferred PMP commit: after the physical swap and before mret, with MIE=0, so it is
-       atomic with the swap. Every caller-saved clobber is reloaded by .Lrestore. */
-    call    kickos_arch_mpu_commit
     j       .Lland
 
 /* --- ecall. The frame keeps the USER mstatus (MPP = caller priv) for the eventual return. */
@@ -378,16 +369,10 @@ trap_entry:
     lw      t2, 0(t1)               /* t2 = outgoing ctx* (the caller) */
     sw      sp, 0(t2)               /* outgoing->sp = this frame */
     sw      a0, 0(t1)               /* g_arch_current = incoming */
-    lw      sp, 0(a0)               /* sp = incoming->sp */
 #if KICKOS_TELEMETRY
-    /* The decoder checks from == previous.to, so every physically swapped pair must emit
-       one. */
-    lw      a1, 4(a0)               /* to_tid = incoming->trace_tid */
-    lw      a0, 4(t2)               /* from_tid = outgoing->trace_tid */
-    call    kickos_trace_switch_done
+    lw      s0, 4(t2)               /* from_tid = outgoing->trace_tid */
+    lw      s1, 4(a0)               /* to_tid = incoming->trace_tid */
 #endif
-    /* Deferred PMP commit, the same seam as .Lswitch. */
-    call    kickos_arch_mpu_commit
     j       .Lland
 .Lecall_slow:
     lw      a0, F_A0(sp)            /* nr */
@@ -423,7 +408,8 @@ svc_trampoline:
     sw      t0, F_MEPC(sp)
     j       .Lrestore
 
-/* --- A booked switch lands, sp on the incoming frame. The landing is C with a frame, so it
+/* --- A booked switch lands: the landing loads the incoming thread's regions, MIE=0 from the
+   swap to the mret, and .Lrestore reloads every register it clobbers. It is C with a frame, so it
    runs on the trap stack, which no path to this label holds a frame on: no class prices it on
    the incoming thread's stack. */
 .Lland:
@@ -438,6 +424,13 @@ svc_trampoline:
     csrw    0x042, zero             /* ucause */
 #endif
     csrr    sp, mscratch            /* the trap-stack top */
+#if KICKOS_TELEMETRY
+    /* s0 the outgoing trace_tid, s1 the incoming. The decoder checks from == previous.to, so
+       every physically swapped pair must emit one. */
+    mv      a0, s0
+    mv      a1, s1
+    call    kickos_trace_switch_done
+#endif
     la      t0, g_arch_current
     lw      a0, 0(t0)
     call    kickos_switch_landed
@@ -536,9 +529,6 @@ svc_trampoline:
     la      t0, g_arch_current
     lw      t1, 0(t0)              /* outgoing ctx* = the offender, read before the swap */
 #if KICKOS_TELEMETRY
-    /* The swap is physical, so it emits: kicktrace.py's verify() requires each SWITCH `from`
-       to equal the previous `to`. s0/s1 survive the call, and .Lrestore reloads every
-       caller-saved register from the frame. */
     lw      s0, 4(t1)              /* from_tid = the offender's trace_tid */
     lw      s1, 4(a0)              /* to_tid */
 #endif
@@ -547,13 +537,6 @@ svc_trampoline:
     la      t0, g_clint_msip
     lw      t0, 0(t0)
     sw      zero, 0(t0)
-    lw      sp, 0(a0)              /* the incoming frame, so the commit pushes under it */
-#if KICKOS_TELEMETRY
-    mv      a0, s0                 /* a0 is dead once sp and g_arch_current are set */
-    mv      a1, s1
-    call    kickos_trace_switch_done
-#endif
-    call    kickos_arch_mpu_commit
     j       .Lland
 
 /* --- Unhandled exception. mcause/mepc/mtval/mstatus are still live, no trap having been
@@ -585,17 +568,11 @@ svc_trampoline:
 arch_start:
     la      t0, g_arch_current
     sw      a1, 0(t0)               /* g_arch_current = first */
-    mv      t0, a1                  /* preserve first ctx* across the sp load */
-    lw      sp, 0(t0)               /* sp = first->sp (fabricated frame) */
 #if KICKOS_TELEMETRY
-    lw      a1, 4(t0)               /* to_tid = first->trace_tid */
-    li      a0, 0xFFFF              /* from = no-thread (decoder's first-switch) */
-    call    kickos_trace_switch_done   /* sp (callee-saved) survives */
+    li      s0, 0xFFFF              /* from = no-thread (decoder's first-switch) */
+    lw      s1, 4(a1)               /* to_tid = first->trace_tid */
 #endif
-    /* Deferred PMP commit, the same seam as .Lswitch. MIE is still 0 here; the fabricated
-       mstatus enables it on the mret. */
-    call    kickos_arch_mpu_commit
-    j       .Lland
+    j       .Lland                  /* MIE still 0: the fabricated mstatus sets it on the mret */
 
 /* kickos_panic_stack_enter(msg, file, line, top): leave the interrupted stack for the
    reporter's own (arch.h). a0-a2 pass through untouched; a3 is the seat.

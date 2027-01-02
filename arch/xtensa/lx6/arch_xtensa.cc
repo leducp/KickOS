@@ -736,23 +736,6 @@ void arch_timer_disarm(void)
 }
 
 // --- MPU: nothing to program on LX6 ------------------------------------------
-void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
-{
-    (void)regions;
-    (void)n;
-    (void)image;
-    (void)stack;
-}
-
-void kickos_arch_mpu_commit(void) {}
-
-void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
-{
-    arch_mpu_apply(regions, n, image, stack);
-}
-
 static_assert(KICKOS_CHIP_REGION_GRANULE == 0, "the chip file states a region unit LX6 has none of");
 
 // Advisory: it feeds the admission arithmetic, never a register.

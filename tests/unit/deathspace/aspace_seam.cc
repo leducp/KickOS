@@ -129,6 +129,7 @@ extern "C"
     // kernel/mem/aspace.cc writes a core's root only when its own record of that core differs.
     void arch_aspace_activate(struct arch_aspace* space)
     {
+        kickos::testfix::g_now_ns += kickos::testfix::g_seat_cost_ns;
         uint32_t const core = arch_cpu_id();
         if (core < KICKOS_NUM_CORES)
         {

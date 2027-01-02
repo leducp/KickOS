@@ -120,8 +120,8 @@ so on. Those are the SIMD registers, and gdb will print a register instead of yo
 | Reset loads SP and PC from the vector table | `_start` sets SP itself; the level it entered at is checked |
 | One flat physical address space | Two halves: kernel high (TTBR1), user low (TTBR0, per task) |
 | The kernel reaches all RAM through the privileged background region | The kernel reaches all RAM through a direct map in the high half |
-| A task's region set and the thread's stack row, encoded and stashed | A task's page-table root |
-| The regions are committed in `PendSV_Handler` | `TTBR0_EL1` is written in `switch_book` |
+| A task's region set and the thread's stack row, encoded | A task's page-table root |
+| The regions are loaded in `PendSV_Handler` | `TTBR0_EL1` is written in `switch_book` |
 | `SVC_Handler` and `svc_trampoline` | Vector slot 0x400, `kickos_armv8a_el0_sync_entry` |
 | The kernel copies with a plain `memcpy` | The kernel copies through `arch_aspace_acquire`, a kernel alias |
 | A self-grant adds a region to the task's set | A self-grant maps pages in the task's space |
@@ -474,22 +474,18 @@ seam), [Book: Privilege is three axes](../book/privilege-is-three-axes-not-one-b
 `aspace_activate_for`, `seat`; `arch/arm64/armv8a/aspace_armv8a.cc`, `arch_aspace_activate`,
 `write_ttbr0`
 
-Here is the place where the ONE abstraction is easiest to see. The scheduler installs what the
-incoming thread may touch with two lines, the same two lines on every board:
+The scheduler installs the incoming thread's space with one line, the same on every board:
 
 ```
-            // What the incoming thread may touch is installed here and nowhere else.
             (void)aspace_activate_for(next);
-            thread_regions_apply(next);
 ```
 
-`sched::start` has the same pair for the first thread. On the Cortex-M build,
-`aspace_activate_for` is an inline that returns null, and `thread_regions_apply` reaches
-`arch_mpu_apply`, which stashes the task's encoded region set and the thread's stack row. The
-hardware is programmed later, in `PendSV_Handler`, by `kickos_arch_mpu_commit`: at the physical
-switch, not at the decision. On this build it is the other way round. `thread_regions_apply`
-compiles to nothing, because the board has no region unit to drive (`KICKOS_REGION_UNIT` is 0), and
-`aspace_activate_for` does the work.
+`sched::start` has the same one for the first thread. On the Cortex-M build,
+`aspace_activate_for` is an inline that returns null. What the thread may touch is loaded later
+there, in `PendSV_Handler`, by `kickos_switch_landed`: at the physical switch, not at the decision.
+On this build it is the other way round. `thread_regions_load` compiles to nothing, because the
+board has no region unit to drive (`KICKOS_REGION_UNIT` is 0), and `aspace_activate_for` does the
+work.
 
 `aspace_activate_for` finds the thread's task space. `seat` compares it with the space this core
 last installed (`g_current`) and returns at once when they are the same, which is the common case:
@@ -806,8 +802,7 @@ backend:
 ```
 
 On the region backend, `task_self_grant` adds one region to the task's set and loads it at once
-with `MpuSet::apply_now` (not the stash of Stop 7: the caller's next instruction may touch the
-memory). On this backend, `self_grant_call` works in passes, so that a large grant does not hold
+with `thread_regions_load` (the caller's next instruction may touch the memory). On this backend, `self_grant_call` works in passes, so that a large grant does not hold
 interrupts off for long. In each pass `aspace_self_grant` checks that the range is one this task reserved, then
 calls `arch_aspace_map` on the task's space, which edits the page tables of Stop 6. The result is
 the same on both: when the call returns, every thread of the task reaches the memory, and no thread
@@ -930,7 +925,7 @@ that stays inside one task.
 `arch/arm64/armv8a/aspace_armv8a.cc`, `arch_aspace_unmap`, `invalidate_page`, `invalidate_all`,
 `edits_done`, `arch_aspace_destroy`; `kernel/mem/ustack.cc`, `ustack_free`
 
-On the Cortex-M, a region that leaves a set is gone from the MPU once the next commit has run: the
+On the Cortex-M, a region that leaves a set is gone from the MPU once the next load has run: the
 unit remembers nothing else. A page table needs two more steps, because the TLB and
 the walk caches remember. After the descriptor store, the stale translation must be dropped:
 

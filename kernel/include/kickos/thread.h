@@ -564,11 +564,12 @@ namespace kickos
         return t->task->set;
     }
 
-    // Loads what `t` may touch, at a switch to it.
-    inline __attribute__((always_inline)) void thread_regions_apply([[maybe_unused]] Thread const* t)
+    // Loads what the running thread `t` may touch: where the switch to it lands, or once a call of
+    // its own changed the set. Masked.
+    inline __attribute__((always_inline)) void thread_regions_load([[maybe_unused]] Thread const* t)
     {
 #if KICKOS_REGION_UNIT
-        thread_regions(t).apply(&t->stack_slot);
+        thread_regions(t).load(&t->stack_slot);
 #endif
     }
 

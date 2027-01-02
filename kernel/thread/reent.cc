@@ -16,7 +16,7 @@
 #error "the switch seats one word directly, which only a region backend's kernel can write"
 #endif
 #if not KICKOS_REENT_PER_THREAD and not KICKOS_ARCH_SWITCH_LANDS_LATER
-#error "the word is seated where the switch lands, after the incoming regions are committed"
+#error "the word is seated where the switch lands, after the incoming regions are loaded"
 #endif
 
 namespace kickos
