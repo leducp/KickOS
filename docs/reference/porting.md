@@ -1329,15 +1329,15 @@ is what `sim` does.
 
 1. **The body must be a couple of instructions.** Inlining trades a call for a copy at every
    site, so a body with a branch or a read-modify-write costs more flash than the call it
-   removes. ARMv7-M `arch_irq_save` carries the nested-lock test and the DSB+ISB the BASEPRI
-   raise needs, and RXv3 `arch_irq_restore` has to splice the IPL field back into a
-   read-back PSW; both stay out of line. The sim's pair is a `sigprocmask` and stays out of
+   removes. RXv3 `arch_irq_restore` has to splice the IPL field back into a read-back PSW, so
+   it stays out of line. The sim's pair is a `sigprocmask` and stays out of
    line whatever its size.
 2. **The body must need nothing from the arch's private register headers.** `regs.h` is
    arch-internal and is not on the porting include path, so a value the inline body needs has
    to have its single home on the public arch include path -- and hoisting a register-band
-   constant there to inline one body is the wrong trade. That is the second reason ARMv7-M
-   `arch_irq_save` (`PRIO_LOCK_BASEPRI`) and the RXv3 pair (`PSW_IPL_MASK`) stay out of line.
+   constant there to inline one body is the wrong trade. That is the second reason
+   the RXv3 pair (`PSW_IPL_MASK`) stays out of line. ARMv7-M's `arch_irq_save` writes its one
+   value as a literal, which `arch_armv7m.cc` checks against `PRIO_LOCK_BASEPRI`.
 
 **Guard the header on the compiler's own ISA predefine.** A host unit fixture can carry an
 arch's include directory while answering this seam with a definition of its own
@@ -2368,8 +2368,8 @@ restores `sstatus` before `sepc` and returns by `sret`.
   accepted: armv7m `PRIO_DEVICE` (0x30)
   at or above `PRIO_LOCK_BASEPRI` (0x20), rx `IPL_DEVICE` (4) below `IPL_LOCK` (12), xtensa
   levels 1-3.
-- armv7m follows the BASEPRI raise with DSB+ISB; RX `MVTIPL` and xtensa `RSIL` are
-  self-synchronizing.
+- A raise needs no barrier after it: armv7m's `MSR BASEPRI_MAX` (DDI0403E.e B5.2.3, DDI0553B.y
+  RXHHC), RX `MVTIPL` and xtensa `RSIL`.
 - The deferred switch sits at the lowest active priority and below the lock: armv7m
   `PRIO_PENDSV` (0xF0), rx `IPL_PENDSW` (1), xtensa the level-1 exit.
 - `arch_switch` may return before the swap, so the scheduler never assumes the swap happened.
@@ -2965,8 +2965,7 @@ abandoned (the system never returns to boot).
   IRQs must be configured >= 0x30, so the lock masks all of them while leaving a
   future 0x00/0x10 zero-latency band unmaskable. ARMv6-M has no BASEPRI, so `armv6m` uses
   PRIMASK (`cpsid i`, `arch/arm/armv6m/include/kickos/arch/irq_inline.h`).
-  The unmask is inline (`arch/arm/armv7m/include/kickos/arch/irq_inline.h`), the raise is
-  not; *The critical section* above says why.
+  Both halves are inline (`arch/arm/armv7m/include/kickos/arch/irq_inline.h`).
 - **Monotonic clock** = a per-chip counter, never the DWT. `arch_clock_now` has no armv7m
   default, so each chip reads its own source: the CMSDK dual timer's first counter on `mps2`
   and `an505`, a free-running timer on silicon (TIM2 on `stm32f411`, the PIT on `mk64f`, the GPT on

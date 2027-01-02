@@ -118,9 +118,7 @@ never blocks. ARMv6-M has no `BASEPRI`. Its only mask is `PRIMASK`, one bit that
 configurable interrupt at once. So the critical section here masks everything, and there is no
 zero-latency band to keep.
 
-The upside is that both halves become two instructions, so this arch takes both of them inline
-(the reference keeps the save out of line, because the `BASEPRI` raise needs a nesting test and
-two barriers):
+Both halves are two instructions, inline, as on the reference:
 
 ```c
 static inline __attribute__((always_inline)) arch_irq_state_t arch_irq_save(void)

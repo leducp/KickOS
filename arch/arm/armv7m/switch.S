@@ -465,16 +465,13 @@ SVC_Handler:
     mrs     r2, basepri
     orrs    r1, r1, r2
     bne     .Lsvc_slow
-    /* BASEPRI at the kernel-lock level, not PRIMASK: arch_irq_save takes its nested fast
-       path at exactly this value, so the IrqLocks inside the leaf neither raise nor DROP the
-       mask. A PRIMASK-only bracket would have the first of them restore BASEPRI to 0 and
-       unmask the rest of the leaf.
+    /* BASEPRI at the kernel-lock level, not PRIMASK: the IrqLocks inside the leaf raise to
+       exactly this value, so they neither raise nor DROP the mask. A PRIMASK-only bracket
+       would have the first of them restore BASEPRI to 0 and unmask the rest of the leaf.
        RAISED BEFORE PENDSVSET IS READ: a device wake between an unmasked read and the mask
        moves kernel().current with the stale word still passing. */
     mov     r1, #0x20               /* PRIO_LOCK_BASEPRI (regs.h) */
     msr     basepri, r1
-    dsb
-    isb
     ldr     r1, =0xE000ED04         /* SCB->ICSR */
     ldr     r1, [r1]
     .global kickos_armv7m_svc_pend_read

@@ -126,7 +126,7 @@ still 0; `SHCSR` has `MEMFAULTENA` (bit 16) set.
 
 ### Stop 3: the switch and the trap do not move
 **Where:** `arch/arm/armv7m/switch.S`, `PendSV_Handler`, `SVC_Handler`, `svc_trampoline`;
-`arch/arm/armv7m/arch_armv7m.cc`, `arch_irq_save`
+`arch/arm/armv7m/include/kickos/arch/irq_inline.h`, `arch_irq_save`
 
 Everything from [The first syscall](02-first-syscall.md) and the reference's context switch
 runs here byte for byte, from the same source file. The kernel lock still raises `BASEPRI` to

@@ -183,7 +183,7 @@ static_assert(KICKOS_KERNEL_STACK_SIZE - KICKOS_ARMV7M_SPLIM_ROOM <= 0xFFFF,
               "SVC_Handler loads the block's limit offset with movw");
 #endif
 static_assert(kickos::armv7m::PRIO_LOCK_BASEPRI == 0x20,
-              "SVC_Handler's fastpath raises this level as a literal");
+              "arch_irq_save (irq_inline.h) and SVC_Handler's fastpath raise this level as a literal");
 
 namespace
 {
@@ -193,26 +193,6 @@ namespace
 
 extern "C"
 {
-
-// --- Critical section: raise BASEPRI to the kernel lock threshold -----------
-[[gnu::hot]]
-arch_irq_state_t arch_irq_save(void)
-{
-    uint32_t prev;
-    __asm volatile("mrs %0, basepri" : "=r"(prev));
-    // A lower BASEPRI masks more, 0 masks nothing. Already at least as strong as the lock:
-    // skip the write; a weaker prev (a device band 0x30) still raises to the lock.
-    if (prev != 0 and prev <= PRIO_LOCK_BASEPRI)
-    {
-        return prev;
-    }
-    __asm volatile("msr basepri, %0" ::"r"(PRIO_LOCK_BASEPRI) : "memory");
-    // Raising BASEPRI is not self-synchronizing: an interrupt could otherwise be taken under
-    // the OLD mask.
-    __asm volatile("dsb" ::: "memory");
-    __asm volatile("isb" ::: "memory");
-    return prev;
-}
 
 // --- Monotonic clock ---------------------------------------------------------
 // arch_clock_now is the chip's, over a dedicated peripheral timer: the DWT is debug-domain

@@ -538,7 +538,6 @@ void arch_switch(struct arch_context* from, struct arch_context* to)
     g_arch_next = to;
     reg32(SCB_ICSR) = ICSR_PENDSVSET;
     __asm volatile("dsb" ::: "memory");
-    __asm volatile("isb" ::: "memory");
 }
 ```
 
