@@ -42,6 +42,8 @@ SECTIONS
         KICKOS_KERNEL_KEEP(.fcf)
     } > FLASH
 
+    KICKOS_CORTEXM_KERNEL_CODE(RAM, ORIGIN(RAM))
+
     .text :
     {
         KICKOS_CORTEXM_TEXT

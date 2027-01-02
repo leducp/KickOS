@@ -401,6 +401,9 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
     else()
       list(APPEND _ld_defs -DKICKOS_KERNEL_IN_RAM=0)
     endif()
+    if(KICKOS_KERNEL_CODE_HOT_RAM)
+      list(APPEND _ld_defs -DKICKOS_KERNEL_CODE_HOT_RAM=1)
+    endif()
     # Objects nothing references that the chip's script KEEPs, so it forces them in.
     if(KICKOS_BOOT2_FORCE_SYMBOL)
       list(APPEND _ld_defs -DKICKOS_BOOT2_FORCE_SYMBOL=${KICKOS_BOOT2_FORCE_SYMBOL})

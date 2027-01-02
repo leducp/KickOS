@@ -27,10 +27,18 @@ EXTERN(g_isr_vector)
     . = ALIGN(4);
 
 /* Under KICKOS_KERNEL_IN_RAM, the kernel's code at `at` in `region`, where kickos_ranges_init copies
- * it. In flash stay what runs before that copy (before_copy.h) and the syscall return's tail, which
- * may resume unprivileged and so must lie in every task's code window. The unwind tables come along:
+ * it: all of it, or under KICKOS_KERNEL_CODE_HOT_RAM the hot functions and the dispatch. In flash stay
+ * what runs before that copy (before_copy.h) and the syscall return's tail, which may resume
+ * unprivileged and so must lie in every task's code window. With all of the code go its unwind tables:
  * their PREL31 offsets cannot reach every RAM from flash. Goes ahead of .text, whose selectors match
  * all of it too. */
+#if KICKOS_KERNEL_CODE_HOT_RAM
+#define KICKOS_CORTEXM_KERNEL_CODE_REST KICKOS_KERNEL_SECTIONS(.text.syscall_dispatch)
+#else
+#define KICKOS_CORTEXM_KERNEL_CODE_REST                                       \
+    KICKOS_KERNEL_SECTIONS(.text .text.*)                                     \
+    KICKOS_KERNEL_SECTIONS(.ARM.extab* .ARM.exidx*)
+#endif
 #if KICKOS_KERNEL_IN_RAM
 #define KICKOS_CORTEXM_KERNEL_CODE(region, at)                                \
     .kernel_boot :                                                            \
@@ -40,8 +48,7 @@ EXTERN(g_isr_vector)
     .kernel_code at : ALIGN(8)                                                \
     {                                                                         \
         KICKOS_KERNEL_HOT_TEXT                                                \
-        KICKOS_KERNEL_SECTIONS(.text .text.*)                                 \
-        KICKOS_KERNEL_SECTIONS(.ARM.extab* .ARM.exidx*)                       \
+        KICKOS_CORTEXM_KERNEL_CODE_REST                                       \
         . = ALIGN(4);                                                         \
     } > region AT > FLASH
 #else

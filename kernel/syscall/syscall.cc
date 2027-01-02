@@ -722,7 +722,8 @@ namespace
 // wake: a word has no owner a death walk could repair, so a unit its waker was handing over would
 // be lost with the waiter left parked.
 // Not [[gnu::hot]]: a trap runs one arm of it, and the whole body would push the marked
-// functions past the 8 KB flash caches they are laid out for.
+// functions past the 8 KB flash caches they are laid out for. From RAM it runs beside them
+// (KICKOS_CORTEXM_KERNEL_CODE).
 extern "C" uint64_t syscall_dispatch(uintptr_t nr,
                                      uintptr_t a0, uintptr_t a1,
                                      uintptr_t a2, uintptr_t a3, uintptr_t a4)
