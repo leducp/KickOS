@@ -2506,7 +2506,8 @@ of its task images pulls in newlib's allocator and locale data (about 1.4 KiB of
 `-Os` leaves out, so the static footprint grows and the arena no longer backs a default stack for
 every thread slot. `MinSizeRel` carries `-g`, so `-Os` costs no symbols.
 
-**The kernel alone is compiled with `-O2`** in such a build, by `KICKOS_KERNEL_FOR_SPEED`, on by default.
+**The kernel alone is compiled with `-O2`** in such a build, by `KICKOS_KERNEL_FOR_SPEED`, on by default except
+where each node has an image of its own.
 Every figure below is with that option off, which is the smallest system. On, it adds to the kernel's text 14 KB
 on `microbit`, 16 to 19 KB on the other Arm boards, 32 KB on `rx72m`, 12 KB on `esp32-wroom` and 19 KB on
 `esp32c6-wroom`, where the kernel's text is in SRAM. What it brings, in us for a round trip between two threads:

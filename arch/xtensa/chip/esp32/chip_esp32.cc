@@ -285,7 +285,7 @@ namespace
     // address and the BBPLL writes below are ESP-IDF's, not the TRM's (regs/system.h).
     constexpr uintptr_t ROM_REGI2C_WRITE = 0x400041A4u;
 
-    void bbpll_write(uint8_t reg_add, uint8_t data)
+    __attribute__((noinline)) void bbpll_write(uint8_t reg_add, uint8_t data)
     {
         auto rom_regi2c_write =
             reinterpret_cast<void (*)(uint8_t, uint8_t, uint8_t, uint8_t)>(ROM_REGI2C_WRITE);
