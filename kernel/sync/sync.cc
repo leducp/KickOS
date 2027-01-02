@@ -470,38 +470,44 @@ namespace kickos
         WordRecord* record_take(arch_phys_addr_t key, WordKind kind, Thread* owner)
         {
             Kernel& k = kernel();
-            for (WordRecord& m : k.word_records())
+            WordRecord* m = k.word_free;
+            if (m != nullptr)
             {
-                if (m.kind == WordKind::FREE)
-                {
-                    m.key = key;
-                    m.kind = kind;
-                    m.owner = owner;
-                    m.waiters = List{};
-                    m.prev_active = nullptr;
-                    m.next_active = k.word_active;
-                    if (k.word_active != nullptr)
-                    {
-                        k.word_active->prev_active = &m;
-                    }
-                    k.word_active = &m;
-                    if (kind == WordKind::PI)
-                    {
-                        held_push(owner, &m);
-                    }
-                    return &m;
-                }
+                k.word_free = m->next_active;
             }
-            KICKOS_UNREACHABLE(::kickos::diag::kWordNoRecord);
+            else
+            {
+                KICKOS_DEBUG_ASSERT(k.word_used < kickos_kernel_pools.thread_slots);
+                m = &k.word_records()[k.word_used];
+                k.word_used++;
+            }
+            m->key = key;
+            m->kind = kind;
+            m->owner = owner;
+            m->waiters = List{};
+            m->next_held = nullptr;
+            m->prev_active = nullptr;
+            m->next_active = k.word_active;
+            if (k.word_active != nullptr)
+            {
+                k.word_active->prev_active = m;
+            }
+            k.word_active = m;
+            if (kind == WordKind::PI)
+            {
+                held_push(owner, m);
+            }
+            return m;
         }
 
         // `m` has no waiter left and, a PI record, is off its owner's held list.
         [[gnu::hot]]
         void record_free(WordRecord* m)
         {
+            Kernel& k = kernel();
             if (m->prev_active == nullptr)
             {
-                kernel().word_active = m->next_active;
+                k.word_active = m->next_active;
             }
             else
             {
@@ -511,12 +517,10 @@ namespace kickos
             {
                 m->next_active->prev_active = m->prev_active;
             }
-            m->prev_active = nullptr;
-            m->next_active = nullptr;
-            m->next_held = nullptr;
             m->owner = nullptr;
-            m->key = 0;
             m->kind = WordKind::FREE;
+            m->next_active = k.word_free;
+            k.word_free = m;
         }
 
         // The live thread the id names, if it could have written the word: anything else is a

@@ -580,6 +580,21 @@ namespace kickos
             EXPECT_EQ(mutex_unlock(va(&word)), 0);
         }
 
+        // One record for each thread slot is enough only where an ended wait gives its own back.
+        TEST_F(MutexTimed, waits_one_after_the_other_take_one_record)
+        {
+            Thread* const holder = seat_pool(SLOT_TAIL, PRIO_FAR);
+            Thread* const waiter = seat_pool(SLOT_FAR, PRIO_FAR);
+            for (int i = 0; i < 2 * kickos_kernel_pools.thread_slots; i++)
+            {
+                uint32_t word = 0;
+                park_mutex_waiter(waiter, own_mutex(holder, &word));
+                IrqLock lock;
+                thread_abort_park(waiter, -KOS_ECANCELED, lock);
+                ASSERT_EQ(kernel().word_used, 1) << "wait " << i << " took a record of its own";
+            }
+        }
+
         // The active list in order from its head, as far as `room` records.
         int active_records(WordRecord** out, int room)
         {

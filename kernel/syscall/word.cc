@@ -101,19 +101,10 @@ namespace kickos
         int word_key(Thread const* c, uintptr_t va, arch_phys_addr_t* key, UserOwner* owner,
                      uint32_t** word)
         {
-            WordReach const reach = thread_word_reach(c, va);
-            // Ahead of the write check, which a device region never answers.
-            if (reach.device)
+            int const rc = thread_word_reach(c, va);
+            if (rc != 0)
             {
-                return -KOS_EINVAL;
-            }
-            if (not reach.writable)
-            {
-                return -KOS_EFAULT;
-            }
-            if (reach.uncached)
-            {
-                return -KOS_EINVAL;
+                return rc;
             }
 #if KICKOS_AMP_SHARE
             if (amp_share_meets(va, va + sizeof(uint32_t)))

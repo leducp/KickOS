@@ -804,18 +804,15 @@ namespace kickos
             {
                 Kernel& k = kernel();
                 WordRecord* m = nullptr;
-                for (WordRecord& r : k.word_records())
+                m = k.word_free;
+                if (m != nullptr)
                 {
-                    if (r.kind == WordKind::FREE)
-                    {
-                        m = &r;
-                        break;
-                    }
+                    k.word_free = m->next_active;
                 }
-                if (m == nullptr)
+                else
                 {
-                    printf("FIXTURE FAIL: every word record is in use\n");
-                    exit(1);
+                    m = &k.word_records()[k.word_used];
+                    k.word_used++;
                 }
                 *m = WordRecord{};
                 m->key = static_cast<arch_phys_addr_t>(reinterpret_cast<uintptr_t>(word));

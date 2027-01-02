@@ -108,8 +108,6 @@ namespace kickos
             "armv8a: no PAN and no ASID, so EL1 cannot be kept out of user pages";
         inline constexpr char const kSumNotCleared[] =
             "rv64imac: sstatus.SUM did not take the clear";
-        inline constexpr char const kWordNoRecord[] =
-            "unreachable: a word waiter found every record in use";
         inline constexpr char const kNonSecureOpen[] =
             "armv8m: Non-secure state did not take its closure";
         inline constexpr char const kNonSecureNoMpu[] =

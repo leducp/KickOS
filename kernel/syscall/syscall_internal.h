@@ -60,16 +60,9 @@ namespace kickos
     bool thread_writable_found(Thread const* c, uintptr_t ptr, size_t len,
                                VirtualRange const* found);
 #else
-    // What c's region set answers for the aligned word at va, in one walk of the set. Past a
-    // device region nothing else is asked: `writable` and `uncached` are then false.
-    struct WordReach
-    {
-        bool device = false;
-        // thread_writable_ok(c, va, sizeof(uint32_t)).
-        bool writable = false;
-        bool uncached = false;
-    };
-    WordReach thread_word_reach(Thread const* c, uintptr_t va);
+    // Whether c may wait or wake on the aligned word at va, in one walk of its region set: 0, or
+    // -KOS_EINVAL in device or uncached memory, -KOS_EFAULT where c may not write it.
+    int thread_word_reach(Thread const* c, uintptr_t va);
 #endif
 
     // Readable across `read_len` AND writable across `write_len`, from one base.

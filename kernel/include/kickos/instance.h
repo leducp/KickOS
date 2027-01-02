@@ -267,6 +267,8 @@ namespace kickos
             return pool_span(kickos_kernel_pools.word_records, kickos_kernel_pools.thread_slots);
         }
         WordRecord* word_active = nullptr;
+        WordRecord* word_free = nullptr; // given back, linked by next_active
+        int word_used = 0;               // records taken at least once
         // Per declaration, by its dense index, the head of its INSTANCE watches, linked through
         // their capability entries (kernel/task/start_watch.cc).
         PoolSpan<uint16_t> start_watches() const
