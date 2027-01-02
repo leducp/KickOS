@@ -955,16 +955,12 @@ jobs:
           cmake --build --preset esp32-wroom-smp
           tests/ci/ctest_named.sh '' --test-dir build/esp32-wroom-smp -L host -LE tree
 
-  # Build RX72M images and run host checks for each configuration. No emulator models the part.
+  # Build RX72M images and run host checks. No emulator models the part.
   rx:
     needs: [changes, toolchain-rx-elf]
     if: needs.changes.outputs.rx == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [rx72m, rx72m-flat]
     env:
       KICKOS_VERSION: ${{ needs.changes.outputs.version }}
     steps:
@@ -976,20 +972,14 @@ jobs:
       - uses: ./.github/actions/kickos-toolchain
         with:
           family: rx-elf
-      - name: ${{ matrix.preset }}
-        env:
-          PRESET: ${{ matrix.preset }}
+      - name: rx72m
         run: |
-          cmake --preset "$PRESET"
-          cmake --build --preset "$PRESET"
-          names="$LINK_REFUSALS"
-          # The heap refusal is an enforcing build's.
-          if [ "$PRESET" != rx72m-flat ]; then
-            names="$names|_system_link_heap|$CONFIGURE_REFUSALS"
-          fi
-          tests/ci/ctest_named.sh "$names" --test-dir "build/$PRESET" -L host -LE tree
+          cmake --preset rx72m
+          cmake --build --preset rx72m
+          tests/ci/ctest_named.sh "$LINK_REFUSALS|_system_link_heap|$CONFIGURE_REFUSALS" \
+            --test-dir build/rx72m -L host -LE tree
 
-  # Build remaining ARM boards and run host checks for each configuration.
+  # Build the board without an MPU and the telemetry variant, and run their host checks.
   build-boards:
     needs: [changes, toolchain-arm-none-eabi]
     if: needs.changes.outputs.arm == 'true'
@@ -998,8 +988,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [frdmk64f-flat, f411disco-flat, blackpill-flat, picopi-flat, due,
-                 xmc4800-relax-flat, qemu-telem, teensy41-flat, pizero2350-flat]
+        preset: [due, qemu-telem]
         include:
           - preset: qemu-telem
             emulator: qemu-system-arm

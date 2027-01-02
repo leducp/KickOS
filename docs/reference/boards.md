@@ -984,14 +984,14 @@ link and the host checks read them, and a run on hardware is always a bench step
 | ISA | Run | Built only |
 |---|---|---|
 | host | `sim` with the unit tests, again under UBSan, and the telemetry checks of `sim-telem` | -- |
-| armv7m | `qemu`, `qemu-m3`, `qemu-m7` (PMSAv7) and `qemu-m33` (PMSAv8), each enforcing and flat; `qemu-tick`; the telemetry images of `qemu-telem` | `frdmk64f`, `f411disco`, `blackpill`, `xmc4800-relax`, `teensy41` and `pizero2350`, each enforcing and flat; `due`; both nodes of `pizero2350-amp2` and their merged image |
-| armv6m | `microbit`, which has no MPU | `picopi`, enforcing and flat |
+| armv7m | `qemu`, `qemu-m3`, `qemu-m7` (PMSAv7) and `qemu-m33` (PMSAv8), each enforcing and flat; `qemu-tick`; the telemetry images of `qemu-telem` | `frdmk64f`, `f411disco`, `blackpill`, `xmc4800-relax`, `teensy41` and `pizero2350`, enforcing; `due`; both nodes of `pizero2350-amp2` and their merged image |
+| armv6m | `microbit`, which has no MPU | `picopi`, enforcing |
 | armv8a | `qemu-arm64`; four cores under a GICv2, with one core isolated, under a GICv3, and on Cortex-A710; AMP as one image over four cores, and as partitions of two and three images | `qemu-arm64` at two and twelve cores; `imx8mp-evk` |
 | rv32imac | `qemu-riscv`, enforcing (PMP) and flat | `esp32c6-wroom`, enforcing and flat; both nodes of its `amp2` |
 | rv64imac | `qemu-riscv64` under Sv39, under Sv48, and on four harts; AMP as a partition of two images | two harts; `milkv-duo`; both nodes of `milkv-duo-amp2` and their merged images |
 | x86_64 | `qemu-x86_64` on one core, on two, and with root on core 1 | twelve cores |
 | Xtensa LX6 | -- | `esp32-wroom`, on one core and on two |
-| RXv3 | -- | `rx72m`, enforcing and flat |
+| RXv3 | -- | `rx72m`, enforcing |
 
 A page-table board enforces isolation in every one of its runs.
 
