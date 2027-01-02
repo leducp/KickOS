@@ -96,7 +96,7 @@ namespace
     // boot. Matches the chips' own TX_POLL_TIMEOUT.
     constexpr uint32_t DRAIN_POLL_CAP = KICKOS_POLL_SPIN_MAX;
 
-    bool wait_slot()
+    __attribute__((noinline)) bool wait_slot()
     {
         ConsoleTxRing& r = tx();
         for (uint32_t i = 0; i < DRAIN_POLL_CAP; i++)

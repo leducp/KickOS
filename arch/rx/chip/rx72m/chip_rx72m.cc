@@ -233,7 +233,7 @@ namespace
         // The divisor comes from the LIVE clock tree, which a fallback moves to the HOCO. A
         // tree pclkb_hz() cannot describe, or no divisor within tolerance (the LOCO), leaves the
         // reset divisor alone.
-        sci::BaudSetting bs;
+        sci::BaudSetting bs{};
         if (sci::baud_select(pclk_hz(CONSOLE_CHANNEL.pclka), CONSOLE_BAUD, CONSOLE_CHANNEL.abcse,
                              &bs))
         {
@@ -596,7 +596,7 @@ void arch_console_reclaim(void)
 
     // Priced off the LIVE clock tree, NOT folded to a 60 MHz constant: a bring-up can land on
     // the HOCO or the LOCO.
-    sci::BaudSetting bs;
+    sci::BaudSetting bs{};
     if (not sci::baud_select(pclk_hz(CONSOLE_CHANNEL.pclka), CONSOLE_BAUD, CONSOLE_CHANNEL.abcse,
                              &bs))
     {

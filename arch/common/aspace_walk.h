@@ -94,7 +94,7 @@ namespace
         return true;
     }
 
-    void invalidate_page_if(uintptr_t va, bool resident)
+    __attribute__((noinline)) void invalidate_page_if(uintptr_t va, bool resident)
     {
         if (not resident)
         {

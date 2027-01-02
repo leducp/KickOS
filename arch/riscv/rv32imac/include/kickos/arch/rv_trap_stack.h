@@ -53,13 +53,13 @@
  * arch_rv32imac.cc asserts it equals KICKOS_RV_TRAP_FRAME. */
 #define KICKOS_RV_TRAP_NEST_EXIT 128
 
-/* The fault and slay stubs on the thread's own KERNEL BLOCK: 560 on qemu-riscv, esp32c6-wroom
+/* The fault and slay stubs on the thread's own KERNEL BLOCK: 592 on qemu-riscv, esp32c6-wroom
  * and esp32c6-wroom-amp2-n1, the exit of a thread that had handed the console over. _SYS still wins
  * the block, so this class does not set its size. */
 #if KICKOS_AMP_OWN_IMAGE
 #define KICKOS_RV_TRAP_KERNEL_DEPTH_EXITK 640
 #else
-#define KICKOS_RV_TRAP_KERNEL_DEPTH_EXITK 576
+#define KICKOS_RV_TRAP_KERNEL_DEPTH_EXITK 592
 #endif
 
 /* A syscall holds TWO frames: a blocking dispatch or a tick's wake pends msip, and that trap
