@@ -509,7 +509,7 @@ instructive:
 
 - **The switcher's push** charges the frame and nothing else. On ARMv7-M, `PendSV_Handler`
   runs in handler mode, where the architecture forces `SP_main`, so every call it makes --
-  the MPU commit, the telemetry hooks -- descends on the main stack rather than on the
+  the landing and its MPU load, the telemetry hooks -- descends on the main stack rather than on the
   thread's. Its kernel-descent term is zero, and that is a *claim about handler mode*
   rather than a measurement, which is a much stronger thing to rest on.
 - **The syscall trap** charges the frame and the dispatch, because it is the one site that

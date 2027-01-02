@@ -270,9 +270,9 @@ user's `sp` for the bounds test.
 `arch_start`; `arch/riscv/rv32imac/arch_rv32imac.cc`, `arch_context_init`
 
 When `mcause` says machine software interrupt (`0x80000003`), the code clears `msip`, stores the
-`sp` (which now points at the frame it just saved) into the outgoing context, loads the
-incoming context's `sp`, calls `kickos_arch_mpu_commit` (Stop 10) and falls into the shared
-restore path, which reloads every register from the incoming frame and executes `mret`. `mret`
+`sp` (which now points at the frame it just saved) into the outgoing context, calls
+`kickos_switch_landed` on the trap stack, which loads the incoming thread's regions (Stop 10), loads
+the incoming context's `sp` and falls into the shared restore path, which reloads every register from the incoming frame and executes `mret`. `mret`
 is the return instruction: it jumps to `mepc` and sets the privilege to `mstatus.MPP`, both
 taken from the frame.
 
@@ -282,8 +282,8 @@ frame records machine mode and a `mepc` inside the kernel; it resumes there, mid
 thread preempted in user code resumes in user mode. There is one frame format and one restore.
 
 The first thread starts differently from the reference. ARM's `arch_start` pends PendSV and
-lets the first switch happen as an exception. Here `arch_start` loads the first context's `sp`
-and jumps straight into the restore path, and the frame `arch_context_init` fabricated does the
+lets the first switch happen as an exception. Here `arch_start` names the first context and jumps
+straight to the landing and the restore path, and the frame `arch_context_init` fabricated does the
 rest: `mepc` = the entry, `mstatus` with `MPIE` set (so `mret` turns interrupts on) and `MPP` =
 user for an unprivileged thread, `ra` = the return stub, `a0` = the argument.
 
@@ -299,8 +299,9 @@ kickos::notify_wait(...) + 196 in section .text
 ```
 (`0x8000de68` is `mepc`; `p/a $mepc` may print it without a name.) `MPP` = 3: the interrupted
 code was machine mode, on a kernel stack, inside `notify_wait`. Then watch a thread being
-restored: `delete`, `break *kickos_arch_mpu_commit if $mcause == 0x80000003`, `continue`.
-`sp` is the incoming frame, and `x/2wx $sp` shows its first two words, `mepc` and `mstatus`. For a fresh thread
+restored: `delete`, `break *kickos_switch_landed if $mcause == 0x80000003`, `continue`.
+`g_arch_current.v_._M_b._M_p->sp` is the incoming frame, and `x/2wx` of it shows its first two words,
+`mepc` and `mstatus`. For a fresh thread
 `mepc` is the entry thread's function, `kickos_program_entry`, and `mstatus` has `MPP` = 0 and
 `MPIE` = 1: the thread will enter it in user mode.
 
@@ -426,7 +427,7 @@ $1 = 0x80000007
 [Sleep](03-sleep.md)
 
 ### Stop 10: PMP, programmed whole on every switch
-**Where:** `arch/riscv/rv32imac/arch_rv32imac.cc`, `kickos_arch_mpu_commit`,
+**Where:** `arch/riscv/rv32imac/arch_rv32imac.cc`, `kickos_arch_mpu_load`,
 `arch_mpu_region_encodable`, `pmp_code_window_seat`; `arch/riscv/rv32imac/pmp_encode.h`,
 `pmp_encode`, `pmp_encode_stack`, `pmp_napot_addr`;
 `arch/riscv/rv32imac/include/kickos/arch/mpu_encoded.h`
@@ -442,16 +443,14 @@ entries match, the lowest-numbered one decides. Machine mode is not checked agai
 entries at all, which is why the kernel needs no region of its own (and why Stop 5 cannot trust
 a user `sp`).
 
-The commit runs from the switcher with `MIE` clear and writes all eight addresses and both
-configuration words, every time. Skipping the entries that did not change was measured and
-found to cost more than writing them, because CSR numbers are immediates and each skip needs a
-load and a branch.
+The load runs where the switch lands, with `MIE` clear, and writes all eight addresses and both
+configuration words, every time.
 
-**Try it:** `break arch_start`, `continue`, `break kickos_arch_mpu_commit if $mcause == 0x80000003`,
+**Try it:** `break arch_start`, `continue`, `break kickos_arch_mpu_load if $mcause == 0x80000003`,
 `continue`, `finish`:
 ```
 (gdb) p *g_arch_current.v_._M_b._M_p
-$1 = {sp = 2147579376, stack_lo = 2147664256, stack_hi = 2147672032, kernel_sp = 2147579504, tls_base = 2147664256}
+$1 = {sp = 2147583488, stack_lo = 2147664256, stack_hi = 2147672032, kernel_sp = 2147583616, tls_base = 2147664256}
 (gdb) info registers pmpcfg0 pmpcfg1 pmpaddr0 pmpaddr1 pmpaddr7
 pmpcfg0   0x1b
 pmpcfg1   0x1b000000
@@ -459,8 +458,8 @@ pmpaddr0  0x20008fff
 pmpaddr1  0x0
 pmpaddr7  0x2000b3ff
 (gdb) info registers pmpaddr8 pmpaddr9 pmpcfg2
-pmpaddr8  0x20004400
-pmpaddr9  0x20005800
+pmpaddr8  0x20004800
+pmpaddr9  0x20005c00
 pmpcfg2   0xd00
 ```
 Decode the configuration bytes from the low end: entry 0 is `0x1b` (NAPOT, write, read), entries 1
@@ -470,7 +469,7 @@ those bits cleared, shifted left by 2. Entry 0, 12 ones: 32 KiB at `0x8002_0000`
 application's data. Entry 7, 10 ones: 8 KiB at `0x8002_c000`, the thread's own stack; `stack_lo` in
 the context above, `0x8002_c180`, lies past the C library state at the base of the block. Entries 8
 and 9 are a pair: 8 is off and only holds a base, and 9 is `0x0d` (TOR, execute, read), the range
-from that base to its own address, `0x8001_1000` to `0x8001_6000`: the code. The bootstrap entry of
+from that base to its own address, `0x8001_2000` to `0x8001_7000`: the code. The bootstrap entry of
 Stop 2 is gone.
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),

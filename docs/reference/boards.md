@@ -804,8 +804,8 @@ bands left Normal, a thread running near the end of the populated flash stopped 
   it; AIPS-1 to AIPS-5 Device read-write execute-never; the populated flash Normal read-only
   executable; and the 128 KiB of ITCM read-only executable, its first eighth (subregion 0) left
   denied. DTCM, FlexRAM OCRAM and the boot ROM hold nothing of the image and stay denied.
-  `arch_init` programs the rows through `kickos_arm_mpu_fixed_init` before it enables either
-  cache. They own the low slots `[0, 5)`; the PMSAv7 reprogram writes only the slots above them
+  `arch_init` programs the rows through `kickos_armv7m_init` before it enables either
+  cache. They own the low slots `[0, 5)`; the PMSAv7 load writes only the slots above them
   and never clears `MPU_CTRL` (invariant `pmsa-reprogram-keeps-the-fixed-rows`). Five fixed rows
   and the eight per-thread slots fit the RT1062's 16 descriptors (RM 2.2, p.31).
 - **HardFault and NMI.** A handler at a priority below 0 uses the default map unless
@@ -814,7 +814,7 @@ bands left Normal, a thread running near the end of the populated flash stopped 
   keep the M7 out. `HFNMIENA` is set, so both handlers keep the fixed rows (see *Every PMSAv7 board*
   below). The RT1062 NMI vector is `b .` (`arch/arm/chip/imxrt1062/startup.S`), and nothing in the
   tree sets FAULTMASK.
-- **PMSAv8.** Its commit runs with the MPU off and `kickos_arm_pmsav8_init` refuses fixed rows,
+- **PMSAv8.** Its load runs with the MPU off and `kickos_arm_pmsav8_init` refuses fixed rows,
   so a part that needs a wrap cannot take it. No M7 does: `an505` and `rp2350` are its only chips,
   both Cortex-M33. The RP2350's M33 fetches about two words ahead of execution (RP2350 datasheet
   3.7.4.9.12, p.144); no manual on file describes data reads made ahead on the M33.

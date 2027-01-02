@@ -189,7 +189,7 @@ What the hardware does **not** save is `r4`-`r11`. The C calling convention says
 function must preserve those, so a handler written in C leaves them intact. Software saves them
 only when it is about to run a *different* thread on this core, which is the job of
 `PendSV_Handler`
-([01, Stop 13](01-power-on.md#stop-13-the-first-pendsv-switches-to-root-and-turns-the-mpu-on)).
+([01, Stop 13](01-power-on.md#stop-13-the-first-pendsv-switches-to-root-and-loads-its-regions)).
 The comment at the top of `switch.S` draws the full picture of a switched-out thread's stack:
 `{r4-r11, EXC_RETURN}` pushed by software below the hardware's `{r0-r3, r12, lr, pc, xPSR}`.
 

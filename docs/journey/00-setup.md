@@ -238,7 +238,7 @@ and the syscall door sits beside them.
 
 `arch/include/kickos/arch/arch.h` is the porting interface: every function the kernel may call
 on the hardware (`arch_init`, `arch_context_init`, `arch_switch`, `arch_timer_arm`,
-`arch_mpu_apply`, ...). Below it, code is split in three layers, so that each is written once:
+`kickos_arch_mpu_load`, ...). Below it, code is split in three layers, so that each is written once:
 
 - **Family** (`arch/arm/`, `arch/riscv/`, `arch/arm64/`, `arch/rx/`, `arch/xtensa/`,
   `arch/x86/`, plus `arch/sim/` for the host): what all chips of one family share. For
@@ -253,7 +253,7 @@ on the hardware (`arch_init`, `arch_context_init`, `arch_switch`, `arch_timer_ar
 
 `arch/common/` holds pieces several families share: the copy and zero loop of the C runtime
 (`startup_ranges.cc`), the boot tail (`crt_tail.h`), the bump allocator over RAM
-(`arch_ram_common.cc`), the deferred MPU stash, the semihosting console. Visited in 01, 02
+(`arch_ram_common.cc`), the semihosting console. Visited in 01, 02
 and every architecture chapter.
 
 ### `user/` - the runtime every application links

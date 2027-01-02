@@ -141,7 +141,7 @@ note that excuses it.
 This only works if the part that changes per target is small and sharply bounded.
 KickOS keeps it in one seam: `arch/include/kickos/arch/arch.h` lists every operation
 the kernel may ask of the hardware, such as `arch_switch`, `arch_timer_arm` and
-`arch_mpu_apply`. Below it, `arch/<family>/` holds each ISA's trap entry and context
+`kickos_arch_mpu_load`. Below it, `arch/<family>/` holds each ISA's trap entry and context
 switch, and `arch/<family>/chip/<chip>/` each chip's clocks, timer and protection
 unit. The kernel in `kernel/` names no ISA, no register and no protection-hardware
 format. The host `sim` is one more target of the same seam: it runs the real kernel

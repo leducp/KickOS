@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: CECILL-C -->
 <!-- Copyright (c) 2026 Philippe Leduc -->
-# 6. Shared memory: arena blocks, grants, and the MPU commit
+# 6. Shared memory: arena blocks, grants, and the MPU load
 
 By the end of this chapter you will have followed a block of RAM from the moment a program asks
 the kernel for it to the moment another thread writes into it, and you will have watched the
@@ -11,7 +11,7 @@ adds to them, and why those words are written into the MPU only at the physical 
 not when the scheduler picks the next thread.
 
 The ideas live in the Book. [Protection follows the CPU, not the scheduler's intent](../book/protection-follows-the-cpu-not-the-schedulers-intent.md)
-is the main one: it explains why the commit sits where Stop 9 finds it.
+is the main one: it explains why the load sits where Stop 9 finds it.
 [Privilege is three axes, not one bit](../book/privilege-is-three-axes-not-one-bit.md) explains
 the "memory posture" half of a thread's privilege, and
 [The machine underneath](../book/the-machine-underneath.md) explains a memory map. The contract
@@ -451,97 +451,85 @@ which is 4 MiB.
 (why device and normal memory are different types), the ARMv7-M Architecture Reference Manual,
 section B3.5 (the MPU registers).
 
-### Stop 8: the scheduler decides, and only stashes
-**Where:** `kernel/sched/sched.cc`, `switch_book`; `arch/common/arch_mpu_stash.cc`,
-`arch_mpu_apply`
+### Stop 8: the scheduler decides, and leaves the MPU alone
+**Where:** `kernel/sched/sched.cc`, `switch_book`
 
 `main` returns from the spawn and sleeps until the worker says it runs, so the scheduler picks
-`domainA`. In `switch_book`, the bookkeeping half of a switch, the kernel names what the incoming
-thread may touch:
+`domainA`. `switch_book` is the bookkeeping half of a switch: it makes `domainA` the current thread,
+and then `arch_switch` asks for the real one. What the thread may touch is not loaded here:
 
 ```
-            // What the incoming thread may touch is installed here and nowhere else.
+            // What the incoming thread may touch: its space here, its regions where the switch lands.
             (void)aspace_activate_for(next);
-            thread_regions_apply(next);
 ```
 
-On Cortex-M that does **not** touch the MPU yet. `thread_regions_apply` calls `arch_mpu_apply`,
-which only stores two pointers in one global cell: the encoded image of the incoming thread's
-task, and the row of its stack:
-
-```
-void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image, struct arch_mpu_slot const* stack)
-{
-    (void)regions;
-    (void)n;
-    g_mpu_stash.image = image;
-    g_mpu_stash.stack = stack;
-}
-```
+`aspace_activate_for` is for the parts with page tables and compiles to nothing on this build.
 
 The reason is the subject of the Book chapter. At this moment the **outgoing** thread (`main`,
 still inside its syscall) is the one running on the CPU. The real switch of stacks happens later,
-in the PendSV exception ([01, Stop 13](01-power-on.md#stop-13-the-first-pendsv-switches-to-root-and-turns-the-mpu-on)
+in the PendSV exception ([01, Stop 13](01-power-on.md#stop-13-the-first-pendsv-switches-to-root-and-loads-its-regions)
 and [03, Stop 8](03-sleep.md#stop-8-the-switch-happens-when-the-lock-opens) show it). If the MPU were
 loaded now, `main` would run its last instructions under `domainA`'s regions, where the row of its
 own stack is gone.
 
-**Try it:** from Stop 6, `delete`, then
-`break arch_mpu_apply if stack->rbar == 0x2001e000`, `continue`, `bt 5`:
+**Try it:** from Stop 6, `delete`, then `break arch_switch`, `continue`. The scheduler has decided.
+Read the MPU itself: write a row number into `MPU_RNR`, then read `MPU_RBAR` and `MPU_RASR`. (This
+changes `MPU_RNR`, which a load sets again before every write.)
 
 ```
-Breakpoint 6.1, arch_mpu_apply (regions=0x200025f0 <...>, n=3, image=0x20002648 <...>, stack=0x20002114 <...>) at .../arch/common/arch_mpu_stash.cc:34
-#1  0x0000095a in kickos::thread_regions_apply (t=0x20002090 <...>) at .../kernel/include/kickos/thread.h:566
-#2  kickos::(anonymous namespace)::switch_book (next=0x20002090 <...>, me=..., held=...) at .../kernel/sched/sched.cc:397
-#3  kickos::(anonymous namespace)::switch_to (me=..., held=..., next=0x20002090 <...>) at .../kernel/sched/sched.cc:522
-#4  kickos::(anonymous namespace)::pick_and_seat (held=..., woken=<optimized out>) at .../kernel/sched/sched.cc:559
-(gdb) p/x g_mpu_stash
-$14 = {image = 0x20002648, stack = 0x20002044}
+(gdb) break arch_switch if ((kickos::Thread*)$r1)->stack_slot.rbar == 0x2001e000
+(gdb) continue
+(gdb) p ((kickos::Thread*)$r1)->name
+$14 = "domainA\000\000\000\000\000\000\000\000"
+(gdb) set *(unsigned *)0xE000ED98 = 0
+(gdb) x/2wx 0xE000ED9C
+0xe000ed9c:	0x2001c000	0x13030019
 ```
 
-The image pointer `0x20002648` points into the task, and the stack pointer `0x20002114` into the
-new thread's control block (`next` is `0x20002090`). The stash still holds what the last switch
-left, `main`'s: the same image, because both threads are of one task, and another stack row.
+The next thread is `domainA`, and row 0 still names `main`'s stack, `0x2001c000`. `RBAR` reads back with
+the row number in its low bits.
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
 [Reference: Invariants](../reference/invariants.md), `mpu-apply-on-every-switch-in`.
 
-### Stop 9: the physical switch commits
-**Where:** `arch/arm/armv7m/switch.S`, `PendSV_Handler`;
-`arch/arm/common/kickos_arch_mpu_commit_default.cc`, `kickos_arch_mpu_commit`;
-`arch/arm/common/arch_arm_mpu_pmsav7.cc`, `kickos_arm_mpu_program`
+### Stop 9: the regions are loaded where the switch lands
+**Where:** `arch/arm/armv7m/switch.S`, `PendSV_Handler`; `kernel/time/time.cc`,
+`kickos_switch_landed`; `arch/arm/common/arch_arm_mpu_pmsav7.cc`, `kickos_arch_mpu_load`
 
 PendSV saves `main`'s registers, loads `domainA`'s stack pointer and registers, sets
-`CONTROL.nPRIV` for the incoming thread, and only then, near the end of the exception, commits
-the stash:
+`CONTROL.nPRIV` for the incoming thread, and only then, near the end of the exception, tells the
+kernel which context it installed:
 
 ```
     push    {r0, lr}
-    bl      kickos_arch_mpu_commit
     ldr     r0, =g_arch_current
     ldr     r0, [r0]
     bl      kickos_switch_landed
     pop     {r0, lr}
     SWITCH_IN_FRAME
     clrex                           /* the incoming thread's cut STREX fails (DDI0403E A3.4.4) */
-    cpsie   i                       /* pair consumed; never resume a thread masked */
+    cpsie   i                       /* never resume a thread masked */
     bx      lr                      /* EXC_RETURN -> resume incoming on PSP */
 ```
 
-`kickos_switch_landed` (`kernel/time/time.cc`) runs under the incoming thread's new rows: it
-seats that thread's C library state pointer and finishes the switch's timer bookkeeping
-([3. Sleep](03-sleep.md)).
+The first thing `kickos_switch_landed` does is load the regions of that thread:
 
-`kickos_arch_mpu_commit` reads `g_mpu_stash`, masks interrupts with `cpsid i`, and calls
-`kickos_arm_mpu_program`. The stack's row is MPU row 0 and the task's regions take the rows above
-it, in order. That function keeps a copy of the words the MPU already holds,
-`g_mpu_held`, and writes only the rows that differ. For each changed row it selects the row
+```
+        Thread const* const t = KICKOS_CONTAINER_OF(const_cast<struct arch_context*>(landed), Thread, ctx);
+        thread_regions_load(t);
+```
+
+It takes the thread from the context and not from `sched::current()`: an interrupt may have booked one
+more switch in the meantime. Under the new rows it then seats the thread's C library state pointer
+and finishes the switch's timer bookkeeping ([3. Sleep](03-sleep.md)).
+
+`kickos_arch_mpu_load` writes every row at every switch. The stack's row is MPU row 0 and the task's
+regions take the rows above it, in order. For each row it selects the row
 (`MPU_RNR`), disables it, writes the base, then writes the size and permissions, so the row is
 never live with a new base and an old size:
 
 ```
-static __attribute__((noinline)) void mpu_write_slot(uint32_t slot, struct arch_mpu_slot const* s)
+static inline __attribute__((always_inline)) void slot_write(uint32_t slot, struct arch_mpu_slot const* s)
 {
     reg32(MPU_RNR) = slot;
     reg32(MPU_RASR) = 0;
@@ -550,35 +538,19 @@ static __attribute__((noinline)) void mpu_write_slot(uint32_t slot, struct arch_
 }
 ```
 
-After the writes it issues `dsb` and `isb`, so the next instruction, the exception return,
-already runs under the new rows. `MPU_CTRL` stays at `ENABLE | HFNMIENA | PRIVDEFENA` the whole
-time.
+After the writes it issues `dsb` and `isb`, so the next instruction already runs under the new rows.
+`MPU_CTRL` stays at `ENABLE | HFNMIENA | PRIVDEFENA` the whole time.
 `PRIVDEFENA` is the **background region**: privileged code (the kernel) may touch any address
 the rows do not cover. That is how the kernel spends no rows on itself.
 
 **Try it:** from Stop 8, `delete`,
-`break kickos_arm_mpu_program if stack->rbar == 0x2001e000`, `continue`, then look at the record
-before and after:
+`break kickos_arch_mpu_load if stack->rbar == 0x2001e000`, `continue`, `finish`, then read rows 0
+and 3:
 
 ```
-Breakpoint 7, kickos_arm_mpu_program (img=0x20002648 <...>, stack=0x20002114 <...>) at .../arch/arm/common/arch_arm_mpu_pmsav7.cc:86
-#1  0x000006bc in kickos_arch_mpu_commit () at .../arch/arm/common/kickos_arch_mpu_commit_default.cc:34
-(gdb) p/x g_mpu_held[0]
-$15 = {{rbar = 0x2001c000, rasr = 0x13030019}, {rbar = 0x0, rasr = 0x603002b},
-      {rbar = 0x20010000, rasr = 0x1303001d}, {rbar = 0x203fa000, rasr = 0x13030017}, ...}
-(gdb) finish
-(gdb) p/x g_mpu_held[0]
-$16 = {{rbar = 0x2001e000, rasr = 0x13030019}, {rbar = 0x0, rasr = 0x603002b},
-      {rbar = 0x20010000, rasr = 0x1303001d}, {rbar = 0x203fa000, rasr = 0x13030017}, ...}
-```
-
-Before: `main`'s stack at `0x2001c000` in row 0, then the code, the static data and the grant in
-rows 1 to 3. After: row 0 names `domainA`'s stack. The other rows are the task's, the same for both
-threads, and were not rewritten: a switch inside a task costs one row. You can read the hardware
-itself: write the row number into `MPU_RNR`, then read `MPU_RBAR` and `MPU_RASR`. (This changes
-`MPU_RNR`, which the next commit sets again before it writes anything.)
-
-```
+(gdb) set *(unsigned *)0xE000ED98 = 0
+(gdb) x/2wx 0xE000ED9C
+0xe000ed9c:	0x2001e000	0x13030019
 (gdb) set *(unsigned *)0xE000ED98 = 3
 (gdb) x/2wx 0xE000ED9C
 0xe000ed9c:	0x203fa003	0x13030017
@@ -589,61 +561,57 @@ psp            0x2001ffe0          537001952
 control        0x1                 1
 ```
 
-`RBAR` reads back with the row number in its low bits. `MPU_CTRL` is 7: enabled, the rows kept
+Row 0 now names `domainA`'s stack. Row 3 is the grant, the task's: a switch between two threads of one
+task writes the same words there again. `MPU_CTRL` is 7: enabled, the rows kept
 in force in HardFault and NMI handlers too (`HFNMIENA`), and the background region. The process stack
 pointer is already inside `domainA`'s stack (`0x2001e000` to `0x20020000`), and `CONTROL` bit 0
 says the thread will run unprivileged.
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md)
-("The fix: commit protection in the switch epilogue"), [Reference: Invariants](../reference/invariants.md),
+("The fix: load protection where the switch lands"), [Reference: Invariants](../reference/invariants.md),
 `mpu-apply-on-every-switch-in` and `pmsa-reprogram-keeps-the-fixed-rows`.
 
 ### Stop 10: a grant does not wait for a switch
-**Where:** `kernel/thread/thread.cc`, `task_self_grant`; `arch/common/arch_mpu_stash.cc`,
-`arch_mpu_apply_now`
+**Where:** `kernel/thread/thread.cc`, `task_self_grant`
 
 Go back to `main`'s grant of Stop 5. There is no context switch there: `main` keeps running, and
-its next instruction may touch the block. A stash would come too late. So `task_self_grant` ends
-with the one call that writes the MPU at once:
+its next instruction may touch the block. So `task_self_grant` ends with the same load, at once:
 
 ```
-        // Must be effective BEFORE the return: the caller's next instruction may
-        // dereference the region, and on a deferred-switch arch apply() only STASHES.
-        // apply_now and NOT apply plus commit: a switch to another thread may already be
-        // pended, and the pair would leave its epilogue the caller's image to program.
-        set.apply_now(&c->stack_slot);
+        // Before the return: the caller's next instruction may dereference the region.
+        thread_regions_load(c);
 ```
 
-`arch_mpu_apply_now` saves the stash cell, puts the caller's pointers there, commits, and puts the
-old value back, all with interrupts masked, so a switch that was already pending still finds its own
-thread's regions in the stash.
+A switch may already be pending behind the call. It loses nothing: nothing was recorded for it, and
+its landing loads its own thread's regions.
 
 The other threads of the task need nothing more. This board has one core, so none of them runs
-during the call. The next switch to one of them hands the commit the same image, which already holds
+during the call. The next switch to one of them loads the same image, which already holds
 the new region. When the call returns, the grant is live for every thread of the task.
 
-**Try it:** run `mpu_fault` again. `break main`, `continue`, `break arch_mpu_apply_now`,
-`continue`, `break kickos_arm_mpu_program`, `continue`, then look at the record around it:
+**Try it:** run `mpu_fault` again. `break main`, `continue`, `break kickos_arch_mpu_load`,
+`continue`, then look at row 3 around it:
 
 ```
-Breakpoint 3, kickos_arm_mpu_program (img=0x20002648 <...>, stack=0x20002044 <...>) at .../arch/arm/common/arch_arm_mpu_pmsav7.cc:86
-#1  0x000006bc in kickos_arch_mpu_commit () at .../arch/arm/common/kickos_arch_mpu_commit_default.cc:34
-#2  0x000032d0 in arch_mpu_apply_now (regions=<optimized out>, n=<optimized out>, image=0x20002648 <...>, stack=0x20002044 <...>) at .../arch/common/arch_mpu_stash.cc:51
-#3  0x000040da in kickos::MpuSet::apply_now (this=0x200025f0 <...>, stack=0x20002044 <...>) at .../kernel/include/kickos/mpuset.h:400
-(gdb) p/x g_mpu_held[0]
-$1 = {{rbar = 0x2001c000, rasr = 0x13030019}, {rbar = 0x0, rasr = 0x603002b},
-      {rbar = 0x20010000, rasr = 0x1303001d}, {rbar = 0x0, rasr = 0x0}, ...}
+Breakpoint 2, kickos_arch_mpu_load (image=0x200025f0 <...>, stack=0x2000200c <...>) at .../arch/arm/common/arch_arm_mpu_pmsav7.cc:37
+(gdb) bt 4
+#0  kickos_arch_mpu_load (image=0x200025f0 <...>, stack=0x2000200c <...>) at .../arch/arm/common/arch_arm_mpu_pmsav7.cc:37
+#1  0x00004162 in kickos::MpuSet::load (this=<optimized out>, stack=0x2000200c <...>) at .../kernel/include/kickos/mpuset.h:417
+#2  kickos::thread_regions_load (t=0x20001f88 <...>) at .../kernel/include/kickos/thread.h:572
+#3  kickos::task_self_grant (c=0x20001f88 <...>, base=541040640, size=4096, attr=3, held=...) at .../kernel/thread/thread.cc:401
+(gdb) set *(unsigned *)0xE000ED98 = 3
+(gdb) x/2wx 0xE000ED9C
+0xe000ed9c:	0x00000003	0x00000000
 (gdb) finish
-(gdb) p/x g_mpu_held[0]
-$2 = {{rbar = 0x2001c000, rasr = 0x13030019}, {rbar = 0x0, rasr = 0x603002b},
-      {rbar = 0x20010000, rasr = 0x1303001d}, {rbar = 0x203fa000, rasr = 0x13030017}, ...}
+(gdb) set *(unsigned *)0xE000ED98 = 3
+(gdb) x/2wx 0xE000ED9C
+0xe000ed9c:	0x203fa003	0x13030017
 ```
 
 Row 3 was empty and holds the grant, and `main` has not left its syscall.
 
 **Why, and the contract:** the `kos_mem_self_grant` comment in `user/include/kickos/sys.h`,
-[Reference: Invariants](../reference/invariants.md), `mpu-apply-on-every-switch-in` (why the
-stash is one cell).
+[Reference: Invariants](../reference/invariants.md), `mpu-apply-on-every-switch-in`.
 
 ### Stop 11: sharing a block with another task
 **Where:** `kernel/syscall/syscall_thread.cc`, `windows_give` and `window_admit`;
@@ -823,10 +791,10 @@ mean the same thing, but every stop above changes underneath. The walk is
 1. Change `REGION` in `mpu_fault` to 3000. Predict what `ram_region_admit` sees as `rsz`, and
    whether the worker's second write still faults. Check with `break kickos::ram_region_admit`
    and by watching the console.
-2. In Stop 9, rows 1 to 3 were not rewritten. Predict which rows a switch from `domainA` back to
-   `main` rewrites. Check with
-   `break kickos_arm_mpu_program if stack->rbar == 0x2001c000` and `p/x g_mpu_held[0]` before
-   and after `finish`.
+2. In Stop 9 every row was written. Predict which rows hold other words after a switch from `domainA`
+   back to `main`. Check with
+   `break kickos_arch_mpu_load if stack->rbar == 0x2001c000`, and read the rows through `MPU_RNR`
+   before and after `finish`.
 3. Predict what happens if `main` never calls `kos_mem_self_grant`. Which of the worker's two
    writes faults, which function reports it, and what does `MMFAR` hold? Remove the call from a
    copy of the app and check with `break kickos_armv7m_fault_report`.

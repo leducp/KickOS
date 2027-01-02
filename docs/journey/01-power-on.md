@@ -10,7 +10,7 @@ differs.
 
 On the way you will see the vector table, the C runtime set-up, the clocks and the early
 console, the kernel building its own objects, the first two threads being fabricated, the
-first context switch, the MPU being switched on, and then the user-mode runtime: constructors,
+first context switch, the MPU regions it loads, and then the user-mode runtime: constructors,
 the C library, the init that reads the composition, and finally `main`. The concepts behind
 each step are in the Book, mainly
 [Interrupts and traps](../book/interrupts-and-traps.md),
@@ -271,6 +271,9 @@ remains is the part every ARMv7-M chip shares, `kickos_armv7m_init`:
 ```c++
 void kickos_armv7m_init(void)
 {
+#if KICKOS_HAVE_MPU && KICKOS_ARM_MPU == KICKOS_ARM_MPU_PMSAV7
+    kickos_arm_mpu_init();
+#endif
     // ...
     // SHPR2[31:24] = SVCall (#11); SHPR3[23:16] = PendSV (#14), [31:24] = SysTick.
     reg32(SCB_SHPR2) = (reg32(SCB_SHPR2) & 0x00FFFFFFu) | (PRIO_SVCALL << 24);
@@ -281,7 +284,19 @@ void kickos_armv7m_init(void)
 }
 ```
 
-These priorities matter for everything that follows. On a Cortex-M, a lower number is a more
+`kickos_arm_mpu_init` (`arch/arm/common/arch_arm_mpu_pmsav7.cc`) switches the MPU on, for good. It
+disables every region first, and then writes `MPU_CTRL`:
+
+```c++
+    reg32(MPU_CTRL) = MPU_CTRL_ENABLE | MPU_CTRL_HFNMIENA | MPU_CTRL_PRIVDEFENA;
+```
+
+`PRIVDEFENA` keeps the default memory map for privileged code, so the boot and the kernel still reach
+everything; unprivileged code reaches only the programmed regions, and there is none yet. `HFNMIENA`
+keeps the MPU on inside the HardFault and NMI handlers too. (The chips whose protection unit is not
+PMSAv7 differ here: the PMSAv8 parts switch theirs on at the first switch, see [13](13-armv8m.md).)
+
+The priorities matter for everything that follows. On a Cortex-M, a lower number is a more
 urgent priority. The kernel's critical section raises `BASEPRI` to `0x20`, which blocks every
 exception at `0x20` or below in urgency. SVCall and SysTick sit at `0xE0` and PendSV at `0xF0`,
 the least urgent of all. So PendSV, the context switch, runs only after every other exception
@@ -304,6 +319,8 @@ on the final bus clock, which is why the clock comes first.
 0xe000ed1c:	0xe0000000
 (gdb) x/wx 0xE000ED20
 0xe000ed20:	0xe0f00000
+(gdb) x/wx 0xE000ED94
+0xe000ed94:	0x00000007
 (gdb) p SystemCoreClock
 $1 = 25000000
 (gdb) x/wx 0xE000E100
@@ -311,8 +328,8 @@ $1 = 25000000
 ```
 
 `SHPR2` holds SVCall's priority in its top byte (`0xe0`); `SHPR3` holds SysTick (`0xe0`) and
-PendSV (`0xf0`). `NVIC_ISER0` has bit 10 set: the dual timer's line is the one device interrupt
-enabled so far.
+PendSV (`0xf0`). `MPU_CTRL` is 7: `ENABLE` (bit 0), `HFNMIENA` (bit 1) and `PRIVDEFENA` (bit 2).
+`NVIC_ISER0` has bit 10 set: the dual timer's line is the one device interrupt enabled so far.
 
 **Why, and the contract:** [Book: interrupts and traps](../book/interrupts-and-traps.md)
 (masking), [Reference: critical section, timer, clock, NVIC](../reference/porting.md#critical-section-timer-clock-nvic)
@@ -729,24 +746,19 @@ The first timer call is a disarm, from `sched::start`. Frame #1 names a header l
 
 `kmain` has added idle and root to the ready queues. `sched::start` takes the kernel lock (an
 `IrqLock`, which raises `BASEPRI`), picks the most urgent ready thread (root, at priority 31;
-idle is always last), records it as running, stashes its MPU regions, sets the timer, and hands
+idle is always last), records it as running, sets the timer, and hands
 over to the arch:
 
 ```c++
             Thread* first = policy_pick_next();
             seat_running(first, me);
             // ...
-            struct arch_aspace* const rspace = aspace_activate_for(first);
-            thread_regions_apply(first);
-            // ...
             ktime_rearm(first, lock);
             // ...
             arch_start(&kernel().boot(me), &first->ctx);
 ```
 
-`thread_regions_apply` does **not** touch the MPU. It only records which region set and which
-stack descriptor the next switch must load (`arch_mpu_apply` in `arch/common/arch_mpu_stash.cc`).
-On ARMv7-M,
+It does **not** load root's MPU regions: they wait for the switch itself (Stop 13). On ARMv7-M,
 `arch_start` does not switch either. It reuses the normal switch path: it marks "no current
 thread", names root as the next one, and pends PendSV.
 
@@ -780,8 +792,6 @@ msp            0x203fff90          541065104
 psp            0x0                 0
 control        0x0                 0
 basepri        0x20                32
-(gdb) x/wx 0xE000ED94
-0xe000ed94:	0x00000000
 (gdb) stepi 11
 (gdb) x/i $pc
 => 0xc610 <_ZN6kickos5sched5startEv+56>:	msr	BASEPRI, r6
@@ -790,18 +800,18 @@ basepri        0x20                32
 ```
 
 `r1` is root's context (`0x20002370`, the `ctx` you saw in Stop 8). `PSP` is still 0: no thread
-has run. `MPU_CTRL` (`0xE000ED94`) is 0: the MPU is still off. After the eleven instructions of
+has run. After the eleven instructions of
 `arch_start` the core is back in `sched::start`, about to lower `BASEPRI`. `ICSR` shows
 `PENDSVSET` (bit 28) and, in its low bits, the pending exception number `0xe` = 14, PendSV.
 
 **Why, and the contract:** [Reference: context switch (PendSV) and first-thread start](../reference/porting.md#context-switch-pendsv--first-thread-start),
 [Reference: porting, "Interrupt bands and the deferred switch"](../reference/porting.md#interrupt-bands-and-the-deferred-switch)
 
-### Stop 13: the first PendSV switches to root and turns the MPU on
+### Stop 13: the first PendSV switches to root and loads its regions
 
 **Where:** `arch/arm/armv7m/switch.S`, `PendSV_Handler`;
-`arch/arm/common/kickos_arch_mpu_commit_default.cc`, `kickos_arch_mpu_commit`;
-`arch/arm/common/arch_arm_mpu_pmsav7.cc`, `kickos_arm_mpu_program`
+`kernel/time/time.cc`, `kickos_switch_landed`;
+`arch/arm/common/arch_arm_mpu_pmsav7.cc`, `kickos_arch_mpu_load`
 
 `PendSV_Handler` is the context switch. Normally it first saves the outgoing thread. Here the
 outgoing context is null (the sentinel from `arch_start`), so it skips the save and goes
@@ -825,81 +835,68 @@ straight to the restore half:
     isb
     // ...
     push    {r0, lr}
-    bl      kickos_arch_mpu_commit
     ldr     r0, =g_arch_current
     ldr     r0, [r0]
     bl      kickos_switch_landed
     pop     {r0, lr}
     SWITCH_IN_FRAME
     clrex                           /* the incoming thread's cut STREX fails (DDI0403E A3.4.4) */
-    cpsie   i                       /* pair consumed; never resume a thread masked */
+    cpsie   i                       /* never resume a thread masked */
     bx      lr                      /* EXC_RETURN -> resume incoming on PSP */
 ```
 
 It takes `EXC_RETURN` from the context, pops the eight words Stop 8 fabricated, points `PSP` at
-the hardware frame, and sets `CONTROL.nPRIV` to root's 1. Then it programs the MPU for the
-incoming thread, and `kickos_switch_landed` seats the incoming thread's C library state
+the hardware frame, and sets `CONTROL.nPRIV` to root's 1. Then `kickos_switch_landed` loads the MPU
+regions of the thread whose context was installed, and seats its C library state
 (Stop 15). The order is the
 point: the regions are loaded only after the registers are swapped, so no thread ever runs under
 another thread's regions ([Book](../book/protection-follows-the-cpu-not-the-schedulers-intent.md)
 tells the bug this prevents).
 
-`kickos_arm_mpu_program` keeps a copy of what the MPU holds, and on later switches writes only
-the regions that changed. This first time the copy is not valid yet, so it writes every
-region, and then enables the MPU:
-
-```c++
-    // Do not drop this because kickos_arm_mpu_fixed_init also enables the MPU: only imxrt1062
-    // calls that, so on every other PMSAv7 chip this is the ONLY write that enables it. It
-    // enables, so unlike a leading MPU_CTRL = 0 it cannot stop the chip fixed rows applying.
-    // HFNMIENA keeps the fixed rows in force inside HardFault and NMI.
-    reg32(MPU_CTRL) = MPU_CTRL_ENABLE | MPU_CTRL_HFNMIENA | MPU_CTRL_PRIVDEFENA;
-```
-
-`PRIVDEFENA` keeps the default memory map for privileged code, so the kernel still reaches
-everything; unprivileged code reaches only the programmed regions. `HFNMIENA` keeps the MPU on
-inside the HardFault and NMI handlers too. **This is the instant the
-MPU switches on**, and it is during the first switch, not during boot: the boot code never
-runs under it.
+`kickos_arch_mpu_load` writes every region, at this switch and at every later one: the thread's stack,
+then the regions of its task. Until now no region was enabled, so this is the first moment
+unprivileged code can run at all.
 
 Finally `bx lr` with `EXC_RETURN = 0xfffffffd` makes the core pop the hardware frame from
 `PSP` and return to thread mode, unprivileged, at root's entry.
 
 **f411disco:** identical. The STM32F411 has the same PMSAv7 MPU and runs the same code. (The chips
-whose protection unit is not PMSAv7 differ here: `mk64f` defines its own
-`kickos_arch_mpu_commit`, and the PMSAv8 parts take the one in
-`arch/arm/common/arch_arm_pmsav8.cc`; see [13](13-armv8m.md).)
+whose protection unit is not PMSAv7 have a `kickos_arch_mpu_load` of their own: `mk64f` in its chip
+file, and the PMSAv8 parts in `arch/arm/common/arch_arm_pmsav8.cc`; see [13](13-armv8m.md).)
 
 **Try it:**
 
 ```
 (gdb) break PendSV_Handler
-(gdb) break kickos_arm_mpu_program
+(gdb) break kickos_arch_mpu_load
 (gdb) continue
-Breakpoint 1, PendSV_Handler () at .../arch/arm/armv7m/switch.S:163
+Breakpoint 1, PendSV_Handler () at .../arch/arm/armv7m/switch.S:164
 (gdb) info registers xpsr msp psp control lr
 xpsr           0x6100000e          1627389966
-msp            0x203fff70          541065072
+msp            0x203fff80          541065088
 psp            0x0                 0
 control        0x0                 0
 lr             0xfffffff9          -7
 (gdb) p g_arch_current
 $1 = {v_ = {_M_b = {_M_p = 0x0 <g_isr_vector>}}}
 (gdb) continue
-Breakpoint 2, kickos_arm_mpu_program (img=0x20002580 <kickos::(anonymous namespace)::system_pools+7232>,
-    stack=0x20001f74 <kickos::(anonymous namespace)::system_pools+5684>) at
-    .../arch/arm/common/arch_arm_mpu_pmsav7.cc:86
-(gdb) x/wx 0xE000ED94
-0xe000ed94:	0x00000000
+Breakpoint 2, kickos_arch_mpu_load (image=0x20002528 <kickos::(anonymous namespace)::system_pools+7192>,
+    stack=0x20001f44 <kickos::(anonymous namespace)::system_pools+5684>) at
+    .../arch/arm/common/arch_arm_mpu_pmsav7.cc:37
+(gdb) set *(unsigned *)0xE000ED98 = 0
+(gdb) x/2wx 0xE000ED9C
+0xe000ed9c:	0x00000000	0x00000000
 (gdb) finish
-(gdb) x/wx 0xE000ED94
-0xe000ed94:	0x00000007
+(gdb) set *(unsigned *)0xE000ED98 = 0
+(gdb) x/2wx 0xE000ED9C
+0xe000ed9c:	0x2001a000	0x13030019
 ```
 
 The low byte of `xpsr` is the active exception: `0xe`, PendSV. `lr = 0xfffffff9` says the
 exception interrupted thread mode running on `MSP`: the boot code in `sched::start`.
-`MPU_CTRL` goes from 0 to 7: `ENABLE` (bit 0), `HFNMIENA` (bit 1) and `PRIVDEFENA` (bit 2). `img`
-points into root's task and `stack` into root's thread, the two homes Stop 9 showed.
+Region 0 (`MPU_RNR` selects it, `MPU_RBAR` and `MPU_RASR` are its two words) is empty before the load
+and names root's stack after it. `image` points into root's task and `stack` into root's thread, the
+two homes Stop 9 showed.
 
 **Why, and the contract:** [Book: protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
 [Reference: `mpu-apply-on-every-switch-in`](../reference/invariants.md#syscall-privilege--the-userkernel-boundary),
@@ -1124,10 +1121,9 @@ root's `0x3ff`. The stack is one power-of-two block from the arena on this board
 
 When the init blocks, the scheduler picks the `main` thread, and a PendSV restores its
 fabricated frame exactly as in Stop 13. This time the outgoing thread (the init) is saved
-first, and the MPU record is already valid. `main` runs the application's image, not the
+first. `main` runs the application's image, not the
 init's, and it is another task, so three descriptors change: its stack, its data window, and a
-small block the init granted its own task, which `main`'s task does not have. The commit rewrites
-those and leaves the flash one. The thread starts in
+small block the init granted its own task, which `main`'s task does not have. The thread starts in
 `kickos_program_entry`, the start the program's image header names:
 
 ```c++
@@ -1155,7 +1151,7 @@ where a composition runs it as a program. When `main` returns, `exit` runs, and 
 composition says the system `ends: main`, the whole system shuts down with that status. `hello`
 returns 0 after its ten rounds.
 
-**Try it:** first the switch into `main`. The stash (`g_mpu_stash`) holds two pointers: the task's
+**Try it:** first the switch into `main`. The load takes two pointers: the task's
 set, which names the application's data window at `0x20010000` (32 KiB), and `main`'s stack
 descriptor, at `0x2001c000`. Root's named `0x20018000` and `0x2001a000`; the flash region is the
 same words.
@@ -1163,15 +1159,18 @@ same words.
 ```
 (gdb) break kickos::init::Walk::wake
 (gdb) continue
-(gdb) break kickos_arch_mpu_commit
+(gdb) break kickos_arch_mpu_load
 (gdb) continue
 (gdb) bt
-#0  kickos_arch_mpu_commit () at .../arch/arm/common/kickos_arch_mpu_commit_default.cc:25
-#1  0x00000334 in PendSV_Handler () at .../arch/arm/armv7m/switch.S:300
-(gdb) p/x *g_mpu_stash.image
+#0  kickos_arch_mpu_load (image=0x200025f0 <...>, stack=0x2000200c <...>) at .../arch/arm/common/arch_arm_mpu_pmsav7.cc:37
+#1  0x00001236 in kickos::MpuSet::load (this=<optimized out>, stack=0x2000200c <...>) at .../kernel/include/kickos/mpuset.h:417
+#2  kickos::thread_regions_load (t=0x20001f88 <...>) at .../kernel/include/kickos/thread.h:572
+#3  kickos::kickos_switch_landed (landed=0x20001f88 <...>) at .../kernel/time/time.cc:497
+#4  0x000003de in PendSV_Handler () at .../arch/arm/armv7m/switch.S:299
+(gdb) p/x *image
 $1 = {slot = {{rbar = 0x0, rasr = 0x603002b}, {rbar = 0x20010000, rasr = 0x1303001d},
               {rbar = 0x0, rasr = 0x0}, ...}}
-(gdb) p/x *g_mpu_stash.stack
+(gdb) p/x *stack
 $2 = {rbar = 0x2001c000, rasr = 0x13030019}
 ```
 

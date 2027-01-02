@@ -25,8 +25,7 @@ from one instrumented stream**, not benchmarking alone (see section 12).
 
 ## Why telemetry precedes M2
 
-M2 reprograms the MPU on every context switch-in (`sched::switch_to` already calls
-the no-op `arch_mpu_apply`). Measuring the MPU's per-switch cost *after* it lands is
+M2 reprograms the MPU on every context switch-in. Measuring the MPU's per-switch cost *after* it lands is
 measuring blind. So telemetry captures switch / syscall / IRQ latency and CPU%
 while the switch path is still bare (privilege+SVC only), and defends a baseline
 before M2 stacks the MPU on top. That baseline is defended on **XMC4800
