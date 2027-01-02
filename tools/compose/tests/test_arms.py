@@ -1232,6 +1232,10 @@ ADMISSION_ARMS = [
     ("form.unknown-field", "xmc4800-relax.yaml",
      [("heap: 16384\n", "heap: 16384\ninit: { priority: 5, stack: 4096 }\n")], [], False),
     ("form.type", "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ninit: 5\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    program: sensor\n", "    program: sensor\n    heap: 0\n")], [], False),
+    ("form.type", "xmc4800-relax.yaml", [("    program: sensor\n", "    program: sensor\n    heap: small\n")], [], False),
+    ("form.integer", "xmc4800-relax.yaml", [("    program: sensor\n", "    program: sensor\n    heap: 4k\n")], [], False),
+    ("form.range", "xmc4800-relax.yaml", [("    program: sensor\n", "    program: sensor\n    heap: 0x100000000\n")], [], False),
     (("scheduling.priority", "scheduling.ceiling"), "xmc4800-relax.yaml",
      [("    priority: 10\n", "    priority: 32\n    ceiling: 32\n")], [], False),
     ("scheduling.priority", "xmc4800-relax.yaml", [("    priority: 8\n", "    priority: 0\n")], [], False),
@@ -3611,7 +3615,7 @@ SCENARIOS = [
                                     [("haep: ", "form.unknown-field")],
                                     names="no field `haep` (did you mean `heap`?); its fields are `version`, ")),
     ("form.missing", composed("xmc4800-relax.yaml", read(os.path.join(SYSTEMS, "xmc4800-relax.yaml")), [("heap: 16384\n", "")], [("version: ", "form.missing")],
-                              names="the bytes of libc heap its image carves (0 for none); a composition naming no "
+                              names="the bytes of libc heap of each task that states none (0 for none); a composition naming no "
                                     "`board` inherits its build board's")),
     ("scheduling.ceiling", composed("xmc4800-relax.yaml", read(os.path.join(SYSTEMS, "xmc4800-relax.yaml")), [("    stack: 4096\n    priority: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 7\n")],
                                     [("    ceiling: 7", "scheduling.ceiling")],

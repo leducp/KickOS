@@ -2530,8 +2530,8 @@ linked ELF:
   grows past the reserve is not refused: the windows then start at its end and slide with it
   (ruled 2026-11-25). A real misfit still fails the link, at the arena asserts below.
 - **windows**: one per image, each holding that image's `.data`, `.bss` and, for a task image,
-  the composition's `heap:`. The init's window carves no heap, and every task image carves the
-  whole `heap:` again, so the heap costs once per declared task. `tools/image-link.py` places the
+  the task's `heap:`, or the composition's where the task states none. The init's window carves no
+  heap, and a composition's `heap:` costs once per task that takes it. `tools/image-link.py` places the
   windows largest first. On a chip whose regions are powers of two, each window is rounded up to
   one and aligned to its size, so a task window holding a 16 KiB heap takes 32 KiB. On the ESP32
   the windows sit at the top of data RAM, above the arena.
@@ -2708,8 +2708,8 @@ conversions): the first such call fails a newlib assertion. `microbit`, whose im
 nano, therefore states a 1 KiB heap (`boards.md`, *newlib for cross boards*).
 
 A heapless profile costs stdio buffering, and `malloc` for an app that wants it. Under full newlib
-it does not cost the standard-API surface. Since every task image carves the whole `heap:`, a
-composition of several tasks on a small part pays it once per task.
+it does not cost the standard-API surface. The composition's `heap:` costs
+once per task that states none, so on a small part a task that allocates nothing states `heap: 0`.
 
 ### Porter's checklist
 
@@ -2722,8 +2722,9 @@ Given a new part's program memory and SRAM, in order:
 2. **Write the board's stack knobs** in its defconfig: `KICKOS_IDLE_STACK_SIZE`,
    `KICKOS_ROOT_STACK_SIZE`, `KICKOS_USER_STACK_SIZE` and, where kernel stacks are on,
    `KICKOS_KERNEL_STACK_SIZE`. Configure refuses a board that states no idle or root size.
-3. **Write the default composition with its heap.** Every task image carves the `heap:`, and on a
-   small part the heap is routinely what decides the thread count. Zero is a supported profile.
+3. **Write the default composition with its heap.** Each task that states no `heap:` of its own
+   carves it, and on a small part the heap is routinely what decides the thread count. Zero is a
+   supported profile.
 4. **Read your chip file's region rule** (its `protection` unit and `granule`) before computing
    anything. A nonzero granule with `pow2() == 1` makes every block and window a naturally aligned
    power of two, which can double its cost; a base+limit backend rounds to the granule.

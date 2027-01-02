@@ -191,15 +191,10 @@ at or below $((BASE + 2 * S)), so a stack of $S need not fail on this board"
         fi
         EXPECT="the arena cannot hold task .main.'s stack" ;;
     heap)
-        if ls "$TMP"/prefix/lib/kickos/*.image.ld >/dev/null 2>&1; then
-            # Each task's window carves its whole heap, so one past the board's RAM leaves the
-            # arena no room.
-            edited '^heap: *[0-9]+' 'heap: 268435456'
-            EXPECT="the arena cannot hold idle's boot stack"
-        else
-            edited '^heap: *[0-9]+' 'heap: 1048576'
-            EXPECT="1048576-byte heap of [^ ]*composition[.]yaml, its .heap., is more than"
-        fi ;;
+        # Each task's window carves its whole heap, so one past the board's RAM leaves the
+        # arena no room.
+        edited '^heap: *[0-9]+' 'heap: 268435456'
+        EXPECT="the arena cannot hold idle's boot stack" ;;
     noheap)
         PROBE_ARM=noheap
         cp "$DEFAULT" "$COMPOSITION"

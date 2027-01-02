@@ -1037,7 +1037,7 @@ of the PC's, `epoll_create` say, is an undefined reference at the link. A `threa
 to 16 bytes at most and its code is not compiled with `-fPIC`; the link says so otherwise.
 
 **Stacks and heap.** A thread runs on the stack its composition or its creator gives it, and the
-kernel runs on a block of its own. The heap is the composition's `heap:`, 1 MiB in the default one.
+kernel runs on a block of its own. A task's heap is its `heap:`, or the composition's, 1 MiB in the default one.
 An image's heaps and data together stay under 1 GiB, where the simulated devices' addresses start.
 
 **Several boards.** `KICKOS_SIM_INSTANCES=<n>` in the environment starts `n` boards of the image,

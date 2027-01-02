@@ -31,7 +31,7 @@ stdout: /svc/console
 # What ends the system. `never`: it runs until reset, and the init stays resident.
 ends: never
 
-# The libc heap the image carves.
+# The libc heap of each task that states no `heap` of its own.
 heap: 16384
 
 # The threads a user task may hold, unless it states its own: its entry alone here. The

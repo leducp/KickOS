@@ -304,7 +304,7 @@ so two entries may name one pin.
 | `accepts` | list of names | no | platform-wide limitations the composition runs with knowingly, and the grant-level ones its `dynamic_devices` need |
 | `own_devices_only` | boolean | no | `true` closes every device but its own to the kernel of this node of a partition, its tasks and its machine-mode code: see `partition.gate-budget` below. For a node other than node 0, on a chip whose `partition_gate` is `pmp` |
 | `panic_led` | a LED of the board file, or `none` | no | the LED this image's kernel blinks at its terminal panic. Absent: the board's `diagnostic` one, for an image outside a partition and for node 0 of one, and none for any other node. Its pin and its port stay the tasks' until then, on this node or another, and two nodes may name one LED: who holds them is the composition's choice. A name the board does not have is refused (`name.device-unknown`), and so is a LED the chip has no code to drive from this node (`form.inapplicable`) |
-| `heap` | integer | unless `board` is absent | the image's libc heap, in bytes, which the link carries and no kernel figure sets; `heap: 0` carves none |
+| `heap` | integer | unless `board` is absent | the libc heap, in bytes, of each task that states none of its own, which the link carries and no kernel figure sets; `heap: 0` carves none |
 | `init` | mapping | no | the init's own: `priority`, which the init lowers itself to at boot, one above the kernel build's lowest when absent |
 | `budgets` | mapping | no | a figure per budget kind of the kernel build (`KICKOS_BUDGET_*`), the budget of each task that states none of that kind in place of the build's default, raised to what the task holds; `cap_slots` is refused here, a task's capability slots being `caps`. `ram_bytes` on a board that does not translate is RAM set aside for the task, used or not, and 0 where nothing states it: a task that calls `kos_ram_alloc` states the bytes it reserves |
 | `caps` | integer | no | the slots of the capability table of each task that states none of its own, in whole chunks. All threads of a task share its table. Without it: a slot for each object the task's budgets allow and for each capability it is passed |
@@ -345,7 +345,8 @@ CMake target, an executable whose `main` is the task's entry; `main` names the e
 linking the system, or the target `kickos_compose(... DEFAULT <target>)` names; a name that is no target of
 the project may be a program KickOS ships, as `uart`, the UART driver), a driver being a program like any
 other; `args`, the strings its `main` takes after its name
-(*What a program is told*, below); `stack` and `priority`; `ceiling`, the highest
+(*What a program is told*, below); `stack` and `priority`; `heap`, the bytes of libc heap its image carves, the
+composition's `heap` when absent and none at 0; `ceiling`, the highest
 priority the task's threads may take, at least its `priority` and within the kernel build's range, and its
 `priority` when absent, so only a task that starts or raises a thread above itself states one;
 optionally `cores`, a list of the cores it may run on, as `[1]` or `[2, 3]`, any of the kernel's when absent; `devices`, a list of
@@ -738,7 +739,7 @@ args      its argv as kos_task_create gives it to the kernel, in words of the ma
           and size, each string's offset and a zero, then the strings
 ```
 
-The composition's `heap` is not in the table: the link carries it.
+No `heap`, the composition's or a task's, is in the table: the link carries them.
 
 `cap_grant_count` is what admission holds within `KICKOS_MAX_SPAWN_GRANTS`, and death reports follow `watch`.
 

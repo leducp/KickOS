@@ -12,6 +12,7 @@ tasks:
   - name: console
     program: uart
     args: [/dev/uart0, /svc/console]
+    heap: 0
     stack: 8192
     priority: 12
     cores: [0]

@@ -131,8 +131,8 @@ namespace kickos
             kprintf(KDIAG_F_BANNER_COMMIT, kickos_build_commit);
 #if KICKOS_HAVE_ASPACE
             // A program's own link states its heap, and only its header carries it here.
-            uintptr_t const heap_lo = image_record(0).heap_start;
-            uintptr_t const heap_hi = image_record(0).heap_end;
+            uintptr_t const heap_lo = image_record(1).heap_start;
+            uintptr_t const heap_hi = image_record(1).heap_end;
 #else
             uintptr_t const heap_lo = reinterpret_cast<uintptr_t>(_kickos_heap_start);
             uintptr_t const heap_hi = reinterpret_cast<uintptr_t>(_kickos_heap_limit);

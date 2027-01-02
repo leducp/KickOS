@@ -411,6 +411,34 @@ of image_link_program"
 done
 echo "   read $ILK_FORM: every contribution present"
 
+echo "== each task's image carves the heap its task states =="
+symbol_span() { # <rows of readelf -sW> <start> <end>: the bytes from symbol <start> to symbol <end>
+  _ss_lo="$(awk -v s="$2" '$1 ~ /^[0-9]+:$/ && $8 == s { print $2; exit }' "$1")"
+  _ss_hi="$(awk -v s="$3" '$1 ~ /^[0-9]+:$/ && $8 == s { print $2; exit }' "$1")"
+  [ -n "$_ss_lo" ] && [ -n "$_ss_hi" ] || fail "the link of image_link states no $2 and $3"
+  echo $((0x$_ss_hi - 0x$_ss_lo))
+}
+# The init, which has no heap, then main, peer and twin, as tests/lib/image_link/system.yaml states them.
+_n=0
+for _want in 0 256 4096 512; do
+  if [ "$PKG_EMBED" = OFF ]; then
+    _image="${ILK_PREFIX}__kickos_image${_n}"
+    _heap="$(symbol_span "$TMP/ilk_elf_syms" "${_image}_heap_start" "${_image}_heap_end")" || exit 1
+    _window="$(symbol_span "$TMP/ilk_elf_syms" "${_image}_window_start" "${_image}_window_end")" || exit 1
+    # The rest of a window rounded up to a power of two goes to the heap, and is less than what the
+    # window holds, so only a window holding less than peer's figure shows that it was carved.
+    [ "$_heap" -ge "$_want" ] || fail "image $_n carves a heap of $_heap bytes, under its task's $_want"
+    [ "$_n" -ne "$ILK_N" ] || [ $((_window - _heap)) -lt "$_want" ] \
+      || fail "image $_n holds $((_window - _heap)) bytes beside its heap, so $_want could be its window's rest"
+  else
+    tool_out "$TMP/ilk_heap_syms" "$READELF_SYM_RE" "$READELF" -sW "$IMAGE.kimg/image$_n.elf"
+    _heap="$(symbol_span "$TMP/ilk_heap_syms" _kickos_heap_start _kickos_heap_limit)" || exit 1
+    [ "$_heap" -eq "$_want" ] || fail "image $_n carves a heap of $_heap bytes, not its task's $_want"
+  fi
+  echo "   image $_n: $_heap bytes for $_want"
+  _n=$((_n + 1))
+done
+
 echo "== a driver linking the class leaf compiles against its headers =="
 CHIP="$(sed -n 's/^set(KICKOS_CHIP "\([A-Za-z0-9_]*\)")$/\1/p' "$PKG_CFG")"
 [ -n "$CHIP" ] || fail "$PKG_CFG states no KICKOS_CHIP"

@@ -97,7 +97,7 @@ SECTIONS
         . = ALIGN(8);
         __kickos_appbss_end = .;
         _kickos_heap_start = .;
-        . += KICKOS_USER_HEAP_SIZE;
+        . += __kickos_program_heap;
         _kickos_heap_limit = .;
     }
 
