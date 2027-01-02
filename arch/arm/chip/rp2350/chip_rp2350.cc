@@ -29,6 +29,7 @@
 #include "regs/timer.h"
 #include "../rp2xxx/rp2xxx.h"
 #include "regs.h"
+#include "before_copy.h"
 #include "crt_tail.h"
 
 namespace reg = kickos::rp2350::reg;
@@ -309,7 +310,7 @@ void kickos_rp2350_xip_identity(void)
 }
 #endif
 
-void Reset_Handler(void)
+KICKOS_BEFORE_COPY void Reset_Handler(void)
 {
     kickos_armv7m_ccr_init();
     // A warm reboot or debugger entry may not have run the bootrom's VTOR setup (5.2.2). From the

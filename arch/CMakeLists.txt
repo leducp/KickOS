@@ -396,6 +396,11 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
     set(_ld_gen "${CMAKE_CURRENT_BINARY_DIR}/${KICKOS_CHIP}.ld")
     set(_ld_defs -DKICKOS_HAVE_MPU=${KICKOS_HAVE_MPU})
     list(APPEND _ld_defs "-I${PROJECT_BINARY_DIR}/generated/chip")
+    if(KICKOS_KERNEL_IN_RAM)
+      list(APPEND _ld_defs -DKICKOS_KERNEL_IN_RAM=1)
+    else()
+      list(APPEND _ld_defs -DKICKOS_KERNEL_IN_RAM=0)
+    endif()
     # Objects nothing references that the chip's script KEEPs, so it forces them in.
     if(KICKOS_BOOT2_FORCE_SYMBOL)
       list(APPEND _ld_defs -DKICKOS_BOOT2_FORCE_SYMBOL=${KICKOS_BOOT2_FORCE_SYMBOL})

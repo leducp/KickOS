@@ -11,6 +11,7 @@
 #endif
 #include <kickos/diag.h>
 
+#include "before_copy.h"
 #include "regs.h"
 #include <kickos/arch/armv7m_fault_frame.h>
 #include "entry_fault.h"
@@ -754,7 +755,7 @@ extern "C" void kickos_splim_plant(void)
 
 // --- One-time core bring-up ------------------------------------------------
 // Called by every Reset_Handler before any code that may access unaligned.
-void kickos_armv7m_ccr_init(void)
+KICKOS_BEFORE_COPY void kickos_armv7m_ccr_init(void)
 {
     reg32(SCB_CCR) = ccr_at_bringup(reg32(SCB_CCR));
 }

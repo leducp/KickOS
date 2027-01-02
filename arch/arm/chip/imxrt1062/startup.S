@@ -41,18 +41,6 @@ _boot_entry:
     str     r1, [r0, #GPR16]
     dsb
     isb
-    ldr     r0, =__itcm_load
-    ldr     r1, =__itcm_start
-    ldr     r2, =__itcm_end
-1:
-    cmp     r1, r2
-    bhs     2f
-    ldr     r3, [r0], #4
-    str     r3, [r1], #4
-    b       1b
-2:
-    dsb
-    isb
     ldr     r0, =Reset_Handler
     bx      r0
 

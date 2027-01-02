@@ -40,6 +40,7 @@
 #include "regs/lpuart.h"
 #include "regs/usbphy.h"
 #include "regs/wdog.h"
+#include "before_copy.h"
 #include "crt_tail.h"
 
 #include <stddef.h>
@@ -226,7 +227,7 @@ namespace
     // The part hands over ARMED watchdogs: WDOG1/2 WMCR.PDE is a 16 s power-down counter, and
     // the boot ROM RE-ENABLES the RTWDOG on exit (RM 58.4) with a short LPO timeout. Nothing
     // services them, so all three are disabled first thing at reset.
-    void watchdog_disable()
+    KICKOS_BEFORE_COPY void watchdog_disable()
     {
         // 16-bit access ONLY (RM 57.8.1: a 32-bit access is illegal).
         r16(reg::wdog::WDOG1_WMCR) = 0;
@@ -668,7 +669,7 @@ int arch_reboot(uint32_t outcome)
     kickos::arch::reboot_failed(kickos::diag::kRebootImxrt);
 }
 
-void Reset_Handler(void)
+KICKOS_BEFORE_COPY void Reset_Handler(void)
 {
     // MSP was set by _boot_entry: the ROM enters via IVT.entry, not the reset vector. VTOR must
     // name our table (0x6000_2000, not the flash base) before any interrupt path runs.

@@ -15,6 +15,7 @@ ENTRY(Reset_Handler)
 MEMORY
 {
     KICKOS_LINK_FLASH
+    KICKOS_LINK_PSRAM
     KICKOS_LINK_RAM
 }
 
@@ -31,9 +32,15 @@ KICKOS_KERNEL_DATA_RESERVE_DECL(ORIGIN(RAM))
 
 SECTIONS
 {
-    .text :
+    .vectors :
     {
         KICKOS_KERNEL_KEEP(.isr_vector)
+    } > FLASH
+
+    KICKOS_CORTEXM_KERNEL_CODE(PSRAM, ORIGIN(PSRAM))
+
+    .text :
+    {
         KICKOS_CORTEXM_TEXT
     } > FLASH
 

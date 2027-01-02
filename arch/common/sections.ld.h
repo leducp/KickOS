@@ -351,12 +351,20 @@
 #define KICKOS_INIT_TABLES_APP_ZERO() KICKOS_INIT_TABLES_IMAGE_ZERO(0)
 #endif
 
+#if KICKOS_KERNEL_IN_RAM
+#define KICKOS_INIT_TABLES_KERNEL_CODE()                                      \
+    LONG(LOADADDR(.kernel_code)); LONG(ADDR(.kernel_code)); LONG(SIZEOF(.kernel_code));
+#else
+#define KICKOS_INIT_TABLES_KERNEL_CODE()
+#endif
+
 #define KICKOS_INIT_TABLES(region)                                            \
     .kickos_init_tables : ALIGN(4)                                            \
     {                                                                         \
         KICKOS_LD_C_SYM(__kickos_copy_table_start) = .;                       \
         KICKOS_INIT_TABLES_APP_COPY()                                         \
         LONG(LOADADDR(.data)); LONG(ADDR(.data)); LONG(SIZEOF(.data));        \
+        KICKOS_INIT_TABLES_KERNEL_CODE()                                      \
         KICKOS_LD_C_SYM(__kickos_copy_table_end) = .;                         \
         KICKOS_LD_C_SYM(__kickos_zero_table_start) = .;                       \
         KICKOS_INIT_TABLES_APP_ZERO()                                         \

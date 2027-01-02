@@ -169,6 +169,12 @@ memory:
     symbol: FLASH_CACHED_BASE
     link: { region: FLASH, access: rx }
     ref: "Table 7-2 Memory Map, p.7-4"
+  # The program RAM, on the core's code bus.
+  psram:
+    base: 0x1FFE8000
+    size: 0x18000
+    link: { region: PSRAM, access: rx }
+    ref: "Table 7-2 Memory Map, p.7-4"
   # DSRAM1 (system) and DSRAM2 (communication), contiguous. On DSRAM2 the bus matrix ranks ETH and USB
   # right behind the CPU (Table 3-1, p.3-3).
   dsram:

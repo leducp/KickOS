@@ -57,6 +57,9 @@
 #                clear in arch_fault_redirect_to_exit, after it drops the pending lazy save: any
 #                other fires a thread's pending lazy FP save before a PSP guard has bounded the
 #                frame it writes
+#   before_copy  Reset_Handler up to its call of kickos_ranges_init, and every function it calls by
+#                name on the way, stay out of .kernel_code, which that call copies to RAM: one
+#                that lies there has no code yet, so it lacks KICKOS_BEFORE_COPY
 #   x86_64_kernel_vec  no instruction outside the embedded program's text (.kimg<n>t) is a vector
 #                or x87 one but the port's own: XSAVE64 and XRSTOR64 in the switch paths, XSETBV and
 #                XGETBV in the enable. A thread's vector state is live across every kernel entry
@@ -409,6 +412,37 @@ ctl_ctor() {
     X="$TMP/m.p"
 }
 
+# A call from flash into RAM is out of a branch's reach, so the linker routes it through a veneer.
+rule_before_copy() {
+    awk "$AWKLIB"'
+        FNR == NR { if ($1 == ".kernel_code") { lo = hex($2); hi = lo + hex($3) } next }
+        /^[0-9a-f]+ <.*>:$/ { f = $2; gsub(/[<>:]/, "", f); if (f in at) f = ""; else at[f] = hex($1); next }
+        f == "" || (f == "Reset_Handler" && copied) || !/^[ \t]*[0-9a-f]+:/ { next }
+        {
+            t = insn($0)
+            if (t !~ /^(bl|b)(\.[nw])? [0-9a-f]+ <[^+>]+>$/) next
+            sub(/.*</, "", t); sub(/>$/, "", t)
+            calls[f] = calls[f] " " t
+            if (f == "Reset_Handler" && t == "kickos_ranges_init") copied = 1
+        }
+        END {
+            if (!hi) print "the image has no .kernel_code"
+            if (!copied) print "Reset_Handler does not call kickos_ranges_init"
+            n = 1; todo[1] = "Reset_Handler"; seen["Reset_Handler"] = 1
+            for (i = 1; i <= n; i++) {
+                g = todo[i]
+                if (g ~ /_veneer$/ || (at[g] >= lo && at[g] < hi))
+                    print g " runs before the kernel\047s code is copied to RAM, and lies there"
+                k = split(calls[g], c, " ")
+                for (j = 1; j <= k; j++) if (!(c[j] in seen)) { seen[c[j]] = 1; todo[++n] = c[j] }
+            }
+        }' "$S" "$D"
+}
+ctl_before_copy() {
+    awk '{ print } $2 == "<Reset_Handler>:" { print "    0:\tbl\t0 <__planted_veneer>" }' "$D" > "$TMP/d.p"
+    D="$TMP/d.p"
+}
+
 rule_cpu_id() {
     awk '$NF ~ /^_*(arch_cpu_id|Z11arch_cpu_idv)$/ { print "a one-core image defines " $NF }' "$N"
 }
@@ -668,6 +702,7 @@ case "$RULE" in
     barrier)
         [ "$#" -gt 0 ] || fail "barrier takes <symbol>=<barrier>[=<instruction>]..."
         BARRIERS="$(printf '%s\n' "$@")" ;;
+    before_copy) image_sections "$RE" "$ELF" ;;
     arm64_entry | cpu_id | rx_user_psw | rv_entry | armv7m_kernel_fp | x86_64_kernel_vec) ;;
     *) fail "unknown rule '$RULE'. $_usage" ;;
 esac

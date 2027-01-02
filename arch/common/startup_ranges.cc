@@ -7,6 +7,8 @@
 // pair in the zero table (.bss-class sections). Runs from flash BEFORE any global is
 // live, so it must touch no global of its own; the tables live in flash rodata,
 // always readable at entry.
+#include "before_copy.h"
+
 #include <stdint.h>
 
 extern "C"
@@ -16,7 +18,7 @@ extern "C"
     extern uint32_t __kickos_zero_table_start[];
     extern uint32_t __kickos_zero_table_end[];
 
-    void kickos_ranges_init(void)
+    KICKOS_BEFORE_COPY void kickos_ranges_init(void)
     {
         for (uint32_t* e = __kickos_copy_table_start; e < __kickos_copy_table_end; e += 3)
         {

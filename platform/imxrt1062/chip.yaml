@@ -182,7 +182,7 @@ devices:
   bee: { window: [0x403EC000, 0x4000], owner: kernel, ref: "Table 3-5 AIPS-4 memory map, p.40" }
 
 memory:
-  # The FlexRAM banks _boot_entry gives the ITCM before it copies the kernel's code there.
+  # The FlexRAM banks _boot_entry gives the ITCM, where the boot then copies the kernel's code.
   itcm:
     base: 0x00000000
     size: 0x20000
