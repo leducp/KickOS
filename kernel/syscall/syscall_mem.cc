@@ -501,40 +501,37 @@ namespace kickos
     }
 
 #if not KICKOS_HAVE_ASPACE
-    // region_denies_write and region_holds are thread_writable_ok's own predicates, so the two
-    // answers cannot drift apart.
+    // Where the hardware enforces regions their bounds are word aligned, as `va` is: a region holds
+    // the whole word or none of it.
     [[gnu::hot]]
-    WordReach thread_word_reach(Thread const* c, uintptr_t va)
+    int thread_word_reach(Thread const* c, uintptr_t va)
     {
-        WordReach out;
-        uintptr_t const end = va + sizeof(uint32_t);
-        bool denied = end < va;
-        bool held = end >= va and stack_holds(c, va, end);
+        bool held = va - reinterpret_cast<uintptr_t>(c->stack_base) < c->stack_size;
+        uint32_t all = ~0u;
+        uint32_t any = 0;
         for (arch_mpu_region const& r : thread_regions(c))
         {
-            // No two memory types share a byte, so any region meeting the word decides its type.
-            bool const meets = r.size != 0 and va <= r.base + (r.size - 1u)
-                               and r.base <= va + (sizeof(uint32_t) - 1u);
-            if (meets and (r.attr & ARCH_MPU_DEV) != 0)
-            {
-                out.device = true;
-                return out;
-            }
-            if (meets and (r.attr & ARCH_MPU_NOCACHE) != 0)
-            {
-                out.uncached = true;
-            }
-            if (region_denies_write(r, va, end))
-            {
-                denied = true;
-            }
-            if (region_holds(r, va, end, ARCH_MPU_W))
+            if (va - r.base < r.size)
             {
                 held = true;
+                all = all & r.attr;
+                any = any | r.attr;
             }
         }
-        out.writable = (held and not denied) or arch_user_data_writable(va, sizeof(uint32_t));
-        return out;
+        if ((any & ARCH_MPU_DEV) != 0)
+        {
+            return -KOS_EINVAL;
+        }
+        if ((not held or (all & ARCH_MPU_W) == 0)
+            and not arch_user_data_writable(va, sizeof(uint32_t)))
+        {
+            return -KOS_EFAULT;
+        }
+        if ((any & ARCH_MPU_NOCACHE) != 0)
+        {
+            return -KOS_EINVAL;
+        }
+        return 0;
     }
 #endif
 

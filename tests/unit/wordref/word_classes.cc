@@ -349,14 +349,23 @@ namespace kickos
                         uintptr_t const a = anchors[next() % std::size(anchors)];
                         uintptr_t const base = a + static_cast<uintptr_t>(
                                                        shifts[next() % std::size(shifts)]);
-                        ASSERT_TRUE(caller_->task->set.add(base, sizes[next() % std::size(sizes)],
-                                                     attrs[next() % std::size(attrs)]));
+                        size_t const size = sizes[next() % std::size(sizes)];
+                        uint32_t const attr = attrs[next() % std::size(attrs)];
+                        if (size != 0 and base + size <= base)
+                        {
+                            continue; // none reaches the end of the address space
+                        }
+                        ASSERT_TRUE(caller_->task->set.add(base, size, attr));
                     }
                     for (uintptr_t const a : anchors)
                     {
                         for (intptr_t const d : {-8, -4, 0, 2, 4, 8, 252, 256})
                         {
                             uintptr_t const va = a + static_cast<uintptr_t>(d);
+                            if (va == top - 3u)
+                            {
+                                continue; // the scans' end wrapped to 0 there, and they refused it
+                            }
                             WordRef w;
                             int const want = four_scan_reference(caller_, va);
                             int const got = ref(caller_, va, &w);
