@@ -10,7 +10,8 @@
  *   ITCM  : FlexRAM ITCM 128 KiB @ 0x0000_0000, the kernel's code        (RM 3.2)
  *   RAM   : OCRAM2 512 KiB @ 0x2020_0000                                  (RM 3.2)
  *
- * The kernel's code runs from ITCM, copied there by _boot_entry: run in place, a line fill from
+ * The kernel's code runs from ITCM, copied there by kickos_ranges_init once
+ * _boot_entry has set the FlexRAM banks: run in place, a line fill from
  * the serial flash costs microseconds. The first eighth of ITCM stays empty, the MPU subregion
  * the fixed rows leave denied, so a null call still faults.
  */
@@ -64,43 +65,23 @@ SECTIONS
         KICKOS_KERNEL_KEEP(.isr_vector)
     } > FLASH
 
-    /* What runs before the copy, the halt the loader catches, and the syscall return's tail that
-       may resume unprivileged stay in flash. */
-    .text :
+    /* _boot_entry gives ITCM its banks, and the halt the loader catches takes them away. */
+    .itcm_switch :
     {
         KEEP(*(.text._boot_entry))
         *(.text.kickos_imxrt_loader_halt)
-        *(.text.kickos_armv7m_svc_return)
-        KICKOS_KERNEL_SECTIONS(.rodata .rodata.*)
-        KICKOS_CODE_DEBRIS_SECTIONS
-        KICKOS_KERNEL_KEEP(.init)
-        KICKOS_KERNEL_KEEP(.fini)
-        . = ALIGN(4);
     } > FLASH
 
-    /* _boot_entry copies [__itcm_start, __itcm_end) from __itcm_load. The unwind tables come
-       along: their PREL31 offsets cannot reach ITCM from flash. */
-    .itcm_text ORIGIN(ITCM) + LENGTH(ITCM) / 8 : ALIGN(8)
+    /* The first eighth of ITCM stays empty: the MPU denies it, so a null call faults. */
+    KICKOS_CORTEXM_KERNEL_CODE(ITCM, ORIGIN(ITCM) + LENGTH(ITCM) / 8)
+
+    .text :
     {
-        __itcm_start = .;
-        KICKOS_KERNEL_SECTIONS(.text .text.*)
-    } > ITCM AT > FLASH
-    __itcm_load = LOADADDR(.itcm_text);
-    .ARM.extab : ALIGN(4)
-    {
-        KICKOS_KERNEL_SECTIONS(.ARM.extab* .gnu.linkonce.armextab.*)
-    } > ITCM AT > FLASH
-    .gcc_except_table : ALIGN(4)
-    {
-        KICKOS_KERNEL_SECTIONS(.gcc_except_table .gcc_except_table.*)
-    } > ITCM AT > FLASH
-    .ARM.exidx : ALIGN(4)
-    {
-        KICKOS_KERNEL_SECTIONS(.ARM.exidx* .gnu.linkonce.armexidx.*)
-        . = ALIGN(4);
-        __itcm_end = .;
-    } > ITCM AT > FLASH
-    KICKOS_IMAGE_TABLE(FLASH, LONG)
+        KICKOS_CORTEXM_TEXT
+    } > FLASH
+
+    KICKOS_CORTEXM_EH
+    KICKOS_CORTEXM_EXIDX
     KICKOS_CORTEXM_CTORS
     KICKOS_INIT_TABLES(FLASH)
     KICKOS_CORTEXM_DATA()

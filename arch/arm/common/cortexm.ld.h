@@ -26,6 +26,28 @@ EXTERN(g_isr_vector)
     KICKOS_KERNEL_KEEP(.fini)                                                 \
     . = ALIGN(4);
 
+/* Under KICKOS_KERNEL_IN_RAM, the kernel's code at `at` in `region`, where kickos_ranges_init copies
+ * it. In flash stay what runs before that copy (before_copy.h) and the syscall return's tail, which
+ * may resume unprivileged and so must lie in every task's code window. The unwind tables come along:
+ * their PREL31 offsets cannot reach every RAM from flash. Goes ahead of .text, whose selectors match
+ * all of it too. */
+#if KICKOS_KERNEL_IN_RAM
+#define KICKOS_CORTEXM_KERNEL_CODE(region, at)                                \
+    .kernel_boot :                                                            \
+    {                                                                         \
+        KICKOS_KERNEL_SECTIONS(.text.kickos_before_copy .text.kickos_armv7m_svc_return) \
+    } > FLASH                                                                 \
+    .kernel_code at : ALIGN(8)                                                \
+    {                                                                         \
+        KICKOS_KERNEL_HOT_TEXT                                                \
+        KICKOS_KERNEL_SECTIONS(.text .text.*)                                 \
+        KICKOS_KERNEL_SECTIONS(.ARM.extab* .ARM.exidx*)                       \
+        . = ALIGN(4);                                                         \
+    } > region AT > FLASH
+#else
+#define KICKOS_CORTEXM_KERNEL_CODE(region, at)
+#endif
+
 /* EHABI unwind instructions and LSDA. libstdc++ emits .gcc_except_table even on EHABI. The
  * kernel's here, each image's in its own code span (KICKOS_CORTEXM_APP_CODE). */
 #define KICKOS_CORTEXM_EH                                                     \

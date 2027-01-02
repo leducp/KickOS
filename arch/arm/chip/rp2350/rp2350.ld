@@ -53,10 +53,16 @@ _kernel_stack_size = 8K;
 
 SECTIONS
 {
-    .text ORIGIN(FLASH) :
+    .vectors ORIGIN(FLASH) :
     {
         KICKOS_KERNEL_KEEP(.isr_vector)
         KICKOS_KERNEL_KEEP(.image_def)
+    } > FLASH
+
+    KICKOS_CORTEXM_KERNEL_CODE(RAM, ORIGIN(RAM))
+
+    .text :
+    {
         KICKOS_CORTEXM_TEXT
     } > FLASH
 
@@ -84,7 +90,7 @@ KICKOS_KERNEL_CTORS_NONE_ASSERT()
 KICKOS_BOOT_ARENA_ASSERT(__kickos_ram_start, __kickos_ram_end)
 KICKOS_POOL_ARENA_ASSERT(__kickos_ram_start, __kickos_ram_end)
 
-ASSERT(ADDR(.text) == ORIGIN(FLASH),
+ASSERT(ADDR(.vectors) == ORIGIN(FLASH),
        "KickOS: RP2350 vector table must be at the flash image base 0x1000_0000")
 ASSERT(g_image_def < ORIGIN(FLASH) + 0x1000,
        "KickOS: RP2350 IMAGE_DEF must be within the bootrom's first-4-KiB scan window")

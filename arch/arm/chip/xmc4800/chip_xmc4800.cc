@@ -21,6 +21,7 @@
 #include "regs/usic.h"
 #include "clock_bringup.h"
 #include "usic.h"
+#include "before_copy.h"
 #include "crt_tail.h"
 
 #include <kickos/arch/arch.h>
@@ -532,7 +533,7 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
 
 KICKOS_ARCH_BITBAND_PRESENT()
 
-void Reset_Handler(void)
+KICKOS_BEFORE_COPY void Reset_Handler(void)
 {
     kickos_armv7m_ccr_init();
     kickos_armv7m_enable_fpu();
