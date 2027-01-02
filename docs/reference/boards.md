@@ -131,6 +131,8 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   A mux is the raw PCR word, whose lock bit is refused `-KOS_EINVAL` on every pin: a lock would
   outlive its holder, and on PTB22 the panic blink's takeback (see *The diagnostic LED works like
   the console* below).
+  The kernel's hot functions run from the bottom of SRAM_L, on the core's code bus
+  (`KICKOS_KERNEL_CODE_HOT_RAM`, the default): about 14 KB, and a wake of a thread takes 23 us instead of 33.
   A SYSMPU denial reaches the core as an imprecise bus fault, so `PC` and `LR` do not name the store.
   The `SYSMPU ISOLATION FAULT` line of the dump does: `addr` is the address and `master=0` the core.
   `master=3` is the ENET, whose refused access stays latched until the next fault of the core prints it.
@@ -631,13 +633,14 @@ because it rides into the link inside `startup.o` (already force-pulled by the a
 `-Wl,-u,g_isr_vector`) and the `KEEP` inside `KICKOS_KERNEL_KEEP` protects it from
 `--gc-sections`. No checksum tool and no `-u` addition -- unlike RP2040.
 
-**The kernel's code runs from SRAM** (`KICKOS_KERNEL_IN_RAM`, on by default). The external flash is read
-through a 16 KiB cache, and a line that is not there takes about 0.6 us to load. With the kernel in flash,
-waking a thread took between 17 and 40 us depending on where the linker had put the code, and about 410 us
-after other code had filled the cache. From SRAM it takes 17 us, and about 55 in that last case, which is
-the program's own code loading. The cost is about 60 KB at the bottom of SRAM, and about 20 ms at boot, the
-copy running before the clocks are raised. Programs run from flash. The two-node `amp2` builds keep the
-kernel in flash, node 0 having no room for it.
+**The kernel's hot functions run from SRAM** (`KICKOS_KERNEL_CODE_HOT_RAM`, the default). The external flash is
+read through a 16 KiB cache, and a line that is not there takes about 0.6 us to load. With the kernel in flash,
+waking a thread took between 14 and 31 us depending on where the linker had put the code, and about 375 us
+after other code had filled the cache. From SRAM it takes 14 us, and about 47 in that last case, which is mostly
+the program's own code loading. The cost is about 14 KB at the bottom of SRAM, and a few ms at boot, the
+copy running before the clocks are raised. Programs and the rest of the kernel run from flash. The whole kernel
+in SRAM (`KICKOS_KERNEL_CODE_RAM`) takes about 60 KB and is no faster on these paths; it only helps the calls no
+hot path makes, such as the creation of a thread. Each node of the `amp2` builds has its own copy.
 
 The MPU has 8 regions and a task may use them all, so none marks this code read-only: the kernel itself can
 write it, and no task can reach it. The same holds on `xmc4800-relax`.
@@ -783,7 +786,7 @@ its block, its read of any of the other three faults, and disabling the block br
 Writable state lives in **OCRAM2** (`0x2020_0000`, 512 KiB), a dedicated bank present at reset
 (RM 3.2). The kernel's code runs from **ITCM**: `_boot_entry` sets the 512 KiB **FlexRAM** split
 itself (`IOMUXC_GPR_GPR14`/`GPR16`/`GPR17`: 128 KiB ITCM, 128 KiB DTCM, 256 KiB OCRAM), whatever the
-fuses or the loader left, and `kickos_ranges_init` then copies the code there (`KICKOS_KERNEL_IN_RAM`). Run in place,
+fuses or the loader left, and `kickos_ranges_init` then copies the code there (`KICKOS_KERNEL_CODE_RAM`). Run in place,
 every line fill came from the serial flash at about 1.5 to 2 us, and which hot lines missed changed
 with the boot: the same image ran a syscall in 0.56 us on one boot and 3.9 us on the next. Task code
 still runs in place from flash, where each task's code window lies. The first 16 KiB of ITCM hold
@@ -936,7 +939,7 @@ the data bus one at a time (TRM v1.2 5.3.3.2).
 ### `xmc4800-relax` -- the kernel in program RAM, two USIC-SSC facts and the two addresses every probe uses
 
 **The kernel's code runs from PSRAM**, the 96 KiB of program RAM at `0x1FFE_8000`
-(`KICKOS_KERNEL_IN_RAM`, on by default). Nothing else uses that RAM, so the arena loses nothing. The core
+(`KICKOS_KERNEL_CODE_RAM`, the default). Nothing else uses that RAM, so the arena loses nothing. The core
 fetches from it on another bus than the one its data takes. A wake of a thread is about 10 % shorter than
 from flash, and the boot about 7 ms longer. Programs run from flash.
 

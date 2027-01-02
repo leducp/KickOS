@@ -215,6 +215,7 @@ uint64_t arch_cpu_clock_hz(void)
 // RELOADS UNCONDITIONALLY: writing SYST_CVR resets the countdown, so a far deadline would
 // starve under threads switching faster than it expires. kickos::ktime_rearm skips the call
 // when the programmed deadline is already the one held.
+[[gnu::hot]]
 void arch_timer_arm(uint64_t deadline_ns)
 {
     static uint32_t cached_f = 0;
@@ -255,6 +256,7 @@ void arch_timer_arm(uint64_t deadline_ns)
     reg32(SYST_CSR) = SYST_CSR_CLKSOURCE | SYST_CSR_TICKINT | SYST_CSR_ENABLE;
 }
 
+[[gnu::hot]]
 void arch_timer_disarm(void)
 {
     reg32(SYST_CSR) = 0;
@@ -321,6 +323,7 @@ bool arch_irq_inject(int irq)
 // --- Kernel-facing ISR entries ----------------------------------------------
 // No disarm here: ktime_on_timer disarms before it reads the queue, and arch_timer_disarm
 // writes this same SYST_CSR = 0 plus the PENDSTCLR that only it ever wrote.
+[[gnu::hot]]
 void SysTick_Handler(void)
 {
     kickos_isr_timer();

@@ -20,6 +20,7 @@
 
 namespace kickos
 {
+    [[gnu::hot]]
     bool thread_abort_park_no_resched(Thread* t, intptr_t result, Held held)
     {
         switch (t->wait_kind)

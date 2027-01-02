@@ -36,6 +36,7 @@
 #include "sysmpu_rights.h"
 #include "regs/uart.h"
 #include "regs/wdog.h"
+#include "before_copy.h"
 #include "crt_tail.h"
 
 namespace mmap = kickos::mk64f::mmap;
@@ -191,7 +192,7 @@ namespace
     // PIT runs off the BUS clock, so every rate handed to it is SystemCoreClock / BUS_DIV.
     kickos::arch_clk_anchor g_clk;
 
-    void wdog_disable()
+    KICKOS_BEFORE_COPY void wdog_disable()
     {
         // The WDOG resets the part ~238 ms after reset, and the unlock must complete within 256
         // bus cycles of reset (RM 24.3.2). The two keys must land within 20 bus cycles of each
@@ -358,6 +359,7 @@ void arch_init(void)
 }
 
 // Must stay a pure read: deriving the rate here would reprice all elapsed history.
+[[gnu::hot]]
 uint64_t arch_clock_now(void)
 {
     return g_clk.ns_from(pit_ticks());
@@ -660,7 +662,7 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
     return 0;
 }
 
-void Reset_Handler(void)
+KICKOS_BEFORE_COPY void Reset_Handler(void)
 {
     wdog_disable(); // first: the watchdog would reset the part mid-bring-up
     kickos_armv7m_ccr_init();

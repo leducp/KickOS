@@ -303,19 +303,38 @@ config KICKOS_ARCH_FAMILY
 	default "x86" if ARCH_X86_64
 	default "sim" if ARCH_SIM
 
-config KICKOS_KERNEL_IN_RAM
-	bool "Run the kernel's code from RAM"
-	depends on CHIP_IMXRT1062 || CHIP_RP2350 || CHIP_XMC4800
-	default n if KICKOS_AMP_POSTURE_OWN_IMAGE
-	default y
+choice
+	prompt "Where the kernel's code runs from"
+	depends on CHIP_IMXRT1062 || CHIP_MK64F || CHIP_RP2350 || CHIP_XMC4800
+	default KICKOS_KERNEL_CODE_HOT_RAM if CHIP_MK64F || CHIP_RP2350
+	default KICKOS_KERNEL_CODE_RAM
 	help
-	  The boot copies the kernel's code, about 60 KB, from flash to RAM. What a wake
-	  costs then no longer depends on where the linker put the kernel, nor on what the
-	  flash cache holds. Programs run from flash either way.
-	  On the RP2350 the 60 KB come out of the RAM the programs share: say n to give
-	  them back. The XMC4800 and the i.MX RT1062 use a RAM nothing else does.
-	  Off on a two-node RP2350, whose node 0 has no room for it. Not offered on the
-	  RP2040, where it is not written and one test image would no longer fit.
+	  The boot copies what runs from RAM out of flash. What a wake costs then no longer
+	  depends on where the linker put the kernel, nor on what the flash cache holds.
+	  Programs run from flash in every case.
+
+config KICKOS_KERNEL_CODE_FLASH
+	bool "Flash"
+
+config KICKOS_KERNEL_CODE_HOT_RAM
+	bool "RAM for its hot functions, flash for the rest"
+	depends on CHIP_MK64F || CHIP_RP2350
+	help
+	  The functions marked [[gnu::hot]] and the system call dispatch, about 14 KB of the
+	  RAM the programs share.
+
+config KICKOS_KERNEL_CODE_RAM
+	bool "RAM"
+	depends on !CHIP_MK64F
+	help
+	  All of it, about 60 KB. The XMC4800 and the i.MX RT1062 have a RAM for it that
+	  nothing else uses.
+
+endchoice
+
+config KICKOS_KERNEL_IN_RAM
+	bool
+	default y if KICKOS_KERNEL_CODE_HOT_RAM || KICKOS_KERNEL_CODE_RAM
 
 config CHIP_AN505
 	bool

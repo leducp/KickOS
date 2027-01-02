@@ -275,6 +275,7 @@ void arch_console_flush_sync(void)
 // Monotonic clock from the 64-bit system timer. The non-latching RAW halves are read hi/lo/hi to
 // tolerate a rollover between the reads, which stays correct on a second core (the latching
 // TIMELR/TIMEHR pair is single-core only).
+[[gnu::hot]]
 uint64_t arch_clock_now(void)
 {
     uint32_t hi = r32(reg::timer::TIMERAWH);
